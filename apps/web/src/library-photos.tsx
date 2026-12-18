@@ -2,9 +2,9 @@ import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { usePhotoLibrary, type LoadPhotos } from '@mediamanager/app-state/photos';
 import { useMessages } from '@mediamanager/i18n/react';
-import { PhotoLightbox, PhotoLoadError, restoreThumbnail } from './photo-lightbox';
+import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { LibraryHeading } from './library-heading';
-import { LoadButton } from './empty-state';
+import { PageFooter } from './empty-state';
 import { PhotoGrid, PhotoResults } from './photo-grid';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
@@ -70,9 +70,9 @@ function PhotoBrowser({ slot, slots, load, choose, close }: {
             if (entry.kind === 'photo') gallery.select(entry.id);
             else { setDraft(''); gallery.openAlbum(entry); }
           }} />}
-      {gallery.failed ? <PhotoLoadError ref={action} more={gallery.page.next !== null} pending={gallery.loading} retry={() => request(gallery.retry)} />
-        : gallery.page.next !== null ? <LoadButton ref={action} pending={gallery.loading} load={() => request(gallery.loadMore)} label={t('home:more')} />
-        : gallery.loading && <p role="status">{t('library:loading')}</p>}
+      <PageFooter ref={action} more={gallery.page.next !== null} loading={gallery.loading} emptyIcon="photo" className="photo-retry"
+        error={gallery.failed ? t(gallery.page.next === null ? 'player:photoLoadFailed' : 'player:photoMoreFailed') : undefined}
+        retry={() => request(gallery.retry)} load={() => request(gallery.loadMore)} />
     </PhotoResults>
   </section>;
 }

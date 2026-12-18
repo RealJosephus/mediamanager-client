@@ -3,7 +3,7 @@ import type { PadAction } from '@mediamanager/app-state/gamepad';
 import { fitPhoto, resizePhoto, transformPhoto, usePhotoViewer, type PhotoFeed, type PhotoTransform, type Point } from '@mediamanager/app-state/photos';
 import { formatDateShort, formatMeasurement, formatWallClockTime, inlineStep } from '@mediamanager/i18n';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { IconButton } from './library-heading';
 import { focusAndReveal } from './gamepad-navigation';
 import { AnchoredPopover } from './selection-controls';
@@ -15,14 +15,6 @@ import { observePanelSize } from './anchored-panel';
 import './photo-lightbox.css';
 
 const zoomStep = 2;
-
-export function PhotoLoadError({ more, retry, pending, ref }: {
-  more: boolean; retry(): void; pending?: boolean; ref?: Ref<HTMLButtonElement>;
-}) {
-  const t = useMessages();
-  return <RetryNotice className="photo-retry" ref={ref} pending={pending} emptyIcon={more ? undefined : 'photo'}
-    message={t(more ? 'player:photoMoreFailed' : 'player:photoLoadFailed')} retry={retry} />;
-}
 
 type Gesture = {
   focus: Point; distance: number; transform: PhotoTransform; multiple: boolean; moved: boolean; interrupted: boolean; doubleTap?: boolean;
@@ -247,7 +239,7 @@ export function PhotoLightbox({ feed, first, close }: {
           aria-expanded={details} onClick={viewer.toggleDetails} />}
       </header>
       <footer>
-        {viewer.failed && <PhotoLoadError more pending={feed.loading} retry={viewer.retry} />}
+        {viewer.failed && <RetryNotice className="photo-retry" message={t('player:photoMoreFailed')} pending={feed.loading} retry={viewer.retry} />}
         <div className="photo-tools">
           {viewer.sequence && <div>
             <IconButton icon="chevron-left" label={t('player:previousPhoto')} disabled={!viewer.previous} onClick={() => viewer.step(-1)} />

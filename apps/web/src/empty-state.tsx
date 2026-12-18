@@ -39,6 +39,17 @@ export function RetryNotice({ message, retry, pending, disabled, className, empt
     <CatalogNotice role="alert" className={className} pending={pending} message={message} messageId={id}>{action}</CatalogNotice>;
 }
 
+export function PageFooter({ more, loading, error, retry, load, disabled, retryLabel, emptyIcon, className, ref }: {
+  more: boolean; loading: boolean; error?: string; retry(): void; load(): void; disabled?: boolean;
+  retryLabel?: string; emptyIcon?: IconName; className?: string; ref?: Ref<HTMLButtonElement>;
+}) {
+  const t = useMessages();
+  if (error) return <RetryNotice ref={ref} message={error} pending={loading} retry={retry} actionLabel={retryLabel}
+    emptyIcon={more ? undefined : emptyIcon} className={className} disabled={disabled} />;
+  if (more) return <LoadButton ref={ref} label={t('home:more')} pending={loading} load={load} disabled={disabled} />;
+  return loading ? <p role="status">{t('library:loading')}</p> : null;
+}
+
 export function EmptyState({ icon, title, hint, children, role = 'status' }: {
   icon: IconName; title: string; hint?: string; children?: ReactNode; role?: 'status' | 'alert';
 }) {

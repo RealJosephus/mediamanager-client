@@ -236,6 +236,10 @@ export function cardVersionKey(card: SourceMediaCard) {
   return JSON.stringify([card.id, card.versionId]);
 }
 
+export function checkNextPage(next: number | null, offset: number) {
+  if (next !== null && (!Number.isSafeInteger(next) || next <= offset)) throw new Error('response');
+}
+
 export function appendEntries<T>(existing: readonly T[], incoming: readonly T[], key: (entry: T) => string) {
   const entries = new Map<string, T>();
   for (const item of existing) entries.set(key(item), item);

@@ -20,7 +20,7 @@ import { ListItemTools, useListReorder } from './list-reorder';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu, MoreActions } from './selection-controls';
 import { BrowseSearch, usePageAction } from './library-search';
-import { EmptyState, LoadButton, RetryNotice } from './empty-state';
+import { EmptyState, PageFooter } from './empty-state';
 import { fitViewport } from './window-appearance';
 import './library-music.css';
 
@@ -174,7 +174,6 @@ function MusicCatalog({ library, lists, field, heading, queueTab, remember }: {
       <IconButton icon="queue-add" label={t(library.discNumber === undefined ? 'library:queueAlbum' : 'library:queueDisc')}
         onClick={() => library.enqueue(library.visibleTracks)} />
     </div>}
-    {library.loading && !library.failed && !library.canLoadMore && <p role="status">{t('library:loading')}</p>}
     {!library.loading && !library.failed && !library.entries.length && (library.queueView || route.album || !route.search) &&
       <EmptyState icon="music" title={t(library.queueView ? 'library:musicQueueEmpty' : 'library:musicEmpty')} />}
     <ol className={library.queueView ? 'music-list list-rows' : 'music-list'} ref={list}>{library.entries.map((item, index) => {
@@ -234,8 +233,8 @@ function MusicCatalog({ library, lists, field, heading, queueTab, remember }: {
         </div>
       </li>;
     })}</ol>
-    {library.failed ? <RetryNotice ref={action} message={t(library.canLoadMore ? 'library:moreFailed' : 'library:requestError')}
-      emptyIcon={library.canLoadMore ? undefined : 'music'} pending={library.loading} retry={() => request(library.retry)} />
-      : library.canLoadMore && <LoadButton ref={action} label={t('home:more')} pending={library.loading} load={() => request(library.loadMore)} />}
+    <PageFooter ref={action} more={library.canLoadMore} loading={library.loading} emptyIcon="music"
+      error={library.failed ? t(library.canLoadMore ? 'library:moreFailed' : 'library:requestError') : undefined}
+      retry={() => request(library.retry)} load={() => request(library.loadMore)} />
   </>;
 }

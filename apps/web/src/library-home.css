@@ -178,7 +178,7 @@ dialog.modal.home-settings[open] { display: flex; flex-direction: column; }
   .home-shell > .mm-empty-state > svg { display: none; }
   .mm-empty-state > .source-actions { margin-block-start: 0; }
 }
-:is(.discovery-view, .music-library) .catalog-notice > span { min-width: min(100%, 7rem); }
+:is(.discovery-view, .music-library, .media-list) .catalog-notice > span { min-width: min(100%, 7rem); text-wrap: balance; }
 .discovery-view > .catalog-notice + .mm-load-button { margin-block-start: var(--mm-space-md); }
 .home-title, .home-row header, .catalog-heading, .catalog-search, .catalog-tools {
   display: flex; align-items: center; gap: 8px; justify-content: space-between;

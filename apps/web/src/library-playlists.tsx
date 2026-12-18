@@ -12,7 +12,8 @@ import { CardProgress, watchedPercent } from './card-flag';
 import { HoverTitle } from './hover-title';
 import { Confirmation, Modal } from './modal';
 import { ListCreationForm, ListOption } from './media-list';
-import { EmptyState } from './empty-state';
+import { EmptyState, PageFooter } from './empty-state';
+import { usePageAction } from './library-search';
 import { CatalogEmptyState } from './catalog-card';
 import { ListItemTools, useListReorder } from './list-reorder';
 
@@ -22,8 +23,11 @@ export function LibraryPlaylists(props: ListProps) {
   const { list, directory, removing, disabled, saved, error, loading } = state;
   const reorder = useListReorder(disabled);
   const header = useRef<HTMLElement>(null);
-  const retry = useRef<HTMLButtonElement>(null);
-  const root = useRef<HTMLDivElement>(null), retrying = useRef(false);
+  const root = useRef<HTMLDivElement>(null), intent = useRef<'page' | 'reload'>(undefined);
+  const { action, request } = usePageAction(root, loading, '[data-member] .member:enabled', header, route);
+  function page(load: () => void) {
+    request(() => { intent.current = 'page'; load(); });
+  }
   const createTrigger = useRef<HTMLButtonElement>(null), wasCreating = useRef(false);
   useLayoutEffect(() => {
     if (wasCreating.current && !state.creating) createTrigger.current?.focus();
@@ -31,9 +35,12 @@ export function LibraryPlaylists(props: ListProps) {
   }, [state.creating]);
   useLayoutEffect(() => {
     if (disabled || saved || state.photo) return;
-    if (error) { retry.current?.focus(); return; }
-    const index = state.focus, reload = retrying.current;
-    retrying.current = false;
+    const pending = intent.current;
+    intent.current = undefined;
+    // The shared page action already respected any intervening focus change.
+    if (pending === 'page' || pending === 'reload' && header.current?.contains(document.activeElement)) return;
+    if (error) { action.current?.focus(); return; }
+    const index = state.focus, reload = pending === 'reload';
     if (index == null && !reload) return;
     const panel = root.current;
     if (!panel || panel.contains(document.activeElement)) return;
@@ -75,7 +82,7 @@ export function LibraryPlaylists(props: ListProps) {
         {!!directory?.entries.length && <ul aria-label={route.itemIds ? t('catalog:chooseList') : undefined}>
           {directory.entries.map((card, index) => <li key={card.id} data-member={index}>
             <ListOption icon="list-tree" action={route.itemIds ? 'plus' : 'chevron-right'} label={card.title}
-              disabled={disabled} onClick={() => state.choose(card)} />
+              disabled={state.selectDisabled} onClick={() => state.choose(card)} />
           </li>)}
         </ul>}
         {!route.itemIds && directory && !directory.entries.length && !directory.next &&
@@ -87,7 +94,7 @@ export function LibraryPlaylists(props: ListProps) {
           <ol className="list-rows">{list.entries.map((member, position) => {
             const { card, index } = member, { heading, text, code, name, info, note } = listMemberCaption(member, t);
             return <li key={JSON.stringify([index, member.entryId, card.id])} data-member={index} {...reorder.row(index)}>
-              <button className="member" data-slide={card.kind === 'photo' ? index : undefined} disabled={disabled || card.missing} onClick={() => state.activate(member)}>
+              <button className="member" data-slide={card.kind === 'photo' ? index : undefined} disabled={state.selectDisabled || card.missing} onClick={() => state.activate(member)}>
                 <span className="list-number">{index + 1}</span>
                 <span className="playlist-thumb" aria-hidden="true">
                   <MediaImage variant="micro" lazy src={artwork(card, 'landscape')} fallback={<Icon name={cardIcon[card.kind]} size={18} />} />
@@ -107,14 +114,14 @@ export function LibraryPlaylists(props: ListProps) {
           })}</ol>
           {!list.entries.length && !list.next && <EmptyState icon="list-tree" title={t('catalog:emptyList')} />}
         </>}
-        {(loading || state.saving) && <p role="status">{t('library:loading')}</p>}
+        {state.saving && !loading && <p role="status">{t('library:loading')}</p>}
         {problem && <p role="alert">{problem}</p>}
-        {error && <div role="alert" className="catalog-notice">
-          <span>{t(error)}</span>
-          <button ref={retry} className="secondary" disabled={disabled}
-            onClick={() => { retrying.current = true; state.retry(); }}>{t('catalog:refresh')}</button>
-        </div>}
-        {state.next != null && <button className="secondary" disabled={disabled} onClick={state.more}>{t('home:more')}</button>}
+        <PageFooter ref={action} more={state.next != null} loading={loading} disabled={props.busy || state.saving}
+          error={error && t(error)} retryLabel={state.retryPage ? undefined : t('catalog:refresh')}
+          load={() => page(state.more)} retry={() => {
+            if (state.retryPage) page(state.retry);
+            else { intent.current = 'reload'; state.retry(); }
+          }} />
       </>}
     </div>
     {removing && <Confirmation title={t('catalog:removeItem')} onCancel={state.back}

@@ -7,7 +7,7 @@ import { Text } from './LocalizedText';
 import { Pressable, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
-import { Action, ConfirmationActions, NavigationAction } from './Action';
+import { Action, ConfirmationActions, NavigationAction, PageFooter } from './Action';
 import { styles, TVCardArtwork } from './TVCard';
 
 export function TVPlaylists(props: ListProps) {
@@ -15,13 +15,11 @@ export function TVPlaylists(props: ListProps) {
   const state = useMediaList(props);
   const { list, directory, removing, disabled, saved, error, loading } = state;
   const footer = <View className="gap-3 p-3">
-    {(loading || state.saving) && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
+    {state.saving && !loading && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
     {!!problem && <Text accessibilityRole="alert" className="text-red-200 text-lg">{problem}</Text>}
-    {error && <View className="flex-row gap-3 items-center">
-      <Text accessibilityRole="alert" className="flex-1 text-red-200 text-lg">{t(error)}</Text>
-      <Action label={t('catalog:refresh')} preferred disabled={disabled} press={state.retry} />
-    </View>}
-    {state.next != null && <Action label={t('home:more')} disabled={disabled} press={state.more} />}
+    <PageFooter more={state.next != null} loading={loading} disabled={props.busy || state.saving}
+      error={error && t(error)} retryLabel={state.retryPage ? undefined : t('catalog:refresh')}
+      preferred={!!error} load={state.more} retry={state.retry} />
   </View>;
   const selected = error ? -1 : directory && state.focus != null ? Math.min(state.focus, directory.entries.length - 1)
     : list?.entries.findIndex(row => row.index === state.focus) ?? -1;
@@ -61,7 +59,7 @@ export function TVPlaylists(props: ListProps) {
                 const before = list.entries[index - 1], after = list.entries[index + 1];
                 const hint = [subtitle, info, note].filter(Boolean).join(' · ');
                 return <View className="flex-row items-center gap-4 p-3">
-                  <Pressable onPress={() => state.activate(member)} disabled={disabled || card.missing}
+                  <Pressable onPress={() => state.activate(member)} disabled={state.selectDisabled || card.missing}
                     focusable={target === 'Cell' && !card.missing} hasTVPreferredFocus={selected === index}
                     accessibilityLabel={[text, info, note].filter(Boolean).join(' · ')} accessibilityRole="button"
                     style={({ focused }) => [{ padding: 8, flex: 1, flexDirection: 'row', alignItems: 'center', gap: 16 }, focused && styles.focused]}>
@@ -94,7 +92,7 @@ export function TVPlaylists(props: ListProps) {
                     disabled={disabled} press={state.beginCreate} />}
                 </>}
                 {directory?.entries.map((card, index) => <Action key={card.id} label={card.title} preferred={selected === index} icon={route.itemIds ? 'plus' : 'library'}
-                  disabled={disabled} press={() => state.choose(card)} />)}
+                  disabled={state.selectDisabled} press={() => state.choose(card)} />)}
                 {!route.itemIds && directory && !directory.entries.length && !directory.next &&
                   <Text className="text-secondary text-lg">{t('catalog:playlistNone')}</Text>}
                 {footer}

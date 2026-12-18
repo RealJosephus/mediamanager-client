@@ -2,7 +2,7 @@ import type { SourceListMember, SourcePhotoAlbumEntry, SourcePhotoEntry, SourceP
 import { formatDateShort, formatMeasurement, formatWallClockTime, type HourCyclePreference } from '@mediamanager/i18n';
 import { useDeviceFormats } from '@mediamanager/i18n/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { appendEntries, cardKey, type CatalogCard, type HomeClient, type LibraryHome } from './home.ts';
+import { appendEntries, cardKey, checkNextPage, type CatalogCard, type HomeClient, type LibraryHome } from './home.ts';
 import type { useCatalogPages } from './catalog.ts';
 
 export type LoadPhotos = (search: string, offset: number, slotId: string, albumId?: string) => Promise<SourcePhotoPage>;
@@ -65,7 +65,7 @@ export function usePhotoLibrary(load: LoadPhotos, slotId: string) {
     try {
       const received = await load(search, offset, slotId, album?.id);
       if (request !== epoch.current) return;
-      if (received.next !== null && (!Number.isSafeInteger(received.next) || received.next <= offset)) throw new Error('response');
+      checkNextPage(received.next, offset);
       setFailed(false);
       setPage(previous => ({ next: received.next, entries: appendEntries(
         offset ? previous.entries : [], received.entries, entry => entry.kind + ':' + entry.id,

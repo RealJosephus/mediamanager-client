@@ -1,7 +1,7 @@
 import type { SourceCardPage, SourceListMember, SourceMediaCard, SourceMediaList, SourcePlaylistEdit } from '@mediamanager/plugin-sdk';
 import { memberSlides, type PhotoFeed } from './photos.ts';
 import { useEffect, useRef, useState } from 'react';
-import type { AccountHome, CatalogCard, LibraryHome } from './home.ts';
+import { appendEntries, checkNextPage, type AccountHome, type CatalogCard, type LibraryHome } from './home.ts';
 import { formatPlaybackTime, message } from '@mediamanager/i18n';
 import { mediaHeading } from './video.ts';
 import type { createLibraryHub } from './library.ts';
@@ -72,18 +72,22 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   const [list, set] = useState<SourceMediaList>();
   const [name, rename] = useState(''), [removing, confirm] = useState<SourceListMember>();
   const [creating, setCreating] = useState(false);
-  const [failed, fail] = useState(''), [loading, pending] = useState(true), [saving, save] = useState(false);
+  const [failed, fail] = useState(''), [reading, pending] = useState<number | undefined>(0), [saving, save] = useState(false);
   const [saved, success] = useState<{ title?: string }>();
   const [photo, view] = useState<string>();
   const [focus, restore] = useState(selected);
   const retryAt = useRef<{ index?: number; playlist?: string }>({});
   const generation = useRef(0), writing = useRef(false);
+  const loading = reading !== undefined;
   const disabled = busy || saving || loading;
+  // Reading another page need not prevent opening a row. Writes still wait for the full read.
+  const selectDisabled = busy || saving || loading && (!reading || !!itemIds);
   const next = id ? list?.next : directory?.next;
-  async function load(offset = 0, target?: number, playlist?: string) {
+  async function load(offset = 0, target?: number, playlist?: string, retrying = false) {
     const serial = ++generation.current;
     retryAt.current = { index: target, playlist };
-    pending(true); fail('');
+    pending(offset);
+    if (!retrying) fail('');
     try {
       let start = offset, members = offset ? list : undefined, choices = offset ? directory : undefined;
       do {
@@ -91,13 +95,15 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
         if (id) {
           const page = await client.mediaList(slot, revision, id, start);
           if (serial !== generation.current) return;
+          checkNextPage(page.next, start);
           members = mergeMembers(members, page, start);
           set(members);
           nextPage = page.next;
         } else {
           const page = await client.playlistDirectory(slot, revision, start);
           if (serial !== generation.current) return;
-          choices = choices ? { ...page, entries: [...choices.entries, ...page.entries] } : page;
+          checkNextPage(page.next, start);
+          choices = { ...page, entries: appendEntries(choices?.entries ?? [], page.entries, card => card.id) };
           show(choices);
           nextPage = page.next;
           // Prefer the same playlist if the directory was re-sorted while it was open.
@@ -105,18 +111,19 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
           if (found >= 0) { target = found; break; }
         }
         if (nextPage == null || target == null || nextPage > target) break;
-        if (nextPage <= start) throw new Error('response');
         start = nextPage;
       } while (true);
+      fail('');
       restore(target);
     } catch (reason) {
       if (serial === generation.current) {
         const error = reason instanceof Error ? reason.message : '';
-        if (['unauthorized', 'forbidden'].includes(error)) { set(undefined); show(undefined); }
+        const denied = ['unauthorized', 'forbidden'].includes(error);
+        if (denied) { set(undefined); show(undefined); }
         else if (id && !offset) set(undefined);
-        fail(error || 'request');
+        fail(offset && !denied && error !== 'configuration-changed' ? 'more' : error || 'request');
       }
-    } finally { if (serial === generation.current) pending(false); }
+    } finally { if (serial === generation.current) pending(undefined); }
   }
   useEffect(() => {
     void load(0, selected, route.selectedId);
@@ -148,7 +155,7 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
     if (itemIds?.length && name.trim()) void edit({ type: 'create', itemIds, name: name.trim() });
   }
   function choose(card: SourceMediaCard) {
-    if (disabled) return;
+    if (selectDisabled) return;
     if (itemIds) void edit({ type: 'add', itemIds, id: card.id });
     else {
       if (directory) navigation.select(directory.entries.indexOf(card), card.id);
@@ -162,7 +169,7 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
     else navigation.back();
   }
   function activate(member: SourceListMember) {
-    if (disabled) return;
+    if (selectDisabled) return;
     navigation.select(member.index);
     const card = member.card;
     if (card.kind === 'playlist' || card.kind === 'collection') choose(card);
@@ -180,12 +187,16 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   }
   // A denied read clears the directory or list. A denied edit leaves it in place.
   const permissionError = directory || list ? 'catalog:playlistPermission' : 'library:forbidden';
-  const error = !failed ? undefined : failed === 'unauthorized' ? 'library:expired' : failed === 'forbidden' ? permissionError
+  const retryPage = failed === 'more' && next != null;
+  const error = !failed ? undefined : retryPage ? 'library:moreFailed' : failed === 'unauthorized' ? 'library:expired' : failed === 'forbidden' ? permissionError
     : failed === 'configuration-changed' ? 'catalog:listChanged' : 'library:requestError';
+  function retry() {
+    if (!disabled && failed) void load(retryPage ? next ?? 0 : 0, retryAt.current.index, retryAt.current.playlist, true);
+  }
   const feed: PhotoFeed | undefined = photo && list ? {
     slides: memberSlides(slot, list.entries), client, loading,
     more: next != null ? () => void load(next) : undefined,
-    retry: failed ? () => void load(next ?? 0) : undefined,
+    retry: failed ? retry : undefined,
   } : undefined;
   function closePhoto(key: string) { view(undefined); navigation.select(Number(key)); restore(Number(key)); }
   const title = itemIds ? message(creating && !saved ? 'catalog:savePlaylist' : 'catalog:addToPlaylist')
@@ -193,7 +204,7 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   const showForm = !!itemIds && !!directory && (creating || !directory.entries.length);
   return { photo, feed, closePhoto, directory: creating ? undefined : directory, list, saving, saved, name, rename, disabled, loading,
     title, creating, showForm, beginCreate: () => { fail(''); setCreating(true); }, next: creating || error ? undefined : next,
-    error, focus, back, removing, confirm, create, choose,
-    activate, move, remove, more: () => { if (next != null) void load(next, id ? next : directory?.entries.length); },
-    retry: () => void load(0, retryAt.current.index, retryAt.current.playlist) } as const;
+    error, focus, back, removing, confirm, create, choose, selectDisabled, retryPage, retry,
+    activate, move, remove, more: () => { if (!disabled && next != null) void load(next, id ? next : directory?.entries.length); },
+  } as const;
 }

@@ -2,7 +2,7 @@ import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { SourceAlbumEntry, SourceArtistEntry, SourceMusicPage, SourceTrackEntry } from '@mediamanager/plugin-sdk';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { createLibraryHub } from './library.ts';
-import { appendEntries, type CardSource } from './home.ts';
+import { appendEntries, checkNextPage, type CardSource } from './home.ts';
 import { createMusicQueue } from './music-queue.ts';
 export { sleepLabel, sleepPresets, type SleepPreset, stepMusicQueue, type QueuedTrack } from './music-queue.ts';
 export { useTrackLyrics, lyricText, type TrackLyrics } from './music-lyrics.ts';
@@ -85,7 +85,7 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
     try {
       const received = await loadMusic(api, slot.slotId, route, offset);
       if (id !== epoch.current) return;
-      if (received.next !== null && (!Number.isSafeInteger(received.next) || received.next <= offset)) throw new Error('response');
+      checkNextPage(received.next, offset);
       setNavigation(previous => {
         const path = previous.slotId === slot.slotId ? previous.trail : [root];
         const visit = path.at(-1)!;

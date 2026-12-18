@@ -5039,6 +5039,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   const favorites = [feature, other];
   const items = [], writes = [];
   let editable = true, created = false, paged = false, denyDirectory = false;
+  const pages = [], firstAppend = Promise.withResolvers();
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
@@ -5067,6 +5068,13 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
     }
     if (path === '/Users/' + user + '/Items') {
       if (denyDirectory) return json(403, {});
+      if (paged) {
+        pages.push(Number(url.searchParams.get('StartIndex')));
+        if (pages.length === 2) {
+          await firstAppend.promise;
+          return json(503, {});
+        }
+      }
       if (paged && url.searchParams.get('StartIndex') === '0') {
         return json(200, { Items: [{ ...playlist, Name: 'Archive', Id: '7'.repeat(32) }], TotalRecordCount: 2 });
       }
@@ -5194,8 +5202,16 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   paged = true;
   await button('Library').click();
   await button('Your playlists').click();
-  await button('Load more').press('Enter');
+  try {
+    await button('Load more').press('Enter');
+    await page.locator('.media-list .mm-load-button[aria-busy=true]:focus').waitFor();
+    assert.ok(await button('Archive').isEnabled(), 'Earlier playlists remain available while reading another page');
+    await page.keyboard.press('Enter');
+  } finally { firstAppend.resolve(); }
+  await button('Retry').and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
   await button('Weekend').waitFor();
+  assert.deepEqual(pages, [0, 1, 1], 'A failed append should not refetch the first page');
   assert.ok(await button('Weekend').evaluate(node => node.matches(':focus')));
   await button('Weekend').click();
   const panel = page.getByRole('dialog', { name: 'Weekend', exact: true });

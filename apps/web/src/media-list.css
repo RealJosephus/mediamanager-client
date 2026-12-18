@@ -7,7 +7,6 @@
 .modal.media-list[data-short] .library-page-title > h2 { -webkit-line-clamp: 1; }
 .media-list .catalog-notice { --gutter: var(--mm-space-md); margin-block-start: var(--mm-space-md);
   border: 0; border-radius: var(--mm-radius-md); font-size: 14px; }
-.media-list .catalog-notice span { min-width: min(10rem, 100%); }
 .modal.media-list .catalog-notice button, .modal.media-list :is(ul, ol) ~ button {
   min-height: var(--tap-target); max-width: 100%; white-space: normal;
 }
