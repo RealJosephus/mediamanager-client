@@ -133,6 +133,10 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   await cancel.getByText(item.Name, { exact: true }).waitFor();
   await cancel.getByRole('button', { name: 'Keep download', exact: true }).click();
   await cancel.waitFor({ state: 'detached' });
+  await second.keyboard.press('End');
+  assert.ok(await button(second, 'Resume download').evaluate(node => node === document.activeElement));
+  await second.keyboard.press('ArrowRight');
+  assert.ok(await button(second, 'Cancel download').evaluate(node => node === document.activeElement));
   if (!page.isClosed()) await page.close();
   await second.reload();
   await button(second, 'Downloads').click();
@@ -156,6 +160,13 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   assert.equal(await second.evaluate(async () => (await caches.keys()).some(name => name.startsWith('mediamanager-download-decoder:'))), decoder);
   assert.deepEqual(downloads, [{ range: undefined, validator: undefined, search: '' },
     { range: 'bytes=' + split + '-', validator: '"cut-1"', search: '' }]);
+  await button(second, 'Search').click();
+  const search = second.getByRole('searchbox', { name: 'Search your library' });
+  await search.fill('extended');
+  await search.press('Enter');
+  const result = second.locator('.local-search-results button:focus').filter({ hasText: item.Name });
+  await result.getByText('Extended', { exact: true }).waitFor();
+  assert.ok(await result.evaluate(node => node.getBoundingClientRect().right <= innerWidth));
   await second.close();
 
   await context.setOffline(true);

@@ -5,7 +5,7 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 const controls = 'button, a[href], input:not([type=hidden]), summary, textarea, [tabindex], [contenteditable=true]';
 const modal = 'dialog[open], [aria-modal=true]:not(dialog)';
 const lists = '[role=listbox], [role=menu]';
-const grid = '.catalog-grid, .home-strip, .library-tiles, .credit-grid, .detail-credits, .season-cards, [role=grid]';
+const grid = '.catalog-grid, .home-strip, .library-tiles, .credit-grid, .detail-credits, .season-cards, .media-file-list, [role=grid]';
 
 function visible(node: HTMLElement) {
   return !node.closest('[inert], [hidden], [aria-hidden=true], dialog:not([open])') &&
@@ -34,11 +34,21 @@ function scope() {
 
 export function focusAndReveal(node: HTMLElement) {
   node.focus({ preventScroll: true });
-  if (document.activeElement === node) node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (document.activeElement === node) {
+    const row = node.closest<HTMLElement>('.media-file-row');
+    (row && row.offsetHeight <= innerHeight / 2 ? row : node).scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
 }
 
 function measure(node: HTMLElement) {
   const rect = node.getBoundingClientRect();
+  // Align both actions to the same row even when a wrapped title makes Play much taller than Remove.
+  const file = node.closest('.media-file-row');
+  if (file) {
+    const row = file.getBoundingClientRect();
+    const icon = node.querySelector('.play-disc, .local-file-thumb')?.getBoundingClientRect() ?? rect;
+    return { node, left: icon.left, width: icon.width, top: row.top, height: row.height };
+  }
   // Measure the whole card, including its action area.
   const box = node.matches('.card-link') ? node.closest('.media-card')?.getBoundingClientRect() ?? rect : rect;
   return { node, left: box.left, top: box.top, width: box.width, height: box.height };
@@ -56,7 +66,7 @@ function move(root: HTMLElement, from: HTMLElement, direction: Direction, select
 }
 
 const arrows: Record<string, Direction> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
-const gridEntries = '.card-link, .detail-term, .season-card';
+const gridEntries = '.card-link, .detail-term, .season-card, .media-file-row > button';
 
 export function moveInGrid(event: ReactKeyboardEvent<HTMLElement>) {
   const root = event.currentTarget, from = event.target;
@@ -68,7 +78,7 @@ export function moveInGrid(event: ReactKeyboardEvent<HTMLElement>) {
     move(root, from, direction, gridEntries);
   } else if (event.key === 'Home' || event.key === 'End') {
     event.preventDefault();
-    const items = [...root.querySelectorAll<HTMLElement>(gridEntries)];
+    const items = [...root.querySelectorAll<HTMLElement>(root.matches('.media-file-list') ? '[data-item-key]' : gridEntries)];
     const next = event.key === 'Home' ? items.find(enabled) : items.findLast(enabled);
     if (next) focusAndReveal(next);
   }

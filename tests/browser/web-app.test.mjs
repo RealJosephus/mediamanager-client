@@ -597,6 +597,8 @@ test('opens local albums, releases object URLs and finds individual photos witho
   await page.getByRole('checkbox', { name: 'Photos', exact: true }).check();
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
   await page.locator('.local-search-results').getByRole('button', { name: 'Harbour.png' }).waitFor();
+  await page.locator('.local-search-results canvas:visible').first().waitFor();
+  await page.waitForFunction(() => !window.photoUrls.size);
   await page.getByRole('searchbox', { name: 'Search your library' }).press('Enter');
   await page.locator('.local-search-results button:focus').filter({ hasText: 'Harbour.png' }).waitFor();
   await page.keyboard.press('Enter');
@@ -605,6 +607,7 @@ test('opens local albums, releases object URLs and finds individual photos witho
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !window.photoUrls.size);
   assert.equal(await page.getByRole('searchbox').inputValue(), 'Harbour');
+  await page.locator('.local-search-results button:focus').filter({ hasText: 'Harbour.png' }).waitFor();
   const root = await mkdtemp(join(tmpdir(), 'mediamanager-album-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const folder of ['East', 'West']) {

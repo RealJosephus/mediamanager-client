@@ -345,7 +345,7 @@
 }
 .mm-start-content .local-shelf { margin: var(--mm-space-sm) 0 0; }
 .local-shelf header small { color: var(--color-secondary-ink); font-variant-numeric: tabular-nums; }
-.local-shelf canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+:is(.local-shelf, .local-search-results) canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .local-shelf .card-link { grid-template-columns: minmax(0, 1fr); }
 
 .catalog-shell .mm-start-content {

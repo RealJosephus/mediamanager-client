@@ -6,8 +6,10 @@ import { cardKey, catalogPageSize, type LibraryHome } from '@mediamanager/app-st
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
 import { isMediaAddress, matchMediaLink } from '@mediamanager/plugin-sdk';
 import { useShellActions } from './shell-bar';
-import { SearchSources, SearchTypeFilter } from './search-sources';
-import { downloadChannel, type DownloadItem } from './offline-media';
+import { SearchSources, SearchTypeFilter, type LocalSearchItem } from './search-sources';
+import { LocalArtwork, localFileCaption } from './local-shelves';
+import { MediaFileList, MediaFileRow, MediaFileStatus } from './media-file-list';
+import { downloadChannel, type DownloadEntry } from './offline-media';
 import { breakpoints, mediaGrid } from '@mediamanager/design-tokens';
 import { isPersonalMediaSlot } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -25,7 +27,6 @@ import { EmptyState } from './empty-state';
 export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
 
 type Filters = NonNullable<SourceLibraryRequest['filters']>;
-const localIcons = { videos: 'film', songs: 'music', books: 'book-open', photos: 'photo' } as const;
 
 // A list row and a poster row can differ by hundreds of pixels. Measure one
 // grid cell so skipped rows follow the current layout even after resizing.
@@ -169,7 +170,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group: activeGroup,
     excludeGroups, text: link ? undefined : term, limit: catalogPageSize, letter, sourceIds: link ? [] : search ? scope.selected : undefined }, foreground, visitFolder);
   const offlineKey = JSON.stringify(local && foreground ? actions.offline?.slots ?? [] : []);
-  const [stored, setStored] = useState<{ key: string; items: DownloadItem[]; failed: string[] }>();
+  const [stored, setStored] = useState<{ key: string; items: DownloadEntry[]; failed: string[] }>();
   const [attempt, retryLocal] = useState(0);
   useEffect(() => {
     const slots = JSON.parse(offlineKey) as string[];
@@ -179,7 +180,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       const request = ++serial;
       const lists = await Promise.allSettled(slots.map(id => actions.source.call('listDownloads', id)));
       if (active && serial === request) setStored({ key: offlineKey,
-        items: lists.flatMap(result => result.status === 'fulfilled' ? result.value.filter(entry => entry.state === 'ready').map(entry => entry.item) : []),
+        items: lists.flatMap(result => result.status === 'fulfilled' ? result.value.filter(entry => entry.state === 'ready') : []),
         failed: slots.filter((_, i) => lists[i]?.status === 'rejected') });
     }
     const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(downloadChannel) : undefined;
@@ -187,10 +188,19 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     void read();
     return () => { active = false; channel?.close(); };
   }, [offlineKey, actions.source, attempt]);
-  const localItems = local && term && !link ? [...actions.localItems ?? [],
-    ...(stored?.key === offlineKey ? stored.items : []).map(item => ({ key: JSON.stringify([item.slotId, item.itemId, item.versionId]),
-      group: 'videos' as const, title: item.title, open: () => actions.offline?.open(item) }))].filter(item =>
-      included.includes(item.group) && item.title.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : [];
+  const needle = term.toLocaleLowerCase();
+  const localFiles: (LocalSearchItem & { download?: DownloadEntry })[] = local && term && !link ? [
+    ...actions.localItems ?? [],
+    ...(stored?.key === offlineKey ? stored.items : []).map(download => {
+      const { item } = download;
+      return { key: JSON.stringify([item.slotId, item.itemId, item.versionId]), group: 'videos' as const,
+        title: item.title, download, open: () => actions.offline?.open(item) };
+    }),
+  ] : [];
+  const localItems = localFiles.filter(item => included.includes(item.group) &&
+    (item.title.toLocaleLowerCase().includes(needle) || item.download?.item.edition.toLocaleLowerCase().includes(needle)));
+  const waitingForDownloads = local && foreground && !!term && !link && !!actions.offline?.slots.length && stored?.key !== offlineKey;
+  const downloadsFailed = stored?.key === offlineKey && stored.failed.length > 0;
   const loading = pages.pending.length > 0;
   // A favorite or watched-state change can remove the focused card from this same result set.
   useLayoutEffect(() => {
@@ -209,7 +219,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const focusResult = useSearchResultFocus(input,
     field => field.closest('.catalog-view')?.querySelector<HTMLButtonElement>(
       '.media-link-result:enabled, .local-search-results button:enabled, .catalog-grid .card-link:enabled'),
-    loading || refreshing || draft.trim() !== term);
+    loading || refreshing || waitingForDownloads || draft.trim() !== term);
   const compact = dimensions.width < breakpoints.medium;
   const results = search ? searchLayout(pages.entries, activeGroup) : undefined;
   const shape = results?.shape ?? layout, resultShapes = results?.mixed ?? [];
@@ -302,7 +312,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   };
   const count = pages.entries.length ? catalogCount(pages.entries.length, t, pages.total)
     : loading ? t('library:loading') : undefined;
-  const empty = !link && !loading && !localItems.length && !pages.entries.length && !pages.failed.length && !home.pending.length;
+  const empty = !link && !loading && !waitingForDownloads && !downloadsFailed && !localItems.length &&
+    !pages.entries.length && !pages.failed.length && !home.pending.length;
   const filtered = !!applied.length || !!letter;
   const showTabs = tabs.length > 1 && !(route.type === 'library' && (route.parentId || route.filters));
   const browseButton = useRef<HTMLButtonElement>(null);
@@ -359,10 +370,22 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         <Icon name="online-video" /><span>{t('catalog:openIn', { name: site.name })}</span>
         <bdi dir="ltr">{id}</bdi><Icon name="forward" size={18} />
       </button>)}
-      {localItems.length > 0 && <section><h2>{t('catalog:localFiles')}</h2><div className="local-search-results">{localItems.map(item =>
-        <button key={item.key} className="secondary" data-reader-entry={item.group === 'books' ? item.key : undefined}
-          onClick={item.open}><Icon name={localIcons[item.group]} /><bdi>{item.title}</bdi></button>)}</div></section>}
-      {stored?.key === offlineKey && stored.failed.length > 0 && <p role="alert">{t('library:downloadError')} <button onClick={() => retryLocal(n => n + 1)}>{t('common:retry')}</button></p>}
+      {localItems.length > 0 && <section><h2>{t('catalog:localFiles')}</h2>
+        <MediaFileList className="local-search-results">{localItems.map(item => {
+          const { download } = item;
+          const slot = download && (actions.offline?.slots.length ?? 0) > 1 && home.scope.slots.find(row => row.slotId === download.item.slotId);
+          const { name, folder } = localFileCaption(item);
+          return <MediaFileRow key={item.key} itemKey={'local:' + item.key} readerEntry={item.group === 'books' ? item.key : undefined}
+            title={name} subtitle={download ? download.item.edition : folder}
+            artwork={download ? undefined : <span className="local-file-thumb"><LocalArtwork item={item} size={21} /></span>}
+            action={{ disabled: actions.busy || draft.trim() !== term, 'aria-description': download ? t('library:playOffline') : undefined, onClick: item.open }}>
+            {download && <MediaFileStatus bytes={download.bytes}>
+              {t('library:downloadReady')}{slot && <> · <bdi>{home.sourceName(slot)}</bdi></>}
+            </MediaFileStatus>}
+          </MediaFileRow>;
+        })}</MediaFileList>
+      </section>}
+      {downloadsFailed && <p role="alert">{t('library:downloadError')} <button onClick={() => retryLocal(n => n + 1)}>{t('common:retry')}</button></p>}
       {!term && pages.entries.length > 0 && <div className="library-nav">
         <h2>{t(hasHistory ? 'catalog:recentSearch' : 'catalog:suggestions')}</h2>
         {hasHistory && <button className="secondary" onClick={() => void clearHistory()}>{t('catalog:clearHistory')}</button>}

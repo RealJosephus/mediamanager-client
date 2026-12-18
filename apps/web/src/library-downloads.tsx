@@ -10,9 +10,11 @@ import { OfflinePlayback, openOfflineFile } from './offline-playback';
 import { ChoiceMenu } from './selection-controls';
 import { Confirmation } from './modal';
 import { IconButton, LibraryHeading } from './library-heading';
-import { formatBytes, formatTransferSize } from './download-size';
+import { formatBytes } from './download-size';
 import { EmptyState } from './empty-state';
 import { MediaProgress } from './media-progress';
+import { Icon } from './icon';
+import { MediaFileList, MediaFileRow, MediaFileStatus } from './media-file-list';
 import { RetainedPage } from './retained-page';
 import './library-downloads.css';
 
@@ -144,7 +146,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
           <button className="secondary" onClick={() => void refresh()}>{t('common:retry')}</button>
         </EmptyState> : !entries || starting && !entries.length ? <p role="status">{t('library:loading')}</p>
           : !entries.length ? !startFailed && <EmptyState icon="download" title={t('library:noDownloads')} />
-          : <ul ref={list} className="download-list">{entries.map(entry => {
+          : <MediaFileList ref={list} className="download-list">{entries.map(entry => {
             const { item, bytes, total, state, error } = entry;
             const key = JSON.stringify([item.itemId, item.versionId]);
             const ready = state === 'ready';
@@ -153,11 +155,13 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
             const name = edition ? item.title + ' · ' + edition : item.title;
             const partial = !ready && !!total && bytes < total;
             const showBar = running || partial && bytes > 0;
-            return <li key={key} data-state={state} aria-busy={opening === key}>
-              <IconButton className={'download-toggle' + (ready ? ' play-disc' : '')} data-item-key={key}
-                icon={ready ? 'play' : running ? 'pause' : error ? 'reload' : 'download'}
-                label={t(ready ? 'library:playOffline' : running ? 'common:pause' : 'library:resumeDownload')}
-                aria-description={name} aria-disabled={!!opening} onClick={() => {
+            const label = t(ready ? 'library:playOffline' : running ? 'common:pause' : 'library:resumeDownload');
+            return <MediaFileRow key={key} itemKey={key} data-state={state} aria-busy={opening === key}
+              title={item.title} subtitle={item.edition} toggleOnly={!ready}
+              artwork={ready ? undefined : <Icon name={running ? 'pause' : error ? 'reload' : 'download'} size={20} />}
+              action={{ title: label, 'aria-label': label, 'aria-description': name, 'aria-disabled': !!opening,
+                onClick: () => {
+                  if (opening) return;
                   if (ready) {
                     setOpening(key);
                     manage(key, openOfflineFile(source, item).then(result => {
@@ -166,22 +170,17 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
                   } else {
                     manage(key, running ? source.call('pauseDownload', item) : source.call('resumeDownload', item));
                   }
-                }} />
-              <div className="download-info">
-                <strong dir="auto" title={item.title}>{item.title}</strong>
-                {edition && <bdi title={edition}>{edition}</bdi>}
-                <div className="download-status">
-                  <span>{t(status[state])}{partial && <> <bdi>{formatMeasurement(bytes / total, formatLocale, 0, 'percent')}</bdi></>}</span>
-                  {(bytes > 0 || !!total) && <bdi>{formatTransferSize(bytes, ready ? undefined : total, formatLocale)}</bdi>}
-                </div>
-                {showBar && <MediaProgress label={t('library:downloadProgress')} value={bytes} total={state === 'preparing' ? null : total} />}
-                {error && <span role="status">{t(failure[error])}</span>}
-                {actionFailed === key && <span role="alert">{t('library:downloadError')}</span>}
-              </div>
-              <IconButton icon="trash" aria-disabled={!!opening} label={t(ready ? 'library:removeDownload' : 'library:cancelDownload')} aria-description={name}
-                onClick={() => { setRemoveFailed(false); setConfirm(entry); }} />
-            </li>;
-          })}</ul>}
+                } }}
+              accessory={<IconButton icon="trash" aria-disabled={!!opening} label={t(ready ? 'library:removeDownload' : 'library:cancelDownload')}
+                aria-description={name} onClick={() => { setRemoveFailed(false); setConfirm(entry); }} />}>
+              <MediaFileStatus bytes={bytes} total={ready ? undefined : total}>
+                {t(status[state])}{partial && <> <bdi>{formatMeasurement(bytes / total, formatLocale, 0, 'percent')}</bdi></>}
+              </MediaFileStatus>
+              {showBar && <MediaProgress label={t('library:downloadProgress')} value={bytes} total={state === 'preparing' ? null : total} />}
+              {error && <span role="status">{t(failure[error])}</span>}
+              {!error && actionFailed === key && <span role="alert">{t('library:downloadError')}</span>}
+            </MediaFileRow>;
+          })}</MediaFileList>}
         {confirm && <Confirmation title={t(confirm.state === 'ready' ? 'library:confirmRemoveDownload' : 'library:confirmCancelDownload')}
           cancelLabel={t('library:keepDownload')} busy={removing} onCancel={() => setConfirm(undefined)}
           action={{ label: t(confirm.state === 'ready' ? 'library:removeDownload' : 'library:cancelDownload'), danger: true, disabled: selected < 0, run: remove }}>

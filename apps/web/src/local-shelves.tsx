@@ -4,10 +4,21 @@ import { CatalogRail } from './catalog-rail';
 import { Icon } from './icon';
 import type { LocalSearchItem } from './search-sources';
 
-const shelves = [
-  ['videos', 'landscape', 'film'], ['songs', 'square', 'music'],
-  ['books', 'poster', 'book-open'], ['photos', 'landscape', 'photo'],
-] as const;
+const shelves = [['videos', 'landscape'], ['songs', 'square'], ['books', 'poster'], ['photos', 'landscape']] as const;
+const icons = { videos: 'film', songs: 'music', books: 'book-open', photos: 'photo' } as const;
+
+export function localFileCaption(item: LocalSearchItem) {
+  const folder = item.title.slice(0, Math.max(0, item.title.lastIndexOf('/')));
+  return { name: item.file?.name ?? item.title, folder };
+}
+
+export function LocalArtwork({ item, size = 32 }: { item: LocalSearchItem; size?: number }) {
+  return <>
+    <Icon name={icons[item.group]} size={size} />
+    {item.file && (item.group === 'photos' || item.group === 'videos') &&
+      <LocalStill file={item.file} photo={item.group === 'photos'} />}
+  </>;
+}
 
 // Keep only a small still for visible files. No session, network request or autoplay.
 function LocalStill({ file, photo }: { file: File; photo: boolean }) {
@@ -63,21 +74,18 @@ function LocalStill({ file, photo }: { file: File; photo: boolean }) {
 
 export function LocalShelves({ items }: { items: readonly LocalSearchItem[] }) {
   const t = useMessages();
-  return shelves.map(([group, shape, icon]) => {
+  return shelves.map(([group, shape]) => {
     const entries = items.filter(item => item.group === group);
     if (!entries.length) return null;
     return <section className="home-row local-shelf" key={group} aria-label={t(`catalog:${group}`)}>
       <header><h2>{t(`catalog:${group}`)}</h2><small>{entries.length}</small></header>
       <CatalogRail shape={shape} count={entries.length}>
         {entries.map(item => {
-          const name = item.file?.name ?? item.title;
-          const folder = item.title.slice(0, Math.max(0, item.title.lastIndexOf('/')));
+          const { name, folder } = localFileCaption(item);
           return <div key={item.key} className="media-card">
             <button type="button" className="card-link" title={item.title} data-reader-entry={group === 'books' ? item.key : undefined} onClick={item.open}>
               <span className="card-art">
-                <Icon name={icon} size={32} />
-                {item.file && (group === 'photos' || group === 'videos') &&
-                  <LocalStill file={item.file} photo={group === 'photos'} />}
+                <LocalArtwork item={item} />
                 <span className="card-source">{t('player:localFile')}</span>
               </span>
               <span className="card-caption"><bdi>{name}</bdi>{folder && <small dir="auto">{folder}</small>}</span>
