@@ -6,6 +6,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { FlashList } from '@shopify/flash-list';
 import { formatMeasurement, formatNumber, formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
+import { syncItemAction } from '@mediamanager/app-state/sync-play-view';
 import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resumeAt, useExtra, useVideoPreferences,
   useCredits, useWatchHistory, videoActions, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoActions, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, MergedSourceRef } from '@mediamanager/app-state/library';
@@ -301,7 +302,7 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
           press={() => play(resumeAt(movie, props.context))} />
         {movie.position > 0 && <Action iconOnly icon="restart" label={t('library:startOver')} disabled={busy} press={() => play(0)} />}
         {props.next && <Action iconOnly icon="next" label={t('library:nextEpisode')} press={props.next} disabled={busy} />}
-        {props.watchTogether && <Action iconOnly icon="people" label={props.groupMember ? t('library:groupAdd', { name: props.movie.title })
+        {props.watchTogether && <Action iconOnly icon="people" label={props.groupMember ? syncItemAction(props.movie).label
           : t('library:syncPlay')} disabled={busy || props.groupBusy} press={props.watchTogether} />}
         <DetailActions item={movie} actions={props} busy={busy} />
       </>}

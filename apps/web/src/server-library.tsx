@@ -2,7 +2,7 @@ import { accountChoices, sourceLabels } from '@mediamanager/app-state/accounts';
 import { ServerLogin } from './server-login';
 import { pluginLabel } from '@mediamanager/i18n';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
-import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
+import { syncItemAction, useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { LibraryPlaylists } from './library-playlists';
 import { useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
@@ -1631,7 +1631,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
                 action,
                 icons: <div className="detail-icons">
                   {!playing && openSyncPlay && <IconButton className="secondary detail-action" icon="people"
-                    label={group ? t('library:groupAdd', { name: movie.title }) : t('library:syncPlay')}
+                    label={group ? syncItemAction(movie).label : t('library:syncPlay')}
                     disabled={busy || !!group && !!(syncState?.pending || syncState?.awaiting)}
                     onClick={group ? () => void run(async () => { await release.current?.(); }, () => sync.enqueue(movie)) : openSyncPlay} />}
                   {!playing && !group && !movie.missing && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') &&

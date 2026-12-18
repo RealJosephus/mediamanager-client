@@ -36,7 +36,9 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   const [user, item, groupId, occurrence, token] = ['a', 'b', 'c', 'd', 'e'].map(c => c.repeat(32));
   const movie = { Id: item, Name: 'The group film', Type: 'Movie', RunTimeTicks: 400000000 };
   const show = { Id: '7'.repeat(32), Name: 'Film school', Type: 'Series' };
-  const episode = { Id: '8'.repeat(32), Name: 'Framing', Type: 'Episode', SeriesId: show.Id, SeriesName: show.Name };
+  const episode = { Id: '8'.repeat(32), Name: 'Framing', Type: 'Episode', SeriesId: show.Id, SeriesName: show.Name,
+    ParentIndexNumber: 2, IndexNumber: 4 };
+  const earlier = { ...episode, Id: '6'.repeat(32), ParentIndexNumber: 1, IndexNumber: 2 };
   const queued = [{ ItemId: item, PlaylistItemId: occurrence }];
   let canCreate = false;
   const group = { GroupId: groupId, GroupName: 'Screening', State: 'Idle', Participants: ['Alice', 'Bob'] };
@@ -81,9 +83,9 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
           requests.push({ route, body });
           if (route === '/Users/Me') return json({ Id: user, Policy: { SyncPlayAccess: canCreate ? 'CreateAndJoinGroups' : 'JoinGroups' } });
           if (route === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Movie,Series,Episode') {
-            return json({ Items: [movie, show, episode], TotalRecordCount: 3 });
+            return json({ Items: [movie, show, earlier, episode], TotalRecordCount: 4 });
           }
-          if (route === '/Shows/' + show.Id + '/Episodes') return json({ Items: [episode], TotalRecordCount: 1 });
+          if (route === '/Shows/' + show.Id + '/Episodes') return json({ Items: [earlier, episode], TotalRecordCount: 2 });
           if (route === '/Users/' + user + '/Items/' + episode.Id) return json(episode);
           if (route === '/Users/' + user + '/Items') return json({ Items: [movie], TotalRecordCount: 1 });
           if (route === '/Users/' + user + '/Items/' + item) return json(movie);
@@ -159,6 +161,9 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await drawer.getByLabel('Search movies, shows and episodes').fill('film');
   await drawer.getByRole('button', { name: 'Search', exact: true }).click();
   const series = drawer.getByRole('button', { name: 'Choose episodes of Film school' });
+  const addEpisode = code => drawer.getByRole('button', { name: 'Add Film school · ' + code + ' · Framing to the group queue', exact: true });
+  await addEpisode('S1E2').waitFor();
+  await addEpisode('S2E4').waitFor();
   await series.click();
   const back = drawer.getByRole('button', { name: 'Back to search results' });
   await back.waitFor();
@@ -166,7 +171,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await back.press('Enter');
   assert.ok(await series.evaluate(node => node.matches(':focus')));
   await series.press('Enter');
-  await drawer.getByRole('button', { name: 'Add Film school · Framing to the group queue' }).click();
+  await addEpisode('S2E4').click();
   await until(() => count('Queue') === 1);
   assert.deepEqual(requests.find(row => row.route === '/SyncPlay/Queue').body.ItemIds, [episode.Id]);
   await drawer.getByText(/Waiting for the server to confirm/).waitFor();
@@ -180,6 +185,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   const roomSize = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 568 });
   const rows = drawer.locator('ol li'), current = rows.first().locator('.member');
+  await rows.nth(1).getByRole('button', { name: 'Queue item 2 · Film school · S2E4 · Framing', exact: true }).waitFor();
   await rows.nth(2).locator('.list-more').waitFor();
   const colors = node => [getComputedStyle(node).color, getComputedStyle(node).backgroundColor];
   const selectedColors = await current.evaluate(colors);

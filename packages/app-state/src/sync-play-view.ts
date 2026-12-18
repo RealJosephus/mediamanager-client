@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
-import type { message } from '@mediamanager/i18n';
-import type { SourceCardPage, SourceMediaCard, SourceCatalogEntry, SourceSyncGroup, SyncAction, SyncQueueEntry } from '@mediamanager/plugin-sdk';
+import { message } from '@mediamanager/i18n';
+import type { SourceCardPage, SourceMediaCard, SourceSyncGroup, SyncAction, SyncQueueEntry } from '@mediamanager/plugin-sdk';
+import { mediaHeading } from './video.ts';
 import type { LibraryMovie } from './library.ts';
 import type { SyncPlayRoom } from './sync-play.ts';
 
@@ -59,6 +60,15 @@ const repeatLabels = { none: 'library:groupRepeatNone', one: 'library:groupRepea
 const nextRepeat = { none: 'one', one: 'all', all: 'none' } as const;
 const queuePageSize = 12;
 
+export function syncItemAction(item: SourceMediaCard | LibraryMovie, inSeries = false) {
+  const { heading, subtitle, text } = mediaHeading(item);
+  const series = 'kind' in item && item.kind === 'series';
+  return {
+    label: message(series ? 'library:groupEpisodes' : 'library:groupAdd', { name: text }),
+    title: inSeries && subtitle || heading, detail: inSeries ? undefined : subtitle,
+  };
+}
+
 export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visible: boolean, seed?: LibraryMovie) {
   const state = useSyncExternalStore(room.subscribe, room.snapshot);
   const [groups, setGroups] = useState<readonly SourceSyncGroup[]>([]);
@@ -114,7 +124,7 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
         try {
           const item = await api.details(id, room.slotId);
           if (active && item.slotId === room.slotId) {
-            names.current.set(id, item.title);
+            names.current.set(id, mediaHeading(item).text);
             updateTitles(previous => previous + 1);
           }
         } catch { /* An unavailable title still has a selectable queue occurrence. */ }
@@ -130,7 +140,7 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
     void api.details(playback.entry.itemId, room.slotId).then(movie => {
       if (!active || !playback.active) return;
       if (movie.slotId !== room.slotId) { playback.failed(); return; }
-      names.current.set(playback.entry.itemId, movie.title);
+      names.current.set(playback.entry.itemId, mediaHeading(movie).text);
       setDetail({ revision: playback.revision, movie });
     }, () => { if (active) playback.failed(); });
     return () => { active = false; };
@@ -157,19 +167,21 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
     try {
       const page = await api.search(term.trim(), offset, room.slotId, series?.id);
       if (searchVersion.current !== version) return;
-      for (const entry of page.entries) if (entry.kind !== 'series') names.current.set(entry.id, entry.title);
-      setResults(previous => ({ ...page, entries: offset ? [...previous?.entries ?? [], ...page.entries] : page.entries }));
+      const entries = page.entries.map(entry => series && entry.kind === 'episode' && !entry.seriesName
+        ? { ...entry, seriesName: series.title } : entry);
+      for (const entry of entries) if (entry.kind !== 'series') names.current.set(entry.id, mediaHeading(entry).text);
+      setResults(previous => ({ ...page, entries: offset ? [...previous?.entries ?? [], ...entries] : entries }));
     } catch { if (searchVersion.current === version) setReadError(true); }
     finally { if (searchVersion.current === version) setSearching(false); }
   }
   function send(action: SyncAction) { void room.request(action).catch(() => {}); }
-  function add(item: Pick<SourceCatalogEntry, 'id' | 'title'>) {
-    names.current.set(item.id, item.title);
+  function add(item: SourceMediaCard | LibraryMovie) {
+    names.current.set(item.id, mediaHeading(item).text);
     send(state.entries.length ? { type: 'append', itemIds: [item.id] }
       : { type: 'setQueue', itemIds: [item.id], position: 0, index: 0 });
   }
   function queueItem(entry: SyncQueueEntry, index: number, t: typeof message) {
-    const title = names.current.get(entry.itemId) ?? (seed?.id === entry.itemId ? seed.title : undefined);
+    const title = names.current.get(entry.itemId) ?? (seed?.id === entry.itemId ? mediaHeading(seed).text : undefined);
     const position = t('library:groupQueueItem', { number: index + 1 });
     return { title, label: title ? position + ' · ' + title : position };
   }

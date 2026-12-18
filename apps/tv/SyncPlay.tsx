@@ -7,7 +7,7 @@ import type { LibraryMovie, LibraryStream } from '@mediamanager/app-state/librar
 import { subtitleTitles } from '@mediamanager/app-state/video';
 import type { GroupPlayback, SyncPlayRoom } from '@mediamanager/app-state/sync-play';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
-import { syncStateLabel, useSyncPlayView, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
+import { syncItemAction, syncStateLabel, useSyncPlayView, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action, LibraryHeading, actionListContent } from './Action';
 import type { openLibrary } from './library';
@@ -67,15 +67,14 @@ export function SyncPlay({ hub, slot, seed, insets, close, api, room, visible, o
           <Action disabled={view.blocked} label={t('library:groupRemove')} press={() => view.send({ type: 'remove', queueId: entry.queueId })} />
         </View>)}
         {view.moreQueue && <Action label={t('library:groupMoreQueue')} press={view.showMoreQueue} />}
-        {seed && <Action disabled={view.blocked} label={t('library:groupAdd', { name: seed.title })} press={() => view.add(seed)} />}
+        {seed && <Action disabled={view.blocked} label={syncItemAction(seed).label} press={() => view.add(seed)} />}
         <TextInput className={inputStyle} accessibilityLabel={t('library:groupSearch')} placeholder={t('library:groupSearch')}
           value={view.term} onChangeText={view.setTerm} onSubmitEditing={() => void view.search()} />
         <Action label={t('library:search')} disabled={view.searching || !view.term.trim()} press={() => void view.search()} />
         {view.show && <Action label={t('library:groupResults')} press={view.backToResults} />}
         {view.searching && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
-        {view.results?.entries.map(entry => <Action key={entry.id} disabled={view.blocked}
-          label={entry.kind === 'series' ? t('library:groupEpisodes', { name: entry.title })
-            : t('library:groupAdd', { name: [entry.seriesName ?? view.show?.title, entry.title].filter(Boolean).join(' · ') })}
+        {view.results?.entries.map(entry => <Action key={entry.id} disabled={view.blocked || entry.kind !== 'series' && (!entry.playable || entry.missing)}
+          label={syncItemAction(entry).label}
           press={() => view.selectResult(entry)} />)}
         {view.results && !view.results.entries.length && !view.searching &&
           <Text className="text-secondary text-lg">{t('library:groupNoMatches')}</Text>}

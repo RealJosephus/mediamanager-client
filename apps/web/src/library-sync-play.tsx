@@ -4,7 +4,7 @@ import type { SyncAction } from '@mediamanager/plugin-sdk';
 import { useMessages } from '@mediamanager/i18n/react';
 import { cardIcon } from '@mediamanager/app-state/home';
 import type { SyncPlayRoom } from '@mediamanager/app-state/sync-play';
-import { syncStateLabel, useSyncPlayView, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
+import { syncItemAction, syncStateLabel, useSyncPlayView, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import { fitDialog, useModal } from './modal';
 import { EmptyState } from './empty-state';
@@ -119,7 +119,7 @@ function RoomControls({ room, view, seed, close }: { room: SyncPlayRoom; view: R
         </li>;
       })}</ol>}
       {view.moreQueue && <button className="secondary" onClick={view.showMoreQueue}>{t('library:groupMoreQueue')}</button>}
-      {seed && <button className="secondary" onClick={() => view.add(seed)}>{t('library:groupAdd', { name: seed.title })}</button>}
+      {seed && <button className="secondary" onClick={() => view.add(seed)}>{syncItemAction(seed).label}</button>}
       <form className="library-search" onSubmit={event => { event.preventDefault(); focusResult(false); void view.search(); }}>
         <LibrarySearchFields ref={field} label={t('library:groupSearch')} value={view.term} onChange={view.setTerm}
           submitDisabled={view.searching || !view.term.trim()} />
@@ -127,12 +127,10 @@ function RoomControls({ room, view, seed, close }: { room: SyncPlayRoom; view: R
       {view.show && <LibraryHeading dialog title={view.show.title} action={{ ref: back, label: t('library:groupResults'), run: view.backToResults }} />}
       {view.searching && <p role="status">{t('library:loading')}</p>}
       {view.results && <ul ref={results}>{view.results.entries.map((entry, index) => {
-        const series = entry.kind === 'series', parent = entry.seriesName ?? view.show?.title;
-        const label = series ? t('library:groupEpisodes', { name: entry.title })
-          : t('library:groupAdd', { name: [parent, entry.title].filter(Boolean).join(' · ') });
+        const series = entry.kind === 'series', { label, title, detail } = syncItemAction(entry, !!view.show);
         return <li key={entry.id}>
-          <ListOption icon={cardIcon[entry.kind]} action={series ? 'chevron-right' : 'plus'} label={entry.title}
-            detail={parent !== view.show?.title ? parent : undefined} aria-label={label} title={label} disabled={!series && (!entry.playable || entry.missing)}
+          <ListOption icon={cardIcon[entry.kind]} action={series ? 'chevron-right' : 'plus'} label={title} detail={detail}
+            aria-label={label} title={label} disabled={!series && (!entry.playable || entry.missing)}
             onClick={() => {
               if (series) returnIndex.current = index;
               view.selectResult(entry);
