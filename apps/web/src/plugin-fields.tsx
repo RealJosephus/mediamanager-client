@@ -4,7 +4,7 @@ import { useId, useLayoutEffect, type RefObject } from 'react';
 import { SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { ruleFileLimit, type UiFieldValue } from '@mediamanager/plugin-sdk';
 import { CredentialField, FieldError } from './credential-field';
-import { Modal } from './modal';
+import { Modal, revealFormControl } from './modal';
 import { ChoiceMenu, MultiChoiceMenu, NumberStepper, SettingSwitch } from './selection-controls';
 
 export { defaultValuesForSchema } from '@mediamanager/plugin-sdk';
@@ -133,8 +133,11 @@ export function useConnectionFeedback(form: RefObject<HTMLFormElement | null>, b
       const field = node.querySelector<HTMLElement>('[aria-invalid=true]');
       const section = field?.closest('details');
       if (section) section.open = true;
-      field?.focus({ preventScroll: true });
-      (field?.closest('.login-field, .schema-section') ?? node.querySelector('[role=alert]'))?.scrollIntoView({ block: 'nearest' });
+      if (field) {
+        field.focus({ preventScroll: true });
+        if (field instanceof HTMLInputElement && field.type === 'password') field.select();
+        revealFormControl(field);
+      } else node.querySelector('[role=alert]')?.scrollIntoView({ block: 'nearest' });
     } else if (failure) node.querySelector('.login-error')?.scrollIntoView({ block: 'nearest' });
   }, [form, busy, issue, failure]);
 }

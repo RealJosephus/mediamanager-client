@@ -65,6 +65,24 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
   }, [ref, trigger, visible]);
 }
 
+/** Keep a connection error with its input when the keyboard leaves only part of the form visible. */
+export function revealFormControl(field: Element) {
+  const body = field.closest<HTMLElement>('.connection-body');
+  const hint = field.getAttribute('aria-describedby');
+  const error = body && hint && field.ownerDocument.getElementById(hint);
+  if (!body || !error || !body.contains(error) || !field.matches('[aria-invalid=true]')) {
+    field.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    return;
+  }
+  const view = body.getBoundingClientRect(), input = field.getBoundingClientRect(), end = error.getBoundingClientRect().bottom;
+  const label = field instanceof HTMLInputElement && field.labels?.[0];
+  const start = label && end - label.getBoundingClientRect().top <= view.height ? label.getBoundingClientRect().top : input.top;
+  if (view.height && (start < view.top || end > view.bottom)) {
+    const inset = Math.max(0, (view.height - (end - start)) / 2);
+    body.scrollTop += (start - view.top - inset) * body.offsetHeight / view.height;
+  }
+}
+
 export function fitDialog(dialog: HTMLDialogElement, sheetBelow?: number) {
   const viewport = window.visualViewport;
   function resize() {
@@ -85,7 +103,7 @@ export function fitDialog(dialog: HTMLDialogElement, sheetBelow?: number) {
     if (focused?.closest('dialog') !== dialog || header?.contains(focused)) return;
     // Forms with custom headers can shrink around the keyboard after focus has already moved.
     if (focused.matches('input, textarea, [contenteditable=true]') || header && focused.matches(':focus-visible, [data-gamepad] :focus')) {
-      focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      revealFormControl(focused);
     }
   }, dialog, header);
   window.addEventListener('resize', resize);

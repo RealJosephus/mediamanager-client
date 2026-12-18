@@ -1121,7 +1121,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       disabled={busy} onClick={() => togglePlugin(plugin.id, true)}>{plugin.name}</button>)}
   </div> : <ServerLogin key={JSON.stringify([renewing?.slotId, enabledPlugins.map(p => p.id)])}
     plugins={enabledPlugins} locale={locale} renewing={renewing} connected={connected} busy={busy} challenge={codePanel}
-    error={error && t(error)} clearError={() => setError(undefined)}
+    error={error} clearError={() => setError(undefined)}
     allowCode={!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId))}
     detect={url => source.current!.call('detectSource', url)} connect={connectSource} />;
 

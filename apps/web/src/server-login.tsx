@@ -1,11 +1,13 @@
 import type { ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { schemaFieldError, schemaText } from '@mediamanager/app-state/schema-fields';
 import { useMessages } from '@mediamanager/i18n/react';
-import { pluginInputValues, type UiFieldValue, type UiSchemaDocument } from '@mediamanager/plugin-sdk';
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { MessageKey } from '@mediamanager/i18n';
+import { isUiFieldVisible, pluginInputValues, type UiFieldValue, type UiSchemaDocument } from '@mediamanager/plugin-sdk';
+import { useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { createDeviceId, type ConnectSlotRequest, type RegisteredSourcePluginInfo } from './library-source';
 import { defaultValuesForSchema, PluginFields, useConnectionFeedback, type PluginFieldValues } from './plugin-fields';
 import { FieldError } from './credential-field';
+import { revealFormControl } from './modal';
 import { ChoiceMenu } from './selection-controls';
 import { Icon } from './icon';
 
@@ -32,7 +34,7 @@ function partition(schema: UiSchemaDocument, advanced: boolean) {
 export function ServerLogin({ plugins, locale, renewing, connected, busy, error, challenge, allowCode, clearError,
   detect, connect }: {
   plugins: Plugin[]; locale: string; renewing?: ProfileRenewal; connected: boolean; busy: boolean;
-  error?: string; challenge?: ReactNode; allowCode: boolean; clearError(): void;
+  error?: MessageKey; challenge?: ReactNode; allowCode: boolean; clearError(): void;
   detect(address: string): Promise<Match | undefined>; connect(request: ConnectSlotRequest, code: boolean): void;
 }) {
   const t = useMessages(), id = useId();
@@ -41,7 +43,8 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
   const [result, identify] = useState<string>(), [checking, check] = useState(false);
   const [serverName, setServerName] = useState<string>();
   const [waiting, wait] = useState(false), [invalid, invalidate] = useState(false);
-  const [issue, report] = useState<{ id: string; message: string }>();
+  const [invalidField, report] = useState<{ id: string; message: string }>();
+  const [review, reviewAddress] = useReducer(value => value + 1, 0);
   const pending = useRef<{ address: string; request: Promise<Match | undefined> }>(undefined);
   const plugin = plugins.find(item => item.id === (manual ?? result)) ?? automatic ?? plugins[0]!;
   const [values, set] = useState<PluginFieldValues>(() => ({ ...defaultValuesForSchema(plugin.uiSchema),
@@ -53,9 +56,25 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
   const advanced = useRef<HTMLDetailsElement>(null);
   const locked = busy || waiting;
   const schema = plugin.uiSchema;
+  const inputs = useMemo(() => ({ ...defaultValuesForSchema(schema), ...values }), [schema, values]);
   const endpoint = plugin.serverProduct && schema?.sections.flatMap(section => section.fields).find(field => field.id === 'address');
   const current = typeof values.address === 'string' ? values.address : '';
   const failed = !manual && result === '';
+  const issue = useMemo(() => {
+    if (error !== 'library:loginError') return invalidField;
+    const field = schema?.sections.flatMap(section => section.fields).find(field =>
+      field.autocomplete === 'current-password' && isUiFieldVisible(field, inputs));
+    return field && { id: field.id, message: t(error) };
+  }, [schema, inputs, error, invalidField, t]);
+  const failure = error && !issue ? t(error) : undefined;
+
+  // Only an explicit submission may interrupt editing. A background probe never takes focus.
+  useLayoutEffect(() => {
+    const input = address.current;
+    if (!review || !input?.getClientRects().length || input.disabled) return;
+    input.focus({ preventScroll: true });
+    revealFormControl(input);
+  }, [review]);
 
   // Detection can insert a sign-in method below the alias after the keyboard has already opened.
   useLayoutEffect(() => {
@@ -75,7 +94,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
     return () => { cancelAnimationFrame(frame); pending.current = undefined; };
   }, [renewing, challenge != null]);
 
-  useConnectionFeedback(form, locked, issue, error);
+  useConnectionFeedback(form, locked, issue, failure);
 
   function clear() { report(undefined); clearError(); }
   function change(key: string, value: UiFieldValue) {
@@ -99,7 +118,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
     const url = serverAddress(value);
     if (!url) { invalidate(true); return; }
     if (pending.current?.address === url) return pending.current;
-    check(true);
+    identify(undefined); check(true);
     const request = detect(url).catch(() => undefined);
     const entry = pending.current = { address: url, request };
     void request.then(found => {
@@ -120,15 +139,16 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
     let target = plugin;
     let detectedName = serverName;
     const url = endpoint ? serverAddress(current) : undefined;
-    if (endpoint && !url) { invalidate(true); address.current?.focus(); return; }
+    if (endpoint && !url) { invalidate(true); reviewAddress(); return; }
     if (url && !manual && !result) {
       const entry = probe(url)!;
       wait(true);
       const found = await entry.request;
       wait(false);
-      if (!found || pending.current !== entry) return;
+      if (!found) { reviewAddress(); return; }
+      if (pending.current !== entry) return;
       // Show a corrected API base before credentials are sent to it.
-      if (found.address !== url) { address.current?.focus(); return; }
+      if (found.address !== url) { reviewAddress(); return; }
       const match = plugins.find(item => item.id === found.id);
       if (!match || !form.current) return;
       target = match;
@@ -142,7 +162,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
   }
 
   if (challenge) return challenge;
-  const props = { locale, busy: locked, values: { ...defaultValuesForSchema(schema), ...values }, change, validation: { issue },
+  const props = { locale, busy: locked, values: inputs, change, validation: { issue },
     scope: endpoint ? 'server' : plugin.id };
   const extra = endpoint && schema ? partition(schema, true) : undefined;
   const picker = <ChoiceMenu<string> label={t('library:sourcePlugin')} hideLabel={!!endpoint}
@@ -176,12 +196,12 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
           const url = serverAddress(current);
           if (!url) { invalidate(true); return; }
           if (current !== url) change('address', url);
-          if (!manual) void probe(url);
+          if (!manual && !failed) void probe(url);
         }}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           event.preventDefault();
-          if (!serverAddress(current)) invalidate(true);
+          if (!serverAddress(current)) { invalidate(true); reviewAddress(); }
           else form.current?.querySelector<HTMLInputElement>('.login-credentials input')?.focus();
         }} />
       <div className="server-address-status">
@@ -212,7 +232,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
         value={alias} placeholder={serverName} onChange={event => rename(event.target.value)} /></label>}
       {extra && (manual || result) && <PluginFields {...props} schema={extra} />}
     </details>}
-    {error && <p role="alert" className="login-error"><Icon name="warning" size={17} />{error}</p>}
+    {failure && <p role="alert" className="login-error"><Icon name="warning" size={17} />{failure}</p>}
     <div className="login-actions">
       <button className="primary" disabled={locked}>{locked ? <span role="status">{t(waiting ? 'library:detecting' : 'library:connecting')}</span>
         : t(renewing ? 'home:reconnect' : connected ? 'library:addSource' : 'library:signIn')}</button>

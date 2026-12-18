@@ -542,7 +542,7 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
   dialog.modal.mm-connect-wizard > .library-page-head { padding-block: 4px; }
   .mm-connect-wizard .library-page-title { padding-block: 0; }
   .mm-connect-wizard .server-login.connection-form, .mm-connect-wizard .connection-form .schema-section { gap: 10px; }
-  .mm-connect-wizard .server-address:has(.server-address-status:empty) { margin-block-end: 0; }
+  .mm-connect-wizard .server-address:has(.server-address-status) { margin-block-end: 0; }
   .mm-connect-wizard .server-address-status:empty { display: none; }
 }
 

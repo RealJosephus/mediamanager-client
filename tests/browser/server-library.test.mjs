@@ -47,6 +47,61 @@ for (const engine of [chromium, webkit]) {
     { timeout: 90000 }, t => playFromLibrary(t, engine, multiMp4));
 }
 
+test('only an explicit sign-in brings an unknown or corrected address back above the keyboard', async t => {
+  const player = await listen(t, await createPlayerServer());
+  const requests = [];
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    requests.push([req.method, req.url]);
+    if (req.url.startsWith('/unknown/')) await blocked;
+    if (req.url === '/System/Info/Public') {
+      return res.end(JSON.stringify({ ProductName: 'MediaManager', ServerName: 'Screen room' }));
+    }
+    res.writeHead(404).end();
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser, { viewport: { width: 568, height: 240 }, hasTouch: true });
+  await page.goto(player);
+  await page.getByRole('button', { name: 'Media library' }).click();
+  const url = page.getByLabel('Server URL'), username = page.getByLabel('Username');
+  const submit = page.getByRole('button', { name: 'Sign in', exact: true });
+  await url.fill(api + '/unknown');
+  await url.press('Enter');
+  await username.fill('Ava');
+  release();
+  const error = page.getByRole('alert').filter({ hasText: 'identify the server' });
+  await error.waitFor();
+  assert.ok(await username.evaluate(field => field === document.activeElement));
+  await submit.click();
+  await url.and(page.locator(':enabled:focus[aria-invalid=true]')).waitFor();
+  for (const height of [240, 168]) {
+    await page.setViewportSize({ width: 568, height });
+    await page.waitForFunction(() => {
+      const field = document.activeElement;
+      const area = field.closest('.connection-body')?.getBoundingClientRect();
+      const hint = document.getElementById(field.getAttribute('aria-describedby'))?.getBoundingClientRect();
+      return area && hint && field.getBoundingClientRect().top >= area.top && hint.bottom <= area.bottom;
+    });
+  }
+  const count = requests.length;
+  await page.getByRole('button', { name: /^Source plugin/ }).click();
+  await page.getByRole('option', { name: 'Detect automatically' }).waitFor();
+  await page.keyboard.press('Escape');
+  await url.fill(api + '/emby');
+  await submit.click();
+  await page.getByText('Screen room', { exact: true }).waitFor();
+  await url.and(page.locator(':enabled:focus')).waitFor();
+  assert.equal(await url.inputValue(), api + '/');
+  assert.equal(await username.inputValue(), 'Ava');
+  assert.equal(await error.count(), 0);
+  assert.ok(requests.every(([method]) => method === 'GET'));
+  assert.ok(requests.slice(count).every(([, path]) => !path.startsWith('/unknown/')));
+});
+
 test('previews indexed library video with one bounded Range and leaves the paused movie in place', { timeout: 90000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'mm-library-cues-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -2229,6 +2284,11 @@ async function playFromLibrary(t, engine, format) {
   await page.getByLabel('Password').fill('incorrect');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByText('The server did not accept the username or password.').waitFor();
+  await page.waitForFunction(() => {
+    const input = document.activeElement;
+    return input.matches('input[type=password][aria-invalid=true]') && input.selectionStart === 0 &&
+      input.selectionEnd === input.value.length;
+  });
   await page.getByLabel('Password').fill('');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
