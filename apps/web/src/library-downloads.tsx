@@ -1,8 +1,8 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { formatMeasurement } from '@mediamanager/i18n';
+import { formatProgressPercent } from '@mediamanager/i18n';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { accountChoices } from '@mediamanager/app-state/accounts';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, LibraryMovie, openLibrarySource } from './library-source';
 import type { DownloadEntry, DownloadItem } from './offline-media';
@@ -13,7 +13,7 @@ import { ChoiceMenu } from './selection-controls';
 import { Confirmation } from './modal';
 import { IconButton, LibraryHeading } from './library-heading';
 import { formatBytes } from './download-size';
-import { EmptyState, RetryNotice } from './empty-state';
+import { EmptyState, InlineError, RetryNotice } from './empty-state';
 import { MediaProgress } from './media-progress';
 import { Icon } from './icon';
 import { MediaFileList, MediaFileRow, MediaFileStatus } from './media-file-list';
@@ -60,6 +60,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
   const [removeFailed, setRemoveFailed] = useState(false);
   const closeButton = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const listId = useId();
   const reveal = useRef(target);
   useLayoutEffect(() => {
     const item = reveal.current;
@@ -81,6 +82,8 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     void work.catch(() => { if (active.current) setActionFailed(key); }).finally(() => { if (active.current) void refresh(); });
   }
   const selected = entries?.findIndex(entry => entry.removalRevision === confirm?.removalRevision) ?? -1;
+  const toRemove = entries?.[selected] ?? confirm;
+  const storedBytes = toRemove?.error === 'missing' ? 0 : toRemove?.bytes ?? 0;
   const removed = useRef<{ index: number; revision: string } | null>(null);
   useLayoutEffect(() => {
     const target = removed.current;
@@ -120,20 +123,21 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
         {loadFailed ? <RetryNotice emptyIcon="download" message={t('library:downloadError')} pending={retrying} retry={retry} />
           : !entries || starting && !entries.length ? <p role="status">{t('library:loading')}</p>
           : !entries.length ? !startFailed && <EmptyState icon="download" title={t('library:noDownloads')} />
-          : <MediaFileList ref={list} className="download-list">{entries.map(entry => {
+          : <MediaFileList ref={list} className="download-list">{entries.map((entry, index) => {
             const { item, bytes, total, state, error } = entry;
             const key = JSON.stringify([item.itemId, item.versionId]);
             const ready = state === 'ready';
             const running = transferring(entry);
-            const edition = item.edition !== item.title && item.edition;
-            const name = edition ? item.title + ' · ' + edition : item.title;
-            const partial = !ready && !!total && bytes < total;
+            const id = listId + '-' + index;
+            const problem = error ? t(failure[error]) : actionFailed === key ? t('library:downloadError') : undefined;
+            const description = problem ? id + ' ' + id + '-error' : id;
+            const partial = !ready && error !== 'missing' && !!total && bytes < total;
             const showBar = running || partial && bytes > 0;
-            const label = t(ready ? 'library:playOffline' : running ? 'common:pause' : 'library:resumeDownload');
+            const label = t(ready ? 'library:playOffline' : running ? 'common:pause' : error ? 'common:retry' : 'library:resumeDownload');
             return <MediaFileRow key={key} itemKey={key} data-state={state} aria-busy={opening === key}
-              title={item.title} subtitle={item.edition} toggleOnly={!ready}
+              title={item.title} subtitle={item.edition} toggleOnly={!ready} labelId={id}
               artwork={ready ? undefined : <Icon name={running ? 'pause' : error ? 'reload' : 'download'} size={20} />}
-              action={{ title: label, 'aria-label': label, 'aria-description': name, 'aria-disabled': !!opening,
+              action={{ title: label, 'aria-label': label, 'aria-describedby': description, 'aria-disabled': !!opening,
                 onClick: () => {
                   if (opening) return;
                   if (ready) {
@@ -145,22 +149,22 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
                     manage(key, running ? source.call('pauseDownload', item) : source.call('resumeDownload', item));
                   }
                 } }}
-              accessory={<IconButton icon="trash" aria-disabled={!!opening} label={t(ready ? 'library:removeDownload' : 'library:cancelDownload')}
-                aria-description={name} onClick={() => { setRemoveFailed(false); setConfirm(entry); }} />}>
-              <MediaFileStatus bytes={bytes} total={ready ? undefined : total}>
-                {t(downloadStatus[state])}{partial && <> <bdi>{formatMeasurement(bytes / total, formatLocale, 0, 'percent')}</bdi></>}
-              </MediaFileStatus>
+              accessory={<IconButton icon="trash" className="download-remove" aria-disabled={!!opening} label={t(ready ? 'library:removeDownload' : 'library:cancelDownload')}
+                aria-describedby={description} onClick={() => { setRemoveFailed(false); setConfirm(entry); }} />}
+              feedback={problem && <InlineError id={id + '-error'} role={error ? 'status' : 'alert'}>{problem}</InlineError>}>
+              {(!error || error !== 'missing' && (bytes > 0 || !!total)) && <MediaFileStatus bytes={bytes} total={ready ? undefined : total}>
+                {!error && t(downloadStatus[state])}{partial && <> <bdi dir="ltr">{formatProgressPercent(bytes / total, formatLocale)}</bdi></>}
+              </MediaFileStatus>}
               {showBar && <MediaProgress label={t('library:downloadProgress')} value={bytes} total={state === 'preparing' ? null : total} />}
-              {error && <span role="status">{t(failure[error])}</span>}
-              {!error && actionFailed === key && <span role="alert">{t('library:downloadError')}</span>}
             </MediaFileRow>;
           })}</MediaFileList>}
-        {confirm && <Confirmation title={t(confirm.state === 'ready' ? 'library:confirmRemoveDownload' : 'library:confirmCancelDownload')}
+        {confirm && <Confirmation title={t(confirm.state === 'ready' ? 'library:confirmRemoveDownload'
+          : storedBytes ? 'library:confirmCancelDownload' : 'library:cancelDownload')}
           cancelLabel={t('library:keepDownload')} busy={removing} onCancel={() => setConfirm(undefined)}
           action={{ label: t(confirm.state === 'ready' ? 'library:removeDownload' : 'library:cancelDownload'), danger: true, disabled: selected < 0, run: remove }}>
           <p><bdi>{accounts.find(choice => choice.value === slot.slotId)?.label}</bdi></p>
           <p><bdi>{confirm.item.title}</bdi>{confirm.item.edition !== confirm.item.title && <> · <bdi>{confirm.item.edition}</bdi></>}
-            {' · '}<bdi>{formatBytes(entries?.[selected]?.bytes ?? confirm.bytes, formatLocale)}</bdi></p>
+            {storedBytes > 0 && <> · <bdi>{formatBytes(storedBytes, formatLocale)}</bdi></>}</p>
           {!removing && (selected < 0 || removeFailed) && <p role="alert">
             {t(selected < 0 ? 'library:downloadChanged' : 'library:downloadError')}</p>}
         </Confirmation>}

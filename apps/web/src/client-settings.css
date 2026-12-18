@@ -474,11 +474,11 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
 }
 @keyframes mm-detect-spin { to { transform: rotate(360deg); } }
 [data-reduced-motion] .server-detect-spinner { animation: none; border-right-color: currentColor; }
-:where(html:not([data-reduced-motion])) :is(.server-name, .server-probing, .server-address-error) {
+:where(html:not([data-reduced-motion])) :is(.server-name, .server-probing, .connection-form .mm-inline-error) {
   animation: settings-enter 140ms ease-out;
 }
 .connection-form .schema-section { gap: var(--mm-space-lg); }
-.connection-form .schema-section:has(> .server-address-error) { gap: .35rem; }
+.connection-form .schema-section:has(> .mm-inline-error) { gap: .35rem; }
 .connection-form input {
   font-size: 15px; color: var(--mm-ink); border-color: var(--mm-hairline); background: var(--mm-surface-2);
   border-radius: var(--mm-radius-sm); scroll-margin-block: 32px 78px;
@@ -508,10 +508,6 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
 .login-options:has(.schema-section) > label input { scroll-margin-block-end: calc(78px + var(--control-height)); }
 .login-options .setting-switch { width: 100%; text-align: start; }
 .connection-form [role=alert] { margin: 0; font-size: 13px; font-weight: 400; line-height: 1.45; }
-.server-address-error {
-  display: flex; align-items: flex-start; gap: 6px; color: var(--mm-status-err-fg);
-}
-.server-address-error svg { flex: none; margin-block-start: 2px; }
 .login-error {
   padding: 10px 12px; background: var(--mm-surface-2); border-radius: var(--mm-radius-sm);
   border: 1px solid color-mix(in srgb, var(--mm-status-err-fg) 36%, var(--mm-hairline));

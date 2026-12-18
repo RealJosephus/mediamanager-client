@@ -1,10 +1,14 @@
 .download-page { display: flow-root; }
 .download-list .download-toggle { border-radius: 50%; color: var(--mm-ink); background: var(--mm-surface-2); }
-.download-list .mm-icon-button:last-child:enabled:hover { color: var(--mm-status-err-fg); }
-.download-list .media-file-label > [role] { color: var(--mm-status-err-fg); }
+.download-list .download-remove:enabled:hover { color: var(--mm-status-err-fg); }
+.download-list .mm-inline-error {
+  grid-column: 1 / -1; padding-inline: var(--mm-space-xs); font-size: 13px; line-height: 1.45;
+}
 .download-list .media-file-label progress { margin-block: 4px; }
 .download-list :is([data-state=paused], [data-state=failed]) progress { color: var(--mm-ink-secondary); }
 @media (max-height: 479px) {
-  .download-list .media-file-row { padding-block: var(--mm-space-xs); }
+  .download-list .media-file-row { padding-block: var(--mm-space-xs); row-gap: var(--mm-space-xs); }
   .download-list .media-file-label { gap: 1px; }
+  .download-list .media-file-label progress { margin-block: 2px; }
+  .download-list .media-file-row:has(.mm-inline-error) strong { -webkit-line-clamp: 1; }
 }

@@ -12,12 +12,12 @@ export function MediaFileList({ ref, className, children }: {
 }
 
 /** Only the transfer control toggles pause. A playable file opens across its full row. */
-export function MediaFileRow({ itemKey, readerEntry, title, subtitle, artwork, action, toggleOnly, accessory, children, ...props }: {
+export function MediaFileRow({ itemKey, readerEntry, title, subtitle, artwork, action, toggleOnly, accessory, labelId, feedback, children, ...props }: {
   itemKey: string; readerEntry?: string;
   title: string; subtitle?: string; artwork?: ReactNode; action: ComponentProps<'button'>; toggleOnly?: boolean;
-  accessory?: ReactNode; children?: ReactNode;
+  accessory?: ReactNode; labelId?: string; feedback?: ReactNode; children?: ReactNode;
 } & Omit<ComponentProps<'li'>, 'title'>) {
-  const label = <span className="media-file-label">
+  const label = <span className="media-file-label" id={labelId}>
     <strong dir="auto" title={title}>{title}</strong>
     {subtitle && subtitle !== title && <bdi title={subtitle}>{subtitle}</bdi>}
     {children}
@@ -30,6 +30,7 @@ export function MediaFileRow({ itemKey, readerEntry, title, subtitle, artwork, a
     </button>
     {toggleOnly && label}
     {accessory}
+    {feedback}
   </li>;
 }
 

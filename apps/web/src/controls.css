@@ -643,6 +643,10 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 }
 [data-reorder-row][data-drop=before]::after { top: -1px; }
 [data-reorder-row][data-drop=after]::after { bottom: -1px; }
+.mm-inline-error {
+  display: flex; align-items: flex-start; gap: 6px; color: var(--mm-status-err-fg); overflow-wrap: anywhere;
+}
+.mm-inline-error svg { flex: none; margin-block-start: 2px; }
 .mm-empty-state[role] {
   display: grid; justify-items: center; align-content: center; gap: var(--mm-space-sm);
   margin: clamp(24px, 12vh, 128px) auto; max-width: 36rem; padding-inline: var(--mm-space-md);

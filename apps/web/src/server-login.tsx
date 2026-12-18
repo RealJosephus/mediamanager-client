@@ -6,7 +6,7 @@ import { isUiFieldVisible, pluginInputValues, type UiFieldValue, type UiSchemaDo
 import { useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { createDeviceId, type ConnectSlotRequest, type RegisteredSourcePluginInfo } from './library-source';
 import { defaultValuesForSchema, PluginFields, useConnectionFeedback, type PluginFieldValues } from './plugin-fields';
-import { FieldError } from './credential-field';
+import { InlineError } from './empty-state';
 import { revealFormControl } from './modal';
 import { ChoiceMenu } from './selection-controls';
 import { Icon } from './icon';
@@ -206,7 +206,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
         }} />
       <div className="server-address-status">
         {(invalid || failed)
-          ? <FieldError id={id + '-error'}>{t(invalid ? 'library:addressError' : 'library:unrecognizedServer')}</FieldError>
+          ? <InlineError id={id + '-error'}>{t(invalid ? 'library:addressError' : 'library:unrecognizedServer')}</InlineError>
           : checking
             ? <div className="server-probing" aria-live="polite"><span className="server-detect-spinner" aria-hidden="true" /><span>{t('library:detecting')}</span></div>
             : serverName

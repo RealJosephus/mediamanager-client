@@ -3,7 +3,7 @@ import type { ConnectionSlot, RegisteredPluginStatus } from '@mediamanager/host-
 import { useMessages } from '@mediamanager/i18n/react';
 import { createContext, useContext, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { TileGrid } from './tile-grid';
-import { FieldError } from './credential-field';
+import { InlineError } from './empty-state';
 import { FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { LocalShelves } from './local-shelves';
@@ -309,7 +309,7 @@ export function NetworkStreamModal({ open, onClose, onPlay }: {
         autoComplete="off" autoCapitalize="none" spellCheck={false} autoFocus required
         placeholder="https://example.org/live" onChange={() => setIssue(undefined)} />
       {issue
-        ? <FieldError id={description}>{issue}</FieldError>
+        ? <InlineError id={description}>{issue}</InlineError>
         : <p id={description} className="field-hint">{t('home:networkUrlHint')}</p>}
     </div>
   </InputPrompt>;

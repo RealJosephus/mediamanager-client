@@ -75,6 +75,7 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
         res.on('close', closed.resolve);
         return res.write(bytes.subarray(0, split));
       }
+      if (!decoder && downloads.length === 2) return res.writeHead(503).end();
       res.writeHead(206, { 'Content-Type': contentType, ETag: '"cut-1"', 'Content-Length': bytes.length - split,
         'Content-Range': `bytes ${split}-${bytes.length - 1}/${bytes.length}` });
       return res.end(bytes.subarray(split));
@@ -173,6 +174,26 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
     await button(second, 'Pause').click();
     await installStopped.promise;
     await button(second, 'Resume download').click();
+  } else {
+    const retry = button(second, 'Retry');
+    await retry.and(second.locator(':focus')).waitFor();
+    const failure = second.getByRole('status').filter({ hasText: 'Check your connection and try again.' });
+    await failure.waitFor();
+    assert.equal(await second.getByRole('progressbar', { name: 'Download progress' }).evaluate(node => node.value), split);
+    for (const action of [retry, button(second, 'Cancel download')]) {
+      const description = await action.evaluate(node => node.getAttribute('aria-describedby').split(' ')
+        .map(id => document.getElementById(id)?.textContent).join(' '));
+      assert.ok(description.includes(item.Name) && description.includes('Extended') && description.includes(await failure.textContent()));
+    }
+    for (const viewport of [{ width: 274, height: 488 }, { width: 568, height: 260 }]) {
+      await second.setViewportSize(viewport);
+      assert.ok(await failure.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return box.width > innerWidth * .72 && box.bottom <= document.querySelector('.home-bar nav').getBoundingClientRect().top;
+      }));
+    }
+    await retry.press('Enter');
+    await second.setViewportSize({ width: 320, height: 568 });
   }
   await button(second, 'Play offline').waitFor();
   assert.equal(await second.getByRole('progressbar', { name: 'Download progress' }).count(), 0);
@@ -185,8 +206,9 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   await button(second, 'Play offline').waitFor();
   assert.ok(await second.evaluate(async () => (await caches.keys()).some(name => name.startsWith('mediamanager-download-player:'))));
   assert.equal(await second.evaluate(async () => (await caches.keys()).some(name => name.startsWith('mediamanager-download-decoder:'))), decoder);
-  assert.deepEqual(downloads, [{ range: undefined, validator: undefined, search: '' },
-    { range: 'bytes=' + split + '-', validator: '"cut-1"', search: '' }]);
+  const first = { range: undefined, validator: undefined, search: '' };
+  const resume = { range: 'bytes=' + split + '-', validator: '"cut-1"', search: '' };
+  assert.deepEqual(downloads, decoder ? [first, resume] : [first, resume, resume]);
   await button(second, 'Search').click();
   const search = second.getByRole('searchbox', { name: 'Search your library' });
   await search.fill('extended');

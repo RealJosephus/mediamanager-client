@@ -4,11 +4,20 @@ import { test } from 'node:test';
 import { english, messageFields } from '../../packages/i18n/src/en.ts';
 import { localeLoaders } from '../../packages/i18n/src/locales.ts';
 import {
-  accountTrackSettings, applyLocaleEnvironment, createMediaCollator, formatMeasurement, formatWallClockTime, i18n, languageMatchesPreference,
+  accountTrackSettings, applyLocaleEnvironment, createMediaCollator, formatMeasurement, formatProgressPercent, formatWallClockTime, i18n, languageMatchesPreference,
   extensionLabels, headsetNotice, ruleTransferLabels, videoOutputNotice, preferredTracks, supportedLocaleCatalog, type TrackPreferences,
   inlineStep, localeTag, mediaLanguageName, mediaTrackLabel, message, metadataFallbackChain, orderMediaTracks, resolveCjkGlyphVariant,
   resolveFormatLocale, resolveMetadataLocale, textDirection, translateServerContractTerm,
 } from '../../packages/i18n/src/index.ts';
+
+test('progress reserves zero and completion for the actual endpoints in the selected locale', () => {
+  assert.deepEqual([0, .00001, .01, .335, .99, .99999, 1].map(n => formatProgressPercent(n, 'en-US')),
+    ['0%', '<1%', '1%', '34%', '99%', '>99%', '100%']);
+  for (const locale of ['de-DE', 'ar-EG']) {
+    assert.equal(formatProgressPercent(.001, locale), '<' + formatMeasurement(.01, locale, 0, 'percent'));
+    assert.equal(formatProgressPercent(.998, locale), '>' + formatMeasurement(.99, locale, 0, 'percent'));
+  }
+});
 
 test('track choices respect manual audio, forced captions, script and unconfigured server defaults', () => {
   const tracks = [

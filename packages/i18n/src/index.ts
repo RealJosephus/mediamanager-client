@@ -382,6 +382,14 @@ export function formatMeasurement(value: number, locale = resolvedUiLocale(), di
   }).format(value);
 }
 
+/** Reserve the two endpoints for transfers that have actually started or finished. */
+export function formatProgressPercent(ratio: number, locale = resolvedUiLocale()) {
+  const percent = (value: number) => formatMeasurement(value, locale, 0, 'percent');
+  if (ratio > 0 && ratio < 0.01) return '<' + percent(0.01);
+  if (ratio > 0.99 && ratio < 1) return '>' + percent(0.99);
+  return percent(Math.min(1, Math.max(0, ratio)));
+}
+
 function parseMediaLanguage(raw: string): { language: string; script?: string; region?: string } | undefined {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.toLowerCase() === 'und') return undefined;

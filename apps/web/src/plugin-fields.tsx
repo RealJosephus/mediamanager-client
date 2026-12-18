@@ -3,7 +3,8 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { useId, useLayoutEffect, type RefObject } from 'react';
 import { SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { ruleFileLimit, type UiFieldValue } from '@mediamanager/plugin-sdk';
-import { CredentialField, FieldError } from './credential-field';
+import { CredentialField } from './credential-field';
+import { InlineError } from './empty-state';
 import { Modal, revealFormControl } from './modal';
 import { ChoiceMenu, MultiChoiceMenu, NumberStepper, SettingSwitch } from './selection-controls';
 
@@ -25,7 +26,7 @@ const controls: FieldControls = {
   Input: function FieldInput({ label, value, disabled, change, multiline, field, issue }) {
     const t = useMessages(), id = useId();
     const invalid = issue ? { 'aria-invalid': true, 'aria-describedby': id + '-error' } : undefined;
-    const error = issue && <FieldError id={id + '-error'}>{issue}</FieldError>;
+    const error = issue && <InlineError id={id + '-error'}>{issue}</InlineError>;
     if (field?.kind === 'number') {
       const step = (direction: -1 | 1) => {
         const next = stepNumber(field, value, direction);

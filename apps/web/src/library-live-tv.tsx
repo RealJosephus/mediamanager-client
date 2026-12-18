@@ -5,9 +5,8 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceMediaCard, SourceChannelEntry, SourceEpgProgram, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { Icon } from './icon';
-import { FieldError } from './credential-field';
 import { focusAndReveal } from './gamepad-navigation';
-import { EmptyState, RetryNotice } from './empty-state';
+import { EmptyState, InlineError, RetryNotice } from './empty-state';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { Confirmation, DiscardChanges, Modal } from './modal';
@@ -238,7 +237,7 @@ function RecordingAction({ guide, action, label }: {
       onClick={() => action === 'cancel' ? guide.requestCancel() : action === 'save' ? void guide.save() : void guide.schedule(action === 'series')}>
       <span>{action === 'program' && <Icon name="clock" size={16} />}{pending ? t('library:loading') : label}</span>
     </button>
-    {submission?.error && <FieldError id={id}>{t(submission.error)}</FieldError>}
+    {submission?.error && <InlineError id={id}>{t(submission.error)}</InlineError>}
   </>;
 }
 
@@ -256,10 +255,10 @@ function TimerField({ field }: { field: LiveGuide['fields'][number] }) {
         aria-invalid={!field.valid} aria-describedby={field.valid ? undefined : id + '-error'}
         onChange={event => field.set(event.target.value)} />
     </NumberStepper>
-    {!field.valid && <FieldError id={id + '-error'}>
+    {!field.valid && <InlineError id={id + '-error'}>
       {!field.value ? t('fields:required') : Number(field.value) < field.min ? t('fields:minimum', { value: field.min })
         : t('library:timerRange', { min: field.min })}
-    </FieldError>}
+    </InlineError>}
   </div>;
 }
 

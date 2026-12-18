@@ -3,6 +3,10 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { ReactNode } from 'react';
 import { Icon } from './icon';
 
+export function InlineError({ id, children, role = 'alert' }: { id: string; children: string; role?: 'alert' | 'status' }) {
+  return <span className="mm-inline-error" role={role} id={id}><Icon name="warning" size={14} /><span>{children}</span></span>;
+}
+
 export function CatalogNotice({ message, pending, className, children, role = 'status' }: {
   message: ReactNode; pending?: boolean; className?: string; children: ReactNode; role?: 'status' | 'alert';
 }) {
