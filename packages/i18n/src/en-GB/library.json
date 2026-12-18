@@ -388,6 +388,7 @@
   "groupEpisodes": "Choose episodes of {name}",
   "groupResults": "Back to search results",
   "groupConfirmation": "Waiting for the server to confirm your change…",
+  "groupUpdateFailed": "The room couldn’t be updated.",
   "groupNoMatches": "No playable matches on this account.",
   "groupRefreshRoom": "Refresh room",
   "groupDenied": "This account no longer has access to the group.",

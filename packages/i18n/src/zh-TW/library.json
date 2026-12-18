@@ -388,6 +388,7 @@
   "groupEpisodes": "選擇 {name} 的劇集",
   "groupResults": "返回搜尋結果",
   "groupConfirmation": "等待伺服器確認更改…",
+  "groupUpdateFailed": "房間更新失敗，請重新整理。",
   "groupNoMatches": "此帳號沒有可播放的符合內容。",
   "groupRefreshRoom": "重新整理房間",
   "groupDenied": "此帳號已無權存取該群組。",

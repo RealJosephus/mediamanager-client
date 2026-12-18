@@ -388,6 +388,7 @@
   "groupEpisodes": "Folgen von {name} wählen",
   "groupResults": "Zurück zu Suchergebnissen",
   "groupConfirmation": "Warten auf Bestätigung der Änderung durch den Server…",
+  "groupUpdateFailed": "Der Raum konnte nicht aktualisiert werden.",
   "groupNoMatches": "Keine abspielbaren Treffer für dieses Konto.",
   "groupRefreshRoom": "Raum aktualisieren",
   "groupDenied": "Dieses Konto hat keinen Zugriff mehr auf die Gruppe.",

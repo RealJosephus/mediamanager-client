@@ -40,6 +40,7 @@ export function usePlayerAction(key: 'c' | 'd' | 'i', action?: () => void, ownSt
 }
 
 type Props = Partial<Record<Group, ReactNode>> & {
+  notices?: Partial<Record<Group, ReactNode>>;
   title: string; stage: Stage; leading?: ReactNode; files?: ReactNode; exitPlayback?(): void; exitImmersive?(): void; wake(): void;
   chapters?: readonly PlaybackChapter[];
   playback?: Omit<TransportProps, 'wake' | 'chapters' | 'header' | 'actions' | 'layout' | 'menuRef'>;
@@ -174,8 +175,11 @@ export function PlayerPanels(props: Props) {
     section.scrollTop = 0;
     const current = section.querySelector<HTMLElement>('[aria-current=true]');
     if (current) section.scrollTop = Math.max(0, current.getBoundingClientRect().top - section.getBoundingClientRect().top - 12);
-    if (!available.includes(active)) setActive('settings');
   }, [active, available]);
+  // A control can cease to exist on leaving immersive playback.
+  useLayoutEffect(() => {
+    if (active && !available.includes(active)) close();
+  }, [active, available, close]);
   useEffect(() => {
     if (!active) return;
     const host = stage.current!;
@@ -245,6 +249,7 @@ export function PlayerPanels(props: Props) {
         <button className="panel-button resize-panel" aria-expanded={expanded} aria-label={t(expanded ? 'player:reducePanel' : 'player:expandPanel')}
           onClick={() => setExpanded(!expanded)}><Icon name={expanded ? 'shrink' : 'expand'} size={20} /></button>
       </div>
+      {active && props.notices?.[active]}
       {order.map(group => <div data-group={group} key={group} hidden={active !== group}>
         {group === 'settings' && active === 'settings' && directory.length > 0 && <div className="player-directory">{directory.map(item =>
           <button key={item} data-go={item} onClick={() => open(item, true)}><Icon name={playerPanels[item].icon} size={20} /><span>{label(item)}</span>

@@ -388,6 +388,7 @@
   "groupEpisodes": "{name} のエピソードを選択",
   "groupResults": "検索結果に戻る",
   "groupConfirmation": "サーバーの変更確認を待っています…",
+  "groupUpdateFailed": "ルームを更新できませんでした。",
   "groupNoMatches": "このアカウントで再生できる検索結果はありません。",
   "groupRefreshRoom": "ルームを更新",
   "groupDenied": "このアカウントはグループにアクセスできなくなりました。",

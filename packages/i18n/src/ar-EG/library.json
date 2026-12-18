@@ -388,6 +388,7 @@
   "groupEpisodes": "اختيار حلقات {name}",
   "groupResults": "العودة إلى نتائج البحث",
   "groupConfirmation": "بانتظار تأكيد الخادم للتغيير…",
+  "groupUpdateFailed": "تعذّر تحديث الغرفة.",
   "groupNoMatches": "لا توجد نتائج قابلة للتشغيل بهذا الحساب.",
   "groupRefreshRoom": "تحديث الغرفة",
   "groupDenied": "لم يعد لهذا الحساب حق الوصول إلى المجموعة.",

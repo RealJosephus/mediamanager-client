@@ -19,7 +19,7 @@ export function IconButton({ icon, label, size = 20, className = '', badge, ...p
 /** One way out of the current level. A nested view goes back to its parent. */
 export function LibraryHeading({ ref, id, title, subtitle, cover, heading, action, dialog, children }: {
   ref?: Ref<HTMLElement>; id?: string;
-  title: string; subtitle?: string; cover?: ReactNode; heading?: Ref<HTMLHeadingElement>;
+  title: string; subtitle?: ReactNode; cover?: ReactNode; heading?: Ref<HTMLHeadingElement>;
   action: { label?: string; run: () => void; disabled?: boolean; icon?: keyof typeof navigationLabels; ref?: Ref<HTMLButtonElement> };
   dialog?: boolean; children?: ReactNode;
 }) {
@@ -35,7 +35,7 @@ export function LibraryHeading({ ref, id, title, subtitle, cover, heading, actio
     {cover}
     <div className="library-page-title">
       <Heading id={id} ref={heading} tabIndex={heading ? -1 : undefined} dir="auto" title={title}>{title}</Heading>
-      {subtitle && <bdi title={subtitle}>{subtitle}</bdi>}
+      {typeof subtitle === 'string' && subtitle ? <bdi title={subtitle}>{subtitle}</bdi> : subtitle}
     </div>
     {children}
     {dismiss && button}

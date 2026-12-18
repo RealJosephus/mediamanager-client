@@ -108,6 +108,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
           }
           if (route === '/SyncPlay/Join') { update('GroupJoined', group); queue(); return empty(); }
           if (route === '/SyncPlay/SetNewQueue') { queue(); return empty(); }
+          if (route === '/SyncPlay/Queue' && requests.filter(row => row.route === route).length === 2) return json({}, 503);
           if (route === '/SyncPlay/SetRepeatMode') { repeat = body.Mode; queue('RepeatMode'); return empty(); }
           if (route === '/SyncPlay/SetShuffleMode') { shuffle = body.Mode; queue('ShuffleMode'); return empty(); }
           if (route === '/SyncPlay/Leave') { update('GroupLeft', groupId); return empty(); }
@@ -311,6 +312,42 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   assert.equal(count('Join'), 0);
   await drawer.getByRole('button', { name: 'Rejoin group', exact: true }).click();
   await until(() => count('Join') === 1 && count('Ready') >= 3);
+  // Another member can change playback while the local user is editing the search.
+  await page.setViewportSize({ width: 568, height: 260 });
+  await search.fill('film');
+  await search.press('Shift+ArrowLeft');
+  const readyBefore = count('Ready');
+  queue();
+  await until(() => count('Ready') > readyBefore);
+  assert.deepEqual(await search.evaluate(node => [node.matches(':focus'), node.selectionStart, node.selectionEnd]), [true, 3, 4]);
+  await search.press('Enter');
+  await addEpisode('S2E4').press('Enter');
+  const failure = drawer.getByRole('alert').filter({ hasText: 'The room couldn’t be updated.' });
+  await failure.waitFor();
+  await addEpisode('S2E4').and(page.locator(':focus')).waitFor();
+  const reachable = el => {
+    const box = el.getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= innerHeight && el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  };
+  assert.ok(await failure.evaluate(reachable));
+  assert.ok(await addEpisode('S2E4').evaluate(reachable));
+  await drawer.evaluate(node => node.scrollTop = 0);
+  await button('Enter immersive view').click();
+  const roomButton = page.locator('.stage button[data-panel="room"]');
+  await roomButton.click();
+  const panel = page.locator('[data-player-drawer="open"][data-menu="room"]');
+  await panel.getByRole('button', { name: 'Refresh room' }).waitFor();
+  assert.ok(await panel.getByRole('alert').evaluate(reachable));
+  assert.ok(await panel.locator('.room-occurrence[aria-current]').evaluate(reachable));
+  await page.keyboard.press('Escape');
+  await button('Enter immersive view').waitFor();
+  await page.locator('[data-player-drawer="open"]').waitFor({ state: 'hidden' });
+  await drawer.getByRole('button', { name: 'Refresh room' }).press('Enter');
+  await until(() => count('Join') === 2 && count('Ready') > readyBefore + 1);
+  await drawer.locator('.room-occurrence[aria-current]:focus').waitFor();
+  assert.equal(await failure.count(), 0);
+  assert.equal(count('Queue'), 2, 'refresh resubscribes without replaying the rejected append');
+  await page.setViewportSize(original);
   await button('Leave group').click();
   await until(() => count('Leave') === 2);
   const reader = await open();

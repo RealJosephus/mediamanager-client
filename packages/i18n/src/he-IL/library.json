@@ -388,6 +388,7 @@
   "groupEpisodes": "בחירת פרקים של {name}",
   "groupResults": "חזרה לתוצאות החיפוש",
   "groupConfirmation": "בהמתנה לאישור השינוי מהשרת…",
+  "groupUpdateFailed": "עדכון החדר נכשל.",
   "groupNoMatches": "אין תוצאות ניתנות להפעלה בחשבון זה.",
   "groupRefreshRoom": "רענון החדר",
   "groupDenied": "לחשבון זה אין עוד גישה לקבוצה.",

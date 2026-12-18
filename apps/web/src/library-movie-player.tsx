@@ -425,7 +425,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   selection?: import('@mediamanager/app-state/video').Preselection;
   playback?: LibraryPlaybackBackend;
   group?: GroupPlayback;
-  groupControls?: ReactNode;
+  groupControls?: { setPanel(active: boolean): void; notice: ReactNode; body: ReactNode };
   versionRecovery?: ReactNode;
 }) {
   const t = useMessages(), surface = useRef<HTMLDivElement>(null);
@@ -889,6 +889,12 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const nativeActive = playback.nativeSurface && phase !== 'idle';
   const inline = nativeActive && sharedScreen && !immersive && !inHeadset && !group ? playback.presentInline : undefined;
   const windowSurface = nativeActive && !inline;
+  const setRoomPanel = groupControls?.setPanel;
+  useLayoutEffect(() => {
+    if (!setRoomPanel || !nativeActive && !immersive) return;
+    setRoomPanel(true);
+    return () => setRoomPanel(false);
+  }, [setRoomPanel, nativeActive, immersive]);
   const recovering = !!failure && !group;
   const recovery = recovering && phase === 'idle';
   const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
@@ -971,7 +977,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       {statistics}
       {!group && <PlaybackOutput player={player} onError={() => { if (active === attempt.current) setError('library:outputError'); }} />}
     </>}
-    room={(nativeActive || immersive) && groupControls}
+    room={(nativeActive || immersive) && groupControls?.body}
+    notices={groupControls && { room: groupControls.notice }}
     quality={stream && <PlaybackQuality options={stream.qualities} selected={stream.selectedQualityId} renditions={rendition}
         disabled={disabled} select={quality => void switchStream({ quality })}
         selectLocal={id => { if (rendition) changeTrack(() => rendition.select(id)); }} />}
@@ -1011,7 +1018,6 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       {prompt && <SkipSegment prompt={prompt} />}
       {windowSurface && message && <p role="alert" className="native-error">{playbackErrorText(t, message)}</p>}
     </section>
-    {!windowSurface && !immersive && groupControls}
     {!windowSurface && message && <PlaybackErrorCard stage={stage} code={message}
       details={diagnosticRows} disabled={disabled} onRetry={recovery ? () => void start() : undefined}>
       {failure?.transcode && <button type="button" className="secondary" disabled={disabled}

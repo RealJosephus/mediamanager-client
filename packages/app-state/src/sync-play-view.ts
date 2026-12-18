@@ -210,5 +210,6 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
     nextResults: () => { if (!failedSearch && !searching && results?.next != null) void search(results.next, show); },
     visibleEntries, moreQueue: visibleEntries.length < state.entries.length, showMoreQueue: () => setQueueLimit(value => value + queuePageSize),
     repeatLabel: repeatLabels[state.repeat], cycleRepeat: () => send({ type: 'repeat', mode: nextRepeat[state.repeat] }),
-    refresh: refreshRoom, error: state.error ? syncErrorLabel[state.error] : undefined };
+    refresh: refreshRoom, error: state.group && state.error === 'request' ? 'library:groupUpdateFailed' as const
+      : state.error ? syncErrorLabel[state.error] : undefined };
 }

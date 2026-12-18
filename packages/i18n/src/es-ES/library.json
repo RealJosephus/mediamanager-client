@@ -388,6 +388,7 @@
   "groupEpisodes": "Elegir episodios de {name}",
   "groupResults": "Volver a los resultados",
   "groupConfirmation": "Esperando que el servidor confirme el cambio…",
+  "groupUpdateFailed": "No se pudo actualizar la sala.",
   "groupNoMatches": "No hay resultados reproducibles con esta cuenta.",
   "groupRefreshRoom": "Actualizar sala",
   "groupDenied": "Esta cuenta ya no tiene acceso al grupo.",

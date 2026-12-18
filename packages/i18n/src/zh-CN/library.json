@@ -388,6 +388,7 @@
   "groupEpisodes": "选择 {name} 的剧集",
   "groupResults": "返回搜索结果",
   "groupConfirmation": "等待服务器确认更改…",
+  "groupUpdateFailed": "房间更新失败，请刷新。",
   "groupNoMatches": "此账号没有可播放的匹配内容。",
   "groupRefreshRoom": "刷新房间",
   "groupDenied": "此账号已无权访问该群组。",
