@@ -28,12 +28,12 @@ export function LoadButton({ label, pending, disabled, load, ref, compactIcon, d
   </button>;
 }
 
-export function RetryNotice({ message, retry, pending, className, emptyIcon, hint, actionLabel, ref }: {
-  message: string; retry(): void; pending?: boolean; className?: string; emptyIcon?: IconName; hint?: string; actionLabel?: string;
+export function RetryNotice({ message, retry, pending, disabled, className, emptyIcon, hint, actionLabel, ref }: {
+  message: string; retry(): void; pending?: boolean; disabled?: boolean; className?: string; emptyIcon?: IconName; hint?: string; actionLabel?: string;
   ref?: Ref<HTMLButtonElement>;
 }) {
   const t = useMessages(), id = useId();
-  const action = <LoadButton ref={ref} compactIcon="reload" describedBy={emptyIcon ? undefined : id}
+  const action = <LoadButton ref={ref} disabled={disabled} compactIcon="reload" describedBy={emptyIcon ? undefined : id}
     label={actionLabel ?? t('common:retry')} pending={pending} load={retry} />;
   return emptyIcon ? <EmptyState role="alert" icon={emptyIcon} title={message} hint={hint}>{action}</EmptyState> :
     <CatalogNotice role="alert" className={className} pending={pending} message={message} messageId={id}>{action}</CatalogNotice>;

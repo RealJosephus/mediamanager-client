@@ -19,12 +19,12 @@ const firstBrowseCard: FirstResult = input => input.form?.parentElement?.querySe
 const firstListButton = (list: RefObject<HTMLElement | null>) => list.current?.querySelector<HTMLButtonElement>('button:enabled');
 
 /** Enter the first new item after an explicit request. Don't interrupt later typing or navigation. */
-export function usePageAction(grid: RefObject<HTMLElement | null>, loading: boolean, selector: string, scope?: string,
-  field?: RefObject<HTMLInputElement | null>) {
+export function usePageAction(grid: RefObject<HTMLElement | null>, loading: boolean, selector: string,
+  fallback: RefObject<HTMLElement | null>, scope?: string) {
   const action = useRef<HTMLButtonElement>(null);
+  const recovery = useRef<HTMLButtonElement>(null);
   const requested = useRef<{ button: HTMLButtonElement; scope?: string; previous: Set<HTMLButtonElement> }>(undefined);
-  function request(load: () => void) {
-    const button = action.current;
+  function request(load: () => void, button = action.current) {
     if (!button || loading || requested.current) return;
     button.focus({ preventScroll: true });
     requested.current = { button, scope, previous: new Set(grid.current?.querySelectorAll<HTMLButtonElement>(selector)) };
@@ -37,10 +37,10 @@ export function usePageAction(grid: RefObject<HTMLElement | null>, loading: bool
     if (target.scope !== scope || document.activeElement !== target.button && document.activeElement !== document.body) return;
     // A merged page can insert a newer release ahead of the original results.
     const items = [...grid.current?.querySelectorAll<HTMLButtonElement>(selector) ?? []];
-    const next = items.find(item => !target.previous.has(item)) ?? action.current ?? items.at(-1) ?? field?.current;
+    const next = items.find(item => !target.previous.has(item)) ?? recovery.current ?? action.current ?? items.at(-1) ?? fallback.current;
     if (next) focusAndReveal(next);
   });
-  return { action, request };
+  return { action, recovery, request };
 }
 
 /** Only move focus after an explicit submit, while the user is still in that same query. */

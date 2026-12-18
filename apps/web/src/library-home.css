@@ -179,6 +179,7 @@ dialog.modal.home-settings[open] { display: flex; flex-direction: column; }
   .mm-empty-state > .source-actions { margin-block-start: 0; }
 }
 .discovery-view .catalog-notice > span { min-width: min(100%, 7rem); }
+.discovery-view > .catalog-notice + .mm-load-button { margin-block-start: var(--mm-space-md); }
 .home-title, .home-row header, .catalog-heading, .catalog-search, .catalog-tools {
   display: flex; align-items: center; gap: 8px; justify-content: space-between;
 }

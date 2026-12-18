@@ -13,7 +13,7 @@ import { Icon } from './transport';
 import { CatalogTabs, moveAlongRow } from './catalog-rail';
 import { HoverTitle } from './hover-title';
 import { BrowseCard, CardButton, useCatalogPending, type CatalogActions } from './catalog-card';
-import { IconButton } from './library-heading';
+import { IconButton, LibraryHeading } from './library-heading';
 import { RetainedPage } from './retained-page';
 import { Confirmation, Modal } from './modal';
 import { SourceOrder } from './source-order';
@@ -56,6 +56,7 @@ import { AppSettingsButton, BrandScopeCapsule, ScopeMenu, StartHubView, useShell
 
 type Source = ReturnType<typeof openLibrarySource>;
 type LibraryMessage = Extract<MessageKey, `library:${string}`>;
+type PageAction = 'more' | 'retry';
 type LibrarySection = 'home' | 'movies' | 'resume' | 'shows' | 'nextUp' | 'books';
 const BookReader = lazy(() => import('./book-reader'));
 const LibraryLiveTv = lazy(() => import('./library-live-tv'));
@@ -200,7 +201,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const [trail, setTrail] = useState<{ movie?: LibraryMovie; series?: LibrarySeries; seasonId?: string;
     episodes?: readonly LibraryEpisode[]; merged?: MergedCatalogEntry; episodeLink?: boolean }[]>([]);
   const [busy, setBusy] = useState(true), [error, setError] = useState<LibraryMessage>();
-  const [paging, setPaging] = useState<{ issue?: LibraryMessage }>();
+  const [paging, setPaging] = useState<{ action: PageAction; issue?: LibraryMessage }>();
   useLayoutEffect(() => {
     if (showForm && pluginsPanelOpen) connectionBack.current?.focus({ preventScroll: true });
     else if (pluginPage.current && !busy) pluginTrigger.current?.focus({ preventScroll: true });
@@ -544,10 +545,13 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     libraryOpener.current = null;
   }
 
-  async function run<T>(work: (active: Source) => Promise<T>, apply: (result: T) => void, signal?: AbortSignal, append = false) {
+  async function run<T>(work: (active: Source) => Promise<T>, apply: (result: T) => void, signal?: AbortSignal, append?: PageAction) {
     if (busy || signal?.aborted) return;
     setError(undefined); setBusy(true);
-    setPaging(current => append ? current ?? {} : undefined);
+    setPaging(current => {
+      if (!append) return undefined;
+      return current?.action === append ? current : { action: append };
+    });
     let active = source.current;
     const finish = () => {
       if (source.current !== active) return;
@@ -574,7 +578,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         setError('library:expired');
         setBusy(false);
       } else if (append) {
-        setPaging({ issue: code === 'forbidden' ? 'library:forbidden' : 'library:moreFailed' });
+        setPaging({ action: append, issue: code === 'forbidden' ? 'library:forbidden' : 'library:moreFailed' });
       } else {
         setError(code === 'stop-failed' ? 'library:disableSourceFailed' : code === 'identity-mismatch' ? 'library:differentIdentity' : code === 'address' ? 'library:addressError' : code === 'unauthorized' ? 'library:loginError'
           : code === 'forbidden' ? 'library:forbidden' : code === 'response' ? 'library:responseError'
@@ -655,25 +659,33 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     });
   }
 
-  function browse<T>(offset: number, read: (active: Source) => Promise<T>, apply: (result: T) => void) {
+  function browse<T>(offset: number | 'retry', read: (active: Source) => Promise<T>, apply: (result: T) => void) {
     if (busy) return;
     const request = new AbortController();
     listing.current = request;
-    void run(read, apply, request.signal, offset > 0).finally(() => {
+    const action = offset === 'retry' ? 'retry' : offset > 0 ? 'more' : undefined;
+    void run(read, apply, request.signal, action).finally(() => {
       if (listing.current === request) listing.current = undefined;
     });
   }
 
+  function browseMerged(domain: 'movie' | 'series', query: string, offset: number | 'retry',
+    order = domain === 'movie' ? discoveryOrder.value : seriesOrder.value) {
+    const cursor = offset === 'retry' ? mergedPage?.retryCursor : offset ? mergedPage?.cursor : undefined;
+    browse(offset, active => active.call('browseMerged', domain, query, {
+      discoverySlotId, discoveryOrder: discovery ? order : undefined, cursor,
+    }), result => {
+      if (domain === 'movie') setSearch(query);
+      else setSeriesSearch(query);
+      setSection(domain === 'movie' ? 'movies' : 'shows');
+      setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
+      setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
+      setMergedPage(result);
+    });
+  }
+
   function browseMovies(query: string, offset = 0, resumeList = section === 'resume', targetSlotId = activeSlotId, useMerged = mergedMode, order = discoveryOrder.value) {
-    if (!resumeList && (useMerged && hasMultipleSlots || discovery)) {
-      browse(offset, active => active.call('browseMerged', 'movie', query, { discoverySlotId, discoveryOrder: discovery ? order : undefined, cursor: offset ? mergedPage?.cursor : undefined }), result => {
-        setSearch(query); setSection('movies');
-        setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
-        setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
-        setMergedPage(result);
-      });
-      return;
-    }
+    if (!resumeList && (useMerged && hasMultipleSlots || discovery)) return browseMerged('movie', query, offset, order);
     browse(offset, active => active.call('browse', query, offset, resumeList, targetSlotId), result => {
       if (!resumeList) setSearch(query);
       setSection(resumeList ? 'resume' : 'movies');
@@ -684,15 +696,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   }
 
   function browseShows(query: string, offset = 0, targetSlotId = activeSlotId, useMerged = mergedMode, order = seriesOrder.value) {
-    if (useMerged && hasMultipleSlots || discovery) {
-      browse(offset, active => active.call('browseMerged', 'series', query, { discoverySlotId, discoveryOrder: discovery ? order : undefined, cursor: offset ? mergedPage?.cursor : undefined }), result => {
-        setSeriesSearch(query); setSection('shows');
-        setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
-        setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
-        setMergedPage(result);
-      });
-      return;
-    }
+    if (useMerged && hasMultipleSlots || discovery) return browseMerged('series', query, offset, order);
     browse(offset, active => active.call('browseSeries', query, offset, targetSlotId), result => {
       setSeriesSearch(query);
       setSection('shows');
@@ -1321,13 +1325,17 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       else browseMovies(search, next, resume);
     }
     const query = books ? bookSearch : shows ? seriesSearch : episodes || resume ? '' : search;
-    const warnings = merged?.warnings.length ? merged.warnings.join(', ') : undefined;
+    const warnings = merged?.warnings.length ? t('library:sourceUnavailable', { names: merged.warnings.join(', ') }) : undefined;
+    const failedPage = paging?.action === 'more' && !!paging.issue;
+    const issue = paging?.issue ? t(paging.issue) : merged?.retryCursor && warnings;
     const empty = !query && !warnings && <EmptyState icon={books ? 'book-open' : shows || episodes ? 'tv' : resume ? 'history' : 'film'}
       title={t(books ? 'library:noBooks' : shows ? 'library:noShows' : episodes ? 'library:noNextUp' : resume ? 'library:noResume' : 'library:empty')} />;
     return <>
-      {warnings && <p role="status">{t('library:sourceUnavailable', { names: warnings })}</p>}
-      <BrowseGrid busy={busy} landscape={resume || episodes} empty={empty}
-        more={next == null ? undefined : { label, load, pending: busy && !!paging, issue: paging?.issue && t(paging.issue) }}>
+      {warnings && !merged?.retryCursor && <p role="status">{warnings}</p>}
+      <BrowseGrid busy={busy} heading={listHeading} landscape={resume || episodes} empty={empty}
+        failure={issue ? { message: issue, pending: busy && paging?.action === (failedPage ? 'more' : 'retry'),
+          retry: failedPage ? load : () => browseMerged(shows ? 'series' : 'movie', query, 'retry') } : undefined}
+        more={next == null || failedPage ? undefined : { label, load, pending: busy && paging?.action === 'more' }}>
         {books && bookPage ? bookPage.entries.map(entry => <BrowseCard key={entry.id}
           title={entry.title} poster={entry.posterUrl} fallback="book-open" busy={busy} open={button => {
             rememberCard(button);
@@ -1354,10 +1362,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           }} />
       </RetainedPage>}
     {section !== 'home' && <RetainedPage key={section} className="home-body discovery-view" active={browsing}>
-      <div className="catalog-heading">
-        <IconButton icon="back" label={t('library:musicBack')} onClick={returnHome} />
-        <h1 ref={listHeading} tabIndex={-1}>{t(headingKey)}</h1>
-      </div>
+      <LibraryHeading catalog="browse" title={t(headingKey)} heading={listHeading} action={{ run: returnHome }} />
       {discovery && (discoveryOrder.failed || seriesOrder.failed) && <p role="alert">{t('common:preferenceError')}</p>}
       {!discovery && section !== 'books' && <CatalogTabs selected={section} label={t('home:library')}>{videoSections}</CatalogTabs>}
       {section === 'movies' && <BrowseSearch label={t('library:searchMovies')} busy={busy} failed={!!error}

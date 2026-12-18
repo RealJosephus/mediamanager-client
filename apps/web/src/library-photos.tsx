@@ -35,7 +35,7 @@ function PhotoBrowser({ slot, slots, load, choose, close }: {
   const grid = useRef<HTMLUListElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const returning = useRef<string | undefined>(undefined);
-  const { action, request } = usePageAction(grid, gallery.loading, 'button', JSON.stringify([gallery.albumId, gallery.search]), field);
+  const { action, request } = usePageAction(grid, gallery.loading, 'button', field, JSON.stringify([gallery.albumId, gallery.search]));
   useLayoutEffect(() => {
     const id = returning.current;
     returning.current = undefined;

@@ -1074,6 +1074,7 @@ test('merged windows page each plugin independently and reassess provider confli
       },
     };
   }
+  const guest: Record<number, Page> = { 0: { entries: [film('other', '40', 2010)], next: 7 } };
   const plugins = [
     source('discovery', false, {
       0: { entries: [film('translation', '14', 2001)], next: 20 },
@@ -1084,7 +1085,7 @@ test('merged windows page each plugin independently and reassess provider confli
       100: { entries: [film('playable', '14', 2001, 'tt123'), film('recent', '60', 2025)], next: 200 },
       200: { entries: [film('conflicting', '14', 1997, 'tt567')], next: null },
     }),
-    source('guest', true, { 0: { entries: [film('other', '40', 2010)], next: 7 } }),
+    source('guest', true, guest),
   ];
   const hub = createLibraryHub(plugins, '1.0.0');
   for (const { manifest } of plugins) await hub.connectSlot({ pluginId: manifest.id, values: {}, deviceId: 'player' });
@@ -1105,9 +1106,28 @@ test('merged windows page each plugin independently and reassess provider confli
   assert.equal(matches.length, 2);
   assert.deepEqual(matches.map(item => item.playableSources.length), [1, 1]);
   assert.deepEqual(reads, { discovery: [0, 20], home: [0, 100, 200], guest: [0, 7] });
+  assert.ok(second.retryCursor && last.retryCursor);
+  const offline = await hub.browseMerged('movie', '', { cursor: structuredClone(second.retryCursor) });
+  assert.deepEqual(offline.warnings, ['guest']);
+  assert.deepEqual(offline.entries, second.entries);
+  assert.ok(offline.retryCursor);
+  guest[7] = { entries: [film('recovered', '90', 2014)], next: 14 };
+  const recovered = await hub.browseMerged('movie', '', { cursor: offline.retryCursor });
+  assert.deepEqual(recovered.warnings, []);
+  assert.equal(recovered.retryCursor, undefined);
+  assert.equal(recovered.nextOffset, 14);
+  assert.deepEqual(recovered.entries.map(entry => entry.title), ['recent', 'recovered', 'another', 'translation', 'archive']);
+  assert.deepEqual(reads, { discovery: [0, 20], home: [0, 100, 200], guest: [0, 7, 7, 7] });
+  guest[14] = { entries: [], next: null };
+  const complete = await hub.browseMerged('movie', '', { cursor: recovered.cursor });
+  assert.equal(complete.nextOffset, null);
+  assert.deepEqual(complete.warnings, []);
+  assert.equal(complete.entries.filter(entry => entry.providerIds.tmdb === '14').length, 2);
+  assert.equal(complete.entries.filter(entry => entry.title === 'recovered').length, 1);
+  assert.deepEqual(reads, { discovery: [0, 20], home: [0, 100, 200, 200], guest: [0, 7, 7, 7, 14] });
   const changed = await hub.browseMerged('movie', 'another query', { cursor: first.cursor });
   assert.deepEqual(changed.entries, first.entries);
-  assert.deepEqual(reads, { discovery: [0, 20, 0], home: [0, 100, 200, 0], guest: [0, 7, 0] });
+  assert.deepEqual(reads, { discovery: [0, 20, 0], home: [0, 100, 200, 200, 0], guest: [0, 7, 7, 7, 14, 0] });
   await hub.signOut();
 });
 

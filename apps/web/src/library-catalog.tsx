@@ -22,7 +22,7 @@ import { focusAndReveal, moveInGrid } from './gamepad-navigation';
 import { Icon } from './icon';
 import { Modal, useModal } from './modal';
 import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
-import { IconButton } from './library-heading';
+import { LibraryHeading } from './library-heading';
 import { LibrarySearchFields, usePageAction, useSearchResultFocus } from './library-search';
 import { EmptyState, LoadButton, RetryNotice } from './empty-state';
 import { SourceNotices } from './library-source-notices';
@@ -42,27 +42,31 @@ function measureCatalogRow(cell: HTMLDivElement | null) {
   return () => observer.disconnect();
 }
 
-function useGridFocus(grid: RefObject<HTMLElement | null>, layout: object, action?: RefObject<HTMLElement | null>) {
+function useGridFocus(grid: RefObject<HTMLElement | null>, layout: object, action: RefObject<HTMLElement | null>,
+  recovery?: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     const active = document.activeElement;
-    if (!(active instanceof HTMLElement) || active !== action?.current &&
-        !(grid.current?.contains(active) && active.matches('.card-link, .card-actions'))) return;
+    if (!(active instanceof HTMLElement)) return;
+    const card = grid.current?.contains(active) && active.matches('.card-link, .card-actions');
+    if (!card && active !== action.current && active !== recovery?.current) return;
     // The title bar measures its buttons before moving the mobile navigation in or out.
     const frame = requestAnimationFrame(() => { if (active === document.activeElement) focusAndReveal(active); });
     return () => cancelAnimationFrame(frame);
-  }, [grid, layout, action]);
+  }, [grid, layout, action, recovery]);
 }
 
-export function BrowseGrid({ landscape = false, children, empty, more, busy }: {
+export function BrowseGrid({ landscape = false, children, empty, more, failure, busy, heading }: {
   landscape?: boolean; children: ReactNode; empty?: ReactNode; busy: boolean;
-  more?: { label: string; load(): void; pending: boolean; issue?: string };
+  heading: RefObject<HTMLElement | null>;
+  more?: { label: string; load(): void; pending: boolean };
+  failure?: { message: string; retry(): void; pending: boolean };
 }) {
   const list = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState({ columns: 1, rows: false });
   const populated = Children.count(children) > 0;
-  const { action, request } = usePageAction(list, busy, '.card-link');
+  const { action, recovery, request } = usePageAction(list, busy, '.card-link', heading);
   useLayoutEffect(() => {
-    const node = list.current;
+    const node = list.current ?? recovery.current ?? action.current;
     if (!node) return;
     const shell = node.closest('.home-shell');
     const update = () => {
@@ -80,15 +84,17 @@ export function BrowseGrid({ landscape = false, children, empty, more, busy }: {
     if (shell) observer.observe(shell, { attributes: true, attributeFilter: ['data-pinned'] });
     window.addEventListener('resize', update);
     return () => { observer.disconnect(); window.removeEventListener('resize', update); };
-  }, [landscape, populated]);
-  useGridFocus(list, layout, action);
+  }, [landscape, populated, recovery, action]);
+  useGridFocus(list, layout, action, recovery);
   return <>
     {populated ? <div ref={list} className="catalog-grid" onKeyDown={moveInGrid}
       style={{ '--columns': layout.columns } as CSSProperties} data-shape={landscape ? 'landscape' : 'poster'}>
       <BrowseAsList value={layout.rows}>{children}</BrowseAsList>
     </div> : empty}
-    {more && (more.issue ? <RetryNotice ref={action} message={more.issue} pending={more.pending} retry={() => request(more.load)} /> :
-      <LoadButton ref={action} label={more.label} pending={more.pending} disabled={busy && !more.pending} load={() => request(more.load)} />)}
+    {failure && <RetryNotice ref={recovery} message={failure.message} pending={failure.pending} disabled={busy && !failure.pending}
+      retry={() => request(failure.retry, recovery.current)} />}
+    {more && <LoadButton ref={action} label={more.label} pending={more.pending} disabled={busy && !more.pending}
+      load={() => request(more.load)} />}
   </>;
 }
 
@@ -356,9 +362,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     {photo && <PhotoLightbox feed={catalogPhotos(actions.source.home, pages)} first={photo} close={(key, index) => {
       viewPhoto(undefined); restoreThumbnail(items.current, key, index);
     }} />}
-    <div className="catalog-heading" data-search={search || undefined}>
-      <IconButton icon="back" label={t('library:musicBack')} onClick={back} />
-      <h1 dir="auto" title={title}>{title}</h1>
+    <LibraryHeading catalog={search ? 'search' : 'browse'} title={title} action={{ run: back }}>
       {sheet && route.type === 'category' && <CategoryScope route={route} home={home} change={sheet} />}
       {summary}
       {search && <form className="catalog-search" role="search" onSubmit={event => {
@@ -373,7 +377,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
           onChange={update} />
       </form>}
       {search && !link && groups.length > 0 && <SearchTypeFilter trigger={filterButton} groups={groups} selection={selection} onChange={exclude} />}
-    </div>
+    </LibraryHeading>
     {!!pages.parents.length && visitFolder && <CatalogTabs label={t('catalog:folderPath')} className="folder-path" selected={title}>
       {pages.parents.map((parent, i) => <Fragment key={i}>
         <button onClick={() => visitFolder(parent)} dir="auto" title={parent.title}>{parent.title}</button>

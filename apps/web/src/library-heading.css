@@ -24,7 +24,7 @@
   margin: 0; font-size: clamp(18px, 2vw, 22px); font-weight: 600; letter-spacing: -.015em; line-height: 1.25;
 }
 .library-page-title > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.library-page-title > [tabindex="-1"]:focus { outline: none; }
+:is(.library-page-title, .catalog-heading) > :is(h1, h2)[tabindex="-1"]:focus { outline: none; }
 .library-page-title bdi { font-size: 13px; color: var(--mm-ink-secondary); }
 .library-page-head .choice-menu { max-width: 44%; }
 .library-page-head .choice-trigger { min-width: 0; max-width: 100%; }
