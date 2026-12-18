@@ -36,7 +36,6 @@
   padding: var(--mm-space-sm) var(--menu-inset); border-block-end: 1px solid var(--mm-hairline);
 }
 .room-panel-notice:has(button) { padding-block: 0; padding-inline-end: var(--mm-space-xs); }
-.room-drawer .server-library > .mm-inline-error { margin-block-start: var(--mm-space-md); }
 .room-drawer[data-short] .room-lobby { padding-block-start: var(--mm-space-sm); }
 .room-drawer[data-short] .room-lobby .list-creation:has(~ ul) { padding-block-end: 0; border: 0; }
 .room-drawer p { overflow-wrap: anywhere; min-width: 0; }
@@ -56,8 +55,8 @@
 .room-drawer .room-queue .catalog-notice { margin-block-start: 0; }
 .room-drawer[data-short] .room-queue { gap: var(--mm-space-sm); }
 .room-drawer[data-short] .room-queue .catalog-notice { padding-block: 4px; }
-.room-drawer[data-short] .room-queue .mm-empty-state[role] { margin-block: 4px; }
-.room-drawer[data-short] .room-queue .mm-empty-state > svg { display: none; }
+.room-drawer[data-short] .mm-empty-state[role] { margin-block: 4px; }
+.room-drawer[data-short] .mm-empty-state > svg { display: none; }
 .room-drawer .room-queue > button { overflow-wrap: anywhere; white-space: normal; }
 .room-drawer .room-minimize { display: none; }
 .room-drawer .native-library-playback .room-minimize { display: inline-grid; margin-inline-start: auto; }

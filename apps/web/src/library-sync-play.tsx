@@ -46,14 +46,17 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
     // A disabled fieldset releases focus until the server confirms the operation.
     const target = focused.current;
     if (document.activeElement === document.body || document.activeElement === node) {
+      const current = target?.matches('.room-refresh') && node.querySelector<HTMLElement>('.room-occurrence[aria-current]');
+      const retry = view.listFailed && node.querySelector<HTMLElement>('.room-lobby .mm-empty-state button');
+      const restored = (target?.closest('.mm-empty-state') || target?.matches('.member')) &&
+        node.querySelector<HTMLElement>('.room-list-refresh');
+      const fallback = retry || current || restored;
       if (target?.isConnected && !target.matches(':disabled')) target.focus({ preventScroll: true });
-      else {
-        const current = target?.matches('.room-refresh') && node.querySelector<HTMLElement>('.room-occurrence[aria-current]');
-        if (current) focusAndReveal(current);
-        else dismiss.current?.focus({ preventScroll: true });
-      }
+      else if (fallback) focusAndReveal(fallback);
+      else dismiss.current?.focus({ preventScroll: true });
     }
-  }, [view.blocked, groupId, inForm, visible]);
+    if (target?.matches('.room-lobby .member:focus')) target.scrollIntoView({ block: 'nearest' });
+  }, [view.blocked, groupId, inForm, visible, view.listFailed, view.listing]);
   useLayoutEffect(() => {
     const target = document.activeElement;
     if (!visible || !inline || !target?.closest('.room-queue')) return;
@@ -62,15 +65,16 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
   useEffect(() => {
     if (occupied && state.playback) state.playback.failed();
   }, [occupied, state.playback]);
-  const waiting = state.pending ? t('library:loading') : state.awaiting ? t('library:groupConfirmation') : undefined;
-  const message = waiting ?? (view.error && t(view.error));
-  const notice = state.group && message && <RoomNotice id={feedback} message={message} error={!waiting} />;
+  const waiting = state.pending || view.listing && !view.error && !view.listFailed ? t('library:loading')
+    : state.awaiting ? t('library:groupConfirmation') : undefined;
+  const message = waiting ?? (view.error && t(view.error) + (state.error === 'group-in-use' ? ' ' + t('library:groupOriginalTab') : ''));
+  const notice = !inForm && message && <RoomNotice id={feedback} message={message} error={!waiting} />;
   const refresh = state.group && view.error && <IconButton className="room-refresh" icon="reload" label={t('library:groupRefreshRoom')}
     aria-describedby={feedback} aria-busy={state.pending} aria-disabled={state.pending} onClick={view.refresh} />;
   const heading = <LibraryHeading dialog title={state.group?.name || t('library:syncPlay')}
     subtitle={notice || [slot.serverName, slot.username].filter(Boolean).join(' · ')}
     action={{ icon: 'close', run: close, ref: dismiss }}>
-    {state.group ? refresh : <IconButton icon="reload" label={t('library:groupRefresh')} onClick={view.refresh}
+    {state.group ? refresh : !view.listFailed && <IconButton className="room-list-refresh" icon="reload" label={t('library:groupRefresh')} onClick={view.refresh}
       disabled={!state.connected || state.pending} aria-disabled={view.listing} aria-busy={view.listing} />}
   </LibraryHeading>;
   const controls = state.group && <RoomControls room={room} view={view} seed={seed} close={close} feedback={notice ? feedback : undefined} />;
@@ -90,17 +94,17 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
     }} onToggle={event => event.stopPropagation()}>
     <section className="server-library">
     {inline && heading}
-    {!state.group && view.error && !inForm && <InlineError id={feedback}>{t(view.error) + (state.error === 'group-in-use' ? ' ' + t('library:groupOriginalTab') : '')}</InlineError>}
     {state.rejoinAvailable && <p role="status">{t('library:groupReconnect')}</p>}
     {!state.connected && <p role="status">{t('library:groupDisconnected')}</p>}
     {!state.group ? <fieldset className="media-list room-lobby" aria-label={t('library:syncPlay')}
+      aria-describedby={notice ? feedback : undefined}
       disabled={!state.connected || state.pending} aria-busy={state.pending || view.listing}>
+      {view.listFailed && <RetryNotice message={t('library:groupListFailed')} emptyIcon="people" pending={view.listing} retry={view.refresh} />}
       {state.rejoinAvailable && state.rejoinId && <button className="secondary" onClick={() => void room.join(state.rejoinId!)}>{t('library:groupRejoin')}</button>}
       {view.canCreate && <ListCreationForm label={t('library:groupName')} action={t('library:groupCreate')}
         name={view.name} rename={view.setName} maxLength={200} create={() => void room.create(view.name.trim())}
         error={inForm && view.error ? t(view.error) : undefined} />}
-      {(state.pending || view.listing) && <p role="status">{t('library:loading')}</p>}
-      {state.connected && !view.listing && !view.error && !view.groups.length && <EmptyState icon="people" title={t('library:groupEmpty')} />}
+      {state.connected && !state.pending && !view.listing && !view.listFailed && !view.error && !view.groups.length && <EmptyState icon="people" title={t('library:groupEmpty')} />}
       {!!view.groups.length && <ul>{view.groups.map(group => <li key={group.groupId}>
         <ListOption icon="people" label={t('library:groupJoin', { name: group.name })} detail={group.participants.join(', ')}
           onClick={() => void room.join(group.groupId)} />

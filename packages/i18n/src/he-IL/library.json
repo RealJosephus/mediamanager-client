@@ -389,6 +389,7 @@
   "groupResults": "חזרה לתוצאות החיפוש",
   "groupConfirmation": "בהמתנה לאישור השינוי מהשרת…",
   "groupUpdateFailed": "עדכון החדר נכשל.",
+  "groupListFailed": "לא ניתן לטעון את הקבוצות.",
   "groupNoMatches": "אין תוצאות ניתנות להפעלה בחשבון זה.",
   "groupRefreshRoom": "רענון החדר",
   "groupDenied": "לחשבון זה אין עוד גישה לקבוצה.",

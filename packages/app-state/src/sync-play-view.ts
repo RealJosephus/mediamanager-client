@@ -194,13 +194,18 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
     else if (item.playable && !item.missing) add(item);
   }
   const createFailed = state.error === 'create-denied' || state.error === 'create-unconfirmed';
+  const listFailed = !state.group && state.connected && !!state.listFailed;
   function setName(next: string) {
     if (createFailed) room.dismissLobbyError();
     changeName(next);
   }
   function refreshRoom() {
     if (groupId) void room.refresh();
-    else { room.dismissLobbyError(); setRefresh(value => value + 1); }
+    else if (!listing && !state.pending && state.connected) {
+      if (!listFailed) room.dismissLobbyError();
+      setListing(true);
+      setRefresh(value => value + 1);
+    }
   }
   return { state, groups, canCreate, createFailed, name, setName, term, setTerm, results, search, add, queueItem, send, movie,
     offerSeed: !!seed && !results?.entries.some(entry => entry.id === seed.id && entry.playable && !entry.missing),
@@ -210,6 +215,6 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
     nextResults: () => { if (!failedSearch && !searching && results?.next != null) void search(results.next, show); },
     visibleEntries, moreQueue: visibleEntries.length < state.entries.length, showMoreQueue: () => setQueueLimit(value => value + queuePageSize),
     repeatLabel: repeatLabels[state.repeat], cycleRepeat: () => send({ type: 'repeat', mode: nextRepeat[state.repeat] }),
-    refresh: refreshRoom, error: state.group && state.error === 'request' ? 'library:groupUpdateFailed' as const
+    refresh: refreshRoom, listFailed, error: state.group && state.error === 'request' ? 'library:groupUpdateFailed' as const
       : state.error ? syncErrorLabel[state.error] : undefined };
 }

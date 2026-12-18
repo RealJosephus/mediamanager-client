@@ -14,6 +14,7 @@ type GroupError = 'missing' | 'denied' | 'not-member' | 'group-in-use' | 'reques
 export interface SyncRoomState {
   connected: boolean;
   pending: boolean;
+  listFailed?: boolean;
   awaiting?: SyncAction['type'];
   rejoinAvailable?: boolean;
   group?: SourceSyncGroup;
@@ -83,6 +84,7 @@ export class SyncPlayRoom {
   #issued = false;
   #leaving = false;
   #expect?: { id?: string; creating?: boolean };
+  #unconfirmedJoin?: string;
   #release?: () => void;
   #ack?: ReturnType<typeof setTimeout>;
   #clockTimer?: ReturnType<typeof setInterval>;
@@ -130,16 +132,17 @@ export class SyncPlayRoom {
       const list = await this.#api.listSyncGroups(this.slotId);
       const id = this.#state.rejoinId;
       if (this.#current(epoch) && revision === this.#directoryRevision && this.#state.connected && !this.#state.group) {
-        const available = !!id && list.groups.some(group => group.groupId === id);
-        if (id && !available) this.#set({ rejoinId: undefined, rejoinAvailable: false, error: 'missing' });
-        else this.#set({ rejoinAvailable: available, error: this.#state.error === 'request' ? undefined : this.#state.error });
+        const target = id ?? (this.#state.error === 'join-unconfirmed' && this.#unconfirmedJoin);
+        const missing = target && !list.groups.some(group => group.groupId === target);
+        if (missing) this.#set({ listFailed: false, rejoinId: undefined, rejoinAvailable: false, error: 'missing' });
+        else this.#set({ listFailed: false, rejoinAvailable: !!id, error: this.#state.error === 'request' ? undefined : this.#state.error });
       }
       return list;
     } catch (reason) {
       if (this.#current(epoch) && revision === this.#directoryRevision) {
         const error = errorCode(reason);
         if (error === 'denied') await this.#reset(true, error).catch(() => {});
-        else this.#set({ error, rejoinAvailable: false });
+        else if (!this.#state.group) this.#set({ listFailed: true, rejoinAvailable: false });
       }
       throw reason;
     }
@@ -377,12 +380,14 @@ export class SyncPlayRoom {
     clearTimeout(this.#stopTimer);
     clearInterval(this.#clockTimer);
     this.#state.playback?.close();
+    this.#unconfirmedJoin = error === 'join-unconfirmed' ? this.#expect?.id : undefined;
     this.#expect = undefined;
     this.#release = undefined;
     this.#issued = false;
     this.#leaving = false;
     this.#lastCommand = -Infinity;
-    this.#set({ ...empty, connected, rejoinId, rejoinAvailable: false, error, group: undefined, playback: undefined, currentId: undefined, pending: shouldLeave });
+    this.#set({ ...empty, connected, rejoinId, rejoinAvailable: false, error, listFailed: false,
+      group: undefined, playback: undefined, currentId: undefined, pending: shouldLeave });
     try {
       if (shouldLeave) await this.#enqueue(() => this.#api.leaveSyncGroup(this.slotId));
       else await this.#http;

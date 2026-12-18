@@ -43,8 +43,9 @@ export function SyncPlay({ hub, slot, seed, insets, close, api, room, visible, o
             value={view.name} maxLength={200} onChangeText={view.setName} onSubmitEditing={() => { if (view.name.trim()) void room.create(view.name.trim()); }} />
           {!!view.name.trim() && <Action label={t('library:groupCreate')} press={() => void room.create(view.name.trim())} />}
         </>}
-        <Action label={t('library:groupRefresh')} press={view.refresh} />
-        {!view.listing && !view.error && !view.groups.length && <Text className="text-secondary text-lg">{t('library:groupEmpty')}</Text>}
+        {view.listFailed && <Text accessibilityRole="alert" className="text-ink text-lg">{t('library:groupListFailed')}</Text>}
+        <Action label={t(view.listFailed ? 'common:retry' : 'library:groupRefresh')} disabled={view.listing} press={view.refresh} />
+        {!view.listing && !view.listFailed && !view.error && !view.groups.length && <Text className="text-secondary text-lg">{t('library:groupEmpty')}</Text>}
         {view.groups.map(group => <Action key={group.groupId} label={t('library:groupJoin', { name: group.name })} description={group.participants.join(', ')} press={() => void room.join(group.groupId)} />)}
       </>}
       {state.group && <>

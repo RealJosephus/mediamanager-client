@@ -42,6 +42,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   const queued = [{ ItemId: item, PlaylistItemId: occurrence }];
   let canCreate = false;
   let searchAttempts = 0, episodeAttempts = 0;
+  let listOffline = false, extraGroups = [];
   const group = { GroupId: groupId, GroupName: 'Screening', State: 'Idle', Participants: ['Alice', 'Bob'] };
   const requests = [];
   let serial = 0, connections = 0, peak = 0, created = false;
@@ -100,13 +101,16 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
             const now = new Date().toISOString();
             return json({ RequestReceptionTime: now, ResponseTransmissionTime: now });
           }
-          if (route === '/SyncPlay/List') return json(created ? [group] : []);
+          if (route === '/SyncPlay/List') return listOffline ? json({}, 503) : json(created ? [group, ...extraGroups] : []);
           if (route === '/SyncPlay/New') {
             if (body.GroupName === 'Restricted') return json({}, 403);
             if (body.GroupName === 'Interrupted') return json({}, 503);
             created = true; update('GroupJoined', group); return json(group);
           }
-          if (route === '/SyncPlay/Join') { update('GroupJoined', group); queue(); return empty(); }
+          if (route === '/SyncPlay/Join') {
+            if (body.GroupId !== groupId) return json({}, 503);
+            update('GroupJoined', group); queue(); return empty();
+          }
           if (route === '/SyncPlay/SetNewQueue') { queue(); return empty(); }
           if (route === '/SyncPlay/Queue' && requests.filter(row => row.route === route).length === 2) return json({}, 503);
           if (route === '/SyncPlay/SetRepeatMode') { repeat = body.Mode; queue('RepeatMode'); return empty(); }
@@ -350,6 +354,31 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await page.setViewportSize(original);
   await button('Leave group').click();
   await until(() => count('Leave') === 2);
+  await button('Join Screening').waitFor();
+  await page.setViewportSize({ width: 320, height: 568 });
+  listOffline = true;
+  await button('Refresh groups').click();
+  const retryList = drawer.getByRole('button', { name: 'Retry' });
+  await retryList.and(page.locator(':focus')).waitFor();
+  assert.equal(await drawer.getByText('No groups are available.').count(), 0);
+  listOffline = false;
+  extraGroups = Array.from({ length: 18 }, (_, i) => ({ ...group,
+    GroupId: (i + 1).toString(16).padStart(32, '9'), GroupName: 'Lobby ' + (i + 1) }));
+  await retryList.press('Enter');
+  const last = button('Join Lobby 18');
+  await last.scrollIntoViewIfNeeded();
+  await last.press('Enter');
+  const unconfirmed = drawer.getByRole('alert').filter({ hasText: 'The server didn’t confirm that you joined.' });
+  await unconfirmed.waitFor();
+  await last.and(page.locator(':focus')).waitFor();
+  await drawer.locator('.room-lobby[aria-busy="false"]').waitFor();
+  assert.ok(await last.evaluate(reachable));
+  assert.ok(await unconfirmed.evaluate(reachable));
+  extraGroups = [];
+  await last.press('Enter');
+  await drawer.getByRole('alert').filter({ hasText: 'This group no longer exists.' }).waitFor();
+  await button('Refresh groups').and(page.locator(':focus')).waitFor();
+  await page.setViewportSize(original);
   const reader = await open();
   await librarySettings(reader).click();
   await reader.getByRole('button', { name: 'Watch together' }).click();

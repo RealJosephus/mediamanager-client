@@ -389,6 +389,7 @@
   "groupResults": "Retour aux résultats",
   "groupConfirmation": "En attente de confirmation du serveur…",
   "groupUpdateFailed": "La mise à jour du salon a échoué.",
+  "groupListFailed": "Impossible de charger les groupes.",
   "groupNoMatches": "Aucun résultat lisible sur ce compte.",
   "groupRefreshRoom": "Actualiser le salon",
   "groupDenied": "Ce compte n’a plus accès au groupe.",

@@ -66,7 +66,12 @@ test('only the joining account consumes frames and HTTP 204 alone does not grant
 });
 
 test('a directory refresh cannot confirm a group write or hide a creation denial', async t => {
+  let offline = true;
   const { room, frame, requests, owned } = fixture({
+    async listSyncGroups() {
+      if (offline) throw new Error('request');
+      return { groups: [group], canCreate: true };
+    },
     async createSyncGroup(_, name) {
       if (name === 'offline') throw new Error('request');
       if (name === 'restricted') throw new Error('forbidden');
@@ -76,7 +81,12 @@ test('a directory refresh cannot confirm a group write or hide a creation denial
   });
   t.after(() => room.close());
   await room.create('offline');
+  await assert.rejects(room.list(), /request/);
+  assert.equal(room.snapshot().listFailed, true);
+  assert.equal(room.snapshot().error, 'create-unconfirmed');
+  offline = false;
   await room.list();
+  assert.equal(room.snapshot().listFailed, false);
   assert.equal(room.snapshot().error, 'create-unconfirmed');
   assert.deepEqual(requests, ['leave']);
   assert.equal(owned(), false);
@@ -92,6 +102,9 @@ test('a directory refresh cannot confirm a group write or hide a creation denial
   await room.list();
   assert.equal(room.snapshot().error, 'join-unconfirmed');
   assert.equal(owned(), false);
+  await room.join('removed');
+  await room.list();
+  assert.equal(room.snapshot().error, 'missing');
 });
 
 test('late decoded commands and a closing join cannot outlive the owning connection', async () => {
