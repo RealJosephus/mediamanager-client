@@ -325,17 +325,19 @@ for (const engine of [chromium, webkit]) {
     await search.fill('travel');
     await search.press('Enter');
     await retry.click();
-    await parent.waitFor();
+    await page.getByRole('button', { name: 'Trip 0 Album', exact: true }).and(focused).waitFor();
     assert.deepEqual(queries.slice(-3).map(query => query.get('StartIndex')), ['0', '1', '1'],
       'Skip a companion-only page and retry at the first unread cursor');
     const position = () => parent.evaluate(button => [button.closest('.photo-results').scrollTop, button.getBoundingClientRect().top]);
+    // Let WebKit finish focusing the result of Retry before moving to another row.
+    await parent.focus();
     await parent.evaluate(button => {
       const pane = button.closest('.photo-results');
       pane.scrollTop += button.getBoundingClientRect().top - pane.getBoundingClientRect().top - 180;
     });
     const start = await position();
     assert.ok(start[0] > 0);
-    await parent.click();
+    await page.keyboard.press('Enter');
     await page.getByRole('button', { name: 'Sunrise', exact: true }).waitFor();
     const reads = queries.length;
     await page.keyboard.press('Escape');
