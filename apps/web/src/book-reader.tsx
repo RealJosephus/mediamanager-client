@@ -374,10 +374,11 @@ export default function BookReader({ book, source, release, back }: {
   const closeLabel = t(book.bytes ? 'reader:back' : 'library:backToBooks');
   const retryable = error !== 'reader:limit' && (reader ? reader.mode !== 'epub' : !book.bytes);
   useLayoutEffect(() => {
-    if (error && !busy && (document.activeElement === document.body || document.activeElement === surface.current)) {
+    const active = document.activeElement;
+    if (error && !busy && (active === document.body || active === surface.current || active?.closest('.reader-paging'))) {
       recovery.current?.focus({ preventScroll: true });
     }
-  }, [error, busy]);
+  }, [error, busy, expanded]);
   useLayoutEffect(() => {
     if (pageAttempt || openAttempt) surface.current?.focus({ preventScroll: true });
   }, [pageAttempt, openAttempt]);

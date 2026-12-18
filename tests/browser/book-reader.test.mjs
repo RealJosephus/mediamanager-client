@@ -56,6 +56,27 @@ async function checkPageEntry(page) {
   await page.locator('.book-reader[aria-busy=false]').waitFor();
 }
 
+async function checkRecovery(page, failure) {
+  const previous = page.viewportSize();
+  await failure.locator('button:focus').waitFor();
+  await page.setViewportSize({ width: 568, height: 320 });
+  await keyboardInset(page, 152);
+  for (const width of [568, 274]) {
+    await page.setViewportSize({ width, height: 320 });
+    assert.ok(await failure.evaluate(view => {
+      const action = view.querySelector('button:focus');
+      if (!action) return false;
+      const box = action.getBoundingClientRect();
+      const message = view.querySelector('strong').getBoundingClientRect();
+      return box.height >= 44 && box.width >= 44 && box.top >= 0 && box.bottom <= 168 &&
+        message.top >= 0 && message.bottom <= 168 && box.left >= 0 && box.right <= innerWidth &&
+        action.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }), 'The error and its focused recovery action fit above the keyboard');
+  }
+  await keyboardInset(page, 0);
+  await page.setViewportSize(previous);
+}
+
 const cases = [{ engine: chromium }, { engine: webkit }, { engine: chromium, crossOrigin: true }];
 for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ? ' reads a cross-origin Jellyfin library with hidden range headers'
   : ' reads EPUB, ranged CBZ, solid archives and PDF from the source library'), async t => {
@@ -266,6 +287,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
     if (fileUnavailable) {
       const failure = volume.getByRole('alert');
       await failure.getByText(title, { exact: true }).waitFor();
+      await checkRecovery(page, failure);
       fileUnavailable = false;
       await failure.getByRole('button', { name: 'Retry' }).click();
       await failure.waitFor({ state: 'detached' });
@@ -294,6 +316,18 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
         assert.equal(await current.getAttribute('src'), image);
       }
       assert.equal(reads.length, before, 'Resizing a single comic page does not re-read the archive');
+      if (!crossOrigin) {
+        fileUnavailable = true;
+        await next();
+        const failure = volume.getByRole('alert');
+        await checkRecovery(page, failure);
+        fileUnavailable = false;
+        await page.keyboard.press('Enter');
+        await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor();
+        await content.and(page.locator(':focus')).waitFor();
+        await page.keyboard.press('PageUp');
+        await current.waitFor();
+      }
       await content.click({ position: { x: 90, y: 200 } });
       await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor();
       await content.focus();
@@ -626,7 +660,7 @@ test('local books use the same six decoders and restore a file position after a 
   await picker.setFiles({ name, mimeType: 'application/epub+zip', buffer: Buffer.from('invalid') });
   const failure = page.locator('.local-reader').getByRole('alert');
   await failure.getByText(name, { exact: true }).waitFor();
-  await failure.locator('button:focus').waitFor();
+  await checkRecovery(page, failure);
   await page.keyboard.press('Enter');
   await choose.and(page.locator(':focus')).waitFor();
   const card = page.getByRole('button').filter({ hasText: name });

@@ -3,13 +3,14 @@ import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { bookFormat, bookFormats, type bookPreferences } from '@mediamanager/app-state/reading';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceBookManifest } from '@mediamanager/plugin-sdk';
-import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { EmptyState } from './empty-state';
 import { focusAndReveal } from './gamepad-navigation';
 import { openPluginWorker } from './library-source';
 import type { LibraryHost } from './library-host-port';
 import type { BookBytes } from './book-reader-io';
 import { workerDigest } from './worker-digest';
+import { fitViewport } from './window-appearance';
 
 const BookReader = lazy(() => import('./book-reader'));
 
@@ -72,6 +73,8 @@ export function LocalReader({ file, host, back }: { file: File | DownloadBook; h
   const [entry] = useState(() => document.activeElement?.getAttribute('data-reader-entry'));
   const [session, setSession] = useState<Session>(), [error, setError] = useState(false);
   const [returning, setReturning] = useState(false);
+  const stage = useRef<HTMLElement>(null);
+  useLayoutEffect(() => !session ? fitViewport(stage.current!) : undefined, [session]);
   useEffect(() => {
     let active = true;
     const worker = file instanceof File ? openPluginWorker(host) : undefined;
@@ -101,7 +104,7 @@ export function LocalReader({ file, host, back }: { file: File | DownloadBook; h
   }
   useBackAction('stage', !session ? leave : undefined);
   const loading = <p role="status">{t('reader:loading')}</p>;
-  return <section className="local-reader">
+  return <section ref={stage} className="local-reader">
     {session ? <Suspense fallback={loading}><BookReader {...session} release={release} back={() => void leave()} /></Suspense> :
       error ? <EmptyState role="alert" icon="book-open" title={t('library:readerError')} hint={file.name}>
         <button className="secondary" autoFocus disabled={returning} onClick={() => void leave()}>

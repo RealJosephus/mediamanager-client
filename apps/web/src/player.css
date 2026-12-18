@@ -188,7 +188,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
   position: fixed; inset: 0; width: 100dvw; height: 100dvh; max-height: none; z-index: 2147483647;
   overscroll-behavior: none; touch-action: none;
 }
-.stage, .native-stage, .book-reader {
+.stage, .native-stage, .book-reader, .local-reader {
   --safe-left: max(env(safe-area-inset-left, 0px), var(--host-left, 0px));
   --safe-right: max(env(safe-area-inset-right, 0px), var(--host-right, 0px));
   --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--host-bottom, 0px));
@@ -544,7 +544,7 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 .native-error { max-width: 100%; max-height: 35%; overflow: auto; overflow-wrap: anywhere; color: #fca5a5; }
 .book-reader {
   --safe-top: max(env(safe-area-inset-top, 0px), var(--host-top, 0px));
-  position: fixed; inset: 0; z-index: 20; isolation: isolate; overflow: hidden; container-type: inline-size;
+  position: fixed; inset: 0; z-index: 20; isolation: isolate; overflow: hidden; container: reader / size;
   font-variant-numeric: tabular-nums; background: var(--paper);
 }
 .book-reader > .library-page-head { margin: 0; gap: 0; }
@@ -631,13 +631,24 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 .book-reader:not(.expanded) > .library-page-head { margin-block: 4px; }
 .book-reader:not(.expanded) .reader-controls { max-height: calc(var(--visible-height, 100dvh) * .46); overflow: auto; }
 .book-reader:not(.expanded) .reader-paging { margin-inline: auto; }
-.reader-failure { display: flex; overflow: auto; overscroll-behavior: contain; background: var(--paper); }
-.reader-failure .mm-empty-state[role] { margin: auto; padding-block: 16px; }
+.reader-failure { display: flex; overflow: auto; overscroll-behavior: contain; background: var(--paper); container: empty-pane / size; }
+.reader-failure > .mm-empty-state[role] { margin: auto; }
+@container empty-pane (height < 240px) {
+  /* The title is already in the reader heading. */
+  .reader-failure > .mm-empty-state > span { display: none; }
+  .reader-failure > .mm-empty-state > button { grid-row: 1; }
+}
 .book-reader.expanded .reader-failure {
   position: absolute; inset: calc(var(--mm-bar-reader, 52px) + var(--safe-top)) var(--safe-right) var(--safe-bottom) var(--safe-left);
 }
 .book-reader.expanded:has(.reader-controls) .reader-failure { bottom: calc(var(--mm-bar-reader, 52px) + var(--safe-bottom)); }
 .book-reader:not(.expanded):has(.reader-failure) > :is(.reader-failure, .reader-surface) { grid-area: 2 / 1; }
+@container reader (height < 210px) {
+  /* Keep the page geometry stable while the recovery action occupies the footer. */
+  .book-reader:has(.reader-failure) > .reader-controls { visibility: hidden; }
+  .book-reader.expanded:has(.reader-controls) .reader-failure { bottom: var(--safe-bottom); }
+  .book-reader:not(.expanded):has(.reader-failure) > .reader-failure { grid-row-end: 4; }
+}
 .book-reader:has(.reader-failure) .reader-surface { visibility: hidden; }
 .book-reader.expanded:is([data-theme=light], [data-theme=sepia]) { color-scheme: light; }
 .book-reader :focus-visible { outline-color: var(--mm-ink); }
@@ -727,8 +738,11 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 .book-reader[data-short]:not(.expanded) .reader-controls { margin-block: 4px; }
 .book-reader[data-short]:not(.expanded) .reader-surface { padding-block: 4px; }
 .local-reader { position: fixed; inset: 0; z-index: 20; overflow: auto; background: var(--mm-canvas); color: var(--mm-ink); }
-.local-reader:not(:has(.book-reader)) { padding: max(20px, env(safe-area-inset-top)) 5vw; }
-.local-reader:has(> .mm-empty-state) { display: flex; }
+.local-reader:not(:has(.book-reader)) {
+  display: flex; container: empty-pane / size;
+  padding: max(8px, var(--host-top, 0px), env(safe-area-inset-top)) max(5vw, var(--safe-right)) max(8px, var(--safe-bottom)) max(5vw, var(--safe-left));
+}
+.local-reader > p { margin: auto; }
 .local-reader > .mm-empty-state[role] { margin: auto; }
 :is(.local-reader, .reader-failure) .mm-empty-state button { min-height: 44px; min-width: 88px; }
 .file-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 12px; }
