@@ -68,21 +68,38 @@ test('packaged player applies selected WebGPU passes to decoded frames and resto
   await page.getByRole('button', { name: 'Start playback' }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   const video = page.locator('.surface video'), output = page.locator('.video-shader-output');
-  const shot = () => video.screenshot({ style: '.stage > :not(.surface) {visibility:hidden!important}' });
-  // Pause can land between a decoded frame and its presentation. Sample inside
-  // one specific 8 fps frame and check that switching effects never advances it.
-  await video.evaluate(el => { el.currentTime = 2.55; });
+  async function shot() {
+    // Composited menus must be gone before requesting a video screenshot.
+    const hide = await page.addStyleTag({ content: '.stage > :not(.surface) {visibility:hidden!important}' });
+    try {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      return await video.screenshot();
+    } finally { await hide.evaluate(el => el.remove()); }
+  }
+  async function seekFrame(time) {
+    // A decoder can report the new timestamp before the browser presents it.
+    await video.evaluate((el, target) => new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('No frame presented at ' + target)), 10000);
+      const presented = (_, frame) => {
+        if (frame.mediaTime !== target) { el.requestVideoFrameCallback(presented); return; }
+        clearTimeout(timeout);
+        resolve();
+      };
+      el.requestVideoFrameCallback(presented);
+      el.currentTime = target + .05; // inside the selected 8 fps frame
+    }), time);
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.surface video');
+      return el.paused && !el.seeking && el.readyState >= 2;
+    });
+  }
   const timestamp = el => {
     if (!el.paused || el.seeking || el.readyState < 2) return null;
     const frame = new VideoFrame(el);
     try { return frame.timestamp; }
     finally { frame.close(); }
   };
-  await page.waitForFunction(() => {
-    const el = document.querySelector('.surface video');
-    return el.paused && !el.seeking && el.readyState >= 2;
-  });
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await seekFrame(2.5);
   assert.equal(await video.evaluate(timestamp), 2_500_000);
   const original = await shot();
   async function choose(label, name) {
@@ -116,8 +133,9 @@ test('packaged player applies selected WebGPU passes to decoded frames and resto
   const cnn = await shot();
   assert.equal(await video.evaluate(timestamp), 2_500_000);
   assert.ok(delta(sharpened, cnn) > 0.25);
-  await video.evaluate(el => { el.currentTime = 6; });
-  await page.waitForFunction(() => !document.querySelector('.surface video').seeking && !document.querySelector('.video-shader-output').hidden);
+  await seekFrame(6);
+  await output.waitFor({ state: 'visible' });
+  assert.equal(await video.evaluate(timestamp), 6_000_000);
   assert.ok(delta(cnn, await shot()) > 1);
   await choose('Video shader', 'Deband');
   await page.waitForFunction(() => document.querySelector('.video-shader-output')?.width === 128);
