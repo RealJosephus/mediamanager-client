@@ -3590,8 +3590,8 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await button('More actions for https://cinema.example/watch').click();
   await button('Move up').click();
   await page.waitForFunction(() => document.querySelector('.start-page-link')?.textContent === 'https://cinema.example/watch');
-  await button('More actions for https://cinema.example/watch').and(page.locator(':focus')).waitFor();
-  await page.keyboard.press('Enter');
+  await startupRows.first().and(page.locator(':focus')).waitFor();
+  await button('More actions for https://cinema.example/watch').press('Enter');
   await button('Edit').click();
   await editor.fill('cinema.example/series');
   await editor.press('Enter');
@@ -3610,7 +3610,8 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.waitForFunction(() => document.activeElement === document.querySelector('.start-page-link'));
   await button('More actions for https://cinema.example/films').click();
   await button('Remove').click();
-  await button('More actions for https://cinema.example/series').and(page.locator(':focus')).waitFor();
+  await startupRows.first().and(page.locator(':focus')).waitFor();
+  assert.equal(await startupRows.first().getAttribute('title'), 'https://cinema.example/series');
   await startup.getByRole('radio', { name: 'Continue where you left off' }).click();
   await settings.getByRole('button', { name: 'Appearance' }).click();
   await page.keyboard.press('Control+Shift+b');
