@@ -14,6 +14,8 @@ import { Icon } from './icon';
 import { MediaImage } from './media-image';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import { LibraryMusicPlayer } from './library-music-player';
+import { trackDuration } from './music-seek';
+import { focusAndReveal } from './gamepad-navigation';
 import { ListItemTools, useListReorder } from './list-reorder';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu, MoreActions } from './selection-controls';
@@ -57,11 +59,12 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
   const pane = useRef<HTMLElement>(null);
   const origins = useRef(new WeakMap<typeof route, string>());
   const returning = useRef(false);
+  const trackList = library.queueView || !!route.album || route.shelf === 'tracks' || route.shelf === 'audiobooks';
   useLayoutEffect(() => {
     if (!expanded || !pane.current) return;
     pane.current.scrollTop = 0;
     if (document.activeElement !== field.current) heading.current?.focus({ preventScroll: true });
-    returning.current = !listening.readingLyrics && (library.queueView || !!route.album || origins.current.has(route));
+    returning.current = !listening.readingLyrics && (trackList || origins.current.has(route));
   }, [expanded, route, library.slot.slotId, listening.readingLyrics, library.queueReady]);
   useLayoutEffect(() => {
     const list = pane.current;
@@ -71,18 +74,18 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
     origins.current.delete(route);
     const item = list.querySelector<HTMLButtonElement>(id ? '[data-music-id="' + CSS.escape(id) + '"]' : '.music-item[aria-current]');
     if (!item || document.activeElement !== heading.current) return;
-    item.focus({ preventScroll: true });
-    item.scrollIntoView({ block: 'nearest' });
+    focusAndReveal(item);
   }, [expanded, route, listening.readingLyrics, library.entries.length, library.queueReady]);
 
   useLayoutEffect(() => {
     const panel = pane.current;
-    if (!expanded || !panel || listening.readingLyrics || (!library.queueView && !route.album)) return;
+    if (!expanded || !panel || listening.readingLyrics || !trackList) return;
     return observePanelSize(() => {
       // On rotation or track change, keep keyboard navigation ahead of playback.
       const focused = document.activeElement;
       if (focused?.closest('dialog[open]')) return;
-      const target = panel.contains(focused) ? focused?.closest('.music-row') : panel.querySelector('.music-item[aria-current]');
+      const target = panel.contains(focused) && focused !== heading.current
+        ? focused?.closest('.music-row') : panel.querySelector('.music-item[aria-current]');
       target?.scrollIntoView({ block: 'nearest' });
     }, panel);
   }, [expanded, route, listening.readingLyrics, current?.key]);
@@ -158,7 +161,7 @@ function MusicCatalog({ library, lists, field, queueTab, remember }: {
         choices={[{ value: 'all', label: t('library:allDiscs') }, ...library.discs.map(number => ({ value: String(number), label: t('library:musicDisc', { number }) }))]}
         onChange={value => library.chooseDisc(value === 'all' ? undefined : Number(value))} />}
       <button className="primary" aria-label={play} title={play} onClick={() => library.enqueue(library.visibleTracks, 0)}>
-        <Icon name="play" size={16} />{t('common:play')}
+        <Icon name="play" size={16} /><span>{t('common:play')}</span>
       </button>
       <IconButton icon="queue-add" label={t(library.discNumber === undefined ? 'library:queueAlbum' : 'library:queueDisc')}
         onClick={() => library.enqueue(library.visibleTracks)} />
@@ -176,7 +179,7 @@ function MusicCatalog({ library, lists, field, queueTab, remember }: {
       const details = item.kind === 'album' ? [item.artist, item.year] : item.kind === 'track'
         ? [item.artist !== route.album?.artist && item.artist, !route.album && item.albumTitle] : [];
       const detail = details.filter(Boolean).join(' · ');
-      const duration = item.kind === 'track' && item.duration > 0 ? formatPlaybackTime(item.duration) : undefined;
+      const duration = item.kind === 'track' && item.duration > 0 ? trackDuration(item.duration) : undefined;
       const position = !selected && item.kind === 'track' && item.isAudiobook && item.position > 0 ? formatPlaybackTime(item.position) : undefined;
       const playlist = item.kind !== 'artist' && lists.available(origin) ? { icon: 'plus' as const, label: t('catalog:addToPlaylist'),
         run: () => lists.add(origin, [item.id], item.title) } : undefined;

@@ -5,7 +5,7 @@ import type { useMessages } from '@mediamanager/i18n/react';
 import { chapterTitleAt, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import type { watchMatroskaPreviews, MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { SourcePlaybackSettings, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from 'react';
 import { durationDisplay, skipSteps } from '@mediamanager/host-core/player-osd';
 import { seekPosition } from './transport-gestures';
 import { watchPlayedFrames } from './played-frames';
@@ -59,6 +59,32 @@ export function seekTarget(key: string, base: number, duration: number, chapters
       seconds = duration * Number(key) / 10;
   }
   return Math.max(0, Math.min(duration, seconds));
+}
+
+/** Sliders share physical direction, chapter steps and rapid-key accumulation while a seek is in flight. */
+export function useSeekKeyboard(current: number, duration: number, chapters: TimelineProps['chapters'],
+  t: ReturnType<typeof useMessages>, source?: Source, settings?: SourcePlaybackSettings) {
+  const request = useRef<{ source: Source; from: number; to: number; until: number }>(undefined);
+  return {
+    shortcuts: {
+      'aria-keyshortcuts': 'Home End PageUp PageDown ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight J L',
+      'aria-description': t(chapters?.length ? 'player:seekChapterKeys' : 'player:seekTimeKeys'),
+    },
+    reset() { request.current = undefined; },
+    target(event: ReactKeyboardEvent<HTMLInputElement>) {
+      if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+      const previous = request.current, now = performance.now();
+      const base = previous && previous.source === source && previous.until > now &&
+        (Math.abs(current - previous.from) < 1 || Math.abs(current - previous.to) < 0.1) ? previous.to : current;
+      const key = event.key.toLowerCase();
+      const next = key === 'arrowup' || key === 'arrowdown' ? Math.min(duration, Math.max(0, base + (key === 'arrowup' ? 5 : -5))) :
+        seekTarget(key, base, duration, chapters, getComputedStyle(event.currentTarget).direction === 'rtl', event.shiftKey, settings);
+      if (next === undefined) return;
+      event.preventDefault();
+      request.current = { source, from: current, to: next, until: now + 1000 };
+      return { next, base, key };
+    },
+  };
 }
 
 function buffered(video: HTMLVideoElement | undefined, seconds: number) {
@@ -115,7 +141,6 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
   const cues = useRef<ReturnType<typeof watchMatroskaPreviews> | undefined>(undefined);
   const source = mediaId ?? video;
   const [sheets, setSheets] = useState(() => new Map<string, boolean>());
-  const keyboard = useRef<{ source: Source; from: number; to: number; until: number } | null>(null);
   const slider = useRef<HTMLInputElement>(null);
   const pending = useRef<number | undefined>(undefined);
   const pointer = useRef<{ id: number; source: Source; input: HTMLInputElement } | null>(null);
@@ -133,12 +158,13 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
     if (stops.length) return 'linear-gradient(var(--timeline-direction, to right), #000, ' + stops.join(',') + ', #000)';
   }, [canSeek, chapters, duration, hidePreviews]);
   const current = Number.isFinite(state.time) ? Math.min(duration, Math.max(0, state.time)) : 0;
+  const keyboard = useSeekKeyboard(current, duration, chapters, t, source, settings);
   useLayoutEffect(() => setTotal(undefined), [source]);
   useLayoutEffect(() => {
     pending.current = undefined;
     setPreview(undefined);
     setSheets(new Map());
-    keyboard.current = null;
+    keyboard.reset();
     if (!canSeek) return;
     const cache = video && !hidePreviews ? watchPlayedFrames(video, (start, end, url) => {
       setPreview(p => p && p.source === source && p.seconds >= start && p.seconds < end ? { ...p, url } : p);
@@ -153,7 +179,7 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
       const drag = pointer.current;
       pointer.current = null;
       if (drag?.input.hasPointerCapture(drag.id)) drag.input.releasePointerCapture(drag.id);
-      keyboard.current = null;
+      keyboard.reset();
       cues.current?.cancel();
       setPreview(undefined);
     }
@@ -215,7 +241,7 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
         const step = forward ? steps.forward : -steps.back;
         const next = Math.min(duration, Math.max(0, (pending.current ?? current) + step));
         pending.current = next;
-        keyboard.current = null;
+        keyboard.reset();
         show(input, next, false, true);
       } else if (pending.current !== undefined && (action === 'accept' || action === 'back')) {
         event.preventDefault();
@@ -251,22 +277,15 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
       style={{ '--ratio': progress, '--percent': progress * 100 + '%',
         '--cached': canSeek && bufferedUntil !== undefined ? Math.min(bufferedUntil / duration, 1) * 100 + '%' : undefined } as CSSProperties}>
       <input ref={slider} aria-label={t('player:seek')} type="range" min="0" max={duration} step="any" value={display} disabled={!canSeek}
-        aria-keyshortcuts="Home End PageUp PageDown ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight J L"
+        {...canSeek && keyboard.shortcuts}
         aria-valuetext={duration > 0 ? valueText : undefined}
-        aria-description={canSeek ? t(chapters?.length ? 'player:seekChapterKeys' : 'player:seekTimeKeys') : undefined}
         onKeyDown={event => {
-          if (!canSeek || pointer.current || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+          if (!canSeek || pointer.current) return;
+          const target = keyboard.target(event);
+          if (!target) return;
           event.currentTarget.removeAttribute('data-pointer-focus');
           if (pending.current !== undefined) { pending.current = undefined; hide(); }
-          const previous = keyboard.current, now = performance.now();
-          const base = previous && previous.source === source && previous.until > now &&
-            (Math.abs(current - previous.from) < 1 || Math.abs(current - previous.to) < 0.1) ? previous.to : current;
-          const key = event.key.toLowerCase();
-          const next = key === 'arrowup' || key === 'arrowdown' ? Math.min(duration, Math.max(0, base + (key === 'arrowup' ? 5 : -5))) :
-            seekTarget(key, base, duration, chapters, getComputedStyle(event.currentTarget).direction === 'rtl', event.shiftKey, settings);
-          if (next === undefined) return;
-          event.preventDefault();
-          keyboard.current = { source, from: current, to: next, until: now + 1000 };
+          const { key, base, next } = target;
           show(event.currentTarget, next);
           onSeek(next);
           if (next < base && ['arrowleft', 'arrowright', 'arrowdown', 'j'].includes(key)) onSkipBack?.(base - next);
@@ -284,7 +303,7 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
           input.setAttribute('data-pointer-focus', '');
           if (event.pointerType === 'mouse') input.focus({ preventScroll: true });
           input.setPointerCapture(event.pointerId);
-          keyboard.current = null;
+          keyboard.reset();
           pointer.current = { id: event.pointerId, source, input };
           move(event);
         }}
@@ -305,7 +324,7 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
         }}
         onBlur={event => {
           event.currentTarget.removeAttribute('data-pointer-focus');
-          keyboard.current = null;
+          keyboard.reset();
           pending.current = undefined;
           if (!pointer.current) hide();
         }}

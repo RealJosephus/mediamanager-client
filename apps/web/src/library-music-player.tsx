@@ -18,7 +18,7 @@ import type { FilterTarget } from '@mediamanager/host-core/playback-filters';
 import { AnchoredPopover, ChoiceMenu, rangeFillStyle } from './selection-controls';
 import { IconButton } from './library-heading';
 import { MediaImage } from './media-image';
-import { useSeekRange } from './transport-gestures';
+import { useMusicSeek } from './music-seek';
 import { MiniPlayer } from './music-mini-player';
 import { Icon } from './transport';
 import { InlineTransport } from './playback-buttons';
@@ -27,14 +27,13 @@ import { audioPanels } from '@mediamanager/app-state/player-controls';
 const idle: MusicClock = { time: 0, duration: 0, paused: true, ended: false, seekable: false };
 type Controls = { beforeStop?(): Promise<void>; play(): Promise<void>; pause(): Promise<void>; seek(time: number): Promise<void> };
 
-function MusicSeek({ time, duration, seek }: { time: number; duration: number; seek(time: number): void }) {
-  const t = useMessages();
-  const { position, range } = useSeekRange(time, duration, seek);
-  const elapsed = formatPlaybackTime(position), total = formatPlaybackTime(duration);
+function MusicSeek({ time, duration, seek, chapters }: {
+  time: number; duration: number; seek(time: number): void; chapters: NonNullable<QueuedTrack['track']['chapters']>;
+}) {
+  const { position, range, elapsed, total } = useMusicSeek(time, duration, seek, chapters);
   return <label className="mm-music-seek-row">
     <bdi>{elapsed}</bdi>
-    <input type="range" step="any" {...range} style={rangeFillStyle(position, 0, duration)}
-      aria-label={t('player:seek')} aria-valuetext={t('player:seekPosition', { position: elapsed, duration: total })} />
+    <input type="range" {...range} style={rangeFillStyle(position, 0, duration)} />
     <bdi>{total}</bdi>
   </label>;
 }
@@ -380,7 +379,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
     : reportError ? t('library:reportError') : undefined;
   return <section className={'music-player' + (compact ? ' compact' : '')} aria-label={t('player:mediaPlayer')} ref={frame}>
     {playback ? <div ref={surface} /> : <audio key={output?.decoderId} ref={audio} preload="metadata" />}
-    {compact && <MiniPlayer key={entry.key} track={entry.track} time={time} duration={duration} seek={canSeek ? seek : undefined}
+    {compact && <MiniPlayer key={entry.key} track={entry.track} time={time} duration={duration} chapters={chapters} seek={canSeek ? seek : undefined}
       restoreButton={restoreButton} restore={restore} toggle={toggle} previous={previous} next={next} paused={playPaused}
       queue={{ icon: 'menu', label: queueLabel, run: listening.openQueue }} lyrics={entry.track.isAudiobook ? undefined : listening.openLyrics}
       stop={stopAtClock} error={error} retry={failed ? retry : undefined} />}
@@ -408,7 +407,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
       </div>
     </AnchoredPopover>
     {listening.readingLyrics && <MusicLyrics lyrics={listening.lyrics} time={time} seek={canSeek ? seek : undefined} />}
-    {!compact && canSeek && duration > 0 && <MusicSeek key={entry.key} time={time} duration={duration} seek={seek} />}
+    {!compact && canSeek && duration > 0 && <MusicSeek key={entry.key} time={time} duration={duration} chapters={chapters} seek={seek} />}
     {!compact && <InlineTransport className="music-transport" state={{ time, duration, paused: playPaused, ended: false, seekable: !!skips }}
       back={15} forward={30} skip={seconds => seek(time + seconds)} toggle={() => toggle?.()} disabled={!toggle}
       before={<>{!skips && stopButton}

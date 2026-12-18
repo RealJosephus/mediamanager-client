@@ -117,6 +117,19 @@ for (const quality of [false, true]) test(quality
   await button('The Quartet').click();
   await page.getByRole('button', { name: /Two Sides/ }).click();
   await page.getByRole('heading', { name: 'Disc 2', exact: true }).waitFor();
+  await page.setViewportSize({ width: 274, height: 488 });
+  assert.ok(await page.locator('.music-library .library-detail-actions').evaluate(actions => {
+    const buttons = [...actions.querySelectorAll('button')];
+    const row = actions.getBoundingClientRect();
+    const label = actions.querySelector('.choice-trigger span');
+    return label.scrollWidth === label.clientWidth && buttons.length === 3 && buttons.every(button => {
+      const box = button.getBoundingClientRect();
+      return box.left >= row.left && box.right <= row.right && box.height >= 44 &&
+        Math.abs(box.y + box.height / 2 - (row.y + row.height / 2)) <= 1;
+    });
+  }), 'Disc selection, play and queue stay on one row');
+  assert.equal(await page.locator('.music-item .music-time').first().innerText(), '0:01');
+  await page.setViewportSize({ width: 1280, height: 720 });
   await button('Discs All discs').click();
   await page.getByRole('option', { name: 'Disc 2' }).click();
   assert.equal(await page.getByText('Prelude', { exact: true }).count(), 0);
@@ -277,6 +290,20 @@ for (const quality of [false, true]) test(quality
     assert.equal(await button('Lyrics').count(), 0);
     await page.locator('.mm-listening-sub').filter({ hasText: 'Arrival' }).waitFor();
     assert.deepEqual(await page.locator('.music-transport .transport-skip text').allTextContents(), ['15', '30']);
+    await page.setViewportSize({ width: 274, height: 488 });
+    assert.ok(await page.locator('.mm-listening-meta strong').evaluate(title => title.scrollWidth <= title.clientWidth));
+    await seek.press('PageUp');
+    await page.locator('.mm-listening-sub').filter({ hasText: 'Return' }).waitFor();
+    assert.equal(await seek.inputValue(), '25');
+    await page.waitForFunction(() => {
+      const section = document.querySelector('.music-library');
+      const tabs = section.querySelector('.catalog-tabs').getBoundingClientRect();
+      const field = section.querySelector('.library-search').getBoundingClientRect();
+      const playing = section.querySelector('.music-item[aria-current]').getBoundingClientRect();
+      return tabs.bottom <= field.top && field.bottom <= playing.top && playing.bottom <= section.getBoundingClientRect().bottom + 1;
+    });
+    await seek.press('PageDown');
+    await page.waitForFunction(() => document.querySelector('audio')?.paused && document.querySelector('audio').currentTime === 0);
     await page.setViewportSize({ width: 568, height: 320 });
     await button('Playback settings').click();
     const chapters = page.getByRole('group', { name: 'Chapters' });
@@ -420,6 +447,14 @@ for (const quality of [false, true]) test(quality
   await button('Minimize player').click();
   await page.getByRole('heading', { name: 'Photos' }).waitFor();
   assert.equal(await page.getByRole('searchbox').inputValue(), 'Studio', 'Minimizing must restore the underlying library view');
+  await page.setViewportSize({ width: 274, height: 488 });
+  assert.ok((await mini.locator('.mm-mini-player-meta').boundingBox()).width >= 94);
+  assert.equal(await slider.inputValue(), '8.25');
+  await slider.press('ArrowRight');
+  await page.waitForFunction(audio => audio.paused && audio.currentTime === 13.25, original);
+  await slider.press('ArrowLeft');
+  await page.waitForFunction(audio => audio.paused && audio.currentTime === 8.25, original);
+  await page.setViewportSize({ width: 354, height: 780 });
   await more();
   await button('Queue (2)').click();
   assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Prelude', 'Finale']);

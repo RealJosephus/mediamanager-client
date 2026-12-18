@@ -1,17 +1,17 @@
 import type { QueuedTrack } from '@mediamanager/app-state/music';
-import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { Icon } from './icon';
-import { useSeekRange } from './transport-gestures';
+import { useMusicSeek } from './music-seek';
 import { IconButton } from './library-heading';
 import { MediaImage } from './media-image';
 import { computeMiniPlayerArchPath } from './mini-player-arc';
 import { MoreActions, type MenuAction } from './selection-controls';
 
-export function MiniPlayer({ track, time, duration, seek, restoreButton, restore, previous, next, toggle, paused, queue,
+export function MiniPlayer({ track, time, duration, chapters, seek, restoreButton, restore, previous, next, toggle, paused, queue,
   lyrics, stop, error, retry }: {
   track: QueuedTrack['track']; time: number; duration: number; seek?: (time: number) => void;
+  chapters: NonNullable<QueuedTrack['track']['chapters']>;
   restoreButton: Ref<HTMLButtonElement>; restore(): void; previous?: () => void; next?: () => void;
   toggle?: () => void; paused: boolean; queue: MenuAction; lyrics?: () => void; stop(): void; error?: string; retry?: () => void;
 }) {
@@ -19,7 +19,7 @@ export function MiniPlayer({ track, time, duration, seek, restoreButton, restore
   const progress = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(504);
   const [rtl, setRtl] = useState(() => document.documentElement.dir === 'rtl');
-  const { range, position, dragging } = useSeekRange(time, duration, seek);
+  const { range, position, dragging, elapsed, total } = useMusicSeek(time, duration, seek, chapters);
   useLayoutEffect(() => {
     const node = progress.current!;
     const sync = () => {
@@ -33,7 +33,6 @@ export function MiniPlayer({ track, time, duration, seek, restoreButton, restore
     dir.observe(document.documentElement, { attributes: true, attributeFilter: ['dir'] });
     return () => { resize.disconnect(); dir.disconnect(); };
   }, []);
-  const elapsed = formatPlaybackTime(position), total = formatPlaybackTime(duration);
   const percent = duration > 0 ? position / duration * 100 : 0;
   const path = computeMiniPlayerArchPath(width, rtl);
   const more: MenuAction[] = [queue];
@@ -48,8 +47,7 @@ export function MiniPlayer({ track, time, duration, seek, restoreButton, restore
           strokeDashoffset={(100 - percent).toFixed(2)} style={{ opacity: percent <= 0.2 ? 0 : 1 }} />
       </svg>
     </div>
-    {seek && duration > 0 && <input className="mm-mini-player-scrub-hit" type="range" step={1} {...range} value={Math.round(position)}
-      aria-label={t('player:seek')} aria-valuetext={t('player:seekPosition', { position: elapsed, duration: total })} />}
+    {seek && duration > 0 && <input className="mm-mini-player-scrub-hit" type="range" {...range} />}
     <button className="music-playing-title mm-mini-player-lead" ref={restoreButton} onClick={restore}
       title={t('library:nowPlaying') + ' · ' + track.title}>
       <span className="mm-mini-player-cover" aria-hidden="true">
