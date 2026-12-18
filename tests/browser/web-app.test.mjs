@@ -652,10 +652,27 @@ test('opens local albums, releases object URLs and finds individual photos witho
     el.style.removeProperty('--host-left');
     el.style.removeProperty('--host-right');
   });
+  const photoHeader = await viewer.locator('header').elementHandle();
   await scene.dblclick({ position: { x: 90, y: 240 } });
   await page.locator('.photo-scale', { hasText: '200%' }).waitFor();
+  assert.ok(await photoHeader.evaluate(el => el.isConnected), 'Double tap keeps the toolbar mounted');
   await page.keyboard.press('-');
   await page.locator('.photo-scale', { hasText: '100%' }).waitFor();
+  await scene.click();
+  await viewer.locator('header').waitFor({ state: 'hidden' });
+  await scene.click();
+  await viewer.locator('header').waitFor();
+  const touch = await page.context().newCDPSession(page);
+  const pinch = (type, ...xs) => touch.send('Input.dispatchTouchEvent', {
+    type, touchPoints: xs.map((x, id) => ({ id, x, y: 284 })),
+  });
+  await pinch('touchStart', 120, 200);
+  await pinch('touchMove', 40, 280);
+  await pinch('touchEnd');
+  await viewer.getByText('300%', { exact: true }).waitFor();
+  await touch.detach();
+  await page.keyboard.press('0');
+  await viewer.getByText('100%', { exact: true }).waitFor();
   await page.keyboard.press('+');
   await page.locator('.photo-scale', { hasText: '200%' }).waitFor();
   await page.keyboard.press('End');

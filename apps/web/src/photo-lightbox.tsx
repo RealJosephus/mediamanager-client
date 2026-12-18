@@ -1,6 +1,6 @@
 import { useWindowAppearance } from './window-appearance';
 import type { PadAction } from '@mediamanager/app-state/gamepad';
-import { fitPhoto, transformPhoto, usePhotoViewer, type PhotoFeed, type PhotoTransform, type Point } from '@mediamanager/app-state/photos';
+import { fitPhoto, resizePhoto, transformPhoto, usePhotoViewer, type PhotoFeed, type PhotoTransform, type Point } from '@mediamanager/app-state/photos';
 import { formatDateShort, formatMeasurement, formatWallClockTime, inlineStep } from '@mediamanager/i18n';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type Ref } from 'react';
@@ -11,6 +11,7 @@ import { EmptyState, RetryNotice } from './empty-state';
 import { formatBytes } from './download-size';
 import { ImagePending, MediaImage } from './media-image';
 import { useModal } from './modal';
+import { observePanelSize } from './anchored-panel';
 import './photo-lightbox.css';
 
 const zoomStep = 2;
@@ -23,7 +24,9 @@ export function PhotoLoadError({ more, retry, pending, ref }: {
     message={t(more ? 'player:photoMoreFailed' : 'player:photoLoadFailed')} retry={retry} />;
 }
 
-type Gesture = { focus: Point; distance: number; transform: PhotoTransform; multiple: boolean; moved: boolean; interrupted: boolean };
+type Gesture = {
+  focus: Point; distance: number; transform: PhotoTransform; multiple: boolean; moved: boolean; interrupted: boolean; doubleTap?: boolean;
+};
 function measure(points: Map<number, Point>) {
   const [a, b] = [...points.values()];
   if (!a) return;
@@ -57,7 +60,7 @@ export function PhotoLightbox({ feed, first, close }: {
   const infoButton = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null), scene = useRef<HTMLDivElement>(null), image = useRef<HTMLImageElement>(null);
   const pointers = useRef(new Map<number, Point>()), start = useRef<Gesture>(undefined);
-  const lastTap = useRef<{ time: number; point: Point }>(undefined);
+  const tap = useRef<{ timer: number; point: Point }>(undefined);
   const [transform, render] = useState(fitPhoto), current = useRef(fitPhoto);
   const zoomed = transform.scale > 1;
   useModal(dialog);
@@ -76,6 +79,15 @@ export function PhotoLightbox({ feed, first, close }: {
     current.current = value;
     render(value);
   }
+  function cancelTap() {
+    if (tap.current) window.clearTimeout(tap.current.timer);
+    tap.current = undefined;
+  }
+  function clearGesture() {
+    cancelTap();
+    pointers.current.clear();
+    start.current = undefined;
+  }
   function adjust(initial: PhotoTransform, from: Point, to: Point, factor: number) {
     const img = image.current, stage = scene.current;
     if (!img || !stage || !img.naturalHeight) return;
@@ -90,8 +102,8 @@ export function PhotoLightbox({ feed, first, close }: {
   }
   useLayoutEffect(() => {
     update(fitPhoto);
-    pointers.current.clear(); start.current = undefined; lastTap.current = undefined;
     if (!slide && !feed.loading) exit();
+    return clearGesture;
   }, [slide?.key, feed.loading && !slide]);
   useLayoutEffect(() => {
     if (!chrome || !dialog.current?.contains(document.activeElement)) scene.current?.focus({ preventScroll: true });
@@ -110,6 +122,7 @@ export function PhotoLightbox({ feed, first, close }: {
     const node = scene.current!;
     function gamepad(event: Event) {
       const { detail: action } = event as CustomEvent<PadAction>;
+      cancelTap();
       if (action === 'back') return;
       if (action === 'accept') viewer.toggleChrome();
       else if (action === 'menu' && hasInfo) viewer.toggleDetails();
@@ -123,12 +136,19 @@ export function PhotoLightbox({ feed, first, close }: {
     return () => node.removeEventListener('gamepad-action', gamepad);
   });
   useEffect(() => {
-    const resize = () => update(fitPhoto);
-    const hide = () => { if (document.hidden) viewer.pause(); };
-    window.addEventListener('resize', resize);
+    const node = scene.current!;
+    let bounds = node.getBoundingClientRect();
+    const stop = observePanelSize(() => {
+      const next = node.getBoundingClientRect(), img = image.current;
+      if (!next.width || !next.height || next.width === bounds.width && next.height === bounds.height) return;
+      clearGesture();
+      if (img?.naturalHeight) update(resizePhoto(bounds, next, img.naturalWidth / img.naturalHeight, current.current));
+      bounds = next;
+    }, node);
+    const hide = () => { if (document.hidden) { clearGesture(); viewer.pause(); } };
     document.addEventListener('visibilitychange', hide);
     return () => {
-      window.removeEventListener('resize', resize);
+      stop();
       document.removeEventListener('visibilitychange', hide);
     };
   }, []);
@@ -142,16 +162,19 @@ export function PhotoLightbox({ feed, first, close }: {
   }
   function down(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || pointers.current.size >= 2) return;
+    const last = tap.current, at = point(event);
+    cancelTap();
     viewer.pause(); event.currentTarget.setPointerCapture(event.pointerId);
-    pointers.current.set(event.pointerId, point(event));
+    pointers.current.set(event.pointerId, at);
     resetGesture(pointers.current.size === 2);
+    if (last && start.current && Math.hypot(at.x - last.point.x, at.y - last.point.y) < 24) start.current.doubleTap = true;
   }
   function move(event: PointerEvent<HTMLDivElement>) {
     if (!pointers.current.has(event.pointerId) || !start.current) return;
     pointers.current.set(event.pointerId, point(event));
     const { focus, distance } = measure(pointers.current)!, origin = start.current;
     if (Math.hypot(focus.x - origin.focus.x, focus.y - origin.focus.y) >= 8) origin.moved = true;
-    if (origin.distance || origin.transform.scale > 1) {
+    if (origin.distance || origin.moved && origin.transform.scale > 1) {
       adjust(origin.transform, origin.focus, focus, origin.distance ? distance / origin.distance : 1);
     }
   }
@@ -159,24 +182,30 @@ export function PhotoLightbox({ feed, first, close }: {
     const origin = start.current;
     if (!pointers.current.delete(event.pointerId)) return;
     resetGesture(true);
-    const last = lastTap.current;
-    lastTap.current = undefined;
     if (!origin || origin.multiple || event.type !== 'pointerup') return;
     const end = point(event), dx = end.x - origin.focus.x, dy = end.y - origin.focus.y;
     if (!origin.moved && Math.hypot(dx, dy) < 8) {
       if (details) { viewer.toggleDetails(); return; }
-      if (last && event.timeStamp - last.time <= 300 && Math.hypot(end.x - last.point.x, end.y - last.point.y) < 24) {
+      if (origin.doubleTap) {
         if (zoomed) update(fitPhoto);
         else zoom(zoomStep, end);
-      } else lastTap.current = { time: event.timeStamp, point: end };
-      if (!origin.interrupted) viewer.toggleChrome();
+      } else if (!origin.interrupted) {
+        // A double tap zooms without dismissing and remounting the controls between taps.
+        tap.current = { point: end, timer: window.setTimeout(() => {
+          tap.current = undefined;
+          viewer.toggleChrome();
+        }, 260) };
+      }
     } else if (origin.transform.scale === 1 && Math.abs(dx) >= 44 && Math.abs(dx) > Math.abs(dy) * 1.4) {
       viewer.step(inlineStep(dx < 0, getComputedStyle(event.currentTarget).direction));
     }
   }
   return <dialog ref={dialog} className="photo-lightbox" data-theme="dark" aria-label={slide?.title ?? t('player:photos')} role="dialog" aria-modal="true"
-    onPointerDownCapture={event => { event.currentTarget.dataset.input = 'pointer'; }}
-    onKeyDownCapture={event => { event.currentTarget.dataset.input = event.key === 'Tab' ? 'tab' : 'keyboard'; }}
+    onPointerDownCapture={event => {
+      if (!scene.current?.contains(event.target as Node)) cancelTap();
+      event.currentTarget.dataset.input = 'pointer';
+    }}
+    onKeyDownCapture={event => { cancelTap(); event.currentTarget.dataset.input = event.key === 'Tab' ? 'tab' : 'keyboard'; }}
     onToggle={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); event.stopPropagation(); back(); }}
     onKeyDown={event => {
       event.stopPropagation();

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fitPhoto, photoFacts, slideLocation, transformPhoto } from '../../packages/app-state/src/photos.ts';
+import { fitPhoto, photoFacts, resizePhoto, slideLocation, transformPhoto } from '../../packages/app-state/src/photos.ts';
 
 test('photo zoom holds the focal point and clamps the pan to the fitted image', () => {
   const view = { width: 1000, height: 800 }, point = { x: 700, y: 460 };
@@ -10,6 +10,15 @@ test('photo zoom holds the focal point and clamps the pan to the fitted image', 
   assert.deepEqual(transformPhoto(view, .5, fitPhoto, point, point, 2), { scale: 2, x: 0, y: -60 });
   assert.equal(transformPhoto(view, .5, zoom, point, point, .1), fitPhoto);
   assert.equal(transformPhoto(view, .5, zoom, point, point, 10).scale, 8);
+});
+
+test('resizing a zoomed photo preserves the center and clamps only axes that no longer fit', () => {
+  const view = { width: 1000, height: 800 }, zoom = { scale: 2, x: -200, y: -60 };
+  assert.deepEqual(resizePhoto(view, { width: 500, height: 400 }, 2, zoom), { scale: 2, x: -100, y: -30 });
+  assert.deepEqual(resizePhoto(view, { width: 800, height: 1000 }, 2, zoom), { scale: 2, x: -160, y: 0 });
+  assert.deepEqual(resizePhoto(view, { width: 1000, height: 960 }, 2, zoom), { scale: 2, x: -200, y: -20 });
+  assert.equal(resizePhoto(view, { width: 0, height: 0 }, 2, zoom), zoom);
+  assert.equal(resizePhoto(view, { width: 800, height: 1000 }, 2, fitPhoto), fitPhoto);
 });
 
 test('photo information distinguishes creation and exposure and reports only actual data', () => {

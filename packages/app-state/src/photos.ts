@@ -238,15 +238,31 @@ export type Point = { x: number; y: number };
 export type PhotoTransform = Point & { scale: number };
 export const fitPhoto: PhotoTransform = { x: 0, y: 0, scale: 1 };
 
-export function transformPhoto(view: { width: number; height: number }, aspect: number,
+type PhotoBounds = { width: number; height: number };
+const fittedWidth = (view: PhotoBounds, aspect: number) => Math.min(view.width, view.height * aspect);
+
+function constrainPhoto(view: PhotoBounds, aspect: number, { x, y, scale }: PhotoTransform): PhotoTransform {
+  const width = fittedWidth(view, aspect) * scale;
+  function clamp(value: number, extent: number) {
+    const edge = Math.max(0, extent / 2);
+    return edge ? Math.max(-edge, Math.min(edge, value)) : 0;
+  }
+  return { scale, x: clamp(x, width - view.width), y: clamp(y, width / aspect - view.height) };
+}
+
+/** Preserve the point under the center of the viewport, within the new pan limits. */
+export function resizePhoto(previous: PhotoBounds, view: PhotoBounds, aspect: number, initial: PhotoTransform) {
+  if (initial.scale === 1 || !(aspect > 0) || !previous.width || !previous.height || !view.width || !view.height) return initial;
+  const ratio = fittedWidth(view, aspect) / fittedWidth(previous, aspect);
+  return constrainPhoto(view, aspect, { scale: initial.scale, x: initial.x * ratio, y: initial.y * ratio });
+}
+
+export function transformPhoto(view: PhotoBounds, aspect: number,
   initial: PhotoTransform, from: Point, to: Point, factor: number): PhotoTransform {
   const scale = Math.max(1, Math.min(8, initial.scale * factor));
   if (scale === 1 || !(aspect > 0) || !view.width || !view.height) return fitPhoto;
-  const fittedWidth = Math.min(view.width, view.height * aspect);
-  function offset(size: number, fitted: number, axis: 'x' | 'y') {
-    const edge = Math.max(0, (fitted * scale - size) / 2);
-    const value = to[axis] - size / 2 - (from[axis] - size / 2 - initial[axis]) * scale / initial.scale;
-    return edge ? Math.max(-edge, Math.min(edge, value)) : 0;
+  function offset(size: number, axis: 'x' | 'y') {
+    return to[axis] - size / 2 - (from[axis] - size / 2 - initial[axis]) * scale / initial.scale;
   }
-  return { scale, x: offset(view.width, fittedWidth, 'x'), y: offset(view.height, fittedWidth / aspect, 'y') };
+  return constrainPhoto(view, aspect, { scale, x: offset(view.width, 'x'), y: offset(view.height, 'y') });
 }

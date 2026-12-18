@@ -110,6 +110,16 @@ for (const engine of [chromium, webkit]) {
       const matrix = new DOMMatrix(getComputedStyle(image).transform);
       return [matrix.a, matrix.d, matrix.e, matrix.f];
     }), [2, 2, -80, 0]); // 720 px square at 2× leaves 80 px per side in the 1280 px viewport.
+    await page.setViewportSize({ width: 640, height: 360 });
+    await page.waitForFunction(() => {
+      const matrix = new DOMMatrix(getComputedStyle(document.querySelector('.photo-scene img')).transform);
+      return matrix.a === 2 && matrix.e === -40;
+    });
+    await page.setViewportSize(originalViewport);
+    await page.waitForFunction(() => {
+      const matrix = new DOMMatrix(getComputedStyle(document.querySelector('.photo-scene img')).transform);
+      return matrix.a === 2 && matrix.e === -80;
+    });
     await page.keyboard.press('Escape');
     await sunlight.getByText('100%').waitFor();
     await page.keyboard.press('ArrowRight');
