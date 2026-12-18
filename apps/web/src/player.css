@@ -656,7 +656,6 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
   position: absolute; z-index: 1; inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   display: grid; justify-items: center; gap: 6px; border-radius: var(--mm-radius-lg); text-align: center;
 }
-.book-reader[data-short] .reader-progress { padding: 4px 10px; font-size: 13px; }
 .reader-progress progress { max-width: 100%; }
 .book-reader .reader-controls:has(.reader-save) { gap: var(--mm-space-xs); }
 .book-reader .catalog-notice {
@@ -666,21 +665,6 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 .book-reader .catalog-notice > span { min-width: 0; }
 .book-reader .catalog-notice .mm-load-button { flex: none; max-width: 44%; overflow-wrap: anywhere; padding-inline: var(--mm-space-sm); }
 .book-reader .reader-save { flex: 1 0 100%; max-width: 42rem; }
-.book-reader[data-short] .reader-controls:has(.reader-save) { flex-wrap: nowrap; }
-.book-reader[data-short] .reader-controls:has(.reader-save) .reader-paging {
-  flex: 1 1 11rem; min-width: 0; gap: var(--mm-space-xs); margin: 0;
-}
-.book-reader[data-short] .catalog-notice { padding: 0 var(--mm-space-xs); font-size: 13px; line-height: 1.25; }
-.book-reader[data-short] .reader-save { flex: 1 1 18rem; min-width: 0; }
-@container (max-width: 530px) {
-  .book-reader[data-short] .reader-save { flex: none; max-width: 34%; padding: 0; }
-  .book-reader[data-short] .reader-save > span {
-    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
-  }
-  .book-reader[data-short] .reader-save .mm-load-button {
-    min-width: var(--tap-target); max-width: 100%; padding-inline: var(--mm-space-xs); font-size: 13px;
-  }
-}
 .book-reader .anchored-popover-body { gap: var(--mm-space-md); padding: var(--menu-padding) var(--menu-inset) var(--menu-padding); }
 .reader-settings[data-sheet=true] .anchored-popover-head { padding-block-end: var(--mm-space-xs); }
 .reader-settings .anchored-popover-body { gap: var(--mm-space-sm); padding-block-start: 0; }
@@ -727,16 +711,36 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
   }
   .reader-paging, .reader-paging label { gap: var(--mm-space-xs); }
   .reader-paging input[type=number] { width: 3.75em; }
-  .book-reader[data-short] .reader-controls:has(.reader-save) .reader-paging input[type=number] { width: 3em; }
-  .book-reader[data-short] .reader-controls:has(.reader-save) .reader-page .mm-inline-error svg { display: none; }
-  .book-reader[data-short] .reader-controls:has(.reader-save) .reader-count::before { padding: 0; }
-  .book-reader[data-short] .reader-save .mm-load-button { width: var(--tap-target); padding: 0; }
-  .book-reader[data-short] .reader-save .mm-load-button > svg { display: block; }
-  .book-reader[data-short] .reader-save .mm-load-button > bdi { display: none; }
 }
-.book-reader[data-short]:not(.expanded) > .library-page-head { margin: 0; }
-.book-reader[data-short]:not(.expanded) .reader-controls { margin-block: 4px; }
-.book-reader[data-short]:not(.expanded) .reader-surface { padding-block: 4px; }
+@container reader (height < 300px) {
+  .book-reader .reader-progress { padding: 4px 10px; font-size: 13px; }
+  .book-reader:not(.expanded) > .library-page-head { margin: 0; }
+  .book-reader:not(.expanded) .reader-controls { margin-block: 4px; }
+  .book-reader:not(.expanded) .reader-surface { padding-block: 4px; }
+  .book-reader .reader-controls:has(.reader-save) { flex-wrap: nowrap; }
+  .book-reader .reader-controls:has(.reader-save) .reader-paging {
+    flex: 1 1 11rem; min-width: 0; gap: var(--mm-space-xs); margin: 0;
+  }
+  .book-reader .catalog-notice { padding: 0 var(--mm-space-xs); font-size: 13px; line-height: 1.25; }
+  .book-reader .reader-save { flex: 1 1 18rem; min-width: 0; }
+}
+@container reader (height < 300px) and (max-width: 530px) {
+  .book-reader .reader-save { flex: none; max-width: 34%; padding: 0; }
+  .book-reader .reader-save > span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .book-reader .reader-save .mm-load-button {
+    min-width: var(--tap-target); max-width: 100%; padding-inline: var(--mm-space-xs); font-size: 13px;
+  }
+}
+@container reader (height < 300px) and (max-width: 340px) {
+  .book-reader .reader-controls:has(.reader-save) .reader-paging input[type=number] { width: 3em; }
+  .book-reader .reader-controls:has(.reader-save) .reader-page .mm-inline-error svg { display: none; }
+  .book-reader .reader-controls:has(.reader-save) .reader-count::before { padding: 0; }
+  .book-reader .reader-save .mm-load-button { width: var(--tap-target); padding: 0; }
+  .book-reader .reader-save .mm-load-button > svg { display: block; }
+  .book-reader .reader-save .mm-load-button > bdi { display: none; }
+}
 .local-reader { position: fixed; inset: 0; z-index: 20; overflow: auto; background: var(--mm-canvas); color: var(--mm-ink); }
 .local-reader:not(:has(.book-reader)) {
   display: flex; container: empty-pane / size;
