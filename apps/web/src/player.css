@@ -640,8 +640,6 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 .book-reader:not(.expanded):has(.reader-failure) > :is(.reader-failure, .reader-surface) { grid-area: 2 / 1; }
 .book-reader:has(.reader-failure) .reader-surface { visibility: hidden; }
 .book-reader.expanded:is([data-theme=light], [data-theme=sepia]) { color-scheme: light; }
-.book-reader.expanded .secondary { color: var(--mm-ink); background: var(--mm-surface-1); border: 1px solid var(--mm-hairline); }
-.book-reader.expanded .secondary:is(:hover, [aria-pressed=true]) { color: var(--mm-canvas); background: var(--mm-ink); }
 .book-reader :focus-visible { outline-color: var(--mm-ink); }
 .book-reader .reader-progress {
   position: absolute; z-index: 1; inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);

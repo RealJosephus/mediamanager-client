@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
-import { checkKeyboardAccess, keyboardInset } from './keyboard.mjs';
+import { checkConfirmationActions, checkKeyboardAccess, keyboardInset } from './keyboard.mjs';
 
 const userId = 'a'.repeat(32), token = 'b'.repeat(32);
 const samples = [
@@ -395,12 +395,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
     const guard = page.getByRole('alertdialog', { name: 'Sync reading progress?' });
     const keep = guard.getByRole('button', { name: 'Close book' });
     assert.equal(await keep.getAttribute('data-danger'), null);
-    await page.setViewportSize({ width: 274, height: 168 });
-    assert.ok(await guard.evaluate(panel => [...panel.querySelectorAll('button')].every(button => {
-      const box = button.getBoundingClientRect();
-      return box.top >= 0 && box.bottom <= innerHeight && box.height >= 44 &&
-        button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-    })));
+    await checkConfirmationActions(page, guard);
     await guard.getByRole('button', { name: 'Continue reading' }).click();
     await content.and(page.locator(':focus')).waitFor();
     await content.getByText('The second PDF page', { exact: true }).waitFor();

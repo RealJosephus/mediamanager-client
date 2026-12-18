@@ -1,5 +1,5 @@
 import { libraryCard, librarySettings, signOut } from './library-controls.mjs';
-import { checkKeyboardAccess } from './keyboard.mjs';
+import { checkConfirmationActions, checkKeyboardAccess } from './keyboard.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -626,6 +626,7 @@ test('administrator API keys create backups through the native route and surface
   assert.equal(await page.getByRole('region', { name: 'Review changes' }).evaluate(node => getComputedStyle(node).position), 'sticky');
   const guard = page.getByRole('alertdialog', { name: 'Save changes before leaving?' });
   await page.keyboard.press('Escape');
+  await checkConfirmationActions(page, guard);
   await guard.getByRole('button', { name: 'Continue editing' }).click();
   assert.equal(configuration.PlayDefaultAudioTrack, true);
   await page.getByRole('button', { name: 'Back to User accounts' }).click();
@@ -4726,6 +4727,7 @@ test('restores a filtered home, browses the selected library and renews an expir
   await button('Resume playback').click();
   const unavailable = page.getByRole('alertdialog');
   await unavailable.getByRole('button', { name: 'Play this part only' }).waitFor();
+  await checkConfirmationActions(page, unavailable);
   const before = reads.filter(url => url.pathname.endsWith('/AdditionalParts')).length;
   await unavailable.getByRole('button', { name: 'Retry' }).click();
   await unavailable.getByRole('button', { name: 'Cancel' }).click();

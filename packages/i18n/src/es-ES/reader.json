@@ -20,7 +20,7 @@
   "loading": "Abriendo el libro…",
   "unpacking": "Descomprimiendo el archivo…",
   "rendering": "Renderizando páginas…",
-  "local": "Progreso guardado en el dispositivo. Falló la sincronización.",
+  "local": "Guardado en este dispositivo. Error al sincronizar.",
   "failed": "No se pudo guardar tu posición de lectura.",
   "retry": "Reintentar guardado",
   "syncQuestion": "¿Sincronizar progreso?",

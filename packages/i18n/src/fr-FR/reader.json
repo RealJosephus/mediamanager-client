@@ -20,7 +20,7 @@
   "loading": "Ouverture du livre…",
   "unpacking": "Décompression de l’archive…",
   "rendering": "Rendu des pages…",
-  "local": "Progression enregistrée sur cet appareil. Échec de la synchronisation.",
+  "local": "Enregistré sur cet appareil. Échec de la synchronisation.",
   "failed": "Impossible d’enregistrer votre position de lecture.",
   "retry": "Réessayer d’enregistrer",
   "syncQuestion": "Synchroniser la lecture ?",

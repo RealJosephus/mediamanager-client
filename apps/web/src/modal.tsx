@@ -115,7 +115,7 @@ export function Confirmation({ title, children, onCancel, cancelLabel, action, a
     return <button type="button" className={primary && !item.danger ? 'primary' : 'secondary'} data-danger={item.danger || undefined}
       disabled={busy || item.disabled} onClick={() => item.run()}><span>{item.label}</span></button>;
   }
-  return <Modal alert hideTitle title={title} className={'confirmation ' + className} onCancel={cancel}
+  return <Modal alert hideTitle title={title} className={(alternative ? 'confirmation has-alternative ' : 'confirmation ') + className} onCancel={cancel}
     describedBy={children ? description : undefined} dismissOnBackdrop={dismissOnBackdrop}>
     <div ref={body} className="confirmation-body" data-scroll="">
       <h2>{title}</h2>
