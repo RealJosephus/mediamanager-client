@@ -25,7 +25,7 @@
 :is(.library-page, .library-navigation) > .catalog-tabs { margin-block-start: 0; padding-block: 0; }
 .library-navigation { display: flow-root; background: var(--mm-canvas); }
 @media (max-height: 539px) {
-  .library-navigation .library-page-head { margin-block: 0; }
+  :is(.library-page, .library-navigation) > .library-page-head { margin-block: 0; }
 }
 @media (max-height: 479px) {
   @container (min-width: 440px) {

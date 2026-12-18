@@ -129,6 +129,13 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
       return left >= 0 && right <= innerWidth && width >= 44 && height >= 44;
     })));
   assert.equal(await second.getByRole('progressbar', { name: 'Download progress' }).evaluate(node => node.value), split);
+  await second.setViewportSize({ width: 568, height: 260 });
+  assert.ok(await second.locator('.download-list .media-file-row').evaluate(row => {
+    const box = row.getBoundingClientRect();
+    return box.top >= document.querySelector('.catalog-shell').getBoundingClientRect().bottom &&
+      box.bottom <= document.querySelector('.home-bar nav').getBoundingClientRect().top;
+  }));
+  await second.setViewportSize({ width: 320, height: 568 });
   await button(second, 'Cancel download').click();
   const cancel = second.getByRole('alertdialog', { name: /Cancel this download/ });
   await cancel.getByText(item.Name, { exact: true }).waitFor();
@@ -168,6 +175,19 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   const result = second.locator('.local-search-results button:focus').filter({ hasText: item.Name });
   await result.getByText('Extended', { exact: true }).waitFor();
   assert.ok(await result.evaluate(node => node.getBoundingClientRect().right <= innerWidth));
+  if (!decoder) {
+    await result.press('Enter');
+    await button(second, 'Stop playback').waitFor();
+    await second.setViewportSize({ width: 568, height: 260 });
+    await second.keyboard.press('Escape');
+    await result.waitFor();
+    assert.equal(await search.inputValue(), 'extended');
+    assert.ok(await result.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return box.bottom <= document.querySelector('.home-bar nav').getBoundingClientRect().top &&
+        node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }));
+  }
   await second.close();
 
   await context.setOffline(true);

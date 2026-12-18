@@ -9,7 +9,8 @@ import { useShellActions } from './shell-bar';
 import { SearchSources, SearchTypeFilter, type LocalSearchItem } from './search-sources';
 import { LocalFileRow } from './local-shelves';
 import { MediaFileList, MediaFileRow, MediaFileStatus } from './media-file-list';
-import { downloadChannel, type DownloadEntry } from './offline-media';
+import type { DownloadEntry } from './offline-media';
+import { useDownloadEntries } from './download-entries';
 import { breakpoints, mediaGrid } from '@mediamanager/design-tokens';
 import { isPersonalMediaSlot } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -170,29 +171,12 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const excludeGroups = search && term && !activeGroup ? excluded : undefined;
   const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group: activeGroup,
     excludeGroups, text: link ? undefined : term, limit: catalogPageSize, letter, sourceIds: link ? [] : search ? scope.selected : undefined }, foreground, visitFolder);
-  const offlineKey = JSON.stringify(local && foreground ? actions.offline?.slots ?? [] : []);
-  const [stored, setStored] = useState<{ key: string; items: DownloadEntry[]; failed: string[] }>();
-  const [attempt, retryLocal] = useState(0);
-  useEffect(() => {
-    const slots = JSON.parse(offlineKey) as string[];
-    if (!slots.length) return;
-    let active = true, serial = 0;
-    async function read() {
-      const request = ++serial;
-      const lists = await Promise.allSettled(slots.map(id => actions.source.call('listDownloads', id)));
-      if (active && serial === request) setStored({ key: offlineKey,
-        items: lists.flatMap(result => result.status === 'fulfilled' ? result.value.filter(entry => entry.state === 'ready') : []),
-        failed: slots.filter((_, i) => lists[i]?.status === 'rejected') });
-    }
-    const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(downloadChannel) : undefined;
-    if (channel) channel.onmessage = ({ data }) => { if (slots.includes(data?.slotId)) void read(); };
-    void read();
-    return () => { active = false; channel?.close(); };
-  }, [offlineKey, actions.source, attempt]);
+  const slots = local && foreground && !link ? actions.offline?.slots ?? [] : [];
+  const stored = useDownloadEntries(actions.source, slots);
   const needle = term.toLocaleLowerCase();
   const localFiles: (LocalSearchItem & { download?: DownloadEntry })[] = local && term && !link ? [
     ...actions.localItems ?? [],
-    ...(stored?.key === offlineKey ? stored.items : []).map(download => {
+    ...(stored.entries ?? []).filter(entry => entry.state === 'ready').map(download => {
       const { item } = download;
       return { key: JSON.stringify([item.slotId, item.itemId, item.versionId]), group: 'videos' as const,
         title: item.title, download, open: () => actions.offline?.open(item) };
@@ -200,8 +184,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   ] : [];
   const localItems = localFiles.filter(item => included.includes(item.group) &&
     (item.title.toLocaleLowerCase().includes(needle) || item.download?.item.edition.toLocaleLowerCase().includes(needle)));
-  const waitingForDownloads = local && foreground && !!term && !link && !!actions.offline?.slots.length && stored?.key !== offlineKey;
-  const downloadsFailed = stored?.key === offlineKey && stored.failed.length > 0;
+  const waitingForDownloads = !!term && slots.length > 0 && !stored.entries;
+  const downloadsFailed = stored.failed;
   const loading = pages.pending.length > 0;
   // A favorite or watched-state change can remove the focused card from this same result set.
   useLayoutEffect(() => {
@@ -335,7 +319,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       onClick={() => { indexButton.current?.focus({ preventScroll: true }); jump(undefined); }}>
       {letter}<Icon name="close" size={16} /></button>}
   </div>;
-  return <section className="catalog-view">
+  return <section className="catalog-view" aria-busy={waitingForDownloads || undefined}>
     {photo && <PhotoLightbox feed={catalogPhotos(actions.source.home, pages)} first={photo} close={(key, index) => {
       viewPhoto(undefined); restoreThumbnail(items.current, key, index);
     }} />}
@@ -387,7 +371,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
           </MediaFileRow>;
         })}</MediaFileList>
       </section>}
-      {downloadsFailed && <p role="alert">{t('library:downloadError')} <button onClick={() => retryLocal(n => n + 1)}>{t('common:retry')}</button></p>}
+      {downloadsFailed && <RetryNotice message={t('library:downloadError')} pending={stored.retrying} retry={stored.retry} />}
       {!term && pages.entries.length > 0 && <div className="library-nav">
         <h2>{t(hasHistory ? 'catalog:recentSearch' : 'catalog:suggestions')}</h2>
         {hasHistory && <button className="secondary" onClick={() => void clearHistory()}>{t('catalog:clearHistory')}</button>}

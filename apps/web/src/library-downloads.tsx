@@ -2,16 +2,17 @@ import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { formatMeasurement } from '@mediamanager/i18n';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { accountChoices } from '@mediamanager/app-state/accounts';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, LibraryMovie, openLibrarySource } from './library-source';
-import { downloadChannel, type DownloadEntry, type DownloadItem } from './offline-media';
+import type { DownloadEntry, DownloadItem } from './offline-media';
+import { downloadStatus, sameEdition, transferring, useDownloadEntries } from './download-entries';
 import { OfflinePlayback, openOfflineFile } from './offline-playback';
 import { ChoiceMenu } from './selection-controls';
 import { Confirmation } from './modal';
 import { IconButton, LibraryHeading } from './library-heading';
 import { formatBytes } from './download-size';
-import { EmptyState } from './empty-state';
+import { EmptyState, RetryNotice } from './empty-state';
 import { MediaProgress } from './media-progress';
 import { Icon } from './icon';
 import { MediaFileList, MediaFileRow, MediaFileStatus } from './media-file-list';
@@ -46,9 +47,11 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
   const accounts = accountChoices(slots, formatLocale);
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
-  const [entries, setEntries] = useState<DownloadEntry[]>();
   const [playing, setPlaying] = useState<{ file?: File; item: DownloadItem }>();
-  const [loadFailed, setLoadFailed] = useState(false);
+  const { entries, failed: loadFailed, refresh, retry, retrying } = useDownloadEntries(source, [slot.slotId], () => setPlaying(undefined));
+  useLayoutEffect(() => {
+    if (playing && !entries?.some(entry => entry.state === 'ready' && sameEdition(entry.item, playing.item))) setPlaying(undefined);
+  }, [playing, entries]);
   const [actionFailed, setActionFailed] = useState<string>();
   const [opening, setOpening] = useState<string>();
   const [confirm, setConfirm] = useState<DownloadEntry>();
@@ -57,46 +60,10 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
   const closeButton = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const active = useRef(true);
-  const revision = useRef(0);
-  const refresh = useCallback(async () => {
-    const request = ++revision.current;
-    try {
-      const next = await source.call('listDownloads', slot.slotId);
-      if (!active.current || request !== revision.current) return;
-      setLoadFailed(false);
-      setEntries(next);
-      setPlaying(current => next.some(entry => entry.state === 'ready' && current?.item.itemId === entry.item.itemId
-        && current.item.versionId === entry.item.versionId) ? current : undefined);
-    } catch {
-      if (active.current && request === revision.current) { setPlaying(undefined); setEntries([]); setLoadFailed(true); }
-    }
-  }, [source, slot.slotId]);
   useEffect(() => {
     active.current = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(downloadChannel) : undefined;
-    if (channel) channel.onmessage = ({ data }) => {
-      if (data?.slotId !== slot.slotId) return;
-      if (data.type === 'interrupt' && !data.owner) setPlaying(undefined);
-      if (data.type === 'change' && !timer) timer = setTimeout(() => { timer = undefined; void refresh(); }, 100);
-    };
-    const visible = () => { if (!document.hidden) void refresh(); };
-    document.addEventListener('visibilitychange', visible);
-    void refresh();
-    return () => {
-      active.current = false;
-      clearTimeout(timer);
-      channel?.close();
-      document.removeEventListener('visibilitychange', visible);
-    };
-  }, [refresh, slot.slotId]);
-  // A killed worker releases its Web Lock without being able to announce the pause.
-  useEffect(() => {
-    if (!source.host && !entries?.some(entry => entry.state === 'downloading' || entry.state === 'preparing')) return;
-    const busy = entries?.some(entry => entry.state === 'downloading' || entry.state === 'preparing');
-    const timer = setTimeout(() => void refresh(), source.host && busy ? 700 : 2500);
-    return () => clearTimeout(timer);
-  }, [entries, refresh]);
+    return () => { active.current = false; };
+  }, []);
 
   function manage(key: string, work: Promise<unknown>) {
     setActionFailed(undefined);
@@ -129,8 +96,6 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     } finally { if (active.current) setRemoving(false); }
   }
   useBackAction('page', close);
-  const status = { downloading: 'library:downloading', preparing: 'library:downloadPreparing', paused: 'library:downloadPaused',
-    ready: 'library:downloadReady', failed: 'library:downloadFailed' } as const;
   const failure = { space: 'library:downloadSpace', missing: 'library:downloadMissing', decoder: 'library:downloadDecoder', forbidden: 'library:downloadForbidden',
     response: 'library:downloadResponse', request: 'library:downloadRequest' } as const;
   return <>
@@ -139,18 +104,16 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
         <LibraryHeading title={t('library:downloads')} heading={heading} action={{ run: close, ref: closeButton }}>
           {accounts.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} hideLabel value={slot.slotId} choices={accounts} onChange={choose} />}
         </LibraryHeading>
-        {!loadFailed && startFailed && <EmptyState icon="download" role="alert" title={t('library:downloadError')} hint={startFailed.item.title}>
-          <button className="secondary" onClick={startFailed.retry}>{t('common:retry')}</button>
-        </EmptyState>}
-        {loadFailed ? <EmptyState icon="download" role="alert" title={t('library:downloadError')}>
-          <button className="secondary" onClick={() => void refresh()}>{t('common:retry')}</button>
-        </EmptyState> : !entries || starting && !entries.length ? <p role="status">{t('library:loading')}</p>
+        {!loadFailed && startFailed && <RetryNotice emptyIcon="download" message={t('library:downloadError')}
+          hint={startFailed.item.title} retry={startFailed.retry} />}
+        {loadFailed ? <RetryNotice emptyIcon="download" message={t('library:downloadError')} pending={retrying} retry={retry} />
+          : !entries || starting && !entries.length ? <p role="status">{t('library:loading')}</p>
           : !entries.length ? !startFailed && <EmptyState icon="download" title={t('library:noDownloads')} />
           : <MediaFileList ref={list} className="download-list">{entries.map(entry => {
             const { item, bytes, total, state, error } = entry;
             const key = JSON.stringify([item.itemId, item.versionId]);
             const ready = state === 'ready';
-            const running = state === 'downloading' || state === 'preparing';
+            const running = transferring(entry);
             const edition = item.edition !== item.title && item.edition;
             const name = edition ? item.title + ' · ' + edition : item.title;
             const partial = !ready && !!total && bytes < total;
@@ -174,7 +137,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
               accessory={<IconButton icon="trash" aria-disabled={!!opening} label={t(ready ? 'library:removeDownload' : 'library:cancelDownload')}
                 aria-description={name} onClick={() => { setRemoveFailed(false); setConfirm(entry); }} />}>
               <MediaFileStatus bytes={bytes} total={ready ? undefined : total}>
-                {t(status[state])}{partial && <> <bdi>{formatMeasurement(bytes / total, formatLocale, 0, 'percent')}</bdi></>}
+                {t(downloadStatus[state])}{partial && <> <bdi>{formatMeasurement(bytes / total, formatLocale, 0, 'percent')}</bdi></>}
               </MediaFileStatus>
               {showBar && <MediaProgress label={t('library:downloadProgress')} value={bytes} total={state === 'preparing' ? null : total} />}
               {error && <span role="status">{t(failure[error])}</span>}

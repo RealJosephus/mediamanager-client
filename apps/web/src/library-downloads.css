@@ -4,3 +4,7 @@
 .download-list .media-file-label > [role] { color: var(--mm-status-err-fg); }
 .download-list .media-file-label progress { margin-block: 4px; }
 .download-list :is([data-state=paused], [data-state=failed]) progress { color: var(--mm-ink-secondary); }
+@media (max-height: 479px) {
+  .download-list .media-file-row { padding-block: var(--mm-space-xs); }
+  .download-list .media-file-label { gap: 1px; }
+}

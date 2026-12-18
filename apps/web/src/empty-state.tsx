@@ -12,13 +12,13 @@ export function CatalogNotice({ message, pending, className, children, role = 's
   </div>;
 }
 
-export function RetryNotice({ message, retry, pending, className, emptyIcon }: {
-  message: string; retry(): void; pending?: boolean; className?: string; emptyIcon?: IconName;
+export function RetryNotice({ message, retry, pending, className, emptyIcon, hint }: {
+  message: string; retry(): void; pending?: boolean; className?: string; emptyIcon?: IconName; hint?: string;
 }) {
   const t = useMessages();
   const action = <button className="secondary" aria-disabled={pending || undefined} aria-busy={pending || undefined}
     onClick={() => { if (!pending) retry(); }}>{t(pending ? 'library:loading' : 'common:retry')}</button>;
-  return emptyIcon ? <EmptyState role="alert" icon={emptyIcon} title={message}>{action}</EmptyState> :
+  return emptyIcon ? <EmptyState role="alert" icon={emptyIcon} title={message} hint={hint}>{action}</EmptyState> :
     <CatalogNotice role="alert" className={className} pending={pending} message={message}>{action}</CatalogNotice>;
 }
 
