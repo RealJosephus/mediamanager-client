@@ -236,10 +236,15 @@ export function cardVersionKey(card: SourceMediaCard) {
   return JSON.stringify([card.id, card.versionId]);
 }
 
+export function appendEntries<T>(existing: readonly T[], incoming: readonly T[], key: (entry: T) => string) {
+  const entries = new Map<string, T>();
+  for (const item of existing) entries.set(key(item), item);
+  for (const item of incoming) entries.set(key(item), item);
+  return [...entries.values()];
+}
+
 export function appendCards(existing: readonly SourceMediaCard[], incoming: SourceCardPage) {
-  const cards = new Map<string, SourceMediaCard>();
-  for (const card of [...existing, ...incoming.entries]) cards.set(cardVersionKey(card), card);
-  return { ...incoming, entries: [...cards.values()] };
+  return { ...incoming, entries: appendEntries(existing, incoming.entries, cardVersionKey) };
 }
 
 type Load = { model?: OrderedPresentation; error?: { code: string; revision: string }; structure?: SourceHomeView[] };

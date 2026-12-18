@@ -11,7 +11,7 @@ import type {
   SourceCardShape, SourceHomeView, SourceItemRefreshRequest, SourceLibrarySort,
   SourceLibraryTab, SourceLibraryView, SourceMediaCard, SourceRefreshMode,
 } from '@mediamanager/plugin-sdk';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { FolioSymbol } from './brand';
 import { EmptyState } from './empty-state';
@@ -148,12 +148,16 @@ function CardCaption({ title, lang, children }: { title: string; lang?: string; 
 }
 
 /** A catalog entry without server-side actions, e.g. a discovery result or a book. */
+// Automatic browse layouts can present the same artwork in a row without replacing the card.
+export const BrowseAsList = createContext(false);
+
 export function BrowseCard({ title, lang, subtitle, poster, fallback, progress, badge, busy, open, played }: {
   title: string; lang?: string; subtitle?: string | number; poster?: string; fallback: IconName;
   progress?: number; played?: boolean; badge?: Badge; busy: boolean; open(trigger: HTMLButtonElement): void;
 }) {
   const [broken, fail] = useState<string>();
-  return <article className="media-card">
+  const list = useContext(BrowseAsList);
+  return <article className="media-card" data-shape={list ? 'list' : undefined}>
     <button type="button" className="card-link" disabled={busy} aria-description={badge?.title}
       onClick={event => open(event.currentTarget)}>
       <CardArtwork url={broken === poster ? undefined : poster} fallback={fallback} badge={badge} progress={progress} fail={() => fail(poster)}>
@@ -164,7 +168,7 @@ export function BrowseCard({ title, lang, subtitle, poster, fallback, progress, 
   </article>;
 }
 
-export function CardButton({ entry, actions, shape, compact, libraryArt, resume, search, mixedResults }: {
+export function CardButton({ entry, actions, shape: artworkShape, compact, libraryArt, resume, search, mixedResults }: {
   entry: CatalogCard; actions: CatalogActions; shape: SourceCardShape; compact?: boolean; resume?: boolean; search?: boolean;
   mixedResults?: boolean; libraryArt?: boolean;
 }) {
@@ -177,7 +181,8 @@ export function CardButton({ entry, actions, shape, compact, libraryArt, resume,
   const press = useRef<{ x: number; y: number; timer: number }>(undefined);
   const held = useRef(false);
   const [saving, setSaving] = useState(false), [error, setError] = useState(false);
-  const url = artwork(card, shape);
+  const shape = useContext(BrowseAsList) ? 'list' : artworkShape;
+  const url = artwork(card, artworkShape);
   const badge = merged && actions.showSourceBadges && cardBadge(entry, actions.sourceName);
   const [broken, setBroken] = useState<string>();
   const progress = watchedPercent(card);
@@ -334,7 +339,7 @@ export function CardButton({ entry, actions, shape, compact, libraryArt, resume,
       <AnchoredPopover
         title={title}
         header={<>
-          <span className="card-menu-thumb" data-thumb-shape={lib || shape === 'banner' ? 'landscape' : shape} aria-hidden="true">
+          <span className="card-menu-thumb" data-thumb-shape={lib || artworkShape === 'banner' ? 'landscape' : artworkShape} aria-hidden="true">
             <MediaImage variant="micro" decoding="sync" src={broken === url ? undefined : url} onError={() => setBroken(url)}
               fallback={<Icon size={18} name={icon} />} />
           </span>

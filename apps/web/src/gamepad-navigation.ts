@@ -36,7 +36,7 @@ function scope() {
 export function focusAndReveal(node: HTMLElement) {
   node.focus({ preventScroll: true });
   if (document.activeElement === node) {
-    const row = node.closest<HTMLElement>('.media-file-row');
+    const row = node.closest<HTMLElement>('.media-file-row, .catalog-notice');
     (row && row.offsetHeight <= innerHeight / 2 ? row : node).scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 }

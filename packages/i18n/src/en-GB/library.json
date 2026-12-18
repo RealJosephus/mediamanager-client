@@ -239,6 +239,7 @@
   "loadMore": "Load more movies",
   "loadMoreShows": "Load more shows",
   "loadMoreNextUp": "Load more episodes",
+  "moreFailed": "Couldn’t load more items.",
   "loading": "Loading…",
   "empty": "No movies found.",
   "back": "Back to movies",

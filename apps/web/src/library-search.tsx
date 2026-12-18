@@ -1,5 +1,5 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { useEffect, useImperativeHandle, useRef, type ComponentProps, type RefObject } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type ComponentProps, type RefObject } from 'react';
 import { EmptyState } from './empty-state';
 import { focusAndReveal } from './gamepad-navigation';
 import { Icon } from './icon';
@@ -17,6 +17,31 @@ type FirstResult = (input: HTMLInputElement) => HTMLElement | null | undefined;
 /** Skip row headings, sorting and pagination controls when entering a result set. */
 const firstBrowseCard: FirstResult = input => input.form?.parentElement?.querySelector<HTMLButtonElement>('.card-link:enabled');
 const firstListButton = (list: RefObject<HTMLElement | null>) => list.current?.querySelector<HTMLButtonElement>('button:enabled');
+
+/** Enter the first new item after an explicit request. Don't interrupt later typing or navigation. */
+export function usePageAction(grid: RefObject<HTMLElement | null>, loading: boolean, selector: string, scope?: string,
+  field?: RefObject<HTMLInputElement | null>) {
+  const action = useRef<HTMLButtonElement>(null);
+  const requested = useRef<{ button: HTMLButtonElement; scope?: string; previous: Set<HTMLButtonElement> }>(undefined);
+  function request(load: () => void) {
+    const button = action.current;
+    if (!button || loading || requested.current) return;
+    button.focus({ preventScroll: true });
+    requested.current = { button, scope, previous: new Set(grid.current?.querySelectorAll<HTMLButtonElement>(selector)) };
+    load();
+  }
+  useLayoutEffect(() => {
+    const target = requested.current;
+    if (!target || loading) return;
+    requested.current = undefined;
+    if (target.scope !== scope || document.activeElement !== target.button && document.activeElement !== document.body) return;
+    // A merged page can insert a newer release ahead of the original results.
+    const items = [...grid.current?.querySelectorAll<HTMLButtonElement>(selector) ?? []];
+    const next = items.find(item => !target.previous.has(item)) ?? action.current ?? items.at(-1) ?? field?.current;
+    if (next) focusAndReveal(next);
+  });
+  return { action, request };
+}
 
 /** Only move focus after an explicit submit, while the user is still in that same query. */
 export function useSearchResultFocus(field: RefObject<HTMLInputElement | null>, list: RefObject<HTMLElement | null> | FirstResult, loading: boolean) {

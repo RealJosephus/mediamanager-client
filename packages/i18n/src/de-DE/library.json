@@ -239,6 +239,7 @@
   "loadMore": "Weitere Filme laden",
   "loadMoreShows": "Weitere Serien laden",
   "loadMoreNextUp": "Weitere Folgen laden",
+  "moreFailed": "Weitere Einträge konnten nicht geladen werden.",
   "loading": "Wird geladen…",
   "empty": "Keine Filme gefunden.",
   "back": "Zurück zu Filmen",

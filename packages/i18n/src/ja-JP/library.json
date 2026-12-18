@@ -239,6 +239,7 @@
   "loadMore": "映画をさらに読み込む",
   "loadMoreShows": "テレビ番組をさらに読み込む",
   "loadMoreNextUp": "エピソードをさらに読み込む",
+  "moreFailed": "続きを読み込めませんでした。",
   "loading": "読み込み中…",
   "empty": "映画が見つかりません。",
   "back": "映画に戻る",

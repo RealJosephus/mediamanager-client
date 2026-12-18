@@ -11,20 +11,20 @@ import { LocalFileRow } from './local-shelves';
 import { MediaFileList, MediaFileRow, MediaFileStatus } from './media-file-list';
 import type { DownloadEntry } from './offline-media';
 import { useDownloadEntries } from './download-entries';
-import { breakpoints, mediaGrid } from '@mediamanager/design-tokens';
+import { breakpoints, chrome, mediaGrid } from '@mediamanager/design-tokens';
 import { isPersonalMediaSlot } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { CardButton, CatalogEmptyState, SkeletonCard, type CatalogActions } from './catalog-card';
+import { Children, Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { BrowseAsList, CardButton, CatalogEmptyState, SkeletonCard, type CatalogActions } from './catalog-card';
 import { CatalogTabs } from './catalog-rail';
-import { moveInGrid } from './gamepad-navigation';
+import { focusAndReveal, moveInGrid } from './gamepad-navigation';
 import { Icon } from './icon';
 import { Modal, useModal } from './modal';
 import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
 import { IconButton } from './library-heading';
-import { LibrarySearchFields, useSearchResultFocus } from './library-search';
-import { EmptyState, RetryNotice } from './empty-state';
+import { LibrarySearchFields, usePageAction, useSearchResultFocus } from './library-search';
+import { EmptyState, LoadButton, RetryNotice } from './empty-state';
 import { SourceNotices } from './library-source-notices';
 export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
 
@@ -42,15 +42,36 @@ function measureCatalogRow(cell: HTMLDivElement | null) {
   return () => observer.disconnect();
 }
 
-export function BrowseGrid({ landscape = false, children }: { landscape?: boolean; children: ReactNode }) {
-  const list = useRef<HTMLDivElement>(null);
+function useGridFocus(grid: RefObject<HTMLElement | null>, layout: object, action?: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
-    const node = list.current!;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || active !== action?.current &&
+        !(grid.current?.contains(active) && active.matches('.card-link, .card-actions'))) return;
+    // The title bar measures its buttons before moving the mobile navigation in or out.
+    const frame = requestAnimationFrame(() => { if (active === document.activeElement) focusAndReveal(active); });
+    return () => cancelAnimationFrame(frame);
+  }, [grid, layout, action]);
+}
+
+export function BrowseGrid({ landscape = false, children, empty, more, busy }: {
+  landscape?: boolean; children: ReactNode; empty?: ReactNode; busy: boolean;
+  more?: { label: string; load(): void; pending: boolean; issue?: string };
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const [layout, setLayout] = useState({ columns: 1, rows: false });
+  const populated = Children.count(children) > 0;
+  const { action, request } = usePageAction(list, busy, '.card-link');
+  useLayoutEffect(() => {
+    const node = list.current;
+    if (!node) return;
     const shell = node.closest('.home-shell');
     const update = () => {
       const pinned = !!shell?.hasAttribute('data-pinned');
-      const { columns } = mediaGrid(innerWidth, landscape ? 'landscape' : 'poster', { pinned });
-      node.style.setProperty('--columns', String(columns));
+      const grid = mediaGrid(innerWidth, landscape ? 'landscape' : 'poster', { pinned });
+      const bars = chrome.topBar + (innerWidth < breakpoints.expanded ? chrome.bottomBar : 0);
+      // Allow two title lines, metadata and the focus ring on both edges.
+      const rows = grid.columnWidth * (landscape ? 9 / 16 : 3 / 2) + 100 > innerHeight - bars;
+      setLayout({ rows, columns: rows ? mediaGrid(innerWidth, 'banner', { pinned }).columns : grid.columns });
     };
     update();
     // Columns depend on the viewport and drawer. Observing the grid's own
@@ -59,8 +80,16 @@ export function BrowseGrid({ landscape = false, children }: { landscape?: boolea
     if (shell) observer.observe(shell, { attributes: true, attributeFilter: ['data-pinned'] });
     window.addEventListener('resize', update);
     return () => { observer.disconnect(); window.removeEventListener('resize', update); };
-  }, [landscape]);
-  return <div ref={list} className="catalog-grid" onKeyDown={moveInGrid} data-shape={landscape ? 'landscape' : 'poster'}>{children}</div>;
+  }, [landscape, populated]);
+  useGridFocus(list, layout, action);
+  return <>
+    {populated ? <div ref={list} className="catalog-grid" onKeyDown={moveInGrid}
+      style={{ '--columns': layout.columns } as CSSProperties} data-shape={landscape ? 'landscape' : 'poster'}>
+      <BrowseAsList value={layout.rows}>{children}</BrowseAsList>
+    </div> : empty}
+    {more && (more.issue ? <RetryNotice ref={action} message={more.issue} pending={more.pending} retry={() => request(more.load)} /> :
+      <LoadButton ref={action} label={more.label} pending={more.pending} disabled={busy && !more.pending} load={() => request(more.load)} />)}
+  </>;
 }
 
 function CategoryScope({ route, home, change }: {
@@ -141,6 +170,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const [dimensions, measure] = useState(() => ({ width: innerWidth, height: innerHeight }));
   const [failed, setFailed] = useState(false);
   const items = useRef<HTMLDivElement>(null), next = useRef<HTMLButtonElement>(null), input = useRef<HTMLInputElement>(null);
+  useGridFocus(items, dimensions, next);
   const focusedCard = useRef<{ key: string; cell: Element; index: number }>(undefined);
   const timer = useRef<number>(undefined), composing = useRef(false), anchor = useRef<{ id: string; top: number }>(undefined);
   const shell = useShellActions();

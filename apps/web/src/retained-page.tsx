@@ -77,7 +77,7 @@ export function RetainedPage({ active, covered, children, className }: {
       if (strip && point.left !== undefined) strip.scrollLeft = point.left;
       if (node.matches('h1,h2')) node.tabIndex = -1;
       window.scrollBy(0, node.getBoundingClientRect().top - point.top);
-      if (point.card) focusAndReveal(node);
+      if (point.card || node.matches('.card-link')) focusAndReveal(node);
       else node.focus({ preventScroll: true });
     }
     if (seen.current) {

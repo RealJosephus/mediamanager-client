@@ -16,11 +16,11 @@ export function CatalogNotice({ message, messageId, pending, className, children
   </div>;
 }
 
-export function LoadButton({ label, pending, load, ref, compactIcon, describedBy }: {
-  label: string; pending?: boolean; load(): void; ref?: Ref<HTMLButtonElement>; compactIcon?: IconName; describedBy?: string;
+export function LoadButton({ label, pending, disabled, load, ref, compactIcon, describedBy }: {
+  label: string; pending?: boolean; disabled?: boolean; load(): void; ref?: Ref<HTMLButtonElement>; compactIcon?: IconName; describedBy?: string;
 }) {
   const t = useMessages();
-  return <button ref={ref} type="button" className="secondary mm-load-button"
+  return <button ref={ref} type="button" className="secondary mm-load-button" disabled={disabled}
     aria-disabled={pending || undefined} aria-busy={pending || undefined} aria-describedby={describedBy}
     aria-label={pending ? t('library:loading') : compactIcon ? label : undefined} title={compactIcon ? label : undefined}
     onClick={() => { if (!pending) load(); }}>

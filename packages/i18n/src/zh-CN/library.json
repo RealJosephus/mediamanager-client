@@ -239,6 +239,7 @@
   "loadMore": "加载更多电影",
   "loadMoreShows": "加载更多电视剧",
   "loadMoreNextUp": "加载更多剧集",
+  "moreFailed": "无法加载更多内容。",
   "loading": "正在加载…",
   "empty": "未找到电影。",
   "back": "返回电影",

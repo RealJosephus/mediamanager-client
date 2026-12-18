@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { appendCards, artwork, cardIcon, cardKey, homeRows, homeSlots, mediaCategories, musicSource, populateRows, type AccountHome, type CatalogView, type HomePage } from '../../packages/app-state/src/home.ts';
+import { appendCards, appendEntries, artwork, cardIcon, cardKey, homeRows, homeSlots, mediaCategories, musicSource, populateRows, type AccountHome, type CatalogView, type HomePage } from '../../packages/app-state/src/home.ts';
 import { musicRouteForSource } from '../../packages/app-state/src/music.ts';
 import { mergeCatalogCards, orderCatalogCards } from '../../packages/app-state/src/catalog-merge.ts';
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
@@ -372,6 +372,13 @@ test('resume wins over next up only for the same slot, item and version, even if
   assert.equal(appendCards([card('x')], { entries: [card('x'), card('x', 'v2')], next: 3 }).entries.length, 2);
   pages.set(rows[1]!.sources[1]!.key, { next: 0, entries: [], failed: 'network' });
   assert.equal(populateRows(rows, pages, true)[1]?.failed[0]?.slot.slotId, 'b');
+});
+
+test('overlapping pages refresh existing entries without shifting the first new result', () => {
+  const page = appendEntries([{ id: 'a', title: 'Before' }, { id: 'b', title: 'Second' }], [
+    { id: 'a', title: 'Updated' }, { id: 'c', title: 'Duplicate' }, { id: 'c', title: 'Third' },
+  ], row => row.id);
+  assert.deepEqual(page.map(row => row.title), ['Updated', 'Second', 'Third']);
 });
 
 test('moving default home blocks preserves their effective contents and unidentified slots stay in place', async () => {

@@ -239,6 +239,7 @@
   "loadMore": "載入更多電影",
   "loadMoreShows": "載入更多電視劇",
   "loadMoreNextUp": "載入更多劇集",
+  "moreFailed": "無法載入更多內容。",
   "loading": "正在載入…",
   "empty": "未找到電影。",
   "back": "返回電影",

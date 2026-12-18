@@ -239,6 +239,7 @@
   "loadMore": "Cargar más películas",
   "loadMoreShows": "Cargar más series",
   "loadMoreNextUp": "Cargar más episodios",
+  "moreFailed": "No se pudieron cargar más elementos.",
   "loading": "Cargando…",
   "empty": "No se encontraron películas.",
   "back": "Volver a películas",

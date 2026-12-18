@@ -2189,6 +2189,8 @@ async function playFromLibrary(t, engine, format) {
   const requests = [];
   let saved = 125000000, negotiations = 0, allowOriginal = true, stalledRead;
   const resumedStop = Promise.withResolvers();
+  const nextPage = Promise.withResolvers();
+  let failNextPage = format === mkv;
   const itemId = movies[40].Id;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -2230,6 +2232,12 @@ async function playFromLibrary(t, engine, format) {
     if (!req.headers.authorization?.includes('Token="' + token + '"')) { json(401, {}); return; }
     if (url.pathname === '/media/Users/' + user + '/Items') {
       const start = Number(url.searchParams.get('StartIndex')), limit = Number(url.searchParams.get('Limit'));
+      if (start === 40 && failNextPage) {
+        await nextPage.promise;
+        failNextPage = false;
+        json(503, {});
+        return;
+      }
       const titles = url.searchParams.has('SearchTerm') ? [] : movies;
       json(200, { Items: titles.slice(start, start + limit), TotalRecordCount: titles.length, StartIndex: start });
     } else if (url.pathname === '/media/Users/' + user + '/Items/Resume') {
@@ -2310,8 +2318,42 @@ async function playFromLibrary(t, engine, format) {
   assert.equal(query.get('IncludeItemTypes'), 'Movie');
   assert.equal(query.get('SortBy'), 'PremiereDate,SortName');
 
-  await page.getByRole('button', { name: 'Load more movies' }).click();
+  const more = page.getByRole('button', { name: 'Load more movies' });
+  const focused = page.locator(':focus');
   const last = page.getByRole('button', { name: 'Film 41 2026', exact: true });
+  const viewport = page.viewportSize();
+  if (format === mkv) {
+    await page.setViewportSize({ width: 320, height: 568 });
+    try {
+      await more.press('Enter');
+      await page.locator('.discovery-view .mm-load-button[aria-busy=true]').and(focused).waitFor();
+      await page.keyboard.press('Enter');
+    } finally { nextPage.resolve(); }
+    const retry = page.locator('.discovery-view .catalog-notice').getByRole('button', { name: 'Retry' });
+    await retry.and(focused).waitFor();
+    assert.equal(await retry.evaluate(button => document.getElementById(button.getAttribute('aria-describedby'))?.textContent),
+      'Couldn’t load more items.');
+    assert.ok(await retry.evaluate(button => {
+      const box = button.getBoundingClientRect();
+      return box.height >= 44 && box.bottom < document.querySelector('.home-bar nav').getBoundingClientRect().top;
+    }));
+    await page.keyboard.press('Enter');
+  } else await more.click();
+  await last.and(focused).waitFor();
+  if (format === mkv) {
+    assert.equal(requests.filter(r => r.url.searchParams.get('StartIndex') === '40').length, 2);
+    for (const [width, height] of [[568, 260], [320, 568]]) {
+      await page.setViewportSize({ width, height });
+      await page.waitForFunction(() => {
+        const card = document.querySelector('.discovery-view .card-link:focus');
+        const box = card?.getBoundingClientRect();
+        return box && box.top > document.querySelector('.home-bar').getBoundingClientRect().bottom &&
+          box.bottom < document.querySelector('.home-bar nav').getBoundingClientRect().top;
+      });
+      await last.and(focused).waitFor();
+    }
+    await page.setViewportSize(viewport);
+  }
   await last.click();
   await page.getByText('The final film in the library.').waitFor();
   assert.equal(requests.filter(r => r.url.pathname.endsWith('/Items'))[1].url.searchParams.get('StartIndex'), '40');
