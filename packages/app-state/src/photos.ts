@@ -57,15 +57,16 @@ export function usePhotoLibrary(load: LoadPhotos, slotId: string) {
   const parent = trail.at(-1);
   const album = parent?.album;
 
-  const fetchPage = useCallback(async (offset: number) => {
+  const fetchPage = useCallback(async (offset: number, retrying = false) => {
     if (!slotId) return;
     const request = ++epoch.current;
     setLoading(true);
-    setFailed(false);
+    if (!retrying) setFailed(false);
     try {
       const received = await load(search, offset, slotId, album?.id);
       if (request !== epoch.current) return;
       if (received.next !== null && (!Number.isSafeInteger(received.next) || received.next <= offset)) throw new Error('response');
+      setFailed(false);
       setPage(previous => ({ next: received.next, entries: [...new Map(
         [...offset ? previous.entries : [], ...received.entries].map(entry => [entry.kind + ':' + entry.id, entry]),
       ).values()] }));
@@ -85,7 +86,7 @@ export function usePhotoLibrary(load: LoadPhotos, slotId: string) {
     return () => { ++epoch.current; };
   }, [fetchPage]);
 
-  function retry() { if (!loading) void fetchPage(page.next ?? 0); }
+  function retry() { if (!loading) void fetchPage(page.next ?? 0, failed); }
   const feed: PhotoFeed = { loading, more: page.next !== null ? retry : undefined, retry: failed ? retry : undefined,
     slides: page.entries.filter(entry => entry.kind === 'photo').map(photo => ({ key: photo.id, id: photo.id, title: photo.title, photo })) };
   return {
@@ -157,7 +158,7 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
   const broken = settled ? loaded?.error : !!slide && !photo && (resolved?.key === key || !acquire && (!client || !slide.slotId));
   const loop = wrap && slides.length > 1;
   const hasNext = !!(next || more || loading || loop);
-  const failed = !!retry && !next && !loading;
+  const failed = !!retry && !next;
 
   useEffect(() => {
     if (slide && (selection.key !== slide.key || selection.index !== index)) select({ key: slide.key, index });
@@ -229,7 +230,7 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
       if (playing) pause();
       else if (hasNext && !failed) { info(false); setMode('playing'); }
     },
-    retry() { pause(); retry?.(); },
+    retry() { if (!loading) { pause(); retry?.(); } },
   };
 }
 

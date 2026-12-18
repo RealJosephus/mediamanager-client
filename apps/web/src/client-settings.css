@@ -466,14 +466,6 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
 .server-name { color: var(--mm-ink); }
 .server-name svg { flex: none; color: var(--mm-ink-secondary); }
 .server-name bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.server-detect-spinner {
-  flex: none; width: 13px; height: 13px; border-radius: 50%;
-  border: 1.75px solid color-mix(in srgb, currentColor 24%, transparent);
-  border-top-color: currentColor;
-  animation: mm-detect-spin 680ms linear infinite;
-}
-@keyframes mm-detect-spin { to { transform: rotate(360deg); } }
-[data-reduced-motion] .server-detect-spinner { animation: none; border-right-color: currentColor; }
 :where(html:not([data-reduced-motion])) :is(.server-name, .server-probing, .connection-form .mm-inline-error) {
   animation: settings-enter 140ms ease-out;
 }

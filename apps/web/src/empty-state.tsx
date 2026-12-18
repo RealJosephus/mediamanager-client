@@ -1,6 +1,6 @@
 import type { IconName } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { Icon } from './icon';
 
 export function InlineError({ id, children, role = 'alert' }: { id: string; children: string; role?: 'alert' | 'status' }) {
@@ -16,12 +16,21 @@ export function CatalogNotice({ message, pending, className, children, role = 's
   </div>;
 }
 
-export function RetryNotice({ message, retry, pending, className, emptyIcon, hint }: {
-  message: string; retry(): void; pending?: boolean; className?: string; emptyIcon?: IconName; hint?: string;
+export function LoadButton({ label, pending, load, ref }: {
+  label: string; pending?: boolean; load(): void; ref?: Ref<HTMLButtonElement>;
 }) {
   const t = useMessages();
-  const action = <button className="secondary" aria-disabled={pending || undefined} aria-busy={pending || undefined}
-    onClick={() => { if (!pending) retry(); }}>{t(pending ? 'library:loading' : 'common:retry')}</button>;
+  return <button ref={ref} type="button" className="secondary mm-load-button"
+    aria-disabled={pending || undefined} aria-busy={pending || undefined} aria-label={pending ? t('library:loading') : undefined}
+    onClick={() => { if (!pending) load(); }}><bdi>{label}</bdi></button>;
+}
+
+export function RetryNotice({ message, retry, pending, className, emptyIcon, hint, ref }: {
+  message: string; retry(): void; pending?: boolean; className?: string; emptyIcon?: IconName; hint?: string;
+  ref?: Ref<HTMLButtonElement>;
+}) {
+  const t = useMessages();
+  const action = <LoadButton ref={ref} label={t('common:retry')} pending={pending} load={retry} />;
   return emptyIcon ? <EmptyState role="alert" icon={emptyIcon} title={message} hint={hint}>{action}</EmptyState> :
     <CatalogNotice role="alert" className={className} pending={pending} message={message}>{action}</CatalogNotice>;
 }

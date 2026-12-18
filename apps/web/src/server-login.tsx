@@ -208,7 +208,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
         {(invalid || failed)
           ? <InlineError id={id + '-error'}>{t(invalid ? 'library:addressError' : 'library:unrecognizedServer')}</InlineError>
           : checking
-            ? <div className="server-probing" aria-live="polite"><span className="server-detect-spinner" aria-hidden="true" /><span>{t('library:detecting')}</span></div>
+            ? <div className="server-probing" aria-live="polite"><span className="mm-spinner" aria-hidden="true" /><span>{t('library:detecting')}</span></div>
             : serverName
               ? <div className="server-name" aria-live="polite"><Icon name="server" size={14} /><bdi>{serverName}</bdi></div>
               : null}

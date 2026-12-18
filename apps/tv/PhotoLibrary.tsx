@@ -53,15 +53,16 @@ function PhotoGrid({ slot, slots, insets, load, choose, close }: {
       press={() => choose(value)} />)}</View>}
     <TextInput className="bg-stage text-ink rounded-lg px-4 py-2 text-xl" accessibilityLabel={t('library:search')}
       value={draft} onChangeText={value => { setDraft(value); if (!value) gallery.setSearch(''); }} onSubmitEditing={() => gallery.setSearch(draft.trim())} />
-    {gallery.loading && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
+    {gallery.loading && !gallery.failed && gallery.page.next === null && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
     {gallery.failed && <View className="flex-row items-center gap-3">
-      <Text accessibilityRole="alert" className="text-osd">{t('library:requestError')}</Text>
-      <Action label={t('common:retry')} press={gallery.retry} />
+      <Text accessibilityRole="alert" className="text-osd">{t(gallery.page.next === null ? 'player:photoLoadFailed' : 'player:photoMoreFailed')}</Text>
+      <Action label={t(gallery.loading ? 'library:loading' : 'common:retry')} pending={gallery.loading} press={gallery.retry} />
     </View>}
     <FlashList key={gallery.albumId ?? 'root'} initialScrollIndex={gallery.page.entries.length ? returnIndex : undefined} data={gallery.page.entries} numColumns={4} drawDistance={480}
       keyExtractor={entry => `${entry.kind}:${entry.id}`}
       ListEmptyComponent={gallery.loading || gallery.failed ? undefined : <Text className="text-secondary text-lg">{t('player:emptyPhotos')}</Text>}
-      ListFooterComponent={gallery.page.next === null ? undefined : <Action label={t('library:loadMore')} press={gallery.loadMore} />}
+      ListFooterComponent={gallery.page.next === null || gallery.failed ? undefined :
+        <Action label={t(gallery.loading ? 'library:loading' : 'library:loadMore')} pending={gallery.loading} press={gallery.loadMore} />}
       renderItem={({ item, target, index }) => <Pressable accessibilityRole="imagebutton" accessibilityLabel={item.title}
         focusable={target === 'Cell'} hasTVPreferredFocus={target === 'Cell' && index === returnIndex}
         className="m-1 rounded-xl p-2 border-2 border-transparent focus:border-white" onPress={() => {

@@ -17,6 +17,8 @@ for (const engine of [chromium, webkit]) {
     const serve = app.listeners('request')[0];
     app.off('request', serve);
     const queries = [], fullSize = [];
+    const recovery = [Promise.withResolvers(), Promise.withResolvers()];
+    const attempts = [0, 0];
     let prefetch = 0;
     app.on('request', (request, response) => {
       const url = new URL(request.url, 'http://localhost');
@@ -40,6 +42,13 @@ for (const engine of [chromium, webkit]) {
         return json(200, { Items: [{ Id: ids.album, Type: 'PhotoAlbum', Name: 'Spring album', ImageTags: { Primary: 'cover' } }], TotalRecordCount: 1 });
       }
       if (url.searchParams.get('ParentId') !== ids.album) return json(404, {});
+      if (url.searchParams.get('SearchTerm') === 'empty') return json(200, { Items: [], TotalRecordCount: 0 });
+      if (url.searchParams.get('SearchTerm') === 'winter') {
+        const index = Number(url.searchParams.get('StartIndex'));
+        if (!recovery[index] || ++attempts[index] === 1) return json(503, {});
+        const item = index ? photo('lake', 'Frozen lake') : photo('sunrise', 'Winter sunrise');
+        return recovery[index].promise.then(() => json(200, { Items: [item], TotalRecordCount: 2 }));
+      }
       if (url.searchParams.get('SearchTerm') === 'lake') {
         if (url.searchParams.get('StartIndex') === '3') {
           if (++prefetch === 1) return json(503, {});
@@ -226,5 +235,39 @@ for (const engine of [chromium, webkit]) {
     await parent.and(page.locator(':focus')).waitFor();
     assert.equal(await search.inputValue(), 'spring');
     assert.equal(queries.length, count, 'Returning reuses the filtered parent listing');
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Sunrise', exact: true }).waitFor();
+    await page.setViewportSize({ width: 274, height: 568 });
+    await search.fill('empty');
+    await keyboardInset(page, 400);
+    await search.press('Enter');
+    await page.getByRole('status').getByRole('button', { name: 'Clear search' }).click();
+    assert.ok(await search.evaluate(el => document.activeElement === el && !el.value));
+    await page.getByRole('button', { name: 'Sunrise', exact: true }).waitFor();
+    await search.fill('winter');
+    await search.press('Enter');
+    const retry = page.getByRole('alert').getByRole('button', { name: 'Retry' });
+    const loading = page.getByRole('alert').getByRole('button', { name: 'Loading…' });
+    const focused = page.locator(':focus');
+    for (const [index, title] of ['Winter sunrise', 'Frozen lake'].entries()) {
+      if (index) {
+        await page.getByRole('button', { name: 'Load more' }).press('Enter');
+        await retry.and(focused).waitFor();
+      }
+      await page.getByRole('alert').getByText(index ? 'Couldn’t load more photos.' : 'Couldn’t load photos.').waitFor();
+      await retry.focus();
+      const bounds = await retry.boundingBox();
+      assert.ok(bounds.y + bounds.height <= 168);
+      try {
+        await retry.press('Enter');
+        await loading.and(focused).waitFor();
+        assert.deepEqual(await loading.boundingBox(), bounds);
+        assert.equal(await loading.getAttribute('aria-disabled'), 'true');
+        await page.keyboard.press('Enter');
+      } finally { recovery[index].resolve(); }
+      await visiblePhoto(title);
+    }
+    assert.deepEqual(attempts, [2, 2]);
+    await keyboardInset(page, 0);
   });
 }

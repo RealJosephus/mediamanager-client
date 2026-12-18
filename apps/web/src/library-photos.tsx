@@ -4,6 +4,7 @@ import { usePhotoLibrary, type LoadPhotos } from '@mediamanager/app-state/photos
 import { useMessages } from '@mediamanager/i18n/react';
 import { PhotoLightbox, PhotoLoadError, restoreThumbnail } from './photo-lightbox';
 import { LibraryHeading } from './library-heading';
+import { LoadButton } from './empty-state';
 import { PhotoGrid, PhotoResults } from './photo-grid';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
@@ -34,6 +35,25 @@ function PhotoBrowser({ slot, slots, load, choose, close }: {
   const grid = useRef<HTMLUListElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const returning = useRef<string | undefined>(undefined);
+  const action = useRef<HTMLButtonElement>(null);
+  const requested = useRef<{ button: HTMLButtonElement; album?: string; query: string; index: number }>(undefined);
+  function requestPage() {
+    const button = action.current;
+    if (!button || gallery.loading) return;
+    button.focus({ preventScroll: true });
+    requested.current = { button, album: gallery.albumId, query: gallery.search, index: gallery.page.entries.length };
+    if (gallery.failed) gallery.retry();
+    else gallery.loadMore();
+  }
+  useLayoutEffect(() => {
+    const request = requested.current;
+    if (!request || gallery.loading) return;
+    requested.current = undefined;
+    if (request.album !== gallery.albumId || request.query !== gallery.search ||
+        document.activeElement !== request.button && document.activeElement !== document.body) return;
+    const next = grid.current?.querySelectorAll('button')[request.index] ?? action.current ?? field.current;
+    if (next) focusAndReveal(next);
+  }, [gallery.loading, gallery.failed, gallery.albumId, gallery.search, gallery.page]);
   useLayoutEffect(() => {
     const id = returning.current;
     returning.current = undefined;
@@ -68,9 +88,9 @@ function PhotoBrowser({ slot, slots, load, choose, close }: {
             if (entry.kind === 'photo') gallery.select(entry.id);
             else { setDraft(''); gallery.openAlbum(entry); }
           }} />}
-      {gallery.failed ? <PhotoLoadError more={gallery.page.next !== null} retry={gallery.retry} />
-        : gallery.loading ? <p role="status">{t('library:loading')}</p>
-        : gallery.page.next !== null && <button className="secondary" onClick={gallery.loadMore}>{t('home:more')}</button>}
+      {gallery.failed ? <PhotoLoadError ref={action} more={gallery.page.next !== null} pending={gallery.loading} retry={requestPage} />
+        : gallery.page.next !== null ? <LoadButton ref={action} pending={gallery.loading} load={requestPage} label={t('home:more')} />
+        : gallery.loading && <p role="status">{t('library:loading')}</p>}
     </PhotoResults>
   </section>;
 }

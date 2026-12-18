@@ -69,7 +69,7 @@ export function TVPhotoLightbox({ feed, first, close }: {
         </View>
         {viewer.failed && <View className="flex-row gap-3 items-center self-center bg-black/80">
           <Text accessibilityRole="alert" className="text-osd text-lg">{t('player:photoMoreFailed')}</Text>
-          <Action label={t('common:retry')} press={viewer.retry} />
+          <Action label={t(feed.loading ? 'library:loading' : 'common:retry')} pending={feed.loading} press={viewer.retry} />
         </View>}
         {chrome && <View className="flex-row self-start items-center gap-3 bg-black/80 rounded-lg px-3 py-1">
           {viewer.sequence && <Text className="text-osd text-xl">{index + 1} / {feed.slides.length}{feed.loading || feed.more || feed.retry ? '+' : ''}</Text>}

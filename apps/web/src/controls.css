@@ -647,6 +647,20 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   display: flex; align-items: flex-start; gap: 6px; color: var(--mm-status-err-fg); overflow-wrap: anywhere;
 }
 .mm-inline-error svg { flex: none; margin-block-start: 2px; }
+.mm-spinner, .mm-load-button[aria-busy=true]::after {
+  flex: none; width: 1em; height: 1em; border-radius: 50%;
+  border: 1.75px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-top-color: currentColor;
+  animation: mm-load-spin 680ms linear infinite;
+}
+@keyframes mm-load-spin { to { transform: rotate(360deg); } }
+[data-reduced-motion] .mm-spinner, [data-reduced-motion] .mm-load-button[aria-busy=true]::after {
+  animation: none; border-right-color: currentColor;
+}
+/* Keep the label's width and height so a translated progress message never moves the action. */
+.mm-load-button[aria-busy=true] { position: relative; }
+.mm-load-button[aria-busy=true] > bdi { visibility: hidden; }
+.mm-load-button[aria-busy=true]::after { content: ''; position: absolute; inset: 0; margin: auto; }
 .mm-empty-state[role] {
   display: grid; justify-items: center; align-content: center; gap: var(--mm-space-sm);
   margin: clamp(24px, 12vh, 128px) auto; max-width: 36rem; padding-inline: var(--mm-space-md);

@@ -164,6 +164,7 @@
   "downloadFailed": "下載失敗。",
   "cacheUnavailable": "媒體快取不可用。",
   "photoUnavailable": "無法顯示此照片。",
+  "photoLoadFailed": "無法載入相片。",
   "photoMoreFailed": "無法載入更多照片。",
   "cacheDuplicate": "此電視上已有同名檔案。請打開該檔案或選擇其他檔案。",
   "invalidAddress": "請輸入完整的媒體地址。",

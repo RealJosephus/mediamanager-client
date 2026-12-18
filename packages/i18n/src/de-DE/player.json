@@ -164,6 +164,7 @@
   "downloadFailed": "Download fehlgeschlagen.",
   "cacheUnavailable": "Mediencache nicht verfügbar.",
   "photoUnavailable": "Dieses Foto konnte nicht angezeigt werden.",
+  "photoLoadFailed": "Fotos konnten nicht geladen werden.",
   "photoMoreFailed": "Weitere Fotos konnten nicht geladen werden.",
   "cacheDuplicate": "Auf dem Fernseher ist bereits eine Datei mit diesem Namen. Öffne sie oder wähle eine andere.",
   "invalidAddress": "Gib die vollständige Medienadresse ein.",
