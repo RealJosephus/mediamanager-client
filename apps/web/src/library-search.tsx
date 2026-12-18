@@ -18,6 +18,16 @@ type FirstResult = (input: HTMLInputElement) => HTMLElement | null | undefined;
 const firstBrowseCard: FirstResult = input => input.form?.parentElement?.querySelector<HTMLButtonElement>('.card-link:enabled');
 const firstListButton = (list: RefObject<HTMLElement | null>) => list.current?.querySelector<HTMLButtonElement>('button:enabled');
 
+/** Restore the exact viewport first. Reveal the selection only if the layout changed. */
+export function restoreBrowsePosition(pane: HTMLElement, selector: string, origin?: { index: number; scrollTop?: number }) {
+  const item = origin ? pane.querySelectorAll<HTMLButtonElement>(selector)[origin.index] :
+    pane.querySelector<HTMLButtonElement>(selector + '[aria-current]');
+  if (!item) return false;
+  if (origin?.scrollTop !== undefined) pane.scrollTop = origin.scrollTop;
+  focusAndReveal(item);
+  return true;
+}
+
 /** Enter the first new item after an explicit request. Don't interrupt later typing or navigation. */
 export function usePageAction(grid: RefObject<HTMLElement | null>, loading: boolean, selector: string,
   fallback: RefObject<HTMLElement | null>, scope?: unknown) {

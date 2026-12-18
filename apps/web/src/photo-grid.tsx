@@ -12,8 +12,9 @@ import './photo-grid.css';
 type LocalEntry = { key: string; path: string; title: string; file: File };
 type Entry = LocalEntry | SourcePhotoPage['entries'][number];
 
-export function PhotoResults({ children, resetOn }: { children: ReactNode; resetOn: unknown }) {
-  const results = useRef<HTMLDivElement>(null);
+export function PhotoResults({ children, resetOn, pane }: { children: ReactNode; resetOn: unknown; pane?: RefObject<HTMLDivElement | null> }) {
+  const local = useRef<HTMLDivElement>(null);
+  const results = pane ?? local;
   useLayoutEffect(() => { results.current!.scrollTop = 0; }, [resetOn]);
   useLayoutEffect(() => {
     const pane = results.current!;

@@ -6,9 +6,24 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { navigationLabels } from '@mediamanager/app-state/back-stack';
 import { Text } from './LocalizedText';
 import { Modal } from './LocalizedModal';
-import { Pressable, ScrollView, StyleSheet, TVFocusGuideView, View, type LayoutChangeEvent, type PressableInstance } from "react-native";
+import { Pressable, ScrollView, StyleSheet, TextInput, TVFocusGuideView, View, type LayoutChangeEvent, type PressableInstance } from "react-native";
 
 export const TVControlsActive = createContext(true);
+
+export function BrowseSearch({ label, library }: {
+  label: string; library: { draft: string; route: { search: string }; setDraft(text: string): void; search(text: string): void };
+}) {
+  const t = useMessages();
+  const submit = () => library.search(library.draft);
+  return <View className="flex-row items-center gap-3">
+    <TextInput className="flex-1 bg-stage text-ink rounded-lg px-4 py-2 text-xl" accessibilityLabel={label} placeholder={label}
+      value={library.draft} onChangeText={value => {
+        library.setDraft(value);
+        if (!value && library.route.search) library.search('');
+      }} onSubmitEditing={submit} returnKeyType="search" />
+    <Action label={t('library:search')} press={submit} />
+  </View>;
+}
 
 type RetryProps = { loading: boolean; retry(): void; disabled?: boolean; retryLabel?: string; preferred?: boolean };
 

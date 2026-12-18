@@ -1,0 +1,97 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { appendEntries, checkNextPage } from './home.ts';
+
+type Page<Item> = { entries: readonly Item[]; next: number | null };
+type Visit<Route, Item> = {
+  route: Route; page?: Page<Item>;
+  origin?: { index: number; scrollTop?: number };
+};
+
+// Cache only the open path. The parent owns both the loaded rows and the position
+// of the item that opened its child, so back never depends on a fresh request.
+export function useLibraryPath<Route extends { search: string }, Item extends { id: string; kind: string }>(
+  slotId: string, initial: () => Route, load: (route: Route, offset: number) => Promise<Page<Item>>,
+  expanded = true, local?: (route: Route) => boolean,
+) {
+  type Level = Visit<Route, Item>;
+  const root = useMemo<Level>(() => ({ route: initial() }), [initial, slotId]);
+  const [navigation, setNavigation] = useState({ slotId, trail: [root] });
+  const trail = navigation.slotId === slotId ? navigation.trail : [root];
+  const visit = trail.at(-1)!;
+  const { route, page: cached } = visit;
+  const [edit, setEdit] = useState<{ route: Route; text: string }>();
+  const [request, setRequest] = useState<{ route: Route; offset: number; failed: boolean; pending: boolean }>();
+  const active = request?.route === route ? request : undefined;
+  const loaded = !!cached, remote = !local?.(route);
+  const page: Page<Item> = cached ?? { entries: [], next: null };
+  const failed = !!active?.failed;
+  // Include the render before the fetch effect starts. Never announce an empty library then.
+  const loading = remote && (active?.pending ?? !loaded);
+  const epoch = useRef(0);
+
+  const fetchPage = useCallback(async (offset: number, retrying = false) => {
+    const id = ++epoch.current;
+    setRequest({ route, offset, failed: retrying, pending: true });
+    try {
+      // A server page can consist entirely of filtered companions. Bound automatic
+      // reads and leave the next cursor available to the explicit load button.
+      for (let attempt = 1; ; attempt++) {
+        const received = await load(route, offset);
+        if (id !== epoch.current) return;
+        checkNextPage(received.next, offset);
+        if (!received.entries.length && received.next !== null && attempt < 3) {
+          offset = received.next;
+          continue;
+        }
+        setNavigation(previous => {
+          const path = previous.slotId === slotId ? previous.trail : [root];
+          const current = path.at(-1)!;
+          if (current.route !== route) return previous;
+          const entries = appendEntries(current.page?.entries ?? [], received.entries, item => item.kind + ':' + item.id);
+          const updated = { ...current, page: { entries, next: received.next } };
+          return { slotId, trail: [...path.slice(0, -1), updated] };
+        });
+        setRequest(undefined);
+        return;
+      }
+    } catch { if (id === epoch.current) setRequest({ route, offset, failed: true, pending: false }); }
+  }, [load, route, slotId, root]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    if (remote && !loaded) void fetchPage(0);
+    else setRequest(undefined);
+    return () => { ++epoch.current; };
+  }, [remote, loaded, fetchPage, expanded]);
+
+  function navigate(next: Level[], source = slotId) {
+    ++epoch.current;
+    setRequest(undefined);
+    setEdit(undefined);
+    setNavigation({ slotId: source, trail: next });
+  }
+  function replace(next: Route) { navigate([...trail.slice(0, -1), { route: next }]); }
+  function retry() { if (!loading && active?.failed) void fetchPage(active.offset, true); }
+  return {
+    page, replace,
+    reset(routes: Route[], source = slotId) { navigate(routes.map(route => ({ route })), source); },
+    push(child: Route, item?: Item, scrollTop?: number) {
+      const index = item ? page.entries.indexOf(item) : -1;
+      const origin = index < 0 ? visit.origin : { index, scrollTop };
+      navigate([...trail.slice(0, -1), { ...visit, origin }, { route: child }]);
+    },
+    browse: {
+      route, origin: visit.origin, nested: trail.length > 1, loading, failed, retry,
+      canLoadMore: page.next !== null,
+      loadMore() { if (!loading && !failed && page.next !== null) void fetchPage(page.next); },
+      back() { if (trail.length > 1) navigate(trail.slice(0, -1)); },
+      draft: edit?.route === route ? edit.text : route.search,
+      setDraft(text: string) { setEdit({ route, text }); },
+      search(text: string) {
+        const search = text.trim();
+        if (search !== route.search) replace({ ...route, search });
+        else if (!cached) retry();
+      },
+    },
+  };
+}

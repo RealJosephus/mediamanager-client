@@ -9,8 +9,7 @@ import { PhotoGrid, PhotoResults } from './photo-grid';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
-import { BrowseSearch, usePageAction } from './library-search';
-import { focusAndReveal } from './gamepad-navigation';
+import { BrowseSearch, restoreBrowsePosition, usePageAction } from './library-search';
 import { fitViewport } from './window-appearance';
 
 export function LibraryPhotos({ source, slots, currentSlot, close }: {
@@ -30,48 +29,40 @@ function PhotoBrowser({ slot, slots, load, choose, close }: {
   const gallery = usePhotoLibrary(load, slot.slotId);
   const view = useRef<HTMLElement>(null);
   useLayoutEffect(() => fitViewport(view.current!), []);
-  const [draft, setDraft] = useState('');
+  const { route, draft, setDraft, canLoadMore } = gallery;
+  const pane = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLUListElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const returning = useRef<string | undefined>(undefined);
-  const { action, request } = usePageAction(grid, gallery.loading, 'button', field, JSON.stringify([gallery.albumId, gallery.search]));
+  const { action, request } = usePageAction(grid, gallery.loading, 'button', field, route);
   useLayoutEffect(() => {
-    const id = returning.current;
-    returning.current = undefined;
-    const album = id && grid.current?.querySelector<HTMLButtonElement>('[data-album="' + CSS.escape(id) + '"]');
-    if (album) focusAndReveal(album);
-    else heading.current?.focus();
-  }, [gallery.albumId]);
+    if (gallery.origin && pane.current && restoreBrowsePosition(pane.current, '.library-photo-grid button', gallery.origin)) return;
+    heading.current?.focus();
+  }, [route.album]);
 
-  const back = () => {
-    const parent = gallery.backAlbum();
-    if (parent) { setDraft(parent.search); returning.current = parent.id; }
-    else close();
-  };
-  useBackAction('page', back, gallery.title ? 2 : 1);
+  const back = gallery.nested ? gallery.back : close;
+  useBackAction('page', back, gallery.nested ? 2 : 1);
   return <section ref={view} className="server-library library-page photo-library">
     {gallery.selection && <PhotoLightbox feed={gallery.feed} first={gallery.selection} close={(key, index) => {
       gallery.select(undefined); restoreThumbnail(grid.current, key, index);
     }} />}
-    <LibraryHeading heading={heading} title={gallery.title ?? t('player:photos')}
-      action={{ label: t(gallery.title ? 'player:backAlbums' : 'library:musicBack'), run: back }}>
+    <LibraryHeading heading={heading} title={route.album?.title ?? t('player:photos')}
+      action={{ label: t(gallery.nested ? 'player:backAlbums' : 'library:musicBack'), run: back }}>
       {slots.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:activeSource')} value={slot.slotId}
         choices={accountChoices(slots)} onChange={choose} />}
     </LibraryHeading>
     <BrowseSearch shortcut field={field} results={grid} label={t('player:searchPhotos')} draft={draft} change={setDraft}
-      query={gallery.search} loading={gallery.loading} failed={gallery.failed}
-      search={text => gallery.failed && text === gallery.search ? gallery.retry() : gallery.setSearch(text)} />
-    <PhotoResults key={gallery.albumId} resetOn={gallery.search}>
-      {(!!gallery.page.entries.length || !gallery.loading && !gallery.failed) &&
+      query={route.search} loading={gallery.loading} failed={gallery.failed && !canLoadMore} search={gallery.search} />
+    <PhotoResults pane={pane} resetOn={route}>
+      {(!!gallery.page.entries.length || !gallery.loading && !gallery.failed && !canLoadMore) &&
         <PhotoGrid entries={gallery.page.entries} root={grid}
-          filter={gallery.search ? { field, change: setDraft, reset: () => gallery.setSearch('') } : undefined}
+          filter={route.search ? { field, change: setDraft, reset: () => gallery.search('') } : undefined}
           select={entry => {
             if (entry.kind === 'photo') gallery.select(entry.id);
-            else { setDraft(''); gallery.openAlbum(entry); }
+            else gallery.openAlbum(entry, pane.current?.scrollTop);
           }} />}
-      <PageFooter ref={action} more={gallery.page.next !== null} loading={gallery.loading} emptyIcon="photo" className="photo-retry"
-        error={gallery.failed ? t(gallery.page.next === null ? 'player:photoLoadFailed' : 'player:photoMoreFailed') : undefined}
+      <PageFooter ref={action} more={canLoadMore} loading={gallery.loading} emptyIcon="photo" className="photo-retry"
+        error={gallery.failed ? t(canLoadMore ? 'player:photoMoreFailed' : 'player:photoLoadFailed') : undefined}
         retry={() => request(gallery.retry)} load={() => request(gallery.loadMore)} />
     </PhotoResults>
   </section>;

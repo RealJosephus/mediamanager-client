@@ -5,9 +5,9 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { FlashList } from '@shopify/flash-list';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
-import { BackHandler, Image, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { BackHandler, Image, Pressable, StyleSheet, View } from 'react-native';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
-import { Action, LibraryHeading, PageFooter } from './Action';
+import { Action, BrowseSearch, LibraryHeading, PageFooter } from './Action';
 
 type Insets = { paddingHorizontal: number; paddingVertical: number };
 
@@ -26,15 +26,13 @@ function PhotoGrid({ slot, slots, insets, load, choose, close }: {
 }) {
   const t = useMessages();
   const gallery = usePhotoLibrary(load, slot.slotId);
-  const [draft, setDraft] = useState('');
-  const returning = useRef<string | undefined>(undefined);
-  const returnIndex = Math.max(0, gallery.page.entries.findIndex(entry => entry.id === returning.current));
-
-  const back = () => {
-    const parent = gallery.backAlbum();
-    if (parent) { setDraft(parent.search); returning.current = parent.id; }
-    else close();
-  };
+  const { route, canLoadMore } = gallery;
+  const returning = useRef<{ route: typeof route; id: string }>(undefined);
+  const photo = returning.current;
+  const returnIndex = photo?.route === route
+    ? Math.max(0, gallery.page.entries.findIndex(entry => entry.kind === 'photo' && entry.id === photo.id))
+    : gallery.origin?.index ?? 0;
+  const back = gallery.nested ? gallery.back : close;
   const backRef = useRef(back);
   backRef.current = back;
   useEffect(() => {
@@ -43,25 +41,24 @@ function PhotoGrid({ slot, slots, insets, load, choose, close }: {
   }, []);
 
   if (gallery.selection) return <TVPhotoLightbox first={gallery.selection} feed={gallery.feed} close={key => {
-    returning.current = key; gallery.select(undefined);
+    returning.current = { route, id: key }; gallery.select(undefined);
   }} />;
 
   return <View className="flex-1 bg-canvas gap-3" style={insets}>
-    <LibraryHeading back={back} title={gallery.title ?? t('player:photos')} label={gallery.title ? t('player:backAlbums') : undefined} />
+    <LibraryHeading back={back} title={route.album?.title ?? t('player:photos')} label={gallery.nested ? t('player:backAlbums') : undefined} />
     {slots.length > 1 && <View className="flex-row flex-wrap gap-3">{accountChoices(slots).map(({ value, label }) => <Action key={value}
       label={label} checked={slot.slotId === value}
       press={() => choose(value)} />)}</View>}
-    <TextInput className="bg-stage text-ink rounded-lg px-4 py-2 text-xl" accessibilityLabel={t('library:search')}
-      value={draft} onChangeText={value => { setDraft(value); if (!value) gallery.setSearch(''); }} onSubmitEditing={() => gallery.setSearch(draft.trim())} />
-    <FlashList key={gallery.albumId ?? 'root'} initialScrollIndex={gallery.page.entries.length ? returnIndex : undefined} data={gallery.page.entries} numColumns={4} drawDistance={480}
+    <BrowseSearch label={t('player:searchPhotos')} library={gallery} />
+    <FlashList key={JSON.stringify([route.album?.id, route.search])} initialScrollIndex={gallery.page.entries.length ? returnIndex : undefined} data={gallery.page.entries} numColumns={4} drawDistance={480}
       keyExtractor={entry => `${entry.kind}:${entry.id}`}
-      ListEmptyComponent={gallery.loading || gallery.failed ? undefined : <Text className="text-secondary text-lg">{t('player:emptyPhotos')}</Text>}
-      ListFooterComponent={<PageFooter more={gallery.page.next !== null} loading={gallery.loading} load={gallery.loadMore} retry={gallery.retry}
-        error={gallery.failed ? t(gallery.page.next === null ? 'player:photoLoadFailed' : 'player:photoMoreFailed') : undefined} />}
+      ListEmptyComponent={gallery.loading || gallery.failed || canLoadMore ? undefined : <Text className="text-secondary text-lg">{t('player:emptyPhotos')}</Text>}
+      ListFooterComponent={<PageFooter more={canLoadMore} loading={gallery.loading} load={gallery.loadMore} retry={gallery.retry}
+        error={gallery.failed ? t(canLoadMore ? 'player:photoMoreFailed' : 'player:photoLoadFailed') : undefined} />}
       renderItem={({ item, target, index }) => <Pressable accessibilityRole="imagebutton" accessibilityLabel={item.title}
         focusable={target === 'Cell'} hasTVPreferredFocus={target === 'Cell' && index === returnIndex}
         className="m-1 rounded-xl p-2 border-2 border-transparent focus:border-white" onPress={() => {
-          if (item.kind === 'album') { setDraft(''); gallery.openAlbum(item); }
+          if (item.kind === 'album') { returning.current = undefined; gallery.openAlbum(item); }
           else gallery.select(item.id);
         }}>
         <View className="aspect-square rounded-lg overflow-hidden bg-stage">

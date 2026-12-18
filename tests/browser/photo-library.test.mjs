@@ -43,6 +43,14 @@ for (const engine of [chromium, webkit]) {
       }
       queries.push(url.searchParams);
       if (!url.searchParams.has('ParentId')) {
+        if (url.searchParams.get('SearchTerm') === 'travel') {
+          const offset = Number(url.searchParams.get('StartIndex'));
+          if (!offset) return json(200, { Items: [{ Id: ids.live, Type: 'Video', Name: 'Companion' }], TotalRecordCount: 41 });
+          if (queries.filter(query => query.get('SearchTerm') === 'travel').length === 2) return json(503, {});
+          return json(200, { Items: Array.from({ length: 40 }, (_, index) => index === 19
+            ? { Id: ids.album, Type: 'PhotoAlbum', Name: 'Spring album' }
+            : { Id: String(100 + index).padStart(32, '0'), Type: 'PhotoAlbum', Name: 'Trip ' + index }), TotalRecordCount: 41 });
+        }
         return json(200, { Items: [{ Id: ids.album, Type: 'PhotoAlbum', Name: 'Spring album', ImageTags: { Primary: 'cover' } }], TotalRecordCount: 1 });
       }
       if (url.searchParams.get('ParentId') !== ids.album) return json(404, {});
@@ -293,6 +301,9 @@ for (const engine of [chromium, webkit]) {
       if (index) {
         await page.getByRole('button', { name: 'Load more' }).press('Enter');
         await retry.and(focused).waitFor();
+        await search.press('Enter');
+        await page.getByRole('button', { name: 'Winter sunrise' }).and(focused).waitFor();
+        assert.equal(attempts[index], 1, 'Submitting the current search enters existing results, even after an append failed');
       }
       await page.getByRole('alert').getByText(index ? 'Couldn’t load more photos.' : 'Couldn’t load photos.').waitFor();
       await retry.focus();
@@ -309,5 +320,28 @@ for (const engine of [chromium, webkit]) {
     }
     assert.deepEqual(attempts, [2, 2]);
     await keyboardInset(page, 0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await back.click();
+    await search.fill('travel');
+    await search.press('Enter');
+    await retry.click();
+    await parent.waitFor();
+    assert.deepEqual(queries.slice(-3).map(query => query.get('StartIndex')), ['0', '1', '1'],
+      'Skip a companion-only page and retry at the first unread cursor');
+    const position = () => parent.evaluate(button => [button.closest('.photo-results').scrollTop, button.getBoundingClientRect().top]);
+    await parent.evaluate(button => {
+      const pane = button.closest('.photo-results');
+      pane.scrollTop += button.getBoundingClientRect().top - pane.getBoundingClientRect().top - 180;
+    });
+    const start = await position();
+    assert.ok(start[0] > 0);
+    await parent.click();
+    await page.getByRole('button', { name: 'Sunrise', exact: true }).waitFor();
+    const reads = queries.length;
+    await page.keyboard.press('Escape');
+    await parent.and(focused).waitFor();
+    assert.equal(await search.inputValue(), 'travel');
+    assert.deepEqual(await position(), start, 'The same row returns at the same height, not at the bottom of the grid');
+    assert.equal(queries.length, reads);
   });
 }

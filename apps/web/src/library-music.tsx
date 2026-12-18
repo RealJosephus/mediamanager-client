@@ -19,7 +19,7 @@ import { focusAndReveal } from './gamepad-navigation';
 import { ListItemTools, useListReorder } from './list-reorder';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu, MoreActions } from './selection-controls';
-import { BrowseSearch, usePageAction } from './library-search';
+import { BrowseSearch, restoreBrowsePosition, usePageAction } from './library-search';
 import { EmptyState, PageFooter, RetryNotice } from './empty-state';
 import { fitViewport } from './window-appearance';
 import './library-music.css';
@@ -74,12 +74,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
     const list = pane.current;
     if (!list || !returning.current || !library.entries.length) return;
     returning.current = false;
-    const origin = library.origin;
-    const item = origin ? list.querySelectorAll<HTMLButtonElement>('.music-item')[origin.index] :
-      list.querySelector<HTMLButtonElement>('.music-item[aria-current]');
-    if (!item || document.activeElement !== heading.current) return;
-    if (origin?.scrollTop !== undefined) list.scrollTop = origin.scrollTop;
-    focusAndReveal(item);
+    if (document.activeElement === heading.current) restoreBrowsePosition(list, '.music-item', library.origin);
   }, [expanded, route, listening.readingLyrics, library.entries.length, library.queueReady]);
 
   useLayoutEffect(() => {
@@ -184,7 +179,7 @@ function MusicCatalog({ library, lists, field, heading, queueTab, pane }: {
   return <>
     {!route.album && !library.queueView && <BrowseSearch shortcut field={field} results={list} draft={library.draft} label={t(library.searchLabel)}
       change={library.setDraft} query={route.search} loading={library.loading} failed={library.failed && !library.canLoadMore} search={library.search}
-      empty={!library.entries.length ? t(library.emptyState.title) : undefined} />}
+      empty={!library.entries.length && !library.canLoadMore ? t(library.emptyState.title) : undefined} />}
     {library.visibleTracks.length > 0 && <div className="library-detail-actions">
       {library.discs.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:musicDiscs')} value={String(library.discNumber ?? 'all')}
         choices={[{ value: 'all', label: t('library:allDiscs') }, ...library.discs.map(number => ({ value: String(number), label: t('library:musicDisc', { number }) }))]}
@@ -195,7 +190,7 @@ function MusicCatalog({ library, lists, field, heading, queueTab, pane }: {
       <IconButton icon="queue-add" label={t(library.discNumber === undefined ? 'library:queueAlbum' : 'library:queueDisc')}
         onClick={() => library.enqueue(library.visibleTracks)} />
     </div>}
-    {!library.loading && !library.failed && !library.entries.length && (library.queueView || route.album || !route.search) &&
+    {!library.loading && !library.failed && !library.canLoadMore && !library.entries.length && (library.queueView || route.album || !route.search) &&
       <EmptyState icon={library.emptyState.icon} title={t(library.emptyState.title)} />}
     <ol className={library.queueView ? 'music-list list-rows' : 'music-list'} ref={list}>{library.entries.map((item, index) => {
       const disc = library.discs.length > 1 && library.discNumber === undefined ? library.discHeading(index) : undefined;

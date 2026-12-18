@@ -2,11 +2,13 @@ import type { SourceListMember, SourcePhotoAlbumEntry, SourcePhotoEntry, SourceP
 import { formatDateShort, formatMeasurement, formatWallClockTime, type HourCyclePreference } from '@mediamanager/i18n';
 import { useDeviceFormats } from '@mediamanager/i18n/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { appendEntries, cardKey, checkNextPage, type CatalogCard, type HomeClient, type LibraryHome } from './home.ts';
+import { useLibraryPath } from './library-path.ts';
+import { cardKey, type CatalogCard, type HomeClient, type LibraryHome } from './home.ts';
 import type { useCatalogPages } from './catalog.ts';
 
 export type LoadPhotos = (search: string, offset: number, slotId: string, albumId?: string) => Promise<SourcePhotoPage>;
-const empty: SourcePhotoPage = { entries: [], next: null };
+type PhotoRoute = { album?: SourcePhotoAlbumEntry; search: string };
+const photoRoot = (): PhotoRoute => ({ search: '' });
 
 export type Slide = {
   key: string; id: string; title: string; slotId?: string; photo?: SourcePhotoEntry;
@@ -46,64 +48,16 @@ export function memberSlides(slotId: string, members: readonly SourceListMember[
 }
 
 export function usePhotoLibrary(load: LoadPhotos, slotId: string) {
-  const [trail, setTrail] = useState<readonly { album: SourcePhotoAlbumEntry; search: string; page: SourcePhotoPage }[]>([]);
-  const restored = useRef(false);
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(empty);
+  const read = useCallback((route: PhotoRoute, offset: number) => load(route.search, offset, slotId, route.album?.id), [load, slotId]);
+  const { browse, page, push } = useLibraryPath(slotId, photoRoot, read);
   const [selection, select] = useState<string>();
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const epoch = useRef(0);
-  const parent = trail.at(-1);
-  const album = parent?.album;
-
-  const fetchPage = useCallback(async (offset: number, retrying = false) => {
-    if (!slotId) return;
-    const request = ++epoch.current;
-    setLoading(true);
-    if (!retrying) setFailed(false);
-    try {
-      const received = await load(search, offset, slotId, album?.id);
-      if (request !== epoch.current) return;
-      checkNextPage(received.next, offset);
-      setFailed(false);
-      setPage(previous => ({ next: received.next, entries: appendEntries(
-        offset ? previous.entries : [], received.entries, entry => entry.kind + ':' + entry.id,
-      ) }));
-    } catch { if (request === epoch.current) setFailed(true); }
-    finally { if (request === epoch.current) setLoading(false); }
-  }, [load, slotId, search, album?.id]);
-
-  useEffect(() => {
-    select(undefined);
-    if (restored.current) {
-      restored.current = false;
-      setLoading(false); setFailed(false);
-    } else {
-      setPage(empty);
-      void fetchPage(0);
-    }
-    return () => { ++epoch.current; };
-  }, [fetchPage]);
-
-  function retry() { if (!loading) void fetchPage(page.next ?? 0, failed); }
-  const feed: PhotoFeed = { loading, more: page.next !== null ? retry : undefined, retry: failed ? retry : undefined,
-    slides: page.entries.filter(entry => entry.kind === 'photo').map(photo => ({ key: photo.id, id: photo.id, title: photo.title, photo })) };
+  const feed: PhotoFeed = {
+    loading: browse.loading, more: browse.canLoadMore ? browse.loadMore : undefined, retry: browse.failed ? browse.retry : undefined,
+    slides: page.entries.filter(entry => entry.kind === 'photo').map(photo => ({ key: photo.id, id: photo.id, title: photo.title, photo })),
+  };
   return {
-    albumId: album?.id, title: album?.title, page, loading, failed, search, setSearch, feed, selection, select,
-    openAlbum(entry: SourcePhotoAlbumEntry) {
-      ++epoch.current;
-      setSearch(''); setPage(empty); setTrail(previous => [...previous, { album: entry, search, page }]);
-    },
-    backAlbum() {
-      if (!parent) return;
-      // The parent can contain several pages. Keep the listing in this source's mounted view only.
-      ++epoch.current;
-      restored.current = true;
-      setSearch(parent.search); setPage(parent.page); setTrail(previous => previous.slice(0, -1));
-      return { id: parent.album.id, search: parent.search };
-    },
-    retry, loadMore() { if (page.next !== null) retry(); },
+    ...browse, page, feed, selection, select,
+    openAlbum(album: SourcePhotoAlbumEntry, scrollTop?: number) { push({ album, search: '' }, album, scrollTop); },
   };
 }
 
