@@ -133,8 +133,13 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   const layout = name => choose(/^Page layout/, name);
   const appearance = name => choose('Paper', name);
   async function checkPair() {
-    await page.waitForFunction(() => document.querySelectorAll('.reader-surface > .reader-leaf').length === 2);
-    const [left, right] = await content.locator('.reader-leaf').evaluateAll(elements => elements.map(e => e.getBoundingClientRect().toJSON()));
+    // Resizing replaces both leaves together. Measure the settled spread in the same frame as the lookup.
+    const pair = await page.waitForFunction(() => {
+      const leaves = document.querySelectorAll('.book-reader[aria-busy=false] .reader-surface.paired > .reader-leaf');
+      return leaves.length === 2 && Array.from(leaves, leaf => leaf.getBoundingClientRect().toJSON());
+    });
+    const [left, right] = await pair.jsonValue();
+    await pair.dispose();
     assert.ok(left.width > 0 && right.width > 0 && right.x >= left.right - 1 && right.y === left.y);
     assert.equal(await page.getByRole('button', { name: 'Next page', exact: true }).isDisabled(), true);
   }
