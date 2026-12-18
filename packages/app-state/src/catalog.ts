@@ -73,7 +73,10 @@ export function catalogEmpty(tab?: SourceLibraryTab, filtered = false) {
     case 'playlists': return { icon: 'list-tree', title: 'catalog:playlistNone' } as const;
     case 'books': return { icon: 'book-open', title: 'library:noBooks' } as const;
     case 'photos': case 'photo-albums': return { icon: 'photo', title: 'player:emptyPhotos' } as const;
-    case 'songs': case 'albums': return { icon: 'music', title: 'library:musicEmpty' } as const;
+    case 'artists': case 'album-artists': return { icon: 'user', title: 'library:noArtists' } as const;
+    case 'albums': return { icon: 'music', title: 'library:noAlbums' } as const;
+    case 'songs': return { icon: 'music', title: 'library:noTracks' } as const;
+    case 'audiobooks': return { icon: 'book-open', title: 'library:noAudiobooks' } as const;
     default: return { icon: 'library', title: 'home:empty' } as const;
   }
 }

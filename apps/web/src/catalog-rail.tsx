@@ -106,7 +106,8 @@ export function bindRailDrag(track: HTMLElement, vertical = false) {
 function feather(element: HTMLElement, vertical = false) {
   const offset = vertical ? element.scrollTop : Math.abs(element.scrollLeft);
   const overflow = vertical ? element.scrollHeight - element.clientHeight : element.scrollWidth - element.clientWidth;
-  const hasPrev = offset >= 1, hasNext = overflow - offset >= 1;
+  // Rounded client and scroll widths can differ by one pixel at the physical edge.
+  const hasPrev = offset > 1, hasNext = overflow - offset > 1;
   element.dataset.feather = hasPrev && hasNext ? 'both' : hasPrev ? 'start' : hasNext ? 'end' : 'none';
   return { hasPrev, hasNext };
 }

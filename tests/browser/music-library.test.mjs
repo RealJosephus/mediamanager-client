@@ -157,10 +157,11 @@ for (const quality of [false, true]) test(quality
   assert.equal(await page.getByRole('searchbox').inputValue(), '');
   await page.setViewportSize({ width: 568, height: 320 });
   await button('Tracks').click();
-  await page.getByRole('searchbox').fill('Moonlight');
+  await page.getByRole('searchbox', { name: 'Search tracks' }).fill('Moonlight');
   if (!quality) await keyboardInset(page, 152);
   await page.keyboard.press('Enter');
   await button('Clear search').waitFor();
+  await page.locator('.music-library').getByText('No tracks found.').waitFor();
   assert.ok(await button('Clear search').evaluate(button => {
     const box = button.getBoundingClientRect();
     return button === document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);

@@ -126,6 +126,10 @@ test('catalog controls and empty messages reflect the entries users can browse',
   assert.equal(catalogControls('upcoming').sorts, undefined);
   assert.equal(catalogEmpty('upcoming').title, 'library:noNextUp');
   assert.equal(catalogEmpty('playlists').title, 'catalog:playlistNone');
+  assert.deepEqual(catalogEmpty('audiobooks'), { icon: 'book-open', title: 'library:noAudiobooks' });
+  assert.equal(catalogEmpty('artists').title, 'library:noArtists');
+  assert.equal(catalogEmpty('albums').title, 'library:noAlbums');
+  assert.equal(catalogEmpty('songs').title, 'library:noTracks');
   assert.deepEqual(catalogEmpty('favorites'), { icon: 'heart', title: 'catalog:favoritesNone' });
   assert.equal(catalogEmpty('favorites', true).title, 'home:noResults');
   assert.equal(catalogEmpty('movies', true).title, 'home:noResults');

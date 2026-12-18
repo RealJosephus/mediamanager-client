@@ -122,7 +122,7 @@ function MusicCatalog({ library, slots, lists }: { lists: ReturnType<typeof useL
     <CatalogTabs items={library.shelves} selected={route.shelf} select={library.chooseShelf}
       label={shelf => t(musicShelfLabel[shelf]) + (shelf === 'queue' && library.count ? ' (' + library.count + ')' : '')} />
     {!route.album && !library.queueView && <View className="flex-row items-center gap-3">
-      <TextInput className="flex-1 bg-stage text-ink rounded-lg px-4 py-2 text-xl" accessibilityLabel={t('library:search')}
+      <TextInput className="flex-1 bg-stage text-ink rounded-lg px-4 py-2 text-xl" accessibilityLabel={t(library.searchLabel)} placeholder={t(library.searchLabel)}
         value={library.draft} onChangeText={value => {
           library.setDraft(value);
           if (!value && route.search) library.search('');
@@ -141,7 +141,7 @@ function MusicCatalog({ library, slots, lists }: { lists: ReturnType<typeof useL
     <FlashList key={[library.slot.slotId, route.shelf, route.artist?.id, route.album?.id, route.search].join(':')}
       data={library.entries} drawDistance={480} keyExtractor={item => item.kind === 'track' && item.queueId !== undefined ? String(item.queueId) : item.id}
       ListEmptyComponent={library.loading || library.failed ? undefined :
-        <Text className="text-secondary text-lg">{t(library.queueView ? 'library:musicQueueEmpty' : 'library:musicEmpty')}</Text>}
+        <Text className="text-secondary text-lg">{t(library.emptyState.title)}</Text>}
       ListFooterComponent={<PageFooter more={library.canLoadMore} loading={library.loading} load={library.loadMore} retry={library.retry}
         error={library.failed ? t(library.canLoadMore ? 'library:moreFailed' : 'library:requestError') : undefined} />}
       renderItem={({ item, index, target }) => {

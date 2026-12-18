@@ -2,6 +2,7 @@ import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { SourceAlbumEntry, SourceArtistEntry, SourceMusicPage, SourceTrackEntry } from '@mediamanager/plugin-sdk';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { createLibraryHub } from './library.ts';
+import { catalogEmpty } from './catalog.ts';
 import { appendEntries, checkNextPage, type CardSource } from './home.ts';
 import { createMusicQueue } from './music-queue.ts';
 export { sleepLabel, sleepPresets, type SleepPreset, stepMusicQueue, type QueuedTrack } from './music-queue.ts';
@@ -16,6 +17,10 @@ export const musicShelves = ['artists', 'albums', 'tracks', 'queue', 'audiobooks
 export const musicShelfLabel = {
   artists: 'library:musicArtists', albums: 'library:musicAlbums', tracks: 'library:musicTracks',
   queue: 'library:musicQueue', audiobooks: 'library:musicAudiobooks',
+} as const;
+const searchLabel = {
+  artists: 'library:searchArtists', albums: 'library:searchAlbums', tracks: 'library:searchTracks',
+  audiobooks: 'library:searchAudiobooks', queue: 'library:search',
 } as const;
 type MusicRoute = { shelf: MusicShelf; search: string; artist?: SourceArtistEntry; album?: SourceAlbumEntry;
   sources?: readonly CardSource[] };
@@ -75,6 +80,8 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
   const loaded = !!cached;
   const page = cached ?? empty;
   const queueView = route.shelf === 'queue';
+  const emptyState = route.shelf === 'queue' ? { icon: 'list-tree', title: 'library:musicQueueEmpty' } as const
+    : catalogEmpty(route.shelf === 'tracks' ? 'songs' : route.shelf);
   const failed = !!active?.failed;
   // A new query has no result yet, including the render before its fetch effect starts.
   const loading = !queueView && (active?.pending ?? !loaded);
@@ -144,7 +151,7 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
   return {
     shelves: musicShelves.filter(shelf => shelf !== 'audiobooks' || slot.capabilities.includes('audiobooks')),
     slot, route, entries, draft, failed, loading, nested: trail.length > 1, queueView, discHeading,
-    setDraft,
+    setDraft, emptyState, searchLabel: searchLabel[route.shelf],
     count: queue.entries.length, current, isCurrent, visibleTracks, discs, discNumber,
     controls, sleep: queue.sleep, queueReady: queue.ready, attached: queue.attached, position: queue.position, mediaSourceId: queue.mediaSourceId, storageError: queue.storageError,
     retryStorage() { if (queue.ready) controls.flush(); else void controls.restore(); },

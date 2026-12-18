@@ -715,6 +715,14 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 .mm-empty-state > strong { color: var(--mm-ink); font-size: 17px; font-weight: 500; line-height: 1.4; }
 .mm-empty-state > svg { margin-block-end: var(--mm-space-sm); }
 .mm-empty-state > button { margin-block-start: var(--mm-space-sm); min-height: var(--tap-target); }
+/* Center the feedback in the space left by the title, search and player. */
+@media (min-height: 480px) {
+  :is(.photo-results, .music-stage:not([data-obscured]) > .music-library):has(> .mm-empty-state) {
+    display: flex; flex-direction: column;
+  }
+  :is(.photo-results, .music-library):has(> .mm-empty-state) > * { flex: none; }
+  :is(.photo-results, .music-library) > .mm-empty-state[role] { margin-block: auto; }
+}
 @media (max-height: 520px) {
   .mm-empty-state[role] { margin-block: var(--mm-space-lg); }
 }

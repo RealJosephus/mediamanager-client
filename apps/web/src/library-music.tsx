@@ -161,9 +161,9 @@ function MusicCatalog({ library, lists, field, heading, queueTab, remember }: {
   const reorder = useListReorder(false);
   const play = t(library.discNumber === undefined ? 'library:playAlbum' : 'library:playDisc');
   return <>
-    {!route.album && !library.queueView && <BrowseSearch shortcut field={field} results={list} draft={library.draft}
+    {!route.album && !library.queueView && <BrowseSearch shortcut field={field} results={list} draft={library.draft} label={t(library.searchLabel)}
       change={library.setDraft} query={route.search} loading={library.loading} failed={library.failed && !library.canLoadMore} search={library.search}
-      empty={!library.entries.length ? t('library:musicEmpty') : undefined} />}
+      empty={!library.entries.length ? t(library.emptyState.title) : undefined} />}
     {library.visibleTracks.length > 0 && <div className="library-detail-actions">
       {library.discs.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:musicDiscs')} value={String(library.discNumber ?? 'all')}
         choices={[{ value: 'all', label: t('library:allDiscs') }, ...library.discs.map(number => ({ value: String(number), label: t('library:musicDisc', { number }) }))]}
@@ -175,7 +175,7 @@ function MusicCatalog({ library, lists, field, heading, queueTab, remember }: {
         onClick={() => library.enqueue(library.visibleTracks)} />
     </div>}
     {!library.loading && !library.failed && !library.entries.length && (library.queueView || route.album || !route.search) &&
-      <EmptyState icon="music" title={t(library.queueView ? 'library:musicQueueEmpty' : 'library:musicEmpty')} />}
+      <EmptyState icon={library.emptyState.icon} title={t(library.emptyState.title)} />}
     <ol className={library.queueView ? 'music-list list-rows' : 'music-list'} ref={list}>{library.entries.map((item, index) => {
       const disc = library.discs.length > 1 && library.discNumber === undefined ? library.discHeading(index) : undefined;
       const queueId = item.kind === 'track' ? item.queueId : undefined;
@@ -233,7 +233,7 @@ function MusicCatalog({ library, lists, field, heading, queueTab, remember }: {
         </div>
       </li>;
     })}</ol>
-    <PageFooter ref={action} more={library.canLoadMore} loading={library.loading} emptyIcon="music"
+    <PageFooter ref={action} more={library.canLoadMore} loading={library.loading} emptyIcon={library.emptyState.icon}
       error={library.failed ? t(library.canLoadMore ? 'library:moreFailed' : 'library:requestError') : undefined}
       retry={() => request(library.retry)} load={() => request(library.loadMore)} />
   </>;
