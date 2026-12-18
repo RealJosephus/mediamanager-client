@@ -2619,8 +2619,17 @@ test('switching to local photos reveals matches and returning restores the libra
   await page.getByRole('checkbox', { name: 'TV shows', exact: true }).click();
   await button('Apply').click();
   await local.waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 1024, height: 720 });
   await button('All libraries').click();
   await local.waitFor();
+  await page.setViewportSize({ width: 280, height: 568 });
+  await page.waitForFunction(() => {
+    const chips = document.querySelector('.scope-chips');
+    const active = chips.querySelector('button[aria-pressed=true]');
+    const row = chips.getBoundingClientRect(), selected = active.getBoundingClientRect();
+    return selected.left >= row.left - 1 && selected.right <= row.right + 1;
+  });
+  await page.setViewportSize({ width: 320, height: 568 });
   await types.click();
   assert.ok(await page.getByRole('checkbox', { name: 'Photos' }).isChecked());
   await button('Apply').click();

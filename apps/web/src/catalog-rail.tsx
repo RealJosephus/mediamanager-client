@@ -109,8 +109,11 @@ export function moveAlongRow(event: KeyboardEvent<HTMLElement>) {
 
 function revealTab(element: HTMLElement, keepFocus = false) {
   if (element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight) return;
-  const tab = (keepFocus && element.querySelector(':scope > button:focus-visible')) ||
-    element.querySelector('[aria-pressed=true], [aria-current=page]');
+  const multi = element.classList.contains('scope-chips');
+  const selected = element.querySelectorAll('[aria-pressed=true], [aria-pressed=mixed], [aria-current=page]');
+  // Keep the sole active scope in view, but don't undo manual scrolling across multiple active groups.
+  const tab = ((keepFocus || multi) && element.querySelector(':scope > button:is(:focus-visible, [data-gamepad] :focus)')) ||
+    (!multi || selected.length === 1 ? selected[0] : undefined);
   if (tab) revealRailItem(element, tab);
 }
 
@@ -129,7 +132,7 @@ export function revealRailItem(element: HTMLElement, tab: Element) {
   else if (end < inset) element[axis] += inset - end;
 }
 
-export function useButtonRail<T extends HTMLElement>(count: number) {
+export function useButtonRail<T extends HTMLElement>(count: number, selected?: string) {
   const nav = useRef<T>(null);
   useLayoutEffect(() => {
     const element = nav.current;
@@ -146,8 +149,8 @@ export function useButtonRail<T extends HTMLElement>(count: number) {
           vertical = column;
           drag = bindRailDrag(element, vertical);
         }
-        revealTab(element, true);
       }
+      revealTab(element, true);
       update();
     });
     observer.observe(element);
@@ -168,15 +171,15 @@ export function useButtonRail<T extends HTMLElement>(count: number) {
       drag.release();
     };
   }, [count]);
+  useLayoutEffect(() => {
+    if (nav.current) revealTab(nav.current);
+  }, [selected, count]);
   return nav;
 }
 
 export function CatalogTabs({ children, selected, label, className }: { children: ReactNode; selected?: string; label?: string; className?: string }) {
   const count = Children.count(children);
-  const nav = useButtonRail<HTMLElement>(count);
-  useLayoutEffect(() => {
-    revealTab(nav.current!);
-  }, [selected, count]);
+  const nav = useButtonRail<HTMLElement>(count, selected);
   return <nav ref={nav} aria-label={label} className={['catalog-tabs rail-track', className].filter(Boolean).join(' ')} onKeyDown={moveAlongRow}>{children}</nav>;
 }
 

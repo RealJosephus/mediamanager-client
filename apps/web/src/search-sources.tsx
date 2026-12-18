@@ -1,7 +1,7 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { searchTypeSelection } from '@mediamanager/app-state/catalog';
-import { moveAlongRow, revealRailItem, useButtonRail } from './catalog-rail';
+import { moveAlongRow, useButtonRail } from './catalog-rail';
 import { newLibraryId } from '@mediamanager/app-state/library';
 import { localSearchId, workspaceSearchId, type SearchGroup, type useSearchScope } from '@mediamanager/app-state/search-scope';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -210,14 +210,7 @@ export function SearchSources({ trigger, scope, local, current, slots }: {
   const [open, show] = useState(false);
   const choices = searchChoices(scope, slots, local ? t('catalog:localFiles') : undefined);
   const active = choices.find(option => option.value === current);
-  const chips = useButtonRail<HTMLDivElement>(choices.length ? scope.groups.length : 0);
-  const selectedKey = JSON.stringify(scope.selected);
-  useLayoutEffect(() => {
-    const row = chips.current;
-    if (!row || row.querySelector('button:focus-visible, [data-gamepad] button:focus')) return;
-    const active = row.querySelectorAll('button[aria-pressed=true], button[aria-pressed=mixed]');
-    if (active.length === 1) revealRailItem(row, active[0]!);
-  }, [chips, selectedKey, scope.groups.length]);
+  const chips = useButtonRail<HTMLDivElement>(choices.length ? scope.groups.length : 0, JSON.stringify(scope.selected));
   const total = scope.selected.length + '/' + choices.length;
   const name = (g: SearchGroup) => g.name || t(g.id === 'libraries' ? 'catalog:allLibraries' : g.id === 'online' ? 'catalog:onlineVideo' : 'catalog:localFiles');
   return <div className="search-sources">
