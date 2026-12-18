@@ -20,9 +20,14 @@
 .media-list p:not([role=alert]), .media-list small { color: var(--mm-ink-secondary); }
 .media-list small { display: block; font-size: .875rem; }
 .media-list p { margin-block: var(--mm-space-md); font-size: 14px; }
-.media-list p.playlist-selection { margin-block: var(--mm-space-xs) var(--mm-space-lg); }
+.media-list p.playlist-selection { margin-block: var(--mm-space-xs) var(--mm-space-lg); text-wrap: pretty; }
+.playlist-create { display: flex; padding-block-end: var(--mm-space-md); margin-block-end: var(--mm-space-sm);
+  border-block-end: 1px solid var(--mm-hairline); }
+.playlist-create .member { background: var(--mm-surface-2); font-weight: 500; }
+.playlist-create .member > svg { color: inherit; }
 .media-list .member { min-width: 0; flex: 1; text-align: start; padding: var(--mm-space-sm); min-height: var(--tap-target); border-radius: var(--mm-radius-md); overflow-wrap: anywhere; }
 .media-list .member > span { min-width: 0; }
+.media-list .member-option > span { flex: 1; }
 .media-list .member > svg { flex: none; color: var(--mm-ink-secondary); }
 .media-list ol .member { gap: var(--mm-space-md); min-height: 60px; line-height: 1.4; }
 .media-list .member .list-number { flex: none; min-width: 2ch; text-align: end; color: var(--mm-ink-secondary);
@@ -63,7 +68,9 @@
 .media-list .mm-empty-state > button { min-width: 112px; min-height: var(--tap-target); }
 .modal.media-list[data-short]:not(.media-list-detail) { padding-block-end: var(--mm-space-sm); }
 .modal.media-list[data-short]:not(.media-list-detail) > .library-page-head { padding-block: 0; }
-.media-list[data-short] p.playlist-selection { margin-block: 0 6px; font-size: 13px; }
+.media-list[data-short] p.playlist-selection {
+  margin-block: 0 6px; font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
 @media (max-width: 639px) {
   dialog.modal.media-list-detail { width: 100%; max-width: none; height: var(--visible-height, 100dvh); max-height: none; border-radius: 0;
     padding-block-end: calc(var(--modal-inset) + var(--bar-bottom, env(safe-area-inset-bottom))); }

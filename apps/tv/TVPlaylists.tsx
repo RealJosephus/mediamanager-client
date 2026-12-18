@@ -14,7 +14,6 @@ export function TVPlaylists(props: ListProps) {
   const { route, account, problem } = props, t = useMessages();
   const state = useMediaList(props);
   const { list, directory, removing, disabled, saved, error, loading } = state;
-  const title = route.itemIds ? t('catalog:addToPlaylist') : list?.title ?? route.title ?? t('catalog:playlistTitle');
   const footer = <View className="gap-3 p-3">
     {(loading || state.saving) && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
     {!!problem && <Text accessibilityRole="alert" className="text-red-200 text-lg">{problem}</Text>}
@@ -39,9 +38,9 @@ export function TVPlaylists(props: ListProps) {
           </View>
         </View> : <>
           <View className="flex-row gap-4 items-center">
-            <NavigationAction preferred={selected < 0} disabled={state.saving} press={state.back} />
+            <NavigationAction preferred={!!saved || selected < 0 && !state.creating} disabled={state.saving} press={state.back} />
             <View className="flex-1 gap-1">
-              <Text accessibilityRole="header" className="text-ink text-3xl font-semibold" numberOfLines={2}>{title}</Text>
+              <Text accessibilityRole="header" className="text-ink text-3xl font-semibold" numberOfLines={2}>{state.title}</Text>
               <Text className="text-secondary text-lg">{[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')}</Text>
             </View>
           </View>
@@ -86,17 +85,17 @@ export function TVPlaylists(props: ListProps) {
               <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 16, padding: 10 }}>
                 {route.itemIds && <>
                   <Text className="text-ink text-xl">{route.title}</Text>
-                  <View className="flex-row gap-4 items-center">
-                    <TextInput className="flex-1 bg-stage text-ink text-xl rounded-lg px-4 py-2" value={state.name}
+                  {state.showForm ? <View className="flex-row gap-4 items-center">
+                    <TextInput className="flex-1 bg-stage text-ink text-xl rounded-lg px-4 py-2" value={state.name} autoFocus={state.creating}
                       placeholder={t('catalog:playlistName')} accessibilityLabel={t('catalog:playlistName')}
                       onChangeText={state.rename} editable={!state.saving} onSubmitEditing={state.create} />
                     <Action primary label={t('catalog:playlistAddNew')} disabled={disabled || !state.name.trim()} press={state.create} />
-                  </View>
-                  {!!directory?.entries.length && <Text className="text-secondary text-lg">{t('catalog:chooseList')}</Text>}
+                  </View> : !!directory?.entries.length && <Action icon="plus" label={t('catalog:savePlaylist')}
+                    disabled={disabled} press={state.beginCreate} />}
                 </>}
                 {directory?.entries.map((card, index) => <Action key={card.id} label={card.title} preferred={selected === index} icon={route.itemIds ? 'plus' : 'library'}
                   disabled={disabled} press={() => state.choose(card)} />)}
-                {directory && !directory.entries.length && !directory.next &&
+                {!route.itemIds && directory && !directory.entries.length && !directory.next &&
                   <Text className="text-secondary text-lg">{t('catalog:playlistNone')}</Text>}
                 {footer}
               </ScrollView>}

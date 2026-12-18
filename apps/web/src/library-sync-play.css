@@ -37,7 +37,6 @@
 .room-drawer .room-queue .library-detail-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
 .room-queue .library-nav { justify-content: space-between; margin-block: var(--mm-space-md) 0; }
 .room-queue .library-nav h3 { margin: 0; font-size: 18px; font-weight: 600; }
-.room-queue ul .member > span { flex: 1; }
 .room-drawer .room-queue input[type=search] { scroll-margin-block-end: 60px; }
 .room-drawer .room-queue > button { overflow-wrap: anywhere; white-space: normal; }
 .room-drawer .room-minimize { display: none; }

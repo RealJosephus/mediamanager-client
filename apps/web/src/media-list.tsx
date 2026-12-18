@@ -1,15 +1,29 @@
+import type { ComponentProps } from 'react';
 import { Icon } from './icon';
 import './media-list.css';
 
-export function ListCreationForm({ label, action, name, rename, create, disabled, busy, maxLength }: {
+type ListIcon = ComponentProps<typeof Icon>['name'];
+
+export function ListOption({ icon, label, detail, action, ...props }: {
+  icon: ListIcon; label: string; detail?: string; action?: ListIcon;
+} & ComponentProps<'button'>) {
+  return <button type="button" className="member member-option" aria-label={label}
+    aria-description={props['aria-label'] ? undefined : detail} {...props}>
+    <Icon name={icon} size={18} />
+    <span><bdi>{label}</bdi>{detail && <small dir="auto">{detail}</small>}</span>
+    {action && <Icon name={action} size={18} />}
+  </button>;
+}
+
+export function ListCreationForm({ label, action, name, rename, create, disabled, busy, maxLength, autoFocus }: {
   label: string; action: string; name: string; rename(value: string): void; create(): void;
-  disabled?: boolean; busy?: boolean; maxLength?: number;
+  disabled?: boolean; busy?: boolean; maxLength?: number; autoFocus?: boolean;
 }) {
   return <form className="connection-form" onSubmit={event => {
     event.preventDefault();
     if (name.trim() && !disabled && !busy) create();
   }}>
-    <label className="login-field">{label}<input type="text" value={name} autoComplete="off" maxLength={maxLength}
+    <label className="login-field">{label}<input type="text" value={name} autoComplete="off" maxLength={maxLength} autoFocus={autoFocus}
       onChange={event => rename(event.currentTarget.value)} disabled={busy} /></label>
     <div className="login-actions">
       <button type="submit" className="primary" disabled={!name.trim() || disabled || busy}>

@@ -11,7 +11,7 @@ import { MediaImage } from './media-image';
 import { CardProgress, watchedPercent } from './card-flag';
 import { HoverTitle } from './hover-title';
 import { Confirmation, Modal } from './modal';
-import { ListCreationForm } from './media-list';
+import { ListCreationForm, ListOption } from './media-list';
 import { EmptyState } from './empty-state';
 import { CatalogEmptyState } from './catalog-card';
 import { ListItemTools, useListReorder } from './list-reorder';
@@ -24,6 +24,11 @@ export function LibraryPlaylists(props: ListProps) {
   const header = useRef<HTMLElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null), retrying = useRef(false);
+  const createTrigger = useRef<HTMLButtonElement>(null), wasCreating = useRef(false);
+  useLayoutEffect(() => {
+    if (wasCreating.current && !state.creating) createTrigger.current?.focus();
+    wasCreating.current = state.creating;
+  }, [state.creating]);
   useLayoutEffect(() => {
     if (disabled || saved || state.photo) return;
     if (error) { retry.current?.focus(); return; }
@@ -48,11 +53,10 @@ export function LibraryPlaylists(props: ListProps) {
       {member.canMove && reorder.handle(member.index, to => state.move(member, to), t('catalog:moveItem'))}
     </ListItemTools>;
   }
-  const title = route.itemIds ? t('catalog:addToPlaylist') : list?.title ?? route.title ?? t('catalog:playlistTitle');
   const subtitle = [account.slot.serverName, account.slot.username].filter(Boolean).join(' · ');
-  return <Modal title={title} navigation={{ icon: 'back', subtitle, ref: header, disabled: state.saving }}
+  return <Modal title={state.title} navigation={{ icon: 'back', subtitle, ref: header, disabled: state.saving }}
     className={route.id ? 'media-list media-list-detail' : 'media-list'} onCancel={state.back}
-    dismissOnBackdrop={!state.saving && (!!saved || !state.name.trim())}>
+    dismissOnBackdrop={!state.saving && (!!saved || !state.showForm || !state.name.trim())}>
     <div ref={root}>
       {state.feed && state.photo && <PhotoLightbox feed={state.feed} first={state.photo} close={(key, index) => {
         state.closePhoto(key); restoreThumbnail(root.current, key, index);
@@ -61,16 +65,19 @@ export function LibraryPlaylists(props: ListProps) {
         <button className="primary" type="button" autoFocus onClick={state.back}>{t('common:done')}</button>
       </EmptyState> : <>
         {route.itemIds && <>
-          <p className="playlist-selection" dir="auto">{route.title}</p>
-          <ListCreationForm label={t('catalog:playlistName')} action={t('catalog:playlistAddNew')}
-            name={state.name} rename={state.rename} create={state.create} disabled={disabled} busy={state.saving} />
-          {!!directory?.entries.length && <p>{t('catalog:chooseList')}</p>}
+          <p className="playlist-selection" dir="auto" title={route.title}>{route.title}</p>
+          {state.showForm ? <ListCreationForm label={t('catalog:playlistName')} action={t('catalog:playlistAddNew')}
+            name={state.name} rename={state.rename} create={state.create} disabled={disabled} busy={state.saving} autoFocus={state.creating} />
+            : !!directory?.entries.length && <div className="playlist-create">
+              <ListOption ref={createTrigger} icon="plus" label={t('catalog:savePlaylist')} onClick={state.beginCreate} disabled={disabled} />
+            </div>}
         </>}
-        {!!directory?.entries.length && <ul>{directory.entries.map((card, index) => <li key={card.id} data-member={index}>
-          <button className="member" disabled={disabled} onClick={() => state.choose(card)}>
-            <Icon name={route.itemIds ? 'plus' : 'list-tree'} size={18} /><bdi>{card.title}</bdi>
-          </button>
-        </li>)}</ul>}
+        {!!directory?.entries.length && <ul aria-label={route.itemIds ? t('catalog:chooseList') : undefined}>
+          {directory.entries.map((card, index) => <li key={card.id} data-member={index}>
+            <ListOption icon="list-tree" action={route.itemIds ? 'plus' : 'chevron-right'} label={card.title}
+              disabled={disabled} onClick={() => state.choose(card)} />
+          </li>)}
+        </ul>}
         {!route.itemIds && directory && !directory.entries.length && !directory.next &&
           <CatalogEmptyState tab="playlists" canEdit={account.model.playlists} />}
         {list && <>

@@ -2,7 +2,7 @@ import type { SourceCardPage, SourceListMember, SourceMediaCard, SourceMediaList
 import { memberSlides, type PhotoFeed } from './photos.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { AccountHome, CatalogCard, LibraryHome } from './home.ts';
-import { formatPlaybackTime, type message } from '@mediamanager/i18n';
+import { formatPlaybackTime, message } from '@mediamanager/i18n';
 import { mediaHeading } from './video.ts';
 import type { createLibraryHub } from './library.ts';
 
@@ -32,7 +32,7 @@ export function useListNavigation(home: LibraryHome) {
   function push(next: ListRoute) { update(rows => [...rows, next]); }
   function back() {
     update(rows => rows.slice(0, -1));
-    if (stack.length === 1 && dirty.current) { dirty.current = false; home.refresh(); }
+    if (stack.length === 1 && dirty.current) { dirty.current = false; home.refreshCards(); }
   }
   function select(index: number, selectedId?: string) {
     update(rows => rows.map((row, i) => i === rows.length - 1 ? { ...row, selected: index, selectedId } : row));
@@ -71,6 +71,7 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   const [directory, show] = useState<SourceCardPage>();
   const [list, set] = useState<SourceMediaList>();
   const [name, rename] = useState(''), [removing, confirm] = useState<SourceListMember>();
+  const [creating, setCreating] = useState(false);
   const [failed, fail] = useState(''), [loading, pending] = useState(true), [saving, save] = useState(false);
   const [saved, success] = useState<{ title?: string }>();
   const [photo, view] = useState<string>();
@@ -157,6 +158,7 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   function back() {
     if (saving) return;
     if (removing) confirm(undefined);
+    else if (creating && !saved) { setCreating(false); fail(''); }
     else navigation.back();
   }
   function activate(member: SourceListMember) {
@@ -184,7 +186,12 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
     retry: failed ? () => void load(next ?? 0) : undefined,
   } : undefined;
   function closePhoto(key: string) { view(undefined); navigation.select(Number(key)); restore(Number(key)); }
-  return { photo, feed, closePhoto, directory, list, saving, saved, name, rename, disabled, loading, next, error, focus, back, removing, confirm, create, choose,
+  const title = itemIds ? message(creating && !saved ? 'catalog:savePlaylist' : 'catalog:addToPlaylist')
+    : list?.title ?? route.title ?? message('catalog:playlistTitle');
+  const showForm = !!itemIds && (creating || (!loading && !directory?.entries.length));
+  return { photo, feed, closePhoto, directory: creating ? undefined : directory, list, saving, saved, name, rename, disabled, loading,
+    title, creating, showForm, beginCreate: () => { fail(''); setCreating(true); }, next: creating ? undefined : next,
+    error, focus, back, removing, confirm, create, choose,
     activate, move, remove, more: () => { if (next != null) void load(next, id ? next : directory?.entries.length); },
     retry: () => void load(0, retryAt.current.index, retryAt.current.playlist) } as const;
 }

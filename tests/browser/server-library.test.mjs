@@ -4644,11 +4644,31 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
       assert.equal(await picker.getByLabel('New playlist name').inputValue(), 'Weekend');
       await button('Create and add').click();
       await page.setViewportSize(viewport);
-    } else await picker.getByRole('button', { name: 'Weekend' }).click();
+    } else {
+      const start = picker.getByRole('button', { name: 'Create playlist', exact: true });
+      await start.waitFor();
+      assert.equal(await picker.getByRole('textbox').count(), 0);
+      if (title === episodeLabel) {
+        await start.press('Enter');
+        const draft = page.getByLabel('New playlist name');
+        await draft.waitFor();
+        assert.ok(await draft.evaluate(node => node.matches(':focus')));
+        await draft.fill('Draft');
+        await page.keyboard.press('Escape');
+        await start.waitFor();
+        assert.ok(await start.evaluate(node => node.matches(':focus')));
+        await start.press('Enter');
+        assert.equal(await draft.inputValue(), 'Draft');
+        await button('Back').click();
+      }
+      await picker.getByRole('button', { name: 'Weekend' }).click();
+    }
     await picker.getByText('Added to playlist.').waitFor();
     await picker.getByText('Weekend', { exact: true }).waitFor();
     assert.ok(await picker.getByRole('button', { name: 'Done' }).evaluate(node => node.matches(':focus')));
     await picker.getByRole('button', { name: create ? 'Done' : 'Back', exact: true }).click();
+    await picker.waitFor({ state: 'detached' });
+    assert.ok(await button('More actions for ' + title).evaluate(node => node.matches(':focus')));
   }
   await add(feature.Name, true);
   await add(episodeLabel);

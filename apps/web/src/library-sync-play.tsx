@@ -8,8 +8,7 @@ import { syncStateLabel, useSyncPlayView, type SyncLibraryView } from '@mediaman
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import { fitDialog, useModal } from './modal';
 import { EmptyState } from './empty-state';
-import { Icon } from './icon';
-import { ListCreationForm } from './media-list';
+import { ListCreationForm, ListOption } from './media-list';
 import { ListItemTools, useListReorder } from './list-reorder';
 import { IconButton, LibraryHeading } from './library-heading';
 import './library-sync-play.css';
@@ -54,11 +53,8 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
         name={view.name} rename={view.setName} maxLength={200} create={() => void room.create(view.name.trim())} />}
       {state.connected && !view.listing && !view.error && !view.groups.length && <EmptyState icon="people" title={t('library:groupEmpty')} />}
       {!!view.groups.length && <ul>{view.groups.map(group => <li key={group.groupId}>
-        <button className="member" aria-label={t('library:groupJoin', { name: group.name })} aria-description={group.participants.join(', ')}
-          onClick={() => void room.join(group.groupId)}>
-          <Icon name="people" size={18} />
-          <span><bdi>{t('library:groupJoin', { name: group.name })}</bdi><small dir="auto">{group.participants.join(', ')}</small></span>
-        </button>
+        <ListOption icon="people" label={t('library:groupJoin', { name: group.name })} detail={group.participants.join(', ')}
+          onClick={() => void room.join(group.groupId)} />
       </li>)}</ul>}
     </fieldset> : state.playback && movie && !occupied
       ? <LibraryMoviePlayer key={state.playback.revision} movie={movie} source={source} release={release}
@@ -135,15 +131,12 @@ function RoomControls({ room, view, seed, close }: { room: SyncPlayRoom; view: R
         const label = series ? t('library:groupEpisodes', { name: entry.title })
           : t('library:groupAdd', { name: [parent, entry.title].filter(Boolean).join(' · ') });
         return <li key={entry.id}>
-          <button className="member" aria-label={label} title={label} disabled={!series && (!entry.playable || entry.missing)}
+          <ListOption icon={cardIcon[entry.kind]} action={series ? 'chevron-right' : 'plus'} label={entry.title}
+            detail={parent !== view.show?.title ? parent : undefined} aria-label={label} title={label} disabled={!series && (!entry.playable || entry.missing)}
             onClick={() => {
               if (series) returnIndex.current = index;
               view.selectResult(entry);
-            }}>
-            <Icon name={cardIcon[entry.kind]} size={18} />
-            <span><bdi>{entry.title}</bdi>{parent && parent !== view.show?.title && <small dir="auto">{parent}</small>}</span>
-            <Icon name={series ? 'chevron-right' : 'plus'} size={18} />
-          </button>
+            }} />
         </li>;
       })}</ul>}
       {view.results && !view.results.entries.length && !view.searching && <EmptyState icon="search" title={t('library:groupNoMatches')} />}
