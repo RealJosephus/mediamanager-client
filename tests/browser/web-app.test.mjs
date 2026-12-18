@@ -447,6 +447,35 @@ test('mixed local selections keep the player first and return to the visible boo
   }));
 });
 
+test('a failed local file leaves its queue and recovery actions in reach', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US', hasTouch: true, viewport: { width: 568, height: 260 } });
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const movie = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=green:s=160x90:r=8:d=8',
+    '-an', '-c:v', 'libvpx', '-threads', '1', '-f', 'webm', '-']);
+  await page.getByLabel('Media files').setInputFiles([
+    { name: 'Broken.mkv', mimeType: 'video/x-matroska', buffer: Buffer.from('not a movie') },
+    { name: 'Harbour.webm', mimeType: 'video/webm', buffer: movie },
+  ]);
+  await page.getByRole('button', { name: 'Start playback' }).click();
+  await page.getByRole('alert').filter({ hasText: 'The decoder could not play this file.' }).waitFor();
+  const queue = page.getByRole('button', { name: 'Play queue', exact: true });
+  for (const action of [queue, page.getByRole('button', { name: 'Retry' })]) {
+    assert.ok(await action.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return box.bottom <= innerHeight && node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }));
+  }
+  await queue.click();
+  await page.getByRole('button', { name: 'Harbour.webm' }).click();
+  await page.waitForFunction(() => document.querySelector('.surface video')?.currentTime > 0);
+  assert.equal(await page.locator('.mm-player-error-card').count(), 0);
+});
+
 test('walks dropped directories across batches and preserves the queue after rejected selections', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -758,6 +787,7 @@ test('plays an extensionless stream from the start hub while keeping its query o
   await page.route(address, route => {
     const request = route.request(), range = request.headers().range;
     ranges.push(range);
+    if (ranges.length === 1) return route.fulfill({ status: 403, body: 'Private error' });
     const match = /^bytes=(\d+)-(\d*)$/.exec(range ?? '');
     const start = Number(match?.[1] ?? 0), end = match?.[2] ? Math.min(Number(match[2]), media.length - 1) : media.length - 1;
     return route.fulfill({ status: match ? 206 : 200, contentType: 'video/webm', body: media.subarray(start, end + 1),
@@ -799,14 +829,36 @@ test('plays an extensionless stream from the start hub while keeping its query o
   await open.click();
   assert.equal(await input.inputValue(), '');
   await input.fill(address);
+  await page.setViewportSize({ width: 568, height: 260 });
   await submitStream.click();
+  const recovery = page.locator('.mm-player-error-card');
+  const retry = recovery.getByRole('button', { name: 'Retry' });
+  await recovery.getByRole('alert').filter({ hasText: 'HTTP 403' }).waitFor();
+  assert.ok(await retry.evaluate(node => node.matches(':focus') && node.getBoundingClientRect().bottom <= innerHeight));
+  assert.equal(await page.locator('.stage:visible').count(), 0);
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    configurable: true, value: { writeText: async text => { window.copied = text; } },
+  }));
+  await recovery.getByRole('button', { name: 'Diagnostic details' }).click();
+  await recovery.getByRole('button', { name: 'Copy diagnostics' }).click();
+  const copied = await page.evaluate(() => window.copied);
+  assert.ok(copied.includes('HTTP 403') && copied.includes('DirectPlay'));
+  assert.doesNotMatch(copied, /sample-access|screening|Private error|127\.0\.0\.1/);
+  const change = recovery.getByRole('button', { name: 'Open stream URL' });
+  await change.click();
+  assert.equal(await input.inputValue(), '');
+  await page.keyboard.press('Escape');
+  assert.ok(await change.evaluate(node => node.matches(':focus')));
+  await retry.click();
   await page.getByRole('heading', { name: 'screening', exact: true }).waitFor();
   await page.waitForFunction(() => {
     const video = document.querySelector('.surface video');
     return video?.videoWidth === 160 && video.currentTime > 0;
   });
-  assert.equal(ranges[0], 'bytes=0-4095');
-  assert.ok(ranges.length >= 2);
+  assert.deepEqual(ranges.slice(0, 2), ['bytes=0-4095', 'bytes=0-4095']);
+  assert.ok(ranges.length >= 3);
+  assert.equal(await recovery.count(), 0);
+  await page.setViewportSize(promptViewport);
   assert.equal(await page.getByText(/sample-access/).count(), 0);
   await page.getByRole('button', { name: 'Stop playback' }).click();
 
@@ -818,7 +870,8 @@ test('plays an extensionless stream from the start hub while keeping its query o
   const replay = page.getByRole('button', { name: 'Start playback' });
   await replay.click();
   assert.equal(await page.getByRole('alert').innerText(), 'Could not initialize audio output.');
-  assert.ok(await replay.isEnabled());
+  assert.ok(await retry.isEnabled());
+  assert.equal(await recovery.locator('.mm-player-error-diag').count(), 0);
   assert.equal(await page.getByText(/sample-access/).count(), 0);
 });
 

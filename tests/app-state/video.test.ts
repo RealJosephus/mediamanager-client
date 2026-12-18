@@ -125,6 +125,8 @@ test('playback errors separate server refusals from decoder failures without exp
   assert.equal(mediaFailureCode('media-http-403 reason'), undefined);
   assert.equal(mediaFailureCode('https://example.test/?token=media-http-401'), undefined);
   assert.doesNotMatch(playbackFailureText(new Error('https://example.test/?token=private'), true), /token|private/);
+  assert.doesNotMatch(playbackFailureText(new Error('engine/src/player.ts taskId: private'), false), /player\.ts|private/);
+  assert.notEqual(playbackFailureText('media-open', false), playbackFailureText('media-open', true));
   assert.match(playbackFailureText(new Error('media-http-429'), true), /HTTP 429/);
 });
 

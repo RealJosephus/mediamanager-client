@@ -72,11 +72,15 @@ export function playbackFailure(reason: unknown, live = false): PlaybackFailure 
   }
 }
 
-export function playbackFailureText(reason: unknown, network: boolean) {
+export function directPlaybackFailure(reason: unknown, network: boolean) {
   const code = mediaFailureCode(reason);
-  if (!code) return message('player:playbackFailed');
-  if (!network && code === 'media-open') return message('diagnostics:documentUnavailable');
-  const failure = playbackFailure(code);
+  if (!code) return 'player:playbackFailed' as const;
+  if (!network && code === 'media-open') return 'diagnostics:documentUnavailable' as const;
+  return playbackFailure(code);
+}
+
+export function playbackFailureText(reason: unknown, network: boolean) {
+  const failure = directPlaybackFailure(reason, network);
   return typeof failure === 'string' ? message(failure) : message('diagnostics:mediaHttp', failure);
 }
 export function useVideoPreferences(store: PreferenceStore | null | undefined, television: boolean) {

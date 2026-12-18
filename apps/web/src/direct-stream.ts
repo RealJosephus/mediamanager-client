@@ -108,6 +108,7 @@ export async function resolveDirectStream(stream: ParsedDirectStream, signal: Ab
     credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
   try {
     signal.throwIfAborted();
+    if (response.status >= 400) throw Error('media-http-' + response.status);
     if (response.status !== 200 && response.status !== 206) return;
     const range = response.headers.get('Content-Range');
     if (response.status === 206 && range && !/^bytes 0-\d+\/(?:\d+|\*)$/i.test(range)) return;

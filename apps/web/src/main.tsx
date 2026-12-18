@@ -1,9 +1,10 @@
 import { PlayerPanels } from './player-panels';
+import { PlaybackErrorCard } from './playback-error';
 import { connectWindowAppearance, useWindowAppearance } from './window-appearance';
 import { useVideoFullscreen } from './video-fullscreen';
 import { DevicePreferences, useDevicePreferences } from './device-preferences';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { mediaFailureCode, playbackFailureText } from '@mediamanager/app-state/video';
+import { directPlaybackFailure, mediaFailureCode, playbackFailureText } from '@mediamanager/app-state/video';
 import { connectBackNavigation } from './back-navigation';
 import { connectGamepadNavigation } from './gamepad-navigation';
 import { renderDesignTokenStylesheet } from '@mediamanager/design-tokens';
@@ -70,11 +71,16 @@ function PlayerApp() {
   const [prepared, setPrepared] = useState<{ file: File; probe: Probe }>(), [state, setState] = useState(empty);
   const [networkStream, setNetworkStream] = useState<ParsedDirectStream>();
   const [streamModalOpen, setStreamModalOpen] = useState(false);
-  const [phase, setPhase] = useState<'idle' | 'opening' | 'playing'>('idle'), [error, setError] = useState('');
+  const [phase, setPhase] = useState<'idle' | 'opening' | 'playing'>('idle');
+  const [issue, setError] = useState<string | { failure: ReturnType<typeof directPlaybackFailure> | 'home:streamUnavailable' }>('');
+  const failure = typeof issue !== 'string' ? issue.failure : undefined;
+  const error = typeof issue === 'string' ? issue : typeof issue.failure === 'string'
+    ? t(issue.failure) : t('diagnostics:mediaHttp', issue.failure);
   const [dragging, setDragging] = useState(false), [immersive, setImmersive] = useState(false);
   const title = titles[index], file = title?.file, companion = title?.companions[audioIndex];
   const queuedFile = useRef<File | undefined>(undefined);
   const activeMediaName = file?.name ?? networkStream?.title ?? null;
+  const hideStage = !!failure && titles.length < 2 && !title?.companions.length;
   const mediaType = prepared?.file === file ? prepared?.probe?.contentType : undefined;
   const audioOnly = !!file && (mediaType ? mediaType.startsWith('audio/') : localAudio(file));
   const { stage, inactive, wake, hide } = useIdleControls(phase === 'playing' && !audioOnly && !error && !state.paused && !state.ended ? activeMediaName : null);
@@ -188,15 +194,20 @@ function PlayerApp() {
     const controller = new AbortController();
     const reportPlaybackFailure = (reason: unknown) => {
       if (controller.signal.aborted) return;
-      setError(mediaFailureCode(reason) ? playbackFailureText(reason, !file) :
+      setError(!file || mediaFailureCode(reason) ? playbackFailureText(reason, !file) :
         reason instanceof Error ? reason.message : String(reason));
     };
     operation.current = controller; setError(''); setPhase('opening');
     if (!resume && phase === 'idle' && automatic.value === 'true' && !audioOnly) enterOnPlay();
     try {
-      const stream = !file && networkStream ? await resolveDirectStream(networkStream, controller.signal).catch(() => undefined) : undefined;
+      const stream = !file && networkStream ? await resolveDirectStream(networkStream, controller.signal)
+        .catch(reason => { throw new Error(mediaFailureCode(reason) ?? 'media-open'); }) : undefined;
       controller.signal.throwIfAborted();
-      if (!file && !stream) throw new Error(t('home:streamUnavailable'));
+      if (!file && !stream) {
+        setError({ failure: 'home:streamUnavailable' });
+        void stop();
+        return;
+      }
       const open = (audio: AssociatedAudioFile<File> | undefined, allTracks: boolean) =>
         file
           ? playFile(container, frame, file, prepared!.probe, controller.signal, reportPlaybackFailure, audio, title?.captions, allTracks)
@@ -254,7 +265,7 @@ function PlayerApp() {
       if (!controller.signal.aborted) { setState(player.state()); setPhase('playing'); }
     } catch (reason) {
       if (controller.signal.aborted) return;
-      reportPlaybackFailure(reason);
+      setError({ failure: directPlaybackFailure(reason, !file) });
       void stop();
     }
   }
@@ -387,7 +398,8 @@ function PlayerApp() {
           ...documents]} />
       {!libraryOpen && !reading && !file && !networkStream && <LocalPlaybackStart items={documents} />}
       {!libraryOpen && !reading && (file || networkStream) && <div className="content"><section className="now">
-        <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} data-immersive={immersive || undefined} aria-label={t('player:mediaPlayer')}>
+        <section className={'stage' + (inactive ? ' inactive' : '')} hidden={hideStage} ref={stage} data-recovery={failure && !hideStage || undefined}
+          data-immersive={immersive || undefined} aria-label={t('player:mediaPlayer')} aria-busy={phase === 'opening'}>
           <div className="surface" ref={surface} />
           <PlayerPanels stage={stage} wake={wake} title={activeMediaName ?? ''} chapters={session.current?.chapters} audioOnly={audioOnly}
             exitImmersive={immersive ? full : undefined}
@@ -431,7 +443,7 @@ function PlayerApp() {
               <button aria-current={i === index ? 'true' : undefined} aria-label={item.name} aria-describedby={'queue-details-' + i}
                 title={item.webkitRelativePath || item.name} onClick={() => {
                   close();
-                  if (i !== index) select(i, phase === 'playing');
+                  if (i !== index) select(i, true);
                   else if (phase === 'idle' || state.paused) void toggle();
                 }}>
                 <span className="queue-icon">
@@ -450,10 +462,18 @@ function PlayerApp() {
               </button>
             </li>)}</ol></aside> : undefined} />
           {phase === 'opening' && <PlaybackPending cancel={stop} />}
-          {phase === 'idle' && <button className="start play-disc" disabled={!!file && prepared?.file !== file}
+          {phase === 'idle' && !failure && <button className="start play-disc" disabled={!!file && prepared?.file !== file}
             aria-label={t('player:start')} onClick={() => void toggle()}><Icon name="play" /></button>}
         </section>
-        {error && <p role="alert" className="error">{error}</p>}</section>
+        {failure ? <PlaybackErrorCard stage={stage} title={hideStage ? activeMediaName ?? undefined : undefined}
+          message={error} code={failure} onRetry={() => void toggle()}
+          details={file ? undefined : [[t('diagnostics:playMethod'), 'DirectPlay']]}>
+          {file ? <button type="button" className="secondary" onClick={shellActions.onChooseFiles}>
+            <Icon name="file" />{t('player:chooseFiles')}
+          </button> : <button type="button" className="secondary" aria-haspopup="dialog" onClick={shellActions.onOpenStreamModal}>
+            <Icon name="link" />{t('home:openNetworkUrl')}
+          </button>}
+        </PlaybackErrorCard> : error && <p role="alert" className="error">{error}</p>}</section>
         {!!documents.length && <LocalShelves items={documents} openPhotos={photos.open} />}
       </div>}
     </main>

@@ -28,7 +28,8 @@ import type { SourceDirectVideoProfile, SourceSpatialVideo, SourceVideoLimits } 
 import type { openLibrarySource, LibraryMovie, LibraryStream } from './library-source';
 import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
 import { DevicePanel, DevicePlayback } from './device-playback';
-import { IconButton, LibraryHeading } from './library-heading';
+import { LibraryHeading } from './library-heading';
+import { PlaybackErrorCard } from './playback-error';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { PlaybackQuality } from './playback-quality';
 import { useDanmakuPanel } from './danmaku-panel';
@@ -446,8 +447,6 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   delays.current = { audio: audioDelay, subtitle: subtitleDelay };
   const [error, setError] = useState<PlayerError>();
   const [failure, setFailure] = useState<FailedAttempt>();
-  const [copied, setCopied] = useState<boolean>();
-  const [diagOpen, setDiagOpen] = useState(false);
   const live = movie.type === 'channel';
   const position = live ? 0 : movie.position;
   const version = live ? undefined : movie.versionId;
@@ -531,7 +530,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     active.quality = options.quality;
     if (!active.resume && !allowBusy) newRound(value => value + 1);
     const startPosition = options.position ?? group?.position ?? failure?.position ?? position;
-    setPhase('opening'); setError(undefined); setFailure(undefined); setDiagOpen(false); setCopied(undefined);
+    setPhase('opening'); setError(undefined); setFailure(undefined);
     async function fail(reason: unknown, recover = true): Promise<void> {
       if (signal.aborted || attempt.current !== active) return;
       const stream = active.stream ?? options.previous;
@@ -893,7 +892,6 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const windowSurface = nativeActive && !inline;
   const recovering = !!failure && !group;
   const recovery = recovering && phase === 'idle';
-  const retry = useRef<HTMLButtonElement>(null);
   const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
   useWindowAppearance(nativeActive || immersive ? 'video' : undefined, immersive, useVideoDirection(player?.nativeDisplay?.displayAspect));
   const { toggle: full } = useVideoFullscreen(stage, player, immersive, setImmersive, screen?.system);
@@ -902,23 +900,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   }, [player, immersive, sharedScreen]);
   useLayoutEffect(() => {
     const frame = stage.current;
-    if (recovering) {
-      const button = retry.current;
-      const focused = document.activeElement;
-      if (recovery && button && (focused === document.body || focused === frame?.closest('dialog') || frame?.contains(focused))) {
-        // Bring the title back when it fits, keeping the recovery actions visible in landscape.
-        const scroll = frame?.closest<HTMLElement>('.detail-scroll');
-        if (scroll) {
-          const actions = button.parentElement ?? button;
-          const bottom = actions.getBoundingClientRect().bottom - scroll.getBoundingClientRect().top + scroll.scrollTop;
-          scroll.scrollTop = Math.max(0, bottom + 24 - scroll.clientHeight);
-        }
-        button.focus();
-      }
-      return;
-    }
-    if (!immersive && !windowSurface && !group && frame) return alignInlinePlayer(frame, inline);
-  }, [immersive, windowSurface, group, stage, inline, recovering, recovery]);
+    if (!recovering && !immersive && !windowSurface && !group && frame) return alignInlinePlayer(frame, inline);
+  }, [immersive, windowSurface, group, stage, inline, recovering]);
   useLayoutEffect(() => {
     if (phase === 'opening' && !group && document.activeElement === document.body) stage.current?.focus({ preventScroll: true });
   }, [phase, group, stage]);
@@ -1000,19 +983,15 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         onDelay={setSubtitleDelay} />}
     </>} />;
   const message = error ?? (player?.nativeDisplay?.headsetViewFailed ? 'library:playError' : undefined);
-  const alert = message && <p role="alert" className={nativeActive ? 'native-error' : 'error'}>
-    {typeof message === 'string' ? t(message) : t('diagnostics:mediaHttp', message)}
-  </p>;
+  const alert = message && (typeof message === 'string' ? t(message) : t('diagnostics:mediaHttp', message));
   const method = stream?.playMethod ?? failure?.playMethod;
   const diagnosticRows = message && [
-    [t('diagnostics:errorCode'), typeof message === 'string' ? message.replace(/^(library|diagnostics|player):/, '') : 'HTTP ' + message.status],
     [t('player:slot'), diagnosticId(stream?.slotId ?? movie.slotId)],
     [t('catalog:parentId'), diagnosticId(movie.id)],
     [t('player:mediaSourceId'), diagnosticId(stream?.mediaSourceId ?? failure?.mediaSourceId ?? version)],
     [t('library:quality'), diagnosticId(stream?.selectedQualityId ?? failure?.selectedQualityId)],
     [t('diagnostics:playMethod'), method === 'DirectPlay' || method === 'DirectStream' || method === 'Transcode' ? method : undefined],
   ].filter((row): row is [string, string] => !!row[1]);
-  const diagnosticSummary = diagnosticRows?.map(([label, value]) => label + '  ' + value).join('\n');
   return <>
     {phase === 'idle' && !windowSurface && (live || movie.type === 'recording') &&
       <LibraryHeading title={movie.title} action={{ label: t('library:guideBack'), run: stopFromControls }} />}
@@ -1031,31 +1010,16 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         aria-label={t(position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
       {captionName && !inactive && <output className="rewind-caption" dir="auto">{t('player:rewoundSubtitle', { track: captionName })}</output>}
       {prompt && <SkipSegment prompt={prompt} />}
-      {windowSurface && alert}
+      {windowSurface && alert && <p role="alert" className="native-error">{alert}</p>}
     </section>
-    {!windowSurface && <>{!immersive && groupControls}{message ? <div className="mm-player-error-card">
-      {alert}
-      <IconButton icon="info" label={t('library:diagnosticDetails')} aria-expanded={diagOpen} onClick={() => setDiagOpen(open => !open)} />
-      {recovery && <div className="mm-player-error-actions">
-        <button type="button" ref={retry} className="primary" disabled={disabled} onClick={() => void start()}>
-          <Icon name="reload" />{t('common:retry')}
-        </button>
-        {failure?.transcode && <button type="button" className="secondary" disabled={disabled}
-          onClick={() => void start({ quality: failure.transcode })}>{t('library:tryTranscode')}</button>}
-        {versionRecovery}
-        {message === 'library:unsupported' && receiver && <DevicePlayback {...receiver} showLabel
-          resume={failure.position} tracks={selection ?? {}} />}
-      </div>}
-      {diagOpen && diagnosticRows && <div className="mm-player-error-diag">
-        <dl>{diagnosticRows.map(([label, value]) =>
-          <div key={label}><dt>{label}</dt><dd><bdi dir="ltr">{value}</bdi></dd></div>)}</dl>
-        {diagnosticSummary && typeof navigator.clipboard?.writeText === 'function' && <button type="button" className="secondary"
-          onClick={async () => {
-            try { await navigator.clipboard.writeText(diagnosticSummary); setCopied(true); }
-            catch { setCopied(false); }
-          }}><Icon name="copy" size={16} />{t('library:copyDiagnostics')}</button>}
-        {copied !== undefined && <span role="status">{t(copied ? 'common:copied' : 'workspace:copyFailed')}</span>}
-      </div>}
-    </div> : null}</>}
+    {!windowSurface && !immersive && groupControls}
+    {!windowSurface && message && alert && <PlaybackErrorCard stage={stage} message={alert} code={message}
+      details={diagnosticRows} disabled={disabled} onRetry={recovery ? () => void start() : undefined}>
+      {failure?.transcode && <button type="button" className="secondary" disabled={disabled}
+        onClick={() => void start({ quality: failure.transcode })}>{t('library:tryTranscode')}</button>}
+      {versionRecovery}
+      {failure && message === 'library:unsupported' && receiver && <DevicePlayback {...receiver} showLabel
+        resume={failure.position} tracks={selection ?? {}} />}
+    </PlaybackErrorCard>}
   </>;
 }

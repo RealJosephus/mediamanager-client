@@ -419,6 +419,21 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
   container: playback-failure / inline-size;
 }
 .stage[hidden] + .mm-player-error-card { margin-top: 0; }
+.now > .stage[data-recovery]:not([data-immersive]) {
+  aspect-ratio: auto; height: auto; min-height: 0; max-width: 40rem; margin-inline: auto;
+  color: var(--mm-ink); background: var(--mm-surface-modal); border: 1px solid var(--mm-hairline);
+  border-bottom: 0; border-radius: var(--mm-radius-md) var(--mm-radius-md) 0 0;
+}
+.stage[data-recovery] > :is(.surface,.audio-backdrop), .stage[data-recovery] > .player-strip::before { display: none; }
+.stage[data-recovery] > .player-strip { position: relative; background: none; }
+.stage[data-recovery] + .mm-player-error-card { margin-top: 0; border-start-start-radius: 0; border-start-end-radius: 0; }
+.now > .mm-player-error-card { max-width: 40rem; margin-inline: auto; }
+.mm-player-error-card > .mm-icon-button { grid-area: 1 / 2; }
+.mm-player-error-card > h1 {
+  min-width: 0; margin: 0; font-size: 1.125rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mm-player-error-card:has(> h1) > .error { grid-column: 1 / -1; }
 .mm-player-error-card > .error { margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
 .mm-player-error-card > [aria-expanded=true] { color: var(--mm-ink); background-color: var(--mm-surface-3); }
 .mm-player-error-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-sm); }

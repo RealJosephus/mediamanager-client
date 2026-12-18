@@ -78,3 +78,15 @@ test('identifies signed streams by MIME type or bounded prefix without forwardin
   assert.equal(await resolveDirectStream(known, t.signal, async () => { throw Error('Unexpected request'); }), known);
   await assert.rejects(resolveDirectStream(stream, AbortSignal.abort()), { name: 'AbortError' });
 });
+
+test('direct stream probes release failed responses and report only the HTTP status', async t => {
+  const stream = parseDirectStreamUrl('https://example.org/play?token=test')!;
+  for (const status of [403, 503]) {
+    let cancelled = false;
+    await assert.rejects(resolveDirectStream(stream, t.signal, async () =>
+      new Response(new ReadableStream({ cancel() { cancelled = true; } }),
+        { status, statusText: 'Private error', headers: { 'Content-Type': 'video/mp4' } })),
+      { message: 'media-http-' + status });
+    assert.ok(cancelled);
+  }
+});

@@ -481,10 +481,11 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       return { host, player };
     } catch (error) {
       try { await player.destroy(); } finally { host.remove(); }
-      if (!file && !signal.aborted && error instanceof Error && !(error instanceof DOMException)) {
-        const status = /(?:http(?: status)?|status(?: code)?)[:= ]+([45]\d\d)\b/i.exec(error.message);
+      if (!signal.aborted && error instanceof Error && !(error instanceof DOMException)) {
+        const status = !file && /(?:http(?: status)?|status(?: code)?)[:= ]+([45]\d\d)\b/i.exec(error.message);
         if (status) throw Error('media-http-' + status[1]);
-        if (/analyze stream failed|unsupported format|probe format|open demuxer/i.test(error.message)) throw Error('media-format');
+        if (/analyze stream failed|unsupported format|probe format|open demuxer/i.test(error.message) ||
+            file && /open stream failed/i.test(error.message)) throw Error(file ? 'media-decoder' : 'media-format');
         if (/loader open|open (?:input|stream)|failed to fetch/i.test(error.message)) throw Error('media-open');
       }
       throw error;
@@ -554,7 +555,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     } catch (error) { await destroy(); throw error; }
   }
   if (companion || media.libraryAudio?.length) {
-    if (!browserDecoderAvailable()) throw Error(file ? t('diagnostics:audioFailed') : 'media-audio-output');
+    if (!browserDecoderAvailable()) throw Error('media-audio-output');
     const Engine = await loadPlaybackDecoder();
     signal.throwIfAborted();
     return playHybrid(Engine, companion ?? media.libraryAudio![0]!.file,
@@ -587,7 +588,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           // Check after demuxing so silent files still play. Starting the audio
           // pipeline without Web Audio can leave its startup promise pending.
           if (!browserDecoderAvailable() && player.getStreams().some(stream => stream.mediaType === 'Audio'))
-            throw Error(file ? t('diagnostics:audioFailed') : 'media-audio-output');
+            throw Error('media-audio-output');
           if (media.audioIndex !== undefined) {
             initialAudioId = player.getStreams().find(stream => stream.mediaType === 'Audio' && stream.index === media.audioIndex)?.id;
           }
@@ -674,7 +675,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           }
           const manifest = adaptive
             ? await waitForMedia(player.getVideoList(), signal) : undefined;
-          if (failedToOpen) throw Error(file ? t('player:decoderFailed') : 'media-decoder');
+          if (failedToOpen) throw Error('media-decoder');
           opening = false;
           function bufferedSeconds() {
             if (video) {
