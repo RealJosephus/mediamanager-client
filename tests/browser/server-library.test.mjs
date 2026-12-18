@@ -3488,6 +3488,19 @@ test('changes the server for a merged series before selecting an episode', async
   assert.deepEqual(await rows.locator('small').allInnerTexts(), originalOrder);
   await page.keyboard.press('Escape');
   await librarySettings(page, accounts.length).click();
+  const orderFromSettings = button('Reorder sources');
+  await orderFromSettings.press('Enter');
+  await rows.first().getByRole('button', { name: 'Move down' }).and(page.locator(':focus')).waitFor();
+  await page.setViewportSize({ width: 568, height: 274 });
+  await rows.last().scrollIntoViewIfNeeded();
+  assert.ok(await priorities.locator('ol').evaluate(list => list.scrollTop > 0 && list.closest('dialog').scrollTop === 0));
+  assert.ok(await done.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return box.bottom <= innerHeight && node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }));
+  await done.click();
+  await orderFromSettings.and(page.locator(':focus')).waitFor();
+  await page.setViewportSize(viewport);
   await button('Active source All sources').click();
   for (const { name } of accounts) await page.getByRole('option', { name: label(name), exact: true }).waitFor();
   await page.keyboard.press('Escape');

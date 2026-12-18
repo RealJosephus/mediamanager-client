@@ -760,7 +760,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         await active.call('moveSlot', slotId, delta < 0 ? -1 : 1);
       }
       return active.call('connectionOverview');
-    }, list => { applyOverview(list); if (!ordering) returnHome(); });
+    }, applyOverview);
   }
 
   function disconnectSingleSlot(slotId: string) {
@@ -1698,7 +1698,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         }, saved => { applyOverview(saved); done(); })}
         onReauthenticate={reauthenticate}
         onSetWatchDestinations={setWatchDestinations}
-        onReorderSlot={reorderSlot}
         onManageServer={slotId => setAdminSlotId(slotId)}
         onRemoveSlot={disconnectSingleSlot}
         onTogglePlugin={togglePlugin}

@@ -481,7 +481,6 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 .headset-options output { min-width: 3rem; font-variant-numeric: tabular-nums; }
 .headset-options label { display: flex; align-items: center; gap: .6rem; margin-block: .65rem; }
 .native-error { max-width: 100%; max-height: 35%; overflow: auto; overflow-wrap: anywhere; color: #fca5a5; }
-.source-badge { display: inline-block; padding: 2px 7px; border-radius: var(--mm-radius-xs); font-size: 12px; background: var(--mm-surface-3); color: var(--mm-ink); }
 .book-reader { --safe-top: max(env(safe-area-inset-top, 0px), var(--host-top, 0px)); font-variant-numeric: tabular-nums; }
 .book-reader .library-heading { justify-content: flex-start; flex-wrap: nowrap; gap: 6px; }
 .book-reader .library-heading button { display: inline-flex; gap: 8px; align-items: center; justify-content: center; flex: none; min-width: 44px; padding: 8px; }

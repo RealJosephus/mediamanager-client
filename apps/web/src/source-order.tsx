@@ -1,6 +1,7 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
-import { sourceRank } from '@mediamanager/app-state/accounts';
+import { SourceSummary } from './source-summary';
 import { useMessages } from '@mediamanager/i18n/react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import { useListReorder } from './list-reorder';
 import { IconButton } from './library-heading';
 import { Modal } from './modal';
@@ -10,13 +11,13 @@ export function SourceOrder({ slots, preferred, busy, error, move, close }: {
   slots: readonly ConnectionSlot[]; preferred?: string; busy: boolean; error?: string;
   move(id: string, delta: number): void; close(): void;
 }) {
-  const t = useMessages();
+  const t = useMessages(), id = useId();
   const reorder = useListReorder(busy);
+  const firstMove = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { firstMove.current?.focus({ preventScroll: true }); }, []);
   return <Modal title={t('library:reorderSources')} className="source-order" onCancel={close} dismissOnBackdrop>
     <ol aria-live="polite" aria-busy={busy}>
       {slots.map((slot, index) => {
-        const detail = [slot.username, slot.slotId === preferred && t('home:preferred'),
-          slot.isApiKeyAdmin && t('home:admin')].filter(Boolean).join(' · ');
         const shift = (delta: number) => {
           if (busy || !delta || index + delta < 0 || index + delta >= slots.length) return;
           reorder.rememberFocus(index);
@@ -30,10 +31,11 @@ export function SourceOrder({ slots, preferred, busy, error, move, close }: {
             shift(event.key === 'ArrowUp' ? -1 : 1);
           }}>
           {reorder.handle(index, to => shift(to - index))}
-          <bdi dir="ltr" className="source-number">{sourceRank(index)}</bdi>
-          <div><bdi>{slot.serverName}</bdi>{detail && <small><bdi>{detail}</bdi></small>}</div>
-          <IconButton icon="up" label={t('library:moveUp')} aria-disabled={busy || index === 0} onClick={() => shift(-1)} />
-          <IconButton icon="down" label={t('library:moveDown')} aria-disabled={busy || index === slots.length - 1} onClick={() => shift(1)} />
+          <SourceSummary slot={slot} index={index} preferred={preferred} id={id + index} />
+          <IconButton icon="up" label={t('library:moveUp')} aria-describedby={id + index} aria-keyshortcuts="Alt+ArrowUp"
+            tabIndex={index === 0 ? -1 : undefined} aria-disabled={busy || index === 0} onClick={() => shift(-1)} />
+          <IconButton ref={index === 0 ? firstMove : undefined} icon="down" label={t('library:moveDown')} aria-describedby={id + index} aria-keyshortcuts="Alt+ArrowDown"
+            tabIndex={index === slots.length - 1 ? -1 : undefined} aria-disabled={busy || index === slots.length - 1} onClick={() => shift(1)} />
         </li>;
       })}
     </ol>

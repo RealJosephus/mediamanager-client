@@ -50,7 +50,7 @@
 .mm-settings-card .choice-menu .choice-trigger:is(:focus-visible, [data-gamepad] :focus),
 .mm-connect-wizard :is(.plugin-panel .choice-trigger, .library-heading button):enabled:is(:focus-visible, [data-gamepad] :focus),
 .mm-settings-modal .mm-settings-head .mm-settings-section:is(:focus-visible, [data-gamepad] :focus),
-.mm-settings-modal .mm-source-heading .mm-source-more:is(:focus-visible, [data-gamepad] :focus),
+.mm-settings-modal .mm-settings-card .mm-icon-button:is(:focus-visible, [data-gamepad] :focus),
 .mm-settings-modal .mm-source-item summary:is(:focus-visible, [data-gamepad] :focus),
 .mm-settings-modal .mm-settings-card button.secondary:is(:focus-visible, [data-gamepad] :focus) {
   background-color: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); box-shadow: none;
@@ -322,13 +322,8 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-subcard {
   box-shadow: inset 0 0 0 1px var(--mm-outline-subtle);
 }
 .mm-source-heading { display: flex; align-items: center; gap: var(--mm-space-sm); }
-.mm-source-heading .mm-source-meta { flex: 1; min-width: 0; }
-.mm-source-meta bdi { min-width: 0; }
-.mm-source-heading .mm-source-more {
-  display: grid; place-items: center; flex: none; width: var(--tap-target); height: var(--control-height);
-  margin-inline-end: calc(-1 * var(--mm-space-sm)); border-radius: var(--mm-radius-md);
-}
-.mm-source-heading .mm-source-more:is(:hover, :focus-visible, [aria-expanded=true]) { background: var(--mm-surface-3); }
+.mm-source-heading .mm-source-more { margin-inline-end: calc(-1 * var(--mm-space-sm)); }
+.mm-source-heading .mm-source-more[aria-expanded=true] { background: var(--mm-surface-3); }
 .mm-source-item .mm-source-actions:empty { display: none; }
 .mm-source-menu .anchored-popover-item { justify-content: flex-start; }
 .mm-source-menu .anchored-popover-item svg { flex: none; }
@@ -354,32 +349,6 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-subcard {
 
 dialog.modal.mm-settings-modal[data-polarity="light"] .mm-source-item {
   background: var(--mm-canvas);
-}
-
-.mm-source-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--mm-space-xs) var(--mm-space-sm);
-  font-weight: 600;
-  font-size: 14px;
-}
-
-.mm-source-rank {
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--mm-ink-secondary, #a1a1a6);
-}
-
-.mm-source-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: var(--mm-radius-xs);
-  font-size: 11px;
-  font-weight: 600;
-  background: var(--mm-surface-3, #242426);
-  border: 1px solid var(--mm-hairline, #262628);
 }
 
 .mm-source-actions {

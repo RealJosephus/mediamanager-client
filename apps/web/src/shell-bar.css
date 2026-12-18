@@ -311,6 +311,19 @@
   white-space: nowrap;
 }
 
+.mm-source-meta .mm-scope-item-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.4;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.mm-source-meta .mm-scope-item-sub { line-height: 1.45; }
+
 .mm-scope-check {
   color: var(--mm-ink, #f5f5f7);
   flex: none;

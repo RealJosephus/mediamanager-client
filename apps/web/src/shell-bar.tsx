@@ -6,6 +6,7 @@ import { FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { LocalShelves } from './local-shelves';
 import { sourceRank } from '@mediamanager/app-state/accounts';
+import { SourceSummary, sourceSubtitle } from './source-summary';
 import type { LocalSearchItem } from './search-sources';
 import { Modal } from './modal';
 import { AnchoredPopover } from './selection-controls';
@@ -244,11 +245,6 @@ export function ScopeMenu({
           {slots.map((slot, index) => {
             if (discoveryLinks.some(link => link.id === slot.slotId)) return null;
             const isActive = !inStartHub && !inLocalMedia && !mergedMode && activeSlotId === slot.slotId;
-            const subtitle = [
-              slot.username,
-              preferredSlotId === slot.slotId ? t('home:preferred') : undefined,
-              slot.isApiKeyAdmin ? t('home:admin') : undefined,
-            ].filter(Boolean).join(' · ');
             return (
               <button
                 key={slot.slotId}
@@ -257,12 +253,8 @@ export function ScopeMenu({
                 data-active={isActive ? 'true' : undefined}
                 onClick={() => act(() => onSelectScope(slot.slotId))}
               >
-                {slots.length > 1 ? <bdi dir="ltr" className="source-number">{sourceRank(index)}</bdi>
-                  : <Icon name={slot.isApiKeyAdmin ? 'key' : 'server'} size={18} />}
-                <span className="mm-scope-item-text">
-                  <span className="mm-scope-item-title"><bdi>{slot.serverName}</bdi></span>
-                  {subtitle && <span className="mm-scope-item-sub"><bdi>{subtitle}</bdi></span>}
-                </span>
+                {slots.length === 1 && <Icon name={slot.isApiKeyAdmin ? 'key' : 'server'} size={18} />}
+                <SourceSummary slot={slot} index={slots.length > 1 ? index : undefined} preferred={preferredSlotId} />
                 {isActive && <span className="mm-scope-check"><Icon name="check" size={16} /></span>}
               </button>
             );
@@ -498,17 +490,12 @@ export function StartHubView({
     }
     for (const [index, slot] of slots.entries()) {
       if (discoveryLinks.some(link => link.id === slot.slotId)) continue;
-      const subtitle = [
-        slot.username,
-        preferredSlotId === slot.slotId ? t('home:preferred') : undefined,
-        slot.isApiKeyAdmin ? t('home:admin') : undefined,
-      ].filter(Boolean).join(' · ');
       sourceTiles.push({
         key: slot.slotId,
         rank: slots.length > 1 ? sourceRank(index) : undefined,
         icon: slot.isApiKeyAdmin ? 'key' : 'server',
         title: slot.serverName,
-        subtitle: subtitle || undefined,
+        subtitle: sourceSubtitle(t, slot, preferredSlotId) || undefined,
         active: !mergedMode && activeSlotId === slot.slotId,
         onClick: () => onSelectScope(slot.slotId),
       });
