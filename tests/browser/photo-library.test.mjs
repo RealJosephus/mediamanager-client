@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
+import { keyboardInset } from './keyboard.mjs';
 
 const png = await readFile(new URL('../../apps/web/public/app-icon-512.png', import.meta.url));
 const ids = Object.fromEntries(['user', 'album', 'sunrise', 'yard', 'live', 'mislabelled', 'lost', 'lake'].map((name, index) => [name, String(index + 1).repeat(32)]));
@@ -135,7 +136,9 @@ for (const engine of [chromium, webkit]) {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       return input === document.activeElement;
     }));
+    await page.setViewportSize({ width: 568, height: 568 });
     await search.fill('lake');
+    await keyboardInset(page, 400);
     const submitted = page.waitForRequest(request => {
       const params = new URL(request.url()).searchParams;
       return params.get('SearchTerm') === 'lake' && params.get('ParentId') === ids.album && params.get('StartIndex') === '0';
@@ -144,7 +147,26 @@ for (const engine of [chromium, webkit]) {
     await submitted;
     await page.getByRole('button', { name: 'Missing', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Sunrise', exact: true }).and(page.locator(':focus')).waitFor();
+    const visiblePhoto = title => page.waitForFunction(title => {
+      const active = document.activeElement;
+      if (active.textContent.trim() !== title) return false;
+      const row = active.getBoundingClientRect();
+      const list = active.closest('.photo-results').getBoundingClientRect();
+      return row.height >= 44 && row.top >= list.top && row.bottom <= Math.min(list.bottom, 168) &&
+        active.contains(document.elementFromPoint(row.x + row.width / 2, row.y + row.height / 2));
+    }, title);
+    await visiblePhoto('Sunrise');
+    await page.keyboard.press('End');
+    await page.setViewportSize({ width: 274, height: 568 });
+    await visiblePhoto('Green yard');
+    await keyboardInset(page, 0);
+    await page.setViewportSize({ width: 568, height: 168 });
+    await page.locator('.home-bar[data-inline-nav=icons]').waitFor();
+    await visiblePhoto('Green yard');
+    await page.keyboard.press('Home');
+    await visiblePhoto('Sunrise');
     await page.setViewportSize({ width: 320, height: 568 });
+    await page.locator('.home-bar:not([data-inline-nav])').waitFor();
     const row = await page.locator('.library-photo-grid button').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
     assert.equal(row.length, 3);
     assert.equal(new Set(row).size, 1, 'All three photos fit across a narrow phone');

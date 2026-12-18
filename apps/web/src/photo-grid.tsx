@@ -1,7 +1,9 @@
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourcePhotoPage } from '@mediamanager/plugin-sdk';
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { observePanelSize } from './anchored-panel';
 import { EmptyState } from './empty-state';
+import { EmptySearch } from './library-search';
 import { moveInGrid } from './gamepad-navigation';
 import { Icon } from './icon';
 import { MediaImage } from './media-image';
@@ -10,8 +12,28 @@ import './photo-grid.css';
 type LocalEntry = { key: string; path: string; title: string; file: File };
 type Entry = LocalEntry | SourcePhotoPage['entries'][number];
 
-export function PhotoGrid<T extends Entry>({ entries, root, select, subtitle }: {
+export function PhotoResults({ children, resetOn }: { children: ReactNode; resetOn: unknown }) {
+  const results = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { results.current!.scrollTop = 0; }, [resetOn]);
+  useLayoutEffect(() => {
+    const pane = results.current!;
+    const reveal = () => {
+      const focused = document.activeElement;
+      if (!focused || !pane.contains(focused)) return;
+      focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      // When both bars cannot share the top row, the page also scrolls above the fixed tabs.
+      pane.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    const stop = observePanelSize(reveal, pane);
+    pane.addEventListener('focusin', reveal);
+    return () => { stop(); pane.removeEventListener('focusin', reveal); };
+  }, []);
+  return <div className="photo-results" ref={results}>{children}</div>;
+}
+
+export function PhotoGrid<T extends Entry>({ entries, root, select, subtitle, filter }: {
   entries: readonly T[]; root: RefObject<HTMLUListElement | null>; select(entry: T): void;
+  filter?: Omit<ComponentProps<typeof EmptySearch>, 'title'>;
   subtitle?(entry: T): string;
 }) {
   const t = useMessages();
@@ -43,7 +65,8 @@ export function PhotoGrid<T extends Entry>({ entries, root, select, subtitle }: 
     grid.querySelectorAll('img').forEach(image => observer.observe(image));
     return () => { observer.disconnect(); urls.forEach((_, image) => release(image)); };
   }, [entries, root]);
-  if (!entries.length) return <EmptyState icon="photo" title={t('player:emptyPhotos')} />;
+  if (!entries.length) return filter ? <EmptySearch title={t('player:emptyPhotos')} {...filter} />
+    : <EmptyState icon="photo" title={t('player:emptyPhotos')} />;
 
   return <ul ref={root} className="library-photo-grid" data-choice-grid="" onKeyDown={moveInGrid}>
     {entries.map((entry, index) => {

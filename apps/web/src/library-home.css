@@ -111,12 +111,22 @@
 .home-bar[data-inline-nav] > nav { min-width: 0; flex: 1 1 0; }
 .home-bar[data-inline-nav] > nav button { flex: none; }
 .home-bar[data-inline-nav=icons] > nav button { font-size: 0; gap: 0; padding: 0; width: 40px; }
+@media (max-height: 239px) {
+  .home-bar[data-inline-nav] .mm-brand-capsule-peer { max-width: min(26vw, 240px); }
+  .home-bar[data-inline-nav] > nav button { min-width: var(--tap-target); }
+  .home-bar[data-inline-nav=icons] > nav { flex: 1 0 max-content; gap: 2px; }
+  .home-bar[data-inline-nav=icons] .mm-brand-capsule { flex-shrink: 1; min-width: 90px; }
+}
+@media (max-height: 239px) and (max-width: 470px) {
+  .home-bar[data-inline-nav=icons] .mm-brand-capsule-peer { max-width: var(--tap-target); justify-content: center; }
+  .home-bar[data-inline-nav=icons] .mm-brand-capsule-label { display: none; }
+}
 .home-customize:hover,
 .row-arrows button:hover { color: var(--mm-ink); background: var(--mm-surface-3); }
 .home-bar .mm-brand-capsule-peer { width: auto; max-width: min(26vw, 240px); }
 .home-body { min-width: 0; padding-inline: var(--gutter); }
 /* Keep the focused control between the sticky bar and the mobile navigation. */
-:is(.home-body, .mm-start-content) :is(:focus, .media-file-row, .live-detail [role=alert]):not(dialog *) {
+:is(.home-body, .mm-start-content) :is(:focus, .media-file-row, .live-detail [role=alert]):not(dialog *, :where(.photo-results) *) {
   scroll-margin-block: calc(var(--bar-top) + var(--bar-height, 48px) + 10px) calc(var(--bottom-nav, 0px) + var(--bar-bottom, 0px) + 10px);
 }
 .home-shell:has(.home-spotlight:first-child:not([hidden] *)):not([data-scrolled]) .home-bar::before { opacity: 1; }

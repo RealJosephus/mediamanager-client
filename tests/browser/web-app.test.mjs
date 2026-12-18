@@ -695,7 +695,7 @@ test('opens local albums, releases object URLs and finds individual photos witho
   const photoSearch = album.getByRole('searchbox', { name: 'Search photos' });
   await page.setViewportSize({ width: 667, height: 300 });
   const insideResults = element => {
-    const pane = element.closest('.local-photo-results').getBoundingClientRect();
+    const pane = element.closest('.photo-results').getBoundingClientRect();
     const box = element.getBoundingClientRect();
     return box.top >= pane.top && box.bottom <= pane.bottom;
   };
@@ -749,7 +749,7 @@ test('opens local albums, releases object URLs and finds individual photos witho
   }
   await Promise.all(Array.from({ length: 24 }, (_, i) => writeFile(join(root, 'West', 'Coast' + (24 - i) + '.png'), buffer)));
   await page.getByLabel('Media folder').setInputFiles(root);
-  const results = album.locator('.local-photo-results');
+  const results = album.locator('.photo-results');
   await album.getByRole('button', { name: 'Sea.png East' }).waitFor();
   await album.getByRole('button', { name: 'Sea.png West' }).waitFor();
   await results.evaluate(node => { node.scrollTop = node.scrollHeight; });

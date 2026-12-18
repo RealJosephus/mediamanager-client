@@ -1,11 +1,11 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { PhotoFeed, Slide } from '@mediamanager/app-state/photos';
 import { localPhoto } from '@mediamanager/libmedia-custom/local-library';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { Icon } from './icon';
-import { PhotoGrid } from './photo-grid';
+import { PhotoGrid, PhotoResults } from './photo-grid';
 import { LibraryHeading } from './library-heading';
-import { EmptySearch, LibrarySearchFields, useSearchResultFocus } from './library-search';
+import { BrowseSearch } from './library-search';
 import { Modal } from './modal';
 import { ChoiceMenu } from './selection-controls';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
@@ -41,8 +41,7 @@ function album(files: readonly File[], collator: Intl.Collator) {
 
 export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: () => void) {
   const t = useMessages(), input = useRef<HTMLInputElement>(null), root = useRef<HTMLUListElement>(null);
-  const field = useRef<HTMLInputElement>(null), results = useRef<HTMLDivElement>(null);
-  const focusResult = useSearchResultFocus(field, root, false);
+  const field = useRef<HTMLInputElement>(null);
   const { collator } = useDeviceFormats();
   const [files, setFiles] = useState<readonly File[]>([]);
   const collection = useMemo(() => album(files, collator), [files, collator]);
@@ -54,9 +53,6 @@ export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: 
     const term = query.trim().toLocaleLowerCase();
     return collection.entries.filter(entry => (!folder || entry.directory === folder) && entry.path.toLocaleLowerCase().includes(term));
   }, [collection, visible, folder, query]);
-  useLayoutEffect(() => {
-    if (results.current) results.current.scrollTop = 0;
-  }, [slides]);
   const feed: PhotoFeed = { slides, acquire: collection.acquire };
   function replace(files: File[], display: boolean) {
     setFiles(files); setFolder(''); search('');
@@ -86,23 +82,19 @@ export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: 
         </button>
       </LibraryHeading>
       <div className="local-photo-actions">
-        <form className="library-search" role="search" onSubmit={event => {
-          event.preventDefault();
-          focusResult(true);
-        }}>
-          <LibrarySearchFields shortcut ref={field} label={t('player:searchPhotos')} value={query} onChange={search} />
-        </form>
+        <BrowseSearch shortcut field={field} results={root} label={t('player:searchPhotos')}
+          draft={query} query={query.trim()} change={search} search={search} />
         {folders.length > 0 && <ChoiceMenu<string> label={t('player:photoFolders')} hideLabel triggerIcon="folder" value={folder}
           choices={[{ value: '', label: t('player:allPhotos'), triggerLabel: t('catalog:all') }, ...folders.map(path => ({
             value: path, label: path, triggerLabel: path.slice(collection.skip),
           }))]}
           onChange={setFolder} />}
       </div>
-      <div className="local-photo-results" ref={results}>
-        {!slides.length && query.trim() ? <EmptySearch title={t('player:emptyPhotos')} field={field} change={search} />
-          : <PhotoGrid entries={slides} root={root} select={entry => select(entry.key)}
-            subtitle={!folder && folders.length > 1 ? entry => entry.directory.slice(collection.skip) : undefined} />}
-      </div>
+      <PhotoResults resetOn={slides}>
+        <PhotoGrid entries={slides} root={root} select={entry => select(entry.key)}
+          filter={query.trim() ? { field, change: search } : undefined}
+          subtitle={!folder && folders.length > 1 ? entry => entry.directory.slice(collection.skip) : undefined} />
+      </PhotoResults>
     </Modal>}
     {first && <PhotoLightbox feed={feed} first={first} close={(key, index) => {
       select(undefined);

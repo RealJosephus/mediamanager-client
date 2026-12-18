@@ -185,6 +185,7 @@ function useTitleNavigation() {
     const header = ref.current;
     const nav = header?.querySelector('nav');
     if (!header || !nav) return;
+    const short = window.matchMedia('(max-height: 239px) and (min-width: 440px)');
     const reset = () => {
       delete header.dataset.inlineNav;
       delete nav.dataset.icons;
@@ -204,13 +205,13 @@ function useTitleNavigation() {
           button.dataset.compactLabel = '';
         }
       };
-      if (desktop && window.innerWidth >= 640) {
+      if (desktop && window.innerWidth >= 640 || short.matches) {
         for (const mode of ['labels', 'icons']) {
           header.dataset.inlineNav = mode;
           const first = buttons[0]?.getBoundingClientRect(), last = buttons.at(-1)?.getBoundingClientRect();
           if (!first || !last) return;
           const width = Math.max(first.right, last.right) - Math.min(first.left, last.left);
-          if (width + 36 > nav.clientWidth) continue;
+          if (header.scrollWidth > header.clientWidth || width + (desktop ? 36 : 0) > nav.clientWidth) continue;
           if (mode === 'icons') labelIcons();
           return;
         }
@@ -227,8 +228,10 @@ function useTitleNavigation() {
     const labels = new MutationObserver(update);
     labels.observe(nav, { subtree: true, childList: true, characterData: true });
     document.fonts.addEventListener('loadingdone', update);
+    short.addEventListener('change', update);
     update();
     return () => {
+      short.removeEventListener('change', update);
       document.fonts.removeEventListener('loadingdone', update);
       sizes.disconnect();
       labels.disconnect();

@@ -4,12 +4,13 @@ import { usePhotoLibrary, type LoadPhotos } from '@mediamanager/app-state/photos
 import { useMessages } from '@mediamanager/i18n/react';
 import { PhotoLightbox, PhotoLoadError, restoreThumbnail } from './photo-lightbox';
 import { LibraryHeading } from './library-heading';
-import { PhotoGrid } from './photo-grid';
+import { PhotoGrid, PhotoResults } from './photo-grid';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
 import { BrowseSearch } from './library-search';
 import { focusAndReveal } from './gamepad-navigation';
+import { fitViewport } from './window-appearance';
 
 export function LibraryPhotos({ source, slots, currentSlot, close }: {
   source: ReturnType<typeof openLibrarySource>; slots: readonly ConnectionSlot[]; currentSlot?: string; close(): void;
@@ -26,6 +27,8 @@ function PhotoBrowser({ slot, slots, load, choose, close }: {
 }) {
   const t = useMessages();
   const gallery = usePhotoLibrary(load, slot.slotId);
+  const view = useRef<HTMLElement>(null);
+  useLayoutEffect(() => fitViewport(view.current!), []);
   const [draft, setDraft] = useState('');
   const field = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLUListElement>(null);
@@ -45,7 +48,7 @@ function PhotoBrowser({ slot, slots, load, choose, close }: {
     else close();
   };
   useBackAction('page', back, gallery.title ? 2 : 1);
-  return <section className="server-library library-page">
+  return <section ref={view} className="server-library library-page photo-library">
     {gallery.selection && <PhotoLightbox feed={gallery.feed} first={gallery.selection} close={(key, index) => {
       gallery.select(undefined); restoreThumbnail(grid.current, key, index);
     }} />}
@@ -56,15 +59,18 @@ function PhotoBrowser({ slot, slots, load, choose, close }: {
     </LibraryHeading>
     <BrowseSearch shortcut field={field} results={grid} label={t('player:searchPhotos')} draft={draft} change={setDraft}
       query={gallery.search} loading={gallery.loading} failed={gallery.failed}
-      empty={!gallery.page.entries.length ? t('player:emptyPhotos') : undefined}
       search={text => gallery.failed && text === gallery.search ? gallery.retry() : gallery.setSearch(text)} />
-    {(!!gallery.page.entries.length || !gallery.search && !gallery.loading && !gallery.failed) &&
-      <PhotoGrid entries={gallery.page.entries} root={grid} select={entry => {
-        if (entry.kind === 'photo') gallery.select(entry.id);
-        else { setDraft(''); gallery.openAlbum(entry); }
-      }} />}
-    {gallery.failed ? <PhotoLoadError more={gallery.page.next !== null} retry={gallery.retry} />
-      : gallery.loading ? <p role="status">{t('library:loading')}</p>
-      : gallery.page.next !== null && <button className="secondary" onClick={gallery.loadMore}>{t('home:more')}</button>}
+    <PhotoResults key={gallery.albumId} resetOn={gallery.search}>
+      {(!!gallery.page.entries.length || !gallery.loading && !gallery.failed) &&
+        <PhotoGrid entries={gallery.page.entries} root={grid}
+          filter={gallery.search ? { field, change: setDraft, reset: () => gallery.setSearch('') } : undefined}
+          select={entry => {
+            if (entry.kind === 'photo') gallery.select(entry.id);
+            else { setDraft(''); gallery.openAlbum(entry); }
+          }} />}
+      {gallery.failed ? <PhotoLoadError more={gallery.page.next !== null} retry={gallery.retry} />
+        : gallery.loading ? <p role="status">{t('library:loading')}</p>
+        : gallery.page.next !== null && <button className="secondary" onClick={gallery.loadMore}>{t('home:more')}</button>}
+    </PhotoResults>
   </section>;
 }

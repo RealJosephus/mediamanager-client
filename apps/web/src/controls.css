@@ -559,7 +559,7 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   flex-direction: column;
   gap: 0;
 }
-:is(.season-episode-popover, .reader-contents, .source-order, .confirmation) [data-scroll], [data-choice-grid] {
+:is(.season-episode-popover, .reader-contents, .source-order, .confirmation) [data-scroll], [data-choice-grid][data-scroll] {
   scrollbar-width: thin; scrollbar-color: var(--mm-scrollbar-thumb) transparent; scroll-padding-block: 14px;
   mask-image: linear-gradient(transparent, black var(--fade-top, 0px), black calc(100% - var(--fade-bottom, 0px)), transparent);
 }

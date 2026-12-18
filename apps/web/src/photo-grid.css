@@ -1,3 +1,68 @@
+.app:has(.catalog-shell[data-subpage=photos]) { --catalog-end-gap: 0px; }
+.server-library.library-page.photo-library {
+  --photo-inset: var(--gutter);
+  display: flex; flex-direction: column; padding-block-end: 0;
+  height: calc(min(var(--visible-height, 100dvh), 100dvh - var(--catalog-bottom, 0px)) - var(--bar-top, 0px) - var(--bar-height, 0px));
+}
+.photo-library > :is(.library-page-head, .library-search) { flex: none; }
+:is(.photo-library, .local-photo-album)[data-short] {
+  grid-template-columns: minmax(0, 39%) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+  column-gap: var(--panel-gap);
+}
+.server-library.photo-library[data-short] {
+  min-height: calc(var(--bar-height, 48px) + var(--tap-target) + 2 * var(--mm-space-sm) + 4px);
+  display: grid; align-items: center;
+}
+.photo-library[data-short] .library-page-head { margin-block: 0; }
+.photo-library[data-short] .library-search { min-width: 0; }
+@media (max-height: 239px) {
+  .catalog-shell[data-subpage=photos]:not(:has([data-inline-nav])) { position: static; }
+  .photo-library .photo-results { scroll-margin-block-end: var(--bottom-nav, 0px); }
+}
+@media (max-width: 359px) {
+  .server-library.photo-library[data-short] { grid-template-columns: minmax(0, 43%) minmax(0, 1fr); column-gap: var(--mm-space-xs); }
+  .photo-library[data-short] .library-search > input[type=search] { padding-inline-start: var(--mm-space-xs); }
+}
+:is(.photo-library, .local-photo-album)[data-short] .library-page-title :is(h1, h2) {
+  white-space: normal; overflow-wrap: anywhere; font-size: 16px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.photo-results .library-photo-grid + button { margin-block-start: var(--panel-padding); }
+.photo-results {
+  grid-column: 1 / -1; align-self: stretch;
+  flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; container: photo-results / size;
+  margin-inline: calc(-1 * var(--photo-inset, var(--menu-inset))); padding-inline: var(--photo-inset, var(--menu-inset));
+  padding-block: var(--mm-space-sm) var(--panel-padding); scroll-padding-block: var(--mm-space-sm);
+}
+.photo-results .library-photo-grid { margin: 0; }
+@container photo-results (height < 158px) {
+  .photo-results .library-photo-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr));
+    gap: var(--mm-space-sm);
+  }
+  .photo-results .library-photo-grid button {
+    grid-template-columns: clamp(var(--tap-target), 72cqh, 72px) minmax(0, 1fr);
+    gap: 0 var(--mm-space-sm); align-items: center;
+  }
+  .library-photo-thumbnail { grid-row: 1 / 3; }
+  .photo-caption:last-child { grid-row: 1 / 3; }
+  .photo-caption:has(+ .photo-directory) { align-self: end; }
+  .photo-directory { align-self: start; }
+}
+@container photo-results (height < 240px) {
+  .photo-results > .mm-empty-state[role] {
+    grid-template-columns: minmax(0, auto) auto; align-items: center; justify-content: center;
+    margin-block: 0; min-height: min(100cqh, 124px); padding: 0;
+  }
+  .photo-results > .mm-empty-state > svg { display: none; }
+  .photo-results > .mm-empty-state > strong { font-size: 15px; }
+  .photo-results > .mm-empty-state > button { margin: 0; }
+}
+@container photo-results (height < 104px) and (width < 380px) {
+  .photo-results > .mm-empty-state[role] { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+  .photo-results > .mm-empty-state > strong { font-size: 14px; line-height: 1.3; }
+  .photo-results > .mm-empty-state > button { padding-inline: var(--mm-space-xs); }
+}
 .library-photo-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(96px, 25vw, 160px)), 1fr));
   gap: var(--panel-padding) var(--panel-gap); margin-block: var(--panel-padding);
@@ -15,9 +80,9 @@
 @media (max-width: 639px) {
   .library-photo-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-@media (max-height: 479px) {
-  .library-photo-grid {
-    grid-template-columns: repeat(auto-fill, minmax(clamp(88px, 40dvh - 26px, 128px), 1fr));
-    gap: var(--mm-space-sm); margin-block: var(--mm-space-sm);
+@container photo-results (158px <= height < 240px) {
+  .photo-results .library-photo-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(50% - 4px, 50cqh), 1fr));
+    gap: var(--mm-space-sm);
   }
 }
