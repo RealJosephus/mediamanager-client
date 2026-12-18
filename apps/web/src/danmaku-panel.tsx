@@ -20,7 +20,7 @@ import { useDanmakuPreference } from './danmaku-preference';
 import type { PreferenceStore } from '@mediamanager/app-state/preferences';
 import type { LevelController } from '@mediamanager/app-state/playback-levels';
 import type { MaskFrameSource } from './video-mask-plan';
-import { DanmakuDelay, DanmakuFilters, initialDanmakuSettings, type DanmakuSettings } from './danmaku-filters';
+import { DanmakuDelay, DanmakuFile, DanmakuFilters, initialDanmakuSettings, type DanmakuSettings } from './danmaku-filters';
 
 type ClockSample = { time: number; paused: boolean; ended: boolean; buffering?: boolean };
 interface PlaybackComments {
@@ -235,9 +235,8 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
       choices={plugins.map(p => ({ value: p.id, label: pluginLabel(p.manifest) }))}
       onChange={id => { const next = plugins.find(p => p.id === id); if (next) run(worker => activate(worker, next)); }} />}
     {plugin && <>
-      <label className="danmaku-file"><Icon name="folder" size={17} />{t('danmaku:openXml')}<input type="file" accept=".xml,application/xml,text/xml" disabled={busy} onChange={event => {
-        const file = event.target.files?.[0]; event.target.value = ''; if (file) run(worker => load(worker, undefined, file));
-      }} /></label>
+      <DanmakuFile label={t('danmaku:openXml')} accept=".xml,application/xml,text/xml" busy={busy}
+        onSelect={file => run(worker => load(worker, undefined, file))} />
       {sidecars && sidecars.length > 1 && <ChoiceMenu label={t('danmaku:commentFile')} value={undefined} disabled={busy}
         choices={sidecars.map((file, i) => ({ value: i, label: file.name }))}
         onChange={i => run(worker => load(worker, undefined, sidecars[i]))} />}
@@ -249,7 +248,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
       })}>{t('danmaku:sidecar')}</button>}
       <DanmakuDelay key={plugin.id} settings={settings} busy={busy} onChange={updateSettings} />
       <PlaybackOptions name={group} label={t('danmaku:online')}>
-        <form className="danmaku-lookup" onSubmit={event => {
+        <form className="danmaku-form" onSubmit={event => {
           event.preventDefault();
           const submitter = (event.nativeEvent as SubmitEvent).submitter;
           find(submitter?.getAttribute('value') === 'match' ? 'match' : 'search');

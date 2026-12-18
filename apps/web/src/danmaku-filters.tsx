@@ -1,8 +1,10 @@
-import { useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useMessages } from '@mediamanager/i18n/react';
 import { ruleFileLimit, type DanmakuFilterRule } from '@mediamanager/plugin-sdk';
 import { ChoiceMenu, PlaybackDelay, PlaybackOptions, SettingSwitch } from './selection-controls';
 import { Icon } from './icon';
+import { IconButton } from './library-heading';
+import { Confirmation } from './modal';
 
 export { initialDanmakuSettings, type DanmakuSettings } from '@mediamanager/app-state/danmaku';
 import { commentDefaults, commentOptions, delayLimit, InvalidRule, InvalidRuleFile, kinds, layoutKeys, layoutLabel,
@@ -10,6 +12,19 @@ import { commentDefaults, commentOptions, delayLimit, InvalidRule, InvalidRuleFi
 
 interface SettingsProps {
   settings: DanmakuSettings; busy: boolean; onChange(next: DanmakuSettings): void;
+}
+
+export function DanmakuFile({ label, accept, busy, onSelect }: {
+  label: string; accept: string; busy: boolean; onSelect(file: File): void;
+}) {
+  return <label className="secondary danmaku-file">
+    <Icon name="folder" size={17} />{label}
+    <input type="file" accept={accept} disabled={busy} onChange={event => {
+      const file = event.currentTarget.files?.[0];
+      event.currentTarget.value = '';
+      if (file) onSelect(file);
+    }} />
+  </label>;
 }
 
 export function DanmakuDelay({ settings, busy, onChange }: SettingsProps) {
@@ -40,15 +55,45 @@ export function DanmakuFilters({ settings, busy, group, onChange }: SettingsProp
   const [pattern, setPattern] = useState(''), [invalid, setInvalid] = useState(false);
   const [preview, setPreview] = useState<DanmakuSettings>();
   const [importError, setImportError] = useState<string>();
-  const picker = useRef(0);
+  const picker = useRef(0), field = useRef<HTMLInputElement>(null), error = useRef<HTMLParagraphElement>(null);
+  const filters = useRef<HTMLDetailsElement>(null), restore = useRef<HTMLElement | null>(null);
+  const errorId = useId();
+  useLayoutEffect(() => {
+    if (error.current?.closest('[data-player-drawer=open]')) error.current.scrollIntoView({ block: 'nearest' });
+  }, [invalid, importError]);
+  useLayoutEffect(() => {
+    if (busy) return;
+    const target = restore.current;
+    restore.current = null;
+    if (target?.isConnected && document.activeElement === document.body && filters.current?.open &&
+        filters.current.closest('[data-player-drawer=open]')) target.focus();
+  }, [busy, settings]);
   const layout = settings.layout ?? commentDefaults;
   function apply(raw: unknown) {
-    try { const next = readSettings(raw); setImportError(undefined); setInvalid(false); onChange(next); return true; }
+    let next: DanmakuSettings;
+    try { next = readSettings(raw); }
     catch { setImportError(undefined); setInvalid(true); return false; }
+    // Applying rules disables controls while the worker filters the timeline. Firefox drops their focus.
+    restore.current = preview ? filters.current?.querySelector<HTMLInputElement>('input[type=file]') ?? null
+      : document.activeElement instanceof HTMLElement && filters.current?.contains(document.activeElement) ? document.activeElement : null;
+    setImportError(undefined); setInvalid(false); onChange(next); return true;
   }
   function add() {
+    if (busy || !pattern.trim()) return;
     const rule = { kind, pattern, enabled: true };
     if (apply({ ...settings, rules: [...settings.rules, rule] })) setPattern(kind === 'mode' ? 'scroll' : '');
+    field.current?.focus({ preventScroll: true });
+  }
+  function changePattern(value: string) {
+    setPattern(value); setInvalid(false); setImportError(undefined);
+  }
+  function remove(rule: DanmakuFilterRule, index: number, row: HTMLElement) {
+    // Rule IDs are regenerated from their position. Keep the next action reachable after removal.
+    if (index === settings.rules.length - 1) {
+      const previous = row.previousElementSibling?.querySelector<HTMLButtonElement>('.mm-icon-button');
+      (previous ?? field.current ?? row.closest('details')?.querySelector('summary'))?.focus();
+    }
+    apply({ ...settings, rules: settings.rules.filter(item => item !== rule) });
   }
   async function importSettings(file: File) {
     const id = ++picker.current;
@@ -62,7 +107,7 @@ export function DanmakuFilters({ settings, busy, group, onChange }: SettingsProp
       if (reason instanceof InvalidRule) setImportError(t('danmaku:invalidRule', { number: reason.number }));
       else if (reason instanceof InvalidRuleFile) setImportError(t('danmaku:invalidFileLine', { number: reason.line }));
       else if (reason instanceof Error && reason.message === 'size') setImportError(t('danmaku:tooLarge'));
-      else setInvalid(true);
+      else setImportError(t('danmaku:invalidFilter'));
     }
   }
   function exportSettings() {
@@ -79,36 +124,44 @@ export function DanmakuFilters({ settings, busy, group, onChange }: SettingsProp
           value={layout[key]} onChange={value => onChange({ ...settings, layout: { ...layout, [key]: value } })} />)}
       </div>
     </PlaybackOptions>
-    <PlaybackOptions name={group} label={t('danmaku:filter')}>
-    <fieldset disabled={busy}>
-      <ChoiceMenu label={t('danmaku:filterBy')} value={kind} disabled={busy}
-        choices={kinds.map(value => ({ value, label: t(`danmaku:${value}`) }))}
-        onChange={value => { setKind(value); setPattern(value === 'mode' ? 'scroll' : ''); }} />
-      {kind === 'mode' ? <ChoiceMenu<string> label={t('danmaku:mode')} value={pattern} disabled={busy}
-        choices={modes.map(value => ({ value, label: t(`danmaku:${value}`) }))} onChange={setPattern} />
-        : <label>{t('danmaku:pattern')}<input value={pattern} maxLength={256}
-          onChange={event => setPattern(event.target.value)} /></label>}
-      <button type="button" className="secondary" disabled={!pattern.trim()} onClick={add}>{t('danmaku:addRule')}</button>
-      <ul>{settings.rules.map(rule => <li key={rule.id}>
-        <SettingSwitch label={t(`danmaku:${rule.kind}`) + ' · ' + rule.pattern} checked={rule.enabled}
-          onChange={enabled => apply({ ...settings, rules: settings.rules.map(row => row === rule ? { ...row, enabled } : row) })} />
-        <button type="button" className="secondary" onClick={() => apply({ ...settings, rules: settings.rules.filter(row => row !== rule) })}>
-          {t('danmaku:removeRule')}</button>
-      </li>)}</ul>
-      <label className="danmaku-file"><Icon name="folder" size={17} />{t('danmaku:import')}<input type="file" accept=".json,application/json" onChange={event => {
-        const file = event.target.files?.[0]; event.target.value = ''; if (file) void importSettings(file);
-      }} /></label>
-      <button type="button" className="secondary" onClick={exportSettings}>{t('danmaku:export')}</button>
-      {preview && <section>
-        <p role="status">{t('danmaku:preview', { count: preview.rules.length, offset: preview.offset })}</p>
-        <button type="button" className="secondary" onClick={() => setPreview(undefined)}>{t('common:cancel')}</button>
-        <button type="button" className="primary" onClick={() => {
-          if (apply({ ...settings, rules: preview.rules, offset: preview.offset })) { setPreview(undefined); }
-        }}>{t('danmaku:applyImport')}</button>
-      </section>}
-      {importError && <p role="alert">{importError}</p>}
-      {invalid && <p role="alert">{t('danmaku:invalidFilter')}</p>}
-    </fieldset>
+    <PlaybackOptions ref={filters} name={group} label={t('danmaku:filter')}>
+      <form className="danmaku-form" onSubmit={event => { event.preventDefault(); add(); }}>
+        <ChoiceMenu label={t('danmaku:filterBy')} value={kind} disabled={busy}
+          choices={kinds.map(value => ({ value, label: t(`danmaku:${value}`) }))}
+          onChange={value => { setKind(value); changePattern(value === 'mode' ? 'scroll' : ''); }} />
+        {kind === 'mode' ? <ChoiceMenu<string> label={t('danmaku:mode')} value={pattern} disabled={busy}
+          choices={modes.map(value => ({ value, label: t(`danmaku:${value}`) }))} onChange={changePattern} />
+          : <label>{t('danmaku:pattern')}<input ref={field} value={pattern} maxLength={256} readOnly={busy}
+            aria-invalid={invalid} aria-describedby={invalid ? errorId : undefined} enterKeyHint="done"
+            inputMode={kind === 'below-level' ? 'numeric' : 'text'} onChange={event => changePattern(event.currentTarget.value)} /></label>}
+        {invalid && <p ref={error} id={errorId} role="alert">{t('danmaku:invalidFilter')}</p>}
+        <button type="submit" className="secondary" disabled={busy || !pattern.trim()}>
+          <Icon name="plus" size={17} />{t('danmaku:addRule')}
+        </button>
+      </form>
+      {!!settings.rules.length && <ul className="danmaku-rules">{settings.rules.map((rule, index) => {
+        const mode = rule.kind === 'mode' && modes.find(value => value === rule.pattern);
+        const label = t(`danmaku:${rule.kind}`) + ' · ' + (mode ? t(`danmaku:${mode}`) : rule.pattern);
+        return <li key={rule.id}>
+          <SettingSwitch label={label} checked={rule.enabled} disabled={busy}
+            onChange={enabled => apply({ ...settings, rules: settings.rules.map(row => row === rule ? { ...row, enabled } : row) })} />
+          <IconButton icon="trash" size={18} label={t('danmaku:removeRule')} aria-description={label}
+            aria-disabled={busy} onClick={event => remove(rule, index, event.currentTarget.parentElement!)} />
+        </li>;
+      })}</ul>}
+      <div className="danmaku-actions">
+        <DanmakuFile label={t('danmaku:import')} accept=".json,application/json" busy={busy} onSelect={importSettings} />
+        <button type="button" className="secondary" disabled={busy} onClick={exportSettings}>
+          <Icon name="download" size={17} />{t('danmaku:export')}
+        </button>
+      </div>
+      {importError && <p ref={error} role="alert">{importError}</p>}
     </PlaybackOptions>
+    {preview && <Confirmation title={t('danmaku:import')} onCancel={() => setPreview(undefined)} busy={busy}
+      action={{ label: t('danmaku:applyImport'), run: () => {
+        if (apply({ ...settings, rules: preview.rules, offset: preview.offset })) setPreview(undefined);
+      } }}>
+      <p>{t('danmaku:preview', { count: preview.rules.length, offset: preview.offset })}</p>
+    </Confirmation>}
   </>;
 }

@@ -222,13 +222,26 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await panel.getByText('1 comment', { exact: true }).waitFor();
   assert.equal(requests[2].path, '/configured/api/v1/local-token/api/v2/comment/32');
   await filters.click();
-  await panel.getByLabel('Filter value').fill('CHORUS');
-  await panel.getByRole('button', { name: 'Add filter' }).click();
+  const pattern = panel.getByLabel('Filter value');
+  await pattern.fill('CHORUS');
+  await pattern.press('Enter');
   await panel.getByText('0 comments', { exact: true }).waitFor();
+  assert.ok(await pattern.evaluate(node => document.activeElement === node));
   await heat.waitFor({ state: 'detached' });
   assert.equal(await stage.locator('.danmaku-overlay').count(), 0);
   await panel.getByRole('button', { name: 'Remove filter' }).click();
   await panel.getByText('1 comment', { exact: true }).waitFor();
+  assert.ok(await pattern.evaluate(node => document.activeElement === node));
+  await pattern.fill('A'.repeat(256));
+  await panel.getByRole('button', { name: 'Add filter' }).click();
+  const remove = panel.getByRole('button', { name: 'Remove filter' });
+  await remove.waitFor();
+  assert.ok(await remove.evaluate(node => {
+    const row = node.closest('li'), rect = node.getBoundingClientRect();
+    return row.scrollWidth <= row.clientWidth && rect.width >= 44 && rect.height >= 44;
+  }));
+  await remove.click();
+  await remove.waitFor({ state: 'detached' });
   const rules = [{ id: '0', kind: 'source', pattern: 'LOCAL', enabled: false }];
   const settings = { offset: -0.5, rules };
   const importFile = data => panel.getByLabel('Import filter settings').setInputFiles({
@@ -237,6 +250,11 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await importFile(settings);
   const accept = panel.getByRole('button', { name: 'Import these rules' });
   await panel.getByText(/1 rule · -0.5 s delay/).waitFor();
+  assert.ok(await panel.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).evaluate(node => document.activeElement === node));
+  await page.keyboard.press('Escape');
+  await accept.waitFor({ state: 'detached' });
+  assert.ok(await pattern.isVisible());
+  await importFile(settings);
   await panel.getByRole('button', { name: 'Cancel', exact: true }).click();
   await accept.waitFor({ state: 'detached' });
   const sourceRule = panel.getByRole('switch', { name: 'Source name · LOCAL' });
