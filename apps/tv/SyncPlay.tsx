@@ -67,18 +67,21 @@ export function SyncPlay({ hub, slot, seed, insets, close, api, room, visible, o
           <Action disabled={view.blocked} label={t('library:groupRemove')} press={() => view.send({ type: 'remove', queueId: entry.queueId })} />
         </View>)}
         {view.moreQueue && <Action label={t('library:groupMoreQueue')} press={view.showMoreQueue} />}
-        {seed && <Action disabled={view.blocked} label={syncItemAction(seed).label} press={() => view.add(seed)} />}
+        {seed && view.offerSeed && <Action disabled={view.blocked} label={syncItemAction(seed).label} press={() => view.add(seed)} />}
         <TextInput className={inputStyle} accessibilityLabel={t('library:groupSearch')} placeholder={t('library:groupSearch')}
           value={view.term} onChangeText={view.setTerm} onSubmitEditing={() => void view.search()} />
         <Action label={t('library:search')} disabled={view.searching || !view.term.trim()} press={() => void view.search()} />
         {view.show && <Action label={t('library:groupResults')} press={view.backToResults} />}
-        {view.searching && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
+        {view.searching && !view.searchError && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
         {view.results?.entries.map(entry => <Action key={entry.id} disabled={view.blocked || entry.kind !== 'series' && (!entry.playable || entry.missing)}
           label={syncItemAction(entry).label}
           press={() => view.selectResult(entry)} />)}
         {view.results && !view.results.entries.length && !view.searching &&
           <Text className="text-secondary text-lg">{t('library:groupNoMatches')}</Text>}
-        {view.results?.next != null && <Action label={t('library:groupMore')} disabled={view.searching} press={view.nextResults} />}
+        {view.searchError ? <>
+          <Text accessibilityRole="alert" className="text-ink text-lg">{t(view.searchError)}</Text>
+          <Action label={t(view.searching ? 'library:loading' : 'common:retry')} disabled={view.searching} press={view.retrySearch} />
+        </> : view.results?.next != null && <Action label={t('library:groupMore')} disabled={view.searching} press={view.nextResults} />}
       </>}
     </ScrollView>
     {state.playback && movie && !occupied && <GroupVideo key={state.playback.revision} hub={hub} movie={movie} group={state.playback} insets={insets} />}

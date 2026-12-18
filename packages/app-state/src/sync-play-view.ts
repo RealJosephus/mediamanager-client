@@ -76,7 +76,7 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
   const [canCreate, setCanCreate] = useState(false);
   const [name, changeName] = useState('');
   const [refresh, setRefresh] = useState(0);
-  const [readError, setReadError] = useState(false);
+  const [failedSearch, setFailedSearch] = useState<{ offset: number; series?: SourceMediaCard }>();
   const [term, changeTerm] = useState('');
   const [results, setResults] = useState<SourceCardPage>();
   const [show, setShow] = useState<SourceMediaCard>();
@@ -94,7 +94,6 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
 
   useEffect(() => {
     let active = true;
-    setReadError(false);
     setListing(false);
     if (!state.connected || groupId || (!visible && !state.rejoinId)) {
       setCanCreate(false);
@@ -103,14 +102,14 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
       setListing(true);
       void room.list().then(list => {
         if (active) { setCanCreate(list.canCreate); setGroups(list.groups); setListing(false); }
-      }, () => { if (active) { setCanCreate(false); setGroups([]); setReadError(true); setListing(false); } });
+      }, () => { if (active) { setCanCreate(false); setGroups([]); setListing(false); } });
     }
     return () => { active = false; };
   }, [room, state.connected, state.pending, state.rejoinId, groupId, visible, refresh]);
 
   useEffect(() => {
     if (groupId) changeName('');
-    setResults(undefined); setShow(undefined); setSearching(false); changeTerm('');
+    setResults(undefined); setShow(undefined); setSearching(false); setFailedSearch(undefined); changeTerm('');
     parentResults.current = undefined;
     setQueueLimit(queuePageSize);
     names.current.clear();
@@ -150,17 +149,18 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
 
   function setTerm(value: string) {
     searchVersion.current++;
-    setShow(undefined); setResults(undefined); setReadError(false); setSearching(false);
+    setShow(undefined); setResults(undefined); setFailedSearch(undefined); setSearching(false);
     changeTerm(value);
   }
   function backToResults() {
     searchVersion.current++;
-    setResults(parentResults.current); setShow(undefined); setReadError(false); setSearching(false);
+    setResults(parentResults.current); setShow(undefined); setFailedSearch(undefined); setSearching(false);
   }
-  async function search(offset = 0, series?: SourceMediaCard) {
-    if (!term.trim() && !series) return;
+  async function search(offset = 0, series?: SourceMediaCard, retry = false) {
+    if (searching || !term.trim() && !series) return;
     const version = ++searchVersion.current;
-    setReadError(false); setSearching(true);
+    if (!retry) setFailedSearch(undefined);
+    setSearching(true);
     if (!offset) {
       if (series && !show) parentResults.current = results;
       setResults(undefined);
@@ -169,11 +169,12 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
     try {
       const page = await api.search(term.trim(), offset, room.slotId, series?.id);
       if (searchVersion.current !== version) return;
+      setFailedSearch(undefined);
       const entries = page.entries.map(entry => series && entry.kind === 'episode' && !entry.seriesName
         ? { ...entry, seriesName: series.title } : entry);
       for (const entry of entries) if (entry.kind !== 'series') names.current.set(entry.id, mediaHeading(entry).text);
       setResults(previous => ({ ...page, entries: offset ? [...previous?.entries ?? [], ...entries] : entries }));
-    } catch { if (searchVersion.current === version) setReadError(true); }
+    } catch { if (searchVersion.current === version) setFailedSearch({ offset, series }); }
     finally { if (searchVersion.current === version) setSearching(false); }
   }
   function send(action: SyncAction) { void room.request(action).catch(() => {}); }
@@ -202,9 +203,12 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
     else { room.dismissLobbyError(); setRefresh(value => value + 1); }
   }
   return { state, groups, canCreate, createFailed, name, setName, term, setTerm, results, search, add, queueItem, send, movie,
+    offerSeed: !!seed && !results?.entries.some(entry => entry.id === seed.id && entry.playable && !entry.missing),
     blocked: !state.connected || state.pending || !!state.awaiting, show, listing, searching, backToResults, selectResult,
-    nextResults: () => { if (!searching && results?.next != null) void search(results.next, show); },
+    searchError: failedSearch && 'library:searchResultsFailed' as const,
+    retrySearch: () => { if (failedSearch) void search(failedSearch.offset, failedSearch.series, true); },
+    nextResults: () => { if (!failedSearch && !searching && results?.next != null) void search(results.next, show); },
     visibleEntries, moreQueue: visibleEntries.length < state.entries.length, showMoreQueue: () => setQueueLimit(value => value + queuePageSize),
     repeatLabel: repeatLabels[state.repeat], cycleRepeat: () => send({ type: 'repeat', mode: nextRepeat[state.repeat] }),
-    refresh: refreshRoom, error: state.error ? syncErrorLabel[state.error] : readError ? 'library:requestError' as const : undefined };
+    refresh: refreshRoom, error: state.error ? syncErrorLabel[state.error] : undefined };
 }

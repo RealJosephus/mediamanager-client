@@ -41,6 +41,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   const earlier = { ...episode, Id: '6'.repeat(32), ParentIndexNumber: 1, IndexNumber: 2 };
   const queued = [{ ItemId: item, PlaylistItemId: occurrence }];
   let canCreate = false;
+  let searchAttempts = 0, episodeAttempts = 0;
   const group = { GroupId: groupId, GroupName: 'Screening', State: 'Idle', Participants: ['Alice', 'Bob'] };
   const requests = [];
   let serial = 0, connections = 0, peak = 0, created = false;
@@ -83,9 +84,13 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
           requests.push({ route, body });
           if (route === '/Users/Me') return json({ Id: user, Policy: { SyncPlayAccess: canCreate ? 'CreateAndJoinGroups' : 'JoinGroups' } });
           if (route === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Movie,Series,Episode') {
+            if (++searchAttempts === 1) return json({}, 503);
             return json({ Items: [movie, show, earlier, episode], TotalRecordCount: 4 });
           }
-          if (route === '/Shows/' + show.Id + '/Episodes') return json({ Items: [earlier, episode], TotalRecordCount: 2 });
+          if (route === '/Shows/' + show.Id + '/Episodes') {
+            if (++episodeAttempts === 1) return json({}, 503);
+            return json({ Items: [earlier, episode], TotalRecordCount: 2 });
+          }
           if (route === '/Users/' + user + '/Items/' + episode.Id) return json(episode);
           if (route === '/Users/' + user + '/Items') return json({ Items: [movie], TotalRecordCount: 1 });
           if (route === '/Users/' + user + '/Items/' + item) return json(movie);
@@ -187,18 +192,45 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await drawer.waitFor({ state: 'hidden' });
   assert.equal(count('Leave'), 1, 'minimizing the player keeps the confirmed membership');
   await button(status).click();
-  await drawer.getByLabel('Search movies, shows and episodes').fill('film');
-  await drawer.getByRole('button', { name: 'Search', exact: true }).click();
+  await page.setViewportSize({ width: 568, height: 488 });
+  await keyboardInset(page, 320);
+  const search = drawer.getByLabel('Search movies, shows and episodes');
+  await search.fill('film');
+  await search.press('Enter');
+  const queueError = drawer.locator('.room-queue').getByRole('alert');
+  const retry = queueError.getByRole('button', { name: 'Retry' });
+  await retry.waitFor();
+  assert.equal(await search.inputValue(), 'film');
+  await page.waitForFunction(() => {
+    const root = document.querySelector('.room-drawer');
+    const input = root.querySelector('input[type=search]');
+    const notice = root.querySelector('.room-queue [role=alert]');
+    return input === document.activeElement && input.getBoundingClientRect().top >= root.querySelector('header').getBoundingClientRect().bottom
+      && notice.getBoundingClientRect().bottom <= 168;
+  });
+  await retry.press('Enter');
   const series = drawer.getByRole('button', { name: 'Choose episodes of Film school' });
   const addEpisode = code => drawer.getByRole('button', { name: 'Add Film school · ' + code + ' · Framing to the group queue', exact: true });
   await addEpisode('S1E2').waitFor();
   await addEpisode('S2E4').waitFor();
+  const film = drawer.getByRole('button', { name: 'Add The group film to the group queue', exact: true });
+  await film.and(page.locator(':focus')).waitFor();
+  assert.equal(await film.count(), 1);
+  assert.equal(searchAttempts, 2);
+  await keyboardInset(page, 0);
+  await page.setViewportSize(original);
   await series.click();
   const back = drawer.getByRole('button', { name: 'Back to search results' });
   await back.waitFor();
   assert.ok(await back.evaluate(node => node.matches(':focus')));
-  await back.press('Enter');
+  await retry.press('Enter');
+  await addEpisode('S1E2').and(page.locator(':focus')).waitFor();
+  assert.equal(episodeAttempts, 2);
+  assert.equal(searchAttempts, 2);
+  await page.keyboard.press('Escape');
   assert.ok(await series.evaluate(node => node.matches(':focus')));
+  await series.press('Enter');
+  await back.press('Enter');
   await series.press('Enter');
   await addEpisode('S2E4').click();
   await until(() => count('Queue') === 1);
