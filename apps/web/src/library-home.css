@@ -944,6 +944,10 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
   padding: var(--mm-space-md) var(--menu-inset) var(--menu-inset);
 }
 .search-filter footer button { --face-edge: 0px; min-width: 0; overflow-wrap: anywhere; }
+dialog.search-filter[data-short] .anchored-popover-head { padding-block: 8px; }
+.search-filter[data-short] .anchored-popover-body { gap: var(--mm-space-xs); }
+.search-filter[data-short] footer { padding-block: var(--mm-space-xs) var(--mm-space-sm); }
+
 @media (max-width: 599px) {
   .search-type-trigger:not([data-single]) span, .search-type-trigger[data-single] bdi { display: none; }
   .catalog-heading .search-type-trigger[data-single] { max-width: 30vw; }

@@ -2835,6 +2835,26 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
       && [...node.querySelectorAll('.scope-filter-actions button + button')].every(button => getComputedStyle(button, '::before').width === '1px');
   });
   assert.ok(aligned);
+  const typeChoices = filter.getByRole('checkbox');
+  const selectTypes = filter.getByRole('button', { name: 'Select all' });
+  await page.setViewportSize({ width: 568, height: 224 });
+  await filter.locator('[data-choice-grid][data-below]').waitFor();
+  await selectTypes.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowDown');
+  await typeChoices.first().and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowRight');
+  await typeChoices.nth(1).and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('End');
+  await typeChoices.last().and(page.locator(':focus')).waitFor();
+  await filter.locator('[data-choice-grid][data-above]:not([data-below])').waitFor();
+  assert.ok(await typeChoices.last().evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(box.x + box.width / 2, box.bottom - 3));
+  }));
+  await page.keyboard.press('Home');
+  await selectTypes.and(page.locator(':focus')).waitFor();
+  await filter.locator('[data-choice-grid][data-below]:not([data-above])').waitFor();
+  await page.setViewportSize({ width: 320, height: 640 });
   await button('Clear all').click();
   assert.ok(await button('Apply').isDisabled());
   await seasonsFilter.press('Space');

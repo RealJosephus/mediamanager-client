@@ -6,6 +6,7 @@ import {
   type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
 } from 'react';
 import { anchorPanel, observePanelSize, observeScrollEdges } from './anchored-panel';
+import { moveInGrid } from './gamepad-navigation';
 import { Icon, PlayerIcon } from './icon';
 import { IconButton } from './library-heading';
 import { useModal } from './modal';
@@ -409,7 +410,7 @@ export function MoreActions({ title, actions, className, disabled }: {
   </>;
 }
 
-export function AnchoredPopover({ title, subtitle, header, headerAction, footer, hideHeader, trigger, anchor, point, align = 'start', width = 320, maxHeight = 440, sheetOnCompact = true, centerCompact, className = '', visible = true, onClose, children }: {
+export function AnchoredPopover({ title, subtitle, header, headerAction, footer, hideHeader, trigger, anchor, point, align = 'start', width = 320, maxHeight = 440, sheetOnCompact = true, centerCompact, choiceGrid, className = '', visible = true, onClose, children }: {
   title: string;
   subtitle?: string;
   header?: ReactNode;
@@ -426,20 +427,25 @@ export function AnchoredPopover({ title, subtitle, header, headerAction, footer,
   maxHeight?: number;
   sheetOnCompact?: boolean;
   centerCompact?: boolean;
+  choiceGrid?: boolean;
   className?: string;
   onClose(): void;
   children: ReactNode;
 }) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (visible && choiceGrid && body.current) return observeScrollEdges(body.current);
+  }, [visible, choiceGrid]);
   // Let showModal focus the active destination directly, without flashing the first row.
   useLayoutEffect(() => {
     if (!visible) return;
     const current = dialog.current?.querySelector<HTMLElement>('.mm-scope-item[data-active=true], .mm-settings-tab[aria-current=page], .library-drawer [aria-current=page], .anchored-popover-item[aria-current=page]') ??
-      dialog.current?.querySelector<HTMLElement>('.library-drawer :is(button:enabled, summary)');
+      dialog.current?.querySelector<HTMLElement>('.library-drawer :is(button:enabled, summary), [data-choice-grid] button:enabled');
     current?.setAttribute('autofocus', '');
     return () => current?.removeAttribute('autofocus');
-  }, [visible]);
+  }, [visible, choiceGrid]);
   // A popover can be opened from another modal. Let the most recently opened dialog handle Back.
   useModal(dialog, trigger, visible);
   useLayoutEffect(() => {
@@ -517,7 +523,8 @@ export function AnchoredPopover({ title, subtitle, header, headerAction, footer,
         <bdi className="mm-scope-item-sub" id={id + '-subtitle'} title={subtitle}>{subtitle}</bdi>
       </div> : <span id={id}>{title}</span>)}{headerAction}
     </header>}
-    <div className="anchored-popover-body" data-scroll="" onPointerMove={followMenuPointer}>{children}</div>
+    <div ref={body} className="anchored-popover-body" data-scroll="" data-choice-grid={choiceGrid || undefined}
+      onKeyDown={choiceGrid ? moveInGrid : undefined} onPointerMove={followMenuPointer}>{children}</div>
     {footer && <footer>{footer}</footer>}
   </dialog>;
 }

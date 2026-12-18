@@ -38,7 +38,7 @@ function SearchFilter<T extends string>({ title, trigger, choices, initial, defa
       groupAction.current?.focus();
     }
   }, [manage?.editing]);
-  return <AnchoredPopover title={title} trigger={trigger} align="end" centerCompact className="search-filter"
+  return <AnchoredPopover title={title} trigger={trigger} align="end" centerCompact choiceGrid className="search-filter"
     width={352} maxHeight={536} onClose={onClose} visible={!manage?.editing}
     headerAction={<bdi dir="ltr" aria-live="polite">{selected.length} / {values.length}</bdi>}
     footer={<>

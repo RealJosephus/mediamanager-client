@@ -5,7 +5,7 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 const controls = 'button, a[href], input:not([type=hidden]), summary, textarea, [tabindex], [contenteditable=true]';
 const modal = 'dialog[open], [aria-modal=true]:not(dialog)';
 const lists = '[role=listbox], [role=menu]';
-const grid = '.catalog-grid, .home-strip, .library-tiles, .credit-grid, .detail-credits, .season-cards, .media-file-list, [role=grid]';
+const grid = '.catalog-grid, .home-strip, .library-tiles, .credit-grid, .detail-credits, .season-cards, .media-file-list, [role=grid], [data-choice-grid]';
 
 function visible(node: HTMLElement) {
   return !node.closest('[inert], [hidden], [aria-hidden=true], dialog:not([open])') &&
@@ -66,7 +66,7 @@ function move(root: HTMLElement, from: HTMLElement, direction: Direction, select
 }
 
 const arrows: Record<string, Direction> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
-const gridEntries = '.card-link, .detail-term, .season-card, .media-file-row > button';
+const gridEntries = '.card-link, .detail-term, .season-card, .media-file-row > button, [data-choice-grid] button';
 
 export function moveInGrid(event: ReactKeyboardEvent<HTMLElement>) {
   const root = event.currentTarget, from = event.target;
