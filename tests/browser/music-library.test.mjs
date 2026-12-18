@@ -1,5 +1,6 @@
 import { videoBack } from './playback-controls.mjs';
 import { libraryCard } from './library-controls.mjs';
+import { keyboardInset } from './keyboard.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -132,6 +133,10 @@ for (const quality of [false, true]) test(quality
   }
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox').fill('quart');
+  if (!quality) {
+    await page.setViewportSize({ width: 568, height: 320 });
+    await keyboardInset(page, 152);
+  }
   const emptyResults = await page.locator('.music-library').evaluateHandle(pane => {
     let flashed = false;
     const observer = new MutationObserver(records => {
@@ -142,6 +147,10 @@ for (const quality of [false, true]) test(quality
   });
   await page.keyboard.press('Enter');
   await button('The Quartet').and(page.locator(':focus')).waitFor();
+  if (!quality) {
+    assert.ok(await button('The Quartet').evaluate(item => item.getBoundingClientRect().bottom <= 168));
+    await keyboardInset(page, 0);
+  }
   assert.equal(await emptyResults.evaluate(finish => finish()), false, 'A pending artist search must never flash no results');
   await page.keyboard.press('Control+k');
   await page.keyboard.press('Escape');
@@ -149,13 +158,26 @@ for (const quality of [false, true]) test(quality
   await page.setViewportSize({ width: 568, height: 320 });
   await button('Tracks').click();
   await page.getByRole('searchbox').fill('Moonlight');
+  if (!quality) await keyboardInset(page, 152);
   await page.keyboard.press('Enter');
   await button('Clear search').waitFor();
   assert.ok(await button('Clear search').evaluate(button => {
     const box = button.getBoundingClientRect();
     return button === document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
   }), 'No scrolling should be needed to recover from an empty search');
+  if (!quality) {
+    assert.ok(await button('Clear search').evaluate(item => item.getBoundingClientRect().bottom <= 168));
+    await page.setViewportSize({ width: 320, height: 568 });
+    await keyboardInset(page, 318);
+    for (const control of [page.getByRole('searchbox'), button('Clear search')]) {
+      assert.ok(await control.evaluate(element => {
+        const box = element.getBoundingClientRect();
+        return box.top >= 0 && box.bottom <= 250 && box.width >= 44 && box.height >= 44;
+      }));
+    }
+  }
   await button('Clear search').click();
+  await keyboardInset(page, 0);
   await page.getByRole('searchbox').and(page.locator(':focus')).waitFor();
   assert.equal(await page.getByRole('searchbox').inputValue(), '');
   await page.setViewportSize({ width: 1280, height: 720 });

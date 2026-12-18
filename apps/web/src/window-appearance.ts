@@ -22,6 +22,7 @@ export function fitViewport(view: HTMLElement, sheetBelow?: number) {
   const win = view.ownerDocument.defaultView!, viewport = win.visualViewport;
   function resize() {
     const height = dialogHeight(view);
+    view.toggleAttribute('data-obscured', height < win.innerHeight);
     if (sheetBelow) view.dataset.sheet = String(win.innerWidth < sheetBelow);
     // The new viewport lays out before its resize callback. Keep unobstructed views
     // responsive on that first frame, and still respect a keyboard or zoomed viewport.

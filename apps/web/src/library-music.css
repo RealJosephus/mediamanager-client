@@ -2,7 +2,7 @@
 .app:has(.catalog-shell[data-subpage=music]) { --catalog-end-gap: 24px; }
 .app:has(.catalog-shell[data-subpage=music]) .music-stage { padding-inline: var(--gutter); }
 .music-stage {
-  --stage-height: calc(100dvh - var(--bar-top, 0px) - var(--mm-bar-top, 48px) - var(--catalog-bottom, max(env(safe-area-inset-bottom), var(--host-bottom, 0px), 24px)));
+  --stage-height: calc(min(var(--visible-height, 100dvh), 100dvh - var(--catalog-bottom, max(env(safe-area-inset-bottom), var(--host-bottom, 0px), 24px))) - var(--bar-top, 0px) - var(--mm-bar-top, 48px));
   display: flex; flex-direction: column; height: var(--stage-height); min-height: 0;
 }
 .music-stage > .music-library {
@@ -42,6 +42,7 @@
   .music-item .music-cover-frame { width: 36px; height: 36px; }
 }
 .music-library .library-search, .music-library .library-detail-actions, .music-library > p { margin-block: var(--panel-gap); }
+.music-library .library-search input { scroll-margin-block: var(--panel-gap); }
 .music-library .library-detail-actions { flex-wrap: nowrap; }
 .music-library .library-detail-actions .primary { display: inline-flex; align-items: center; gap: var(--mm-space-sm); flex: none; }
 .music-library .library-detail-actions .choice-menu { margin-inline-end: auto; }
@@ -310,7 +311,7 @@ body:has(.workspace[data-page-fullscreen]) .music-player.compact {
 @media (min-width: 460px) and (max-height: 279px) {
   .app:has(.catalog-shell[data-subpage=music]) { --catalog-end-gap: 0px; }
   .music-stage .music-library .library-search { margin-block: var(--mm-space-xs); }
-  .music-stage .music-navigation .library-page-head, .music-stage .music-item { min-height: var(--tap-target); }
+  .music-stage .library-navigation .library-page-head, .music-stage .music-item { min-height: var(--tap-target); }
   .music-stage .music-item .music-cover-frame { width: 36px; height: 36px; }
   .music-stage .music-player:not(.compact) {
     /* Leave three full tap targets and the border before allocating inset space. */
@@ -323,3 +324,39 @@ body:has(.workspace[data-page-fullscreen]) .music-player.compact {
   .mm-listening-header:has(button + button) .mm-listening-cover { display: none; }
 }
 .music-lyrics .current-word { color: var(--mm-ink); text-decoration: underline; text-underline-offset: .15em; }
+
+/* Keep the playing element mounted while the keyboard occupies its controls. */
+.music-stage[data-obscured]:has(.library-search) {
+  position: relative; display: flex; min-height: 0; align-items: stretch; container: music-search empty-pane / size;
+}
+@container music-search (height < 440px) {
+  .music-stage[data-obscured] > .music-player { display: none; }
+  .music-stage > .music-library { padding-block-end: 0; scroll-padding-block-start: 0; }
+  .music-stage .music-library .library-navigation:has(.catalog-tabs) {
+    display: flex; position: static; min-width: 0; align-items: center; gap: var(--mm-space-sm);
+  }
+  .music-stage .library-navigation:has(.catalog-tabs) .library-page-head {
+    position: static; min-width: 0; flex: none; max-width: 44%; margin-block: 0;
+  }
+  .music-stage .library-navigation .catalog-tabs { min-width: 0; margin-inline-start: auto; }
+  .music-stage .music-library .library-search { min-width: 0; margin-block: var(--mm-space-xs); }
+  .music-stage .music-library .music-list { margin-block: 0; }
+  .music-stage .music-library:has(.mm-empty-state) {
+    display: grid; grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  .music-stage .music-library > .mm-empty-state[role] {
+    display: grid; min-height: var(--tap-target); margin-block: auto;
+  }
+}
+@container music-search (height < 172px) {
+  .music-stage .music-library, .music-stage .music-library:has(.mm-empty-state) {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, max(46%, 10rem)); grid-template-rows: auto minmax(min-content, 1fr);
+    column-gap: var(--panel-gap); align-items: start;
+  }
+  .music-stage .music-library > :not(.library-navigation, .library-search) { grid-column: 1 / -1; }
+  .music-stage .music-library .library-navigation { align-self: center; }
+}
+@container music-search (height < 172px) and (width < 440px) {
+  .music-stage .library-page-title, .music-stage .library-page-head .music-cover-frame { display: none; }
+  .music-stage .library-navigation .catalog-tabs { mask-image: none; }
+}

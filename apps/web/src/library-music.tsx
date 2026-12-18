@@ -21,6 +21,7 @@ import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu, MoreActions } from './selection-controls';
 import { BrowseSearch, usePageAction } from './library-search';
 import { EmptyState, LoadButton, RetryNotice } from './empty-state';
+import { fitViewport } from './window-appearance';
 import './library-music.css';
 
 export default function LibraryMusic({ source, lists, target, consumed, slots, currentSlot, playback, expanded, expand, occupied, formatTime }: {
@@ -56,10 +57,14 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
   const cover = route.album ?? route.artist;
   const field = useRef<HTMLInputElement>(null);
   const queueTab = useRef<HTMLButtonElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLElement>(null);
   const origins = useRef(new WeakMap<typeof route, { id: string; top: number }>());
   const returning = useRef(false);
   const trackList = library.queueView || !!route.album || route.shelf === 'tracks' || route.shelf === 'audiobooks';
+  useLayoutEffect(() => {
+    if (expanded && !occupied && stage.current) return fitViewport(stage.current);
+  }, [expanded, occupied]);
   useLayoutEffect(() => {
     if (!expanded || !pane.current) return;
     pane.current.scrollTop = 0;
@@ -80,16 +85,17 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
 
   useLayoutEffect(() => {
     const panel = pane.current;
-    if (!expanded || !panel || listening.readingLyrics || !trackList) return;
+    if (!expanded || !panel || listening.readingLyrics) return;
     return observePanelSize(() => {
       // On rotation or track change, keep keyboard navigation ahead of playback.
       const focused = document.activeElement;
       if (focused?.closest('dialog[open]')) return;
+      if (focused && focused === field.current) { panel.scrollTop = 0; return; }
       const target = panel.contains(focused) && focused !== heading.current
         ? focused?.closest('.music-row') : panel.querySelector('.music-item[aria-current]');
       target?.scrollIntoView({ block: 'nearest' });
     }, panel);
-  }, [expanded, route, listening.readingLyrics, current?.key]);
+  }, [expanded, occupied, route, listening.readingLyrics, current?.key]);
 
   useEffect(() => {
     if (!expanded || !target || !library.queueReady) return;
@@ -109,7 +115,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
   const back = listening.readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize;
   useBackAction('page', expanded && !occupied ? back : undefined, 1 + Number(library.nested) + Number(listening.readingLyrics));
   if (occupied || (!expanded && !current)) return null;
-  return <div className={expanded ? 'music-stage' : 'music-background'} data-lyrics={listening.readingLyrics || undefined}
+  return <div ref={stage} className={expanded ? 'music-stage' : 'music-background'} data-lyrics={listening.readingLyrics || undefined}
     onKeyDown={event => {
       if (event.key !== 'Escape' && !(event.altKey && event.key === 'ArrowLeft')) event.stopPropagation();
     }}>
