@@ -6,7 +6,7 @@ import { useVideoDirection } from './video-fullscreen';
 import { useDevicePreferences } from './device-preferences';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { CertificateChallenge } from '@mediamanager/host-core/web-engine';
 import { CertificatePrompt } from './certificate-prompt';
@@ -297,14 +297,14 @@ export function NativePlayerApp() {
   // Stopping a file or leaving a workspace returns to the browser shortcut.
   // Reading temporarily covers the same view and restores its own entry point.
   const browserEntry = workspacesReady && !workspace && browserId;
-  useEffect(() => {
-    if (!browserEntry) return;
+  const pendingShortcut = useRef(false);
+  useLayoutEffect(() => { pendingShortcut.current = !!browserEntry; }, [browserEntry]);
+  useLayoutEffect(() => {
     // The host can clear the title one render before the stop command unlocks the button.
-    const frame = requestAnimationFrame(() => {
-      if (document.activeElement === document.body) browserButton.current?.focus({ preventScroll: true });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [browserEntry]);
+    if (switching || !pendingShortcut.current) return;
+    pendingShortcut.current = false;
+    browserButton.current?.focus({ preventScroll: true });
+  }, [browserEntry, switching]);
   if (libraryOpen === undefined || !workspacesReady) return <main className="native-stage" aria-busy="true"><Brand /></main>;
   const libraryActive = libraryOpen && !workspace && !reading;
   const returnTitle = download ? error ? t('home:retry') : t('library:backToDownloads') : t('library:library');
