@@ -63,8 +63,8 @@ function restorePosition(scroll: HTMLElement, saved: DetailPosition | undefined,
   return target;
 }
 
-export function DetailSheet({ children, name, tools, busy, error, clearError, depth, dismiss, item, series, season }: {
-  error?: string; clearError(): void;
+export function DetailSheet({ children, name, tools, busy, suspended, error, clearError, depth, dismiss, item, series, season }: {
+  error?: string; clearError(): void; suspended?: boolean;
   item?: LibraryMovie | SourceCatalogDetail; series?: LibrarySeries | SourceCatalogDetail; season?: SourceSeasonEntry;
   depth: number; children: ReactNode; name: string; tools: ReactNode; busy: boolean; dismiss(): void | Promise<void>;
 }) {
@@ -73,7 +73,7 @@ export function DetailSheet({ children, name, tools, busy, error, clearError, de
   // The season button navigates within this sheet. Native Back dismisses it
   // just like tapping the backdrop, even when the episode fills the screen.
   const screen = useEpisodeScreen(() => { if (!busy) return dismiss(); });
-  useModal(panel, undefined, true, 'detail', depth, screen.dismiss);
+  useModal(panel, undefined, !suspended, 'detail', depth, screen.dismiss);
   const [positions] = useState(() => new Map<number, DetailPosition & { work?: WorkVisit; rows?: DetailRows }>());
   const rows = useMemo<DetailRows>(() => positions.get(depth)?.rows ?? new Map(), [positions, depth]);
   const [selection, setSelection] = useState<{ depth: number; work: WorkVisit }>();
@@ -90,7 +90,7 @@ export function DetailSheet({ children, name, tools, busy, error, clearError, de
   const episode = item && 'type' in item && item.type === 'episode' && (series || item.seriesId) ? item.id : undefined;
   useLayoutEffect(() => {
     const scroll = screen.host.current;
-    if (!scroll) return;
+    if (!scroll || suspended) return;
     const saved = positions.get(depth);
     for (const key of positions.keys()) if (key >= depth) positions.delete(key);
     const target = restorePosition(scroll, saved, scroll.querySelector('h1'), scroll.querySelector<HTMLElement>('.library-detail-actions'));
@@ -98,7 +98,7 @@ export function DetailSheet({ children, name, tools, busy, error, clearError, de
     if (target && saved?.work) positions.set(depth, { ...saved, work: undefined });
     setSelection(target && saved?.work ? { depth, work: saved.work } : undefined);
     scroll.toggleAttribute('data-scrolled', scroll.scrollTop > 8);
-  }, [depth, seasonPage, screen.host, positions]);
+  }, [depth, seasonPage, screen.host, positions, suspended]);
   // The next button and the episode picker replace the current detail in place.
   useLayoutEffect(() => {
     if (episode) positions.set(depth - 1, { entry: episode, top: positions.get(depth - 1)?.top ?? 0 });
@@ -196,8 +196,9 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
           <span className="sr-only">{t('catalog:rating')} </span>{rating}</bdi>}
       </div>}
       {!!badges.length && <div className="technical-badges">{badges.map(badge => <span key={badge} className="mm-spec-tag">{badge}</span>)}</div>}
-      {movie && (remaining || ends) && <div className="detail-progress">
+      {movie && (remaining || ends || movie.positionKnown === false) && <div className="detail-progress">
         {remaining && <><MediaProgress value={movie.position ?? 0} total={movie.duration} label={remaining} /><span>{remaining}</span></>}
+        {movie.positionKnown === false && <span>{t('library:progressUnknown')}</span>}
         {ends && <span className="detail-end-time">{t('library:endsAt', { time: ends })}</span>}
       </div>}
     </header>

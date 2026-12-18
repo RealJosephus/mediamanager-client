@@ -63,7 +63,7 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
     });
     if (path === '/sub/Items/' + movie + '/ThemeMedia') return json({ ThemeVideosResult: { Items: [] }, ThemeSongsResult: { Items: [] } });
     if (path === '/sub/Items/' + movie + '/Similar') return json({ Items: [], TotalRecordCount: 0 });
-    if (path === '/sub/Users/' + user + '/Items') return json({ Items: [item], TotalRecordCount: 1 });
+    if (path === '/sub/Users/' + user + '/Items') return json({ Items: [{ ...item, CanDownload: true }], TotalRecordCount: 1 });
     if (path === '/sub/Users/' + user + '/Items/' + movie) return json({ ...item, CanDownload: false,
       MediaSources: [{ Id: edition, Name: 'Extended', Container: extension }, { Id: movie, Name: 'Original', Container: extension }] });
     if (path === '/sub/Users/' + user + '/Items/' + edition) return json({ ...item, Id: edition, CanDownload: true, HasSegments: true });
@@ -112,8 +112,11 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   assert.equal(await button(page, 'Save offline').count(), 0);
   await versions.getByRole('button').click();
   await versions.getByRole('option', { name: 'Extended' }).click();
+  await versions.getByRole('button', { name: 'Version Extended', exact: true }).waitFor();
+  await page.locator('.detail-progress').getByText('Progress unknown', { exact: true }).waitFor();
   await button(page, 'Save offline').click();
   await page.waitForFunction(n => document.querySelector('progress')?.value === n, split);
+  await button(page, 'Downloads').and(page.locator('[aria-current=page]')).waitFor();
 
   const second = await library();
   await second.setViewportSize({ width: 320, height: 568 });
@@ -122,7 +125,23 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   else await button(second, 'Pause').press('Enter');
   await closed.promise;
   await button(second, 'Resume download').waitFor();
-  if (!decoder) assert.ok(await button(second, 'Resume download').evaluate(node => node === document.activeElement));
+  if (!decoder) {
+    assert.ok(await button(second, 'Resume download').evaluate(node => node === document.activeElement));
+    await button(page, 'Resume download').waitFor();
+    await page.keyboard.press('Escape');
+    const paused = button(page, 'Downloads · Paused');
+    await paused.and(page.locator(':focus')).waitFor();
+    await paused.press('Enter');
+    await button(page, 'Resume download').and(page.locator(':focus')).waitFor();
+    await button(page, 'Back').click();
+    await paused.and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('Escape');
+    await libraryCard(page, item.Name).and(page.locator(':focus')).waitFor();
+    await button(page, 'More actions for ' + item.Name).click();
+    await paused.click();
+    await button(page, 'Resume download').and(page.locator(':focus')).waitFor();
+    assert.equal(downloads.length, 1, 'Opening a paused transfer cannot implicitly start another request');
+  }
   assert.ok(await second.getByRole('listitem').filter({ hasText: item.Name }).evaluate(row =>
     document.documentElement.scrollWidth <= innerWidth && [...row.querySelectorAll('button')].every(button => {
       const { left, right, width, height } = button.getBoundingClientRect();

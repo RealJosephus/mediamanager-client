@@ -4,13 +4,15 @@ import type { ComponentProps, ReactNode, Ref } from 'react';
 import { Icon } from './icon';
 import './library-heading.css';
 
-export function IconButton({ icon, label, size = 20, className = '', ...props }: {
+export function IconButton({ icon, label, size = 20, className = '', badge, ...props }: {
   icon: ComponentProps<typeof Icon>['name']; label: string; size?: number;
+  badge?: ReactNode;
 } & Omit<ComponentProps<'button'>, 'children'>) {
   const blocked = props['aria-disabled'] === true || props['aria-disabled'] === 'true';
   return <button type="button" className={'mm-icon-button ' + className} aria-label={label} title={label} {...props}
     onClick={blocked ? event => { event.preventDefault(); event.stopPropagation(); } : props.onClick}>
     <Icon name={icon} size={size} />
+    {badge}
   </button>;
 }
 

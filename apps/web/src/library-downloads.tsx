@@ -6,7 +6,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, LibraryMovie, openLibrarySource } from './library-source';
 import type { DownloadEntry, DownloadItem } from './offline-media';
-import { downloadStatus, sameEdition, transferring, useDownloadEntries } from './download-entries';
+import { downloadStatus, matchesDownload, transferring, useDownloadEntries, type DownloadTarget } from './download-entries';
+import { focusAndReveal } from './gamepad-navigation';
 import { OfflinePlayback, openOfflineFile } from './offline-playback';
 import { ChoiceMenu } from './selection-controls';
 import { Confirmation } from './modal';
@@ -37,8 +38,8 @@ export function downloadableEdition(movie: LibraryMovie): DownloadItem | undefin
     chapters: version.chapters.map(({ start, title }) => ({ start, title })) };
 }
 
-export function LibraryDownloads({ source, playback, slots, slot, choose, close, starting, startFailed, settings }: {
-  settings?: DownloadItem['playbackSettings'];
+export function LibraryDownloads({ source, playback, slots, slot, choose, close, starting, startFailed, settings, target }: {
+  settings?: DownloadItem['playbackSettings']; target?: DownloadTarget;
   source: Source; playback?: LibraryPlaybackBackend; slots: readonly ConnectionSlot[]; slot: ConnectionSlot; choose(slotId: string): void; close(): void;
   starting: boolean; startFailed?: { item: DownloadItem; retry(): void };
 }) {
@@ -50,7 +51,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
   const [playing, setPlaying] = useState<{ file?: File; item: DownloadItem }>();
   const { entries, failed: loadFailed, refresh, retry, retrying } = useDownloadEntries(source, [slot.slotId], () => setPlaying(undefined));
   useLayoutEffect(() => {
-    if (playing && !entries?.some(entry => entry.state === 'ready' && sameEdition(entry.item, playing.item))) setPlaying(undefined);
+    if (playing && !entries?.some(entry => entry.state === 'ready' && matchesDownload(entry.item, playing.item))) setPlaying(undefined);
   }, [playing, entries]);
   const [actionFailed, setActionFailed] = useState<string>();
   const [opening, setOpening] = useState<string>();
@@ -59,6 +60,16 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
   const [removeFailed, setRemoveFailed] = useState(false);
   const closeButton = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const reveal = useRef(target);
+  useLayoutEffect(() => {
+    const item = reveal.current;
+    if (!item || !entries) return;
+    const index = entries.findIndex(entry => matchesDownload(entry.item, item));
+    if (index < 0 && starting) return;
+    reveal.current = undefined;
+    const button = list.current?.children.item(index)?.querySelector<HTMLButtonElement>('[data-item-key]');
+    if (button && document.activeElement === heading.current) focusAndReveal(button);
+  }, [entries, starting]);
   const active = useRef(true);
   useEffect(() => {
     active.current = true;

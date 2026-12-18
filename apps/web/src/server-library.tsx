@@ -37,6 +37,8 @@ import {
 } from './library-source';
 import { LibraryWatchHistory } from './library-watch-history';
 import { downloadableEdition, LibraryDownloads } from './library-downloads';
+import { DownloadAction } from './download-action';
+import type { DownloadTarget } from './download-entries';
 import { OfflinePlayback, openOfflineFile } from './offline-playback';
 import type { DownloadItem } from './offline-media';
 import type { LibraryPlaybackBackend } from './library-movie-player';
@@ -165,6 +167,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const [photosOpen, setPhotosOpen] = useState(false);
   const [canStoreDownloads, setCanStoreDownloads] = useState(false);
   const [downloadSlotId, setDownloadSlotId] = useState<string>();
+  const [downloadTarget, setDownloadTarget] = useState<DownloadTarget>();
   const [localResult, setLocalResult] = useState<{ item: DownloadItem; file?: File }>();
   const [downloadStart, setDownloadStart] = useState<{ item: DownloadItem; failed?: boolean }>();
   const [liveOpen, setLiveOpen] = useState(false);
@@ -289,6 +292,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   function applyOverview(saved: ConnectionOverview) {
     const downloads = accessibleMediaSlots(saved, 'downloads');
     setDownloadSlotId(id => downloads.some(slot => slot.slotId === id) ? id : undefined);
+    setDownloadTarget(item => downloads.some(slot => slot.slotId === item?.slotId) ? item : undefined);
+    setDownloadStart(start => downloads.some(slot => slot.slotId === start?.item.slotId) ? start : undefined);
     setLocalResult(value => downloads.some(slot => slot.slotId === value?.item.slotId) ? value : undefined);
     setLocks({ locked: saved.locked, protectedSlots: saved.protectedSlots });
     setSlots(saved.slots);
@@ -297,24 +302,31 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     setActiveSlotId(saved.activeSlotId);
     setMergedMode(saved.merged);
   }
+  function clearDetail() {
+    setAutoplay(false); setMovie(undefined); setSeries(undefined); setEpisodes(undefined); setSeasonId(undefined);
+    setTrail([]); setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
+  }
+  function closeDownloads() {
+    setDownloadSlotId(undefined);
+    setDownloadTarget(undefined);
+    setDownloadStart(undefined);
+  }
   function leaveSubpage() {
     setLiveOpen(false);
     setLiveTarget(undefined);
     setPhotosOpen(false);
     setMusicOpen(false);
     setMusicTarget(undefined);
-    setDownloadSlotId(undefined);
-    setDownloadStart(undefined);
+    if (downloadSlotId && movie) clearDetail();
+    closeDownloads();
   }
   function returnHome() {
     // A pending search, clear or page fetch must not reopen a list the user has left.
     listing.current?.abort();
     leaveSubpage();
     setStartHubOpen(false);
-    setTrail([]); setCredits(undefined); setSection('home'); setMovie(undefined); setSeries(undefined); setBook(undefined);
-    setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
+    clearDetail(); setCredits(undefined); setSection('home'); setBook(undefined);
     setPage(undefined); setMergedPage(undefined); setBookPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined);
-    setSeasonId(undefined); setEpisodes(undefined); setAutoplay(false);
     setDraft(''); setSearch(''); setSeriesDraft(''); setSeriesSearch(''); setBookDraft(''); setBookSearch('');
     libraryOpener.current = null;
   }
@@ -518,8 +530,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     setStartHubOpen(false);
     setShowForm(false); setUnavailable([]); setPreferredSlotId(undefined); setNotice('');
     setSection('home'); setPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined); setMergedPage(undefined);
-    setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
-    setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined); setMovie(undefined); setCredits(undefined);
+    clearDetail(); setCredits(undefined);
     setBook(undefined); setBookPage(undefined); setBookDraft(''); setBookSearch('');
     setDraft(''); setSearch(''); setSeriesDraft(''); setSeriesSearch('');
     resetForm();
@@ -817,10 +828,18 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     }, list => { applyOverview(list); setNotice(''); });
   }
 
+  function showDownloads(item: DownloadTarget) {
+    setDownloadTarget(item);
+    setDownloadSlotId(item.slotId);
+  }
+  function fromDetail(action: () => void) {
+    // Cancel even an in-flight start so an inline movie cannot begin behind downloads.
+    void run(async () => { await release.current?.(); }, () => { setAutoplay(false); action(); });
+  }
   function saveOffline(item: DownloadItem) {
     const worker = source.current;
     if (!worker) return;
-    setDownloadSlotId(item.slotId);
+    showDownloads(item);
     setDownloadStart({ item });
     void navigator.storage?.persist?.().catch(() => undefined);
     void worker.call('startDownload', item).then(
@@ -972,6 +991,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       value={movie.versionId} disabled={busy || (retry && groupPlaying)}
       choices={movie.versions.map(entry => ({
         value: entry.id,
+        triggerLabel: !retry && entry.positionKnown === false ? entry.name : undefined,
         label: entry.positionKnown === false ? t('library:versionUnknown', { name: entry.name })
           : entry.position > 0 ? t('library:versionResume', { name: entry.name, position: formatPlaybackTime(entry.position) }) : entry.name,
       }))}
@@ -991,8 +1011,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       if (section === 'resume') return { resume: await active.call('browse', '', 0, true, activeSlotId).catch(() => undefined) };
       if (section === 'nextUp') return { next: await active.call('nextUp', 0, activeSlotId).catch(() => undefined) };
     }, refreshed => {
-      setAutoplay(false); setMovie(undefined); setSeries(undefined); setEpisodes(undefined); setSeasonId(undefined);
-      setTrail([]); setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
+      clearDetail();
       if (refreshed?.resume) setPage(refreshed.resume);
       if (refreshed?.next) setNextUpPage(refreshed.next);
     });
@@ -1138,11 +1157,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     </section>;
   }
   const detail = !!movie || !!series || !!metadataOnlyItem;
+  const detailVisible = detail && !downloadSlot;
   const expanded = foreground && musicOpen && musicSlots.length > 0 && !musicPriority.occupied;
   const panel = foreground && secondary();
-  // Keep the library shell on browse pages. A reader, playback or a sheet opened
-  // from a detail owns the entire viewport until the user returns.
-  const subpage = connected && !detail && !adminSlot && !book && !localResult
+  // Browsing downloads uses the same shell from a detail, a card or the home bar.
+  const subpage = connected && !detailVisible && !adminSlot && !book && !localResult
     ? expanded ? 'music' : !panel ? undefined : downloadSlot ? 'downloads' : liveOpen ? 'live' : 'photos'
     : undefined;
   const covered = !foreground || !subpage && (expanded || !!panel);
@@ -1185,11 +1204,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       {...localResult} playback={playback} source={source.current} back={() => setLocalResult(undefined)} />;
     if (downloadSlot && source.current) return (<LibraryDownloads playback={playback} key={downloadSlot.slotId} source={source.current}
       settings={home.accounts.find(row => row.slot.slotId === downloadSlot.slotId)?.model.settings}
-      slots={downloadSlots} slot={downloadSlot} choose={setDownloadSlotId}
+      slots={downloadSlots} slot={downloadSlot} choose={setDownloadSlotId} target={downloadTarget}
       starting={downloadStart?.item.slotId === downloadSlot.slotId && !downloadStart.failed}
       startFailed={downloadStart?.failed && downloadStart.item.slotId === downloadSlot.slotId
         ? { item: downloadStart.item, retry: () => saveOffline(downloadStart.item) } : undefined}
-      close={() => { setDownloadSlotId(undefined); setDownloadStart(undefined); }} />);
+      close={closeDownloads} />);
 
     if (book && source.current) return (<section className="server-library">
       <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
@@ -1257,7 +1276,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const episodeContext = movie?.type === 'episode' ? formatEpisodeTag(movie, !hasParent) : '';
   const inHome = section === 'home' && hasPlayableSlot;
   const browsing = !subpage && !inHome && !startHubOpen && !!mediaSlots.length;
-  const downloads = !groupPlaying && downloadSlots.length ? navigate(() => setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId)) : undefined;
+  const downloads = !groupPlaying && downloadSlots.length ? (target?: DownloadTarget) => {
+    if (target) { showDownloads(target); return; }
+    if (downloadSlot) { window.scrollTo(0, 0); return; }
+    navigate(() => setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId))();
+  } : undefined;
   const sharedCardActions = { busy, lists, openCard, merged: mergedMode, download: downloads, sourceName: home.sourceName,
     showSourceBadges: home.sourceBadges.loaded && home.sourceBadges.value === 'true' };
   const feedActions: CatalogActions | null = source.current && {
@@ -1449,8 +1472,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       </>}
     </div>}
     {connected && <>
-      {source.current && <div inert={detail} aria-hidden={detail || undefined}>
-        <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered || !!subpage} subpage={subpage} detailOpen={detail || !!creditSlot} roomStatus={roomStatus} {...sharedCardActions} home={home} source={source.current} active={inHome && !startHubOpen && !subpage} tools={tools}
+      {source.current && <div inert={detailVisible} aria-hidden={detailVisible || undefined}>
+        <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered || !!subpage} subpage={subpage} detailOpen={detailVisible || !!creditSlot} roomStatus={roomStatus} {...sharedCardActions} home={home} source={source.current} active={inHome && !startHubOpen && !subpage} tools={tools}
           capsule={capsuleProps} discoveryNavigation={discoveryNavigation}
           onOpenFeed={feed => {
             setStartHubOpen(false);
@@ -1499,7 +1522,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
                   onOpenMusic={openMusic}
                   onOpenBooks={openBooks}
                   onOpenPhotos={openPhotos}
-                  onOpenDownloads={downloads}
+                  onOpenDownloads={downloads && (() => downloads())}
                 />
               </div>
             )}
@@ -1537,7 +1560,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           busy, error: error && !sourcesOpen ? t(error) : undefined, clearError: () => setError(undefined),
           select: () => setCredits(undefined), remember: visit => setCredits({ ...credits, visit }),
         }} />}
-      {!covered && detail && <DetailSheet dismiss={dismissDetail} depth={detailDepth} name={movie?.title ?? series?.title ?? metadataOnlyItem?.title ?? ''} busy={busy}
+      {!covered && detail && <DetailSheet suspended={!detailVisible} dismiss={dismissDetail} depth={detailDepth} name={movie?.title ?? series?.title ?? metadataOnlyItem?.title ?? ''} busy={busy}
         error={error && !sourcesOpen ? t(error) : undefined} clearError={() => setError(undefined)}
         item={movie ?? (metadataOnlyItem?.domain !== 'series' ? discoveryArt : undefined)}
         series={series ?? (metadataOnlyItem?.domain === 'series' ? discoveryArt : undefined)}
@@ -1650,8 +1673,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
                   {!playing && !group && !movie.missing && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') &&
                     <DevicePlayback key={'device:' + editionKey} source={activeSource} movie={movie} tracks={tracks}
                       resume={resumeAt(movie, display)} server={home.sourceName(detailSlot)} disabled={busy} />}
-                  {download && <IconButton className="secondary detail-action" icon="download" disabled={busy}
-                    label={t('library:saveOffline')} onClick={() => saveOffline(download)} />}
+                  {download && <DownloadAction source={activeSource} active={detailVisible} target={download}
+                    disabled={busy} save={() => fromDetail(() => saveOffline(download))}
+                    manage={item => fromDetail(() => showDownloads(item))} />}
                   {detailActions(movie)}
                 </div>,
                 options: <div className="detail-options">
@@ -1668,7 +1692,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
             </Summary>
           )}
         </EditionPlayer>
-        {movie.positionKnown === false && <p>{t('library:progressUnknown')}</p>}
         <Related source={source.current} item={movie} open={related} enabled={!!display && !movie.spoilerHidden} />
         <TechnicalInfo movie={movie} source={source.current} />
         {hasWatchHistory(movie, slots, watchDestinations)

@@ -5,8 +5,11 @@ import { downloadChannel, type DownloadEntry, type DownloadKey } from './offline
 type Source = ReturnType<typeof openLibrarySource>;
 type Snapshot = { source: Source; scope: string; entries: DownloadEntry[]; failed: boolean };
 
-export function sameEdition(item: DownloadKey, other: DownloadKey) {
-  return item.slotId === other.slotId && item.itemId === other.itemId && item.versionId === other.versionId;
+export type DownloadTarget = Pick<DownloadKey, 'slotId' | 'itemId'> & { versionId?: string };
+
+export function matchesDownload(item: DownloadKey, target: DownloadTarget) {
+  return item.slotId === target.slotId && item.itemId === target.itemId &&
+    (target.versionId === undefined || item.versionId === target.versionId);
 }
 
 export const downloadStatus = {

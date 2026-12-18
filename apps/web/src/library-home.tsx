@@ -94,7 +94,7 @@ function HomeStrip({ row, actions, home, browse, openRow, edit }: {
   const [picked, select] = useState('');
   const [shown, showMore] = useState(catalogPageSize);
   const title = homeSectionTitle(section, t);
-  if (section.kind === 'downloads') return actions.download && <button className="secondary" onClick={actions.download}>{title}</button>;
+  if (section.kind === 'downloads') return actions.download && <button className="secondary" onClick={() => actions.download?.()}>{title}</button>;
   if (section.kind === 'information') return <section className="home-row"><h2 dir="auto">{title}</h2><p dir="auto">{section.text}</p></section>;
   if (row.pending.length && !entries.length && !row.failed.length) return <section className="home-row home-skeleton">
     <HomeHeading title={title} edit={edit} />
@@ -523,7 +523,7 @@ export function LibraryHomeScreen(props: Props) {
       </nav>
       <div className="mm-topbar-end">
         {props.roomStatus}
-        {props.download && <button className="mm-pill-btn mm-pill-btn--icon" aria-current={props.subpage === 'downloads' ? 'page' : undefined} aria-label={t('library:downloads')} title={t('library:downloads')} onClick={props.download}><Icon name="download" size={17} /></button>}
+        {props.download && <button className="mm-pill-btn mm-pill-btn--icon" aria-current={props.subpage === 'downloads' ? 'page' : undefined} aria-label={t('library:downloads')} title={t('library:downloads')} onClick={() => props.download?.()}><Icon name="download" size={17} /></button>}
         <AppSettingsButton count={props.count} open={sources} />
       </div>
     </header>

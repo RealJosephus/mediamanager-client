@@ -15,6 +15,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { createPortal } from 'react-dom';
 import { FolioSymbol } from './brand';
 import { EmptyState } from './empty-state';
+import { DownloadAction } from './download-action';
+import type { DownloadTarget } from './download-entries';
 import { CardFlag, CardProgress, watchedPercent } from './card-flag';
 import { HoverTitle } from './hover-title';
 import { Icon } from './icon';
@@ -45,7 +47,7 @@ export interface CatalogActions {
   source: ReturnType<typeof openLibrarySource>;
   openCard: OpenCard;
   libraryMenu?(entry: CatalogCard): LibraryCardMenu | undefined;
-  download?: () => void;
+  download?(target?: DownloadTarget): void;
   lists?: { available(slotId: string): boolean; add: AddToPlaylist };
   busy: boolean;
   merged: boolean;
@@ -455,12 +457,9 @@ export function CardButton({ entry, actions, shape, compact, libraryArt, resume,
                 <span className="mm-scope-item-title">{t('catalog:addToPlaylist')}</span>
               </button>
             )}
-            {downloadable && (
-              <button type="button" className="mm-scope-item" disabled={saving} onClick={() => activate('download')}>
-                <Icon name="download" size={17} />
-                <span className="mm-scope-item-title">{t('library:saveOffline')}</span>
-              </button>
-            )}
+            {downloadable && <DownloadAction menu disabled={saving} source={source}
+              target={{ slotId: slot.slotId, itemId: card.id, versionId: card.versionId }}
+              save={() => activate('download')} manage={item => { setDialog(undefined); actions.download?.(item); }} />}
             {card.canHideFromResume && (
               <button type="button" className="mm-scope-item" disabled={saving}
                 onClick={() => { setError(false); setDialog('remove'); }}>
