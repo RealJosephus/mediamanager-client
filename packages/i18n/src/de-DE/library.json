@@ -196,6 +196,7 @@
   "removeDownload": "Download entfernen",
   "confirmRemoveDownload": "Diese Offline-Kopie von diesem Gerät entfernen?",
   "confirmCancelDownload": "Download abbrechen und gespeicherte Daten verwerfen?",
+  "keepDownload": "Download behalten",
   "downloadChanged": "Der Download hat sich geändert. Schließe diesen Dialog und wähle den Eintrag erneut aus.",
   "backToDownloads": "Zurück zu Downloads",
   "offlinePositionError": "Wiedergabeposition konnte auf diesem Gerät nicht gespeichert werden.",

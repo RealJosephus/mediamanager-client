@@ -196,6 +196,7 @@
   "removeDownload": "Supprimer le téléchargement",
   "confirmRemoveDownload": "Supprimer cette copie hors ligne de cet appareil ?",
   "confirmCancelDownload": "Annuler ce téléchargement et supprimer les données enregistrées ?",
+  "keepDownload": "Garder le téléchargement",
   "downloadChanged": "Le téléchargement a changé. Fermez cette fenêtre et sélectionnez à nouveau l’élément.",
   "backToDownloads": "Retour aux téléchargements",
   "offlinePositionError": "Impossible d’enregistrer la position de lecture sur cet appareil.",

@@ -166,7 +166,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [canStoreDownloads, setCanStoreDownloads] = useState(false);
   const [downloadSlotId, setDownloadSlotId] = useState<string>();
   const [localResult, setLocalResult] = useState<{ item: DownloadItem; file?: File }>();
-  const [failedDownloadSlot, setFailedDownloadSlot] = useState<string>();
+  const [downloadStart, setDownloadStart] = useState<{ item: DownloadItem; failed?: boolean }>();
   const [liveOpen, setLiveOpen] = useState(false);
   const [musicTarget, setMusicTarget] = useState<CatalogCard>();
   const [liveTarget, setLiveTarget] = useState<CatalogCard>();
@@ -304,7 +304,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     setMusicOpen(false);
     setMusicTarget(undefined);
     setDownloadSlotId(undefined);
-    setFailedDownloadSlot(undefined);
+    setDownloadStart(undefined);
   }
   function returnHome() {
     // A pending search, clear or page fetch must not reopen a list the user has left.
@@ -807,6 +807,17 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     }, list => { applyOverview(list); setNotice(''); });
   }
 
+  function saveOffline(item: DownloadItem) {
+    const worker = source.current;
+    if (!worker) return;
+    setDownloadSlotId(item.slotId);
+    setDownloadStart({ item });
+    void navigator.storage?.persist?.().catch(() => undefined);
+    void worker.call('startDownload', item).then(
+      () => setDownloadStart(current => current?.item === item ? undefined : current),
+      () => setDownloadStart(current => current?.item === item ? { item, failed: true } : current));
+  }
+
   function openCard(entry: CatalogCard, action: 'open' | 'play' | 'series' | 'download', trigger: HTMLButtonElement | null) {
     const { card, slot: { slotId } } = entry;
     rememberCard(trigger);
@@ -838,10 +849,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         if (action === 'download') {
           const item = downloadableEdition(detail);
           if (!item) { setError('library:forbidden'); return; }
-          const worker = source.current!;
-          setDownloadSlotId(slotId);
-          void navigator.storage?.persist?.().catch(() => undefined);
-          void worker.call('startDownload', item).catch(() => { if (worker === source.current) setFailedDownloadSlot(slotId); });
+          saveOffline(item);
           return;
         }
         setActiveMergedEntry(entry.merged); setAutoplay(!group && action === 'play'); setMovie(detail);
@@ -1165,8 +1173,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
       {...localResult} playback={playback} source={source.current} back={() => setLocalResult(undefined)} />;
     if (downloadSlot && source.current) return (<LibraryDownloads playback={playback} key={downloadSlot.slotId} source={source.current}
       settings={home.accounts.find(row => row.slot.slotId === downloadSlot.slotId)?.model.settings}
-      slots={downloadSlots} slot={downloadSlot} choose={setDownloadSlotId} startFailed={failedDownloadSlot === downloadSlot.slotId}
-      close={() => { setDownloadSlotId(undefined); setFailedDownloadSlot(undefined); }} />);
+      slots={downloadSlots} slot={downloadSlot} choose={setDownloadSlotId}
+      starting={downloadStart?.item.slotId === downloadSlot.slotId && !downloadStart.failed}
+      startFailed={downloadStart?.failed && downloadStart.item.slotId === downloadSlot.slotId
+        ? { item: downloadStart.item, retry: () => saveOffline(downloadStart.item) } : undefined}
+      close={() => { setDownloadSlotId(undefined); setDownloadStart(undefined); }} />);
 
     if (book && source.current) return (<section className="server-library">
       <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
@@ -1627,15 +1638,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
                     <DevicePlayback key={'device:' + editionKey} source={activeSource} movie={movie} tracks={tracks}
                       resume={resumeAt(movie, display)} server={home.sourceName(detailSlot)} disabled={busy} />}
                   {download && <IconButton className="secondary detail-action" icon="download" disabled={busy}
-                    label={t('library:saveOffline')} onClick={() => {
-                    const worker = source.current!;
-                    void navigator.storage?.persist?.().catch(() => undefined);
-                    setFailedDownloadSlot(undefined);
-                    setDownloadSlotId(download.slotId);
-                    void worker.call('startDownload', download).catch(() => {
-                      if (worker === source.current) setFailedDownloadSlot(download.slotId);
-                    });
-                  }} />}
+                    label={t('library:saveOffline')} onClick={() => saveOffline(download)} />}
                   {detailActions(movie)}
                 </div>,
                 options: <div className="detail-options">

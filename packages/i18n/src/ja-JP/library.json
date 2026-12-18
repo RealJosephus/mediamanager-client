@@ -196,6 +196,7 @@
   "removeDownload": "ダウンロードを削除",
   "confirmRemoveDownload": "この端末からオフラインのコピーを削除しますか？",
   "confirmCancelDownload": "ダウンロードを取り消して保存済みのデータを破棄しますか？",
+  "keepDownload": "ダウンロードを残す",
   "downloadChanged": "ダウンロードの状態が変わりました。ダイアログを閉じて項目を選び直してください。",
   "backToDownloads": "ダウンロードに戻る",
   "offlinePositionError": "この端末に再生位置を保存できませんでした。",

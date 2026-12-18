@@ -196,6 +196,7 @@
   "removeDownload": "Quitar descarga",
   "confirmRemoveDownload": "¿Quitar esta copia sin conexión del dispositivo?",
   "confirmCancelDownload": "¿Cancelar la descarga y descartar los datos guardados?",
+  "keepDownload": "Conservar descarga",
   "downloadChanged": "La descarga ha cambiado. Cierra este diálogo y selecciona de nuevo el elemento.",
   "backToDownloads": "Volver a descargas",
   "offlinePositionError": "No se pudo guardar la posición de reproducción en este dispositivo.",

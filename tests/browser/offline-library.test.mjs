@@ -37,7 +37,7 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   t.after(() => { app.httpServer.closeAllConnections(); return app.close(); });
   const origin = 'http://127.0.0.1:' + app.httpServer.address().port;
   const user = '1'.repeat(32), movie = '2'.repeat(32), edition = '3'.repeat(32);
-  const item = { Id: movie, Type: 'Movie', Name: 'Offline fixture', RunTimeTicks: 60000000 };
+  const item = { Id: movie, Type: 'Movie', Name: 'Offline.fixture.' + 'LongUnbrokenFilename'.repeat(3), RunTimeTicks: 60000000 };
   const downloads = [], unexpected = [];
   const closed = Promise.withResolvers();
   const server = createServer((req, res) => {
@@ -115,15 +115,23 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   await page.waitForFunction(n => document.querySelector('progress')?.value === n, split);
 
   const second = await library();
+  await second.setViewportSize({ width: 320, height: 568 });
   await button(second, 'Downloads').click();
   if (decoder) await page.close();
-  else await button(second, 'Pause').click();
+  else await button(second, 'Pause').press('Enter');
   await closed.promise;
   await button(second, 'Resume download').waitFor();
+  if (!decoder) assert.ok(await button(second, 'Resume download').evaluate(node => node === document.activeElement));
+  assert.ok(await second.getByRole('listitem').filter({ hasText: item.Name }).evaluate(row =>
+    document.documentElement.scrollWidth <= innerWidth && [...row.querySelectorAll('button')].every(button => {
+      const { left, right, width, height } = button.getBoundingClientRect();
+      return left >= 0 && right <= innerWidth && width >= 44 && height >= 44;
+    })));
+  assert.equal(await second.getByRole('progressbar', { name: 'Download progress' }).evaluate(node => node.value), split);
   await button(second, 'Cancel download').click();
   const cancel = second.getByRole('alertdialog', { name: /Cancel this download/ });
-  await cancel.getByText('Offline fixture', { exact: true }).waitFor();
-  await cancel.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await cancel.getByText(item.Name, { exact: true }).waitFor();
+  await cancel.getByRole('button', { name: 'Keep download', exact: true }).click();
   await cancel.waitFor({ state: 'detached' });
   if (!page.isClosed()) await page.close();
   await second.reload();
@@ -136,6 +144,8 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
     await button(second, 'Resume download').click();
   }
   await button(second, 'Play offline').waitFor();
+  assert.equal(await second.getByRole('progressbar', { name: 'Download progress' }).count(), 0);
+  assert.doesNotMatch(await second.getByRole('listitem').filter({ hasText: item.Name }).innerText(), / \/ /);
   await button(second, 'Remove download').click();
   const remove = second.getByRole('alertdialog', { name: /Remove this offline copy/ });
   await remove.getByText('Extended', { exact: true }).waitFor();

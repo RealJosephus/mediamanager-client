@@ -18,6 +18,7 @@ import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie
 import { AnchoredPopover, ChoiceMenu, useCenteredCurrentFocus } from './selection-controls';
 import { CardFlag, CardProgress, watchedPercent } from './card-flag';
 import { HoverTitle } from './hover-title';
+import { MediaProgress } from './media-progress';
 import { MediaImage, type MediaImageVariant } from './media-image';
 import { Confirmation, Modal, useModal } from './modal';
 import { useDevicePreferences } from './device-preferences';
@@ -195,7 +196,7 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, s
       </div>}
       {!!badges.length && <div className="technical-badges">{badges.map(badge => <span key={badge} className="mm-spec-tag">{badge}</span>)}</div>}
       {movie && (remaining || ends) && <div className="detail-progress">
-        {remaining && <><progress value={movie.position} max={movie.duration} aria-label={remaining} /><span>{remaining}</span></>}
+        {remaining && <><MediaProgress value={movie.position ?? 0} total={movie.duration} label={remaining} /><span>{remaining}</span></>}
         {ends && <span className="detail-end-time">{t('library:endsAt', { time: ends })}</span>}
       </div>}
     </header>

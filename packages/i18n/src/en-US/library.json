@@ -196,6 +196,7 @@
   "removeDownload": "Remove download",
   "confirmRemoveDownload": "Remove this offline copy from this device?",
   "confirmCancelDownload": "Cancel this download and discard the saved data?",
+  "keepDownload": "Keep download",
   "downloadChanged": "This download changed. Close this dialog and select the item again.",
   "backToDownloads": "Back to downloads",
   "offlinePositionError": "The playback position could not be saved on this device.",

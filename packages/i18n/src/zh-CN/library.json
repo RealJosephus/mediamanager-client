@@ -196,6 +196,7 @@
   "removeDownload": "移除下载内容",
   "confirmRemoveDownload": "从此设备移除这份离线副本？",
   "confirmCancelDownload": "取消下载并丢弃已保存的数据？",
+  "keepDownload": "保留下载",
   "downloadChanged": "下载状态已变化。请关闭对话框并重新选择此项。",
   "backToDownloads": "返回下载内容",
   "offlinePositionError": "无法在此设备上保存播放进度。",

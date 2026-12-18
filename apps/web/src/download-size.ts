@@ -3,3 +3,8 @@ export function formatBytes(bytes: number, locale: string) {
   const scale = { gigabyte: 1e9, megabyte: 1e6, kilobyte: 1e3, byte: 1 }[unit];
   return new Intl.NumberFormat(locale, { style: 'unit', unit, maximumFractionDigits: 1 }).format(bytes / scale);
 }
+
+export function formatTransferSize(bytes: number, total: number | null | undefined, locale: string) {
+  const received = formatBytes(bytes, locale);
+  return total && bytes < total ? received + ' / ' + formatBytes(total, locale) : received;
+}

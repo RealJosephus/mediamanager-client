@@ -3,7 +3,8 @@ import { message as t } from '@mediamanager/i18n';
 import { useDeviceFormats } from '@mediamanager/i18n/react';
 import type { WorkspaceAction, WorkspaceControls, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { BookmarkTransfer } from './bookmark-transfer';
-import { formatBytes } from './download-size';
+import { formatTransferSize } from './download-size';
+import { MediaProgress } from './media-progress';
 import { Icon } from './icon';
 import { EmptyState } from './empty-state';
 import { HistorySwipe } from './history-swipe';
@@ -217,8 +218,7 @@ export function BrowserRecords({ kind, snapshot, panel, run }: {
         const media = open?.download?.operation;
         const mediaLabel = media && t(media === 'play' ? 'workspace:playFile' : 'workspace:readFile');
         const other = row.actions.filter(action => action !== open && !fileActions.includes(action));
-        const size = file && [formatBytes(file.receivedBytes, formatLocale),
-          file.totalBytes && file.status === 'downloading' ? formatBytes(file.totalBytes, formatLocale) : ''].filter(Boolean).join(' / ');
+        const size = file && formatTransferSize(file.receivedBytes, file.status === 'downloading' ? file.totalBytes : undefined, formatLocale);
         const text = <>
           {visit ? <time>{clock.format(visit.visitedAt)}</time> :
             <Icon name={file ? file.playableInClient ? 'film' : 'file' : 'bookmark'} size={19} />}
@@ -226,8 +226,7 @@ export function BrowserRecords({ kind, snapshot, panel, run }: {
             <bdi>{row.title}</bdi>
             {file && row.notes ? <small>{row.notes} · <bdi>{size}</bdi>{row.detail && <> · <bdi dir="ltr">{row.detail}</bdi></>}</small> :
               <small>{bookmark?.folder && <><bdi>{bookmark.folder}</bdi> · </>}<bdi dir="ltr">{url ?? row.detail}</bdi></small>}
-            {file?.status === 'downloading' && <progress aria-label={row.title}
-              max={file.totalBytes} value={file.totalBytes ? file.receivedBytes : undefined} />}
+            {file?.status === 'downloading' && <MediaProgress label={row.title} total={file.totalBytes} value={file.receivedBytes} />}
           </span>
         </>;
         return <Fragment key={row.key}>

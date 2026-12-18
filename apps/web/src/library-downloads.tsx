@@ -1,4 +1,5 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
+import { formatMeasurement } from '@mediamanager/i18n';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -8,8 +9,12 @@ import { downloadChannel, type DownloadEntry, type DownloadItem } from './offlin
 import { OfflinePlayback } from './offline-playback';
 import { ChoiceMenu } from './selection-controls';
 import { Confirmation } from './modal';
-import { LibraryHeading } from './library-heading';
-import { formatBytes } from './download-size';
+import { IconButton, LibraryHeading } from './library-heading';
+import { formatBytes, formatTransferSize } from './download-size';
+import { EmptyState } from './empty-state';
+import { MediaProgress } from './media-progress';
+import { RetainedPage } from './retained-page';
+import './library-downloads.css';
 
 type Source = ReturnType<typeof openLibrarySource>;
 
@@ -29,17 +34,21 @@ export function downloadableEdition(movie: LibraryMovie): DownloadItem | undefin
     chapters: version.chapters.map(({ start, title }) => ({ start, title })) };
 }
 
-export function LibraryDownloads({ source, playback, slots, slot, choose, close, startFailed, settings }: {
+export function LibraryDownloads({ source, playback, slots, slot, choose, close, starting, startFailed, settings }: {
   settings?: DownloadItem['playbackSettings'];
-  source: Source; playback?: LibraryPlaybackBackend; slots: readonly ConnectionSlot[]; slot: ConnectionSlot; choose(slotId: string): void; close(): void; startFailed: boolean;
+  source: Source; playback?: LibraryPlaybackBackend; slots: readonly ConnectionSlot[]; slot: ConnectionSlot; choose(slotId: string): void; close(): void;
+  starting: boolean; startFailed?: { item: DownloadItem; retry(): void };
 }) {
   const t = useMessages();
   const { formatLocale } = useDeviceFormats();
   const accounts = accountChoices(slots, formatLocale);
-  const byteSize = (value: number) => formatBytes(value, formatLocale);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
   const [entries, setEntries] = useState<DownloadEntry[]>();
   const [playing, setPlaying] = useState<{ file?: File; item: DownloadItem }>();
-  const [error, setError] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [actionFailed, setActionFailed] = useState<string>();
+  const [opening, setOpening] = useState<string>();
   const [confirm, setConfirm] = useState<DownloadEntry>();
   const [removing, setRemoving] = useState(false);
   const [removeFailed, setRemoveFailed] = useState(false);
@@ -52,11 +61,12 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     try {
       const next = await source.call('listDownloads', slot.slotId);
       if (!active.current || request !== revision.current) return;
+      setLoadFailed(false);
       setEntries(next);
       setPlaying(current => next.some(entry => entry.state === 'ready' && current?.item.itemId === entry.item.itemId
         && current.item.versionId === entry.item.versionId) ? current : undefined);
     } catch {
-      if (active.current && request === revision.current) { setPlaying(undefined); setEntries([]); setError(true); }
+      if (active.current && request === revision.current) { setPlaying(undefined); setEntries([]); setLoadFailed(true); }
     }
   }, [source, slot.slotId]);
   useEffect(() => {
@@ -86,9 +96,9 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     return () => clearTimeout(timer);
   }, [entries, refresh]);
 
-  function manage(work: Promise<unknown>) {
-    setError(false);
-    void work.catch(() => { if (active.current) setError(true); }).finally(() => { if (active.current) void refresh(); });
+  function manage(key: string, work: Promise<unknown>) {
+    setActionFailed(undefined);
+    void work.catch(() => { if (active.current) setActionFailed(key); }).finally(() => { if (active.current) void refresh(); });
   }
   const selected = entries?.findIndex(entry => entry.removalRevision === confirm?.removalRevision) ?? -1;
   const removed = useRef<{ index: number; revision: string } | null>(null);
@@ -117,42 +127,73 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     } finally { if (active.current) setRemoving(false); }
   }
   useBackAction('page', close);
-  if (playing) return <OfflinePlayback playback={playback} file={playing.file} item={{ ...playing.item, playbackSettings: settings ?? playing.item.playbackSettings }} source={source} back={() => setPlaying(undefined)} />;
   const status = { downloading: 'library:downloading', preparing: 'library:downloadPreparing', paused: 'library:downloadPaused',
     ready: 'library:downloadReady', failed: 'library:downloadFailed' } as const;
   const failure = { space: 'library:downloadSpace', missing: 'library:downloadMissing', decoder: 'library:downloadDecoder', forbidden: 'library:downloadForbidden',
     response: 'library:downloadResponse', request: 'library:downloadRequest' } as const;
-  return <section className="server-library library-page">
-    <LibraryHeading title={t('library:downloads')} action={{ run: close, ref: closeButton }}>
-      {accounts.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} hideLabel value={slot.slotId} choices={accounts} onChange={choose} />}
-    </LibraryHeading>
-    {entries === undefined ? <p role="status">{t('library:loading')}</p> : !entries.length ? <p>{t('library:noDownloads')}</p>
-      : <ul ref={list} className="sources-list">{entries.map(({ item, bytes, total, state, error, removalRevision }) => <li key={JSON.stringify([item.itemId, item.versionId])}>
-        <div className="source-meta"><strong dir="auto">{item.title}</strong>
-          {item.edition !== item.title && <span dir="auto">{item.edition}</span>}
-          <span>{t(status[state])} · {byteSize(bytes)}{total !== null ? ' / ' + byteSize(total) : ''}</span>
-          {state === 'downloading' && <progress aria-label={t('library:downloadProgress')} value={total ? bytes : undefined} max={total ?? undefined} />}
-          {error && <span role="status">{t(failure[error])}</span>}
-        </div>
-        <div className="source-actions">
-          {state === 'ready' && <button className="primary" onClick={() => manage(source.call('openDownloadedFile', item)
-            .then(result => { if (active.current) setPlaying(result); }))}>{t('library:playOffline')}</button>}
-          {(state === 'downloading' || state === 'preparing') && <button className="secondary"
-            onClick={() => manage(source.call('pauseDownload', item))}>{t('common:pause')}</button>}
-          {(state === 'paused' || state === 'failed') && <button className="secondary"
-            onClick={() => manage(source.call('resumeDownload', item))}>{t('library:resumeDownload')}</button>}
-          <button className="secondary" onClick={() => { setRemoveFailed(false); setConfirm({ item, bytes, total, state, error, removalRevision }); }}>
-            {t(state === 'ready' ? 'library:removeDownload' : 'library:cancelDownload')}</button>
-        </div></li>)}</ul>}
-    {(error || startFailed) && <p className="error" role="alert">{t('library:downloadError')}</p>}
-    {confirm && <Confirmation title={t(confirm.state === 'ready' ? 'library:confirmRemoveDownload' : 'library:confirmCancelDownload')}
-      busy={removing} onCancel={() => setConfirm(undefined)}
-      action={{ label: t(confirm.state === 'ready' ? 'library:removeDownload' : 'library:cancelDownload'), danger: true, disabled: selected < 0, run: remove }}>
-      <p><bdi>{accounts.find(choice => choice.value === slot.slotId)?.label}</bdi></p>
-      <p><bdi>{confirm.item.title}</bdi>{confirm.item.edition !== confirm.item.title && <> · <bdi>{confirm.item.edition}</bdi></>}
-        {' · '}{byteSize(entries?.[selected]?.bytes ?? confirm.bytes)}</p>
-      {!removing && (selected < 0 || removeFailed) && <p role="alert">
-        {t(selected < 0 ? 'library:downloadChanged' : 'library:downloadError')}</p>}
-    </Confirmation>}
-  </section>;
+  return <>
+    <RetainedPage active={!playing}>
+      <section className="server-library library-page">
+        <LibraryHeading title={t('library:downloads')} heading={heading} action={{ run: close, ref: closeButton }}>
+          {accounts.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} hideLabel value={slot.slotId} choices={accounts} onChange={choose} />}
+        </LibraryHeading>
+        {!loadFailed && startFailed && <EmptyState icon="download" role="alert" title={t('library:downloadError')} hint={startFailed.item.title}>
+          <button className="secondary" onClick={startFailed.retry}>{t('common:retry')}</button>
+        </EmptyState>}
+        {loadFailed ? <EmptyState icon="download" role="alert" title={t('library:downloadError')}>
+          <button className="secondary" onClick={() => void refresh()}>{t('common:retry')}</button>
+        </EmptyState> : !entries || starting && !entries.length ? <p role="status">{t('library:loading')}</p>
+          : !entries.length ? !startFailed && <EmptyState icon="download" title={t('library:noDownloads')} />
+          : <ul ref={list} className="download-list">{entries.map(entry => {
+            const { item, bytes, total, state, error } = entry;
+            const key = JSON.stringify([item.itemId, item.versionId]);
+            const ready = state === 'ready';
+            const running = state === 'downloading' || state === 'preparing';
+            const edition = item.edition !== item.title && item.edition;
+            const name = edition ? item.title + ' · ' + edition : item.title;
+            const partial = !ready && !!total && bytes < total;
+            const showBar = running || partial && bytes > 0;
+            return <li key={key} data-state={state} aria-busy={opening === key}>
+              <IconButton className={'download-toggle' + (ready ? ' play-disc' : '')} data-item-key={key}
+                icon={ready ? 'play' : running ? 'pause' : error ? 'reload' : 'download'}
+                label={t(ready ? 'library:playOffline' : running ? 'common:pause' : 'library:resumeDownload')}
+                aria-description={name} aria-disabled={!!opening} onClick={() => {
+                  if (ready) {
+                    setOpening(key);
+                    manage(key, source.call('openDownloadedFile', item).then(result => {
+                      if (active.current) setPlaying(result);
+                    }).finally(() => { if (active.current) setOpening(undefined); }));
+                  } else {
+                    manage(key, running ? source.call('pauseDownload', item) : source.call('resumeDownload', item));
+                  }
+                }} />
+              <div className="download-info">
+                <strong dir="auto" title={item.title}>{item.title}</strong>
+                {edition && <bdi title={edition}>{edition}</bdi>}
+                <div className="download-status">
+                  <span>{t(status[state])}{partial && <> <bdi>{formatMeasurement(bytes / total, formatLocale, 0, 'percent')}</bdi></>}</span>
+                  {(bytes > 0 || !!total) && <bdi>{formatTransferSize(bytes, ready ? undefined : total, formatLocale)}</bdi>}
+                </div>
+                {showBar && <MediaProgress label={t('library:downloadProgress')} value={bytes} total={state === 'preparing' ? null : total} />}
+                {error && <span role="status">{t(failure[error])}</span>}
+                {actionFailed === key && <span role="alert">{t('library:downloadError')}</span>}
+              </div>
+              <IconButton icon="trash" aria-disabled={!!opening} label={t(ready ? 'library:removeDownload' : 'library:cancelDownload')} aria-description={name}
+                onClick={() => { setRemoveFailed(false); setConfirm(entry); }} />
+            </li>;
+          })}</ul>}
+        {confirm && <Confirmation title={t(confirm.state === 'ready' ? 'library:confirmRemoveDownload' : 'library:confirmCancelDownload')}
+          cancelLabel={t('library:keepDownload')} busy={removing} onCancel={() => setConfirm(undefined)}
+          action={{ label: t(confirm.state === 'ready' ? 'library:removeDownload' : 'library:cancelDownload'), danger: true, disabled: selected < 0, run: remove }}>
+          <p><bdi>{accounts.find(choice => choice.value === slot.slotId)?.label}</bdi></p>
+          <p><bdi>{confirm.item.title}</bdi>{confirm.item.edition !== confirm.item.title && <> · <bdi>{confirm.item.edition}</bdi></>}
+            {' · '}<bdi>{formatBytes(entries?.[selected]?.bytes ?? confirm.bytes, formatLocale)}</bdi></p>
+          {!removing && (selected < 0 || removeFailed) && <p role="alert">
+            {t(selected < 0 ? 'library:downloadChanged' : 'library:downloadError')}</p>}
+        </Confirmation>}
+      </section>
+    </RetainedPage>
+    {playing && <OfflinePlayback playback={playback} file={playing.file}
+      item={{ ...playing.item, playbackSettings: settings ?? playing.item.playbackSettings }} source={source} back={() => setPlaying(undefined)} />}
+  </>;
 }

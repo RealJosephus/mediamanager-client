@@ -297,10 +297,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
 .detail-term:focus-visible { outline: 2px solid var(--mm-ink); outline-offset: 0; }
 .detail-term:active { background-color: color-mix(in srgb, var(--mm-ink) 22%, var(--mm-surface-modal)); }
 .detail-progress { font-size: 13px; font-variant-numeric: tabular-nums; }
-.detail-progress progress { appearance: none; width: clamp(80px, 32%, 180px); height: 4px; background: color-mix(in srgb, var(--mm-ink) 25%, transparent); border-radius: 2px; overflow: hidden; border: 0; }
-.detail-progress ::-webkit-progress-bar { background-color: transparent; }
-.detail-progress ::-webkit-progress-value { background: var(--mm-ink); }
-.detail-progress ::-moz-progress-bar { background: var(--mm-ink); }
+.detail-progress progress { width: clamp(80px, 32%, 180px); }
 .detail-title img { width: auto; max-width: min(340px,100%); max-height: 120px; object-fit: contain; }
 .detail-title img[data-logo-shape="tall"] { max-height: 152px; }
 .detail-sheet .detail-title h1 { font-size: clamp(24px, 2.8vw, 36px); font-weight: 600; line-height: 1.2; letter-spacing: -.02em; text-wrap: balance;
