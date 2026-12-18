@@ -95,6 +95,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
   await toggle.click();
   await panel.getByText('2 comments', { exact: true }).waitFor();
+  await panel.getByText(title + '.xml', { exact: true }).waitFor();
   const heat = stage.locator('.timeline-heatmap svg');
   await heat.waitFor();
   const curve = await heat.locator('path').last().getAttribute('d');
@@ -179,6 +180,12 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   assert.equal(await offset.inputValue(), '0');
   await heat.waitFor();
   await panel.getByText('Find comments online', { exact: true }).click();
+  const searchTitle = panel.getByLabel('Series or movie title');
+  await searchTitle.fill('a');
+  await panel.getByRole('button', { name: 'Search episodes' }).click();
+  await panel.getByRole('alert').waitFor();
+  await searchTitle.fill(title);
+  assert.equal(await panel.getByRole('alert').count(), 0);
   const proxy = panel.getByLabel('CORS proxy URL', { exact: false });
   assert.match(await proxy.inputValue(), /^https:\/\/.+\/cors\/$/);
   assert.equal(await panel.getByLabel('Application secret').inputValue(), '');
@@ -291,9 +298,9 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   assert.equal(requests.length, 3);
 
   // A new playback has no in-memory selection. A lookup never opens the drawer by itself.
-  async function replay(fileName) {
+  async function replay(fileName, companions = []) {
     await page.reload();
-    await page.getByLabel('Media files').setInputFiles({ name: fileName + '.webm', mimeType: 'video/webm', buffer: media });
+    await page.getByLabel('Media files').setInputFiles([{ name: fileName + '.webm', mimeType: 'video/webm', buffer: media }, ...companions]);
     await page.getByRole('button', { name: 'Start playback' }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
   }
@@ -356,6 +363,23 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await openPanel(page, 'comments');
   await failed.waitFor();
   await panel.getByRole('button', { name: 'Retry' }).waitFor();
+  const commentFile = (name, value = xml) => ({ name, mimeType: 'text/xml', buffer: Buffer.from(value) });
+  await replay('Harbour', [commentFile('Harbour.xml'), commentFile('Harbour.1.xml')]);
+  await openPanel(page, 'comments');
+  await panel.getByRole('button', { name: /^Comment file/ }).click();
+  await panel.getByRole('option', { name: 'Harbour.1.xml' }).click();
+  const chosenFile = panel.getByRole('button', { name: 'Comment file Harbour.1.xml', exact: true });
+  await chosenFile.waitFor();
+  await panel.getByLabel('Open comment XML').setInputFiles(commentFile('Unreadable.xml', 'bad file'));
+  await panel.getByText('Choose a comment XML file in the supported format.').waitFor();
+  assert.ok(await chosenFile.isVisible());
+  await toggle.click();
+  await layer.waitFor({ state: 'detached' });
+  await toggle.click();
+  await chosenFile.waitFor();
+  await layer.waitFor();
+  await panel.getByLabel('Open comment XML').setInputFiles(commentFile('Extra.xml'));
+  await panel.getByRole('button', { name: 'Comment file Extra.xml', exact: true }).waitFor();
   assert.deepEqual(errors, []);
 
   await t.test('signs requests, follows HTTPS delivery and reuses the SQLite cache on LAN without SubtleCrypto', async t => {

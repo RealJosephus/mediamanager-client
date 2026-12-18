@@ -86,8 +86,8 @@ h1:not(:where(.osd-title *)) { font-weight: 600; line-height: 1.08; letter-spaci
 .empty h1 { margin-block-end: 24px; font-size: clamp(24px, 4vw, 32px); letter-spacing: -.024em; }
 .server-library { max-width: 48rem; margin: clamp(32px, 7vh, 84px) auto; }
 .server-library h1:not(:where(.osd-title *)) { margin-block: 1rem 1.5rem; font-size: clamp(26px, 4vw, 48px); }
-.server-library label { display: grid; gap: .35rem; font-size: .9rem; }
-.server-library input { width: 100%; min-width: 0; min-height: 44px; padding: .5rem .75rem; border: 1px solid var(--mm-outline-subtle); border-radius: 6px; }
+.server-library label:not(:where(.player-drawer *)) { display: grid; gap: .35rem; font-size: .9rem; }
+.server-library input:not(:where(.player-drawer *)) { width: 100%; min-width: 0; min-height: 44px; padding: .5rem .75rem; border: 1px solid var(--mm-outline-subtle); border-radius: 6px; }
 .server-login { display: grid; max-width: 26rem; gap: 1rem; }
 .server-login button { justify-self: start; }
 .device-sign-in-code { font-size: 2.5rem; font-weight: 600; line-height: 1.1; letter-spacing: .16em; font-variant-numeric: tabular-nums; }
@@ -218,7 +218,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
   margin: 0; width: 100%; min-width: 0; min-height: var(--tap-target); font-size: 16px;
   border: 1px solid var(--mm-outline-subtle); border-radius: var(--control-radius); padding: 4px 8px;
 }
-.danmaku-file { position: relative; text-align: center; }
+.danmaku-file { position: relative; text-align: center; font-size: var(--control-font); }
 .danmaku-panel > .danmaku-file { width: 100%; min-height: var(--tap-target); margin-block: 4px; }
 .danmaku-panel .danmaku-file input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .danmaku-file:has(:focus-visible) { box-shadow: inset 0 0 0 2px currentColor; }
@@ -240,7 +240,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .danmaku-panel [role=status], .danmaku-panel [role=alert] { margin: 0; padding-block: 4px; line-height: 1.5; }
 .danmaku-panel [role=alert] { color: var(--mm-status-err-fg); scroll-margin-block: 8px; }
 .danmaku-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.danmaku-status bdi { min-width: 0; overflow-wrap: anywhere; }
+.danmaku-status bdi { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .danmaku-status span { flex: none; color: var(--mm-ink-secondary); }
 .danmaku-status button { min-height: 44px; flex: none; }
 .ass-surface { position: absolute; inset: 0; margin: auto; pointer-events: none; }
