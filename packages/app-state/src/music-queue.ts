@@ -95,8 +95,9 @@ interface QueueStorage {
 
 /** The live decoder owns the clock. Only queue edits, seeks, pauses and periodic checkpoints go to storage. */
 export function createMusicQueue(storage: QueueStorage) {
-  let state: SavedMusicQueue & { ready: boolean; attached: boolean; storageError: boolean; sleep?: { preset: SleepPreset; until?: number } } =
-    { entries: [], position: 0, ready: false, attached: false, storageError: false };
+  let state: SavedMusicQueue & { ready: boolean; attached: boolean; storageError: boolean; retryingStorage: boolean;
+    sleep?: { preset: SleepPreset; until?: number } } =
+    { entries: [], position: 0, ready: false, attached: false, storageError: false, retryingStorage: false };
   let serial = 0, position = 0, lastSaved = 0, revision = 0;
   // A decoder may be torn down while it is still opening. Its initial
   // rewind is a playback instruction, never a new persisted bookmark.
@@ -106,9 +107,10 @@ export function createMusicQueue(storage: QueueStorage) {
   let loading: Promise<void> | undefined;
   const listeners = new Set<() => void>();
   const notify = () => { for (const listener of listeners) listener(); };
-  function storageError(value: boolean) {
-    if (state.storageError === value) return;
-    state = { ...state, storageError: value };
+  function storageStatus(status: 'ready' | 'failed' | 'retrying') {
+    const storageError = status !== 'ready', retryingStorage = status === 'retrying';
+    if (state.storageError === storageError && state.retryingStorage === retryingStorage) return;
+    state = { ...state, storageError, retryingStorage };
     notify();
   }
   function flush() {
@@ -116,10 +118,11 @@ export function createMusicQueue(storage: QueueStorage) {
     dirty = false;
     const saving = ++revision;
     lastSaved = Date.now();
+    if (state.storageError) storageStatus('retrying');
     void storage.saveMusicQueue({ entries: state.entries, current: state.current, mediaSourceId: state.mediaSourceId, exactCue: state.exactCue, position }).then(() => {
-      if (saving === revision) storageError(false);
+      if (saving === revision) storageStatus('ready');
     }, () => {
-      if (saving === revision) { dirty = true; storageError(true); }
+      if (saving === revision) { dirty = true; storageStatus('failed'); }
     });
   }
   function disarm() {
@@ -197,14 +200,15 @@ export function createMusicQueue(storage: QueueStorage) {
     },
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     restore() {
+      if (!loading && state.storageError) storageStatus('retrying');
       loading ??= storage.loadMusicQueue().then(saved => {
         for (const entry of saved.entries) serial = Math.max(serial, entry.key);
         position = saved.position;
-        state = { ...state, ...saved, ready: true, storageError: false };
+        state = { ...state, ...saved, ready: true, storageError: false, retryingStorage: false };
         notify();
       }, () => {
         loading = undefined;
-        storageError(true);
+        storageStatus('failed');
       });
       return loading;
     },

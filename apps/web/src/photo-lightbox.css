@@ -129,13 +129,6 @@ body:has(.photo-lightbox[open]) { overflow: hidden; }
 @media (max-height: 479px) and (max-width: 459px) {
   .photo-lightbox:not([data-broken]) > footer:has(.photo-retry) { flex-direction: column; }
 }
-@media (max-height: 479px) and (max-width: 529px) {
-  .photo-lightbox :is(.photo-retry, .mm-empty-state) .mm-load-button {
-    flex: none; width: var(--tap-target); min-width: var(--tap-target); padding-inline: 0;
-  }
-  .photo-lightbox .mm-load-button > svg { display: block; }
-  .photo-lightbox .mm-load-button > bdi { display: none; }
-}
 @media (max-height: 239px) and (max-width: 359px) {
   .photo-lightbox > .mm-empty-state[role] {
     gap: var(--mm-space-xs); padding-inline: calc(var(--edge-start) + 8px) calc(var(--edge-end) + 8px);

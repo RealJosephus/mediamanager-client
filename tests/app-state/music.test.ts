@@ -35,7 +35,7 @@ test('normalization bounds source gains and respects linear sample peaks', () =>
 test('native prefetch follows queue occurrences, retracts removed streams and hands over only on a matching revision', async () => {
   const song = (key: number) => ({ key, track, slotId: 'account-' + key });
   const a = song(1), b = song(2), c = song(3);
-  const state = { entries: [a, b, c], current: a.key, ready: true, position: 0, storageError: false, attached: true };
+  const state = { entries: [a, b, c], current: a.key, ready: true, position: 0, storageError: false, retryingStorage: false, attached: true };
   const writes: unknown[] = [], events: unknown[] = [];
   const open = createMusicSessions({
     async prepareTrack(_, __, slot, options) {

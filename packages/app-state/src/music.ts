@@ -153,8 +153,13 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
     slot, route, entries, draft, failed, loading, nested: trail.length > 1, queueView, discHeading,
     setDraft, emptyState, searchLabel: searchLabel[route.shelf],
     count: queue.entries.length, current, isCurrent, visibleTracks, discs, discNumber,
-    controls, sleep: queue.sleep, queueReady: queue.ready, attached: queue.attached, position: queue.position, mediaSourceId: queue.mediaSourceId, storageError: queue.storageError,
-    retryStorage() { if (queue.ready) controls.flush(); else void controls.restore(); },
+    controls, sleep: queue.sleep, queueReady: queue.ready, attached: queue.attached, position: queue.position, mediaSourceId: queue.mediaSourceId,
+    storageError: !queue.storageError ? undefined : queue.ready ? 'library:musicSaveError' as const : 'library:musicRestoreError' as const,
+    retryingStorage: queue.retryingStorage,
+    retryStorage() {
+      if (queue.retryingStorage) return;
+      if (queue.ready) controls.flush(); else void controls.restore();
+    },
     chooseDisc(number?: number) { setDiscChoice({ route, number }); },
     previous: currentIndex > 0, next: currentIndex >= 0 && currentIndex + 1 < queue.entries.length,
     canLoadMore: !queueView && page.next !== null,

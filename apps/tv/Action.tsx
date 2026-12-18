@@ -10,17 +10,22 @@ import { Pressable, ScrollView, StyleSheet, TVFocusGuideView, View, type LayoutC
 
 export const TVControlsActive = createContext(true);
 
-export function PageFooter({ more, loading, error, retry, load, disabled, retryLabel, preferred }: {
-  more: boolean; loading: boolean; error?: string; retry(): void; load(): void;
-  disabled?: boolean; retryLabel?: string; preferred?: boolean;
-}) {
+type RetryProps = { loading: boolean; retry(): void; disabled?: boolean; retryLabel?: string; preferred?: boolean };
+
+export function RetryNotice({ error, loading, retry, disabled, retryLabel, preferred }: RetryProps & { error: string }) {
   const t = useMessages();
-  if (!more && !error) return loading ? <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text> : null;
   return <View className="flex-row items-center gap-3">
-    {error && <Text accessibilityRole="alert" className="flex-1 text-osd">{error}</Text>}
-    <Action label={loading ? t('library:loading') : error ? retryLabel ?? t('common:retry') : t('home:more')}
-      preferred={preferred} disabled={disabled} pending={loading} press={error ? retry : load} />
+    <Text accessibilityRole="alert" className="flex-1 text-osd">{error}</Text>
+    <Action label={loading ? t('library:loading') : retryLabel ?? t('common:retry')}
+      preferred={preferred} disabled={disabled} pending={loading} press={retry} />
   </View>;
+}
+
+export function PageFooter({ more, error, load, ...props }: RetryProps & { more: boolean; error?: string; load(): void }) {
+  const t = useMessages();
+  if (error) return <RetryNotice error={error} {...props} />;
+  if (more) return <Action label={t(props.loading ? 'library:loading' : 'home:more')} pending={props.loading} disabled={props.disabled} press={load} />;
+  return props.loading ? <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text> : null;
 }
 
 export function Reorder({ index, count, move, compact }: { index: number; count: number; move(to: number): void; compact?: boolean }) {

@@ -259,9 +259,45 @@ test('a transient restore failure leaves the existing queue intact and can be re
   await queue.restore();
   assert.equal(queue.snapshot().storageError, true);
   queue.enqueue('guest', [track], 0);
-  await queue.restore();
+  const retry = queue.restore();
+  assert.equal(queue.restore(), retry);
+  assert.equal(queue.snapshot().retryingStorage, true);
+  await retry;
+  assert.equal(attempts, 2);
+  assert.equal(queue.snapshot().retryingStorage, false);
   assert.equal(queue.snapshot().storageError, false);
   assert.equal(queue.snapshot().ready, true);
   assert.equal(queue.snapshot().current, 2);
   assert.equal(queue.snapshot().position, 12);
+});
+
+test('only the latest save can clear a pending queue retry', async () => {
+  const writes: PromiseWithResolvers<void>[] = [];
+  const queue = createMusicQueue({
+    async loadMusicQueue() { return { entries: [], position: 0 }; },
+    saveMusicQueue() {
+      const request = Promise.withResolvers<void>();
+      writes.push(request);
+      return request.promise;
+    },
+  });
+  await queue.restore();
+  queue.enqueue('listener', [track]);
+  writes[0]!.reject(new Error('storage'));
+  await Promise.resolve();
+  assert.equal(queue.snapshot().storageError, true);
+  queue.flush();
+  queue.flush();
+  assert.equal(writes.length, 2);
+  assert.equal(queue.snapshot().retryingStorage, true);
+  queue.enqueue('listener', [track]);
+  writes[1]!.resolve();
+  await Promise.resolve();
+  assert.equal(queue.snapshot().retryingStorage, true);
+  assert.equal(queue.snapshot().storageError, true);
+  writes[2]!.resolve();
+  await Promise.resolve();
+  assert.equal(queue.snapshot().retryingStorage, false);
+  assert.equal(queue.snapshot().storageError, false);
+  assert.equal(queue.snapshot().entries.length, 2);
 });

@@ -20,7 +20,7 @@ import { ListItemTools, useListReorder } from './list-reorder';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu, MoreActions } from './selection-controls';
 import { BrowseSearch, usePageAction } from './library-search';
-import { EmptyState, PageFooter } from './empty-state';
+import { EmptyState, PageFooter, RetryNotice } from './empty-state';
 import { fitViewport } from './window-appearance';
 import './library-music.css';
 
@@ -140,14 +140,36 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
           </button>)}
         </CatalogTabs>}
       </div>
-      {library.storageError && <p role="alert">{t('library:musicStorageError')} <button className="secondary" onClick={library.retryStorage}>{t('common:retry')}</button></p>}
       {!library.queueReady && !library.storageError && <p role="status">{t('library:loading')}</p>}
       {library.queueReady && !listening.readingLyrics && <MusicCatalog library={library} lists={lists} field={field} heading={heading} queueTab={queueTab}
         remember={id => origins.current.set(route, { id, top: pane.current?.scrollTop ?? 0 })} />}
+      {!library.queueReady && library.storageError && <RetryNotice message={t(library.storageError)} emptyIcon="list-tree"
+        pending={library.retryingStorage} retry={library.retryStorage} />}
     </section>}
+    {expanded && library.queueReady && library.storageError && <QueueSaveError message={t(library.storageError)}
+      pending={library.retryingStorage} retry={library.retryStorage} heading={heading} />}
     {current && <LibraryMusicPlayer entry={current} library={library} listening={listening} playback={playback} host={source.host}
       compact={!expanded} restore={() => expand(true)} formatTime={formatTime} />}
   </div>;
+}
+
+function QueueSaveError({ message, pending, retry, heading }: {
+  message: string; pending: boolean; retry(): void; heading: RefObject<HTMLHeadingElement | null>;
+}) {
+  const action = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = action.current, origin = document.activeElement;
+    const stage = button?.closest('.music-stage');
+    return () => {
+      if (!stage || document.activeElement !== button) return;
+      requestAnimationFrame(() => {
+        if (!stage.isConnected || document.activeElement !== document.body) return;
+        const target = origin instanceof HTMLElement && stage.contains(origin) ? origin : heading.current;
+        if (target) focusAndReveal(target);
+      });
+    };
+  }, [heading]);
+  return <RetryNotice ref={action} message={message} pending={pending} retry={retry} className="music-save-error" />;
 }
 
 function MusicCatalog({ library, lists, field, heading, queueTab, remember }: {

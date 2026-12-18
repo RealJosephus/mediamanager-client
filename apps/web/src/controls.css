@@ -707,6 +707,13 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 .mm-load-button > svg { display: none; }
 .mm-load-button[aria-busy=true] > * { visibility: hidden; }
 .mm-load-button[aria-busy=true]::after { content: ''; position: absolute; inset: 0; margin: auto; }
+@media (max-height: 479px) and (max-width: 529px) {
+  :is(.photo-lightbox :is(.photo-retry, .mm-empty-state), .music-stage .music-save-error) .mm-load-button {
+    flex: none; width: var(--tap-target); min-width: var(--tap-target); padding-inline: 0;
+  }
+  :is(.photo-lightbox, .music-save-error) .mm-load-button > svg { display: block; }
+  :is(.photo-lightbox, .music-save-error) .mm-load-button > bdi { display: none; }
+}
 .mm-empty-state[role] {
   display: grid; justify-items: center; align-content: center; gap: var(--mm-space-sm);
   margin: clamp(24px, 12vh, 128px) auto; max-width: 36rem; padding-inline: var(--mm-space-md);

@@ -11,7 +11,7 @@ import { FlashList } from '@shopify/flash-list';
 import { useEffect, useMemo, useRef, type Ref } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, Image, Pressable, TextInput, TVFocusGuideView, View, type PressableInstance } from 'react-native';
-import { Action, CatalogTabs, LibraryHeading, PageFooter, Reorder } from './Action';
+import { Action, CatalogTabs, LibraryHeading, PageFooter, Reorder, RetryNotice } from './Action';
 import { Icon } from './Icon';
 import { VideoPlayer, type NetworkPlayback } from './VideoPlayer';
 import { MusicLyrics } from './MusicLyrics';
@@ -71,10 +71,7 @@ export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot,
   }}>
     {expanded && <>
       <LibraryHeading back={back} title={readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')} />
-      {library.storageError && <View className="flex-row items-center gap-3">
-        <Text accessibilityRole="alert" className="text-ink">{t('library:musicStorageError')}</Text>
-        <Action label={t('common:retry')} press={library.retryStorage} />
-      </View>}
+      {library.storageError && <RetryNotice error={t(library.storageError)} loading={library.retryingStorage} retry={library.retryStorage} />}
       {!library.queueReady && !library.storageError && <Text className="text-secondary">{t('library:loading')}</Text>}
     </>}
     {current && <View className={expanded ? (readingLyrics ? 'flex-1 rounded-lg bg-stage p-3 gap-2' : 'rounded-lg bg-stage p-3 gap-2')
