@@ -192,14 +192,21 @@ export function PlaybackOptions({ ref, label, name, onOpen, children }: {
 
 type Opening = { touch: boolean; fromEnd: boolean };
 
+export function choiceSummary<T extends Value>(choices: readonly ChoiceOption<T>[], values: readonly T[]) {
+  const selected = choices.filter(item => values.includes(item.value));
+  return {
+    text: selected.map(item => item.triggerLabel ?? item.label).join(', '),
+    count: selected.length > 1 ? selected.length + '/' + choices.length : undefined,
+  };
+}
+
 function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
   const TriggerIcon = props.inlineLabel ? PlayerIcon : Icon;
   const { label, hideLabel, triggerIcon, placeholder, className, choices, disabled } = props;
   const t = useMessages(), id = useId(), trigger = useRef<HTMLButtonElement>(null);
   const [opening, setOpening] = useState<Opening>();
   const pointer = useRef('');
-  const selected = choices.filter(item => props.multiple ? props.value.includes(item.value) : props.value === item.value);
-  const summary = selected.map(item => item.triggerLabel ?? item.label).join(', ');
+  const { text: summary, count } = choiceSummary(choices, props.multiple ? props.value : props.value === undefined ? [] : [props.value]);
   const custom = props.multiple && props.renderPanel;
   const dismiss = () => setOpening(undefined);
   const unavailable = disabled || !choices.some(item => !item.disabled);
@@ -224,7 +231,7 @@ function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
       {triggerIcon && <TriggerIcon name={triggerIcon} size={15} />}
       {!props.multiple && props.value !== undefined && props.renderIcon?.(props.value)}
       {props.inlineLabel && <span className="choice-kind" aria-hidden="true">{props.inlineLabel}</span>}
-      {props.multiple && selected.length > 1 && <bdi dir="ltr" className="choice-count" aria-hidden="true">{selected.length}/{choices.length}</bdi>}
+      {props.multiple && count && <bdi dir="ltr" className="choice-count" aria-hidden="true">{count}</bdi>}
       <span id={id + '-value'} className={props.iconOnly ? 'sr-only' : undefined} dir="auto">
         {summary || placeholder || t('common:choose')}{props.valueSuffix}
       </span>

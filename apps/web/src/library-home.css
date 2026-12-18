@@ -685,6 +685,7 @@ dialog.catalog-filter-modal[open] {
   grid-template-columns: minmax(0, 1fr) 64%; gap: var(--mm-space-sm);
 }
 .search-group-modal .catalog-filter-footer { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.search-group-modal[data-navigation] .library-page-title h2 { white-space: nowrap; }
 .search-group-modal .catalog-filter-fields { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
 .search-group-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-xs); }
 .search-group-row { display: flex; min-width: 0; align-items: center; gap: var(--mm-space-xs); }
@@ -694,9 +695,10 @@ dialog.catalog-filter-modal[open] {
   font-size: 14px; color: var(--mm-ink-secondary);
 }
 .search-group-row button:first-child {
-  flex: 1; justify-content: space-between; padding-inline: var(--mm-space-sm); color: var(--mm-ink);
+  flex: 1; justify-content: space-between; padding: 6px var(--mm-space-sm); color: var(--mm-ink); text-align: start;
 }
-.search-group-row bdi { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.search-group-row .mm-scope-item-title { font-weight: 600; }
+.search-group-row button:is(:focus-visible, [data-gamepad] :focus) .mm-scope-item-sub { color: inherit; }
 .search-group-row svg { flex: none; }
 .search-group-row button:hover { background-color: var(--mm-surface-3); }
 .search-group-row button:last-child:hover { color: var(--mm-status-err-fg); }

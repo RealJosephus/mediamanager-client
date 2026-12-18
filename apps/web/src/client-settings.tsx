@@ -395,12 +395,12 @@ export function ClientSettingsModal({
                   </p>}
                   <div className="mm-settings-card-head">
                     <h4>{t('home:aggregationGroups')}</h4>
-                    <button type="button" className="secondary" ref={createGroup} disabled={!groupChoices.length}
-                      onClick={() => setGroupDraft(newSearchGroup())}>
+                    <button type="button" className="secondary" ref={createGroup} aria-haspopup="dialog" disabled={!groupChoices.length}
+                      onClick={event => { event.currentTarget.focus({ preventScroll: true }); setGroupDraft(newSearchGroup()); }}>
                       <Icon name="plus" size={16} />{t('catalog:createGroup')}
                     </button>
                   </div>
-                  <SearchGroupList scope={searchScope} edit={setGroupDraft} onEmpty={() => createGroup.current?.focus()} />
+                  <SearchGroupList scope={searchScope} choices={groupChoices} edit={setGroupDraft} onEmpty={() => createGroup.current?.focus()} />
                 </section>
               )}
               {groupDraft && <SearchGroupEditor scope={searchScope} choices={groupChoices}

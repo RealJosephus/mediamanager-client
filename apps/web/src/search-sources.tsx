@@ -9,8 +9,8 @@ import type { SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Icon } from './icon';
 import { SourceSummary } from './source-summary';
-import { Confirmation, Modal } from './modal';
-import { AnchoredPopover, MultiChoiceMenu } from './selection-controls';
+import { Confirmation, DiscardChanges, Modal } from './modal';
+import { AnchoredPopover, choiceSummary, MultiChoiceMenu } from './selection-controls';
 
 export interface LocalSearchItem {
   key: string; title: string; group: 'songs' | 'books' | 'photos' | 'videos';
@@ -119,13 +119,18 @@ export function SearchGroupEditor({ initial, scope, choices, close }: GroupProps
   const t = useMessages(), input = useRef<HTMLInputElement>(null);
   const [original] = useState(() => ({ ...initial, members: initial.members.filter(id => choices.some(c => c.value === id)) }));
   const [draft, setDraft] = useState(original);
-  const changed = draft.name !== original.name || draft.members.length !== original.members.length ||
+  const changed = draft.name.trim() !== original.name.trim() || draft.members.length !== original.members.length ||
     draft.members.some(id => !original.members.includes(id));
   const [busy, saving] = useState(false), [error, fail] = useState(false);
-  const title = t(scope.custom.some(group => group.id === initial.id) ? 'catalog:editGroups' : 'catalog:createGroup');
-  const disabled = busy || !draft.name.trim() || !draft.members.length;
+  const [discard, ask] = useState(false);
+  const title = original.name ? t('fields:editEntry', { key: original.name }) : t('catalog:createGroup');
+  const disabled = busy || !changed || !draft.name.trim() || !draft.members.length;
   useLayoutEffect(() => { input.current?.focus(); }, []);
-  function back() { if (!busy) close(); }
+  function back() {
+    if (busy) return;
+    if (changed) ask(true);
+    else close();
+  }
   return <Modal title={title} navigation={{ icon: 'back', disabled: busy }} className="catalog-filter-modal search-group-modal"
     onCancel={back} dismissOnBackdrop={!busy && !changed}>
     <form className="catalog-filter-form" onSubmit={event => {
@@ -147,10 +152,11 @@ export function SearchGroupEditor({ initial, scope, choices, close }: GroupProps
         <button className="primary" disabled={disabled}>{t('home:save')}</button>
       </footer>
     </form>
+    {discard && <DiscardChanges onCancel={() => ask(false)} discard={close} />}
   </Modal>;
 }
 
-export function SearchGroupList({ scope, edit, onEmpty }: Pick<GroupProps, 'scope'> & {
+export function SearchGroupList({ scope, choices, edit, onEmpty }: GroupProps & {
   edit(group: SearchGroup): void; onEmpty(): void;
 }) {
   const t = useMessages(), [removing, remove] = useState<SearchGroup>();
@@ -166,13 +172,23 @@ export function SearchGroupList({ scope, edit, onEmpty }: Pick<GroupProps, 'scop
   }, [removing, onEmpty]);
   function close() { if (!busy) remove(undefined); }
   return <>
-    {!!scope.custom.length && <div ref={rows} className="search-group-list">{scope.custom.map(group => <div key={group.id} className="search-group-row">
-      <button type="button" title={group.name} onClick={() => edit(group)}>
-        <bdi>{group.name}</bdi><Icon name="edit" size={16} />
-      </button>
-      <button type="button" aria-label={t('catalog:removeGroup') + ' · ' + group.name} title={t('catalog:removeGroup')}
-        onClick={() => { fail(false); remove(group); }}><Icon name="trash" size={17} /></button>
-    </div>)}</div>}
+    {!!scope.custom.length && <div ref={rows} className="search-group-list">{scope.custom.map(group => {
+      const { count, text } = choiceSummary(choices, group.members);
+      const summary = text || t('catalog:selectSources');
+      return <div key={group.id} className="search-group-row">
+        <button type="button" title={group.name} aria-haspopup="dialog" aria-label={group.name} aria-description={summary}
+          onClick={event => { event.currentTarget.focus({ preventScroll: true }); edit(group); }}>
+          <span className="mm-scope-item-text">
+            <bdi className="mm-scope-item-title">{group.name}</bdi>
+            <bdi className="mm-scope-item-sub" title={summary}>{summary}</bdi>
+          </span>
+          {count && <bdi className="choice-count" dir="ltr">{count}</bdi>}
+          <Icon name="edit" size={16} />
+        </button>
+        <button type="button" aria-haspopup="dialog" aria-label={t('catalog:removeGroup') + ' · ' + group.name} title={t('catalog:removeGroup')}
+          onClick={event => { event.currentTarget.focus({ preventScroll: true }); fail(false); remove(group); }}><Icon name="trash" size={17} /></button>
+      </div>;
+    })}</div>}
     {removing && <Confirmation title={t('catalog:removeGroup')} busy={busy} onCancel={close} dismissOnBackdrop
       action={{ label: t('catalog:removeGroup'), danger: true, run: () => {
         saving(true); fail(false);
@@ -192,7 +208,7 @@ export function SearchSources({ trigger, scope, local, current, slots }: {
   trigger: RefObject<HTMLButtonElement | null>; scope: ReturnType<typeof useSearchScope>;
   local: boolean; current?: string; slots: readonly ConnectionSlot[];
 }) {
-  const t = useMessages(), [editing, edit] = useState(false), [draft, setDraft] = useState<SearchGroup>();
+  const t = useMessages(), [managing, manage] = useState(false), [draft, setDraft] = useState<SearchGroup>();
   const [open, show] = useState(false);
   const choices = searchChoices(scope, slots, local ? t('catalog:localFiles') : undefined);
   const active = choices.find(option => option.value === current);
@@ -224,22 +240,21 @@ export function SearchSources({ trigger, scope, local, current, slots }: {
     </div>}
     {open && <SearchFilter title={t('catalog:searchScope')} trigger={trigger} initial={scope.selected}
       choices={choices} active={active} defaults={scope.grouped} onApply={scope.applySources} onClose={() => show(false)}
-      manage={{ create: !scope.custom.length, editing, open() {
-        if (!scope.custom.length) setDraft(newSearchGroup());
-        edit(true);
+      manage={{ create: !scope.custom.length, editing: managing || !!draft, open() {
+        if (scope.custom.length) manage(true);
+        else setDraft(newSearchGroup());
       } }} />}
     {scope.failed && <p role="alert">{t('common:preferenceError')} <button onClick={() => void scope.reload()}>{t('common:retry')}</button></p>}
-    {draft ? <SearchGroupEditor initial={draft} scope={scope} choices={choices} close={() => {
-      if (!scope.custom.length) edit(false);
-      setDraft(undefined);
-    }} /> : editing && <Modal title={t('catalog:editGroups')} navigation={{ icon: 'back' }} className="catalog-filter-modal search-group-modal"
-      onCancel={() => edit(false)} dismissOnBackdrop>
+    {managing && <Modal title={t('catalog:editGroups')} navigation={{ icon: 'back' }} className="catalog-filter-modal search-group-modal"
+      onCancel={() => manage(false)} dismissOnBackdrop>
       <div className="catalog-filter-fields">
-        <SearchGroupList scope={scope} edit={setDraft} onEmpty={() => edit(false)} />
-        <button className="primary" disabled={!choices.length} onClick={() => setDraft(newSearchGroup())}>
+        <SearchGroupList scope={scope} choices={choices} edit={setDraft} onEmpty={() => manage(false)} />
+        <button className="primary" aria-haspopup="dialog" disabled={!choices.length}
+          onClick={event => { event.currentTarget.focus({ preventScroll: true }); setDraft(newSearchGroup()); }}>
           <Icon name="plus" size={16} />{t('catalog:createGroup')}
         </button>
       </div>
     </Modal>}
+    {draft && <SearchGroupEditor initial={draft} scope={scope} choices={choices} close={() => setDraft(undefined)} />}
   </div>;
 }
