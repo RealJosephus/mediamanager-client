@@ -273,8 +273,9 @@ export function controls(state, ui) {
       const url = row?.url || ui.bookmarkTarget || tab?.url;
       title = row ? tr('editBookmark') : tr('saveBookmark');
       forms.push(form('bookmark-' + (row?.id ?? tab?.tabId), [
-        field('title', tr('title'), row?.title || (url === tab?.url && tab?.title) || url, true, true),
-        field('url', tr('webAddress'), url), field('folder', tr('folder'), row?.folder, false),
+        { ...field('title', tr('title'), row?.title || (url === tab?.url && tab?.title) || url, true, true), invalid: tr('invalidBookmark') },
+        { ...field('url', tr('webAddress'), url), invalid: tr('invalidAddress') },
+        field('folder', tr('folder'), row?.folder, false),
       ], button('bookmark', tr('save'))));
       break;
     }

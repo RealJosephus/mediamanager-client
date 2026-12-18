@@ -3388,9 +3388,24 @@ test('native workspace covers a playing tab and restores its downloads after an 
   const lastBookmark = records.locator('.record-more').last();
   await lastBookmark.press('Enter');
   await page.locator('.record-actions').getByRole('button', { name: 'Edit', exact: true }).click();
-  await page.locator('.bookmark-editor').waitFor();
+  const bookmarkAddress = page.locator('.bookmark-editor input[name=url]');
+  const originalAddress = await bookmarkAddress.inputValue();
+  await bookmarkAddress.fill('file:///movie');
+  await bookmarkAddress.press('Enter');
+  await page.locator('.bookmark-editor [role=alert]').waitFor();
+  assert.equal(await bookmarkAddress.getAttribute('aria-invalid'), 'true');
+  await bookmarkAddress.fill(originalAddress);
   await page.keyboard.press('Escape');
   await lastBookmark.and(page.locator(':focus')).waitFor();
+  const folderPicker = page.locator('.space-sheet > header .record-folders .choice-trigger');
+  await folderPicker.click();
+  await page.getByRole('option', { name: /电影 & 剧集/ }).click();
+  await records.getByRole('button', { name: /Second folder/ }).first().waitFor({ state: 'detached' });
+  assert.equal(await records.locator('.record-open').count(), 1);
+  assert.match(await records.locator('.record-open').innerText(), /A < B/);
+  await folderPicker.click();
+  await page.getByRole('option', { name: 'All folders', exact: true }).click();
+  await records.locator('.record-open').nth(1).waitFor();
   const [bookmarksFile] = await Promise.all([page.waitForEvent('download'),
     transfer.getByRole('button', { name: 'Export bookmarks' }).click()]);
   const archive = await readFile(await bookmarksFile.path());

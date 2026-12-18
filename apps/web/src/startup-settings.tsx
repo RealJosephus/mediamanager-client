@@ -1,6 +1,6 @@
 import type { WorkspaceChrome } from '@mediamanager/plugin-sdk';
 import { useRef, useState } from 'react';
-import { BrowserAddressEditor } from './browser-address';
+import { BrowserAddressEditor, BrowserLocation } from './browser-address';
 import { Icon } from './icon';
 import { message as t } from '@mediamanager/i18n';
 import { ListItemTools, useListReorder } from './list-reorder';
@@ -58,17 +58,12 @@ export function StartupSettings({ startup, run }: { startup: Startup; run: Execu
       {!!pages.length && <ol className="list-rows" ref={list} aria-busy={busy}>{pages.map((item, index) => {
         const edit = () => setDraft({ page: item.url });
         const move = (to: number) => void change(index, to);
-        const scheme = item.url.startsWith('https://') ? 'https://' : '';
-        const split = item.url.indexOf('/', item.url.indexOf('://') + 3);
-        const host = item.url.slice(scheme.length, split < 0 ? undefined : split);
-        const path = split < 0 ? '' : item.url.slice(split);
         return <li key={item.url} {...reorder.row(index)}>
           {editing === item ? editor : <>
             {pages.length > 1 && reorder.handle(index, move, t('catalog:moveItem'))}
             <button type="button" className="start-page-link" title={item.url} aria-label={item.edit.label + ' ' + item.url}
               disabled={blocked} onClick={edit}>
-              <bdi dir="ltr"><span>{scheme && <span className="start-page-scheme">{scheme}</span>}{host}</span>
-                {path && path !== '/' && <span>{path}</span>}</bdi>
+              <BrowserLocation url={item.url} />
             </button>
             <ListItemTools title={item.url} disabled={blocked} edit={{ label: item.edit.label, icon: 'edit', run: edit }}
               move={{ labels: [item.up.label, item.down.label], ...reorder.moves(index, pages.length, move) }}

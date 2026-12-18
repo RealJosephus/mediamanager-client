@@ -3,6 +3,7 @@ import { message as t } from '@mediamanager/i18n';
 import { useDeviceFormats } from '@mediamanager/i18n/react';
 import type { WorkspaceAction, WorkspaceControls, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { BookmarkTransfer } from './bookmark-transfer';
+import { BrowserLocation } from './browser-address';
 import { formatTransferSize } from './download-size';
 import { MediaProgress } from './media-progress';
 import { Icon } from './icon';
@@ -159,14 +160,20 @@ function moveBetweenRecords(event: KeyboardEvent<HTMLDivElement>) {
 }
 
 export function RecordTools({ title, actions, run }: { title: string; actions: Actions; run: Execute }) {
+  if (!actions.length) return null;
+  const folders = actions.filter(action => action.id === 'folder');
   const tools = actions.filter(action => action.id !== 'folder');
-  if (!tools.length) return null;
   const clear = tools.length === 1 && tools[0]?.id === 'clearDownloads' && tools[0];
-  return <div className="record-tools">
-    {clear ? <button className="record-clear" type="button" disabled={clear.disabled}
-      onClick={() => void run(clear)}><Icon name="trash" size={16} />{clear.label}</button>
-      : <RecordMenu name={title} actions={tools} run={run} />}
-  </div>;
+  return <>
+    {!!folders.length && <ChoiceMenu className="record-folders" label={t('workspace:folders')} hideLabel triggerIcon="folder"
+      value={folders.findIndex(item => item.pressed)} choices={folders.map(({ label }, value) => ({ value, label }))}
+      onChange={index => void run(folders[index]!)} />}
+    {!!tools.length && <div className="record-tools">
+      {clear ? <button className="record-clear" type="button" disabled={clear.disabled}
+        onClick={() => void run(clear)}><Icon name="trash" size={16} />{clear.label}</button>
+        : <RecordMenu name={title} actions={tools} run={run} />}
+    </div>}
+  </>;
 }
 
 function recordScroller(list: HTMLElement) {
@@ -212,7 +219,7 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
   const bookmarks = new Map(kind === 'bookmarks' ? snapshot.bookmarks.map(item => [item.id, item] as const) : []);
   const downloads = new Map(kind === 'downloads' ? snapshot.downloads.map(item => [item.id, item] as const) : []);
   const filter = panel.forms?.find(form => form.submit.id === 'filter' && form.fields.length);
-  const folders = panel.actions.filter(action => action.id === 'folder');
+  const folder = panel.actions.find(action => action.id === 'folder' && action.pressed)?.payload?.name;
   const { results } = navigation;
   const focused = useRef<{ key: string; index: number }>(undefined);
   useLayoutEffect(() => {
@@ -227,15 +234,12 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
       list.closest('dialog')?.querySelector<HTMLElement>('header button');
     (next?.querySelector<HTMLElement>('button:enabled') ?? fallback)?.focus();
   }, [panel.rows]);
-  const folder = folders.findIndex(item => item.pressed);
   useLayoutEffect(() => {
     if (results.current) results.current.scrollTop = 0;
   }, [filter?.fields[0]?.value, folder]);
   let lastDay: string | undefined;
   return <div className="browser-records" onKeyDown={moveBetweenRecords}>
     {filter && <RecordFilter form={filter} run={run} />}
-    {!!folders.length && <ChoiceMenu label={t('workspace:folders')} hideLabel triggerIcon="folder" value={folder}
-      choices={folders.map(({ label }, value) => ({ value, label }))} onChange={index => void run(folders[index]!)} />}
     <div className="record-results" ref={results}>
       {panel.rows.map((row, index) => {
         const visit = visits.get(row.key), bookmark = bookmarks.get(row.key), file = downloads.get(row.key);
@@ -250,13 +254,16 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
         const mediaLabel = media && t(media === 'play' ? 'workspace:playFile' : 'workspace:readFile');
         const other = row.actions.filter(action => action !== open && !fileActions.includes(action));
         const size = file && formatTransferSize(file.receivedBytes, file.status === 'downloading' ? file.totalBytes : undefined, formatLocale);
+        const folderName = !folder && bookmark?.folder;
         const text = <>
           {visit ? <time>{clock.format(visit.visitedAt)}</time> :
             <Icon name={file ? file.playableInClient ? 'film' : 'file' : 'bookmark'} size={19} />}
           <span className="record-label">
             <bdi>{row.title}</bdi>
             {file && row.notes ? <small>{row.notes} · <bdi>{size}</bdi>{row.detail && <> · <bdi dir="ltr">{row.detail}</bdi></>}</small> :
-              <small>{bookmark?.folder && <><bdi>{bookmark.folder}</bdi> · </>}<bdi dir="ltr">{url ?? row.detail}</bdi></small>}
+              url ? <small className="record-location"><BrowserLocation url={url} />
+                {folderName && <> · <bdi>{folderName}</bdi></>}
+              </small> : <small dir="ltr">{row.detail}</small>}
             {file?.status === 'downloading' && <MediaProgress label={row.title} total={file.totalBytes} value={file.receivedBytes} />}
           </span>
         </>;

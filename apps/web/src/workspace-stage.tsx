@@ -15,6 +15,7 @@ import type { ActiveWorkspace, WorkspaceCatalog } from './native-workspace';
 import { VideoShaderControls, WorkspaceVideoShaderControls } from './video-shader-controls';
 import './workspace.css';
 import { WorkspaceFilters } from './workspace-filters';
+import { BookmarkEditor } from './browser-address';
 import { BookmarkTransfer } from './bookmark-transfer';
 import { BrowserRecords, RecordMenu, RecordTools, useRecordReturn } from './browser-records';
 
@@ -154,17 +155,7 @@ function ScriptImport({ url, profile, finish, load, run }: {
 
 function Fields({ form, run }: { form: WorkspaceForm; run: Execute }) {
   const values = useRef<Record<string, string>>({});
-  if (form.submit.id === 'bookmark') return <form className="bookmark-editor" autoComplete="off" onSubmit={event => {
-    event.preventDefault();
-    void run(form.submit, Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>);
-  }}>
-    {form.fields.map(field => <label key={field.name}>{field.label}
-      <input name={field.name} type={field.name === 'url' ? 'url' : 'text'} dir={field.name === 'url' ? 'ltr' : 'auto'}
-        required={field.required} defaultValue={field.value} autoFocus={field.focus} spellCheck={false}
-        autoCapitalize="off" autoCorrect="off" />
-    </label>)}
-    <button className="primary workspace-submit" type="submit" disabled={form.submit.disabled}>{form.submit.label}</button>
-  </form>;
+  if (form.submit.id === 'bookmark') return <BookmarkEditor form={form} run={run} />;
   return <form autoComplete="off" onSubmit={event => {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(event.currentTarget).entries()) as Record<string, string>;

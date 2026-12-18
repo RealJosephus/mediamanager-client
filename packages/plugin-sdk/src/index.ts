@@ -1292,7 +1292,7 @@ export interface WorkspaceAction {
 
 export interface WorkspaceForm {
   key: string;
-  fields: readonly { name: string; label: string; value?: string; required?: boolean; focus?: boolean; multiline?: boolean }[];
+  fields: readonly { name: string; label: string; value?: string; required?: boolean; focus?: boolean; multiline?: boolean; invalid?: string }[];
   submit: WorkspaceAction;
 }
 

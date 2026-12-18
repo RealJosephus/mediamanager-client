@@ -1,7 +1,7 @@
-import type { WorkspaceAction } from '@mediamanager/plugin-sdk';
+import type { WorkspaceAction, WorkspaceForm } from '@mediamanager/plugin-sdk';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { message as t } from '@mediamanager/i18n';
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type ComponentProps } from 'react';
 import { revealSettingsEditor } from './settings-editor';
 import type { Execute } from './workspace-chrome';
 
@@ -14,6 +14,57 @@ function webAddress(text: string) {
     const url = new URL(value);
     if (!url.username && !url.password && url.href.length <= 32768) return url.href;
   } catch { /* The field reports the localized validation error. */ }
+}
+
+// Narrow rows can omit HTTPS, but always show non-secure schemes and ports.
+export function BrowserLocation({ url }: { url: string }) {
+  const scheme = url.startsWith('https://') ? 'https://' : '';
+  const split = url.indexOf('/', url.indexOf('://') + 3);
+  const host = url.slice(scheme.length, split < 0 ? undefined : split);
+  const path = split < 0 ? '' : url.slice(split);
+  return <bdi className="browser-location" dir="ltr"><span>{scheme && <span className="address-scheme">{scheme}</span>}{host}</span>
+    {path && path !== '/' && <span>{path}</span>}</bdi>;
+}
+
+function BrowserField({ id, error, type, ...props }: ComponentProps<'input'> & { id: string; error?: string }) {
+  return <>
+    <input id={id} type={type} dir={type === 'url' ? 'ltr' : 'auto'} inputMode={type === 'url' ? 'url' : undefined}
+      spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off" aria-invalid={!!error}
+      aria-describedby={error ? id + '-error' : undefined} {...props} />
+    {error && <span role="alert" id={id + '-error'}>{error}</span>}
+  </>;
+}
+
+export function BookmarkEditor({ form, run }: { form: WorkspaceForm; run: Execute }) {
+  const id = useId();
+  const [problem, setProblem] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  return <form className="bookmark-editor" autoComplete="off" noValidate onSubmit={async event => {
+    event.preventDefault();
+    if (busy || form.submit.disabled) return;
+    const node = event.currentTarget;
+    const data = Object.fromEntries(new FormData(node)) as Record<string, string>;
+    const url = webAddress(data.url ?? '');
+    if (!data.title?.trim() || !url) {
+      const field = !data.title?.trim() ? 'title' : 'url';
+      setProblem(field);
+      const input = node.elements.namedItem(field);
+      if (input instanceof HTMLInputElement) input.focus();
+      return;
+    }
+    setBusy(true);
+    try { await run(form.submit, { ...data, url }); }
+    finally { setBusy(false); }
+  }}>
+    {form.fields.map(field => <div key={field.name} ref={revealSettingsEditor}>
+      <label htmlFor={id + field.name}>{field.label}</label>
+      <BrowserField id={id + field.name} name={field.name} type={field.name === 'url' ? 'url' : 'text'}
+        required={field.required} defaultValue={field.value} autoFocus={field.focus} readOnly={busy}
+        error={problem === field.name ? field.invalid ?? t('workspace:invalidAddress') : undefined}
+        onChange={() => { if (problem === field.name) setProblem(undefined); }} />
+    </div>)}
+    <button className="primary workspace-submit" type="submit" disabled={busy || form.submit.disabled}>{form.submit.label}</button>
+  </form>;
 }
 
 export function BrowserAddressEditor({ label, value, submit, run, placeholder, invalid, cancel, save, conflict, close }: {
@@ -48,9 +99,8 @@ export function BrowserAddressEditor({ label, value, submit, run, placeholder, i
     }}>
     <label htmlFor={id}>{label}</label>
     <div>
-      <input id={id} ref={input} type="url" inputMode="url" dir="ltr" spellCheck={false} autoCorrect="off" autoCapitalize="off"
-        autoComplete="off" autoFocus={!!close} placeholder={placeholder ?? 'https://'} value={text} readOnly={busy}
-        aria-invalid={!!error} aria-describedby={error ? id + '-error' : undefined}
+      <BrowserField id={id} ref={input} type="url" error={error} autoFocus={!!close}
+        placeholder={placeholder ?? 'https://'} value={text} readOnly={busy}
         onFocus={event => {
           if (!close || draft !== undefined) return;
           const field = event.currentTarget;
@@ -61,7 +111,6 @@ export function BrowserAddressEditor({ label, value, submit, run, placeholder, i
           });
         }}
         onChange={event => { setError(''); setDraft(event.currentTarget.value); }} />
-      {error && <span role="alert" id={id + '-error'}>{error}</span>}
       {editing && <div>
         <button type="button" className="secondary" disabled={busy} onClick={() => finish()}>{cancel ?? t('common:cancel')}</button>
         <button type="submit" className="primary" disabled={busy || !!close && (!text.trim() || text.trim() === value)}>{save ?? submit.label}</button>

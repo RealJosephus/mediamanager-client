@@ -23,7 +23,7 @@
 .start-page-link bdi > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .start-page-link bdi > span + span { font-size: 13px; font-weight: 400; color: var(--mm-ink-secondary); }
 @container list-rows (width < 340px) {
-  .start-page-scheme { display: none; }
+  .address-scheme { display: none; }
 }
 .workspace .startup-settings .start-page-link:hover:enabled { background: var(--mm-surface-2); }
 .start-page-buttons { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-block-start: 10px; }

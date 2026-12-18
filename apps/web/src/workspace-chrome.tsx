@@ -96,7 +96,10 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
       if (guard && dirty.current && (event.target as Element).closest('[data-dismiss]')) {
         event.preventDefault(); event.stopPropagation(); ask(true);
       }
-    }} onInput={() => { dirty.current = true; }}
+    }} onInput={event => {
+      const form = (event.target as Element).closest('.bookmark-editor');
+      dirty.current = !form || [...form.querySelectorAll('input')].some(field => field.value !== field.defaultValue);
+    }}
     onCancel={event => { event.stopPropagation(); event.preventDefault(); dismiss(); }}
     onClick={event => {
       if (event.target !== ref.current) return;

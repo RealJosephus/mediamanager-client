@@ -1,7 +1,7 @@
 // Reveal the actions or matching results as well as the field when the keyboard opens.
 export function revealSettingsEditor(editor: HTMLElement | null) {
   if (!editor) return;
-  const page = editor.closest('.browser-setting-page');
+  const page = editor.closest('.browser-setting-page, [data-scroll]');
   const reveal = () => {
     if (!editor.matches(':focus-within')) return;
     const short = page && page.clientHeight < editor.offsetHeight;

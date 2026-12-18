@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { message as t } from '@mediamanager/i18n';
 import type { WorkspaceAction, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { bookmarkHtml, readBookmarks, type BookmarkPreview } from './bookmark-file';
@@ -17,6 +17,11 @@ export function BookmarkTransfer({ snapshot, action, run }: {
   const [preview, show] = useState<{ name: string; data: BookmarkPreview }>();
   const [feedback, report] = useState<{ text: string; error?: boolean }>();
   const [pending, busy] = useState(false);
+  useEffect(() => {
+    if (!feedback || feedback.error) return;
+    const timer = window.setTimeout(() => report(undefined), 5000);
+    return () => clearTimeout(timer);
+  }, [feedback]);
   useLayoutEffect(() => {
     if (summary.current) return observeScrollEdges(summary.current);
   }, [preview]);
