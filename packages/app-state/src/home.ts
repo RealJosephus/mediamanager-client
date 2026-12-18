@@ -242,19 +242,16 @@ export function appendCards(existing: readonly SourceMediaCard[], incoming: Sour
   return { ...incoming, entries: [...cards.values()] };
 }
 
-type Load = { model?: OrderedPresentation; error?: string; retrying?: boolean; structure?: SourceHomeView[] };
+type Load = { model?: OrderedPresentation; error?: { code: string; revision: string }; structure?: SourceHomeView[] };
 type HomeState = { scope: string; accounts: Map<string, Load>; pages: Map<string, HomePage> };
 
 function reason(error: unknown) {
   return error instanceof Error ? error.message : 'unavailable';
 }
 
-function refreshingAccounts(previous: Map<string, Load>) {
-  const accounts = new Map(previous);
-  for (const [slotId, entry] of accounts) {
-    if (entry.error && !entry.model) accounts.set(slotId, { ...entry, retrying: true });
-  }
-  return accounts;
+function failedAccount(slot: ConnectionSlot, error: NonNullable<Load['error']>, revision: string) {
+  // The new revision renders before its read effect runs. Keep retry disabled through that handoff.
+  return { ...slot, error: error.code, retrying: error.revision !== revision };
 }
 
 export function useLibraryHome(client: HomeClient | undefined, scope: Scope, options: SourcePresentationRequest, version: string,
@@ -297,10 +294,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     // is already building its replacement presentation.
     refreshing.current = new Set(slots.map(slot => slot.slotId));
     stale.current = background ? new Set(snapshot.pages.keys()) : new Set();
-    setState(prev => {
-      if (prev.scope !== key) return initial;
-      return { ...prev, accounts: refreshingAccounts(prev.accounts) };
-    });
+    setState(prev => prev.scope === key ? prev : initial);
     if (!client) return;
     function put(slotId: string, value: Load) {
       if (epoch.current !== id) return;
@@ -310,7 +304,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
         const previous = prev.accounts.get(slotId);
         // Preserve already-rendered sections if a background revalidation fails transiently,
         // except for auth/config errors that require user recovery.
-        if (value.error && previous?.model && value.error !== 'unauthorized' && value.error !== 'forbidden' && value.error !== 'configuration-changed') {
+        if (value.error && previous?.model && !['unauthorized', 'forbidden', 'configuration-changed'].includes(value.error.code)) {
           return prev;
         }
         return { ...prev, accounts: new Map(prev.accounts).set(slotId, value) };
@@ -321,17 +315,17 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     // candidates as the grid, even when servers collate titles differently.
     const request = scope.merged && slots.length > 1 ? { ...options, videoShelfLimit: catalogPageSize } : options;
     for (const { slotId } of slots) {
-      if (scope.unavailable.includes(slotId)) { put(slotId, { error: 'unavailable' }); continue; }
+      if (scope.unavailable.includes(slotId)) { put(slotId, { error: { code: 'unavailable', revision } }); continue; }
       if (!background) void client.homeStructure(slotId, options.television, scope.merged).then(structure => put(slotId, { structure }), () => {});
       void client.presentation(slotId, request, scope.merged).then(
-        model => put(slotId, { model }), error => put(slotId, { error: reason(error) }));
+        model => put(slotId, { model }), error => put(slotId, { error: { code: reason(error), revision } }));
     }
     return () => { ++epoch.current; };
   }, [initial, revision]);
 
   const layout = useMemo(() => {
     const accounts: AccountHome[] = [];
-    const failed: (ConnectionSlot & { error: string; retrying?: boolean })[] = [];
+    const failed: ReturnType<typeof failedAccount>[] = [];
     const pending: ConnectionSlot[] = [];
     const views: CatalogView[] = [];
     for (const slot of slots) {
@@ -341,7 +335,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
         const account = { slot, model: overrides ? { ...loaded.model, libraryOrders: overrides } : loaded.model };
         accounts.push(account);
         for (const view of loaded.model.library.views) views.push({ ...account, view });
-      } else if (loaded?.error) failed.push({ ...slot, error: loaded.error, retrying: loaded.retrying });
+      } else if (loaded?.error) failed.push(failedAccount(slot, loaded.error, revision));
       else pending.push(slot);
     }
     const preferred = scope.merged ? scope.preferredSlotId : scope.activeSlotId;
@@ -350,7 +344,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     const plans = template ? homeRows(accounts, template, scope.merged, { movies: movies.value, series: series.value }) : [];
     return { accounts, views, failed, pending, template, plans,
       structure: current.accounts.get(preferred ?? '')?.structure ?? [] };
-  }, [current.accounts, initial, movies.value, series.value, changes]);
+  }, [current.accounts, initial, movies.value, series.value, changes, revision]);
 
   function saveOrder(views: readonly CatalogView[], choice: LibraryOrder) {
     const first = views[0]?.view;
@@ -381,7 +375,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
         if (epoch.current !== id || prev.scope !== key ||
             prev.accounts.get(source.slot.slotId)?.model?.revision !== source.model.revision) return prev;
         if (page.failed === 'unauthorized' || page.failed === 'forbidden' || page.failed === 'configuration-changed') {
-          return { ...prev, accounts: new Map(prev.accounts).set(source.slot.slotId, { error: page.failed }) };
+          return { ...prev, accounts: new Map(prev.accounts).set(source.slot.slotId, { error: { code: page.failed, revision } }) };
         }
         return { ...prev, pages: new Map(prev.pages).set(source.key, page) };
       });
@@ -442,7 +436,7 @@ export type LibraryHome = ReturnType<typeof useLibraryHome>;
 
 /** Search all signed-in accounts without fetching their home rails or changing the active library. */
 export function useSearchLibrary(home: LibraryHome, client: HomeClient, enabled: boolean): LibraryHome {
-  const { scope } = home;
+  const { scope, presentationRevision: revision } = home;
   const slots = scope.slots.filter(slot => enabled && !scope.merged && slot.slotId !== scope.activeSlotId &&
     slot.enabled && slot.playable && !slot.isApiKeyAdmin && slot.capabilities.includes('search'));
   const key = JSON.stringify([home.key, slots]);
@@ -450,21 +444,20 @@ export function useSearchLibrary(home: LibraryHome, client: HomeClient, enabled:
   const results = result?.key === key ? result.accounts : undefined;
   useEffect(() => {
     let active = true;
-    if (slots.length) setResult(prev => prev?.key === key ? { key, accounts: refreshingAccounts(prev.accounts) } : prev);
     for (const slot of slots) {
       const put = (value: Load) => { if (active) setResult(prev => ({ key, accounts: new Map(prev?.key === key ? prev.accounts : []).set(slot.slotId, value) })); };
-      if (scope.unavailable.includes(slot.slotId)) { put({ error: 'unavailable' }); continue; }
-      void client.presentation(slot.slotId, home.options).then(model => put({ model }), error => put({ error: reason(error) }));
+      if (scope.unavailable.includes(slot.slotId)) { put({ error: { code: 'unavailable', revision } }); continue; }
+      void client.presentation(slot.slotId, home.options).then(model => put({ model }), error => put({ error: { code: reason(error), revision } }));
     }
     return () => { active = false; };
-  }, [key, client, home.presentationRevision]);
+  }, [key, client, revision]);
   if (!slots.length) return home;
   const extras = slots.flatMap(slot => { const model = results?.get(slot.slotId)?.model; return model ? [{ slot, model }] : []; });
   return { ...home, key, accounts: [...home.accounts, ...extras],
     pending: [...home.pending, ...slots.filter(slot => !results?.has(slot.slotId))],
     failed: [...home.failed, ...slots.flatMap(slot => {
       const loaded = results?.get(slot.slotId);
-      return loaded?.error ? [{ ...slot, error: loaded.error, retrying: loaded.retrying }] : [];
+      return loaded?.error ? [failedAccount(slot, loaded.error, revision)] : [];
     })],
     views: [...home.views, ...extras.flatMap(account => account.model.library.views.map(view => ({ ...account, view })))] };
 }

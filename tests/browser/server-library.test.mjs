@@ -4738,6 +4738,12 @@ test('restores a filtered home, browses the selected library and renews an expir
   await page.reload();
   const reconnect = button('Reconnect');
   await reconnect.waitFor();
+  const pendingChanges = await reconnect.evaluateHandle(node => {
+    const changes = [];
+    const observer = new MutationObserver(records => changes.push(...records.map(change => change.oldValue)));
+    observer.observe(node, { attributes: true, attributeFilter: ['aria-disabled'], attributeOldValue: true });
+    return () => { observer.disconnect(); return changes; };
+  });
   const hold = Promise.withResolvers();
   holdRecovery = hold.promise;
   try {
@@ -4745,6 +4751,9 @@ test('restores a filtered home, browses the selected library and renews an expir
     await page.locator('.source-actions [aria-disabled=true]:focus').waitFor();
   } finally { hold.resolve(); holdRecovery = undefined; }
   await reconnect.and(page.locator(':focus')).waitFor();
+  assert.deepEqual(await pendingChanges.evaluate(finish => finish()), [null, 'true'],
+    'Reconnect stays disabled from restoring the session through loading the library');
+  await pendingChanges.dispose();
   offline = false;
   await reconnect.press('Enter');
   await button('Cinema').waitFor();
