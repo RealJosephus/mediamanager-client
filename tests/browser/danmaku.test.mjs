@@ -380,6 +380,18 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await layer.waitFor();
   await panel.getByLabel('Open comment XML').setInputFiles(commentFile('Extra.xml'));
   await panel.getByRole('button', { name: 'Comment file Extra.xml', exact: true }).waitFor();
+  await closePanel(page);
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.down('Space');
+  await page.waitForFunction(() => document.querySelector('.stage video').playbackRate === 2);
+  await openPanel(page, 'comments');
+  await page.waitForFunction(() => document.querySelector('.stage video').playbackRate === 1);
+  await page.keyboard.up('Space');
+  assert.equal(await video.evaluate(element => element.paused), false);
+  await closePanel(page);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
   assert.deepEqual(errors, []);
 
   await t.test('signs requests, follows HTTPS delivery and reuses the SQLite cache on LAN without SubtleCrypto', async t => {

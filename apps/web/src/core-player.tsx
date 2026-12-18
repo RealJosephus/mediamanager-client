@@ -115,14 +115,7 @@ function useTransportKeys({ embedded, state, settings, levels, mediaId, video, c
   const toolbar = useRef<HTMLDivElement>(null);
   const pending = useRef<{ source: TransportProps['mediaId'] | TransportProps['video']; at: number; target: number; expires: number } | null>(null);
   const space = useRef<{ timer: number; release?: () => void } | undefined>(undefined);
-  const endSpace = useEffectEvent((toggle: boolean) => {
-    const press = space.current;
-    if (!press) return;
-    space.current = undefined;
-    window.clearTimeout(press.timer);
-    if (press.release) press.release();
-    else if (toggle) onToggle();
-  });
+  const tapSpace = useEffectEvent(onToggle);
   const held = useEffectEvent(() => {
     const press = space.current;
     if (press && !state.paused && !state.ended && !document.hidden) {
@@ -131,11 +124,21 @@ function useTransportKeys({ embedded, state, settings, levels, mediaId, video, c
     }
   });
   useEffect(() => {
-    const cancel = () => endSpace(false);
+    // Focus can change synchronously while a drawer is rendering. Cancellation
+    // only needs the pending press, never the current render's playback callback.
+    const cancel = () => {
+      const press = space.current;
+      if (!press) return;
+      space.current = undefined;
+      window.clearTimeout(press.timer);
+      press.release?.();
+    };
     const release = (event: KeyboardEvent) => {
       if (event.key !== ' ' || !space.current) return;
       event.preventDefault();
-      endSpace(!event.isComposing && !document.hidden && document.hasFocus());
+      const tapped = !space.current.release;
+      cancel();
+      if (tapped && !event.isComposing && !document.hidden && document.hasFocus()) tapSpace();
     };
     window.addEventListener('keyup', release, true);
     window.addEventListener('blur', cancel);
