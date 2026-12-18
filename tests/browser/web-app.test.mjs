@@ -386,7 +386,7 @@ test('local file controls stay on one row with distinct touch targets in both di
   await bar.getByRole('button', { name: 'Open files' }).waitFor();
   assert.deepEqual(await bar.locator('button').evaluateAll(nodes => nodes.map(node => node.ariaLabel)),
     ['Open stream URL', 'Media library', 'Open folder', 'Open files']);
-  for (const [width, dir] of [[320, 'ltr'], [354, 'rtl'], [640, 'ltr'], [1024, 'rtl'], [1280, 'ltr']]) {
+  for (const [width, dir] of [[274, 'ltr'], [274, 'rtl'], [320, 'ltr'], [354, 'rtl'], [640, 'ltr'], [1024, 'rtl'], [1280, 'ltr']]) {
     await page.setViewportSize({ width, height: 720 });
     await page.evaluate(dir => {
       document.documentElement.dir = dir;
@@ -401,12 +401,18 @@ test('local file controls stay on one row with distinct touch targets in both di
             document.elementFromPoint(x + dx, y + dy)?.closest('button') === button);
       });
       const peer = top.querySelector('.mm-brand-capsule-peer'), label = peer.querySelector('bdi');
-      return { height: top.offsetHeight, fits: top.scrollWidth <= top.clientWidth && label.scrollWidth <= label.clientWidth,
-        touches, label: label.innerText, description: peer.getAttribute('aria-description') };
+      return { height: top.offsetHeight, fits: top.scrollWidth <= top.clientWidth && label.scrollWidth <= label.clientWidth &&
+          document.documentElement.scrollWidth <= innerWidth,
+        touches, label: label.clientWidth ? label.innerText : '', description: peer.getAttribute('aria-description') };
     });
     assert.deepEqual(result, { height: 48, fits: true, touches: true,
-      label: width < 640 ? 'Files' : 'Local media', description: 'Local media' }, width + ' ' + dir);
+      label: width < 300 ? '' : width < 640 ? 'Files' : 'Local media', description: 'Local media' }, width + ' ' + dir);
   }
+  await page.setViewportSize({ width: 1440, height: 670 });
+  assert.ok(await page.locator('.now > .stage').evaluate(stage => {
+    const box = stage.getBoundingClientRect();
+    return box.bottom <= innerHeight && Math.abs(box.left + box.right - innerWidth) < 2;
+  }));
   await bar.getByRole('button', { name: 'Open stream URL' }).click();
   await page.getByLabel('HTTP or HTTPS stream URL').waitFor();
 });
@@ -474,6 +480,14 @@ test('a failed local file leaves its queue and recovery actions in reach', async
   await page.getByRole('button', { name: 'Harbour.webm' }).click();
   await page.waitForFunction(() => document.querySelector('.surface video')?.currentTime > 0);
   assert.equal(await page.locator('.mm-player-error-card').count(), 0);
+  for (const [width, height] of [[568, 260], [274, 420]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(() => {
+      const stage = document.querySelector('.now > .stage'), controls = stage?.querySelector('.controls');
+      return stage?.clientWidth === innerWidth && document.documentElement.scrollHeight <= innerHeight &&
+        controls?.getBoundingClientRect().bottom <= innerHeight;
+    });
+  }
 });
 
 test('walks dropped directories across batches and preserves the queue after rejected selections', async t => {

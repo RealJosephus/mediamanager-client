@@ -165,7 +165,20 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
     width: 100%; aspect-ratio: var(--video-aspect, 16 / 9);
     max-height: max(168px, calc(100dvh - 100px - var(--safe-top, 0px) - var(--safe-bottom)));
   }
-  .now > .stage { max-height: max(168px, calc(100dvh - 76px - var(--safe-top, 0px) - var(--safe-bottom))); }
+}
+.now > .stage:not([data-immersive]) {
+  --available-height: calc(100dvh - var(--bar-top) - var(--mm-bar-top, 48px) - var(--stage-gap) - max(var(--safe-bottom), 24px));
+  max-height: var(--available-height); margin-inline: auto;
+}
+@media (max-width: 639px) {
+  .content:has(.now > .stage:not([hidden],[data-recovery])):not(:has(.audio-backdrop)) { --stage-gap: 0px; }
+  .now > .stage:not([data-immersive],[data-recovery]):not(:has(> .audio-backdrop)) {
+    width: calc(100% + 2 * var(--gutter)); margin-inline: calc(-1 * var(--gutter));
+  }
+}
+@media (max-height: 300px) {
+  .app:has(.now:only-child > .stage:not([hidden],[data-recovery])) { padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .content:has(.now > .stage:not([hidden],[data-recovery])) { --stage-gap: 0px; }
 }
 :root:has(.stage[data-immersive]), body:has(.stage[data-immersive]) {
   overflow: hidden; overscroll-behavior: none;
@@ -284,7 +297,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .playback-backdrop > img { width: 100%; height: 100%; object-fit: cover; filter: brightness(.62); }
 .now > .stage:not([data-immersive]):has(> .audio-backdrop) {
   aspect-ratio: auto; overflow: clip; border-radius: var(--mm-radius-xxl);
-  height: min(840px, 100dvh - var(--safe-top, 0px) - var(--mm-bar-top, 48px) - var(--stage-gap) - max(var(--safe-bottom), 24px));
+  height: min(840px, var(--available-height));
 }
 .playback-backdrop.audio-backdrop {
   container-type: size; display: grid; place-items: center;

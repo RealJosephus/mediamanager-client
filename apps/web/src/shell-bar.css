@@ -234,6 +234,19 @@
 }
 @container file-bar (max-width: 312px) {
   .mm-brand-capsule-peer { padding-inline: 5px; gap: 2px; }
+  .top > .mm-brand-capsule:has(+ .file-actions > :nth-child(4)) { min-width: 81px; padding-inline: 0; }
+  .top .mm-brand-capsule-home::after { inset-inline: -6px; }
+  .top .mm-brand-capsule-sep { margin-inline: 3px; }
+  .top .mm-brand-capsule-peer { min-width: 38px; }
+}
+@media (max-width: 303px) {
+  .top.mm-topbar:has(.file-actions > :nth-child(4)) {
+    --shell-inset: 6px; gap: 6px;
+  }
+}
+@container file-bar (max-width: 283px) {
+  .top .mm-brand-capsule-peer:has(.scope-short) { justify-content: center; }
+  .top .mm-brand-capsule-label:has(.scope-short) { display: none; }
 }
 /* The positioning box excludes the pill's one-pixel border on each side.
    Expand 32px to 44px without crossing the adjacent button's hit area. */
