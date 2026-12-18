@@ -3228,6 +3228,42 @@ test('a standalone discovery source has a searchable home, real details and seas
   await page.setViewportSize({ width: 375, height: 700 });
   await page.waitForFunction(() => document.querySelector('.home-bar nav').getBoundingClientRect().top > 600);
   await caption(null);
+  await page.setViewportSize({ width: 274, height: 488 });
+  const switchLanguage = async (label, locale) => {
+    await page.locator('.home-bar .app-settings').click();
+    await page.locator('.mm-settings-section:visible').click();
+    await page.locator('.mm-settings-tab:visible').filter({ hasText: label }).click();
+    await page.locator('dialog[open] .choice-trigger:visible').first().click();
+    await page.getByRole('option').filter({ hasText: locale }).click();
+    await page.waitForFunction(value => document.documentElement.lang === value, locale);
+    await page.keyboard.press('Escape');
+    await page.locator('dialog[open]').waitFor({ state: 'hidden' });
+  };
+  await switchLanguage('Language and region', 'es-ES');
+  await trending.locator('.trend-window').waitFor();
+  await page.waitForFunction(() => {
+    const nav = document.querySelector('.home-bar nav');
+    const heading = document.querySelector('[data-discovery=trending] h2');
+    const period = document.querySelector('.trend-window');
+    return nav && !nav.hasAttribute('data-icons') && heading && period && period.scrollWidth <= period.clientWidth &&
+      heading.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(heading).lineHeight)) &&
+      [...nav.querySelectorAll('button')].every(button => {
+        const bounds = button.getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(button.lastChild);
+        const label = text.getBoundingClientRect();
+        return bounds.width >= 44 && bounds.left >= 0 && bounds.right <= innerWidth && label.width > 0 &&
+          label.left >= bounds.left + 3 && label.right <= bounds.right - 3;
+      });
+  });
+  await page.setViewportSize({ width: 218, height: 488 });
+  const icons = page.locator('.home-bar nav[data-icons]');
+  await icons.waitFor();
+  assert.ok(await icons.locator('button').evaluateAll(nodes => nodes.every(node => node.title)));
+  await page.setViewportSize({ width: 375, height: 700 });
+  await icons.waitFor({ state: 'detached' });
+  await switchLanguage('Idioma y región', 'en-US');
+  await card('Daily show').waitFor();
   await page.setViewportSize(originalViewport);
   assert.deepEqual(await trending.locator('.card-caption bdi').allTextContents(), ['Daily show', 'Daily film']);
   assert.equal(await trending.locator('.card-caption small').first().textContent(), '2021');

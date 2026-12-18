@@ -178,17 +178,17 @@ function HomeContent({ home, actions, hero, edit, open, manage, browse, resolveR
   </>;
 }
 
-// A small desktop window still has a draggable title bar. Measure the real
-// labels, source picker and actions before moving any navigation to the bottom.
+// Measure translated labels for both the draggable desktop title bar and the bottom navigation.
 function useTitleNavigation() {
   const ref = useRef<HTMLElement>(null);
   const desktop = useWindowCaption();
   useLayoutEffect(() => {
     const header = ref.current;
     const nav = header?.querySelector('nav');
-    if (!desktop || !header || !nav) return;
+    if (!header || !nav) return;
     const reset = () => {
       delete header.dataset.inlineNav;
+      delete nav.dataset.icons;
       for (const button of nav.querySelectorAll('button[data-compact-label]')) {
         button.removeAttribute('title');
         button.removeAttribute('data-compact-label');
@@ -196,30 +196,41 @@ function useTitleNavigation() {
     };
     const update = () => {
       reset();
-      if (window.innerWidth < 640 || !header.clientWidth) return;
+      if (!header.clientWidth) return;
       const buttons = [...nav.querySelectorAll('button')];
-      for (const mode of ['labels', 'icons']) {
-        header.dataset.inlineNav = mode;
-        const first = buttons[0]?.getBoundingClientRect(), last = buttons.at(-1)?.getBoundingClientRect();
-        if (!first || !last) return;
-        const width = Math.max(first.right, last.right) - Math.min(first.left, last.left);
-        if (width + 36 > nav.clientWidth) continue;
-        if (mode === 'icons') for (const button of buttons) {
+      const labelIcons = () => {
+        for (const button of buttons) {
           if (button.title) continue;
-          button.title = button.textContent ?? '';
+          button.title = button.getAttribute('aria-label') ?? button.textContent ?? '';
           button.dataset.compactLabel = '';
         }
-        return;
+      };
+      if (desktop && window.innerWidth >= 640) {
+        for (const mode of ['labels', 'icons']) {
+          header.dataset.inlineNav = mode;
+          const first = buttons[0]?.getBoundingClientRect(), last = buttons.at(-1)?.getBoundingClientRect();
+          if (!first || !last) return;
+          const width = Math.max(first.right, last.right) - Math.min(first.left, last.left);
+          if (width + 36 > nav.clientWidth) continue;
+          if (mode === 'icons') labelIcons();
+          return;
+        }
+        reset();
       }
-      reset();
+      if (getComputedStyle(nav).position === 'fixed' && nav.scrollWidth > nav.clientWidth) {
+        nav.dataset.icons = '';
+        labelIcons();
+      }
     };
     const sizes = new ResizeObserver(update);
     sizes.observe(header);
     for (const child of header.children) if (child !== nav) sizes.observe(child);
     const labels = new MutationObserver(update);
     labels.observe(nav, { subtree: true, childList: true, characterData: true });
+    document.fonts.addEventListener('loadingdone', update);
     update();
     return () => {
+      document.fonts.removeEventListener('loadingdone', update);
       sizes.disconnect();
       labels.disconnect();
       reset();

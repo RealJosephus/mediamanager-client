@@ -1220,8 +1220,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const openLive = !groupPlaying && liveSlots.length ? navigate(() => setLiveOpen(true)) : undefined;
   const selectedSection = subpage ?? section;
   const videoSections = mediaSlots.length > 0 && <>
-    <button aria-current={selectedSection === 'movies' ? 'page' : undefined} disabled={busy}
-      onClick={navigate(() => browseMovies(search, 0, false))}><Icon name="film" size={17} />{t('library:allMovies')}</button>
+    <button aria-current={selectedSection === 'movies' ? 'page' : undefined} disabled={busy} aria-label={t('library:allMovies')}
+      onClick={navigate(() => browseMovies(search, 0, false))}><Icon name="film" size={17} />{t(discovery ? 'library:movies' : 'library:allMovies')}</button>
     {hasPersonalFeed && <button aria-current={selectedSection === 'resume' ? 'page' : undefined} disabled={busy}
       onClick={navigate(() => browseMovies(search, 0, true))}><Icon name="history" size={17} />{t('library:continueWatching')}</button>}
     <button aria-current={selectedSection === 'shows' ? 'page' : undefined} disabled={busy}
