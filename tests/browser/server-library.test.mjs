@@ -2602,12 +2602,16 @@ test('search keeps profile tiles aligned and offers a way out of empty filters',
 test('switching to local photos reveals matches and returning restores the library type filter', async t => {
   const { page, button } = await openSearchCatalog(t);
   await page.setViewportSize({ width: 320, height: 568 });
+  await button('Files').click();
+  const choose = page.waitForEvent('filechooser');
+  await button('Choose files').click();
   const image = new PNG({ width: 16, height: 9 });
   image.data.fill(255);
-  await page.getByLabel('Media files', { exact: true }).setInputFiles({
+  await (await choose).setFiles({
     name: 'North shore.png', mimeType: 'image/png', buffer: PNG.sync.write(image),
   });
   await button('Back to photos').click();
+  await button('Media library').click();
   await button('Search').click();
   const input = page.getByRole('searchbox');
   await input.fill('North');
