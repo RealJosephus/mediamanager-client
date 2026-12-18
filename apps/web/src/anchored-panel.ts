@@ -1,4 +1,4 @@
-import { visibleHeight } from './window-appearance';
+import { dialogHeight, visibleHeight } from './window-appearance';
 
 /** Scroll just this list, even during a scaled popover transition. */
 export function centerScrollItem(list: HTMLElement, item: Element) {
@@ -64,7 +64,7 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     const menu = nested?.dataset.menu ?? panel.dataset.menu;
     const target = stage && (menu || !trigger.getClientRects().length) ? playerPanelButton(stage, menu) ?? trigger : trigger;
     const bounds = stage?.getBoundingClientRect();
-    const viewportBottom = y + visibleHeight(window);
+    const viewportBottom = y + (drawer ? dialogHeight(panel) : visibleHeight(window));
     // In a portrait sheet the top strip owns its menus. Keep their origin at the
     // pressed button even if the list needs to extend past the inline picture.
     const portrait = window.matchMedia('(orientation: portrait)').matches;
@@ -107,6 +107,11 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     let height = expanded ? available : compact;
     const fromRight = (options.align === 'end') !== rtl;
     let centeredTop: number | undefined;
+    // In landscape a keyboard can leave less than a row under the trigger.
+    // Borrow the controls' space for the title, field and its feedback.
+    const short = drawer && height < 156 && panel.hasAttribute('data-short');
+    const shortTop = `max(${y + 4}px, env(safe-area-inset-top, 0px), var(--host-top, 0px))`;
+    if (drawer) panel.toggleAttribute('data-over-bars', short);
     if (episodes) {
       const start = belowBoundary || inlineStrip ? top : Math.max(y, header?.top ?? edges?.top ?? y) + 10;
       const end = belowBoundary || inlineStrip ? bottom : Math.min(viewportBottom, edges?.bottom ?? Infinity, bar?.bottom ?? Infinity) - 10;
@@ -124,7 +129,8 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
       panel.toggleAttribute('data-over-bars', centeredTop !== undefined);
     }
     panel.style.width = width + 'px';
-    panel.style.maxHeight = height + 'px';
+    const endInset = viewportBottom < innerHeight ? '4px' : 'max(4px, var(--safe-bottom, 0px))';
+    panel.style.maxHeight = short ? `max(0px, ${viewportBottom}px - ${endInset} - ${shortTop})` : height + 'px';
     const panelWidth = panel.offsetWidth;
     const align = options.align
       ? (fromRight
@@ -132,8 +138,9 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
         : (box.left + panelWidth > right && box.right - panelWidth >= left ? box.right - panelWidth : box.left))
       : (box.left + box.right - panelWidth) / 2;
     const anchoredLeft = Math.max(left, Math.min(right - panelWidth, align));
-    panel.style.left = (centeredTop === undefined ? anchoredLeft : rtl ? left : right - width) + 'px';
-    panel.style.top = (centeredTop ?? Math.max(top, Math.min(bottom - panel.offsetHeight, upwards ? box.top - 8 - panel.offsetHeight : box.bottom + 8))) + 'px';
+    panel.style.left = (centeredTop === undefined && !short ? anchoredLeft : rtl ? left : right - width) + 'px';
+    panel.style.top = short ? shortTop
+      : (centeredTop ?? Math.max(top, Math.min(bottom - panel.offsetHeight, upwards ? box.top - 8 - panel.offsetHeight : box.bottom + 8))) + 'px';
     panel.dataset.side = upwards ? 'above' : 'below';
     panel.toggleAttribute('data-inline-strip', !!inlineStrip);
     if (drawer) {
@@ -162,8 +169,9 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     if (episodes) {
       panel.style.removeProperty('height');
       panel.style.removeProperty('--episode-scale');
-      panel.removeAttribute('data-over-bars');
     }
+    panel.removeAttribute('data-over-bars');
+    if (drawer) panel.removeAttribute('data-short');
     panel.style.removeProperty('max-height');
     panel.style.removeProperty('left');
     panel.style.removeProperty('top');

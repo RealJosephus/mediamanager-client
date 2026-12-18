@@ -9,10 +9,10 @@ import { PlayerIcon as Icon } from './icon';
 import { HoverTitle } from './hover-title';
 import { MediaImage } from './media-image';
 import { useDevicePreferences } from './device-preferences';
-import { ChoiceMenu } from './selection-controls';
+import { ChoiceMenu, revealPlayerSection } from './selection-controls';
 import { OsdPanelButton, osdControls, playerHeader, useOsdLayout } from './core-player';
 import { Transport, type TransportProps } from './transport';
-import { anchorPanel, playerPanelButton } from './anchored-panel';
+import { anchorPanel, observePanelSize, playerPanelButton } from './anchored-panel';
 import './player-panels.css';
 
 type Stage = RefObject<HTMLElement | null>;
@@ -84,13 +84,20 @@ export function PlayerPanels(props: Props) {
   const activeButton = active && directory.includes(active) ? 'settings' : active;
   const drawer = useRef<HTMLElement>(null);
   const returnTo = useRef<Group | undefined>(undefined);
+  const restore = useRef<string>(undefined);
   const touch = useRef<{ id: number; y: number } | null>(null);
   const close = useCallback(() => {
+    restore.current = drawer.current?.dataset.menu;
     setActive(undefined);
     setExpanded(false);
     wake();
-    if (stage.current) playerPanelButton(stage.current, drawer.current?.dataset.menu)?.focus({ preventScroll: true });
-  }, [stage, wake]);
+  }, [wake]);
+  // An overlaid panel temporarily hides the trigger. Restore it after layout cleanup.
+  useLayoutEffect(() => {
+    if (active || !restore.current) return;
+    if (stage.current) playerPanelButton(stage.current, restore.current)?.focus({ preventScroll: true });
+    restore.current = undefined;
+  }, [active, stage]);
   const episodePanel = useMemo(() => active === 'episodes' ? props.renderEpisodes?.(close) : null,
     [active, props.renderEpisodes, close]);
   function showDirectory() {
@@ -175,6 +182,15 @@ export function PlayerPanels(props: Props) {
     section.scrollTop = 0;
     const current = section.querySelector<HTMLElement>('[aria-current=true]');
     if (current) section.scrollTop = Math.max(0, current.getBoundingClientRect().top - section.getBoundingClientRect().top - 12);
+    const reveal = () => {
+      const field = document.activeElement;
+      if (!(field instanceof HTMLInputElement) || !section.contains(field)) return;
+      const group = field.closest<HTMLElement>('.login-field, label, .track-delay');
+      revealPlayerSection(group && group.offsetHeight + 12 <= section.clientHeight ? group : field, 'nearest');
+    };
+    const stop = observePanelSize(reveal, section);
+    section.addEventListener('focusin', reveal);
+    return () => { stop(); section.removeEventListener('focusin', reveal); };
   }, [active, available]);
   // A control can cease to exist on leaving immersive playback.
   useLayoutEffect(() => {
@@ -248,6 +264,7 @@ export function PlayerPanels(props: Props) {
         <h2>{label(active ?? 'settings')}</h2>
         <button className="panel-button resize-panel" aria-expanded={expanded} aria-label={t(expanded ? 'player:reducePanel' : 'player:expandPanel')}
           onClick={() => setExpanded(!expanded)}><Icon name={expanded ? 'shrink' : 'expand'} size={20} /></button>
+        <button className="panel-button close-panel" aria-label={t('common:close')} onClick={close}><Icon name="close" /></button>
       </div>
       {active && props.notices?.[active]}
       {order.map(group => <div data-group={group} key={group} hidden={active !== group}>

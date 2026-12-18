@@ -1,4 +1,5 @@
 import { openPanel, closePanel } from './playback-controls.mjs';
+import { keyboardInset } from './keyboard.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -185,6 +186,30 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await heat.waitFor();
   await panel.getByText('Find comments online', { exact: true }).click();
   const searchTitle = panel.getByLabel('Series or movie title');
+  const beforeKeyboard = page.viewportSize();
+  await page.setViewportSize({ width: 568, height: 260 });
+  await searchTitle.fill(title);
+  const closeShort = page.locator('.player-drawer-title').getByRole('button', { name: 'Close' });
+  for (const visible of [168, 224]) {
+    await keyboardInset(page, 260 - visible);
+    await page.waitForFunction(limit => {
+      const field = document.activeElement;
+      const label = field.closest('label');
+      const list = field.closest('[data-group=comments]');
+      const close = document.querySelector('.player-drawer-title .close-panel');
+      if (!label || !list || !close) return false;
+      const area = list.getBoundingClientRect(), box = label.getBoundingClientRect(), button = close.getBoundingClientRect();
+      return area.bottom <= limit && box.top >= area.top && box.bottom <= area.bottom &&
+        field.getBoundingClientRect().height >= 44 && button.height >= 44 && button.top >= 0 &&
+        close.contains(document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2));
+    }, visible);
+  }
+  await closeShort.press('Enter');
+  await stage.locator('[data-panel=comments]:focus').waitFor();
+  await keyboardInset(page, 0);
+  await page.setViewportSize(beforeKeyboard);
+  await openPanel(page, 'comments');
+  assert.equal(await searchTitle.inputValue(), title);
   await searchTitle.fill('a');
   await panel.getByRole('button', { name: 'Search episodes' }).click();
   await panel.getByRole('alert').waitFor();
