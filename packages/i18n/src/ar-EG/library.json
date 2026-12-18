@@ -58,6 +58,8 @@
   "disableDiscoveryHint": "سيختفي هذا الدليل وستُحذف إعداداته من هذا الجهاز.",
   "restoreDefaults": "استعادة الإعدادات الافتراضية",
   "discoveryKeySaved": "اترك حقل المفتاح فارغًا لاستخدام المفتاح المحفوظ. إذا غيّرت عنوان API، فأدخل المفتاح من جديد.",
+  "discoveryKeyInvalid": "أدخل مفتاح API أو رمز وصول صالحًا لهذا العنوان.",
+  "discoveryLanguageInvalid": "أدخل رمز لغة مثل ar-EG أو en-US.",
   "disableSourceConfirm": "إيقاف وقطع الاتصال",
   "disableSourceFailed": "تعذّر إيقاف التشغيل. لا تزال الإضافة مفعّلة.",
   "managePlugins": "الإضافات",

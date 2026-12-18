@@ -175,7 +175,9 @@ export function InputPrompt({ children, action, onSubmit, onCancel, className = 
 export function Modal({ title, alert, children, onCancel, className = '', hideTitle = false, navigation, polarity, dismissOnBackdrop, describedBy }: {
   title: string; alert?: boolean; children: ReactNode; onCancel(): void; className?: string;
   describedBy?: string;
-  navigation?: Pick<ComponentProps<typeof LibraryHeading>, 'ref' | 'subtitle' | 'cover'> & { icon: 'back' | 'close'; disabled?: boolean };
+  navigation?: Pick<ComponentProps<typeof LibraryHeading>, 'ref' | 'subtitle' | 'cover'> & {
+    icon: 'back' | 'close'; disabled?: boolean; buttonRef?: RefObject<HTMLButtonElement | null>; actions?: ReactNode;
+  };
   hideTitle?: boolean; polarity?: 'dark' | 'light'; dismissOnBackdrop?: boolean | (() => void);
 }) {
   const id = useId(), ref = useRef<HTMLDialogElement>(null);
@@ -205,7 +207,10 @@ export function Modal({ title, alert, children, onCancel, className = '', hideTi
     }}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); onCancel(); }}>
     {!hideTitle && (navigation ? <LibraryHeading dialog id={id} ref={navigation.ref} title={title}
-      cover={navigation.cover} subtitle={navigation.subtitle} action={{ icon: navigation.icon, disabled: navigation.disabled, run: onCancel }} /> : <h2 id={id}>{title}</h2>)}
+      cover={navigation.cover} subtitle={navigation.subtitle}
+      action={{ icon: navigation.icon, ref: navigation.buttonRef, disabled: navigation.disabled, run: onCancel }}>
+      {navigation.actions}
+    </LibraryHeading> : <h2 id={id}>{title}</h2>)}
     {children}
   </dialog>;
 }

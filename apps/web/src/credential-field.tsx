@@ -8,6 +8,10 @@ type Props = Omit<InputHTMLAttributes<HTMLInputElement>, 'id' | 'type'> & {
   issue?: string;
 };
 
+export function FieldError({ id, children }: { id: string; children: string }) {
+  return <span className="server-address-error" role="alert" id={id}><Icon name="warning" size={14} /><span>{children}</span></span>;
+}
+
 export function CredentialField({ kind, label, issue, ...input }: Props) {
   const t = useMessages(), id = useId(), [visible, reveal] = useState(false);
   useEffect(() => { if (input.disabled || issue) reveal(false); }, [input.disabled, issue]);
@@ -24,6 +28,6 @@ export function CredentialField({ kind, label, issue, ...input }: Props) {
         <Icon name={shown ? 'eye-off' : 'eye'} size={18} /><span className="sr-only">{action}</span>
       </button>}
     </div>
-    {issue && <span className="server-address-error" role="alert" id={id + '-error'}><Icon name="warning" size={14} />{issue}</span>}
+    {issue && <FieldError id={id + '-error'}>{issue}</FieldError>}
   </div>;
 }

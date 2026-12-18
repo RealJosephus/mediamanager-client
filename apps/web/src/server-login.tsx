@@ -4,7 +4,8 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { pluginInputValues, type UiFieldValue, type UiSchemaDocument } from '@mediamanager/plugin-sdk';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createDeviceId, type ConnectSlotRequest, type RegisteredSourcePluginInfo } from './library-source';
-import { defaultValuesForSchema, PluginFields, type PluginFieldValues } from './plugin-fields';
+import { defaultValuesForSchema, PluginFields, useConnectionFeedback, type PluginFieldValues } from './plugin-fields';
+import { FieldError } from './credential-field';
 import { ChoiceMenu } from './selection-controls';
 import { Icon } from './icon';
 
@@ -40,9 +41,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
   const [result, identify] = useState<string>(), [checking, check] = useState(false);
   const [serverName, setServerName] = useState<string>();
   const [waiting, wait] = useState(false), [invalid, invalidate] = useState(false);
-  const [issue, report] = useState<ReturnType<typeof schemaFieldError>>();
-  const inline = issue && (issue.field.autocomplete === 'username' || issue.field.kind === 'secret');
-  const failure = issue && !inline ? issue.label + ' — ' + issue.message : error;
+  const [issue, report] = useState<{ id: string; message: string }>();
   const pending = useRef<{ address: string; request: Promise<Match | undefined> }>(undefined);
   const plugin = plugins.find(item => item.id === (manual ?? result)) ?? automatic ?? plugins[0]!;
   const [values, set] = useState<PluginFieldValues>(() => ({ ...defaultValuesForSchema(plugin.uiSchema),
@@ -76,16 +75,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
     return () => { cancelAnimationFrame(frame); pending.current = undefined; };
   }, [renewing, challenge != null]);
 
-  useLayoutEffect(() => {
-    const node = form.current;
-    if (!node || locked) return;
-    if (issue) {
-      const field = node.querySelector<HTMLInputElement>('.login-credentials input[aria-invalid=true]') ?? node.querySelector<HTMLInputElement>('input:invalid');
-      if (field && advanced.current?.contains(field)) advanced.current.open = true;
-      field?.focus();
-    }
-    if (failure) node.querySelector('.login-error')?.scrollIntoView({ block: 'nearest' });
-  }, [locked, issue, failure]);
+  useConnectionFeedback(form, locked, issue, error);
 
   function clear() { report(undefined); clearError(); }
   function change(key: string, value: UiFieldValue) {
@@ -146,13 +136,13 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
     }
     const input = { ...defaultValuesForSchema(target.uiSchema), ...values, ...url && { address: url } };
     const problem = !code && schemaFieldError(target.uiSchema, input);
-    if (problem) { report(problem); return; }
+    if (problem) { report({ id: problem.field.id, message: problem.message }); return; }
     connect({ pluginId: target.id, reauthenticateSlotId: renewing?.slotId, deviceId: device.current ??= createDeviceId(),
       detectedName, serverName: renewing ? undefined : alias.trim() || undefined, values: pluginInputValues(target.uiSchema, input, false) }, code);
   }
 
   if (challenge) return challenge;
-  const props = { locale, busy: locked, values: { ...defaultValuesForSchema(schema), ...values }, change,
+  const props = { locale, busy: locked, values: { ...defaultValuesForSchema(schema), ...values }, change, validation: { issue },
     scope: endpoint ? 'server' : plugin.id };
   const extra = endpoint && schema ? partition(schema, true) : undefined;
   const picker = <ChoiceMenu<string> label={t('library:sourcePlugin')} hideLabel={!!endpoint}
@@ -196,7 +186,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
         }} />
       <div className="server-address-status">
         {(invalid || failed)
-          ? <p role="alert" id={id + '-error'} className="server-address-error"><Icon name="warning" size={14} /><span>{t(invalid ? 'library:addressError' : 'library:unrecognizedServer')}</span></p>
+          ? <FieldError id={id + '-error'}>{t(invalid ? 'library:addressError' : 'library:unrecognizedServer')}</FieldError>
           : checking
             ? <div className="server-probing" aria-live="polite"><span className="server-detect-spinner" aria-hidden="true" /><span>{t('library:detecting')}</span></div>
             : serverName
@@ -205,8 +195,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
       </div>
     </div> : picker}
     {schema && <div className="login-credentials">
-      <PluginFields {...props} login issue={inline && issue ? { id: issue.field.id, message: issue.message } : undefined}
-        schema={endpoint ? partition(schema, false) : schema} />
+      <PluginFields {...props} login schema={endpoint ? partition(schema, false) : schema} />
     </div>}
     {renewing && <p dir="auto">{[renewing.serverName, renewing.username].filter(Boolean).join(' · ')}</p>}
     {(!renewing || !!extra?.sections.length) && <details ref={advanced} className="login-options" onToggle={event => {
@@ -223,7 +212,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
         value={alias} placeholder={serverName} onChange={event => rename(event.target.value)} /></label>}
       {extra && (manual || result) && <PluginFields {...props} schema={extra} />}
     </details>}
-    {failure && <p role="alert" className="login-error"><Icon name="warning" size={17} />{failure}</p>}
+    {error && <p role="alert" className="login-error"><Icon name="warning" size={17} />{error}</p>}
     <div className="login-actions">
       <button className="primary" disabled={locked}>{locked ? <span role="status">{t(waiting ? 'library:detecting' : 'library:connecting')}</span>
         : t(renewing ? 'home:reconnect' : connected ? 'library:addSource' : 'library:signIn')}</button>

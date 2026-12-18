@@ -58,6 +58,8 @@
   "disableDiscoveryHint": "此目錄將從「探索」移除，並清除儲存在此裝置上的目錄設定。",
   "restoreDefaults": "還原預設值",
   "discoveryKeySaved": "金鑰留空時會沿用已儲存的金鑰。變更 API 網址後請重新輸入。",
+  "discoveryKeyInvalid": "請輸入適用於此網址的 API 金鑰或存取權杖。",
+  "discoveryLanguageInvalid": "請輸入語言代碼，例如 zh-TW 或 en-US。",
   "disableSourceConfirm": "停止並斷開連線",
   "disableSourceFailed": "無法停止播放。外掛仍處於啟用狀態。",
   "managePlugins": "外掛",

@@ -58,6 +58,8 @@
   "disableDiscoveryHint": "This will remove the catalogue from Discover and clear its settings on this device.",
   "restoreDefaults": "Restore defaults",
   "discoveryKeySaved": "Leave the key blank to keep the saved key for this API address. Enter a new key if you change the address.",
+  "discoveryKeyInvalid": "Enter a valid API key or access token for this address.",
+  "discoveryLanguageInvalid": "Enter a language code such as en-GB or fr-FR.",
   "disableSourceConfirm": "Stop and disconnect",
   "disableSourceFailed": "Could not stop playback. The plugin is still enabled.",
   "managePlugins": "Plugins",

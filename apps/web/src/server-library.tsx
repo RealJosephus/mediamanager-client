@@ -540,7 +540,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       if (signal?.aborted || source.current !== active) return;
       const code = reason instanceof Error ? reason.message : '';
       if (catalogOptions) {
-        setError(code === 'address' ? 'library:addressError' : 'library:requestError');
+        setError(code === 'address' ? 'library:addressError' : code === 'unauthorized' ? 'library:discoveryKeyInvalid'
+          : code === 'language' ? 'library:discoveryLanguageInvalid' : code === 'forbidden' ? 'library:forbidden' : 'library:requestError');
       } else if (code === 'unauthorized' && connected && !addingSource) {
         setSourcesOpen(true);
         setError('library:expired');
@@ -1711,15 +1712,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         onConfigureCatalog={editCatalog}
       />
     )}
-    {!covered && connecting && <Modal title={connectionTitle} hideTitle className="mm-connect-wizard"
-      dismissOnBackdrop onCancel={closeConnection}>
-      <header className="library-heading">
-        <button ref={connectionBack} type="button" className="login-back" disabled={busy && !challenge && !pluginsPanelOpen}
-          onClick={closeConnection} aria-label={t('library:musicBack')}><Icon name="back" size={20} /></button>
-        <h2>{connectionTitle}</h2>
-        {!connected && !challenge && !pluginsPanelOpen && <button type="button" ref={pluginTrigger} className="secondary" disabled={busy}
-          onClick={() => setPluginsPanelOpen(true)}>{t('library:managePlugins')}</button>}
-      </header>
+    {!covered && connecting && <Modal title={connectionTitle} className="mm-connect-wizard" dismissOnBackdrop onCancel={closeConnection}
+      navigation={{ icon: 'back', buttonRef: connectionBack, disabled: busy && !challenge && !pluginsPanelOpen,
+        actions: !connected && !challenge && !pluginsPanelOpen && <button type="button" ref={pluginTrigger} className="secondary" disabled={busy}
+          onClick={() => setPluginsPanelOpen(true)}>{t('library:managePlugins')}</button> }}>
       <div className="connection-body">
         {pluginsPanelOpen && pluginTogglePanel}
         <div hidden={pluginsPanelOpen}>{connectForm}</div>
@@ -1727,10 +1723,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       </div>
     </Modal>}
     {!covered && catalogOptions && <CatalogSettings plugin={catalogOptions.plugin} slotId={catalogOptions.slot?.slotId} locale={locale} busy={busy}
-      error={error && t(error)} clearError={() => setError(undefined)}
+      error={error} clearError={() => setError(undefined)}
       close={() => { if (!busy) { setCatalogOptions(undefined); setError(undefined); } }}
       save={(values, reset) => openCatalog(catalogOptions.plugin.id, { values, reset, slotId: catalogOptions.slot?.slotId })} />}
     {!detail && !creditSlot && !connecting && !catalogOptions && catalog.pending}
-    {error && !detail && !creditSlot && !sourcesOpen && !connecting && <p role="alert" className="error">{t(error)}</p>}
+    {error && !detail && !creditSlot && !sourcesOpen && !connecting && !catalogOptions && <p role="alert" className="error">{t(error)}</p>}
   </section>);
 }

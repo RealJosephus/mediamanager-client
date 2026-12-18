@@ -58,6 +58,8 @@
   "disableDiscoveryHint": "このカタログを非表示にし、端末に保存されたカタログ設定を削除します。",
   "restoreDefaults": "初期設定に戻す",
   "discoveryKeySaved": "キーを空欄にすると保存済みのキーを使います。API のアドレスを変えた場合は、キーを再入力してください。",
+  "discoveryKeyInvalid": "このアドレスで有効な API キーまたはアクセストークンを入力してください。",
+  "discoveryLanguageInvalid": "ja-JP や en-US などの言語コードを入力してください。",
   "disableSourceConfirm": "停止して切断",
   "disableSourceFailed": "再生を停止できませんでした。プラグインは引き続き有効です。",
   "managePlugins": "プラグイン",

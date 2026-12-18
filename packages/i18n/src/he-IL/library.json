@@ -58,6 +58,8 @@
   "disableDiscoveryHint": "הקטלוג יוסתר וההגדרות שלו יימחקו מהמכשיר הזה.",
   "restoreDefaults": "שחזור ברירות המחדל",
   "discoveryKeySaved": "כדי להמשיך להשתמש במפתח השמור, יש להשאיר את שדה המפתח ריק. לאחר שינוי כתובת ה־API יש להזין את המפתח מחדש.",
+  "discoveryKeyInvalid": "יש להזין מפתח API או אסימון גישה תקף לכתובת זו.",
+  "discoveryLanguageInvalid": "יש להזין קוד שפה כמו he-IL או en-US.",
   "disableSourceConfirm": "עצירה וניתוק",
   "disableSourceFailed": "עצירת ההפעלה נכשלה. התוסף עדיין פעיל.",
   "managePlugins": "תוספים",

@@ -58,6 +58,8 @@
   "disableDiscoveryHint": "此目录将从「发现」中移除，本机保存的目录设置也会清除。",
   "restoreDefaults": "恢复默认",
   "discoveryKeySaved": "密钥留空时沿用已保存的密钥。更换 API 地址后请重新填写。",
+  "discoveryKeyInvalid": "请填写此地址可用的 API 密钥或访问令牌。",
+  "discoveryLanguageInvalid": "请输入语言代码，如 zh-CN 或 en-US。",
   "disableSourceConfirm": "停止并断开连接",
   "disableSourceFailed": "无法停止播放。插件仍处于启用状态。",
   "managePlugins": "插件",

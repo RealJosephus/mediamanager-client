@@ -1,15 +1,15 @@
-import { pluginLabel } from '@mediamanager/i18n';
+import { pluginLabel, type MessageKey } from '@mediamanager/i18n';
 import { playbackSlotLabels, type PlaybackPluginInfo, type PlaybackPluginPreference } from '@mediamanager/app-state/playback-plugins';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { openLibrarySource, RegisteredSourcePluginInfo } from './library-source';
 import { playbackPluginsChanged, usePlaybackPluginRevision } from './playback-plugin-events';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { useShellActions } from './shell-bar';
 import { Icon } from './icon';
-import { Modal } from './modal';
-import { PluginFields, type PluginFieldValues } from './plugin-fields';
-import { schemaError, schemaText } from '@mediamanager/app-state/schema-fields';
+import { DiscardChanges, Modal } from './modal';
+import { PluginFields, useConnectionFeedback, type PluginFieldValues } from './plugin-fields';
+import { schemaFieldError, schemaText } from '@mediamanager/app-state/schema-fields';
 import { pluginInputValues, restoreSchemaValues, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 
 type Plugin = RegisteredSourcePluginInfo;
@@ -20,41 +20,62 @@ function catalogTitle(plugin: Plugin, locale: string) {
 }
 
 export function CatalogSettings({ plugin, slotId, locale, busy, error, clearError, close, save }: {
-  plugin: Plugin; slotId?: string; locale: string; busy: boolean; error?: string; clearError(): void; close(): void;
+  plugin: Plugin; slotId?: string; locale: string; busy: boolean; error?: MessageKey; clearError(): void; close(): void;
   save(values: SourcePluginFieldValues, reset: boolean): void;
 }) {
   const t = useMessages(), schema = plugin.uiSchema;
-  const [values, change] = useState<PluginFieldValues>(() => restoreSchemaValues(schema, slotId && plugin.discoverySettings?.[slotId]));
-  const [reset, setReset] = useState(false);
+  const [initial] = useState(() => restoreSchemaValues(schema, slotId && plugin.discoverySettings?.[slotId]));
+  const [values, change] = useState<PluginFieldValues>(initial);
+  const [reset, setReset] = useState(false), [discard, ask] = useState(false);
   const defaults = restoreSchemaValues(schema, undefined);
-  const savedKey = !reset && slotId && plugin.discoverySlotsWithKey?.includes(slotId);
-  const canReset = savedKey || Object.keys(defaults).some(id => values[id] !== defaults[id]);
-  const [issue, report] = useState<string>();
-  const title = catalogTitle(plugin, locale);
-  return <Modal title={title} hideTitle className="mm-connect-wizard" dismissOnBackdrop onCancel={close}>
-    <header className="library-heading">
-      <button type="button" className="login-back" disabled={busy} onClick={close} aria-label={t('library:musicBack')}><Icon name="back" /></button>
-      <h2>{title}</h2>
-    </header>
+  const hasKey = slotId && plugin.discoverySlotsWithKey?.includes(slotId);
+  const savedKey = !reset && hasKey;
+  const draft = JSON.stringify(values);
+  const canReset = savedKey || draft !== JSON.stringify(defaults);
+  const dirty = reset && hasKey || draft !== JSON.stringify(initial);
+  const form = useRef<HTMLFormElement>(null);
+  const [invalid, report] = useState<{ id: string; message: string }>();
+  const issue = useMemo(() => {
+    if (!error) return invalid;
+    const field = schema?.sections.flatMap(section => section.fields).find(field =>
+      error === 'library:discoveryKeyInvalid' ? field.kind === 'secret' :
+      error === 'library:addressError' ? field.format === 'url' :
+      error === 'library:discoveryLanguageInvalid' && field.id === 'locale');
+    return field && { id: field.id, message: t(error) };
+  }, [schema, error, invalid, t]);
+  const failure = error && !issue ? t(error) : undefined;
+  useConnectionFeedback(form, busy, issue, failure);
+  function dismiss() {
+    if (busy) return;
+    if (dirty) ask(true);
+    else close();
+  }
+  function clear() { report(undefined); clearError(); }
+  return <Modal title={catalogTitle(plugin, locale)} className="mm-connect-wizard" dismissOnBackdrop onCancel={dismiss}
+    navigation={{ icon: 'back', disabled: busy }}>
     <div className="connection-body">
-      <form className="server-login connection-form" noValidate onSubmit={event => {
+      <form ref={form} className="server-login connection-form" noValidate onSubmit={event => {
         event.preventDefault();
-        const message = schemaError(schema, values);
-        if (message) { report(message); return; }
+        if (busy || slotId && !dirty) return;
+        const problem = schemaFieldError(schema, values);
+        if (problem) { report({ id: problem.field.id, message: problem.message }); return; }
         save(pluginInputValues(schema, values), reset);
       }}>
         {savedKey && <p className="mm-settings-note">{t('library:discoveryKeySaved')}</p>}
-        {schema && <PluginFields schema={schema} scope={plugin.id} locale={locale} busy={busy} values={values}
-          change={(id, value) => { report(undefined); clearError(); change(prev => ({ ...prev, [id]: value })); }} />}
-        {(issue || error) && <p role="alert" className="login-error">{issue || error}</p>}
+        {schema && <PluginFields schema={schema} scope={plugin.id} locale={locale} busy={busy} values={values} validation={{ issue }}
+          change={(id, value) => { clear(); change(prev => ({ ...prev, [id]: value })); }} />}
+        {failure && <p role="alert" className="login-error"><Icon name="warning" size={17} />{failure}</p>}
         <div className="login-actions">
           <button type="button" className="secondary" disabled={busy || !canReset} onClick={() => {
-            setReset(true); change(defaults); report(undefined); clearError();
+            setReset(true); change(defaults); clear();
           }}>{t('library:restoreDefaults')}</button>
-          <button type="submit" className="primary" disabled={busy}>{t('common:apply')}</button>
+          <button type="submit" className="primary" disabled={busy || !!slotId && !dirty}>
+            {busy ? <span role="status">{t('library:connecting')}</span> : t('common:apply')}
+          </button>
         </div>
       </form>
     </div>
+    {discard && <DiscardChanges onCancel={() => ask(false)} discard={close} />}
   </Modal>;
 }
 

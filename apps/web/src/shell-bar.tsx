@@ -2,6 +2,7 @@ import { breakpoints, tileColumns, type IconName } from '@mediamanager/design-to
 import type { ConnectionSlot, RegisteredPluginStatus } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
 import { createContext, useContext, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { FieldError } from './credential-field';
 import { FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { LocalShelves } from './local-shelves';
@@ -307,7 +308,7 @@ export function NetworkStreamModal({ open, onClose, onPlay }: {
         autoComplete="off" autoCapitalize="none" spellCheck={false} autoFocus required
         placeholder="https://example.org/live" onChange={() => setIssue(undefined)} />
       {issue
-        ? <p id={description} role="alert" className="server-address-error"><Icon name="warning" size={14} />{issue}</p>
+        ? <FieldError id={description}>{issue}</FieldError>
         : <p id={description} className="field-hint">{t('home:networkUrlHint')}</p>}
     </div>
   </InputPrompt>;

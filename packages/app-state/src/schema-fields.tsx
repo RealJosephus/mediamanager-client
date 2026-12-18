@@ -51,7 +51,7 @@ export interface FieldControls {
   Notice: ComponentType<{ label?: string; text: string; error?: boolean }>;
   Button: ComponentType<ButtonProps>;
   Switch: ComponentType<ButtonProps & { checked: boolean; description?: string }>;
-  Input: ComponentType<{ label: string; value: string; change(text: string): void; disabled: boolean;
+  Input: ComponentType<{ label: string; value: string; change(text: string): void; disabled: boolean; issue?: string;
     field?: UiSchemaField; multiline?: boolean }>;
   Choices: ComponentType<{ label: string; choices: readonly UiSchemaOption[]; selected: readonly string[];
     disabled: boolean } & ({ multiple?: false; choose(value: string): void } | { multiple: true; choose(values: string[]): void })>;
@@ -73,10 +73,12 @@ interface FieldActions {
 export interface SchemaFieldsProps extends FieldActions {
   schema: UiSchemaDocument; sectionId?: string; locale: string; scope: string; busy: boolean;
   values: Readonly<Record<string, unknown>>; change(id: string, value: UiFieldValue): void;
+  /** Forms that validate on submit own the error state. Other editors show live notices. */
+  validation?: { issue?: { id: string; message: string } };
 }
 
 interface FieldProps extends FieldActions {
-  controls: FieldControls; field: UiSchemaField; scope: string; value: unknown; disabled: boolean;
+  controls: FieldControls; field: UiSchemaField; scope: string; value: unknown; disabled: boolean; issue?: string;
   label: string; description: string; confirmation: string; choices: readonly UiSchemaOption[]; set(value: UiFieldValue): void;
 }
 
@@ -217,7 +219,7 @@ function SchemaField(props: FieldProps) {
   const [confirm, ask] = useState(false);
   switch (field.kind) {
     case 'text': case 'secret': case 'number':
-      return <Input label={label} field={field} multiline={field.kind === 'text' && field.multiline} value={typeof value === 'number' || typeof value === 'string' ? String(value) : ''}
+      return <Input label={label} field={field} issue={props.issue} multiline={field.kind === 'text' && field.multiline} value={typeof value === 'number' || typeof value === 'string' ? String(value) : ''}
         disabled={disabled} change={text => set(field.kind === 'number' && text.trim() && Number.isFinite(Number(text)) ? Number(text) : text)} />;
     case 'switch': return <Switch label={label} description={description} checked={value === true} disabled={disabled} press={() => set(value !== true)} />;
     case 'select': return <Choices label={label} choices={choices} disabled={disabled} selected={typeof value === 'string' ? [value] : []} choose={set} />;
@@ -254,7 +256,7 @@ function SchemaField(props: FieldProps) {
   }
 }
 
-export function SchemaFields({ controls, schema, sectionId, locale, scope, busy, values, change, ...actions }: SchemaFieldsProps & { controls: FieldControls }) {
+export function SchemaFields({ controls, schema, sectionId, locale, scope, busy, values, change, validation, ...actions }: SchemaFieldsProps & { controls: FieldControls }) {
   const { Group, Notice } = controls;
   const text = (key: string | undefined, fallback: string, args?: UiSchemaField['textParameters']) =>
     schemaText(schema, key, fallback, locale, args);
@@ -267,14 +269,17 @@ export function SchemaFields({ controls, schema, sectionId, locale, scope, busy,
           ? text(field.statusKey, stored, field.textParameters) : stored;
         const disabled = busy || !isUiFieldEnabled(field, values) || (isInputField(field) && actions.canEdit?.(field.id) === false);
         const description = text(field.descriptionKey, field.description ?? '');
-        const issue = value !== undefined && value !== '' && fieldValueIssue(field, value);
+        const issue = !validation && value !== undefined && value !== '' && fieldValueIssue(field, value);
+        const submitted = validation?.issue?.id === field.id ? validation.issue.message : undefined;
+        const input = field.kind === 'text' || field.kind === 'secret' || field.kind === 'number';
         return <Group key={field.id}>
-          <SchemaField {...actions} controls={controls} field={field} value={value} scope={scope} label={label} description={description}
+          <SchemaField {...actions} controls={controls} field={field} value={value} scope={scope} label={label} description={description} issue={submitted}
             confirmation={text(field.confirmMessageKey, field.confirmMessage ?? label, field.textParameters)} disabled={disabled}
             choices={(field.options ?? []).map(option => ({ ...option, label: text(option.labelKey, option.label) }))}
             set={next => { if (!disabled) change(field.id, next); }} />
           {!!description && field.kind !== 'status-card' && field.kind !== 'switch' && <Notice text={description} />}
           {!!issue && <Notice text={issueMessage(field, issue)} error />}
+          {!input && submitted && <Notice text={submitted} error />}
         </Group>;
       })}
     </Group>)}</>;

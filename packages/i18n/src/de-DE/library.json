@@ -58,6 +58,8 @@
   "disableDiscoveryHint": "Der Katalog wird ausgeblendet und seine Einstellungen werden auf diesem Gerät gelöscht.",
   "restoreDefaults": "Zurücksetzen",
   "discoveryKeySaved": "Bei leerem Feld bleibt der gespeicherte Schlüssel erhalten. Geben Sie ihn nach einer Änderung der API-Adresse erneut ein.",
+  "discoveryKeyInvalid": "Gib für diese Adresse einen gültigen API-Schlüssel oder ein gültiges Zugriffstoken ein.",
+  "discoveryLanguageInvalid": "Gib einen Sprachcode wie de-DE oder en-US ein.",
   "disableSourceConfirm": "Stoppen und trennen",
   "disableSourceFailed": "Wiedergabe konnte nicht beendet werden. Das Plugin bleibt aktiviert.",
   "managePlugins": "Plugins",

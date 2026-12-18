@@ -1,9 +1,9 @@
 import { message as localText } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { createContext, useContext, useId } from 'react';
+import { useId, useLayoutEffect, type RefObject } from 'react';
 import { SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { ruleFileLimit, type UiFieldValue } from '@mediamanager/plugin-sdk';
-import { CredentialField } from './credential-field';
+import { CredentialField, FieldError } from './credential-field';
 import { Modal } from './modal';
 import { ChoiceMenu, MultiChoiceMenu, NumberStepper, SettingSwitch } from './selection-controls';
 
@@ -22,8 +22,10 @@ const controls: FieldControls = {
   Notice: ({ label, text, error }) => label
     ? <div className="schema-status-card" role="status"><strong>{label}</strong><span className="admin-note">{text}</span></div>
     : <span role={error ? 'alert' : 'status'}>{text}</span>,
-  Input: function FieldInput({ label, value, disabled, change, multiline, field }) {
+  Input: function FieldInput({ label, value, disabled, change, multiline, field, issue }) {
     const t = useMessages(), id = useId();
+    const invalid = issue ? { 'aria-invalid': true, 'aria-describedby': id + '-error' } : undefined;
+    const error = issue && <FieldError id={id + '-error'}>{issue}</FieldError>;
     if (field?.kind === 'number') {
       const step = (direction: -1 | 1) => {
         const next = stepNumber(field, value, direction);
@@ -33,17 +35,24 @@ const controls: FieldControls = {
       return <div className="schema-number">
         <label htmlFor={id}>{label}</label>
         <NumberStepper decrease={step(-1)} increase={step(1)}>
-          <input id={id} dir="ltr" type="number" min={field.min} max={field.max} step={field.step ?? 'any'}
+          <input {...invalid} id={id} dir="ltr" type="number" min={field.min} max={field.max} step={field.step ?? 'any'}
             required={field.required} disabled={disabled} value={value} onChange={event => change(event.currentTarget.value)} />
         </NumberStepper>
+        {error}
       </div>;
     }
-    return <label>{label}{multiline
-    ? <textarea className="schema-textarea" aria-label={label} rows={4} value={value} required={field?.required} disabled={disabled}
-      onChange={event => change(event.currentTarget.value)} />
-    : <input type={field?.kind === 'secret' ? 'password' : field?.format ?? 'text'}
-      required={field?.required} disabled={disabled} autoComplete={field?.autocomplete} autoCapitalize="none" spellCheck={false}
-      value={value} onChange={event => change(event.currentTarget.value)} />}</label>;
+    if (field?.kind === 'secret' && !multiline) return <CredentialField label={label} kind="secret" issue={issue}
+      required={field.required} disabled={disabled} autoComplete={field.autocomplete ?? 'off'} value={value}
+      onChange={event => change(event.currentTarget.value)} />;
+    return <>
+      <label>{label}{multiline
+        ? <textarea {...invalid} className="schema-textarea" aria-label={label} rows={4} value={value} required={field?.required} disabled={disabled}
+          onChange={event => change(event.currentTarget.value)} />
+        : <input {...invalid} type={field?.format ?? 'text'} dir={field?.format === 'url' ? 'ltr' : undefined}
+          required={field?.required} disabled={disabled} autoComplete={field?.autocomplete} autoCapitalize="none" spellCheck={false}
+          value={value} onChange={event => change(event.currentTarget.value)} />}</label>
+      {error}
+    </>;
   },
   Dialog: ({ label, alert, cancel, children }) => <Modal title={label} alert={alert} className="schema-dialog" onCancel={cancel}>
     <div className="schema-section" onKeyDown={event => {
@@ -91,17 +100,14 @@ const rangeControls: FieldControls = {
   },
 };
 
-const LoginIssue = createContext<{ id: string; message: string } | undefined>(undefined);
-
 const loginControls: FieldControls = {
   ...controls,
   Input(props) {
-    const issue = useContext(LoginIssue);
     const { field } = props;
-    if (!field || field.autocomplete !== 'username' && field.kind !== 'secret') return <controls.Input {...props} />;
-    const username = field.autocomplete === 'username', password = field.autocomplete === 'current-password';
-    return <CredentialField label={props.label} kind={username ? 'username' : password ? 'password' : 'secret'}
-      issue={issue?.id === field.id ? issue.message : undefined} required={field.required}
+    if (!field || field.autocomplete !== 'username' && field.autocomplete !== 'current-password') return <controls.Input {...props} />;
+    const username = field.autocomplete === 'username';
+    return <CredentialField label={props.label} kind={username ? 'username' : 'password'}
+      issue={props.issue} required={field.required}
       autoComplete={field.autocomplete ?? 'off'} disabled={props.disabled}
       value={props.value} onChange={event => props.change(event.currentTarget.value)}
       onKeyDown={event => {
@@ -112,9 +118,23 @@ const loginControls: FieldControls = {
   },
 };
 
-export function PluginFields({ ranges, login, issue, ...props }: SchemaFieldsProps & {
-  ranges?: boolean; login?: boolean; issue?: { id: string; message: string };
+export function PluginFields({ ranges, login, ...props }: SchemaFieldsProps & {
+  ranges?: boolean; login?: boolean;
 }) {
-  if (login) return <LoginIssue.Provider value={issue}><SchemaFields controls={loginControls} {...props} /></LoginIssue.Provider>;
-  return <SchemaFields controls={ranges ? rangeControls : controls} {...props} />;
+  return <SchemaFields controls={login ? loginControls : ranges ? rangeControls : controls} {...props} />;
+}
+
+export function useConnectionFeedback(form: RefObject<HTMLFormElement | null>, busy: boolean,
+  issue: { id: string; message: string } | undefined, failure?: string) {
+  useLayoutEffect(() => {
+    const node = form.current;
+    if (!node || busy) return;
+    if (issue) {
+      const field = node.querySelector<HTMLElement>('[aria-invalid=true]');
+      const section = field?.closest('details');
+      if (section) section.open = true;
+      field?.focus({ preventScroll: true });
+      (field?.closest('.login-field, .schema-section') ?? node.querySelector('[role=alert]'))?.scrollIntoView({ block: 'nearest' });
+    } else if (failure) node.querySelector('.login-error')?.scrollIntoView({ block: 'nearest' });
+  }, [form, busy, issue, failure]);
 }

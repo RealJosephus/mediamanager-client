@@ -58,6 +58,8 @@
   "disableDiscoveryHint": "Se ocultará este catálogo y se borrarán sus ajustes de este dispositivo.",
   "restoreDefaults": "Restablecer",
   "discoveryKeySaved": "Deja el campo en blanco para conservar la clave guardada. Si cambias la dirección de la API, vuelve a introducir la clave.",
+  "discoveryKeyInvalid": "Introduce una clave de API o un token de acceso válido para esta dirección.",
+  "discoveryLanguageInvalid": "Introduce un código de idioma como es-ES o en-US.",
   "disableSourceConfirm": "Detener y desconectar",
   "disableSourceFailed": "No se pudo detener la reproducción. El complemento sigue activo.",
   "managePlugins": "Complementos",
