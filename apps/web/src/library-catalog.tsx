@@ -267,7 +267,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   // on its own row, never turn an entire page of portraits into thumbnails.
   const rowShapes = Array.from({ length: Math.ceil(resultShapes.length / columns) },
     (_, row) => new Set(resultShapes.slice(row * columns, (row + 1) * columns)));
-  const title = search ? t('library:search') : route.type === 'category' ? t(`catalog:${route.kind}` as const) : route.title ?? first?.name;
+  const title = search ? t('library:search') : route.type === 'category' ? t(`catalog:${route.kind}` as const)
+    : route.title || first?.name || t('home:library');
   const history = libraryAccounts.filter(account => account.model.search?.empty === 'recent');
   const hasHistory = history.some(({ slot }) => pages.entries.some(entry => entry.slot.slotId === slot.slotId));
   useEffect(() => {
