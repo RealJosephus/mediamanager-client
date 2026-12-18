@@ -26,9 +26,12 @@ const decoderProfiles = [
   ...profile, Type: 'Video', VideoCodec: 'h264,hevc,vp8,vp9,av1,mpeg4,mpeg2video',
   AudioCodec: 'aac,ac3,eac3,dts,truehd,alac,flac,mp3,opus,vorbis,pcm_s16le,pcm_s24le,pcm_f32le',
 }));
-const transcodingProfiles = [{
+// Jellyfin can copy video when muxing external audio. With sparse keyframes a
+// short nominal playlist can drift many segments ahead of the actual timeline.
+/** @param {boolean} copyVideo */
+const transcodingProfiles = copyVideo => [{
   Type: 'Video', Context: 'Streaming', Protocol: 'hls', Container: 'mp4',
-  VideoCodec: 'h264', AudioCodec: 'aac', CopyTimestamps: false, SegmentLength: 3, MinSegments: 1,
+  VideoCodec: 'h264', AudioCodec: 'aac', CopyTimestamps: false, SegmentLength: copyVideo ? 10 : 3, MinSegments: 1,
 }];
 const externalSubtitleProfiles = [
   { Format: 'vtt', Method: 'External' },
@@ -787,7 +790,8 @@ export async function connectJellyfin({ address, username, password, deviceId, c
                   VideoFramerate: options.videoLimits.maxFrameRate, VideoBitDepth: options.videoLimits.maxBitDepth })
                   .map(([Property, limit]) => ({ Property, Condition: 'LessThanEqual', Value: String(limit), IsRequired: false })),
               }],
-              TranscodingProfiles: canPlayHls ? transcodingProfiles : [],
+              TranscodingProfiles: canPlayHls ? transcodingProfiles(allowDirectStream && requestedBitrate === undefined &&
+                options.qualityId !== 'auto') : [],
               SubtitleProfiles: useDecoder ? [...embeddedSubtitleProfiles, ...externalSubtitleProfiles] : externalSubtitleProfiles,
             },
           }),

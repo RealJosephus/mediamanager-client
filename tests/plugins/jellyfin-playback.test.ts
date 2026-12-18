@@ -12,6 +12,11 @@ const remux = { ...file, SupportsDirectPlay: false };
 const hls = { SupportsTranscoding: true, TranscodingSubProtocol: 'hls',
   TranscodingUrl: '/Videos/' + movie + '/master.m3u8?sig=Keep%2bthis%20query' };
 
+function segmentLength(body: Record<string, unknown>) {
+  const profile = body.DeviceProfile as { TranscodingProfiles: { SegmentLength: number }[] };
+  return profile.TranscodingProfiles[0]?.SegmentLength;
+}
+
 async function fixture(sources: object[], listed: object[] = sources) {
   const calls: { url: URL; method: string; body: Record<string, unknown> }[] = [];
   const client = await connectJellyfin({
@@ -110,13 +115,14 @@ test('Jellyfin direct stream uses the container endpoint, carries track selectio
 });
 
 test('Jellyfin prioritizes playable remux, preserving explicit quality and server-signed fallback', async () => {
-  const { client } = await fixture([{ ...remux, ...hls }]);
+  const { client, calls } = await fixture([{ ...remux, ...hls }]);
   assert.equal((await client.prepare(movie, 0, [], true)).playMethod, 'DirectStream');
   for (const qualityId of ['bitrate:720000', 'auto']) {
     const stream = await client.prepare(movie, 0, [], true, { qualityId });
     assert.equal(stream.playMethod, 'Transcode');
     assert.equal(stream.selectedQualityId, qualityId);
     assert.equal(stream.url, address + hls.TranscodingUrl);
+    assert.equal(segmentLength(calls.filter(call => call.url.pathname.endsWith('/PlaybackInfo')).at(-1)!.body), 3);
   }
   const browser = await client.prepare(movie, 0, playbackTypes, false);
   assert.equal(browser.playMethod, 'Transcode');
@@ -202,7 +208,10 @@ test('Jellyfin keeps indexed M4A choices when the server delivers all audio', as
     ] };
   const { client, calls } = await fixture([source]);
   const result = await client.prepare(movie, 0, playbackTypes, true, { audioStreamIndex: 32 });
-  assert.equal(calls.find(call => call.url.pathname.endsWith('/PlaybackInfo'))?.body.AudioStreamIndex, 32);
+  const body = calls.find(call => call.url.pathname.endsWith('/PlaybackInfo'))!.body;
+  assert.equal(body.AudioStreamIndex, 32);
+  assert.equal(segmentLength(body), 10);
+  assert.equal(result.url, address + hls.TranscodingUrl);
   assert.equal(result.audioIndex, 32);
   assert.deepEqual(result.audioIndices, []);
   assert.deepEqual(result.audioTracks.map(track => [track.index, track.language]), [[32, 'deu'], [33, 'eng']]);
