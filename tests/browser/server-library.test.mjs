@@ -4531,7 +4531,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   const other = { Id: '6'.repeat(32), Name: 'Another film', Type: 'Movie' };
   const favorites = [feature, other];
   const items = [], writes = [];
-  let editable = true, created = false, paged = false;
+  let editable = true, created = false, paged = false, denyDirectory = false;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
@@ -4559,6 +4559,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
       return res.writeHead(204).end();
     }
     if (path === '/Users/' + user + '/Items') {
+      if (denyDirectory) return json(403, {});
       if (paged && url.searchParams.get('StartIndex') === '0') {
         return json(200, { Items: [{ ...playlist, Name: 'Archive', Id: '7'.repeat(32) }], TotalRecordCount: 2 });
       }
@@ -4624,11 +4625,21 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
     .evaluate(node => node.matches(':focus[aria-pressed=true]')));
   await button('Home').click();
   async function add(title, create = false) {
+    denyDirectory = create;
     await button('More actions for ' + title).click();
     await button('Add to playlist').click();
     const picker = page.getByRole('dialog', { name: 'Add to playlist', exact: true });
     await picker.getByText(title, { exact: true }).waitFor();
     if (create) {
+      const alert = picker.getByRole('alert');
+      await alert.getByText('This account does not have access.').waitFor();
+      assert.equal(await picker.getByRole('textbox').count(), 0, 'A failed directory read is not an empty playlist collection');
+      assert.ok(await alert.locator('button').evaluate(node => node.matches(':focus')));
+      denyDirectory = false;
+      await alert.getByRole('button', { name: 'Reload' }).press('Enter');
+      await picker.getByRole('textbox').waitFor();
+      assert.ok(await picker.getByRole('textbox').evaluate(node => node.matches(':focus')));
+      assert.equal(writes.length, 0);
       const viewport = page.viewportSize();
       await page.setViewportSize({ width: 390, height: 260 });
       await picker.locator('.library-page-head').waitFor();
@@ -4740,7 +4751,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   editable = false;
   await row(0).getByRole('button', { name: 'Remove from playlist' }).click();
   await confirm.getByRole('button', { name: 'Remove', exact: true }).click();
-  await panel.getByRole('alert').waitFor();
+  await panel.getByRole('alert').getByText('You do not have permission to change this playlist.').waitFor();
   assert.ok(await panel.getByRole('alert').locator('button').evaluate(node => node.matches(':focus')));
   await panel.getByRole('button', { name: 'Reload' }).press('Enter');
   await panel.getByText('This playlist is read-only.').waitFor();

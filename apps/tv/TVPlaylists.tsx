@@ -19,11 +19,11 @@ export function TVPlaylists(props: ListProps) {
     {!!problem && <Text accessibilityRole="alert" className="text-red-200 text-lg">{problem}</Text>}
     {error && <View className="flex-row gap-3 items-center">
       <Text accessibilityRole="alert" className="flex-1 text-red-200 text-lg">{t(error)}</Text>
-      <Action label={t('catalog:refresh')} disabled={disabled} press={state.retry} />
+      <Action label={t('catalog:refresh')} preferred disabled={disabled} press={state.retry} />
     </View>}
     {state.next != null && <Action label={t('home:more')} disabled={disabled} press={state.more} />}
   </View>;
-  const selected = directory && state.focus != null ? Math.min(state.focus, directory.entries.length - 1)
+  const selected = error ? -1 : directory && state.focus != null ? Math.min(state.focus, directory.entries.length - 1)
     : list?.entries.findIndex(row => row.index === state.focus) ?? -1;
   if (state.feed && state.photo) return <TVPhotoLightbox feed={state.feed} first={state.photo} close={state.closePhoto} />;
   return <Modal onRequestClose={state.back} transparent>
@@ -38,7 +38,7 @@ export function TVPlaylists(props: ListProps) {
           </View>
         </View> : <>
           <View className="flex-row gap-4 items-center">
-            <NavigationAction preferred={!!saved || selected < 0 && !state.creating} disabled={state.saving} press={state.back} />
+            <NavigationAction preferred={!!saved || !error && selected < 0 && !state.creating} disabled={state.saving} press={state.back} />
             <View className="flex-1 gap-1">
               <Text accessibilityRole="header" className="text-ink text-3xl font-semibold" numberOfLines={2}>{state.title}</Text>
               <Text className="text-secondary text-lg">{[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')}</Text>

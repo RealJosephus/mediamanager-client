@@ -114,7 +114,7 @@ export function LibraryPlaylists(props: ListProps) {
           <button ref={retry} className="secondary" disabled={disabled}
             onClick={() => { retrying.current = true; state.retry(); }}>{t('catalog:refresh')}</button>
         </div>}
-        {state.next != null && !error && <button className="secondary" disabled={disabled} onClick={state.more}>{t('home:more')}</button>}
+        {state.next != null && <button className="secondary" disabled={disabled} onClick={state.more}>{t('home:more')}</button>}
       </>}
     </div>
     {removing && <Confirmation title={t('catalog:removeItem')} onCancel={state.back}

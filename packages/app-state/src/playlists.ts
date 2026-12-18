@@ -178,7 +178,9 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
     void edit({ type: 'remove', id, itemId: removing.card.id, entryId: removing.entryId, index: removing.index,
       confirmAllCopies: removing.removal !== 'single' }, Math.max(0, removing.index - 1));
   }
-  const error = !failed ? undefined : failed === 'unauthorized' ? 'library:expired' : failed === 'forbidden' ? 'catalog:playlistPermission'
+  // A denied read clears the directory or list. A denied edit leaves it in place.
+  const permissionError = directory || list ? 'catalog:playlistPermission' : 'library:forbidden';
+  const error = !failed ? undefined : failed === 'unauthorized' ? 'library:expired' : failed === 'forbidden' ? permissionError
     : failed === 'configuration-changed' ? 'catalog:listChanged' : 'library:requestError';
   const feed: PhotoFeed | undefined = photo && list ? {
     slides: memberSlides(slot, list.entries), client, loading,
@@ -188,9 +190,9 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   function closePhoto(key: string) { view(undefined); navigation.select(Number(key)); restore(Number(key)); }
   const title = itemIds ? message(creating && !saved ? 'catalog:savePlaylist' : 'catalog:addToPlaylist')
     : list?.title ?? route.title ?? message('catalog:playlistTitle');
-  const showForm = !!itemIds && (creating || (!loading && !directory?.entries.length));
+  const showForm = !!itemIds && !!directory && (creating || !directory.entries.length);
   return { photo, feed, closePhoto, directory: creating ? undefined : directory, list, saving, saved, name, rename, disabled, loading,
-    title, creating, showForm, beginCreate: () => { fail(''); setCreating(true); }, next: creating ? undefined : next,
+    title, creating, showForm, beginCreate: () => { fail(''); setCreating(true); }, next: creating || error ? undefined : next,
     error, focus, back, removing, confirm, create, choose,
     activate, move, remove, more: () => { if (next != null) void load(next, id ? next : directory?.entries.length); },
     retry: () => void load(0, retryAt.current.index, retryAt.current.playlist) } as const;
