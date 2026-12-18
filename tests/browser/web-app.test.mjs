@@ -3128,7 +3128,7 @@ test('opens local media online and offline and loads the prepared engine only fo
   await stop();
   await page.waitForFunction(() => !AVPlayer.Instances.length);
   await openPanel(page, 'queue');
-  await page.getByRole('button', { name: 'Closing.mkv' }).click(); await start();
+  await page.getByRole('button', { name: 'Closing.mkv' }).click();
   await page.waitForFunction(() => window.AVPlayer?.Instances.some(p => Number(p.getStats().videoFrameRenderCount) > 0), null, { timeout: 24000 });
   await checkStats('Tier 3 · libmedia decoder');
   await stop();
