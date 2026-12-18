@@ -242,11 +242,19 @@ export function appendCards(existing: readonly SourceMediaCard[], incoming: Sour
   return { ...incoming, entries: [...cards.values()] };
 }
 
-type Load = { model?: OrderedPresentation; error?: string; structure?: SourceHomeView[] };
+type Load = { model?: OrderedPresentation; error?: string; retrying?: boolean; structure?: SourceHomeView[] };
 type HomeState = { scope: string; accounts: Map<string, Load>; pages: Map<string, HomePage> };
 
 function reason(error: unknown) {
   return error instanceof Error ? error.message : 'unavailable';
+}
+
+function refreshingAccounts(previous: Map<string, Load>) {
+  const accounts = new Map(previous);
+  for (const [slotId, entry] of accounts) {
+    if (entry.error && !entry.model) accounts.set(slotId, { ...entry, retrying: true });
+  }
+  return accounts;
 }
 
 export function useLibraryHome(client: HomeClient | undefined, scope: Scope, options: SourcePresentationRequest, version: string,
@@ -291,11 +299,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     stale.current = background ? new Set(snapshot.pages.keys()) : new Set();
     setState(prev => {
       if (prev.scope !== key) return initial;
-      const accounts = new Map(prev.accounts);
-      for (const [slotId, entry] of accounts) {
-        if (entry.error && !entry.model) accounts.delete(slotId);
-      }
-      return { ...prev, accounts };
+      return { ...prev, accounts: refreshingAccounts(prev.accounts) };
     });
     if (!client) return;
     function put(slotId: string, value: Load) {
@@ -327,7 +331,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
 
   const layout = useMemo(() => {
     const accounts: AccountHome[] = [];
-    const failed: (ConnectionSlot & { error: string })[] = [];
+    const failed: (ConnectionSlot & { error: string; retrying?: boolean })[] = [];
     const pending: ConnectionSlot[] = [];
     const views: CatalogView[] = [];
     for (const slot of slots) {
@@ -337,7 +341,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
         const account = { slot, model: overrides ? { ...loaded.model, libraryOrders: overrides } : loaded.model };
         accounts.push(account);
         for (const view of loaded.model.library.views) views.push({ ...account, view });
-      } else if (loaded?.error) failed.push({ ...slot, error: loaded.error });
+      } else if (loaded?.error) failed.push({ ...slot, error: loaded.error, retrying: loaded.retrying });
       else pending.push(slot);
     }
     const preferred = scope.merged ? scope.preferredSlotId : scope.activeSlotId;
@@ -432,7 +436,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   const rows = useMemo(() => populateRows(layout.plans, current.pages, scope.merged), [layout.plans, current.pages, scope.merged]);
   const sourceName = sourceNames(scope.slots, undefined, plugins);
   return { ...layout, rows, request, refresh, refreshCards, replace, key, revision: JSON.stringify([revision, cardVersion]),
-    scope, options, sourceName, sourceBadges, orders: { movies, series, saveOrder, failed: sortFailed } };
+    scope, options, presentationRevision: revision, sourceName, sourceBadges, orders: { movies, series, saveOrder, failed: sortFailed } };
 }
 export type LibraryHome = ReturnType<typeof useLibraryHome>;
 
@@ -440,22 +444,27 @@ export type LibraryHome = ReturnType<typeof useLibraryHome>;
 export function useSearchLibrary(home: LibraryHome, client: HomeClient, enabled: boolean): LibraryHome {
   const { scope } = home;
   const slots = scope.slots.filter(slot => enabled && !scope.merged && slot.slotId !== scope.activeSlotId &&
-    slot.enabled && slot.playable && !slot.isApiKeyAdmin && slot.capabilities.includes('search') && !scope.unavailable.includes(slot.slotId));
+    slot.enabled && slot.playable && !slot.isApiKeyAdmin && slot.capabilities.includes('search'));
   const key = JSON.stringify([home.key, slots]);
   const [result, setResult] = useState<{ key: string; accounts: Map<string, Load> }>();
   const results = result?.key === key ? result.accounts : undefined;
   useEffect(() => {
     let active = true;
+    if (slots.length) setResult(prev => prev?.key === key ? { key, accounts: refreshingAccounts(prev.accounts) } : prev);
     for (const slot of slots) {
       const put = (value: Load) => { if (active) setResult(prev => ({ key, accounts: new Map(prev?.key === key ? prev.accounts : []).set(slot.slotId, value) })); };
+      if (scope.unavailable.includes(slot.slotId)) { put({ error: 'unavailable' }); continue; }
       void client.presentation(slot.slotId, home.options).then(model => put({ model }), error => put({ error: reason(error) }));
     }
     return () => { active = false; };
-  }, [key, client]);
+  }, [key, client, home.presentationRevision]);
   if (!slots.length) return home;
   const extras = slots.flatMap(slot => { const model = results?.get(slot.slotId)?.model; return model ? [{ slot, model }] : []; });
   return { ...home, key, accounts: [...home.accounts, ...extras],
     pending: [...home.pending, ...slots.filter(slot => !results?.has(slot.slotId))],
-    failed: [...home.failed, ...slots.flatMap(slot => { const error = results?.get(slot.slotId)?.error; return error ? [{ ...slot, error }] : []; })],
+    failed: [...home.failed, ...slots.flatMap(slot => {
+      const loaded = results?.get(slot.slotId);
+      return loaded?.error ? [{ ...slot, error: loaded.error, retrying: loaded.retrying }] : [];
+    })],
     views: [...home.views, ...extras.flatMap(account => account.model.library.views.map(view => ({ ...account, view })))] };
 }

@@ -3,16 +3,24 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { ReactNode } from 'react';
 import { Icon } from './icon';
 
+export function CatalogNotice({ message, pending, className, children, role = 'status' }: {
+  message: ReactNode; pending?: boolean; className?: string; children: ReactNode; role?: 'status' | 'alert';
+}) {
+  return <div role={role} className={className ? 'catalog-notice ' + className : 'catalog-notice'} aria-busy={pending}>
+    <span>{message}</span>
+    {children}
+  </div>;
+}
+
 export function RetryNotice({ message, retry, pending, className }: {
   message: string; retry(): void; pending?: boolean; className?: string;
 }) {
   const t = useMessages();
-  return <div role="alert" className={className ? 'catalog-notice ' + className : 'catalog-notice'} aria-busy={pending}>
-    <span>{message}</span>
+  return <CatalogNotice role="alert" className={className} pending={pending} message={message}>
     <button className="secondary" aria-disabled={pending || undefined} onClick={() => { if (!pending) retry(); }}>
       {t(pending ? 'library:loading' : 'common:retry')}
     </button>
-  </div>;
+  </CatalogNotice>;
 }
 
 export function EmptyState({ icon, title, hint, children, role = 'status' }: {

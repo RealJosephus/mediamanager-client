@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { CardButton, shapeOf, SkeletonCard, type CatalogActions } from './catalog-card';
 import { selectLibraryQuery } from './library-search';
 import { RetryNotice } from './empty-state';
+import { SourceNotices } from './library-source-notices';
 import { CatalogRail, HomeHeading, moveAlongRow } from './catalog-rail';
 import { CatalogScreen, CatalogSheet, catalogTarget, type CatalogRoute } from './library-catalog';
 import { folderPath, type CategoryRoute } from '@mediamanager/app-state/catalog';
@@ -398,6 +399,7 @@ export function LibraryHomeScreen(props: Props) {
     return undefined;
   }
   const actions: CatalogActions = { ...props, sourceName: home.sourceName, refresh: home.refreshCards,
+    recovery: { retry: props.retry, reconnect: props.reconnect },
     showSourceBadges: home.sourceBadges.loaded && home.sourceBadges.value === 'true',
     libraryMenu(entry) {
       if (entry.card.kind !== 'library') return;
@@ -540,15 +542,9 @@ export function LibraryHomeScreen(props: Props) {
     </aside>}
     {props.children}
     {(pin.failed || hero.failed || home.orders.failed || home.orders.movies.failed || home.orders.series.failed) && <p role="alert">{t('common:preferenceError')}</p>}
-    {!props.subpage && home.failed.map(slot => home.scope.locked?.includes(slot.slotId) ? <div role="status" key={slot.slotId} className="catalog-notice">
-      <span><bdi>{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</bdi> · {t('library:profileLocked')}</span>
-      <button className="secondary" disabled={props.busy} onClick={() => props.reconnect(slot)}>{t('library:unlockProfile')}</button>
-    </div> : <div role="status" key={slot.slotId} className="catalog-notice">
-      <span>{slot.error === 'unauthorized' ? home.sourceName(slot) + ' · ' + t('library:expired') :
-        t('library:sourceUnavailable', { names: home.sourceName(slot) })}</span>
-      <button className="secondary" disabled={props.busy} onClick={props.retry}>{t('home:retry')}</button>
-      <button className="secondary" disabled={props.busy} onClick={() => props.reconnect(slot)}>{t('home:reconnect')}</button>
-    </div>)}
+    {!props.subpage && !props.capsule?.inStartHub && current?.type !== 'search' &&
+      <SourceNotices home={home} actions={actions} failures={home.failed}
+        standalone={active && !path.length && !home.accounts.length && !home.pending.length && home.failed.length === 1} />}
     <div className="home-body" hidden={!active}>
       <RetainedPage active={foreground && (!path.length || sheet)} covered={props.detailOpen && !browsing}>
         <HomeContent key={home.key} home={home} actions={actions} hero={hero.value === 'true'} edit={() => edit({})}

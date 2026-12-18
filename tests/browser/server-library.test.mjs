@@ -3984,7 +3984,7 @@ test('a merged music card opens the selected release and rebinds its tracks when
 test('protects a signed-in profile on return and recovers it with a password', { timeout: 90000 }, async t => {
   const player = await listen(t, await createPlayerServer());
   const user = '1'.repeat(32), other = '2'.repeat(32), library = '3'.repeat(32);
-  let logins = 0, views = 0;
+  let logins = 0, views = 0, familyOffline = false, familyViews = 0;
   const submissions = [];
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -4009,9 +4009,14 @@ test('protects a signed-in profile on return and recovers it with a password', {
       views++;
       return json({ Items: [{ Id: '7', Guid: library, Name: 'Private cinema', CollectionType: 'movies' }] });
     }
-    if (path === '/Users/' + other + '/Views') return json({
-      Items: [{ Id: '8', Guid: '4'.repeat(32), Name: 'Family cinema', CollectionType: 'movies' }],
-    });
+    if (path === '/Users/' + other + '/Views') {
+      familyViews++;
+      if (familyOffline) return res.writeHead(503).end();
+      return json({ Items: [{ Id: '8', Guid: '4'.repeat(32), Name: 'Family cinema', CollectionType: 'movies' }] });
+    }
+    if (path.endsWith('/Items') && path.includes('/Users/')) return json({ Items: [{
+      Id: '9', Guid: '5'.repeat(32), Type: 'Movie', Name: path.includes(other) ? 'Family show' : 'Private show',
+    }], TotalRecordCount: 1 });
     if (path === '/DisplayPreferences/usersettings') return json({ CustomPrefs: Object.fromEntries(Array.from({ length: 7 },
       (_, i) => ['homesection' + i, i ? 'none' : 'smalllibrarytiles'])) });
     return json({ Items: [], TotalRecordCount: 0 });
@@ -4063,6 +4068,7 @@ test('protects a signed-in profile on return and recovers it with a password', {
   assert.equal(views, count, 'Setting a PIN must not reload the visible library');
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
   await button(unlock).waitFor();
+  assert.equal(await button('Reconnect').count(), 0);
   assert.equal(views, count);
   assert.equal(await button('Private cinema').count(), 0);
   await button(unlock).click();
@@ -4107,6 +4113,25 @@ test('protects a signed-in profile on return and recovers it with a password', {
   await page.reload();
   await button('Private cinema').waitFor();
   assert.equal(await button('Family cinema').count(), 0);
+  familyOffline = true;
+  await button('Search').click();
+  const search = page.locator('.catalog-search input');
+  await search.fill('show');
+  await search.press('Enter');
+  const grid = page.locator('.catalog-view .catalog-grid');
+  await grid.getByText('Private show', { exact: true }).waitFor();
+  const warning = page.locator('.source-notice');
+  await warning.getByText(/Family/).waitFor();
+  assert.equal(await grid.getByText('Family show', { exact: true }).count(), 0);
+  const attempts = familyViews;
+  familyOffline = false;
+  await warning.getByRole('button', { name: 'Reconnect' }).press('Enter');
+  await grid.getByText('Family show', { exact: true }).waitFor();
+  await warning.waitFor({ state: 'detached' });
+  assert.ok(familyViews > attempts);
+  assert.equal(await search.inputValue(), 'show');
+  await grid.getByText('Private show', { exact: true }).waitFor();
+  await button('Home').click();
   await librarySettings(page, 2).click();
   const source = panel('Settings').getByRole('switch', { name: 'Emby Server', exact: true });
   await source.click();
@@ -4174,7 +4199,7 @@ test('restores a filtered home, browses the selected library and renews an expir
     Id: String(100 + index).padStart(32, '0'), Name: 'Feature ' + (index + 1), Type: 'Movie', ParentId: library,
   }))];
   const reads = [], devices = [], imageRequests = [];
-  let login = 0, expired = false, logouts = 0, holdDetail;
+  let login = 0, expired = false, logouts = 0, holdDetail, offline = false, holdRecovery;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
@@ -4194,6 +4219,8 @@ test('restores a filtered home, browses the selected library and renews an expir
         '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="120"><rect width="80" height="120" fill="teal"/></svg>');
     }
     if (path === '/Sessions/Logout') { ++logouts; return res.writeHead(204).end(); }
+    if (holdRecovery) await holdRecovery;
+    if (offline) return json(503, {});
     if (expired || !req.headers.authorization?.includes('Token="login-' + login + '"')) return json(401, {});
     reads.push(url);
     if (path === '/Users/' + user) return json(200, { Id: user, Configuration: { LatestItemsExcludes: [hidden] } });
@@ -4689,10 +4716,37 @@ test('restores a filtered home, browses the selected library and renews an expir
   await page.keyboard.press('Escape');
   await sheet.waitFor({ state: 'detached' });
   assert.equal(await card.evaluate(node => document.activeElement === node), true);
+  offline = true;
+  await page.reload();
+  const reconnect = button('Reconnect');
+  await reconnect.waitFor();
+  const hold = Promise.withResolvers();
+  holdRecovery = hold.promise;
+  try {
+    await reconnect.press('Enter');
+    await page.locator('.source-actions [aria-disabled=true]:focus').waitFor();
+  } finally { hold.resolve(); holdRecovery = undefined; }
+  await reconnect.and(page.locator(':focus')).waitFor();
+  offline = false;
+  await reconnect.press('Enter');
+  await button('Cinema').waitFor();
+  await page.locator('.home-bar nav [aria-current=page]:focus').waitFor();
+  assert.equal(login, 1);
   expired = true;
   await page.reload();
-  await button('Sign in again').click();
+  await button('Sign in again').waitFor();
+  assert.equal(await reconnect.count(), 0);
+  await button('Search').click();
+  await page.locator('.catalog-search input:focus').waitFor();
+  assert.equal(await page.locator('.source-actions:visible').count(), 1);
+  assert.equal(await page.locator('.catalog-view .mm-empty-state').count(), 0);
+  await button('Sign in again').press('Enter');
   const panel = page.getByRole('dialog', { name: 'Sign in again' });
+  await panel.waitFor();
+  await page.keyboard.press('Escape');
+  await button('Sign in again').and(page.locator(':focus')).waitFor();
+  await button('Home').click();
+  await button('Sign in again').click();
   await panel.locator('.server-login').getByRole('button', { name: 'Sign in again' }).click();
   await button('Cinema').waitFor();
   const renamed = await editAlias();

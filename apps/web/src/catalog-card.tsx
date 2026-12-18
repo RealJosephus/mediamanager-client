@@ -21,7 +21,7 @@ import { Icon } from './icon';
 import { ImagePending, MediaImage } from './media-image';
 import { Modal } from './modal';
 import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
-import type { openLibrarySource } from './library-source';
+import type { ConnectionSlot, openLibrarySource } from './library-source';
 
 export type OpenCard = (entry: CatalogCard, action: 'open' | 'series' | 'play' | 'download', trigger: HTMLButtonElement) => void;
 
@@ -49,6 +49,7 @@ export interface CatalogActions {
   lists?: { available(slotId: string): boolean; add: AddToPlaylist };
   busy: boolean;
   merged: boolean;
+  recovery?: { retry(): void; reconnect(slot: ConnectionSlot): void };
   showSourceBadges?: boolean;
   refresh(): void;
   preview?(entry?: CatalogCard): void;

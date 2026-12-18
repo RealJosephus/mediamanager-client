@@ -24,6 +24,7 @@ import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls
 import { IconButton } from './library-heading';
 import { LibrarySearchFields, useSearchResultFocus } from './library-search';
 import { EmptyState, RetryNotice } from './empty-state';
+import { SourceNotices } from './library-source-notices';
 export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
 
 type Filters = NonNullable<SourceLibraryRequest['filters']>;
@@ -312,7 +313,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   };
   const count = pages.entries.length ? catalogCount(pages.entries.length, t, pages.total)
     : loading ? t('library:loading') : undefined;
-  const empty = !link && !loading && !waitingForDownloads && !downloadsFailed && !localItems.length &&
+  const unavailable = search && !link ? home.failed.filter(slot => scope.selected.includes(slot.slotId)) : [];
+  const empty = !link && !loading && !waitingForDownloads && !downloadsFailed && !localItems.length && !unavailable.length &&
     !pages.entries.length && !pages.failed.length && !home.pending.length;
   const filtered = !!applied.length || !!letter;
   const showTabs = tabs.length > 1 && !(route.type === 'library' && (route.parentId || route.filters));
@@ -364,6 +366,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     </CatalogTabs>}
     {search ? <>
       <SearchSources trigger={sourceButton} scope={scope} local={hasLocal} slots={home.scope.slots} current={home.scope.merged ? undefined : home.scope.activeSlotId} />
+      <SourceNotices home={home} actions={actions} failures={unavailable} />
       {direct.map(({ site, id, input }) => <button type="button" className="media-link-result" key={site.id}
         disabled={actions.busy || draft.trim() !== term || !shell.onOpenWorkspace}
         onClick={() => shell.onOpenWorkspace?.(site.id, input)}>
@@ -458,8 +461,6 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       {loading && Array.from({ length: pages.entries.length ? 1 : shape === 'list' ? 8 : columns * 2 }, (_, i) =>
         <SkeletonCard key={'loading-' + i} shape={shape} tab={activeGroup === 'persons' ? activeGroup : tab} />)}
     </div>}
-    {search && home.failed.filter(slot => scope.selected.includes(slot.slotId)).map(slot =>
-      <RetryNotice key={slot.slotId} message={t('library:sourceUnavailable', { names: home.sourceName(slot) })} retry={home.refresh} />)}
     {empty && (
       search && scope.selected.length && (groups.length || local) ? <EmptyState icon="search"
         title={t(term ? 'home:noResults' : 'catalog:searchPrompt')}

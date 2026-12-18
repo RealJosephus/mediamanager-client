@@ -151,8 +151,20 @@ dialog.modal.home-settings[open] { display: flex; flex-direction: column; }
   background: var(--mm-surface-2); border-block-end: 1px solid var(--color-line); }
 .catalog-notice span { flex: 1; min-width: min(100%, 10rem); overflow-wrap: anywhere; }
 .catalog-notice > button { min-height: var(--tap-target); }
-.discovery-view .catalog-notice {
+:is(.discovery-view, .catalog-view) .catalog-notice {
   padding: var(--mm-space-md); border: 1px solid var(--color-line); border-radius: var(--mm-radius-lg);
+}
+.source-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--mm-space-sm); }
+.source-actions > button { min-height: var(--tap-target); }
+.catalog-view > .source-notice { margin-block-end: var(--mm-space-md); }
+.source-notice > span { min-width: min(100%, 7rem); font-size: 14px; line-height: 1.4; }
+.source-notice .source-actions { justify-content: start; }
+.home-shell > .mm-empty-state[role] { padding-inline: var(--gutter); }
+.mm-empty-state > .source-actions { margin-block-start: var(--mm-space-sm); }
+@media (max-height: 399px) {
+  .home-shell > .mm-empty-state[role] { margin-block: var(--mm-space-md); }
+  .home-shell > .mm-empty-state > svg { display: none; }
+  .mm-empty-state > .source-actions { margin-block-start: 0; }
 }
 .discovery-view .catalog-notice > span { min-width: min(100%, 7rem); }
 .discovery-view .catalog-notice > button { min-width: 72px; }
