@@ -2,6 +2,7 @@ import type { Chapter } from '@mediamanager/app-state/reading';
 import { formatMeasurement } from '@mediamanager/i18n';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { RetryNotice } from './empty-state';
 import { Icon } from './icon';
 import { IconButton } from './library-heading';
 import { LibrarySearchFields, useSearchResultFocus } from './library-search';
@@ -18,17 +19,22 @@ export default function Contents({ trigger, close, choose, chapters, pdf, page, 
   const t = useMessages();
   const { formatLocale } = useDeviceFormats();
   const [bookmarks, setBookmarks] = useState<Chapter[]>(), [failed, setFailed] = useState(false);
+  const retry = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState('');
   const [bounds, setBounds] = useState<{ start: number; end: number }>();
   const list = useRef<HTMLOListElement>(null), field = useRef<HTMLInputElement>(null);
   const focusResult = useSearchResultFocus(field, list, false);
   useEffect(() => {
+    if (!pdf || bookmarks) return;
     let active = true;
-    if (pdf) void pdf.outline().then(items => { if (active) setBookmarks(items); }, () => {
+    void pdf.outline().then(items => {
+      if (active) { setFailed(false); setBookmarks(items); }
+    }, () => {
       if (active) { setFailed(true); setBookmarks([]); }
     });
     return () => { active = false; };
-  }, [pdf]);
+  }, [pdf, bookmarks]);
+  useLayoutEffect(() => { if (failed) retry.current?.focus({ preventScroll: true }); }, [failed]);
   const all = chapters ?? bookmarks;
   const needle = query.trim().toLocaleLowerCase();
   const matches = needle ? all?.filter(ch => ch.label.toLocaleLowerCase().includes(needle)) : all;
@@ -64,8 +70,10 @@ export default function Contents({ trigger, close, choose, chapters, pdf, page, 
       </form>
       <IconButton icon="close" label={t('common:close')} onClick={close} />
     </div>}
-    {!matches ? <p role="status">{t('library:loading')}</p> : !matches.length ?
-      <p role="status">{t(failed ? 'reader:bookmarkError' : needle ? 'reader:noResults' : 'reader:noBookmarks')}</p> :
+    {failed ? <RetryNotice ref={retry} message={t('reader:bookmarkError')} pending={!bookmarks}
+      retry={() => setBookmarks(undefined)} /> :
+      !matches ? <p role="status">{t('library:loading')}</p> : !matches.length ?
+      <p role="status">{t(needle ? 'reader:noResults' : 'reader:noBookmarks')}</p> :
       <ol ref={list} data-scroll="">
         {start > 0 && more(true)}
         {matches.slice(start, end).map((entry, offset) => <li key={start + offset}>

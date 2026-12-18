@@ -5,6 +5,7 @@ import './pdf-text-layer.css';
 
 export interface PdfReader {
   count: number;
+  readonly closed: boolean;
   outline(): Promise<Chapter[]>;
   load(index: number, container: HTMLElement, width: number, signal: AbortSignal, height?: number,
     pageColors?: { foreground: string; background: string }): Promise<void>;
@@ -12,6 +13,36 @@ export interface PdfReader {
 }
 
 export async function openPdf(book: ReaderBook, signal: AbortSignal, password: (wrong: boolean) => Promise<string>): Promise<PdfReader> {
+  // A range failure destroys the PDF.js worker, including its cached page
+  // promises. Share a fresh document on the next page or outline request.
+  const lifetime = new AbortController();
+  const owner = AbortSignal.any([signal, lifetime.signal]);
+  const open = () => openDocument(book, owner, password);
+  let document = await open();
+  let reopening: Promise<void> | undefined;
+  async function current() {
+    owner.throwIfAborted();
+    if (document.closed) {
+      await (reopening ??= open().then(next => { document = next; }).finally(() => { reopening = undefined; }));
+      owner.throwIfAborted();
+    }
+    return document;
+  }
+  return {
+    get count() { return document.count; },
+    get closed() { return document.closed; },
+    async outline() { return (await current()).outline(); },
+    async load(...args) { return (await current()).load(...args); },
+    async close() {
+      lifetime.abort();
+      await reopening?.catch(() => undefined);
+      await document.close();
+    },
+  };
+}
+
+async function openDocument(book: ReaderBook, signal: AbortSignal, password: (wrong: boolean) => Promise<string>): Promise<PdfReader> {
+  signal.throwIfAborted();
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   if (!pdfjs.GlobalWorkerOptions.workerSrc) {
     pdfjs.GlobalWorkerOptions.workerSrc = new URL('readers/pdf/pdf.worker.mjs', document.baseURI).href;
@@ -61,10 +92,11 @@ export async function openPdf(book: ReaderBook, signal: AbortSignal, password: (
   try { documentSource = await Promise.race([task.promise, failed.promise]); signal.throwIfAborted(); }
   catch (error) { await close().catch(() => {}); throw error; }
   return {
+    get closed() { return readSignal.aborted; },
     count: documentSource.numPages,
     async outline() {
       const entries: Chapter[] = [];
-      const outline = await documentSource.getOutline();
+      const outline = await Promise.race([documentSource.getOutline(), failed.promise]);
       async function visit(items: typeof outline, depth: number) {
         for (const item of items ?? []) {
           readSignal.throwIfAborted();
@@ -79,10 +111,11 @@ export async function openPdf(book: ReaderBook, signal: AbortSignal, password: (
           if (item.items?.length) await visit(item.items, depth + 1);
         }
       }
-      await visit(outline, 0);
+      await Promise.race([visit(outline, 0), failed.promise]);
       return entries;
     },
     async load(index, container, available, localSignal, height = Infinity, pageColors) {
+      localSignal.throwIfAborted();
       const page = await Promise.race([documentSource.getPage(index + 1), failed.promise]);
       localSignal.throwIfAborted();
       const initial = page.getViewport({ scale: 1 });

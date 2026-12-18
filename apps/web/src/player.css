@@ -561,7 +561,7 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
   display: block; min-width: 0; font: inherit; overflow: hidden; text-overflow: ellipsis;
 }
 .book-reader .reader-outline .icon { flex: none; }
-.book-reader .reader-outline:focus-visible, .book-reader .reader-controls :focus-visible { outline-offset: -3px; }
+.book-reader .reader-outline:focus-visible, .book-reader :is(.reader-controls, .catalog-notice) :focus-visible { outline-offset: -3px; }
 .book-reader .secondary { min-height: var(--tap-target); }
 .reader-surface { min-height: 0; min-width: 0; display: flex; justify-content: safe center; overflow: auto; background: var(--paper); color: var(--paper-ink); }
 .reader-surface {
@@ -659,19 +659,19 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 .book-reader[data-short] .reader-progress { padding: 4px 10px; font-size: 13px; }
 .reader-progress progress { max-width: 100%; }
 .book-reader .reader-controls:has(.reader-save) { gap: var(--mm-space-xs); }
-.book-reader .reader-save {
-  flex: 1 0 100%; max-width: 42rem; flex-wrap: nowrap; gap: var(--mm-space-sm); font-size: 14px; line-height: 1.35;
+.book-reader .catalog-notice {
+  flex-wrap: nowrap; gap: var(--mm-space-sm); font-size: 14px; line-height: 1.35;
   padding: var(--mm-space-xs) var(--mm-space-sm); border: none; border-radius: var(--mm-radius-lg);
 }
-.book-reader .reader-save > span { min-width: 0; }
-.book-reader .reader-save .mm-load-button { flex: none; max-width: 44%; overflow-wrap: anywhere; padding-inline: var(--mm-space-sm); }
+.book-reader .catalog-notice > span { min-width: 0; }
+.book-reader .catalog-notice .mm-load-button { flex: none; max-width: 44%; overflow-wrap: anywhere; padding-inline: var(--mm-space-sm); }
+.book-reader .reader-save { flex: 1 0 100%; max-width: 42rem; }
 .book-reader[data-short] .reader-controls:has(.reader-save) { flex-wrap: nowrap; }
 .book-reader[data-short] .reader-controls:has(.reader-save) .reader-paging {
   flex: 1 1 11rem; min-width: 0; gap: var(--mm-space-xs); margin: 0;
 }
-.book-reader[data-short] .reader-save {
-  flex: 1 1 18rem; min-width: 0; padding: 0 var(--mm-space-xs); font-size: 13px; line-height: 1.25;
-}
+.book-reader[data-short] .catalog-notice { padding: 0 var(--mm-space-xs); font-size: 13px; line-height: 1.25; }
+.book-reader[data-short] .reader-save { flex: 1 1 18rem; min-width: 0; }
 @container (max-width: 530px) {
   .book-reader[data-short] .reader-save { flex: none; max-width: 34%; padding: 0; }
   .book-reader[data-short] .reader-save > span {

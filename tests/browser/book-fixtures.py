@@ -80,7 +80,7 @@ with tarfile.open(root / "pages.cbt", "w") as archive:
 
 pdf = bytearray(b"%PDF-1.6\n")
 objects = [
-    b"<< /Type /Catalog /Pages 2 0 R >>",
+    b"<< /Type /Catalog /Pages 2 0 R /Outlines 8 0 R >>",
     b"<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
     b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 175] /Resources << /Font << /F1 7 0 R >> >> /Contents 5 0 R >>",
     b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 175] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>",
@@ -89,12 +89,19 @@ for caption, color in [("The first PDF page", "0 1 0"), ("The second PDF page", 
     stream = f"{color} rg 0 0 300 175 re f 0 g BT /F1 24 Tf 20 130 Td ({caption}) Tj ET\n".encode("ascii")
     objects.append(f"<< /Length {len(stream)} >>\nstream\n".encode("ascii") + stream + b"endstream")
 objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
-offsets = [0]
-for index, obj in enumerate(objects, 1):
-    offsets.append(len(pdf))
+objects.extend([
+    b"<< /Type /Outlines /First 9 0 R /Last 10 0 R /Count 2 >>",
+    b"<< /Title (Green page) /Parent 8 0 R /Next 10 0 R /Dest [3 0 R /Fit] >>",
+    b"<< /Title (Red page) /Parent 8 0 R /Prev 9 0 R /Dest [4 0 R /Fit] >>",
+])
+# Unreferenced streams put bookmarks and page two in separate 64 KiB ranges.
+for size in (75_000, 75_000, 70_000):
+    objects.append(f"<< /Length {size} >>\nstream\n".encode("ascii") + b" " * size + b"\nendstream")
+offsets = [0] * (len(objects) + 1)
+for index in (1, 2, 3, 4, 5, 7, 11, 8, 9, 10, 12, 6, 13):
+    obj = objects[index - 1]
+    offsets[index] = len(pdf)
     pdf.extend(f"{index} 0 obj\n".encode("ascii") + obj + b"\nendobj\n")
-# Keep the document byte-serving eligible without bloating the page content.
-pdf.extend(b"%" + b" " * 220_000 + b"\n")
 xref = len(pdf)
 pdf.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode("ascii"))
 for offset in offsets[1:]:

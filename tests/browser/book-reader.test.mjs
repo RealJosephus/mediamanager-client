@@ -367,11 +367,40 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await sheet.waitFor({ state: 'detached' });
   const pageNumber = volume.getByRole('spinbutton');
   await checkPageEntry(page);
+  if (crossOrigin) {
+    fileUnavailable = true;
+    await page.getByRole('button', { name: 'Table of contents' }).click();
+    const retry = chapters.getByRole('button', { name: 'Retry' });
+    await retry.and(page.locator(':focus')).waitFor();
+    await page.setViewportSize({ width: 568, height: 320 });
+    await keyboardInset(page, 152);
+    await chapters.and(page.locator('[data-short]')).waitFor();
+    assert.ok(await retry.evaluate(button => button.getBoundingClientRect().bottom <= 168));
+    await retry.press('Enter');
+    await retry.and(page.locator(':focus')).waitFor();
+    assert.equal(await volume.locator('.reader-failure').count(), 0, 'Outline errors leave the page in place');
+    fileUnavailable = false;
+    await retry.press('Enter');
+    await chapters.locator('button[aria-current=page]:focus').filter({ hasText: 'Green page' }).waitFor();
+    await page.keyboard.press('End');
+    await chapters.locator('button:focus').filter({ hasText: 'Red page' }).waitFor();
+    await page.keyboard.press('Escape');
+    await keyboardInset(page, 0);
+    await page.setViewportSize({ width: 354, height: 780 });
+    await content.getByText('The first PDF page').waitFor();
+  }
   await pageNumber.fill('2');
   await pageNumber.press('Escape');
   assert.equal(await pageNumber.inputValue(), '1');
+  if (crossOrigin) fileUnavailable = true;
   await pageNumber.fill('2');
   await pageNumber.press('Enter');
+  if (crossOrigin) {
+    const failure = volume.getByRole('alert');
+    await checkRecovery(page, failure);
+    fileUnavailable = false;
+    await page.keyboard.press('Enter');
+  }
   await content.getByText('The second PDF page', { exact: true }).waitFor();
   assert.ok(await content.evaluate(node => node === document.activeElement));
   await page.keyboard.press('PageUp');

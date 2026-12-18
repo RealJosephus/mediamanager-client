@@ -110,6 +110,7 @@ export default function BookReader({ book, source, release, back }: {
   const [reader, setReader] = useState<Reader>();
   const [error, setError] = useState<'library:readerError' | 'reader:limit'>();
   const [openAttempt, retryOpen] = useState(0), [pageAttempt, retryPage] = useState(0);
+  const settledPage = useRef<{ page: number; attempt: number } | undefined>(undefined);
   const recovery = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(true), [contents, setContents] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -258,6 +259,13 @@ export default function BookReader({ book, source, release, back }: {
   useEffect(() => {
     const host = surface.current;
     if (!reader || reader.mode === 'epub' || !host || !measured) return;
+    // Keep an already rendered page behind a failed outline. A resize or theme
+    // change alone should not restart a broken range transfer.
+    const last = settledPage.current;
+    if (last?.page === page && last.attempt === pageAttempt && (error || reader.mode === 'pdf' && reader.book.closed)) return;
+    // Resizing mid-retry cancels this render. The replacement must still join
+    // the in-flight reopen and publish its result at the new size.
+    settledPage.current = undefined;
     const controller = new AbortController();
     const { signal } = controller;
     const urls: string[] = [];
@@ -295,7 +303,10 @@ export default function BookReader({ book, source, release, back }: {
       } catch {
         if (!signal.aborted) setError('library:readerError');
       } finally {
-        if (!signal.aborted) setBusy(false);
+        if (!signal.aborted) {
+          settledPage.current = { page, attempt: pageAttempt };
+          setBusy(false);
+        }
       }
     })();
     return () => { controller.abort(); for (const url of urls) URL.revokeObjectURL(url); };
