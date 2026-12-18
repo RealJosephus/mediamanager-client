@@ -9,6 +9,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
 import { BrowseSearch } from './library-search';
+import { focusAndReveal } from './gamepad-navigation';
 
 export function LibraryPhotos({ source, slots, currentSlot, close }: {
   source: ReturnType<typeof openLibrarySource>; slots: readonly ConnectionSlot[]; currentSlot?: string; close(): void;
@@ -34,7 +35,8 @@ function PhotoBrowser({ slot, slots, load, choose, close }: {
     const id = returning.current;
     returning.current = undefined;
     const album = id && grid.current?.querySelector<HTMLButtonElement>('[data-album="' + CSS.escape(id) + '"]');
-    (album || heading.current)?.focus();
+    if (album) focusAndReveal(album);
+    else heading.current?.focus();
   }, [gallery.albumId]);
 
   const back = () => {
@@ -54,14 +56,13 @@ function PhotoBrowser({ slot, slots, load, choose, close }: {
     </LibraryHeading>
     <BrowseSearch shortcut field={field} results={grid} label={t('player:searchPhotos')} draft={draft} change={setDraft}
       query={gallery.search} loading={gallery.loading} failed={gallery.failed}
+      empty={!gallery.page.entries.length ? t('player:emptyPhotos') : undefined}
       search={text => gallery.failed && text === gallery.search ? gallery.retry() : gallery.setSearch(text)} />
-    {(!!gallery.page.entries.length || !gallery.loading && !gallery.failed) &&
+    {(!!gallery.page.entries.length || !gallery.search && !gallery.loading && !gallery.failed) &&
       <PhotoGrid entries={gallery.page.entries} root={grid} select={entry => {
         if (entry.kind === 'photo') gallery.select(entry.id);
         else { setDraft(''); gallery.openAlbum(entry); }
-      }} reset={gallery.search ? () => {
-        setDraft(''); gallery.setSearch(''); field.current?.focus();
-      } : undefined} />}
+      }} />}
     {gallery.failed ? <PhotoLoadError more={gallery.page.next !== null} retry={gallery.retry} />
       : gallery.loading ? <p role="status">{t('library:loading')}</p>
       : gallery.page.next !== null && <button className="secondary" onClick={gallery.loadMore}>{t('home:more')}</button>}

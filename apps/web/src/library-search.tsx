@@ -37,11 +37,21 @@ export function useSearchResultFocus(field: RefObject<HTMLInputElement | null>, 
   };
 }
 
-function clearQuery(input: HTMLInputElement | null, change: (value: string) => void, reset: () => void) {
+function clearQuery(input: HTMLInputElement | null, change: (value: string) => void, reset?: () => void) {
   change('');
-  reset();
+  reset?.();
   input?.focus({ preventScroll: true });
   input?.scrollIntoView({ block: 'nearest' });
+}
+
+export function EmptySearch({ title, field, change, reset, busy }: {
+  title: string; field: RefObject<HTMLInputElement | null>; change(value: string): void; reset?(): void; busy?: boolean;
+}) {
+  const t = useMessages();
+  return <EmptyState icon="search" title={title}>
+    <button type="button" className="secondary" disabled={busy}
+      onClick={() => clearQuery(field.current, change, reset)}>{t('catalog:clearSearch')}</button>
+  </EmptyState>;
 }
 
 export function BrowseSearch({ label, draft, change, query, search, busy = false, loading = busy, failed, field, results, shortcut, empty }: {
@@ -49,7 +59,7 @@ export function BrowseSearch({ label, draft, change, query, search, busy = false
   busy?: boolean; loading?: boolean; failed?: boolean; empty?: string;
   field?: RefObject<HTMLInputElement | null>; results?: RefObject<HTMLElement | null>; shortcut?: boolean;
 }) {
-  const t = useMessages(), local = useRef<HTMLInputElement>(null);
+  const local = useRef<HTMLInputElement>(null);
   const input = field ?? local;
   const reset = () => { if (query) search(''); };
   const focusResult = useSearchResultFocus(input, node => {
@@ -67,10 +77,8 @@ export function BrowseSearch({ label, draft, change, query, search, busy = false
       <LibrarySearchFields ref={input} shortcut={shortcut} label={label} submitDisabled={busy} value={draft} onChange={change}
         resetResults={reset} />
     </form>
-    {empty && query && !loading && !failed && <EmptyState icon="search" title={empty}>
-      <button type="button" className="secondary" disabled={busy}
-        onClick={() => clearQuery(input.current, change, reset)}>{t('catalog:clearSearch')}</button>
-    </EmptyState>}
+    {empty && query && !loading && !failed &&
+      <EmptySearch title={empty} field={input} change={change} reset={reset} busy={busy} />}
   </>;
 }
 

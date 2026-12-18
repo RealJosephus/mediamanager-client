@@ -2,6 +2,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourcePhotoPage } from '@mediamanager/plugin-sdk';
 import { useEffect, type RefObject } from 'react';
 import { EmptyState } from './empty-state';
+import { moveInGrid } from './gamepad-navigation';
 import { Icon } from './icon';
 import { MediaImage } from './media-image';
 import './photo-grid.css';
@@ -9,8 +10,8 @@ import './photo-grid.css';
 type LocalEntry = { key: string; path: string; title: string; file: File };
 type Entry = LocalEntry | SourcePhotoPage['entries'][number];
 
-export function PhotoGrid<T extends Entry>({ entries, root, select, reset, subtitle }: {
-  entries: readonly T[]; root: RefObject<HTMLUListElement | null>; select(entry: T): void; reset?(): void;
+export function PhotoGrid<T extends Entry>({ entries, root, select, subtitle }: {
+  entries: readonly T[]; root: RefObject<HTMLUListElement | null>; select(entry: T): void;
   subtitle?(entry: T): string;
 }) {
   const t = useMessages();
@@ -42,11 +43,9 @@ export function PhotoGrid<T extends Entry>({ entries, root, select, reset, subti
     grid.querySelectorAll('img').forEach(image => observer.observe(image));
     return () => { observer.disconnect(); urls.forEach((_, image) => release(image)); };
   }, [entries, root]);
-  if (!entries.length) return <EmptyState icon={reset ? 'search' : 'photo'} title={t('player:emptyPhotos')}>
-    {reset && <button type="button" className="secondary" onClick={reset}>{t('catalog:reset')}</button>}
-  </EmptyState>;
+  if (!entries.length) return <EmptyState icon="photo" title={t('player:emptyPhotos')} />;
 
-  return <ul ref={root} className="library-photo-grid">
+  return <ul ref={root} className="library-photo-grid" data-choice-grid="" onKeyDown={moveInGrid}>
     {entries.map((entry, index) => {
       const local = 'file' in entry;
       const album = !local && entry.kind === 'album';

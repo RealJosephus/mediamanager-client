@@ -5,6 +5,7 @@ import { formatDateShort, formatMeasurement, formatWallClockTime, inlineStep } f
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { IconButton } from './library-heading';
+import { focusAndReveal } from './gamepad-navigation';
 import { AnchoredPopover } from './selection-controls';
 import { EmptyState, RetryNotice } from './empty-state';
 import { formatBytes } from './download-size';
@@ -38,8 +39,7 @@ export function restoreThumbnail(root: Element | null, key: string, index: numbe
         && !(root.contains(focused) && focused.matches('button[data-slide]'))) return;
     const buttons = [...root.querySelectorAll<HTMLButtonElement>('button[data-slide]:not(:disabled)')];
     const target = buttons.find(button => button.dataset.slide === key) ?? buttons[Math.min(index, buttons.length - 1)];
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (target) focusAndReveal(target);
   });
 }
 

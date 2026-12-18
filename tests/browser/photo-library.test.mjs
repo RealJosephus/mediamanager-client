@@ -180,6 +180,12 @@ for (const engine of [chromium, webkit]) {
     assert.equal(prefetch, 2);
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Blue lake');
+    await page.keyboard.press('ArrowLeft');
+    await page.getByRole('button', { name: 'Green yard' }).and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('Home');
+    await page.getByRole('button', { name: 'Sunrise', exact: true }).and(page.locator(':focus')).waitFor();
+    await page.keyboard.press('End');
+    await page.getByRole('button', { name: 'Blue lake' }).and(page.locator(':focus')).waitFor();
     const back = page.getByRole('button', { name: 'Back to albums' });
     const parent = page.getByRole('button', { name: 'Spring album Album' });
     await back.click();

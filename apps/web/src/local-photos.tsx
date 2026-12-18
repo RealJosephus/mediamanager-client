@@ -5,7 +5,7 @@ import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { Icon } from './icon';
 import { PhotoGrid } from './photo-grid';
 import { LibraryHeading } from './library-heading';
-import { LibrarySearchFields, useSearchResultFocus } from './library-search';
+import { EmptySearch, LibrarySearchFields, useSearchResultFocus } from './library-search';
 import { Modal } from './modal';
 import { ChoiceMenu } from './selection-controls';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
@@ -58,10 +58,6 @@ export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: 
     if (results.current) results.current.scrollTop = 0;
   }, [slides]);
   const feed: PhotoFeed = { slides, acquire: collection.acquire };
-  function reset() {
-    search(''); setFolder('');
-    field.current?.focus({ preventScroll: true });
-  }
   function replace(files: File[], display: boolean) {
     setFiles(files); setFolder(''); search('');
     show(display && files.length > 1);
@@ -96,15 +92,16 @@ export function useLocalPhotos(onError: (message: string) => void, beforeOpen?: 
         }}>
           <LibrarySearchFields shortcut ref={field} label={t('player:searchPhotos')} value={query} onChange={search} />
         </form>
-        {folders.length > 0 && <ChoiceMenu<string> label={t('player:photoFolders')} hideLabel value={folder}
-          choices={[{ value: '', label: t('player:allPhotos') }, ...folders.map(path => ({
+        {folders.length > 0 && <ChoiceMenu<string> label={t('player:photoFolders')} hideLabel triggerIcon="folder" value={folder}
+          choices={[{ value: '', label: t('player:allPhotos'), triggerLabel: t('catalog:all') }, ...folders.map(path => ({
             value: path, label: path, triggerLabel: path.slice(collection.skip),
           }))]}
           onChange={setFolder} />}
       </div>
       <div className="local-photo-results" ref={results}>
-        <PhotoGrid entries={slides} root={root} select={entry => select(entry.key)} reset={reset}
-          subtitle={!folder && folders.length > 1 ? entry => entry.directory.slice(collection.skip) : undefined} />
+        {!slides.length && query.trim() ? <EmptySearch title={t('player:emptyPhotos')} field={field} change={search} />
+          : <PhotoGrid entries={slides} root={root} select={entry => select(entry.key)}
+            subtitle={!folder && folders.length > 1 ? entry => entry.directory.slice(collection.skip) : undefined} />}
       </div>
     </Modal>}
     {first && <PhotoLightbox feed={feed} first={first} close={(key, index) => {
