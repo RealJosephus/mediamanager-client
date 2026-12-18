@@ -148,7 +148,8 @@
 .live-detail { display: grid; gap: var(--mm-space-lg); max-width: 640px; overflow-wrap: anywhere; }
 .live-summary { display: grid; gap: var(--mm-space-sm); color: var(--mm-ink-secondary); font-size: 14px; overflow-wrap: anywhere; }
 .live-guide > .live-summary { margin-block-start: var(--panel-gap); }
-@media (max-width: 639px) {
+.live-guide > .stage:not([data-immersive]) { max-height: var(--video-page-height); }
+@media (max-width: 639px), (max-height: 479px) {
   .live-guide > .stage:not([data-immersive]) { margin-inline: calc(-1 * var(--gutter)); width: calc(100% + 2 * var(--gutter)); }
 }
 .live-summary strong { color: var(--mm-ink); font-size: 16px; }

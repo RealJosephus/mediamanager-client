@@ -1,10 +1,10 @@
 .app:has(.offline-playback) {
-  --offline-bottom: max(var(--host-bottom, 0px), env(safe-area-inset-bottom, 0px));
-  padding-block-end: calc(var(--offline-bottom) + var(--bottom-nav, 0px));
+  --bar-bottom: max(var(--host-bottom, 0px), env(safe-area-inset-bottom, 0px));
+  padding-block-end: calc(var(--bar-bottom) + var(--bottom-nav, 0px));
 }
 .server-library.offline-playback {
   display: flex; flex-direction: column; min-width: 0; max-width: none; margin: 0;
-  height: calc(100dvh - var(--bar-top) - var(--bar-height, 0px) - var(--bottom-nav, 0px) - var(--offline-bottom));
+  height: var(--video-page-height);
 }
 .offline-playback > .stage:not([data-immersive]) {
   flex: 1; width: auto; margin-inline: calc(-1 * var(--gutter)); aspect-ratio: auto; max-height: none;

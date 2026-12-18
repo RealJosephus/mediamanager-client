@@ -1,4 +1,5 @@
 import { libraryCard, librarySettings, signOut } from './library-controls.mjs';
+import { transportReachable } from './playback-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -175,10 +176,11 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   await button(offline, 'Play offline').click();
   await button(offline, 'Skip intro').waitFor();
   assert.ok(await button(offline, 'Skip intro').locator('span').evaluate(node => node.scrollWidth <= node.clientWidth));
-  assert.ok(await button(offline, 'Pause').evaluate(node => {
-    const box = node.getBoundingClientRect();
-    return box.bottom <= innerHeight && node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-  }));
+  assert.ok(await transportReachable(offline));
+  await offline.setViewportSize({ width: 568, height: 260 });
+  assert.ok(await transportReachable(offline));
+  await button(offline, 'Pause').click();
+  await button(offline, 'Play').waitFor();
   await button(offline, 'Skip intro').click();
   await offline.waitForFunction(() => document.querySelector('video')?.currentTime >= 2.5
     || Number(document.querySelector('input[aria-label="Seek"]')?.value) >= 2.5);

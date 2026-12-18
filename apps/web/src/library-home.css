@@ -12,6 +12,16 @@
 .app:has(.catalog-shell) > .top[data-shell=true] { display: none; }
 .server-library.catalog-shell { max-width: none; margin: 0; min-width: 0; }
 .catalog-shell[data-subpage] { position: sticky; top: 0; z-index: 40; }
+:is(.offline-playback, .live-guide) {
+  --video-page-height: calc(100dvh - var(--bar-top, 0px) - var(--bar-height, 0px) - var(--bottom-nav, 0px) - var(--bar-bottom, 0px));
+}
+/* On a short screen the transport needs the space normally reserved for library navigation. */
+@media (max-height: 479px) {
+  .app:has(.catalog-shell[data-subpage]):has(:is(.offline-playback, .live-guide) > :is(.stage, .native-stage):not([hidden] *)) {
+    --bar-height: 0px; --bottom-nav: 0px; padding-block-start: var(--bar-top);
+  }
+  .app:has(:is(.offline-playback, .live-guide) > :is(.stage, .native-stage):not([hidden] *)) .catalog-shell[data-subpage] { display: none; }
+}
 .catalog-shell > :is(.error, [role=status]:not(.catalog-pending)) { margin-inline: var(--gutter); }
 .welcome { display: grid; gap: 20px; align-items: start; }
 .welcome-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 296px), 1fr)); gap: 20px; }

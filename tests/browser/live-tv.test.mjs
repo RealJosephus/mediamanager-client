@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
+import { transportReachable } from './playback-controls.mjs';
 
 test('opens the live guide, schedules a series, plays an event playlist and releases the tuner', { timeout: 90000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'mm-live-guide-'));
@@ -344,6 +345,10 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     const stage = await page.locator('.live-guide .stage').boundingBox();
     assert.equal(stage.x, 0);
     assert.equal(stage.width, 320);
+    await page.setViewportSize({ width: 568, height: 260 });
+    await button('Mute').waitFor();
+    assert.ok(await transportReachable(page));
+    await page.setViewportSize({ width: 320, height: 568 });
     assert.ok(requests.some(req => req.path === 'Sessions/Playing' && req.body.LiveStreamId === 'lease'));
     assert.ok(requests.some(req => /^media\/part\d\d\.ts$/.test(req.path)));
     await button('Stop playback').click();

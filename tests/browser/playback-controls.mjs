@@ -1,3 +1,14 @@
+export async function transportReachable(page) {
+  return page.locator('.stage .controls button:visible').evaluateAll(nodes => {
+    const buttons = nodes.filter(node => !node.closest('[aria-hidden=true]'));
+    return buttons.length > 0 && buttons.every(node => {
+      const box = node.getBoundingClientRect();
+      return box.width >= 44 && box.height >= 44 && box.top >= 0 && box.bottom <= innerHeight &&
+        node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    });
+  });
+}
+
 export function videoBack(page) {
   return page.locator('.detail-sheet[open] .library-detail-actions').getByRole('button', { name: 'Back to details', exact: true });
 }
