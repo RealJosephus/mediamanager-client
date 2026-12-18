@@ -47,7 +47,8 @@ export function usePageAction(grid: RefObject<HTMLElement | null>, loading: bool
     if (target.scope !== scope || document.activeElement !== target.button && document.activeElement !== document.body) return;
     // A merged page can insert a newer release ahead of the original results.
     const items = [...grid.current?.querySelectorAll<HTMLButtonElement>(selector) ?? []];
-    const next = items.find(item => !target.previous.has(item)) ?? recovery.current ?? action.current ?? items.at(-1) ?? fallback.current;
+    const retained = target.button.isConnected ? target.button : undefined;
+    const next = items.find(item => !target.previous.has(item)) ?? retained ?? recovery.current ?? action.current ?? items.at(-1) ?? fallback.current;
     if (next) focusAndReveal(next);
   });
   return { action, recovery, request };

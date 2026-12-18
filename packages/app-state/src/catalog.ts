@@ -268,7 +268,7 @@ export function useCatalogOrder(route: CatalogRoute, views: readonly CatalogView
 
 interface Cursor extends SourceCardPage {
   revision?: string;
-  loading?: boolean;
+  loading?: 'initial' | 'previous' | 'more' | 'retry';
   failed?: string;
   stalled?: number;
   previous?: number;
@@ -372,7 +372,10 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const before = old ?? { entries: [], next: 0 };
     pending.set(id, model.revision);
     // An empty page is also a settled result. Keep its actions mounted during a background refresh.
-    if (!revalidate || old?.failed && !old.entries.length) put({ ...before, loading: true, failed: undefined });
+    if (!revalidate || old?.failed && !old.entries.length) {
+      // Keep the initiating control in place while its request is pending.
+      put({ ...before, loading: old?.failed ? 'retry' : !old ? 'initial' : previous ? 'previous' : 'more' });
+    }
     const search = (start: number, remaining: number) => client.searchCatalog(slotId, model.revision, {
       group: options.group, excludeGroups: options.excludeGroups, text: target.identifier ?? options.text ?? '',
       offset: start, limit: Math.min(800, Math.max(options.limit, remaining)),
@@ -386,7 +389,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     void read.then(page => put(revalidate ? acceptPage(undefined, page, offset, false) : acceptPage(old, page, offset, previous)), error => {
       if (revalidate && !changed && before.entries.length) return;
       const failed = error instanceof Error ? error.message : 'unavailable';
-      put(changed ? { entries: [], next: 0, failed } : { ...before, failed, retryPrevious: previous, loading: false });
+      put(changed ? { entries: [], next: 0, failed } : { ...before, failed, retryPrevious: previous, loading: undefined });
     }).finally(() => { if (pending.get(id) === model.revision) pending.delete(id); });
   }
   const sources = JSON.stringify(targets.map(item => [item.id, item.model.revision]));
@@ -409,8 +412,8 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     for (const target of targets) {
       const page = pages.get(target.id);
       if (!page || page.loading) pending.push(target);
-      else if (page.failed) failed.push(target);
-      else {
+      if (page?.failed) failed.push(target);
+      else if (page && !page.loading) {
         if (page.next !== null) more.push(target);
         if (page.previous) previous.push(target);
       }
@@ -422,7 +425,10 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const cards = [...known.values()];
     const combined = targets.length > 1 ? mergeCatalogCards(cards, home.scope.slots.map(slot => slot.slotId)) : cards;
     const entries = targets.length > 1 && route.type !== 'search' ? orderCatalogCards(combined, options.sort, options.descending) : combined;
-    return { entries, pending, failed, previous, more };
+    const loadingMore = pending.some(target => pages.get(target.id)?.loading === 'more');
+    const loadingPrevious = pending.some(target => pages.get(target.id)?.loading === 'previous');
+    const initial = pending.some(target => !pages.has(target.id) || pages.get(target.id)?.loading === 'initial');
+    return { entries, pending, failed, previous, more, loadingMore, loadingPrevious, initial };
   }, [pages, sources]);
   const [random, shuffle] = useState<{ key: string; original: CatalogCard[]; entries: CatalogCard[] }>();
   const only = targets.length === 1 ? pages.get(targets[0]!.id) : undefined;

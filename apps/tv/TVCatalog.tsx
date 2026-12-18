@@ -15,7 +15,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { Text } from './LocalizedText';
 import { ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
-import { Action, CatalogTabs, actionListContent } from './Action';
+import { Action, CatalogTabs, RetryNotice, actionListContent } from './Action';
 import { TVChoices } from './PluginFields';
 import { TVCard, televisionGrid, type TVCardActions } from './TVCard';
 
@@ -163,16 +163,19 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
     </>}
     {error && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:requestError')}</Text>}
     {home.orders.failed && <Text accessibilityRole="alert" className="text-red-200">{t('common:preferenceError')}</Text>}
-    {pages.failed.map(item => <Action label={t('common:retry') + ' · ' + home.sourceName(item.slot)} key={item.id} press={() => pages.retry(item)} />)}
-    {!!pages.pending.length && <Text className="text-secondary text-xl">{t('library:loading')}</Text>}
+    {pages.failed.map(item => <RetryNotice key={item.id} error={t('library:sourceUnavailable', { names: home.sourceName(item.slot) })}
+      loading={pages.pending.includes(item)} retry={() => pages.retry(item)} />)}
+    {pages.initial && <Text className="text-secondary text-xl">{t('library:loading')}</Text>}
     <View className="flex-1 flex-row gap-3">
       <View className="flex-1">
         <FlashList key={JSON.stringify([layout.count, shape, pages.key])} data={pages.entries} numColumns={layout.count}
           initialScrollIndex={pages.entries.length ? index : undefined} drawDistance={480} keyExtractor={cardKey}
           onViewableItemsChanged={({ viewableItems }) => { visible.current = viewableItems[0]?.key; }}
           onEndReached={() => { if (!pages.mixed && !pages.pending.length) pages.loadMore(); }}
-          ListHeaderComponent={pages.previous.length ? <Action label={t('home:previous')} press={pages.loadPrevious} /> : null}
-          ListFooterComponent={!pages.mixed && pages.more.length ? <Action label={t('home:more')} press={pages.loadMore} /> : null}
+          ListHeaderComponent={pages.previous.length || pages.loadingPrevious ? <Action label={t('home:previous')}
+            pending={pages.loadingPrevious} press={pages.loadPrevious} /> : null}
+          ListFooterComponent={!pages.mixed && (pages.more.length || pages.loadingMore) ? <Action label={t('home:more')}
+            pending={pages.loadingMore} press={pages.loadMore} /> : null}
           ListEmptyComponent={failed || pages.pending.length || matches.length || home.pending.length ? null : <Text className="text-secondary text-xl">
             {t(identifiers && !pages.targets.length ? 'catalog:unsupportedLink' : search && !scope.selected.length ? 'catalog:selectSources' : search && !groups.length && !local ? 'catalog:noSource' :
               search && term.length === 1 && pages.targets.some(row => row.model.search?.shortTermHint) ? 'catalog:shortTerm' : !search ? catalogEmpty(tab, filtered).title : term ? 'home:noResults' : 'catalog:searchPrompt')}</Text>}

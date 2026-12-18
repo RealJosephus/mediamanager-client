@@ -2592,7 +2592,7 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('button', { name: 'Choose files' }).waitFor();
 }
 
-async function openSearchCatalog(t) {
+async function openSearchCatalog(t, readSearch) {
   const player = await listen(t, await createPlayerServer());
   const [user, library, series, episode, season] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
   const film = { Id: '7'.repeat(32), Type: 'Movie', Name: 'Harbor', RunTimeTicks: 900000000 };
@@ -2627,6 +2627,10 @@ async function openSearchCatalog(t) {
       const items = [film, { Id: series, Name: 'Northbound', Type: 'Series' }]
         .filter(row => row.Type === url.searchParams.get('IncludeItemTypes'));
       return json({ Items: items, TotalRecordCount: items.length });
+    }
+    if (readSearch && url.searchParams.has('SearchTerm')) {
+      const page = await readSearch(url.searchParams.get('SearchTerm'), Number(url.searchParams.get('StartIndex')));
+      return page ? json(page) : res.writeHead(503).end();
     }
     if (url.searchParams.get('SearchTerm') === studio.Name) return json({ Items: [studio], TotalRecordCount: 1 });
     // The server caps each response, including a refresh of both results.
@@ -2678,6 +2682,50 @@ async function openSearchCatalog(t) {
     return holdViews;
   } };
 }
+
+test('retrying a catalog page retains focus until new results arrive or the user moves on', async t => {
+  const reads = [], gates = [Promise.withResolvers(), Promise.withResolvers()];
+  const { page, button } = await openSearchCatalog(t, async (term, offset) => {
+    const index = term === 'Journey' ? 0 : 1;
+    reads.push([term, offset]);
+    if (offset) {
+      if (reads.filter(([value]) => value === term).length === 2) return;
+      await gates[index].promise;
+    }
+    const entries = Array.from({ length: 42 }, (_, i) => ({
+      Id: String(i + 100).padStart(32, '0'), Type: 'Movie', Name: term + ' ' + (i + 1), ProductionYear: 2020,
+    }));
+    return { Items: entries.slice(offset, offset + 36), TotalRecordCount: entries.length };
+  });
+  await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
+  const input = page.getByRole('searchbox'), grid = page.locator('.catalog-view .catalog-grid');
+  const retry = page.locator('.catalog-view .catalog-notice button');
+  for (const [index, term] of ['Journey', 'Clouds'].entries()) {
+    await input.fill(term);
+    await input.press('Enter');
+    await grid.locator('.card-link:focus').filter({ hasText: term + ' 1' }).waitFor();
+    await page.keyboard.press('End');
+    await retry.and(button('Retry')).waitFor();
+    await retry.focus();
+    const bounds = await retry.boundingBox();
+    try {
+      await page.keyboard.press('Enter');
+      await retry.and(page.locator('[aria-busy=true]:focus')).waitFor();
+      assert.deepEqual(await retry.boundingBox(), bounds);
+      assert.equal(await grid.locator('.card-link').count(), 36);
+      await page.keyboard.press('Enter');
+      if (index) await page.keyboard.press('Control+k');
+    } finally { gates[index].resolve(); }
+    const firstNew = grid.locator('.card-link').filter({ hasText: term + ' 37' });
+    await firstNew.waitFor();
+    await (index ? input : firstNew).and(page.locator(':focus')).waitFor();
+    if (index) await page.waitForFunction(() => {
+      const field = document.activeElement;
+      return field.getBoundingClientRect().top >= document.querySelector('.home-bar').getBoundingClientRect().bottom;
+    });
+    assert.deepEqual(reads.filter(([value]) => value === term).map(([, offset]) => offset), [0, 36, 36]);
+  }
+});
 
 test('search keeps profile tiles aligned and offers a way out of empty filters', async t => {
   const { page, button } = await openSearchCatalog(t);

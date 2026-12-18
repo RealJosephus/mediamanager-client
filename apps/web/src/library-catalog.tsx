@@ -224,9 +224,10 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const viewButton = useRef<HTMLButtonElement>(null), indexButton = useRef<HTMLButtonElement>(null);
   const [popup, open] = useState<'view' | 'filters' | 'alphabet'>();
   const [failed, setFailed] = useState(false);
-  const items = useRef<HTMLDivElement>(null), next = useRef<HTMLButtonElement>(null), input = useRef<HTMLInputElement>(null);
+  const items = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null), previous = useRef<HTMLButtonElement>(null);
+  const retries = useRef(new Map<string, HTMLButtonElement>());
   const dimensions = useGridViewport(items, foreground, !!sheet, pinned);
-  useGridFocus(items, dimensions, next);
   const focusedCard = useRef<{ key: string; cell: Element; index: number }>(undefined);
   const timer = useRef<number>(undefined), composing = useRef(false), anchor = useRef<{ id: string; top: number }>(undefined);
   const shell = useShellActions();
@@ -277,6 +278,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const waitingForDownloads = !!term && slots.length > 0 && !stored.entries;
   const downloadsFailed = stored.failed;
   const loading = pages.pending.length > 0;
+  const { action: next, recovery, request } = usePageAction(items, loading, '.card-link', search ? input : heading, pages.key);
+  useGridFocus(items, dimensions, next, recovery);
   // A favorite or watched-state change can remove the focused card from this same result set.
   useLayoutEffect(() => {
     const point = focusedCard.current, grid = items.current;
@@ -402,7 +405,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     {photo && <PhotoLightbox feed={catalogPhotos(actions.source.home, pages)} first={photo} close={(key, index) => {
       viewPhoto(undefined); restoreThumbnail(items.current, key, index);
     }} />}
-    <LibraryHeading catalog={search ? 'search' : 'browse'} title={title} action={{ run: back }}>
+    <LibraryHeading heading={heading} catalog={search ? 'search' : 'browse'} title={title} action={{ run: back }}>
       {sheet && route.type === 'category' && <CategoryScope route={route} home={home} change={sheet} />}
       {summary}
       {search && <form className="catalog-search" role="search" onSubmit={event => {
@@ -411,7 +414,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         if (draft.trim()) focusResult(draft.trim() === term);
         submit(draft);
       }}>
-        <LibrarySearchFields ref={input} value={draft} label={t('catalog:query')}
+        <LibrarySearchFields ref={input} value={draft} label={t('catalog:query')} onFocus={event => { revealGridItem(event.currentTarget); }}
           onCompositionStart={() => { composing.current = true; clearTimeout(timer.current); }}
           onCompositionEnd={event => { composing.current = false; update(event.currentTarget.value); }}
           onChange={update} />
@@ -498,7 +501,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
           aria-pressed={letter === value} onClick={() => pickLetter(value)}>{value}</button>)}
       </nav>}
     </>}
-    {pages.previous.length > 0 && <button className="secondary" onClick={() => { rememberAnchor(); pages.loadPrevious(); }}>{t('home:previous')}</button>}
+    {(pages.previous.length > 0 || pages.loadingPrevious) && <LoadButton ref={previous} label={t('home:previous')}
+      pending={pages.loadingPrevious} disabled={loading && !pages.loadingPrevious} load={() => request(pages.loadPrevious, previous.current)} />}
     {invalidLink ? <p role="alert">{t('catalog:unsupportedLink')}</p> : <div className="catalog-grid" onKeyDown={moveInGrid}
       onFocusCapture={event => {
         const cell = event.target.closest('[data-card]');
@@ -517,7 +521,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
             <CardButton actions={cardActions} entry={entry} shape={cardShape} search={search} mixedResults={sharedFrame} />
           </div>;
         })}
-        {loading && Array.from({ length: pages.entries.length ? 1 : shape === 'list' ? 8 : columns * 2 }, (_, i) =>
+        {pages.initial && Array.from({ length: pages.entries.length ? 1 : shape === 'list' ? 8 : columns * 2 }, (_, i) =>
           <SkeletonCard key={'loading-' + i} shape={rows ? 'list' : shape} tab={activeGroup === 'persons' ? activeGroup : tab} />)}
       </BrowseAsList>
     </div>}
@@ -542,9 +546,17 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
           selectTab(browseTab);
         }}>{t('catalog:browseTab', { name: t(`catalog:${browseTab}` as const) })}</button>}
       </CatalogEmptyState>)}
-    {pages.failed.map(target => <RetryNotice key={target.id} message={t('library:sourceUnavailable', { names: home.sourceName(target.slot) })}
-      retry={() => pages.retry(target)} />)}
-    {!pages.mixed && pages.more.length > 0 && <button ref={next} className="secondary" onClick={() => pages.loadMore()}>{t('home:more')}</button>}
+    {pages.failed.map((target, index) => {
+      const pending = pages.pending.includes(target);
+      return <RetryNotice key={target.id} message={t('library:sourceUnavailable', { names: home.sourceName(target.slot) })}
+        pending={pending} disabled={loading && !pending} ref={button => {
+          if (button) retries.current.set(target.id, button); else retries.current.delete(target.id);
+          if (!index) recovery.current = button;
+        }}
+        retry={() => request(() => pages.retry(target), retries.current.get(target.id))} />;
+    })}
+    {!pages.mixed && (pages.more.length > 0 || pages.loadingMore) && <LoadButton ref={next} label={t('home:more')}
+      pending={pages.loadingMore} disabled={loading && !pages.loadingMore} load={() => request(pages.loadMore)} />}
     {popup === 'alphabet' && <AnchoredPopover trigger={indexButton} align="end" title={t('catalog:alphabet')} onClose={() => open(undefined)}>
       <div className="alphabet-grid">{alphabet.map(value => <button key={value} aria-pressed={letter === value} onClick={() => pickLetter(value)}>{value}</button>)}</div>
     </AnchoredPopover>}
