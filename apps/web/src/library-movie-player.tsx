@@ -766,6 +766,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
             display.hasSubtitles, display.spatialDepthAvailable, display.layoutPending, display.savedLayout]) : undefined;
         const moved = snapshot.paused !== previous.paused || Math.abs(snapshot.time - previous.time) > 1;
         if (moved || snapshot.time !== previous.time || snapshot.duration !== previous.duration || snapshot.seekable !== previous.seekable
+          || snapshot.pausable !== previous.pausable
           || previousMaskSource !== player.maskSource || previousFilterTarget !== player.filterTarget
           || previousShaderTarget !== player.shaderTarget || headsetOptions !== previousHeadsetOptions
           || previousAspect !== display?.displayAspect) setState(snapshot);
@@ -940,6 +941,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     playback={{
       hide: player.nativeDisplay?.keepControlsVisible ? wake : hide, settings: live ? undefined : movie.playbackSettings,
       levels: player.levels, state: live ? { ...state, seekable: false } : state, video: player.video,
+      liveLabel: live ? t('library:programLive') : undefined,
       onSkipBack: active?.rewind?.skip, cuePreview: player.cuePreview, hidePreviews: !live && movie.spoilerHidden,
       mediaId: stream?.id, timelinePreview: matchingVersion ? movie.timelinePreview : undefined, immersive,
       onToggle: () => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause())),

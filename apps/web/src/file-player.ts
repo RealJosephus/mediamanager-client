@@ -1,4 +1,5 @@
 import type { LevelController } from '@mediamanager/app-state/playback-levels';
+import type { TransportState } from '@mediamanager/app-state/player-controls';
 import { serverStreamFallback } from '@mediamanager/app-state/video';
 import { confirmHls } from './direct-stream';
 import { browserDecoderAvailable } from './playback-probe';
@@ -38,6 +39,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   seek(time: bigint): Promise<void>;
   destroy(): Promise<void>;
   getDuration(): bigint;
+  isLive(): boolean;
   getPlaybackRate(): number;
   setPlaybackRate(rate: number): void;
   getVolume(): number;
@@ -127,7 +129,7 @@ export interface FilePlayback {
   pause(): Promise<void>;
   seek(seconds: number): Promise<void>;
   setImmersive(value: boolean): void;
-  state(): { time: number; duration: number; paused: boolean; ended: boolean };
+  state(): TransportState;
   destroy(): Promise<void>;
 }
 
@@ -562,7 +564,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   try {
     const selected = await openWebPlayback({ container: surface, presentationContainer: stage, signal,
       preferManifestEngine,
-      native: !software && native ? { ...native, url, metadata: { title }, textTracks } : undefined,
+      native: !software && native ? { ...native, url, metadata: { title }, textTracks, seekable: !media.isLive } : undefined,
       openEngine: async function openEngine(failure?: string, retryMuxed = false): Promise<FilePlayback> {
         if (typeof input === 'string' && !media.extension) throw new Error('unsupported');
         const Engine = await loadPlaybackDecoder();
@@ -613,9 +615,11 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         if (signal.aborted) lifetime.abort();
         else signal.addEventListener('abort', () => lifetime.abort(), { once: true, signal: lifetime.signal });
         const navigation = engineNavigation(lifetime.signal, timestamp => waitForMedia(player.seek(timestamp), lifetime.signal));
+        // AVPlayer ignores pause in live mode, even when it renders into an MSE video.
+        const capabilities = player.isLive() ? { pausable: false, seekable: false } : undefined;
         const presentation = createPlaybackPresentation(stage, {
           play: () => player.play(), pause: () => player.pause(), seek: navigation.seek,
-          ...media.groupTransport,
+          ...media.groupTransport, ...capabilities,
           position: () => Number(player.currentTime) / 1000, duration: () => Number(player.getDuration()) / 1000,
           playbackRate: () => player.getPlaybackRate(),
         }, { title });
@@ -727,7 +731,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           }, audio: audio.tracks.length > 1 && audio.selected() !== -1 ? audio : undefined,
             captions: engineCaptions(player, host), play: () => player.play(), pause: () => player.pause(), setImmersive: presentation.setImmersive,
             seek: navigation.seek,
-            state: () => ({ time: Number(player.currentTime) / 1000, duration: Number(player.getDuration()) / 1000, paused, ended }) };
+            state: () => ({ time: Number(player.currentTime) / 1000, duration: Number(player.getDuration()) / 1000, paused, ended, ...capabilities }) };
         } catch (error) {
           const retry = preferMSE && (player.isMSE() || error instanceof DOMException && error.name === 'TimeoutError');
           await releaseEngine();

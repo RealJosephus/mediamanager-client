@@ -1,7 +1,7 @@
 import { usePlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
 import { boostCycle, holdDelay, playerLayout, sizePlayer, rateLabel, skipGlyph, skipSteps } from '@mediamanager/host-core/player-osd';
 import { OsdIcon as Icon, type OsdName } from './osd-icon';
-import { playAction, PlayerOsd, playerPanels, type PlayerPanel, type OsdLayout, type OsdActions, type OsdHeaderProps, type TransportButton, type TransportState } from '@mediamanager/app-state/player-controls';
+import { canTogglePlayback, playAction, PlayerOsd, playerPanels, type PlayerPanel, type OsdLayout, type OsdActions, type OsdHeaderProps, type TransportButton, type TransportState } from '@mediamanager/app-state/player-controls';
 import type { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
@@ -111,14 +111,14 @@ export interface CorePlayerProps extends TransportProps {
   };
 }
 
-function useTransportKeys({ embedded, state, settings, levels, mediaId, video, chapters, onToggle, onSeek, onSkipBack: skipBack, onStop, onFull, wake }: CorePlayerProps) {
+function useTransportKeys({ embedded, state, settings, levels, mediaId, video, chapters, liveLabel, onToggle, onSeek, onSkipBack: skipBack, onStop, onFull, wake }: CorePlayerProps) {
   const toolbar = useRef<HTMLDivElement>(null);
   const pending = useRef<{ source: TransportProps['mediaId'] | TransportProps['video']; at: number; target: number; expires: number } | null>(null);
   const space = useRef<{ timer: number; release?: () => void } | undefined>(undefined);
   const tapSpace = useEffectEvent(onToggle);
   const held = useEffectEvent(() => {
     const press = space.current;
-    if (press && !state.paused && !state.ended && !document.hidden) {
+    if (press && !liveLabel && !state.paused && !state.ended && !document.hidden) {
       press.release = levels?.hold();
       wake();
     }
@@ -199,14 +199,14 @@ function useTransportKeys({ embedded, state, settings, levels, mediaId, video, c
         return;
       case '[':
       case ']':
-        if (levels?.read().rate === undefined) return;
+        if (liveLabel || levels?.read().rate === undefined) return;
         consume();
         void levels.stepRate(key === '[' ? -0.5 : 0.5);
         return;
       case ' ':
         consume();
         if (event.repeat || space.current) return;
-        if (paused || ended || levels?.read().rate === undefined) onToggle();
+        if (paused || ended || liveLabel || levels?.read().rate === undefined) onToggle();
         else space.current = { timer: window.setTimeout(() => held(), holdDelay) };
         return;
       case 'k':
@@ -389,7 +389,7 @@ function PlaybackContext({ toolbar, commands, playLabel, fullLabel }: {
     </button>;
   return createPortal(<div className="playback-context" role="menu" aria-label={t('player:playbackSettings')}
     ref={menu} tabIndex={-1} onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
-    {item(playAction(state).icon, playLabel, onToggle, 'K')}
+    {canTogglePlayback(state) && item(playAction(state).icon, playLabel, onToggle, 'K')}
     {levels && current.muted !== undefined && item(current.muted ? 'volume' : 'mute',
       t(current.muted ? 'player:unmute' : 'player:mute'), () => void levels.toggleMute(), 'M')}
     {levels && current.rate !== undefined && !commands.liveLabel && item('speed', t('player:playbackSpeed'),
@@ -408,6 +408,7 @@ export function CorePlayer(props: CorePlayerProps) {
   const requested = useRef<{ source: typeof source; paused: boolean } | null>(null);
   const [flash, setFlash] = useState<'play' | 'pause'>();
   const onToggle = () => {
+    if (!canTogglePlayback(state)) return;
     requested.current = { source, paused: !state.paused && !state.ended };
     props.onToggle();
   };

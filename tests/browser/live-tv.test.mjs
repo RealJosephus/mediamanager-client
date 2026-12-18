@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
-import { transportReachable } from './playback-controls.mjs';
+import { attachController, transportReachable } from './playback-controls.mjs';
 
 test('opens the live guide, schedules a series, plays an event playlist and releases the tuner', { timeout: 90000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'mm-live-guide-'));
@@ -337,6 +337,16 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('Back').click();
     await broadcast.and(page.locator(':focus')).waitFor();
     await page.setViewportSize({ width: 320, height: 568 });
+    await page.evaluate(attachController);
+    await page.evaluate(() => {
+      const register = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession);
+      window.mediaKeys = new Set();
+      navigator.mediaSession.setActionHandler = (name, handler) => {
+        register(name, handler);
+        if (handler) window.mediaKeys.add(name);
+        else window.mediaKeys.delete(name);
+      };
+    });
     await button('Watch live').click();
     await button('Stop playback').waitFor();
     assert.equal(await button('Back').count(), 0);
@@ -348,6 +358,25 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await page.setViewportSize({ width: 568, height: 260 });
     await button('Mute').waitFor();
     assert.ok(await transportReachable(page));
+    const liveBadge = page.locator('.controls').getByText('LIVE', { exact: true });
+    await liveBadge.waitFor();
+    assert.equal(await button('Pause').count(), 0);
+    assert.equal(await page.getByRole('slider', { name: 'Seek' }).count(), 0);
+    assert.deepEqual(await page.evaluate(() => [...window.mediaKeys].filter(key => /play|pause|seek/.test(key))), []);
+    await page.locator('.stage').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Mute' }).waitFor();
+    assert.equal(await page.getByRole('menuitem', { name: 'Pause' }).count(), 0);
+    await page.keyboard.press('Escape');
+    await page.locator('.stage.inactive').waitFor();
+    await page.evaluate(() => window.pressPad(13));
+    await button('Mute').and(page.locator(':focus')).waitFor();
+    await page.evaluate(() => window.pressPad(0));
+    await button('Unmute').waitFor();
+    assert.ok(await liveBadge.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }));
+    await page.keyboard.press('m');
     await page.setViewportSize({ width: 320, height: 568 });
     assert.ok(requests.some(req => req.path === 'Sessions/Playing' && req.body.LiveStreamId === 'lease'));
     assert.ok(requests.some(req => /^media\/part\d\d\.ts$/.test(req.path)));
@@ -364,6 +393,9 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('Stop playback').waitFor();
     assert.equal(await button('Back').count(), 0);
     await page.locator('.live-summary').getByText('Recording · Studio TV', { exact: true }).waitFor();
+    await button('Pause').click();
+    await button('Play').waitFor();
+    assert.ok(await page.evaluate(() => window.mediaKeys.has('pause') && window.mediaKeys.has('seekto')));
     assert.ok(requests.some(req => req.path === 'Sessions/Playing' && req.body.ItemId === capture.Id));
     const recording = page.getByRole('button', { name: /Current recording/ });
     refreshRecordings = Promise.withResolvers();

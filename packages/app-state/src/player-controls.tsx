@@ -26,8 +26,12 @@ export const audioPanels = {
 
 export type TransportState = {
   time: number; duration: number; seekable?: boolean;
-  paused: boolean; ended: boolean;
+  paused: boolean; ended: boolean; pausable?: boolean;
 };
+
+export function canTogglePlayback(state: TransportState) {
+  return state.pausable !== false || state.paused || state.ended;
+}
 
 export function canSeekMedia(state: TransportState) {
   return state.seekable !== false && Number.isFinite(state.duration) && state.duration > 0;
@@ -59,7 +63,7 @@ export function TransportButtons({ state, t, back = skipSeconds, forward = skipS
   }
   return <>
     {seekable && jump(-back)}
-    {children({ kind: 'toggle', icon: play.icon, label: t(play.label), press: toggle })}
+    {canTogglePlayback(state) && children({ kind: 'toggle', icon: play.icon, label: t(play.label), press: toggle })}
     {seekable && jump(forward)}
     {next ? children({ kind: 'next-episode', icon: 'next', label: nextLabel ?? t('library:nextEpisode'), press: next })
       : seekable && chapter && children({ kind: 'next-chapter', icon: 'next', label: t('player:nextChapter'), press: chapter })}

@@ -99,6 +99,11 @@ function adjust(input: HTMLInputElement, direction: 'left' | 'right') {
   }
 }
 
+function transportEntry(stage: Element) {
+  return stage.querySelector<HTMLElement>('.transport-play') ??
+    stage.querySelector<HTMLElement>('.transport-row button:enabled');
+}
+
 function handle(action: PadAction) {
   const root = scope(), focused = document.activeElement;
   const current = focused instanceof HTMLElement && root.contains(focused) && enabled(focused) ? focused : undefined;
@@ -115,23 +120,23 @@ function handle(action: PadAction) {
     if (seek && enabled(seek)) { focusAndReveal(seek); return; }
   }
   if (bar && current?.matches('.timeline-scrubber input') && (action === 'down' || action === 'up')) {
-    const next = action === 'down' ? bar.querySelector<HTMLElement>('.transport-play')
+    const next = action === 'down' ? transportEntry(bar)
       : bar.closest('.stage, .native-stage')?.querySelector<HTMLElement>('[data-panel=settings]');
     if (next && enabled(next)) { focusAndReveal(next); return; }
   }
   const stage = [...root.querySelectorAll<HTMLElement>('.stage, .native-stage')].find(node =>
-    visible(node) && node.querySelector('.transport-play') && !node.hasAttribute('data-controls-locked'));
+    visible(node) && transportEntry(node) && !node.hasAttribute('data-controls-locked'));
   if (stage?.matches('.inactive')) {
     stage.dispatchEvent(new Event('gamepad-wake'));
     requestAnimationFrame(() => {
-      const play = stage.querySelector<HTMLElement>('.transport-play');
-      if (play && enabled(play) && scope().contains(play)) focusAndReveal(play);
+      const entry = transportEntry(stage);
+      if (entry && enabled(entry) && scope().contains(entry)) focusAndReveal(entry);
     });
     return;
   }
   stage?.dispatchEvent(new Event('gamepad-wake'));
   if (!current) {
-    const entry = stage?.querySelector<HTMLElement>('.transport-play') ??
+    const entry = (stage && transportEntry(stage)) ??
       [...root.querySelectorAll<HTMLElement>(controls)].find(enabled);
     if (entry) focusAndReveal(entry);
     return;

@@ -162,8 +162,8 @@ export function useTransportGestures(toolbar: RefObject<HTMLDivElement | null>, 
       },
       clearStep: () => { step = undefined; },
       hold() {
-        const { state, levels } = latest.current;
-        if (!state.paused && !state.ended) return levels?.hold();
+        const { state, levels, liveLabel } = latest.current;
+        if (!liveLabel && !state.paused && !state.ended) return levels?.hold();
       },
       readLevel(kind) {
         if (kind === 'brightness') return brightness?.read() ?? light.current;

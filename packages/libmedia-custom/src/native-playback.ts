@@ -9,6 +9,7 @@ export interface NativePlaybackSource {
   preferredAudio?: { ordinal: number; count: number; decoderAvailable: boolean };
   startTime?: number;
   startPaused?: boolean;
+  seekable?: boolean;
   groupTransport?: PresentationTransport;
   metadata?: MediaMetadataInit;
   textTracks?: readonly { url: string | Blob | (() => Promise<Blob>); language: string; label: string; default?: boolean; onError?(): void }[];
@@ -304,7 +305,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
       const events = new AbortController();
       const presentation = createPlaybackPresentation(presentationContainer, {
         play: () => video.play(), pause: () => video.pause(), seek: time => { video.currentTime = time; },
-        ...native.groupTransport,
+        ...native.groupTransport, seekable: native.seekable,
         position: () => video.currentTime, duration: () => video.duration, playbackRate: () => video.playbackRate,
       }, native.metadata);
       const destroy = () => {

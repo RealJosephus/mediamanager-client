@@ -1,4 +1,6 @@
 interface Controls {
+  pausable?: boolean;
+  seekable?: boolean;
   play(): void | Promise<void>;
   pause(): void | Promise<void>;
   seek(seconds: number): void | Promise<void>;
@@ -66,7 +68,7 @@ export function createPlaybackPresentation(container: HTMLElement, controls: Con
   }
   function updatePosition() {
     const system = navigator.mediaSession;
-    if (closed || owners.get(navigator) !== relinquish || !system?.setPositionState) return;
+    if (closed || owners.get(navigator) !== relinquish || !system?.setPositionState || controls.seekable === false) return;
     const duration = controls.duration(), position = controls.position(), playbackRate = controls.playbackRate?.() ?? 1;
     if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(position) || !Number.isFinite(playbackRate) || playbackRate === 0) {
       clearPosition();
@@ -104,13 +106,15 @@ export function createPlaybackPresentation(container: HTMLElement, controls: Con
     system.metadata = metadata && view.MediaMetadata ? new view.MediaMetadata(metadata) : null;
     updatePosition();
     const actions = {
-      play: () => controls.play(), pause: () => controls.pause(),
+      ...(controls.pausable !== false && { play: () => controls.play(), pause: () => controls.pause() }),
       ...(controls.previousTrack && { previoustrack: controls.previousTrack }),
       ...(controls.nextTrack && { nexttrack: controls.nextTrack }),
       ...(controls.stop && { stop: controls.stop }),
-      seekto: (detail: MediaSessionActionDetails) => detail.seekTime,
-      seekbackward: (detail: MediaSessionActionDetails) => controls.position() - (detail.seekOffset ?? 10),
-      seekforward: (detail: MediaSessionActionDetails) => controls.position() + (detail.seekOffset ?? 10),
+      ...(controls.seekable !== false && {
+        seekto: (detail: MediaSessionActionDetails) => detail.seekTime,
+        seekbackward: (detail: MediaSessionActionDetails) => controls.position() - (detail.seekOffset ?? 10),
+        seekforward: (detail: MediaSessionActionDetails) => controls.position() + (detail.seekOffset ?? 10),
+      }),
     };
     for (const action of Object.keys(actions) as (keyof typeof actions)[]) {
       try {

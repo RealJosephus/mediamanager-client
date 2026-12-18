@@ -264,7 +264,7 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
   const times = { position: formatPlaybackTime(display), duration: formatPlaybackTime(duration) };
   const valueText = currentChapter ? t('player:seekChapterPosition', { ...times, chapter: currentChapter }) : t('player:seekPosition', times);
   const progress = canSeek ? display / duration : 0;
-  if (!canSeek && liveLabel) return { clock: <span className="time">{liveLabel}</span>, timeline: null };
+  if (!canSeek && liveLabel) return { clock: <span className="time" data-live>{liveLabel}</span>, timeline: null };
   const clock = duration > 0 ? <button type="button" className="time" aria-pressed={total === 'pinned'}
       aria-label={t('player:seekPosition', times)}
       onPointerEnter={event => { if (event.pointerType === 'mouse') setTotal(value => durationDisplay(value, 'enter')); }}

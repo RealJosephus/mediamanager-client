@@ -95,6 +95,10 @@ export const transportStyles = `
   background: transparent; color: white; font-size: clamp(14px, 2cqi, 18px);
 }
 .timeline-row .time-duration { color: #fffc; font-size: .88em; font-weight: 450; }
+.controls:has(.time[data-live]) { display: flex; flex-wrap: wrap; }
+.controls:has(.time[data-live]) .transport-row { flex: 1 1 auto; }
+.timeline-row > .time[data-live] { gap: 7px; letter-spacing: .04em; font-weight: 700; }
+.time[data-live]::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #ff5149; box-shadow: 0 1px 5px #000a; }
 .osd-title {
   pointer-events: none; text-shadow: 0 1px 6px #000b;
   display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 3px; line-height: 1.2;
