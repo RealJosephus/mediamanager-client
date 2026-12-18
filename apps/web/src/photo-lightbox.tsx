@@ -6,7 +6,7 @@ import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { IconButton } from './library-heading';
 import { AnchoredPopover } from './selection-controls';
-import { EmptyState } from './empty-state';
+import { EmptyState, RetryNotice } from './empty-state';
 import { formatBytes } from './download-size';
 import { ImagePending, MediaImage } from './media-image';
 import { useModal } from './modal';
@@ -16,10 +16,7 @@ const zoomStep = 2;
 
 export function PhotoLoadError({ more, retry }: { more: boolean; retry(): void }) {
   const t = useMessages();
-  return <div className="catalog-notice photo-retry" role="alert">
-    <span>{t(more ? 'player:photoMoreFailed' : 'library:requestError')}</span>
-    <button className="secondary" onClick={retry}>{t('common:retry')}</button>
-  </div>;
+  return <RetryNotice className="photo-retry" message={t(more ? 'player:photoMoreFailed' : 'library:requestError')} retry={retry} />;
 }
 
 type Gesture = { focus: Point; distance: number; transform: PhotoTransform; multiple: boolean; moved: boolean; interrupted: boolean };

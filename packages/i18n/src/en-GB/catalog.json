@@ -88,6 +88,7 @@
   "openIn": "Open in {name}",
   "recentSearch": "Recently searched",
   "clear": "Clear",
+  "clearSearch": "Clear search",
   "noSource": "No searchable libraries are available.",
   "refresh": "Reload",
   "newSection": "Add section",

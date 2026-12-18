@@ -3,10 +3,12 @@ import { sourceBadge, type SourceName } from '@mediamanager/app-state/accounts';
 import { discoveryOrders, usePreference } from '@mediamanager/app-state/preferences';
 import type { SourceDiscoveryOrder } from '@mediamanager/plugin-sdk';
 import { discoveryVideo, discoveryWork, useDiscoverySeasons } from '@mediamanager/app-state/video';
-import { useCallback, useEffect, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { MergedBrowseResult, MergedCatalogEntry, openLibrarySource } from './library-source';
 import { CatalogRail, CatalogTabs, HomeHeading } from './catalog-rail';
 import { BrowseCard } from './catalog-card';
+import { RetryNotice } from './empty-state';
+import { focusAndReveal } from './gamepad-navigation';
 import { SkeletonRow } from './library-home';
 import { Icon } from './icon';
 import { BrowseSearch } from './library-search';
@@ -34,67 +36,106 @@ export function DiscoveryOrder({ order, select, busy, series }: { order: SourceD
   </CatalogTabs>;
 }
 
-function DiscoveryRow({ domain, query, source, slotId, revision, browse, order, children, onReady, ...actions }: Browse & {
-  domain: Domain | 'trending'; query: string; children?: ReactNode; onReady?(hasResults: boolean): void;
-}) {
-  const t = useMessages();
-  const [row, setRow] = useState<{ order: SourceDiscoveryOrder; page: MergedBrowseResult }>();
-  const results = row?.order === order ? row.page : undefined;
-  const [failed, fail] = useState(false), [attempt, retry] = useState(0);
-  const [pending, setPending] = useState(true);
-  const hasResults = !!results?.entries.length;
-  useEffect(() => { if (!pending) onReady?.(hasResults); }, [pending, hasResults, onReady]);
+type Home = Omit<Browse, 'order'> & { orders: Record<Domain, SourceDiscoveryOrder> };
+
+function useDiscoveryRow({ source, slotId, revision }: Home, domain: Domain | 'trending', order: SourceDiscoveryOrder, query?: string) {
+  const [attempt, retry] = useReducer(value => value + 1, 0);
+  const request = useMemo(() => ({ source, slotId, domain, order, query, revision, attempt }),
+    [source, slotId, domain, order, query, revision, attempt]);
+  const [row, setRow] = useState<{ request: typeof request; page?: MergedBrowseResult; failed: boolean }>();
+  // Results may stay visible on refresh, but never belong to another query or ranking.
+  const current = row?.request.order === order && row.request.query === query && row.request.slotId === slotId ? row : undefined;
   useEffect(() => {
+    const { source, slotId, domain, order, query } = request;
+    if (query === undefined) return;
     let active = true;
-    setPending(true);
-    fail(false);
-    void source.call('browseMerged', domain, query, { discoverySlotId: slotId, discoveryOrder: order }).then(page => {
+    function finish(page?: MergedBrowseResult) {
       if (!active) return;
-      // Keep the visible rail during a failed refresh, never across queries or rankings.
-      setRow(previous => previous?.order === order && page.warnings.length && !page.entries.length
-        ? { order, page: { ...previous.page, warnings: page.warnings } } : { order, page });
-      setPending(false);
-    }, () => { if (active) { fail(true); setPending(false); } });
+      const failed = !page || !!page.warnings.length;
+      setRow({ request, failed, page: failed && !page?.entries.length && current?.page?.entries.length
+        ? { ...current.page, warnings: page?.warnings ?? [] } : page });
+    }
+    void source.call('browseMerged', domain, query, { discoverySlotId: slotId, discoveryOrder: order })
+      .then(finish, () => finish());
     return () => { active = false; };
-  }, [source, slotId, domain, query, order, revision, attempt]);
+  }, [request]);
+  const pending = current?.request !== request;
+  return { domain, query, page: current?.page, failed: current?.failed, pending, retry };
+}
+
+type Row = ReturnType<typeof useDiscoveryRow>;
+
+function DiscoveryWarning({ rows, retry }: { rows: Row[]; retry(): void }) {
+  const t = useMessages();
+  const names = [...new Set(rows.flatMap(row => row.page?.warnings ?? []))];
+  return <RetryNotice pending={rows.some(row => row.pending)} retry={retry}
+    message={names.length ? t('library:sourceUnavailable', { names: names.join(', ') }) : t('library:requestError')} />;
+}
+
+function DiscoveryRow({ row, actions, retry, children }: { row: Row; actions: Home; retry(rows: Row[]): void; children?: ReactNode }) {
+  const t = useMessages();
+  const { domain, query, page, pending, failed } = row;
   const title = t(domain === 'trending' ? 'catalog:trending' : domain === 'movie' ? 'library:movies' : 'library:shows');
-  const more = domain !== 'trending' && (!query || results?.nextOffset != null) ? () => browse(domain, query) : undefined;
-  const loading = !results && !failed;
+  const more = domain !== 'trending' && (!query || page?.nextOffset != null) ? () => actions.browse(domain, query ?? '') : undefined;
+  const loading = !page && !failed;
+  if (query && !loading && !failed && !page?.entries.length) return null;
   return <section className={loading ? 'home-row home-skeleton' : 'home-row'} data-discovery={domain} data-row-key={domain} aria-busy={pending}>
     <HomeHeading title={title} busy={actions.busy} onOpen={more}>{children}</HomeHeading>
-    {(failed || !!results?.warnings.length) && <div role="alert" className="catalog-notice">
-      {results?.warnings.length ? t('library:sourceUnavailable', { names: results.warnings.join(', ') }) : t('library:requestError')}
-      <button className="secondary" disabled={pending} onClick={() => retry(attempt + 1)}>{t('common:retry')}</button>
-    </div>}
+    {failed && <DiscoveryWarning rows={[row]} retry={() => retry([row])} />}
     {loading && <SkeletonRow view="poster-cards" />}
-    {results && !results.entries.length && !results.warnings.length && <p>{t(domain === 'movie' ? 'library:empty' : 'library:noShows')}</p>}
-    {!!results?.entries.length && <CatalogRail count={results.entries.length} shape="poster">
-      {results.entries.map(entry => <DiscoveryCard key={entry.key} entry={entry} {...actions} />)}
+    {!query && !loading && !failed && !page?.entries.length && <p>{t(domain === 'trending' ? 'home:empty'
+      : domain === 'movie' ? 'library:empty' : 'library:noShows')}</p>}
+    {!!page?.entries.length && <CatalogRail count={page.entries.length} shape="poster">
+      {page.entries.map(entry => <DiscoveryCard key={entry.key} entry={entry} open={actions.open} busy={actions.busy} />)}
     </CatalogRail>}
   </section>;
 }
 
-export function DiscoveryHome({ orders, ...props }: Omit<Browse, 'order'> & {
-  orders: Record<Domain, SourceDiscoveryOrder>;
-}) {
+export function DiscoveryHome(props: Home) {
   const [draft, setDraft] = useState(''), [query, search] = useState('');
+  const field = useRef<HTMLInputElement>(null);
   const t = useMessages(), period = usePreference(props.source, 'trending_window', 'day');
-  // Both rows load independently. A faster response from TV must not skip the first movie.
-  const [movies, setMovies] = useState<boolean>(), [shows, setShows] = useState<boolean>();
-  const waiting = !!query && (movies === undefined || !movies && shows === undefined);
+  const trending = useDiscoveryRow(props, 'trending', period.value, !query && period.loaded ? '' : undefined);
+  const movies = useDiscoveryRow(props, 'movie', props.orders.movie, query);
+  const shows = useDiscoveryRow(props, 'series', props.orders.series, query);
+  // A fast TV response must not skip the first movie. Never announce a miss while either row is pending or unavailable.
+  const waiting = !!query && (movies.pending || !movies.page?.entries.length && shows.pending);
+  const rows = [movies, shows], failed = rows.filter(row => row.failed);
+  const noMatches = !!query && !rows.some(row => row.page?.entries.length);
+  const unavailable = noMatches && !!failed.length && !rows.some(row => row.pending && !row.failed);
+  const retried = useRef<{ query: string; domains: Row['domain'][] }>(undefined);
+  function retry(targets: Row[]) {
+    retried.current = { query, domains: targets.map(row => row.domain) };
+    for (const row of targets) if (!row.pending) row.retry();
+  }
+  useLayoutEffect(() => {
+    const request = retried.current;
+    if (!request) return;
+    if (request.query !== query) { retried.current = undefined; return; }
+    if ([trending, movies, shows].some(row => request.domains.includes(row.domain) && row.pending)) return;
+    retried.current = undefined;
+    const input = field.current, root = input?.form?.parentElement;
+    // Restore only a lost retry button. Do not interrupt a new draft or navigation.
+    if (!input || !root || document.activeElement !== document.body || !input.getClientRects().length) return;
+    const recovered = request.domains.map(domain =>
+      root.querySelector<HTMLButtonElement>(`[data-discovery="${domain}"] .card-link:enabled`)).find(Boolean);
+    focusAndReveal(recovered ?? root.querySelector<HTMLElement>('.catalog-notice button, .card-link:enabled') ?? input);
+  });
+  // Keep the usable results together above any partial failure.
+  if (query && movies.failed && !movies.page?.entries.length) rows.reverse();
   return <>
-    <BrowseSearch draft={draft} change={setDraft} query={query} loading={waiting}
-      search={text => { setMovies(undefined); setShows(undefined); search(text); }} />
-    {!query && period.loaded && <DiscoveryRow {...props} domain="trending" order={period.value} query="">
+    <BrowseSearch field={field} draft={draft} change={setDraft} query={query} loading={waiting} failed={unavailable}
+      empty={noMatches && !failed.length ? t('home:noResults') : undefined}
+      search={text => text === query ? retry(failed) : search(text)} />
+    {!query && period.loaded && <DiscoveryRow row={trending} actions={props} retry={retry}>
       <CatalogTabs className="trend-window" selected={period.value} label={t('catalog:trending')}>
         {(['day', 'week'] as const).map(value => <button key={value} aria-pressed={period.value === value} disabled={props.busy}
           onClick={() => period.update(value)}>{t(`catalog:trend-${value}` as const)}</button>)}
       </CatalogTabs>
     </DiscoveryRow>}
     {period.failed && <p role="alert">{t('common:preferenceError')}</p>}
-    {(['movie', 'series'] as const).map(domain =>
-      <DiscoveryRow key={domain + query} {...props} domain={domain} query={query} order={orders[domain]}
-        onReady={!query ? undefined : domain === 'movie' ? setMovies : setShows} />)}
+    {unavailable ? <DiscoveryWarning rows={failed} retry={() => retry(failed)} /> : rows.map(row =>
+      <DiscoveryRow key={row.domain + query} row={row} actions={props} retry={retry} />)}
   </>;
 }
 
@@ -103,8 +144,7 @@ function DiscoveryEpisodes({ source, entry, seasonId, spoilerBlur }: { source: S
   const { episodes, error, retry } = useDiscoverySeasons(entry, useCallback(
     (slot, series, id) => source.call('discoveryEpisodes', slot, series, id), [source]), seasonId);
   return <>
-    {error ? <div role="alert" className="catalog-notice">{t('library:requestError')}
-      <button className="secondary" onClick={retry}>{t('common:retry')}</button></div>
+    {error ? <RetryNotice message={t('library:requestError')} retry={retry} />
       : !episodes ? <p role="status">{t('library:loading')}</p>
         : !episodes.length ? <p>{t('library:noEpisodes')}</p>
           : <ul className="episode-list">{episodes.map(row => <Episode key={row.id} entry={row} busy={false}

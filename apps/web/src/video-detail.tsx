@@ -22,6 +22,7 @@ import { MediaProgress } from './media-progress';
 import { MediaImage, type MediaImageVariant } from './media-image';
 import { Confirmation, Modal, useModal } from './modal';
 import { useDevicePreferences } from './device-preferences';
+import { RetryNotice } from './empty-state';
 import { Icon } from './icon';
 import { PlaybackStart } from './playback-buttons';
 import './video-detail.css';
@@ -900,10 +901,7 @@ export function WorksDialog({ source, slotId, itemId, visit, open, discovery, na
       {count === 0 && !episodes.failed && <p>{t('library:noEpisodeCredits')}</p>}
     </section>}
     {catalog.pending}
-    {navigation.error && <div role="alert" className="catalog-notice">
-      <span>{navigation.error}</span>
-      <button className="secondary" onClick={() => attempt.current?.trigger.click()}>{t('common:retry')}</button>
-    </div>}
+    {navigation.error && <RetryNotice message={navigation.error} retry={() => attempt.current?.trigger.click()} />}
   </Modal>;
 }
 

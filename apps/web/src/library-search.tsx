@@ -1,5 +1,7 @@
 import { useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useImperativeHandle, useRef, type ComponentProps, type RefObject } from 'react';
+import { EmptyState } from './empty-state';
+import { focusAndReveal } from './gamepad-navigation';
 import { Icon } from './icon';
 
 export function selectLibraryQuery(input: HTMLInputElement | null | undefined) {
@@ -23,7 +25,7 @@ export function useSearchResultFocus(field: RefObject<HTMLInputElement | null>, 
     submitted.current = undefined;
     if (request && request.input === field.current && request.input === document.activeElement && request.input.value === request.value) {
       const first = typeof list === 'function' ? list(request.input) : firstListButton(list);
-      first?.focus();
+      if (first) focusAndReveal(first);
     }
   }
   useEffect(() => { if (!loading) focusFirst(); }, [loading]);
@@ -34,27 +36,41 @@ export function useSearchResultFocus(field: RefObject<HTMLInputElement | null>, 
   };
 }
 
-export function BrowseSearch({ label, draft, change, query, search, busy = false, loading = busy, failed, field, results, shortcut }: {
+function clearQuery(input: HTMLInputElement | null, change: (value: string) => void, reset: () => void) {
+  change('');
+  reset();
+  input?.focus({ preventScroll: true });
+  input?.scrollIntoView({ block: 'nearest' });
+}
+
+export function BrowseSearch({ label, draft, change, query, search, busy = false, loading = busy, failed, field, results, shortcut, empty }: {
   label?: string; draft: string; change(value: string): void; query: string; search(text: string): void;
-  busy?: boolean; loading?: boolean; failed?: boolean;
+  busy?: boolean; loading?: boolean; failed?: boolean; empty?: string;
   field?: RefObject<HTMLInputElement | null>; results?: RefObject<HTMLElement | null>; shortcut?: boolean;
 }) {
-  const local = useRef<HTMLInputElement>(null);
+  const t = useMessages(), local = useRef<HTMLInputElement>(null);
   const input = field ?? local;
+  const reset = () => { if (query) search(''); };
   const focusResult = useSearchResultFocus(input, node => {
     if (failed || query !== node.value.trim()) return null;
     return results ? firstListButton(results) : firstBrowseCard(node);
   }, loading);
-  return <form className="library-search" role="search" onSubmit={event => {
-    event.preventDefault();
-    const text = draft.trim();
-    const current = text === query && !failed;
-    if (text || results) focusResult(current);
-    if (!current) search(text);
-  }}>
-    <LibrarySearchFields ref={input} shortcut={shortcut} label={label} submitDisabled={busy} value={draft} onChange={change}
-      resetResults={() => { if (query) search(''); }} />
-  </form>;
+  return <>
+    <form className="library-search" role="search" onSubmit={event => {
+      event.preventDefault();
+      const text = draft.trim();
+      const current = text === query && !failed;
+      if (text || results) focusResult(current);
+      if (!current) search(text);
+    }}>
+      <LibrarySearchFields ref={input} shortcut={shortcut} label={label} submitDisabled={busy} value={draft} onChange={change}
+        resetResults={reset} />
+    </form>
+    {empty && query && !loading && !failed && <EmptyState icon="search" title={empty}>
+      <button type="button" className="secondary" disabled={busy}
+        onClick={() => clearQuery(input.current, change, reset)}>{t('catalog:clearSearch')}</button>
+    </EmptyState>}
+  </>;
 }
 
 /** Submit-only lists may still be fetching the previous query when the user clears it. */
@@ -92,10 +108,7 @@ export function LibrarySearchFields({ label, shortcut, submitDisabled, ref, valu
     if (!submitDisabled) resetResults?.();
   }
   function clear() {
-    onChange('');
-    reset();
-    field.current?.focus({ preventScroll: true });
-    field.current?.scrollIntoView({ block: 'nearest' });
+    clearQuery(field.current, onChange, reset);
   }
   return <>
     <input {...input} ref={field} type="search" enterKeyHint="search" aria-label={label ?? search}

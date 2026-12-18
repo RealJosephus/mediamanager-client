@@ -149,7 +149,13 @@ dialog.modal.home-settings { width: min(720px, 96vw); height: min(736px, 94dvh);
 dialog.modal.home-settings[open] { display: flex; flex-direction: column; }
 .catalog-notice { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 12px var(--gutter);
   background: var(--mm-surface-2); border-block-end: 1px solid var(--color-line); }
-.catalog-notice span { flex: 1; min-width: 10rem; overflow-wrap: anywhere; }
+.catalog-notice span { flex: 1; min-width: min(100%, 10rem); overflow-wrap: anywhere; }
+.catalog-notice > button { min-height: var(--tap-target); }
+.discovery-view .catalog-notice {
+  padding: var(--mm-space-md); border: 1px solid var(--color-line); border-radius: var(--mm-radius-lg);
+}
+.discovery-view .catalog-notice > span { min-width: min(100%, 7rem); }
+.discovery-view .catalog-notice > button { min-width: 72px; }
 .home-title, .home-row header, .catalog-heading, .catalog-search, .catalog-tools {
   display: flex; align-items: center; gap: 8px; justify-content: space-between;
 }

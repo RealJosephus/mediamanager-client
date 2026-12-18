@@ -151,7 +151,8 @@ function MusicCatalog({ library, lists, field, queueTab, remember }: {
   const play = t(library.discNumber === undefined ? 'library:playAlbum' : 'library:playDisc');
   return <>
     {!route.album && !library.queueView && <BrowseSearch shortcut field={field} results={list} draft={library.draft}
-      change={library.setDraft} query={route.search} loading={library.loading} failed={library.failed} search={library.search} />}
+      change={library.setDraft} query={route.search} loading={library.loading} failed={library.failed} search={library.search}
+      empty={!library.entries.length ? t('library:musicEmpty') : undefined} />}
     {library.visibleTracks.length > 0 && <div className="library-detail-actions">
       {library.discs.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:musicDiscs')} value={String(library.discNumber ?? 'all')}
         choices={[{ value: 'all', label: t('library:allDiscs') }, ...library.discs.map(number => ({ value: String(number), label: t('library:musicDisc', { number }) }))]}
@@ -164,12 +165,8 @@ function MusicCatalog({ library, lists, field, queueTab, remember }: {
     </div>}
     {library.failed && <p role="alert">{t('library:requestError')} <button className="secondary" onClick={library.retry}>{t('common:retry')}</button></p>}
     {library.loading && <p role="status">{t('library:loading')}</p>}
-    {!library.loading && !library.failed && !library.entries.length &&
-      <EmptyState icon={route.search ? 'search' : 'music'} title={t(library.queueView ? 'library:musicQueueEmpty' : 'library:musicEmpty')}>
-        {route.search && <button className="secondary" onClick={() => {
-          library.setDraft(''); library.search(''); field.current?.focus();
-        }}>{t('catalog:reset')}</button>}
-      </EmptyState>}
+    {!library.loading && !library.failed && !library.entries.length && (library.queueView || route.album || !route.search) &&
+      <EmptyState icon="music" title={t(library.queueView ? 'library:musicQueueEmpty' : 'library:musicEmpty')} />}
     <ol className={library.queueView ? 'music-list list-rows' : 'music-list'} ref={list}>{library.entries.map((item, index) => {
       const disc = library.discs.length > 1 && library.discNumber === undefined ? library.discHeading(index) : undefined;
       const queueId = item.kind === 'track' ? item.queueId : undefined;

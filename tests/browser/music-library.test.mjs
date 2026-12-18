@@ -104,12 +104,12 @@ for (const quality of [false, true]) test(quality
   await button('Tracks').click();
   await page.getByRole('searchbox').fill('Moonlight');
   await page.keyboard.press('Enter');
-  await button('Clear filters').waitFor();
-  assert.ok(await button('Clear filters').evaluate(button => {
+  await button('Clear search').waitFor();
+  assert.ok(await button('Clear search').evaluate(button => {
     const box = button.getBoundingClientRect();
     return button === document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
   }), 'No scrolling should be needed to recover from an empty search');
-  await button('Clear filters').click();
+  await button('Clear search').click();
   await page.getByRole('searchbox').and(page.locator(':focus')).waitFor();
   assert.equal(await page.getByRole('searchbox').inputValue(), '');
   await page.setViewportSize({ width: 1280, height: 720 });

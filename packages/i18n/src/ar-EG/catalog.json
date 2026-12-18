@@ -88,6 +88,7 @@
   "openIn": "فتح في {name}",
   "recentSearch": "عمليات البحث الأخيرة",
   "clear": "مسح",
+  "clearSearch": "مسح البحث",
   "noSource": "لا توجد مكتبات متاحة للبحث.",
   "refresh": "إعادة تحميل",
   "newSection": "إضافة قسم",

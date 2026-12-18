@@ -635,18 +635,18 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 }
 .mm-empty-state > strong { color: var(--mm-ink); font-size: 17px; font-weight: 500; line-height: 1.4; }
 .mm-empty-state > svg { margin-block-end: var(--mm-space-sm); }
-.mm-empty-state > button { margin-block-start: var(--mm-space-sm); }
+.mm-empty-state > button { margin-block-start: var(--mm-space-sm); min-height: var(--tap-target); }
 @media (max-height: 520px) {
   .mm-empty-state[role] { margin-block: var(--mm-space-lg); }
 }
 @media (max-height: 479px) {
-  :is(.library-page, .music-player, .local-photo-results) > .mm-empty-state[role] {
+  :is(.library-page, .music-player, .local-photo-results, .discovery-view) > .mm-empty-state[role] {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--mm-space-sm) var(--mm-space-md);
     margin-block: var(--mm-space-sm); min-height: var(--tap-target);
   }
-  :is(.library-page, .music-player, .local-photo-results) > .mm-empty-state > :is(svg, button) { margin-block: 0; }
-  :is(.library-page, .music-player, .local-photo-results) > .mm-empty-state > svg { width: 24px; height: 24px; }
-  :is(.library-page, .music-player, .local-photo-results) > .mm-empty-state > strong { font-size: 15px; }
+  :is(.library-page, .music-player, .local-photo-results, .discovery-view) > .mm-empty-state > :is(svg, button) { margin-block: 0; }
+  :is(.library-page, .music-player, .local-photo-results, .discovery-view) > .mm-empty-state > svg { width: 24px; height: 24px; }
+  :is(.library-page, .music-player, .local-photo-results, .discovery-view) > .mm-empty-state > strong { font-size: 15px; }
 }
 
 .mm-segments {

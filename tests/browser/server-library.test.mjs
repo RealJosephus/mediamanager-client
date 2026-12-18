@@ -3095,6 +3095,7 @@ test('a standalone discovery source has a searchable home, real details and seas
   const player = await listen(t, await createPlayerServer());
   const film = { id: 21, title: 'The lagoon', release_date: '2021-01-02', overview: 'A marine expedition.', poster_path: '/poster.jpg' };
   const series = { id: 88, name: 'The coast', first_air_date: '2022-01-02', overview: 'A journey along the coast.' };
+  const failures = new Set(['offline/search/movie', 'offline/search/tv', 'partial/search/movie']);
   let frenchRequests = 0;
   const termReads = [];
   const languages = new Set();
@@ -3135,8 +3136,12 @@ test('a standalone discovery source has a searchable home, real details and seas
     ] });
     if (url.pathname === '/movie/popular') return json({ total_pages: 1, results: [{ ...film, title: 'Audience favorite' }] });
     if (url.pathname === '/tv/popular' || url.pathname === '/trending/tv/day') return json({ total_pages: 1, results: [series] });
-    if (url.pathname === '/search/tv') return json({ total_pages: 1, results: [series] });
-    if (url.pathname === '/search/movie') return json({ total_pages: 1, results: [] });
+    if (url.pathname.startsWith('/search/')) {
+      const term = url.searchParams.get('query');
+      const movie = url.pathname === '/search/movie';
+      if (failures.delete(term + url.pathname)) return res.writeHead(503).end();
+      return json({ total_pages: 1, results: movie ? term === 'partial' ? [film] : [] : term === 'nowhere' ? [] : [series] });
+    }
     if (url.pathname === '/movie/21') return json({ ...film, runtime: 95, vote_average: 8.3, backdrop_path: '/view.jpg',
       genres: [{ name: 'Documentary', id: 99 }, { name: 'Other' }], production_companies: [{ name: 'Ocean Film', id: 45 }],
       credits: { cast: [{ id: 1, name: 'Anna', character: 'Guide' },
@@ -3353,10 +3358,58 @@ test('a standalone discovery source has a searchable home, real details and seas
   await page.keyboard.press('Control+k');
   const search = page.getByRole('searchbox');
   assert.equal(await search.evaluate(node => node === document.activeElement), true);
+  const searchResults = page.locator('.discovery-view:visible');
+  const empty = searchResults.locator('.mm-empty-state');
+  const pendingShows = Promise.withResolvers();
+  await page.route('**/search/tv?**', async route => {
+    await pendingShows.promise;
+    await route.continue();
+  }, { times: 1 });
+  await page.setViewportSize({ width: 568, height: 260 });
+  await search.fill('nowhere');
+  await search.press('Enter');
+  await searchResults.locator('[data-discovery=series][aria-busy=true]').waitFor();
+  await searchResults.locator('[data-discovery=movie]').waitFor({ state: 'detached' });
+  assert.equal(await empty.count(), 0);
+  pendingShows.resolve();
+  await empty.getByText('No matches').waitFor();
+  assert.equal(await searchResults.locator('[data-discovery]').count(), 0);
+  const clearResults = empty.getByRole('button', { name: 'Clear search' });
+  assert.ok(await clearResults.evaluate(button => {
+    const box = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }));
+  await clearResults.press('Enter');
+  await trending.waitFor();
+  assert.ok(await search.evaluate(node => node === document.activeElement && !node.value));
+  await page.setViewportSize({ width: 354, height: 760 });
+
+  const searchFailure = searchResults.getByRole('alert');
+  const retryResult = searchFailure.getByRole('button', { name: 'Retry' });
+  await search.fill('offline');
+  await search.press('Enter');
+  await searchResults.locator('[data-discovery]').first().waitFor({ state: 'detached' });
+  await retryResult.waitFor();
+  assert.equal(await searchFailure.count(), 1);
+  assert.equal(await empty.count(), 0);
+  await retryResult.press('Enter');
+  await card(series.name).and(page.locator(':focus')).waitFor();
+  assert.equal(await searchFailure.count(), 0);
+
+  await search.fill('partial');
+  await search.press('Enter');
+  await card(series.name).and(page.locator(':focus')).waitFor();
+  await retryResult.waitFor();
+  assert.equal(await searchResults.locator('[data-discovery]').first().getAttribute('data-discovery'), 'series');
+  await retryResult.press('Enter');
+  await card(film.title).and(page.locator(':focus')).waitFor();
+  assert.equal(await searchFailure.count(), 0);
+  await page.keyboard.press('Control+k');
   await search.fill('coast');
   await search.press('Enter');
   await card(film.title).waitFor({ state: 'detached' });
   await card(series.name).and(page.locator(':focus')).waitFor();
+  assert.equal(await searchResults.locator('[data-discovery=movie]').count(), 0);
   await page.keyboard.press('Enter');
   await sheet.locator('.season-grid').waitFor();
   assert.match(await sheet.locator('.detail-facts').innerText(), /2 seasons/);
@@ -3404,7 +3457,7 @@ test('a standalone discovery source has a searchable home, real details and seas
   await search.press('Enter');
   await page.locator('.discovery-view .mm-empty-state').waitFor();
   assert.ok(await search.evaluate(node => node.matches(':focus')));
-  await page.locator('.library-search .search-clear:visible').click();
+  await empty.getByRole('button', { name: 'Clear search' }).click();
   await page.locator('.discovery-view .catalog-grid .card-link').filter({ hasText: 'Recent but second' }).waitFor();
   assert.ok(await search.evaluate(node => node.matches(':focus') && !node.value));
   assert.equal(await ranking.locator('[aria-pressed=true]').innerText(), 'Trending today');

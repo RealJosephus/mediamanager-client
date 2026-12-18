@@ -11,6 +11,7 @@ import type { SourceHomeView, SourceLibrarySort, SourceLibraryTab } from '@media
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CardButton, shapeOf, SkeletonCard, type CatalogActions } from './catalog-card';
 import { selectLibraryQuery } from './library-search';
+import { RetryNotice } from './empty-state';
 import { CatalogRail, HomeHeading, moveAlongRow } from './catalog-rail';
 import { CatalogScreen, CatalogSheet, catalogTarget, type CatalogRoute } from './library-catalog';
 import { folderPath, type CategoryRoute } from '@mediamanager/app-state/catalog';
@@ -139,10 +140,8 @@ function HomeStrip({ row, actions, home, browse, openRow, edit }: {
           data-view={section.viewType}>{cards}</div> : <CatalogRail key={JSON.stringify([row.sources[0]?.order, row.sources[0]?.descending])}
             shape={shape} count={cards.length}>{cards}</CatalogRail>}
     </>}
-    {row.failed.map(item => <div className="catalog-notice" key={item.key}>
-      <span>{t('library:sourceUnavailable', { names: home.sourceName(item.slot) })}</span>
-      <button className="secondary" onClick={() => home.request(item)}>{t('common:retry')}</button>
-    </div>)}
+    {row.failed.map(item => <RetryNotice key={item.key} message={t('library:sourceUnavailable', { names: home.sourceName(item.slot) })}
+      retry={() => home.request(item)} />)}
   </section>;
 }
 

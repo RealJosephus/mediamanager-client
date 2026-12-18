@@ -1085,6 +1085,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const liveSlots = accessible.filter(slot => slot.capabilities.includes('liveTvDvr'));
   const musicSlots = accessible.filter(slot => slot.capabilities.includes('music'));
   const showMergedList = !!mergedPage && mergedView;
+  const videoList = showMergedList ? mergedPage : section === 'shows' ? seriesPage : page;
+  const noVideoResults = videoList?.entries.length === 0 && !(showMergedList && mergedPage?.warnings.length);
 
   const pluginTogglePanel = plugins.length > 0 && <section className="mm-settings-card plugin-panel" aria-label={t('library:installedPlugins')}>
     {!showForm && <h4>{t('library:installedPlugins')}</h4>}
@@ -1297,8 +1299,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       {discovery && (discoveryOrder.failed || seriesOrder.failed) && <p role="alert">{t('common:preferenceError')}</p>}
       {!discovery && section !== 'books' && <CatalogTabs selected={section} label={t('home:library')}>{videoSections}</CatalogTabs>}
       {section === 'movies' && <BrowseSearch label={t('library:searchMovies')} busy={busy} failed={!!error}
+        empty={noVideoResults ? t('library:empty') : undefined}
         draft={draft} change={setDraft} query={search} search={text => browseMovies(text, 0, false)} />}
       {section === 'shows' && <BrowseSearch label={t('library:searchShows')} busy={busy} failed={!!error}
+        empty={noVideoResults ? t('library:noShows') : undefined}
         draft={seriesDraft} change={setSeriesDraft} query={seriesSearch} search={text => browseShows(text, 0)} />}
       {discovery && (section === 'movies' && !search || section === 'shows' && !seriesSearch) &&
         <DiscoveryOrder series={section === 'shows'} order={(section === 'movies' ? discoveryOrder : seriesOrder).value} busy={busy} select={order => {
@@ -1311,12 +1315,13 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           choices={accountChoices(readerSlots, locales.formatLocale)}
           onChange={slotId => browseBooks(bookSearch, 0, slotId)} />}
         <BrowseSearch label={t('library:searchBooks')} busy={busy} failed={!!error} draft={bookDraft} change={setBookDraft}
+          empty={!bookPage.entries.length ? t('library:noBooks') : undefined}
           query={bookSearch} search={text => browseBooks(text, 0, bookPage.slotId)} />
         {bookPage.entries.length ? <BrowseGrid>{bookPage.entries.map(entry => <BrowseCard key={entry.id}
           title={entry.title} poster={entry.posterUrl} fallback="book-open" busy={busy} open={button => {
             rememberCard(button);
             void run(active => active.call('bookManifest', entry.id, bookPage.slotId), setBook);
-          }} />)}</BrowseGrid> : <EmptyState icon={bookSearch ? 'search' : 'book-open'} title={t('library:noBooks')} />}
+          }} />)}</BrowseGrid> : !bookSearch && <EmptyState icon="book-open" title={t('library:noBooks')} />}
         {bookPage.next != null && <button className="secondary" disabled={busy}
           onClick={() => browseBooks(bookSearch, bookPage.next!, bookPage.slotId)}>{t('library:loadMoreBooks')}</button>}
       </>}
@@ -1327,8 +1332,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
               posterUrl: entry.posterUrl, year: entry.year }, entry)
           : <DiscoveryCard key={entry.key} entry={entry} sources={mergedMode && hasMultipleSlots ? home.sourceName : undefined}
             showBadge={home.sourceBadges.loaded && home.sourceBadges.value === 'true'} busy={busy} open={openDiscovery} />
-        )}</BrowseGrid> : !mergedPage.warnings.length && <EmptyState
-          icon={section === 'shows' ? seriesSearch ? 'search' : 'tv' : search ? 'search' : 'film'}
+        )}</BrowseGrid> : !mergedPage.warnings.length && !(section === 'shows' ? seriesSearch : search) && <EmptyState
+          icon={section === 'shows' ? 'tv' : 'film'}
           title={t(section === 'shows' ? 'library:noShows' : 'library:empty')} />}
         {mergedPage.nextOffset != null && <button className="secondary" disabled={busy}
           onClick={() => section === 'shows' ? browseShows(seriesSearch, mergedPage.nextOffset!) : browseMovies(search, mergedPage.nextOffset!, false)}>
@@ -1337,13 +1342,13 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       </>}
       {!showMergedList && (section === 'movies' || section === 'resume') && page && (page.entries.length ? <BrowseGrid landscape={section === 'resume'}>
         {page.entries.map(entry => videoCard(entry))}
-      </BrowseGrid> : <EmptyState icon={section === 'resume' ? 'history' : search ? 'search' : 'film'}
+      </BrowseGrid> : (section === 'resume' || !search) && <EmptyState icon={section === 'resume' ? 'history' : 'film'}
         title={t(section === 'resume' ? 'library:noResume' : 'library:empty')} />)}
       {!showMergedList && (section === 'movies' || section === 'resume') && page?.next != null && <button className="secondary" disabled={busy}
         onClick={() => browseMovies(search, page.next!, section === 'resume')}>{t('library:loadMore')}</button>}
       {!showMergedList && section === 'shows' && seriesPage && (seriesPage.entries.length ? <BrowseGrid>
         {seriesPage.entries.map(entry => videoCard(entry))}
-      </BrowseGrid> : <EmptyState icon={seriesSearch ? 'search' : 'tv'} title={t('library:noShows')} />)}
+      </BrowseGrid> : !seriesSearch && <EmptyState icon="tv" title={t('library:noShows')} />)}
       {!showMergedList && section === 'shows' && seriesPage?.next != null && <button className="secondary" disabled={busy}
         onClick={() => browseShows(seriesSearch, seriesPage.next!)}>{t('library:loadMoreShows')}</button>}
       {section === 'nextUp' && nextUpPage && (nextUpPage.entries.length ? <BrowseGrid landscape>

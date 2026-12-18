@@ -88,6 +88,7 @@
   "openIn": "{name} で開く",
   "recentSearch": "最近の検索",
   "clear": "クリア",
+  "clearSearch": "検索をクリア",
   "noSource": "検索できるライブラリがありません。",
   "refresh": "再読み込み",
   "newSection": "セクションを追加",

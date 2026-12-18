@@ -23,7 +23,7 @@ import { Modal, useModal } from './modal';
 import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
 import { IconButton } from './library-heading';
 import { LibrarySearchFields, useSearchResultFocus } from './library-search';
-import { EmptyState } from './empty-state';
+import { EmptyState, RetryNotice } from './empty-state';
 export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
 
 type Filters = NonNullable<SourceLibraryRequest['filters']>;
@@ -458,7 +458,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       {loading && Array.from({ length: pages.entries.length ? 1 : shape === 'list' ? 8 : columns * 2 }, (_, i) =>
         <SkeletonCard key={'loading-' + i} shape={shape} tab={activeGroup === 'persons' ? activeGroup : tab} />)}
     </div>}
-    {search && home.failed.filter(slot => scope.selected.includes(slot.slotId)).map(slot => <p role="alert" key={slot.slotId}>{t('library:sourceUnavailable', { names: home.sourceName(slot) })} <button onClick={home.refresh}>{t('common:retry')}</button></p>)}
+    {search && home.failed.filter(slot => scope.selected.includes(slot.slotId)).map(slot =>
+      <RetryNotice key={slot.slotId} message={t('library:sourceUnavailable', { names: home.sourceName(slot) })} retry={home.refresh} />)}
     {empty && (
       search && scope.selected.length && (groups.length || local) ? <EmptyState icon="search"
         title={t(term ? 'home:noResults' : 'catalog:searchPrompt')}
@@ -480,10 +481,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
           selectTab(browseTab);
         }}>{t('catalog:browseTab', { name: t(`catalog:${browseTab}` as const) })}</button>}
       </CatalogEmptyState>)}
-    {pages.failed.map(target => <div role="alert" key={target.id} className="catalog-notice">
-      {t('library:sourceUnavailable', { names: home.sourceName(target.slot) })}
-      <button className="secondary" onClick={() => pages.retry(target)}>{t('common:retry')}</button>
-    </div>)}
+    {pages.failed.map(target => <RetryNotice key={target.id} message={t('library:sourceUnavailable', { names: home.sourceName(target.slot) })}
+      retry={() => pages.retry(target)} />)}
     {!pages.mixed && pages.more.length > 0 && <button ref={next} className="secondary" onClick={() => pages.loadMore()}>{t('home:more')}</button>}
     {popup === 'alphabet' && <AnchoredPopover trigger={indexButton} align="end" title={t('catalog:alphabet')} onClose={() => open(undefined)}>
       <div className="alphabet-grid">{alphabet.map(value => <button key={value} aria-pressed={letter === value} onClick={() => pickLetter(value)}>{value}</button>)}</div>

@@ -88,6 +88,7 @@
   "openIn": "Abrir en {name}",
   "recentSearch": "Búsquedas recientes",
   "clear": "Borrar",
+  "clearSearch": "Borrar búsqueda",
   "noSource": "No hay bibliotecas disponibles para buscar.",
   "refresh": "Recargar",
   "newSection": "Añadir sección",

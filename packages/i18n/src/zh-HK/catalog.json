@@ -88,6 +88,7 @@
   "openIn": "在 {name} 中打開",
   "recentSearch": "最近搜索",
   "clear": "清除",
+  "clearSearch": "清除搜尋",
   "noSource": "沒有可供搜索的媒體庫。",
   "refresh": "重新載入",
   "newSection": "添加分區",
