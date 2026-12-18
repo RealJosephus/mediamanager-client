@@ -8,7 +8,7 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
-import { checkKeyboardAccess } from './keyboard.mjs';
+import { checkKeyboardAccess, keyboardInset } from './keyboard.mjs';
 import { viewportMedia } from '../../apps/web/src/viewport-media.ts';
 import { enginePath } from '../../apps/web/engine-assets.mjs';
 import chinese from '../../packages/i18n/src/zh-CN/home.json' with { type: 'json' };
@@ -3593,7 +3593,8 @@ test('native workspace covers a playing tab and restores its downloads after an 
   const chooseBookmarks = transfer.getByRole('button', { name: 'Import bookmarks' });
   assert.ok(await chooseBookmarks.evaluate(node => document.activeElement === node));
   const records = page.locator('.browser-records');
-  const filter = records.getByRole('textbox');
+  const recordSheet = page.locator('dialog.space-sheet[open]').filter({ has: records });
+  const filter = recordSheet.getByRole('textbox');
   await records.evaluate(list => {
     list.addEventListener('focusin', event => {
       if (event.target.matches('.record-open')) list.dataset.firstFocused ??= event.target.textContent;
@@ -4184,15 +4185,40 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await button('Downloads (2)').click();
   const play = button('Play in player');
   await play.waitFor();
-  const fileFilter = records.getByRole('textbox');
+  const fileFilter = recordSheet.getByRole('textbox');
+  const listViewport = page.viewportSize();
+  await page.setViewportSize({ width: 274, height: 488 });
+  assert.ok(await recordSheet.evaluate(sheet => {
+    const header = sheet.querySelector('header'), title = header.querySelector('h2');
+    const label = sheet.querySelector('.media-file-label');
+    return header.scrollWidth <= header.clientWidth && title.scrollWidth <= title.clientWidth &&
+      [...label.children].every(node => node.scrollWidth <= node.clientWidth + 1);
+  }));
+  await button('Clear list').waitFor();
   await fileFilter.fill('unknown');
   await records.getByRole('status').filter({ hasText: 'No matching downloads' }).waitFor();
   await fileFilter.fill('.MP4');
   await play.waitFor();
   assert.equal(await records.locator('.record-open').count(), 1);
   assert.ok((await play.textContent()).includes('downloads.test'));
+  await page.setViewportSize({ width: 568, height: 320 });
+  await keyboardInset(page, 152);
+  await page.waitForFunction(() => {
+    const input = document.activeElement;
+    if (!input.matches('.browser-filter input')) return false;
+    return [input, document.querySelector('.browser-records .record-open')].every(node => {
+      const box = node.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= 168 && box.height >= 44 &&
+        node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    });
+  });
   await fileFilter.press('ArrowDown');
   assert.ok(await play.evaluate(node => node.matches(':focus')));
+  await page.keyboard.press('ArrowUp');
+  assert.ok(await fileFilter.evaluate(node => node.matches(':focus')));
+  await fileFilter.press('ArrowDown');
+  await keyboardInset(page, 0);
+  await page.setViewportSize(listViewport);
   await page.keyboard.press('Control+f');
   assert.ok(await fileFilter.evaluate(node => node.matches(':focus') &&
     node.selectionStart === 0 && node.selectionEnd === node.value.length));

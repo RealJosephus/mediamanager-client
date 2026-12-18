@@ -42,10 +42,6 @@
 .scope-chips > button:is([aria-pressed=true], [aria-pressed=mixed]) { color: var(--mm-ink); background-color: var(--mm-surface-3); }
 .scope-chips small { font-variant-numeric: tabular-nums; opacity: .72; }
 .media-file-list.local-search-results { margin-block: var(--mm-space-md) var(--section-gap); }
-.local-file-thumb {
-  display: grid; place-items: center; position: relative; overflow: hidden; aspect-ratio: 1;
-  background: var(--mm-surface-2); border-radius: var(--control-radius); color: var(--mm-ink-secondary);
-}
 .media-link-result {
   display: flex; width: 100%; min-height: 60px; padding: 12px 16px; align-items: center; gap: 12px;
   background: var(--mm-surface-2, #1a1a1c); border: 1px solid var(--mm-hairline, #262628); border-radius: 14px;

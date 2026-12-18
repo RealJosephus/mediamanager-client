@@ -1,5 +1,4 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { formatProgressPercent } from '@mediamanager/i18n';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -14,7 +13,6 @@ import { Confirmation } from './modal';
 import { IconButton, LibraryHeading } from './library-heading';
 import { formatBytes } from './download-size';
 import { EmptyState, InlineError, RetryNotice } from './empty-state';
-import { MediaProgress } from './media-progress';
 import { Icon } from './icon';
 import { MediaFileList, MediaFileRow, MediaFileStatus } from './media-file-list';
 import { RetainedPage } from './retained-page';
@@ -152,10 +150,10 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
               accessory={<IconButton icon="trash" className="download-remove" aria-disabled={!!opening} label={t(ready ? 'library:removeDownload' : 'library:cancelDownload')}
                 aria-describedby={description} onClick={() => { setRemoveFailed(false); setConfirm(entry); }} />}
               feedback={problem && <InlineError id={id + '-error'} role={error ? 'status' : 'alert'}>{problem}</InlineError>}>
-              {(!error || error !== 'missing' && (bytes > 0 || !!total)) && <MediaFileStatus bytes={bytes} total={ready ? undefined : total}>
-                {!error && t(downloadStatus[state])}{partial && <> <bdi dir="ltr">{formatProgressPercent(bytes / total, formatLocale)}</bdi></>}
+              {(!error || error !== 'missing' && (bytes > 0 || !!total)) && <MediaFileStatus bytes={bytes}
+                total={ready || state === 'preparing' ? undefined : total} progress={showBar ? t('library:downloadProgress') : undefined}>
+                {!error && t(downloadStatus[state])}
               </MediaFileStatus>}
-              {showBar && <MediaProgress label={t('library:downloadProgress')} value={bytes} total={state === 'preparing' ? null : total} />}
             </MediaFileRow>;
           })}</MediaFileList>}
         {confirm && <Confirmation title={t(confirm.state === 'ready' ? 'library:confirmRemoveDownload'

@@ -1,15 +1,18 @@
 // Reproduce a phone host that reports the keyboard separately from the layout viewport.
-export async function checkKeyboardAccess(page, field, { width = 320, visible = 280 } = {}) {
-  const previous = page.viewportSize();
-  const keyboard = height => page.evaluate(value => {
+export function keyboardInset(page, height) {
+  return page.evaluate(value => {
     const root = document.documentElement;
     if (value) root.style.setProperty('--host-keyboard', value + 'px');
     else root.style.removeProperty('--host-keyboard');
     window.dispatchEvent(new Event('host-insets-changed'));
   }, height);
+}
+
+export async function checkKeyboardAccess(page, field, { width = 320, visible = 280 } = {}) {
+  const previous = page.viewportSize();
   await page.setViewportSize({ width, height: 568 });
   await field.focus();
-  await keyboard(568 - visible);
+  await keyboardInset(page, 568 - visible);
   await page.waitForFunction(limit => {
     const field = document.activeElement;
     const prompt = field.closest('.input-prompt');
@@ -22,6 +25,6 @@ export async function checkKeyboardAccess(page, field, { width = 320, visible = 
     return bottom.bottom <= limit && label.contains(document.elementFromPoint(top.x + 4, top.y + 4)) &&
       submit.contains(document.elementFromPoint(bottom.x + bottom.width / 2, bottom.bottom - 4));
   }, visible);
-  await keyboard(0);
+  await keyboardInset(page, 0);
   await page.setViewportSize(previous);
 }

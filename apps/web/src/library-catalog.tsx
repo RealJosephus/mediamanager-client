@@ -205,7 +205,6 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     field => field.closest('.catalog-view')?.querySelector<HTMLButtonElement>(
       '.media-link-result:enabled, .local-search-results button:enabled, .catalog-grid .card-link:enabled'),
     loading || refreshing || waitingForDownloads || draft.trim() !== term);
-  const compact = dimensions.width < breakpoints.medium;
   const results = search ? searchLayout(pages.entries, activeGroup) : undefined;
   const shape = results?.shape ?? layout, resultShapes = results?.mixed ?? [];
   // Keep the index mounted while its own request replaces the current page.
@@ -334,7 +333,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         if (draft.trim()) focusResult(draft.trim() === term);
         submit(draft);
       }}>
-        <LibrarySearchFields ref={input} value={draft} label={t('catalog:query')} placeholder={compact ? t('library:search') : undefined}
+        <LibrarySearchFields ref={input} value={draft} label={t('catalog:query')}
           onCompositionStart={() => { composing.current = true; clearTimeout(timer.current); }}
           onCompositionEnd={event => { composing.current = false; update(event.currentTarget.value); }}
           onChange={update} />

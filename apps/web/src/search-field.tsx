@@ -1,0 +1,43 @@
+import { useMessages } from '@mediamanager/i18n/react';
+import { useImperativeHandle, useLayoutEffect, useRef, type ComponentProps } from 'react';
+import { Icon } from './icon';
+
+/** Search fields also appear in narrow sheets on otherwise wide screens. */
+export function SearchField({ ref, label, clear, placeholder = label, onKeyDown, ...input }: ComponentProps<'input'> & {
+  label: string; clear(): void;
+}) {
+  const t = useMessages(), short = t('library:search');
+  const field = useRef<HTMLInputElement>(null);
+  useImperativeHandle(ref, () => field.current!, []);
+  useLayoutEffect(() => {
+    const node = field.current!;
+    if (placeholder === short) return;
+    const metrics = document.createElement('canvas').getContext('2d');
+    if (!metrics) return;
+    const fit = () => {
+      if (!node.clientWidth) return;
+      const style = getComputedStyle(node);
+      metrics.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+      const width = node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const text = metrics.measureText(placeholder).width + 4 <= width ? placeholder : short;
+      if (node.placeholder !== text) node.placeholder = text;
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(node);
+    document.fonts.addEventListener('loadingdone', fit);
+    fit();
+    return () => { observer.disconnect(); document.fonts.removeEventListener('loadingdone', fit); };
+  }, [placeholder, short]);
+  return <>
+    <input ref={field} enterKeyHint="search" aria-label={label} placeholder={placeholder} {...input}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if (event.key === 'Escape' && event.currentTarget.value && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          event.preventDefault(); event.stopPropagation(); clear();
+        } else onKeyDown?.(event);
+      }} />
+    {input.value !== '' &&
+      <button className="search-clear" type="button" aria-label={t('catalog:clear')} title={t('catalog:clear')}
+        onMouseDown={event => event.preventDefault()} onClick={clear}><Icon name="close" size={18} /></button>}
+  </>;
+}

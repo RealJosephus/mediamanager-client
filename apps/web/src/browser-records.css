@@ -9,7 +9,15 @@
 .browser-records > :not(.record-results) { flex: none; }
 .browser-records .bookmark-transfer { padding: 12px 0 4px; border-block: 0; border-block-start: 1px solid var(--mm-hairline); }
 .record-tools, .browser-record { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.record-tools { margin-inline: auto -8px; }
+.record-tools { margin-inline: auto -8px; flex: none; }
+.workspace .space-sheet > header:has(> .browser-filter) {
+  container: record-heading / inline-size; flex-wrap: wrap; row-gap: var(--mm-space-sm); touch-action: auto;
+}
+.workspace .space-sheet > header form.browser-filter { flex: 1 0 100%; }
+@container record-heading (max-width: 332px) {
+  .record-tools .record-clear span { display: none; }
+  .record-tools .record-clear svg { width: 18px; height: 18px; }
+}
 .workspace :is(.space-sheet,.browser-setting-detail) form.browser-filter {
   display: flex; align-items: center; flex-wrap: nowrap; flex: none; gap: 8px; padding-inline-start: 12px; min-width: 0;
   background: var(--mm-surface-2); color: var(--mm-ink-secondary); border-radius: var(--mm-radius-md);
@@ -19,8 +27,9 @@
 .workspace .browser-filter input {
   background: transparent; padding: 0; border: 0; color: var(--mm-ink); height: 40px; font-size: 14px;
 }
-.workspace .browser-filter input:placeholder-shown + button { visibility: hidden; }
-.workspace :is(.browser-records, .record-tools, .browser-filter) :is(.record-more, .record-media, .record-clear) {
+.workspace .browser-filter input:placeholder-shown + .search-clear { display: none; }
+.workspace .browser-filter input:placeholder-shown { direction: inherit; margin-inline-end: 10px; }
+.workspace :is(.browser-records, .record-tools, .browser-filter) :is(.record-more, .record-media, .record-clear, .search-clear) {
   display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 8px;
   min-height: 38px; min-width: 38px; padding-inline: 8px; border-radius: 10px;
   background: transparent; color: var(--mm-ink-secondary);
@@ -65,10 +74,7 @@
 }
 .record-open > :is(time, svg) { color: var(--mm-ink-secondary); flex: none; }
 .record-open > svg { margin-inline: 3px; }
-.record-launch {
-  display: grid; place-items: center; flex: none; width: 34px; height: 34px;
-  border-radius: var(--control-radius); color: inherit; background: color-mix(in srgb, currentColor 7%, transparent);
-}
+.workspace .browser-record .media-file-open { display: grid; gap: var(--mm-space-sm); }
 .record-open > time { font-size: 12px; font-weight: 450; font-variant-numeric: tabular-nums; }
 .record-label { display: grid; gap: 3px; min-width: 0; flex: 1; text-align: start; }
 .record-label > :is(bdi, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
@@ -142,18 +148,30 @@
   .workspace .record-actions button.anchored-popover-item:enabled:hover { background-color: var(--mm-surface-3); }
   .workspace :is(.browser-records, .record-tools, .browser-filter) button:not(.choice-trigger, .primary):enabled:hover { background-color: var(--mm-surface-3); }
 }
-.workspace :is(.browser-records, .record-tools, .browser-filter) :is(.record-more, .record-media, .record-open, .record-clear, .record-actions button):enabled:is(:focus-visible, [data-gamepad] :focus) {
+.workspace :is(.browser-records, .record-tools, .browser-filter) :is(.record-more, .record-media, .record-open, .record-clear, .search-clear, .record-actions button):enabled:is(:focus-visible, [data-gamepad] :focus) {
   color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg); box-shadow: none; outline: 2px solid transparent; outline-offset: -2px;
 }
-.record-open:is(:focus-visible, [data-gamepad] :focus) :is(time, svg, small) { color: inherit; }
+.record-open:is(:focus-visible, [data-gamepad] :focus) :is(time, svg, small, .media-file-label, .media-file-label strong) { color: inherit; }
+.record-open:is(:focus-visible, [data-gamepad] :focus) .play-disc { background: var(--mm-btn-primary-fg); color: var(--mm-btn-primary-bg); }
 @media (max-width: 639px), (pointer: coarse) {
   .workspace .browser-filter input { min-height: 44px; font-size: 16px; }
-  .workspace :is(.browser-records, .record-tools, .browser-filter) :is(.record-more, .record-media, .record-clear, .record-actions button) { min-width: 44px; min-height: 44px; }
+  .workspace :is(.browser-records, .record-tools, .browser-filter) :is(.record-more, .record-media, .record-clear, .search-clear, .record-actions button) { min-width: 44px; min-height: 44px; }
   .record-label > bdi { font-size: 15px; }
   .record-label > small { font-size: 13px; }
 }
 @media (max-height: 420px) {
   .browser-records { display: block; }
   .record-results { overflow: visible; }
-  .workspace .space-sheet form.browser-filter { margin-block-end: 8px; }
+  .workspace .space-sheet > [data-scroll] form.browser-filter { margin-block-end: 8px; }
+}
+.workspace .space-sheet[data-short]:has(.browser-records) > .choice-handle { display: none; }
+.workspace .space-sheet[data-short]:has(.browser-records) > header { padding-block: 4px; row-gap: 4px; }
+.space-sheet[data-short] .record-results > h3:first-child { margin-block-start: 0; }
+.space-sheet[data-short] .record-results .record-open { padding-block: 4px; }
+@media (min-width: 430px) {
+  .workspace .space-sheet[data-short] > header:has(> .browser-filter) { flex-wrap: nowrap; }
+  .workspace .space-sheet[data-short] > header form.browser-filter { flex: 1 1 120px; }
+  .space-sheet[data-short] .record-tools { order: 1; }
+  .space-sheet[data-short] .record-tools .record-clear span { display: none; }
+  .space-sheet[data-short] .record-folders { order: 1; max-width: 28%; }
 }

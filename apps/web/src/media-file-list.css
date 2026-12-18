@@ -11,7 +11,11 @@
   text-align: start; min-width: 0; border-radius: var(--control-radius);
 }
 .media-file-open:only-child { grid-column-end: -1; }
-.media-file-open .play-disc { width: var(--tap-target); }
+.media-file-open :is(.play-disc, .local-file-thumb) { width: var(--tap-target); }
+.local-file-thumb {
+  display: grid; place-items: center; position: relative; overflow: hidden; aspect-ratio: 1; flex: none;
+  background: var(--mm-surface-2); border-radius: var(--control-radius); color: var(--mm-ink-secondary);
+}
 .media-file-row:has(.media-file-open:enabled:is(:hover, :focus-visible)) { background: var(--mm-surface-2); }
 .media-file-row:first-child { border-start-start-radius: inherit; border-start-end-radius: inherit; }
 .media-file-row:last-child { border-end-start-radius: inherit; border-end-end-radius: inherit; }

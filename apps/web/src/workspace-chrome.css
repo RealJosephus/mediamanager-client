@@ -193,7 +193,8 @@ html[data-window-caption] .workspace .browser-tab-bar:has(+ .space-bar[data-star
 .workspace .space-start .address-editor { max-width: 680px; }
 .address-shortcuts { display: flex; justify-content: center; gap: 4px; margin-block: 18px; }
 .workspace .address-shortcuts .space-action {
-  display: flex; flex: 0 1 124px; flex-direction: column; align-items: center; min-width: 0; gap: 9px;
+  display: flex; flex: 1 1 max-content; flex-direction: column; align-items: center;
+  min-width: var(--tap-target); max-width: 124px; gap: 9px;
   padding: 8px 2px; border-radius: var(--mm-radius-md); font-size: 13px; font-weight: 500;
   white-space: normal; overflow-wrap: anywhere; color: var(--mm-ink-secondary); background: transparent;
 }

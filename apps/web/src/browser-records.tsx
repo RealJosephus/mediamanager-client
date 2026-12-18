@@ -1,11 +1,11 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import { message as t } from '@mediamanager/i18n';
 import { useDeviceFormats } from '@mediamanager/i18n/react';
 import type { WorkspaceAction, WorkspaceControls, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { BookmarkTransfer } from './bookmark-transfer';
 import { BrowserLocation } from './browser-address';
-import { formatTransferSize } from './download-size';
-import { MediaProgress } from './media-progress';
+import { MediaFileArtwork, MediaFileLabel, MediaFileStatus } from './media-file-list';
+import { SearchField } from './search-field';
 import { Icon } from './icon';
 import { EmptyState } from './empty-state';
 import { HistorySwipe } from './history-swipe';
@@ -87,21 +87,14 @@ export function RecordMenu({ name, actions, run, children, className, onFocus, s
 
 const focusableRecord = 'button.record-open:enabled, .browser-record:not(:has(button.record-open:enabled)) > button.record-more:enabled';
 
-export function BrowserFilter({ label, clear, submit, onKeyDown, ...input }: ComponentProps<'input'> & {
+export function BrowserFilter({ submit, ...input }: ComponentProps<'input'> & {
   label: string; clear(): void; submit(): void;
 }) {
   return <form className="browser-filter" role="search" autoComplete="off" onSubmit={event => {
     event.preventDefault(); submit();
   }}>
     <Icon name="search" size={17} />
-    <input dir="auto" spellCheck={false} autoCapitalize="off" enterKeyHint="search" placeholder={label} aria-label={label}
-      {...input} onKeyDown={event => {
-        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-        if (event.key === 'Escape' && event.currentTarget.value) {
-          event.preventDefault(); event.stopPropagation(); clear();
-        } else onKeyDown?.(event);
-      }} />
-    <button type="button" className="record-clear" aria-label={t('catalog:clear')} onClick={clear}><Icon name="close" size={16} /></button>
+    <SearchField dir="auto" spellCheck={false} autoCapitalize="off" {...input} />
   </form>;
 }
 
@@ -117,7 +110,7 @@ function RecordFilter({ form, run }: { form: WorkspaceForm; run: Execute }) {
     if (node !== document.activeElement && timer.current === undefined) node.value = field.value ?? '';
     if (enterResults.current && node === document.activeElement && node.value.trim() === (field.value ?? '')) {
       enterResults.current = false;
-      node.closest('.browser-records')?.querySelector<HTMLElement>(focusableRecord)?.focus();
+      node.closest('.space-sheet')?.querySelector<HTMLElement>(focusableRecord)?.focus();
     }
   }, [field.value]);
   function apply() {
@@ -140,7 +133,7 @@ function RecordFilter({ form, run }: { form: WorkspaceForm; run: Execute }) {
         event.preventDefault();
         enterResults.current = true;
         if (timer.current !== undefined) apply();
-      }
+      } else moveBetweenRecords(event);
     }} onChange={event => {
       enterResults.current = false;
       clearTimeout(timer.current);
@@ -148,19 +141,23 @@ function RecordFilter({ form, run }: { form: WorkspaceForm; run: Execute }) {
     }} onCompositionEnd={apply} />;
 }
 
-function moveBetweenRecords(event: KeyboardEvent<HTMLDivElement>) {
+function moveBetweenRecords(event: KeyboardEvent<HTMLElement>) {
   if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey ||
       !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
   const target = event.target as HTMLElement;
   const selector = '.browser-filter input, ' + focusableRecord;
   if (!target.matches(selector)) return;
-  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>(selector)];
+  const rows = [...(target.closest('.space-sheet') ?? event.currentTarget).querySelectorAll<HTMLElement>(selector)];
   const next = rows[rows.indexOf(target) + (event.key === 'ArrowDown' ? 1 : -1)];
   if (next) { event.preventDefault(); next.focus(); }
 }
 
-export function RecordTools({ title, actions, run }: { title: string; actions: Actions; run: Execute }) {
-  if (!actions.length) return null;
+function filterForm(panel: Panel) {
+  return panel.forms?.find(form => form.submit.id === 'filter' && form.fields.length);
+}
+
+export function RecordTools({ panel, actions, run }: { panel: Panel; actions: Actions; run: Execute }) {
+  const filter = filterForm(panel);
   const folders = actions.filter(action => action.id === 'folder');
   const tools = actions.filter(action => action.id !== 'folder');
   const clear = tools.length === 1 && tools[0]?.id === 'clearDownloads' && tools[0];
@@ -169,10 +166,11 @@ export function RecordTools({ title, actions, run }: { title: string; actions: A
       value={folders.findIndex(item => item.pressed)} choices={folders.map(({ label }, value) => ({ value, label }))}
       onChange={index => void run(folders[index]!)} />}
     {!!tools.length && <div className="record-tools">
-      {clear ? <button className="record-clear" type="button" disabled={clear.disabled}
-        onClick={() => void run(clear)}><Icon name="trash" size={16} />{clear.label}</button>
-        : <RecordMenu name={title} actions={tools} run={run} />}
+      {clear ? <button className="record-clear" type="button" disabled={clear.disabled} title={clear.label} aria-label={clear.label}
+        onClick={() => void run(clear)}><Icon name="trash" size={16} /><span>{clear.label}</span></button>
+        : <RecordMenu name={panel.title} actions={tools} run={run} />}
     </div>}
+    {filter && <RecordFilter form={filter} run={run} />}
   </>;
 }
 
@@ -211,6 +209,7 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
   navigation: ReturnType<typeof useRecordReturn>;
 }) {
   const { formatLocale, hourCycle } = useDeviceFormats();
+  const listId = useId();
   const day = useMemo(() => new Intl.DateTimeFormat(formatLocale, { dateStyle: 'medium' }), [formatLocale]);
   const clock = useMemo(() => new Intl.DateTimeFormat(formatLocale, {
     hour: '2-digit', minute: '2-digit', hourCycle: hourCycle === 'auto' ? undefined : hourCycle,
@@ -218,7 +217,7 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
   const visits = new Map(kind === 'history' ? snapshot.history.map(item => [item.id, item] as const) : []);
   const bookmarks = new Map(kind === 'bookmarks' ? snapshot.bookmarks.map(item => [item.id, item] as const) : []);
   const downloads = new Map(kind === 'downloads' ? snapshot.downloads.map(item => [item.id, item] as const) : []);
-  const filter = panel.forms?.find(form => form.submit.id === 'filter' && form.fields.length);
+  const filter = filterForm(panel);
   const folder = panel.actions.find(action => action.id === 'folder' && action.pressed)?.payload?.name;
   const { results } = navigation;
   const focused = useRef<{ key: string; index: number }>(undefined);
@@ -230,16 +229,15 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
     if (document.activeElement !== document.body) return;
     const entries = list.querySelectorAll<HTMLElement>('.browser-record');
     const next = entries[Math.min(previous.index, entries.length - 1)];
-    const fallback = list.closest('.browser-records')?.querySelector<HTMLElement>('.browser-filter input') ??
+    const fallback = list.closest('.space-sheet')?.querySelector<HTMLElement>('.browser-filter input') ??
       list.closest('dialog')?.querySelector<HTMLElement>('header button');
     (next?.querySelector<HTMLElement>('button:enabled') ?? fallback)?.focus();
   }, [panel.rows]);
   useLayoutEffect(() => {
-    if (results.current) results.current.scrollTop = 0;
+    if (results.current) recordScroller(results.current).scrollTop = 0;
   }, [filter?.fields[0]?.value, folder]);
   let lastDay: string | undefined;
   return <div className="browser-records" onKeyDown={moveBetweenRecords}>
-    {filter && <RecordFilter form={filter} run={run} />}
     <div className="record-results" ref={results}>
       {panel.rows.map((row, index) => {
         const visit = visits.get(row.key), bookmark = bookmarks.get(row.key), file = downloads.get(row.key);
@@ -253,18 +251,24 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
         const media = open?.download?.operation;
         const mediaLabel = media && t(media === 'play' ? 'workspace:playFile' : 'workspace:readFile');
         const other = row.actions.filter(action => action !== open && !fileActions.includes(action));
-        const size = file && formatTransferSize(file.receivedBytes, file.status === 'downloading' ? file.totalBytes : undefined, formatLocale);
+        const labelId = file ? listId + '-' + index : undefined;
+        const downloading = file?.status === 'downloading';
+        const rowClass = file ? 'record-open media-file-open' : 'record-open';
         const folderName = !folder && bookmark?.folder;
-        const text = <>
-          {visit ? <time>{clock.format(visit.visitedAt)}</time> :
-            <Icon name={file ? file.playableInClient ? 'film' : 'file' : 'bookmark'} size={19} />}
+        const text = file ? <>
+          <MediaFileArtwork>{media !== 'play' && <Icon name={media === 'read' ? 'book-open' : downloading ? 'download' : 'file'} size={21} />}</MediaFileArtwork>
+          <MediaFileLabel labelId={labelId} title={row.title} subtitle={row.detail}>
+            <MediaFileStatus bytes={file.receivedBytes} total={downloading ? file.totalBytes : undefined} progress={downloading ? row.title : undefined}>
+              {row.notes}
+            </MediaFileStatus>
+          </MediaFileLabel>
+        </> : <>
+          {visit ? <time>{clock.format(visit.visitedAt)}</time> : <Icon name="bookmark" size={19} />}
           <span className="record-label">
             <bdi>{row.title}</bdi>
-            {file && row.notes ? <small>{row.notes} · <bdi>{size}</bdi>{row.detail && <> · <bdi dir="ltr">{row.detail}</bdi></>}</small> :
-              url ? <small className="record-location"><BrowserLocation url={url} />
+            {url ? <small className="record-location"><BrowserLocation url={url} />
                 {folderName && <span className="record-folder"><Icon name="folder" size={12} /><bdi>{folderName}</bdi></span>}
               </small> : <small dir="ltr">{row.detail}</small>}
-            {file?.status === 'downloading' && <MediaProgress label={row.title} total={file.totalBytes} value={file.receivedBytes} />}
           </span>
         </>;
         return <Fragment key={row.key}>
@@ -275,17 +279,16 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
               return run(action);
             }}
             onFocus={() => { focused.current = { key: row.key, index }; }}>
-            {open ? <button className="record-open" type="button" disabled={open.disabled}
-              aria-label={mediaLabel} aria-description={media ? row.title : url}
+            {open ? <button className={rowClass} type="button" disabled={open.disabled}
+              aria-label={mediaLabel} aria-description={url} aria-describedby={labelId}
               title={[mediaLabel, row.title, row.detail].filter(Boolean).join('\n')} onClick={() => void run(open)}>
               {text}
-              {media && <span className="record-launch"><Icon name={media === 'play' ? 'play' : 'book-open'} size={18} /></span>}
-            </button> : <div className="record-open" title={[row.title, row.detail].filter(Boolean).join('\n')}>{text}</div>}
+            </button> : <div className={rowClass} title={[row.title, row.detail].filter(Boolean).join('\n')}>{text}</div>}
             {fileActions.slice(1).map(action => {
               const play = action.download?.operation === 'play';
               const name = t(play ? 'workspace:playFile' : 'workspace:readFile');
               return <button key={action.id} type="button" className="record-media" title={name}
-                aria-label={name} aria-description={row.title} disabled={action.disabled} onClick={() => void run(action)}>
+                aria-label={name} aria-describedby={labelId} disabled={action.disabled} onClick={() => void run(action)}>
                 <Icon name={play ? 'play' : 'book-open'} size={18} /></button>;
             })}
           </RecordMenu>

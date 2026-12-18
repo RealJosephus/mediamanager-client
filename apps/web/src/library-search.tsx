@@ -3,6 +3,7 @@ import { useEffect, useImperativeHandle, useRef, type ComponentProps, type RefOb
 import { EmptyState } from './empty-state';
 import { focusAndReveal } from './gamepad-navigation';
 import { Icon } from './icon';
+import { SearchField } from './search-field';
 
 export function selectLibraryQuery(input: HTMLInputElement | null | undefined) {
   if (!input) return;
@@ -111,8 +112,7 @@ export function LibrarySearchFields({ label, shortcut, submitDisabled, ref, valu
     clearQuery(field.current, onChange, reset);
   }
   return <>
-    <input {...input} ref={field} type="search" enterKeyHint="search" aria-label={label ?? search}
-      placeholder={input.placeholder ?? label ?? search} value={value}
+    <SearchField {...input} ref={field} type="search" label={label ?? search} value={value} clear={clear}
       onChange={event => {
         const text = event.currentTarget.value;
         pendingReset.current = false;
@@ -125,15 +125,11 @@ export function LibrarySearchFields({ label, shortcut, submitDisabled, ref, valu
       }}
       onKeyDown={event => {
         input.onKeyDown?.(event);
-        if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.altKey || event.shiftKey) return;
+        if (event.defaultPrevented || event.altKey || event.shiftKey) return;
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
           event.preventDefault(); selectLibraryQuery(event.currentTarget);
-        } else if (value && !event.ctrlKey && !event.metaKey && event.key === 'Escape') {
-          event.preventDefault(); clear();
         }
       }} />
-    {value && <button className="search-clear" type="button" aria-label={t('catalog:clear')} title={t('catalog:clear')}
-      onMouseDown={event => event.preventDefault()} onClick={clear}><Icon name="close" size={18} /></button>}
     <button className="search-submit" type="submit" disabled={submitDisabled} aria-label={search} title={search}>
       <Icon name="search" size={18} />
     </button>

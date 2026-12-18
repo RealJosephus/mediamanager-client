@@ -432,8 +432,8 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
         leave={() => { if (!leaving) void leave(); }} mobile={window.innerWidth < 640} />
       {!error && <span className="workspace-loading" role="status" aria-label={localText('library:loading')} />}
     </div> : snapshot && chrome ? <WorkspaceToolbar snapshot={snapshot} chrome={chrome} run={run} leave={leave}
-      panelHeader={records && panel && (records !== 'downloads' || !!panel.rows.length) &&
-        <RecordTools title={panel.title} actions={panelActions ?? []} run={run} />}
+      panelHeader={records && panel && <RecordTools key={records + ':' + snapshot.activeProfileId} panel={panel}
+        actions={records === 'downloads' && !panel.rows.length ? [] : panelActions ?? []} run={run} />}
       panelBody={panelBody} error={error} suspended={suspended} viewport={viewport}
       pageTools={owner.current?.pageTools} invokeTool={owner.current?.pageTool} privateWindow={catalog.privateWindow}
       openShader={() => openShaders(tabId)} videoSettings={preferences ? videoSettings : undefined} /> :
