@@ -614,24 +614,6 @@
 .mm-local-file-group > button.primary:nth-child(2) { border-inline-start: 1px solid color-mix(in srgb, currentColor 20%, transparent); }
 .mm-local-file-group > button:focus { outline-offset: -2px; z-index: 1; }
 
-/* Balanced Equal-Column Bento Tile Grid */
-.mm-bento-grid {
-  --tile-gap: var(--mm-space-md);
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--tile-gap);
-}
-
-.mm-bento-cell {
-  --cols: var(--large-cols, 4);
-  min-width: 0;
-  flex: 0 0 calc((100% + var(--tile-gap)) / var(--cols) - var(--tile-gap));
-}
-
-@media (max-width: 1023px) {
-  .mm-bento-cell { --cols: var(--medium-cols, 3); }
-}
-
 @media (max-width: 759px) {
   .mm-server-libraries { display: grid; grid-template-columns: minmax(0, 1fr); }
   .mm-server-libraries-pills {
@@ -663,7 +645,6 @@
 }
 
 @media (max-width: 639px) {
-  .mm-bento-cell { --cols: var(--compact-cols, 2); }
   .mm-start-content { gap: var(--mm-space-lg); padding-block-start: var(--mm-space-lg); }
   .mm-start-section-head h2 { font-size: 15px; }
   .mm-start-section { gap: var(--mm-space-sm); }
@@ -691,9 +672,6 @@
   .mm-connect-hero-cta > span { display: none; }
 }
 
-@media (max-width: 479px) {
-  .mm-bento-cell { --cols: 1; }
-}
 @media (max-width: 349px) {
   .mm-start-content[data-setup] .mm-start-section-head .mm-start-actions button { padding-inline: 10px; }
   .mm-start-content[data-setup] .mm-start-section-head .mm-start-actions button svg:first-child { display: none; }

@@ -11,12 +11,17 @@ export function HomeHeading({ title, edit, onOpen, children, busy }: { title: st
     <Heading dir="auto" title={title}>
       {clickable ? <button type="button" role="link" className="home-row-title" disabled={busy} onClick={onOpen}>{title}</button> : title}
     </Heading>
-    {children}
+    {edit ? <div className="home-title-actions">
+      {children}
+      <button type="button" className="home-customize" onClick={edit} aria-haspopup="dialog"
+        title={t('home:customize')} aria-label={t('home:customize')}>
+        <Icon name="sliders" size={18} /><span>{t('home:customize')}</span>
+      </button>
+    </div> : children}
     {clickable && <button type="button" className="home-row-all" disabled={busy}
       aria-label={t('library:viewAllCredits') + ' · ' + title} onClick={onOpen}>
       <span>{t('library:viewAllCredits')}</span><Icon name="chevron-right" size={15} />
     </button>}
-    {edit && <button type="button" className="home-customize" onClick={edit} aria-haspopup="dialog">{t('home:customize')}</button>}
   </header>;
 }
 

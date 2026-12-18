@@ -1,7 +1,8 @@
-import { breakpoints, tileColumns, type IconName } from '@mediamanager/design-tokens';
+import type { IconName } from '@mediamanager/design-tokens';
 import type { ConnectionSlot, RegisteredPluginStatus } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
-import { createContext, useContext, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { TileGrid } from './tile-grid';
 import { FieldError } from './credential-field';
 import { FolioSymbol } from './brand';
 import { Icon } from './icon';
@@ -326,35 +327,21 @@ interface BentoItem {
 }
 
 function BentoTileGrid({ items, className }: { readonly items: readonly BentoItem[]; readonly className?: string }) {
-  if (!items.length) return null;
-  const cols = [0, breakpoints.medium, breakpoints.expanded].map(width => tileColumns(items.length, width));
-  return (
-    <div className={'mm-bento-grid' + (className ? ' ' + className : '')}>
-      {items.map((item, i) => (
-        <div
-          key={item.key}
-          className="mm-bento-cell"
-          style={{
-            '--compact-cols': cols[0]![i],
-            '--medium-cols': cols[1]![i],
-            '--large-cols': cols[2]![i],
-          } as CSSProperties}
-        >
-          <button type="button" className="mm-tile mm-bento-tile" aria-expanded={item.expanded}
-            data-active={item.active ? 'true' : undefined}
-            aria-label={item.key === 'connect' ? item.title : undefined} aria-description={item.key === 'connect' ? item.subtitle : undefined}
-            title={[item.title, item.subtitle].filter(Boolean).join(' · ')} onClick={item.onClick}>
-            <span className="tile-icon-box">{item.rank ? <bdi dir="ltr" className="source-number">{item.rank}</bdi> : <Icon name={item.icon} size={18} />}</span>
-            <span className="mm-bento-copy">
-              <span className="mm-bento-title"><bdi>{item.title}</bdi></span>
-              {item.subtitle && <span className="mm-bento-sub"><bdi>{item.subtitle}</bdi></span>}
-            </span>
-            <span className="tile-chevron"><Icon name={item.expanded === undefined ? 'chevron-right' : 'down'} size={14} /></span>
-          </button>
-        </div>
-      ))}
-    </div>
-  );
+  return <TileGrid className={className}>
+    {items.map(item => (
+      <button key={item.key} type="button" className="mm-tile mm-bento-tile" aria-expanded={item.expanded}
+        data-active={item.active ? 'true' : undefined}
+        aria-label={item.key === 'connect' ? item.title : undefined} aria-description={item.key === 'connect' ? item.subtitle : undefined}
+        title={[item.title, item.subtitle].filter(Boolean).join(' · ')} onClick={item.onClick}>
+        <span className="tile-icon-box">{item.rank ? <bdi dir="ltr" className="source-number">{item.rank}</bdi> : <Icon name={item.icon} size={18} />}</span>
+        <span className="mm-bento-copy">
+          <span className="mm-bento-title"><bdi>{item.title}</bdi></span>
+          {item.subtitle && <span className="mm-bento-sub"><bdi>{item.subtitle}</bdi></span>}
+        </span>
+        <span className="tile-chevron"><Icon name={item.expanded === undefined ? 'chevron-right' : 'down'} size={14} /></span>
+      </button>
+    ))}
+  </TileGrid>;
 }
 
 function LocalFileButton({ primary }: { primary: boolean }) {

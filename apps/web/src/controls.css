@@ -89,6 +89,21 @@ dialog[open]::backdrop { opacity: var(--sheet-dim, 1); }
 }
 
 /* The same compact tile represents an entry point on Start and in a library. */
+.mm-tile-grid {
+  container: tiles / inline-size;
+  --tile-gap: var(--mm-space-md);
+  display: flex; flex-wrap: wrap; gap: var(--tile-gap);
+}
+.mm-tile-grid > div {
+  --cols: var(--large-cols);
+  min-width: 0;
+  flex: 0 0 calc((100% + var(--tile-gap)) / var(--cols) - var(--tile-gap));
+}
+/* Reserve space for the leading icon, a readable name and a trailing action. */
+@container tiles (width < 1140px) { .mm-tile-grid > div { --cols: var(--medium-cols); } }
+@container tiles (width < 736px) { .mm-tile-grid > div { --cols: var(--compact-cols); } }
+@container tiles (width < 328px) { .mm-tile-grid > div { --cols: 1; } }
+
 button.mm-tile {
   display: flex;
   align-items: center;

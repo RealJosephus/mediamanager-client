@@ -3926,7 +3926,16 @@ test('a merged music card opens the selected release and rebinds its tracks when
       assert.equal(await badges.count(), 0);
     } else await badges.first().waitFor({ state: 'attached' });
   }
-  await page.setViewportSize({ width: 354, height: 760 });
+  for (const width of [274, 320, 354]) {
+    await page.setViewportSize({ width, height: 760 });
+    assert.ok(await page.locator('.home-title').evaluate(header => {
+      const label = header.querySelector('.media-scope .choice-trigger > span');
+      const title = header.querySelector('h1');
+      const action = header.querySelector('.home-customize').getBoundingClientRect();
+      return label.scrollWidth <= label.clientWidth && title.scrollWidth <= title.clientWidth &&
+        action.height >= 44 && action.width >= 44 && action.right <= innerWidth;
+    }), 'The library scope and the heading remain readable together at ' + width);
+  }
   assert.deepEqual(await category.allTextContents(), ['Music']);
   await category.click();
   const sheet = page.locator('.category-sheet[open]');
@@ -4294,6 +4303,15 @@ test('restores a filtered home, browses the selected library and renews an expir
   const desktop = page.viewportSize();
   await page.evaluate(attachController);
   const pressPad = key => page.evaluate(key => window.pressPad(key), key);
+  for (const width of [274, 320, 390, 1024]) {
+    await page.setViewportSize({ width, height: 660 });
+    assert.ok(await page.locator('.library-tiles .media-card').evaluateAll(cards => cards.length === 2 && cards.every(card => {
+      const title = card.querySelector('.card-caption > bdi');
+      const action = card.querySelector('.card-actions').getBoundingClientRect();
+      return title.scrollHeight <= Math.ceil(parseFloat(getComputedStyle(title).lineHeight)) &&
+        title.getBoundingClientRect().right <= action.left && action.width >= 44 && action.height >= 44;
+    })), 'A short library name fits beside the actions at ' + width);
+  }
   await page.setViewportSize({ width: 390, height: 660 });
   await librarySettings(page, 1).waitFor();
   assert.equal(await page.locator('.home-bar .mm-topbar-end button.app-settings').count(), 1);

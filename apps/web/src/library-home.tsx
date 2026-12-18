@@ -5,10 +5,10 @@ import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { artwork, cardKey, catalogPageSize, homeSectionTitle, homeSlots, libraryKindIcon, mediaCategories, useSearchLibrary, type CatalogCard, type CatalogView, type LibraryHome, type ReadyHomeRow } from '@mediamanager/app-state/home';
 import { moved } from '@mediamanager/app-state/home-editor';
 import { usePreference } from '@mediamanager/app-state/preferences';
-import { tileColumns, breakpoints } from '@mediamanager/design-tokens';
+import { TileGrid } from './tile-grid';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceHomeView, SourceLibrarySort, SourceLibraryTab } from '@mediamanager/plugin-sdk';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CardButton, shapeOf, SkeletonCard, type CatalogActions } from './catalog-card';
 import { selectLibraryQuery } from './library-search';
 import { RetryNotice } from './empty-state';
@@ -124,7 +124,6 @@ function HomeStrip({ row, actions, home, browse, openRow, edit }: {
     if (!buffered) row.more.forEach(home.request);
   }}>
     <Icon name="plus" />{t('home:more')}</button>);
-  const columns = tiles && [0, breakpoints.medium, breakpoints.expanded].map(width => tileColumns(cards.length, width));
   return <section className="home-row" data-row-key={section.id} data-library-art={libraryArt || undefined} data-shelf={section.releaseCategory}>
     {section.viewType === 'spotlight' && entries.length ? <Spotlight items={entries} actions={actions} /> : <>
       <HomeHeading title={title} edit={edit} onOpen={section.kind !== 'libraries' ? openRow : undefined}>
@@ -135,8 +134,7 @@ function HomeStrip({ row, actions, home, browse, openRow, edit }: {
             triggerLabel: home.sourceName(slot, 'badge') + ' · ' + home.sourceName(slot, 'compact'),
           }))]} />}
       </HomeHeading>
-      {columns ? <div className="library-tiles">{cards.map((card, i) => <div key={card.key}
-        style={{ '--compact-cols': columns[0]![i], '--medium-cols': columns[1]![i], '--large-cols': columns[2]![i] } as CSSProperties}>{card}</div>)}</div>
+      {tiles ? <TileGrid className="library-tiles">{cards}</TileGrid>
         : section.direction === 'vertical' || shape === 'list' ? <div className="home-strip" data-direction="vertical" data-shape={shape}
           data-view={section.viewType}>{cards}</div> : <CatalogRail key={JSON.stringify([row.sources[0]?.order, row.sources[0]?.descending])}
             shape={shape} count={cards.length}>{cards}</CatalogRail>}
