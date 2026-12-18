@@ -136,6 +136,7 @@ function MusicCatalog({ library, slots, lists }: { lists: ReturnType<typeof useL
       <Action label={t(library.discNumber === undefined ? 'library:queueAlbum' : 'library:queueDisc')} press={() => library.enqueue(library.visibleTracks)} />
     </View>}
     <FlashList key={[library.slot.slotId, route.shelf, route.artist?.id, route.album?.id, route.search].join(':')}
+      initialScrollIndex={library.origin?.index}
       data={library.entries} drawDistance={480} keyExtractor={item => item.kind === 'track' && item.queueId !== undefined ? String(item.queueId) : item.id}
       ListEmptyComponent={library.loading || library.failed ? undefined :
         <Text className="text-secondary text-lg">{t(library.emptyState.title)}</Text>}
@@ -154,7 +155,8 @@ function MusicCatalog({ library, slots, lists }: { lists: ReturnType<typeof useL
         return <View>
           {disc !== undefined && <Text accessibilityRole="header" className="text-ink text-xl py-1">{t('library:musicDisc', { number: disc })}</Text>}
           <View className="flex-row items-center gap-3">
-            <Pressable focusable={target === 'Cell'} accessibilityRole="button" onPress={() => library.open(item)}
+            <Pressable focusable={target === 'Cell'} hasTVPreferredFocus={target === 'Cell' && index === library.origin?.index}
+              accessibilityRole="button" onPress={() => library.open(item)}
               accessibilityLabel={[trackNumber?.toString(), item.title, subtitle].filter(Boolean).join(' · ')}
               accessibilityState={{ selected }}
               className="flex-1 flex-row gap-3 items-center p-2 rounded-lg border-2 border-transparent focus:border-white">

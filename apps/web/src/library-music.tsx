@@ -59,7 +59,6 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
   const queueTab = useRef<HTMLButtonElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLElement>(null);
-  const origins = useRef(new WeakMap<typeof route, { id: string; top: number }>());
   const returning = useRef(false);
   const trackList = library.queueView || !!route.album || route.shelf === 'tracks' || route.shelf === 'audiobooks';
   useLayoutEffect(() => {
@@ -69,17 +68,17 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
     if (!expanded || !pane.current) return;
     pane.current.scrollTop = 0;
     if (document.activeElement !== field.current) heading.current?.focus({ preventScroll: true });
-    returning.current = !listening.readingLyrics && (trackList || origins.current.has(route));
+    returning.current = !listening.readingLyrics && (trackList || !!library.origin);
   }, [expanded, route, library.slot.slotId, listening.readingLyrics, library.queueReady]);
   useLayoutEffect(() => {
     const list = pane.current;
     if (!list || !returning.current || !library.entries.length) return;
     returning.current = false;
-    const origin = origins.current.get(route);
-    origins.current.delete(route);
-    const item = list.querySelector<HTMLButtonElement>(origin ? '[data-music-id="' + CSS.escape(origin.id) + '"]' : '.music-item[aria-current]');
+    const origin = library.origin;
+    const item = origin ? list.querySelectorAll<HTMLButtonElement>('.music-item')[origin.index] :
+      list.querySelector<HTMLButtonElement>('.music-item[aria-current]');
     if (!item || document.activeElement !== heading.current) return;
-    if (origin) list.scrollTop = origin.top;
+    if (origin?.scrollTop !== undefined) list.scrollTop = origin.scrollTop;
     focusAndReveal(item);
   }, [expanded, route, listening.readingLyrics, library.entries.length, library.queueReady]);
 
@@ -142,7 +141,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
       </div>
       {!library.queueReady && !library.storageError && <p role="status">{t('library:loading')}</p>}
       {library.queueReady && !listening.readingLyrics && <MusicCatalog library={library} lists={lists} field={field} heading={heading} queueTab={queueTab}
-        remember={id => origins.current.set(route, { id, top: pane.current?.scrollTop ?? 0 })} />}
+        pane={pane} />}
       {!library.queueReady && library.storageError && <RetryNotice message={t(library.storageError)} emptyIcon="list-tree"
         pending={library.retryingStorage} retry={library.retryStorage} />}
     </section>}
@@ -172,10 +171,10 @@ function QueueSaveError({ message, pending, retry, heading }: {
   return <RetryNotice ref={action} message={message} pending={pending} retry={retry} className="music-save-error" />;
 }
 
-function MusicCatalog({ library, lists, field, heading, queueTab, remember }: {
+function MusicCatalog({ library, lists, field, heading, queueTab, pane }: {
   lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary>; field: RefObject<HTMLInputElement | null>;
   heading: RefObject<HTMLHeadingElement | null>; queueTab: RefObject<HTMLButtonElement | null>;
-  remember(id: string): void;
+  pane: RefObject<HTMLElement | null>;
 }) {
   const t = useMessages(), { route } = library;
   const list = useRef<HTMLOListElement>(null);
@@ -222,12 +221,11 @@ function MusicCatalog({ library, lists, field, heading, queueTab, remember }: {
       return <li key={queueId ?? item.id} {...(queueId !== undefined && reorder.row(index))}>
         {disc !== undefined && <h2>{t('library:musicDisc', { number: disc })}</h2>}
         <div className="music-row">
-          <button className="music-item" data-music-id={item.id} aria-current={selected || undefined}
+          <button className="music-item" aria-current={selected || undefined}
             title={[item.title, detail].filter(Boolean).join(' · ')}
             onClick={event => {
               const button = event.currentTarget;
-              if (item.kind !== 'track') remember(item.id);
-              library.open(item);
+              library.open(item, undefined, pane.current?.scrollTop);
               if (item.kind === 'track') requestAnimationFrame(() => button.scrollIntoView({ block: 'nearest' }));
             }}>
             {(route.album || library.queueView) && <span className="music-number">

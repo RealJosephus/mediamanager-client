@@ -217,6 +217,13 @@ for (const quality of [false, true]) test(quality
   assert.equal(await firstCopy.evaluate(item => item.isConnected), false, 'Remove only the moved occurrence');
   await button('Remove from queue').press('Enter');
   await button('Queue').and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Escape');
+  await button('Add disc to queue').waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /Two Sides/ }).and(page.locator('.music-item:focus')).waitFor();
+  await page.keyboard.press('Escape');
+  await button('The Quartet').and(page.locator(':focus')).waitFor();
+  assert.deepEqual(discReads, ['0'], 'Returning from the queue preserves the album and selected disc');
   await button('Artists').click();
   await button('The Quartet').click();
   await page.getByRole('button', { name: /Two Sides/ }).click();
