@@ -4123,6 +4123,25 @@ test('restores a filtered home, browses the selected library and renews an expir
   await page.mouse.move(10, 10);
   await track.evaluate(strip => { strip.scrollLeft = 0; });
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  const resumeCard = track.locator('.card-link').first();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await resumeCard.focus();
+  const portraitTop = (await resumeCard.boundingBox()).y;
+  for (const rotate of [false, true]) {
+    await page.keyboard.press('Enter');
+    await page.locator('.detail-sheet[open]').waitFor();
+    if (rotate) await page.setViewportSize({ width: 844, height: 390 });
+    await page.keyboard.press('Escape');
+    await page.locator('.detail-sheet[open]').waitFor({ state: 'detached' });
+    assert.ok(await resumeCard.evaluate(card => {
+      const { x, top, bottom, width } = card.getBoundingClientRect();
+      return card.matches(':focus') && top >= document.querySelector('.home-bar').getBoundingClientRect().bottom &&
+        bottom < document.querySelector('.home-bar nav').getBoundingClientRect().top &&
+        card.contains(document.elementFromPoint(x + width / 2, bottom - 4));
+    }), 'The original Continue Watching card clears both bars and remains tappable after returning');
+    if (!rotate) assert.ok(Math.abs((await resumeCard.boundingBox()).y - portraitTop) <= 1);
+  }
   for (const dir of ['ltr', 'rtl']) {
     await page.setViewportSize({ width: 354, height: 760 });
     await rail.evaluate((node, dir) => node.dir = dir, dir);

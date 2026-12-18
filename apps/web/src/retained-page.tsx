@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { focusAndReveal } from './gamepad-navigation';
 
 interface Point {
   trigger: HTMLElement;
@@ -6,6 +7,7 @@ interface Point {
   row?: string;
   index: number;
   top: number;
+  viewportHeight: number;
   left?: number;
 }
 
@@ -31,7 +33,7 @@ export function RetainedPage({ active, covered, children, className }: {
       observer?.disconnect();
       const row = node.closest<HTMLElement>('[data-row-key]');
       const item = node.closest('.media-card')?.querySelector<HTMLElement>('[data-item-key]') ?? node;
-      target.current = { trigger: node, top: node.getBoundingClientRect().top, card: item.dataset.itemKey,
+      target.current = { trigger: node, top: node.getBoundingClientRect().top, viewportHeight: innerHeight, card: item.dataset.itemKey,
         row: row?.dataset.rowKey, index: item.dataset.itemKey ? cards(row ?? root).indexOf(item) : -1,
         left: row?.querySelector<HTMLElement>('.home-strip')?.scrollLeft };
       position.current = window.scrollY;
@@ -69,12 +71,14 @@ export function RetainedPage({ active, covered, children, className }: {
         document.querySelector<HTMLElement>('.home-bar [aria-current=page], .home-bar button') ?? undefined;
       if (!node || !available(node)) return;
       observer?.disconnect();
-      if ((point.top + node.offsetHeight <= 0 || point.top >= innerHeight) && focusVisibleCard()) return;
+      // Judge the old anchor in its original viewport. The user may have rotated the device in details.
+      if ((point.top + node.offsetHeight <= 0 || point.top >= point.viewportHeight) && focusVisibleCard()) return;
       const strip = row && row.querySelector<HTMLElement>('.home-strip');
       if (strip && point.left !== undefined) strip.scrollLeft = point.left;
       if (node.matches('h1,h2')) node.tabIndex = -1;
-      node.focus({ preventScroll: true });
       window.scrollBy(0, node.getBoundingClientRect().top - point.top);
+      if (point.card) focusAndReveal(node);
+      else node.focus({ preventScroll: true });
     }
     if (seen.current) {
       window.scrollTo(0, position.current);
