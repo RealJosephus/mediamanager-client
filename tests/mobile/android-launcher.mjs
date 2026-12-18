@@ -37,9 +37,12 @@ export async function screen(run = adb, deadline) {
   });
   // The freshly booted launcher can stall while Chrome or its installation menu is in the foreground.
   const launcherStalled = items.some(item => /^Pixel Launcher isn.t responding$/i.test(item.label));
-  const wait = launcherStalled && items.find(item => item.pkg === 'android' && item.label === 'Wait');
-  if (wait) {
-    await run('shell', 'input', 'tap', String(wait.x), String(wait.y));
+  // Chrome can defer its notification offer until after playback, covering the installation menu.
+  const chromeOffer = items.some(item => item.pkg === 'com.android.chrome' && item.label === 'Chrome notifications make things easier');
+  const dismiss = launcherStalled && items.find(item => item.pkg === 'android' && item.label === 'Wait')
+    || chromeOffer && items.find(item => item.pkg === 'com.android.chrome' && item.label === 'No thanks');
+  if (dismiss) {
+    await run('shell', 'input', 'tap', String(dismiss.x), String(dismiss.y));
     return [];
   }
   return items;

@@ -67,3 +67,20 @@ test('dismisses the system launcher stall and keeps unrelated prompts visible', 
   assert.equal((await capture('Pixel Launcher', 'com.android.chrome')).length, 2);
   assert.deepEqual(taps, [['tap', '30', '50']]);
 });
+
+test('declines only the Chrome notification offer that can cover the install menu', async () => {
+  const taps = [];
+  const offer = 'Chrome notifications make things easier';
+  const capture = (name, pkg) => screen(async (_mode, command, ...args) => {
+    if (command === 'input') taps.push(args);
+    if (command === 'cat') return `<hierarchy>
+      <node text="${name}" package="${pkg}" bounds="[5,5][15,15]" />
+      <node text="No thanks" package="com.android.chrome" bounds="[20,40][40,60]" />
+    </hierarchy>`;
+    return '';
+  });
+  assert.deepEqual(await capture(offer, 'com.android.chrome'), []);
+  assert.equal((await capture('Another offer', 'com.android.chrome')).length, 2);
+  assert.equal((await capture(offer, 'example.app')).length, 2);
+  assert.deepEqual(taps, [['tap', '30', '50']]);
+});
