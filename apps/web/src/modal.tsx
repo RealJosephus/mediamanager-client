@@ -1,4 +1,5 @@
-import { fitViewport } from './window-appearance';
+import { fitViewport, visibleHeight } from './window-appearance';
+import { focusAndReveal } from './gamepad-navigation';
 import { LibraryHeading } from './library-heading';
 import { observePanelSize, observeScrollEdges } from './anchored-panel';
 import { useBackAction, type BackLayer } from '@mediamanager/app-state/back-stack';
@@ -24,6 +25,7 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
     if (!visible) return;
     const dialog = ref.current!;
     const doc = dialog.ownerDocument;
+    const win = doc.defaultView!, width = win.innerWidth, height = visibleHeight(win);
     const byPad = doc.documentElement.hasAttribute('data-gamepad');
     const opener = byPad && doc.activeElement !== doc.body ? doc.activeElement : trigger?.current ?? doc.activeElement;
     // Measure before the first dialog locks scrolling. Nested menus share its gutter.
@@ -60,7 +62,11 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
         }
       };
       if (!byPad) restore();
-      doc.defaultView?.requestAnimationFrame(restore);
+      win.requestAnimationFrame(() => {
+        restore();
+        // A rotation can move the opener several rows away while the page is inert.
+        if (doc.activeElement === opener && (width !== win.innerWidth || height !== visibleHeight(win))) focusAndReveal(opener);
+      });
     };
   }, [ref, trigger, visible]);
 }

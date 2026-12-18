@@ -115,7 +115,7 @@
   /* When navigation needs its own row, let the title bar scroll away so a
      focused catalog item still fits above the bottom tabs. */
   .home-shell:has(.catalog-grid:not([hidden] *)) .home-bar:not([data-inline-nav]) { position: relative; }
-  .home-shell:has(.home-bar:not([data-inline-nav])) .home-body .catalog-grid :focus:not(dialog *) {
+  .home-shell:has(.home-bar:not([data-inline-nav])) .home-body .catalog-grid :is(:focus, .media-card):not(dialog *) {
     scroll-margin-block-start: 10px;
   }
   .home-bar[data-inline-nav] .mm-brand-capsule-peer { max-width: min(26vw, 240px); }
@@ -132,7 +132,7 @@
 .home-bar .mm-brand-capsule-peer { width: auto; max-width: min(26vw, 240px); }
 .home-body { min-width: 0; padding-inline: var(--gutter); }
 /* Keep the focused control between the sticky bar and the mobile navigation. */
-:is(.home-body, .mm-start-content) :is(:focus, .media-file-row, .catalog-notice, .live-detail [role=alert]):not(dialog *, :where(.photo-results) *) {
+:is(.home-body, .mm-start-content) :is(:focus, .catalog-grid .media-card, .media-file-row, .catalog-notice, .live-detail [role=alert]):not(dialog *, :where(.photo-results) *) {
   scroll-margin-block: calc(var(--bar-top) + var(--bar-height, 48px) + 10px)
     calc(max(var(--grid-covered, 0px), var(--bottom-nav, 0px) + var(--bar-bottom, 0px)) + 10px);
 }
@@ -619,6 +619,14 @@ dialog.anchored-popover.card-menu { padding: 0; }
 .card-menu .anchored-popover-head small {
   color: var(--mm-ink-secondary); font-size: 13px; font-weight: 400; line-height: 1.32;
 }
+.anchored-popover.card-menu[data-short] .anchored-popover-head {
+  min-height: 48px; margin-block-end: calc(2 * var(--mm-space-xs) + 1px);
+}
+.card-menu[data-short] .anchored-popover-head::after { inset-block-start: calc(100% + var(--mm-space-xs)); }
+.card-menu[data-short] .card-menu-thumb[data-thumb-shape=poster] { width: 32px; }
+.card-menu[data-short] .card-menu-thumb[data-thumb-shape=square] { width: 48px; }
+.card-menu[data-short] .anchored-popover-head > span:last-child { padding-block: var(--mm-space-xs); }
+.card-menu[data-short] .anchored-popover-head :is(bdi, small) { -webkit-line-clamp: 1; }
 .card-shortcuts { display: none; }
 @media (hover: hover) {
   .card-actions:hover { color: var(--mm-ink); }

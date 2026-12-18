@@ -2852,19 +2852,37 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   await page.locator('.catalog-grid .card-link').first().waitFor();
   const posters = page.locator('.catalog-grid .media-card');
   await posters.nth(1).getByText('Drama 1: Across the mountains', { exact: true }).waitFor();
-  const visibleCard = (index, shape) => page.waitForFunction(([index, shape]) => {
+  const visibleCard = (index, shape, control = '.card-link') => page.waitForFunction(([index, shape, control]) => {
     const card = document.querySelectorAll('.catalog-grid .media-card')[index];
-    if (card?.dataset.shape !== shape || !card.querySelector('.card-link:focus')) return false;
+    if (card?.dataset.shape !== shape || !card.querySelector(control + ':focus')) return false;
     const art = card.querySelector('.card-art').getBoundingClientRect();
     const menu = card.querySelector('.card-actions');
     const box = menu.getBoundingClientRect();
     return Math.abs(art.height / art.width - 1.5) < .02 &&
       [art.top + 2, art.bottom - 2].every(y => card.contains(document.elementFromPoint(art.left + art.width / 2, y))) &&
       menu.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-  }, [index, shape]);
+  }, [index, shape, control]);
   await posters.nth(1).locator('.card-link').focus();
   await page.setViewportSize({ width: 568, height: 320 });
   await visibleCard(1, 'list');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await posters.nth(19).locator('.card-link').focus();
+  await visibleCard(19, 'list');
+  await posters.nth(19).locator('.card-actions').click();
+  const actions = page.locator('.card-menu[open] [data-scroll]');
+  await actions.locator('button:focus').waitFor();
+  assert.ok(await actions.evaluate(list => list.scrollHeight <= list.clientHeight + 1));
+  await page.keyboard.press('End');
+  await actions.getByRole('button', { name: 'Add to playlist' }).and(page.locator(':focus')).waitFor();
+  await page.setViewportSize({ width: 274, height: 168 });
+  await page.waitForFunction(() => {
+    const body = document.querySelector('.card-menu[open] [data-above]');
+    const row = body?.querySelector('button:focus')?.getBoundingClientRect();
+    return row && row.top >= body.getBoundingClientRect().top - 1 && row.bottom <= body.getBoundingClientRect().bottom + 1;
+  });
+  await page.keyboard.press('Escape');
+  await visibleCard(19, 'list', '.card-actions');
+  await posters.nth(19).locator('.card-link').focus();
   await page.keyboard.press('End');
   await visibleCard(35, 'list');
   for (const [width, height, shape] of [[354, 760, 'poster'], [274, 168, 'list'], [354, 760, 'poster']]) {

@@ -36,8 +36,9 @@ function scope() {
 export function focusAndReveal(node: HTMLElement) {
   node.focus({ preventScroll: true });
   if (document.activeElement === node) {
+    const card = node.matches('.card-actions') && node.closest<HTMLElement>('.catalog-grid .media-card');
     const row = node.closest<HTMLElement>('.media-file-row, .catalog-notice');
-    (row && row.offsetHeight <= innerHeight / 2 ? row : node).scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    (card || (row && row.offsetHeight <= innerHeight / 2 ? row : node)).scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 }
 

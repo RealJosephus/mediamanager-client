@@ -1,4 +1,4 @@
-import { dialogHeight, visibleHeight } from './window-appearance';
+import { compactHeight, dialogHeight, observeViewport, visibleHeight } from './window-appearance';
 import { breakpoints, type IconName } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
 import {
@@ -476,13 +476,19 @@ export function AnchoredPopover({ title, subtitle, header, headerAction, footer,
   const dialog = useRef<HTMLDialogElement>(null);
   const body = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (visible && choiceGrid && body.current) return observeScrollEdges(body.current);
+    const pane = body.current;
+    if (!visible || !pane) return;
+    if (choiceGrid) return observeScrollEdges(pane);
+    if (!pane.firstElementChild?.matches('.mm-scope-menu')) return;
+    const stop = observeScrollEdges(pane);
+    const release = centerOnResize(pane, () => pane.querySelector('.mm-scope-item:focus'));
+    return () => { release(); stop(); };
   }, [visible, choiceGrid]);
   // Let showModal focus the active destination directly, without flashing the first row.
   useLayoutEffect(() => {
     if (!visible) return;
     const current = dialog.current?.querySelector<HTMLElement>('.mm-scope-item[data-active=true], .mm-settings-tab[aria-current=page], .library-drawer [aria-current=page], .anchored-popover-item[aria-current=page]') ??
-      dialog.current?.querySelector<HTMLElement>('.library-drawer :is(button:enabled, summary), [data-choice-grid] button:enabled');
+      dialog.current?.querySelector<HTMLElement>('.library-drawer :is(button:enabled, summary), [data-choice-grid] button:enabled, .mm-scope-menu .mm-scope-item:enabled');
     current?.setAttribute('autofocus', '');
     return () => current?.removeAttribute('autofocus');
   }, [visible, choiceGrid]);
@@ -502,7 +508,7 @@ export function AnchoredPopover({ title, subtitle, header, headerAction, footer,
       const vh = dialogHeight(node!);
       const short = node!.hasAttribute('data-short');
       const centered = centerCompact === true || centerCompact === 'short' && short;
-      const compact = centered && short;
+      const compact = centered && vh < compactHeight;
       const x = viewport?.offsetLeft ?? 0;
       const y = viewport?.offsetTop ?? 0;
       const sheet = sheetOnCompact && (vw < breakpoints.medium || compact);
@@ -529,16 +535,11 @@ export function AnchoredPopover({ title, subtitle, header, headerAction, footer,
       }
     });
     observer.observe(node);
-    sync();
-    window.addEventListener('resize', sync);
-    window.addEventListener('host-insets-changed', sync);
-    window.visualViewport?.addEventListener('resize', sync);
+    const stop = observeViewport(node.ownerDocument.defaultView!, sync);
     return () => {
+      stop();
       releaseAnchor?.();
       observer.disconnect();
-      window.removeEventListener('resize', sync);
-      window.removeEventListener('host-insets-changed', sync);
-      window.visualViewport?.removeEventListener('resize', sync);
     };
   }, [trigger, anchor, point, align, width, maxHeight, sheetOnCompact, centerCompact, visible]);
 

@@ -11,6 +11,9 @@ export function visibleHeight(win: Window) {
   return Math.max(0, Math.min(viewport?.height ?? win.innerHeight, win.innerHeight - (viewport?.offsetTop ?? 0) - keyboard));
 }
 
+/** A narrow phone turned sideways also needs the compact catalog and centered menus. */
+export const compactHeight = 480;
+
 // The software keyboard can shrink the visual viewport without changing media queries.
 export function dialogHeight(dialog: HTMLElement) {
   const height = visibleHeight(dialog.ownerDocument.defaultView!);

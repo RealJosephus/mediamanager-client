@@ -25,7 +25,7 @@ import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls
 import { LibraryHeading } from './library-heading';
 import { LibrarySearchFields, usePageAction, useSearchResultFocus } from './library-search';
 import { EmptyState, LoadButton, RetryNotice } from './empty-state';
-import { observeViewport, visibleHeight } from './window-appearance';
+import { compactHeight, observeViewport, visibleHeight } from './window-appearance';
 import { SourceNotices } from './library-source-notices';
 export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
 
@@ -401,7 +401,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       {letter}<Icon name="close" size={16} /></button>}
   </div>;
   return <section className="catalog-view" aria-busy={waitingForDownloads || undefined} style={viewport}
-    data-short={dimensions.height < 480 || undefined}>
+    data-short={dimensions.height < compactHeight || undefined}>
     {photo && <PhotoLightbox feed={catalogPhotos(actions.source.home, pages)} first={photo} close={(key, index) => {
       viewPhoto(undefined); restoreThumbnail(items.current, key, index);
     }} />}

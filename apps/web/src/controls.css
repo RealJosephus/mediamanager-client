@@ -587,12 +587,15 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   flex-direction: column;
   gap: 0;
 }
-:is(.season-episode-popover, .reader-contents, .source-order, .confirmation) [data-scroll], [data-choice-grid][data-scroll] {
+:is(.season-episode-popover, .reader-contents, .source-order, .confirmation) [data-scroll],
+[data-scroll]:is([data-choice-grid], :has(> .mm-scope-menu)) {
   scrollbar-width: thin; scrollbar-color: var(--mm-scrollbar-thumb) transparent; scroll-padding-block: 14px;
   mask-image: linear-gradient(transparent, black var(--fade-top, 0px), black calc(100% - var(--fade-bottom, 0px)), transparent);
 }
-:is(.season-episode-popover, .reader-contents, .source-order, .confirmation) [data-above], [data-choice-grid][data-above] { --fade-top: 14px; }
-:is(.season-episode-popover, .reader-contents, .source-order, .confirmation) [data-below], [data-choice-grid][data-below] { --fade-bottom: 14px; }
+:is(.season-episode-popover, .reader-contents, .source-order, .confirmation) [data-above],
+[data-above]:is([data-choice-grid], :has(> .mm-scope-menu)) { --fade-top: 14px; }
+:is(.season-episode-popover, .reader-contents, .source-order, .confirmation) [data-below],
+[data-below]:is([data-choice-grid], :has(> .mm-scope-menu)) { --fade-bottom: 14px; }
 .anchored-popover-item {
   display: flex;
   align-items: center;
