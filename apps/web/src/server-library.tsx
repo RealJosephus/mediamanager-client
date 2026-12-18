@@ -36,7 +36,7 @@ import {
 } from './library-source';
 import { LibraryWatchHistory } from './library-watch-history';
 import { downloadableEdition, LibraryDownloads } from './library-downloads';
-import { OfflinePlayback } from './offline-playback';
+import { OfflinePlayback, openOfflineFile } from './offline-playback';
 import type { DownloadItem } from './offline-media';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import { detailSeasons, flatSeries, editionFor, hasWatchHistory, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, followingEpisode as nextPlayable, useVideoPreferences, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
@@ -1457,7 +1457,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
             photos: photoSlots.length > 0,
           }}
           files={files} localItems={localItems} offline={downloads ? { slots: downloadSlots.map(slot => slot.slotId),
-            open: item => void run(active => active.call('openDownloadedFile', item), setLocalResult) } : undefined}
+            open: item => void run(active => openOfflineFile(active, item), setLocalResult) } : undefined}
           live={openLive}
           reconnect={slot => profile.isLocked(slot.slotId) ? profile.open(slot) : reauthenticate(slot)} retry={() => void run(async active => {
             await active.call('restorePersistedState'); return active.call('connectionOverview');

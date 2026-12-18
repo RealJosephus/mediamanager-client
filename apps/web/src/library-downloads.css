@@ -1,3 +1,4 @@
+.download-page { display: flow-root; }
 .download-list {
   list-style: none; padding: 0; margin: 0; border-radius: var(--panel-radius); background: var(--mm-surface-1);
 }

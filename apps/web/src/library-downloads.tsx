@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, LibraryMovie, openLibrarySource } from './library-source';
 import { downloadChannel, type DownloadEntry, type DownloadItem } from './offline-media';
-import { OfflinePlayback } from './offline-playback';
+import { OfflinePlayback, openOfflineFile } from './offline-playback';
 import { ChoiceMenu } from './selection-controls';
 import { Confirmation } from './modal';
 import { IconButton, LibraryHeading } from './library-heading';
@@ -133,7 +133,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     response: 'library:downloadResponse', request: 'library:downloadRequest' } as const;
   return <>
     <RetainedPage active={!playing}>
-      <section className="server-library library-page">
+      <section className="server-library library-page download-page">
         <LibraryHeading title={t('library:downloads')} heading={heading} action={{ run: close, ref: closeButton }}>
           {accounts.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} hideLabel value={slot.slotId} choices={accounts} onChange={choose} />}
         </LibraryHeading>
@@ -160,7 +160,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
                 aria-description={name} aria-disabled={!!opening} onClick={() => {
                   if (ready) {
                     setOpening(key);
-                    manage(key, source.call('openDownloadedFile', item).then(result => {
+                    manage(key, openOfflineFile(source, item).then(result => {
                       if (active.current) setPlaying(result);
                     }).finally(() => { if (active.current) setOpening(undefined); }));
                   } else {
@@ -193,7 +193,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
         </Confirmation>}
       </section>
     </RetainedPage>
-    {playing && <OfflinePlayback playback={playback} file={playing.file}
+    {playing && <OfflinePlayback playback={playback} file={playing.file} backLabel={t('library:backToDownloads')}
       item={{ ...playing.item, playbackSettings: settings ?? playing.item.playbackSettings }} source={source} back={() => setPlaying(undefined)} />}
   </>;
 }

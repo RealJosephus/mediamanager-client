@@ -1,0 +1,19 @@
+.app:has(.offline-playback) {
+  --offline-bottom: max(var(--host-bottom, 0px), env(safe-area-inset-bottom, 0px));
+  padding-block-end: calc(var(--offline-bottom) + var(--bottom-nav, 0px));
+}
+.server-library.offline-playback {
+  display: flex; flex-direction: column; min-width: 0; max-width: none; margin: 0;
+  height: calc(100dvh - var(--bar-top) - var(--bar-height, 0px) - var(--bottom-nav, 0px) - var(--offline-bottom));
+}
+.offline-playback > .stage:not([data-immersive]) {
+  flex: 1; width: auto; margin-inline: calc(-1 * var(--gutter)); aspect-ratio: auto; max-height: none;
+  --safe-bottom: 0px;
+}
+.offline-playback > .library-page-head { flex: none; }
+.offline-playback > .stage:has(> .start) {
+  display: flex; flex-direction: column; justify-content: center; align-items: center;
+  min-height: min-content; padding: var(--mm-space-md) var(--gutter); gap: var(--mm-space-md);
+}
+.offline-playback .stage > .start { position: relative; margin: 0; }
+.offline-playback .stage > p { position: relative; margin: 0; text-align: center; text-wrap: balance; overflow-wrap: anywhere; font-size: 14px; }

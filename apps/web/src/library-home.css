@@ -1050,4 +1050,5 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
   .home-bar .mm-topbar-end .room-status::after { inset-inline: -5px; }
 }
 
-.app:has(.admin-panel, .book-reader) > .top[data-shell=true] { display: none; }
+.app:has(.admin-panel, .book-reader, .download-page, .offline-playback) > .top[data-shell=true] { display: none; }
+.app:has(.download-page, .offline-playback):not(:has(.catalog-shell)) { padding-block-start: var(--bar-top); }

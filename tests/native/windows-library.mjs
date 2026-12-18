@@ -372,7 +372,6 @@ try {
   const before = requests.length;
   await reopened.getByRole('button', { name: 'Downloads', exact: true }).click();
   await reopened.getByRole('button', { name: 'Play offline' }).click();
-  await reopened.getByRole('button', { name: /Resume playback|Start playback/ }).click();
   await reopened.getByRole('button', { name: 'Skip intro' }).click();
   await reopened.waitForFunction(() => Number(document.querySelector('input[aria-label="Seek"]')?.value) >= 14);
   await reopened.getByRole('button', { name: 'Stop playback', exact: true }).click();

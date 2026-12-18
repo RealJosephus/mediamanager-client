@@ -8,21 +8,28 @@ import { useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { playFile } from './file-player';
 import { preparePlaybackAudio } from './browser-levels';
 import type { LibraryPlayer, LibraryPlaybackBackend } from './library-movie-player';
 import type { openLibrarySource } from './library-source';
-import type { DownloadItem } from './offline-media';
+import type { DownloadItem, DownloadKey } from './offline-media';
+import { LibraryHeading } from './library-heading';
 import { StatisticsPanel } from './playback-statistics';
 import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { Icon, PlaybackPending, PlaybackOutput, useIdleControls } from './transport';
+import './offline-playback.css';
 
-export function OfflinePlayback({ file, item, source, playback, back }: {
-  file?: File; playback?: LibraryPlaybackBackend; item: DownloadItem; source: ReturnType<typeof openLibrarySource>; back(): void;
+export function openOfflineFile(source: ReturnType<typeof openLibrarySource>, key: DownloadKey) {
+  preparePlaybackAudio();
+  return source.call('openDownloadedFile', key);
+}
+
+export function OfflinePlayback({ file, item, source, playback, back, backLabel }: {
+  file?: File; playback?: LibraryPlaybackBackend; item: DownloadItem; source: ReturnType<typeof openLibrarySource>; back(): void; backLabel?: string;
 }) {
   const t = useMessages();
   const surface = useRef<HTMLDivElement>(null);
@@ -30,7 +37,8 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
   const position = useRef(item.position);
   const [prepared, setPrepared] = useState<{ file: File; probe: Awaited<ReturnType<typeof inspectLocalMedia>> }>();
   const [state, setState] = useState<import('./transport').TransportState>({ time: item.position, duration: item.duration, paused: true, ended: false });
-  const [opening, setOpening] = useState(false), [error, setError] = useState('');
+  const [opening, setOpening] = useState(true), [error, setError] = useState('');
+  const [needsGesture, setNeedsGesture] = useState(false);
   const [immersive, setImmersive] = useState(false);
   const [audioDelay, setAudioDelay] = useState(0), [subtitleDelay, setSubtitleDelay] = useState(0);
   const player = active.current?.player;
@@ -45,12 +53,30 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
   useEffect(() => {
     if (!file) return;
     let current = true;
-    // Finish disk reads before the playback gesture, including on mobile Safari.
     void inspectLocalMedia(file).catch(() => undefined).then(probe => {
       if (current) setPrepared({ file, probe });
     });
     return () => { current = false; };
   }, [file]);
+
+  // Both entry points are explicit play gestures. Keep a direct button for browsers
+  // that require another gesture after reading the file, and for replay after the end.
+  const launch = useEffectEvent(() => {
+    if (opening && !document.hidden) void start();
+    else setOpening(false);
+  });
+  useEffect(() => {
+    if (file && prepared?.file !== file) return;
+    let current = true;
+    queueMicrotask(() => { if (current) launch(); });
+    return () => { current = false; };
+  }, [file, prepared]);
+  useLayoutEffect(() => {
+    if (opening) {
+      window.scrollTo(0, 0);
+      stage.current?.focus({ preventScroll: true });
+    } else if (!player) stage.current?.querySelector<HTMLButtonElement>('.start')?.focus({ preventScroll: true });
+  }, [opening, player, stage]);
 
   function save(current: ReturnType<LibraryPlayer['state']>) {
     const duration = Number.isFinite(current.duration) ? current.duration : item.duration;
@@ -99,7 +125,7 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
     const attempt = { controller: new AbortController(), player: undefined as LibraryPlayer | undefined };
     active.current = attempt;
     const { signal } = attempt.controller;
-    setOpening(true); setError('');
+    setOpening(true); setError(''); setNeedsGesture(false);
     if (automatic.value === 'true') enterOnPlay();
     try {
       let player: LibraryPlayer;
@@ -117,7 +143,8 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
       if (!signal.aborted) setState(player.state());
     } catch (reason) {
       if (!signal.aborted) {
-        setError(reason instanceof DOMException && reason.name === 'NotAllowedError' ? t('library:tapToPlay') : t('library:playError'));
+        if (reason instanceof DOMException && reason.name === 'NotAllowedError') setNeedsGesture(true);
+        else setError(t('library:playError'));
         setImmersive(false);
         stop();
       }
@@ -157,9 +184,9 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
     </>}
     comments={<DanmakuPanel stage={stage} preferences={source} host={source.host} scope={item.slotId} media={file} maskSource={player.maskSource}
       fingerprint={{ title: item.title, fileName: file?.name, durationSeconds: state.duration }} clock={native ? state : () => player.state()} levels={player.levels} />} />;
-  return <section className="server-library">
-    {!native && !player && <><button className="secondary" onClick={back}>{t('library:backToDownloads')}</button>
-      <h1 dir="auto">{item.title}</h1></>}
+  return <section className="server-library offline-playback">
+    {!opening && !player && <LibraryHeading title={item.title} subtitle={item.edition !== item.title ? item.edition : undefined}
+      action={{ run: back, label: backLabel }} />}
     <section className={(native ? 'native-stage native-library-playback' : 'stage') + (inactive ? ' inactive' : '')}
       ref={stage} data-immersive={immersive || undefined} tabIndex={-1} aria-label={t('player:mediaPlayer')} style={safeArea}>
       <div className="surface" ref={surface} />
@@ -167,9 +194,10 @@ export function OfflinePlayback({ file, item, source, playback, back }: {
       {opening && !player && <PlaybackPending cancel={back} />}
       {!opening && !player && !native && <button className="start play-disc" disabled={file ? prepared?.file !== file : !playback?.openOffline}
         aria-label={t(position.current > 0 ? 'library:resume' : 'player:start')} onClick={() => void start()}><Icon name="play" /></button>}
+      {needsGesture && <p role="status">{t('library:tapToPlay')}</p>}
       {prompt && <SkipSegment prompt={prompt} />}
-      {native && error && <p className="native-error" role="alert">{error}</p>}
+      {error && (native || !player) && <p className={native ? 'native-error' : 'error'} role="alert">{error}</p>}
     </section>
-    {!native && error && <p className="error" role="alert">{error}</p>}
+    {!native && player && error && <p className="error" role="alert">{error}</p>}
   </section>;
 }

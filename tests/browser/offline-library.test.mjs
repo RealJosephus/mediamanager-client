@@ -160,15 +160,22 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
 
   await context.setOffline(true);
   const offline = await library();
+  await offline.setViewportSize({ width: 568, height: 320 });
   await button(offline, 'Play offline').click();
-  await button(offline, 'Start playback').click();
+  await button(offline, 'Skip intro').waitFor();
+  assert.ok(await button(offline, 'Skip intro').locator('span').evaluate(node => node.scrollWidth <= node.clientWidth));
+  assert.ok(await button(offline, 'Pause').evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return box.bottom <= innerHeight && node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }));
   await button(offline, 'Skip intro').click();
   await offline.waitForFunction(() => document.querySelector('video')?.currentTime >= 2.5
     || Number(document.querySelector('input[aria-label="Seek"]')?.value) >= 2.5);
   await button(offline, 'Stop playback').click();
+  await offline.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Play offline');
   await button(offline, 'Play offline').click();
-  await button(offline, 'Resume playback').click();
   await button(offline, 'Stop playback').waitFor();
+  await offline.waitForFunction(() => Number(document.querySelector('input[aria-label="Seek"]')?.value) >= 2.5);
   await context.setOffline(false);
   const account = await library();
   await librarySettings(account).click();
