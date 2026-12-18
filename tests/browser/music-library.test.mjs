@@ -291,7 +291,12 @@ for (const quality of [false, true]) test(quality
     await page.locator('.mm-listening-sub').filter({ hasText: 'Arrival' }).waitFor();
     assert.deepEqual(await page.locator('.music-transport .transport-skip text').allTextContents(), ['15', '30']);
     await page.setViewportSize({ width: 274, height: 488 });
-    assert.ok(await page.locator('.mm-listening-meta strong').evaluate(title => title.scrollWidth <= title.clientWidth));
+    const bookTitle = page.locator('.mm-listening-meta strong');
+    const fits = title => title.scrollWidth <= title.clientWidth && title.scrollHeight <= title.clientHeight + 1;
+    assert.ok(await bookTitle.evaluate(fits));
+    await page.setViewportSize({ width: 254, height: 488 });
+    assert.ok(await bookTitle.evaluate(fits), 'Wrap the title beside Stop and Settings when one line cannot fit');
+    await page.setViewportSize({ width: 274, height: 488 });
     await seek.press('PageUp');
     await page.locator('.mm-listening-sub').filter({ hasText: 'Return' }).waitFor();
     assert.equal(await seek.inputValue(), '25');
@@ -304,6 +309,12 @@ for (const quality of [false, true]) test(quality
     });
     await seek.press('PageDown');
     await page.waitForFunction(() => document.querySelector('audio')?.paused && document.querySelector('audio').currentTime === 0);
+    await page.setViewportSize({ width: 790, height: 240 });
+    assert.ok(await page.locator('.music-player').evaluate(panel => {
+      const bounds = panel.getBoundingClientRect();
+      const row = panel.querySelector('.music-transport').getBoundingClientRect();
+      return row.height >= 44 && row.bottom <= bounds.bottom && bounds.bottom <= document.querySelector('.home-bar nav').getBoundingClientRect().top;
+    }), 'The play button clears the bottom navigation even on short screens');
     await page.setViewportSize({ width: 568, height: 320 });
     await button('Playback settings').click();
     const chapters = page.getByRole('group', { name: 'Chapters' });
