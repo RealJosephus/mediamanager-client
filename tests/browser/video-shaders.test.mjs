@@ -69,6 +69,21 @@ test('packaged player applies selected WebGPU passes to decoded frames and resto
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   const video = page.locator('.surface video'), output = page.locator('.video-shader-output');
   const shot = () => video.screenshot({ style: '.stage > :not(.surface) {visibility:hidden!important}' });
+  // Pause can land between a decoded frame and its presentation. Sample inside
+  // one specific 8 fps frame and check that switching effects never advances it.
+  await video.evaluate(el => { el.currentTime = 2.55; });
+  const timestamp = el => {
+    if (!el.paused || el.seeking || el.readyState < 2) return null;
+    const frame = new VideoFrame(el);
+    try { return frame.timestamp; }
+    finally { frame.close(); }
+  };
+  await page.waitForFunction(() => {
+    const el = document.querySelector('.surface video');
+    return el.paused && !el.seeking && el.readyState >= 2;
+  });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await video.evaluate(timestamp), 2_500_000);
   const original = await shot();
   async function choose(label, name) {
     await page.getByRole('button', { name: new RegExp('^' + label + ' ') }).click();
@@ -87,15 +102,19 @@ test('packaged player applies selected WebGPU passes to decoded frames and resto
   await output.waitFor({ state: 'visible' });
   assert.deepEqual(await output.evaluate(el => [el.width, el.height]), [256, 144]);
   const sharpened = await shot();
+  assert.equal(await video.evaluate(timestamp), 2_500_000);
   const difference = delta(original, sharpened);
   assert.ok(difference > 0.4 && difference < 20, 'FSR / direct mean byte difference ' + difference);
   assert.deepEqual(assets.map(url => url.split('/').pop()).sort(), ['easu.wgsl', 'rcas.wgsl']);
   await choose('Video shader', 'Off');
   await output.waitFor({ state: 'detached' });
-  assert.ok(delta(original, await shot()) < 0.15);
+  const restored = delta(original, await shot());
+  assert.equal(await video.evaluate(timestamp), 2_500_000);
+  assert.ok(restored < 0.15, 'Restored / direct mean byte difference ' + restored);
   await choose('Video shader', 'Anime4K v4 Fast');
   await output.waitFor({ state: 'visible' });
   const cnn = await shot();
+  assert.equal(await video.evaluate(timestamp), 2_500_000);
   assert.ok(delta(sharpened, cnn) > 0.25);
   await video.evaluate(el => { el.currentTime = 6; });
   await page.waitForFunction(() => !document.querySelector('.surface video').seeking && !document.querySelector('.video-shader-output').hidden);
