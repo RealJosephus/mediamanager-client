@@ -9,11 +9,11 @@ import { useReaderDisplay } from './reader-display';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import type { ReaderBook } from './book-reader-io';
 import Contents from './reader-contents';
-import { Confirmation, Modal } from './modal';
+import { Confirmation, InputPrompt } from './modal';
 import { Icon } from './icon';
 import { CredentialField } from './credential-field';
 import { EmptyState } from './empty-state';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import type { openLibrarySource } from './library-source';
 import type { ComicReader } from './comic-reader';
 import type { PdfReader } from './pdf-reader';
@@ -338,14 +338,6 @@ export default function BookReader({ book, source, release, back }: {
       navigate(pageTurn(direction, event.key), event.key.startsWith('Arrow'));
     }
   };
-  function passwordForm(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const value = new FormData(event.currentTarget).get('password');
-    if (prompt && typeof value === 'string') {
-      event.currentTarget.reset();
-      prompt.resolve(value); promptRef.current = undefined; setPrompt(undefined);
-    }
-  }
   function setDirection(value: ReadingDirection | 'auto') {
     const next = value === 'auto' ? undefined : value;
     setOverride(next);
@@ -455,17 +447,14 @@ export default function BookReader({ book, source, release, back }: {
           onClick={retryable ? retry : () => void exit()}>{t(retryable ? 'common:retry' : 'common:close')}</button>
       </EmptyState>
     </div>}
-    {prompt && <Modal title={t('reader:password')} alert className="input-prompt reader-password" onCancel={() => void exit()}>
-      <form className="connection-form" onSubmit={passwordForm}>
-        <CredentialField kind="password" name="password" label={t('library:readerPassword')} autoComplete="off" autoFocus required
-          issue={prompt.wrong ? t('library:readerWrongPassword') : undefined}
-          onChange={() => { if (prompt.wrong) setPrompt({ ...prompt, wrong: false }); }} />
-        <div className="login-actions">
-          <button className="secondary" type="button" onClick={() => void exit()}>{t('common:cancel')}</button>
-          <button type="submit" className="primary">{t('library:readerUnlock')}</button>
-        </div>
-      </form>
-    </Modal>}
+    {prompt && <InputPrompt title={t('reader:password')} alert className="reader-password" onCancel={() => void exit()}
+      action={t('library:readerUnlock')} onSubmit={field => {
+        prompt.resolve(field.value); field.value = ''; promptRef.current = undefined; setPrompt(undefined);
+      }}>
+      <CredentialField kind="password" name="password" label={t('library:readerPassword')} autoComplete="off" autoFocus required
+        issue={prompt.wrong ? t('library:readerWrongPassword') : undefined}
+        onChange={() => { if (prompt.wrong) setPrompt({ ...prompt, wrong: false }); }} />
+    </InputPrompt>}
     {progress.confirm && <Confirmation title={t('reader:unsaved')} busy={exiting} onCancel={progress.stay} cancelLabel={t('reader:stay')}
       alternative={{ label: t('reader:discard'), danger: true, run: () => void exit(true) }}
       action={{ label: t('reader:retry'), run: () => void exit() }}>

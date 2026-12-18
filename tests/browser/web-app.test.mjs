@@ -732,6 +732,10 @@ test('plays an extensionless stream from the start hub while keeping its query o
   await open.click();
   const input = page.getByLabel('HTTP or HTTPS stream URL');
   const hint = page.locator('.input-prompt .field-hint');
+  const submitStream = page.getByRole('button', { name: 'Play stream' });
+  assert.ok(await submitStream.isDisabled());
+  await input.press('Enter');
+  assert.equal(await page.locator('.input-prompt [role=alert]').count(), 0);
   await hint.filter({ hasText: 'HLS/DASH' }).waitFor();
   const promptViewport = page.viewportSize();
   await page.setViewportSize({ width: 390, height: 260 });
@@ -743,22 +747,23 @@ test('plays an extensionless stream from the start hub while keeping its query o
   await page.setViewportSize(promptViewport);
   assert.equal(await input.getAttribute('aria-describedby'), await hint.getAttribute('id'));
   await input.fill('not a URL');
-  await page.getByRole('button', { name: 'Play stream' }).click();
-  await page.getByRole('alert').waitFor();
+  await submitStream.click();
+  await page.getByRole('alert').filter({ hasText: 'complete media address' }).waitFor();
   assert.equal(await hint.count(), 0);
   assert.equal(await input.getAttribute('aria-describedby'), await page.getByRole('alert').getAttribute('id'));
   assert.ok(await input.evaluate(node => node.matches(':focus[aria-invalid=true]')));
   await input.fill('https://user:pass@example.org/stream');
   assert.equal(await hint.count(), 1);
   assert.equal(await input.getAttribute('aria-invalid'), null);
-  await page.getByRole('button', { name: 'Play stream' }).click();
+  await submitStream.click();
   await page.getByRole('alert').filter({ hasText: 'username' }).waitFor();
+  await checkKeyboardAccess(page, input, { width: 568, visible: 166 });
   await page.keyboard.press('Escape');
   assert.ok(await open.evaluate(node => node === document.activeElement));
   await open.click();
   assert.equal(await input.inputValue(), '');
   await input.fill(address);
-  await page.getByRole('button', { name: 'Play stream' }).click();
+  await submitStream.click();
   await page.getByRole('heading', { name: 'screening', exact: true }).waitFor();
   await page.waitForFunction(() => {
     const video = document.querySelector('.surface video');

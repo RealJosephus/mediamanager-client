@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
+import { checkKeyboardAccess } from './keyboard.mjs';
 
 const userId = 'a'.repeat(32), token = 'b'.repeat(32);
 const samples = [
@@ -340,20 +341,25 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   }
   await open('Protected PDF');
   const password = page.getByLabel('PDF password', { exact: true });
+  const submitPassword = page.getByRole('button', { name: 'Open PDF', exact: true });
+  assert.ok(await submitPassword.isDisabled());
   await password.fill('incorrect');
   await page.getByRole('button', { name: 'Show password', exact: true }).click();
   assert.equal(await password.getAttribute('type'), 'text');
-  await page.getByRole('button', { name: 'Open PDF', exact: true }).click();
+  await submitPassword.click();
   const warning = page.locator('.reader-password [role=alert]');
   await warning.filter({ hasText: /^Incorrect password/ }).waitFor();
   assert.equal(await password.inputValue(), '');
   assert.equal(await password.getAttribute('type'), 'password');
   assert.equal(await password.getAttribute('aria-describedby'), await warning.getAttribute('id'));
+  assert.ok(await submitPassword.isDisabled());
+  await checkKeyboardAccess(page, password, { width: 568, visible: 166 });
   assert.ok(await password.evaluate(input => {
     const box = input.getBoundingClientRect();
     return box.height >= 44 && box.top > input.labels[0].getBoundingClientRect().bottom;
   }));
   await password.fill('retry');
+  assert.ok(await submitPassword.isEnabled());
   assert.equal(await warning.count(), 0);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await open('Protected PDF');

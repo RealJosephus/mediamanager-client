@@ -4,7 +4,7 @@ import { observePanelSize, observeScrollEdges } from './anchored-panel';
 import { useBackAction, type BackLayer } from '@mediamanager/app-state/back-stack';
 import { useMessages } from '@mediamanager/i18n/react';
 import { bindSheetGesture } from './sheet-gesture';
-import { useEffectEvent, useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { useEffectEvent, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 
 // Native modal dialogs participate in the top layer even inside a clipped or full-screen player.
 export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: RefObject<HTMLElement | null>, visible = true,
@@ -148,6 +148,28 @@ export function DiscardChanges({ onCancel, discard }: { onCancel(): void; discar
   const t = useMessages();
   return <Confirmation title={t('workspace:discardQuestion')} onCancel={onCancel} cancelLabel={t('admin:stay')}
     action={{ label: t('catalog:discardChanges'), run: discard, danger: true }} />;
+}
+
+/** A single field with inline feedback. Leave credentials and signed URLs in the input until submission. */
+export function InputPrompt({ children, action, onSubmit, onCancel, className = '', ...props }: ComponentProps<typeof Modal> & {
+  action: ReactNode; onSubmit(field: HTMLInputElement): void;
+}) {
+  const t = useMessages(), [filled, setFilled] = useState(false);
+  return <Modal {...props} className={'input-prompt ' + className} onCancel={onCancel}>
+    <form className="connection-form" noValidate onChange={event => {
+      if (event.target instanceof HTMLInputElement) setFilled(!!event.target.value);
+    }} onSubmit={event => {
+      event.preventDefault();
+      const field = event.currentTarget.querySelector('input');
+      if (field?.value) onSubmit(field);
+    }}>
+      {children}
+      <div className="login-actions">
+        <button type="button" className="secondary" onClick={onCancel}>{t('common:cancel')}</button>
+        <button type="submit" className="primary" disabled={!filled}>{action}</button>
+      </div>
+    </form>
+  </Modal>;
 }
 
 export function Modal({ title, alert, children, onCancel, className = '', hideTitle = false, navigation, polarity, dismissOnBackdrop, describedBy }: {

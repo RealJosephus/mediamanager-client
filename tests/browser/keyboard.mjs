@@ -12,9 +12,12 @@ export async function checkKeyboardAccess(page, field, { width = 320, visible = 
   await keyboard(568 - visible);
   await page.waitForFunction(limit => {
     const field = document.activeElement;
-    const label = field.labels?.[0] ?? (field.getAttribute('aria-label') && field);
+    const prompt = field.closest('.input-prompt');
+    const label = prompt?.querySelector('h2') ?? field.labels?.[0] ?? (field.getAttribute('aria-label') && field);
     const submit = field.form?.querySelector('button.primary');
     if (!label || !submit) return false;
+    if (prompt && (prompt.scrollHeight > prompt.clientHeight + 1 || prompt.scrollWidth > prompt.clientWidth + 1 ||
+        prompt.getBoundingClientRect().bottom > limit || field.getBoundingClientRect().height < 44)) return false;
     const top = label.getBoundingClientRect(), bottom = submit.getBoundingClientRect();
     return bottom.bottom <= limit && label.contains(document.elementFromPoint(top.x + 4, top.y + 4)) &&
       submit.contains(document.elementFromPoint(bottom.x + bottom.width / 2, bottom.bottom - 4));

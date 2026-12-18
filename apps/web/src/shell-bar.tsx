@@ -8,7 +8,7 @@ import { LocalShelves } from './local-shelves';
 import { sourceRank } from '@mediamanager/app-state/accounts';
 import { SourceSummary, sourceSubtitle } from './source-summary';
 import type { LocalSearchItem } from './search-sources';
-import { Modal } from './modal';
+import { InputPrompt } from './modal';
 import { AnchoredPopover } from './selection-controls';
 import { parseDirectStreamUrl, type ParsedDirectStream } from './direct-stream';
 import './shell-bar.css';
@@ -285,49 +285,31 @@ export function NetworkStreamModal({ open, onClose, onPlay }: {
   onPlay(stream: ParsedDirectStream): void;
 }) {
   const t = useMessages();
-  const [draft, setDraft] = useState('');
-  const [invalid, setInvalid] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
+  const [issue, setIssue] = useState<string>();
   const description = useId();
   if (!open) return null;
-  function close() { setDraft(''); setInvalid(false); onClose(); }
-  return (
-    <Modal title={t('home:networkUrlTitle')} className="input-prompt" onCancel={close} dismissOnBackdrop>
-      <form
-        className="connection-form"
-        noValidate
-        onSubmit={event => {
-          event.preventDefault();
-          const parsed = parseDirectStreamUrl(draft);
-          if (!parsed) {
-            setInvalid(true);
-            input.current?.focus();
-            return;
-          }
-          close();
-          onPlay(parsed);
-        }}
-      >
-        <div className="login-field">
-          <input ref={input} type="url" inputMode="url" enterKeyHint="go" dir="ltr"
-            aria-label={t('home:networkUrlLabel')} aria-describedby={description} aria-invalid={invalid || undefined}
-            autoComplete="off" autoCapitalize="none" spellCheck={false} autoFocus required
-            placeholder="https://example.org/live" value={draft}
-            onChange={event => {
-              setDraft(event.currentTarget.value);
-              if (invalid) setInvalid(false);
-            }} />
-          {invalid
-            ? <p id={description} role="alert" className="server-address-error"><Icon name="warning" size={14} />{t('home:networkUrlError')}</p>
-            : <p id={description} className="field-hint">{t('home:networkUrlHint')}</p>}
-        </div>
-        <div className="login-actions">
-          <button type="button" className="secondary" onClick={close}>{t('common:cancel')}</button>
-          <button type="submit" className="primary"><Icon name="play" size={16} />{t('home:playStream')}</button>
-        </div>
-      </form>
-    </Modal>
-  );
+  function close() { setIssue(undefined); onClose(); }
+  return <InputPrompt title={t('home:networkUrlTitle')} onCancel={close} dismissOnBackdrop
+    action={<><Icon name="play" size={16} />{t('home:playStream')}</>} onSubmit={field => {
+      const parsed = parseDirectStreamUrl(field.value);
+      if (!parsed) {
+        setIssue(t(/^https?:\/\//i.test(field.value) ? 'home:networkUrlError' : 'player:invalidAddress'));
+        field.focus();
+        return;
+      }
+      close();
+      onPlay(parsed);
+    }}>
+    <div className="login-field">
+      <input type="url" inputMode="url" enterKeyHint="go" dir="ltr"
+        aria-label={t('home:networkUrlLabel')} aria-describedby={description} aria-invalid={!!issue || undefined}
+        autoComplete="off" autoCapitalize="none" spellCheck={false} autoFocus required
+        placeholder="https://example.org/live" onChange={() => setIssue(undefined)} />
+      {issue
+        ? <p id={description} role="alert" className="server-address-error"><Icon name="warning" size={14} />{issue}</p>
+        : <p id={description} className="field-hint">{t('home:networkUrlHint')}</p>}
+    </div>
+  </InputPrompt>;
 }
 
 interface BentoItem {
