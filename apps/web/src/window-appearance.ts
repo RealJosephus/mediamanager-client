@@ -12,10 +12,35 @@ export function visibleHeight(win: Window) {
 }
 
 // The software keyboard can shrink the visual viewport without changing media queries.
-export function dialogHeight(dialog: HTMLDialogElement) {
+export function dialogHeight(dialog: HTMLElement) {
   const height = visibleHeight(dialog.ownerDocument.defaultView!);
   dialog.toggleAttribute('data-short', height < 300);
   return height;
+}
+
+export function fitViewport(view: HTMLElement, sheetBelow?: number) {
+  const win = view.ownerDocument.defaultView!, viewport = win.visualViewport;
+  function resize() {
+    const height = dialogHeight(view);
+    if (sheetBelow) view.dataset.sheet = String(win.innerWidth < sheetBelow);
+    // The new viewport lays out before its resize callback. Keep unobstructed views
+    // responsive on that first frame, and still respect a keyboard or zoomed viewport.
+    const full = height === win.innerHeight && CSS.supports('height', '100dvh');
+    view.style.setProperty('--visible-height', full ? '100dvh' : height + 'px');
+    view.style.top = (viewport?.offsetTop ?? 0) + 'px';
+    view.style.bottom = Math.max(0, win.innerHeight - (viewport?.offsetTop ?? 0) - height) + 'px';
+  }
+  resize();
+  win.addEventListener('resize', resize);
+  win.addEventListener('host-insets-changed', resize);
+  viewport?.addEventListener('resize', resize);
+  viewport?.addEventListener('scroll', resize);
+  return () => {
+    win.removeEventListener('resize', resize);
+    win.removeEventListener('host-insets-changed', resize);
+    viewport?.removeEventListener('resize', resize);
+    viewport?.removeEventListener('scroll', resize);
+  };
 }
 
 const colors = {

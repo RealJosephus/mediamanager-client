@@ -1,4 +1,4 @@
-import { dialogHeight } from './window-appearance';
+import { fitViewport } from './window-appearance';
 import { LibraryHeading } from './library-heading';
 import { observePanelSize, observeScrollEdges } from './anchored-panel';
 import { useBackAction, type BackLayer } from '@mediamanager/app-state/back-stack';
@@ -84,18 +84,7 @@ export function revealFormControl(field: Element) {
 }
 
 export function fitDialog(dialog: HTMLDialogElement, sheetBelow?: number) {
-  const viewport = window.visualViewport;
-  function resize() {
-    const height = dialogHeight(dialog);
-    if (sheetBelow) dialog.dataset.sheet = String(window.innerWidth < sheetBelow);
-    // The new viewport lays out before its resize callback. Keep unobstructed dialogs
-    // responsive on that first frame, and still respect a keyboard or zoomed viewport.
-    const full = height === window.innerHeight && CSS.supports('height', '100dvh');
-    dialog.style.setProperty('--visible-height', full ? '100dvh' : height + 'px');
-    dialog.style.top = (viewport?.offsetTop ?? 0) + 'px';
-    dialog.style.bottom = Math.max(0, window.innerHeight - (viewport?.offsetTop ?? 0) - height) + 'px';
-  }
-  resize();
+  const release = fitViewport(dialog, sheetBelow);
   const header = dialog.querySelector<HTMLElement>(':scope[data-navigation] > .library-page-head');
   const stop = observePanelSize(() => {
     if (header) dialog.style.setProperty('--modal-heading-height', header.offsetHeight + 'px');
@@ -106,17 +95,7 @@ export function fitDialog(dialog: HTMLDialogElement, sheetBelow?: number) {
       revealFormControl(focused);
     }
   }, dialog, header);
-  window.addEventListener('resize', resize);
-  window.addEventListener('host-insets-changed', resize);
-  viewport?.addEventListener('resize', resize);
-  viewport?.addEventListener('scroll', resize);
-  return () => {
-    stop();
-    window.removeEventListener('resize', resize);
-    window.removeEventListener('host-insets-changed', resize);
-    viewport?.removeEventListener('resize', resize);
-    viewport?.removeEventListener('scroll', resize);
-  };
+  return () => { stop(); release(); };
 }
 
 type ConfirmAction = { label: string; run(): void; disabled?: boolean; danger?: boolean };

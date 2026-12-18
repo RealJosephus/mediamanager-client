@@ -3462,7 +3462,7 @@ test('opens local media online and offline and loads the prepared engine only fo
     embeddedVideo, embeddedCommentary, embeddedMain, cached: receipt.cached, offlineDecoder: pinned, engineRequests: engineAssets.length }));
 });
 
-test('native workspace covers a playing tab and restores its downloads after an exclusive handoff', { timeout: 60000 }, async t => {
+async function openNativeWorkspace(t, visits = 0) {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
@@ -3472,11 +3472,15 @@ test('native workspace covers a playing tab and restores its downloads after an 
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const protectedPdf = await readFile(new URL('./fixtures/password-protected.pdf', import.meta.url));
-  await page.addInitScript(encoded => {
+  await page.addInitScript(({ encoded, visits }) => {
     const pdf = atob(encoded);
     const book = { id: '2'.repeat(32), profileId: 'default', fileName: 'Sample.pdf', receivedBytes: pdf.length,
       status: 'completed', playableInClient: false, readableInClient: true, url: 'https://downloads.test/Sample.pdf' };
     const values = new Map(), pages = new Map(), entries = window.operations = [];
+    const history = visits ? JSON.stringify(Array.from({ length: visits }, (_, i) => ({
+      id: String(i + 1).padStart(32, '0'), profileId: 'default', title: 'Clip ' + (i + 1),
+      url: 'https://film.example/clip/' + (i + 1), visitedAt: Date.now() - i * 60000,
+    }))) : null;
     let title = null, matches;
     const shader = window.shader = { document: '4-3-2-1', media: 1, video: 'available', tier: 'fast', starts: 0 };
     window.saved = values;
@@ -3485,7 +3489,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
       if (method === 'stop') { entries.push({ operation: 'stop' }); title = null; return; }
       if (method === 'library_storage') {
         const key = JSON.stringify([r.pluginId, r.slotId, r.key]);
-        if (r.operation === 'get') return values.get(key) ?? null;
+        if (r.operation === 'get') return values.get(key) ?? (r.key === 'history' ? history : null);
         if (r.operation === 'set') { values.set(key, r.value); return; }
         if (r.operation === 'delete') { values.delete(key); return; }
         if (['readPreference', 'activeSlot'].includes(r.operation)) return null;
@@ -3534,7 +3538,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
         case 'shutdown': pages.clear(); return;
       }
     } };
-  }, protectedPdf.toString('base64'));
+  }, { encoded: protectedPdf.toString('base64'), visits });
   // Tauri adds a nonce to the static styles before the native WebView loads the app.
   await page.route(/\/\?native$/, async route => {
     const response = await route.fetch();
@@ -3548,6 +3552,64 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.locator('.mm-scope-menu').getByRole('button', { name: 'Browser', exact: true }).click();
   const address = page.getByRole('textbox', { name: 'Search or enter an address' });
   await address.waitFor();
+  return { page, button, address, errors };
+}
+
+test('history and address suggestions restore the deleted visit without obscuring the current one', async t => {
+  const { page, button, address, errors } = await openNativeWorkspace(t, 16);
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  const focused = page.locator(':focus');
+  const records = page.locator('.browser-records');
+  const visit = n => records.locator('.record-open').filter({ hasText: 'Clip ' + n });
+  await button('History').click();
+  await visit(10).waitFor();
+  await page.setViewportSize({ width: 568, height: 168 });
+  await visit(10).press('Delete');
+  await visit(11).and(focused).waitFor();
+  const reachable = el => {
+    const box = el.getBoundingClientRect();
+    return box.width >= 44 && box.height >= 44 && box.top >= 0 && box.bottom <= 168 &&
+      el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+  };
+  assert.ok(await undo.evaluate(reachable));
+  assert.ok(await visit(11).evaluate(reachable));
+  await page.keyboard.press('Control+z');
+  await visit(10).and(focused).waitFor();
+  const filter = page.locator('.browser-filter input');
+  await filter.fill('Clip 13');
+  await filter.press('ArrowDown');
+  await visit(13).and(focused).waitFor();
+  await page.keyboard.press('Delete');
+  await undo.and(focused).waitFor();
+  await page.keyboard.press('Enter');
+  await visit(13).and(focused).waitFor();
+  assert.equal(await filter.inputValue(), 'Clip 13');
+  await page.keyboard.press('Escape');
+  await records.waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 568, height: 488 });
+  await address.fill('clip');
+  await keyboardInset(page, 320);
+  for (let i = 0; i < 10; ++i) await address.press('ArrowDown');
+  await address.press('Shift+Delete');
+  await undo.waitFor();
+  const selected = page.getByRole('option', { selected: true });
+  await selected.filter({ hasText: 'Clip 11' }).waitFor();
+  await page.waitForFunction(() => {
+    const row = document.querySelector('.address-result [aria-selected=true]');
+    const box = row.getBoundingClientRect();
+    return box.top >= document.querySelector('.address-field').getBoundingClientRect().bottom && box.bottom <= 168;
+  });
+  assert.ok(await address.evaluate(reachable));
+  assert.ok(await selected.evaluate(reachable));
+  assert.ok(await undo.evaluate(reachable));
+  await undo.click();
+  await page.getByRole('option', { name: /Clip 10/ }).and(focused).waitFor();
+  assert.equal(await address.inputValue(), 'clip');
+  assert.deepEqual(errors, []);
+});
+
+test('native workspace covers a playing tab and restores its downloads after an exclusive handoff', { timeout: 60000 }, async t => {
+  const { page, button, address, errors } = await openNativeWorkspace(t);
   assert.equal(await page.locator('.space-start .workspace-submit').count(), 0);
   assert.equal(await page.locator('.space-start h1 svg, .address-options').count(), 0);
   const engine = name => button('Search engine ' + name);

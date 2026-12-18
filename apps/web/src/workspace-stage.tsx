@@ -1,7 +1,7 @@
 import { message as localText, pluginLabel } from '@mediamanager/i18n';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import type { PagePresentation } from './viewport-media';
-import { useWindowAppearance } from './window-appearance';
+import { fitViewport, useWindowAppearance } from './window-appearance';
 import type { DownloadBook } from './local-reader';
 import { Icon } from './transport';
 import { Confirmation, Modal } from './modal';
@@ -199,6 +199,8 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
   const paused = useRef(false), opener = useRef<HTMLElement | null>(null);
   const [page, setPage] = useState<PagePresentation>();
   const viewport = useRef<HTMLDivElement>(null);
+  const workspace = useRef<HTMLElement>(null);
+  useLayoutEffect(() => fitViewport(workspace.current!), []);
   const owner = useRef<ActiveWorkspace | undefined>(undefined);
   const lifetime = useRef<AbortController | undefined>(undefined);
   const dispatch = useRef<Execute>(() => {});
@@ -420,7 +422,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
   const videoSettings = owner.current?.shaderTarget && chrome && tab && <WorkspaceVideoShaderControls owner={owner.current}
     key={tab.profileId} tab={tab} suspended={suspended || leaving} open={preferences || shaderDrawer === tabId}
     embedded={preferences} close={() => openShaders(undefined)} />;
-  return <main className="workspace" data-page-fullscreen={fullscreen || undefined} hidden={suspended} inert={suspended} style={suspended ? { display: 'none' } : style}
+  return <main ref={workspace} className="workspace" data-page-fullscreen={fullscreen || undefined} hidden={suspended} inert={suspended} style={suspended ? { display: 'none' } : style}
     onContextMenu={event => {
       if (chrome?.mode !== 'browser' || (event.target as Element).closest('input, textarea, [contenteditable=true]')) return;
       const selection = window.getSelection();
