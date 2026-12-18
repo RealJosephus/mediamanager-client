@@ -4,6 +4,13 @@
 }
 .mm-icon-button:is(:hover, :focus-visible, :active):enabled:not([aria-disabled=true]) { background-color: var(--mm-surface-3); color: var(--mm-ink); }
 .mm-icon-button[aria-disabled=true] { opacity: .5; cursor: default; }
+.mm-icon-caption { display: none; }
+@container (min-width: 720px) {
+  .mm-icon-button:has(> .mm-icon-caption) {
+    display: inline-flex; align-items: center; gap: var(--mm-space-sm); width: auto; padding-inline: var(--mm-space-sm);
+  }
+  .mm-icon-caption { display: block; font-size: 14px; font-weight: 500; }
+}
 .server-library.library-page { margin: 0 auto; max-width: 1040px; min-width: 0; padding-block-end: var(--section-gap); }
 .library-page-head {
   display: flex; align-items: center; min-height: var(--mm-bar-top, 48px); gap: var(--mm-space-sm);

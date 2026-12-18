@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
-import { checkKeyboardAccess } from './keyboard.mjs';
+import { checkKeyboardAccess, keyboardInset } from './keyboard.mjs';
 
 const userId = 'a'.repeat(32), token = 'b'.repeat(32);
 const samples = [
@@ -18,6 +18,22 @@ const samples = [
   ['pdf', 'Paged PDF', 'layout.pdf'],
   ['pdf', 'Protected PDF', 'password-protected.pdf', true],
 ];
+
+async function checkPageEntry(page) {
+  const previous = page.viewportSize();
+  await page.setViewportSize({ width: 568, height: 320 });
+  const field = page.getByRole('spinbutton');
+  await field.focus();
+  await keyboardInset(page, 152);
+  assert.ok(await field.evaluate(input => {
+    const box = input.getBoundingClientRect();
+    return box.height >= 44 && box.bottom <= 168 && box.top >= 0 && document.activeElement === input &&
+      document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === input;
+  }), 'The page field remains focused and usable above the keyboard');
+  await keyboardInset(page, 0);
+  await page.setViewportSize(previous);
+  await page.locator('.book-reader[aria-busy=false]').waitFor();
+}
 
 const cases = [{ engine: chromium }, { engine: webkit }, { engine: chromium, crossOrigin: true }];
 for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ? ' reads a cross-origin Jellyfin library with hidden range headers'
@@ -264,6 +280,7 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await page.keyboard.press('Escape');
   await sheet.waitFor({ state: 'detached' });
   const pageNumber = volume.getByRole('spinbutton');
+  await checkPageEntry(page);
   await pageNumber.fill('2');
   await pageNumber.press('Escape');
   assert.equal(await pageNumber.inputValue(), '1');
@@ -279,6 +296,10 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await page.keyboard.press('Enter');
   await content.getByText('The second PDF page', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Previous page', exact: true }).click();
+  await content.getByText('The first PDF page', { exact: true }).waitFor();
+  await page.keyboard.press('PageDown');
+  await content.getByText('The second PDF page', { exact: true }).waitFor();
+  await page.keyboard.press('PageUp');
   await content.getByText('The first PDF page', { exact: true }).waitFor();
   await page.setViewportSize({ width: 980, height: 720 });
   await layout('Two pages');
@@ -299,11 +320,15 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
     return data[0] > 0 && data[1] < 255;
   }), true);
   await page.getByRole('button', { name: 'Exit full screen' }).click();
+  await checkPageEntry(page);
+  await pageNumber.press('Escape');
   await content.focus();
   await page.keyboard.press('f');
   await page.locator('.book-reader.expanded').waitFor();
+  await page.waitForFunction(() => !document.fullscreenEnabled || document.fullscreenElement === document.querySelector('.book-reader'));
   await page.keyboard.press('Escape');
   await page.locator('.book-reader:not(.expanded)').waitFor();
+  await page.waitForFunction(() => !document.fullscreenElement);
   await layout('Single page');
   await content.getByText('The second PDF page', { exact: true }).waitFor({ state: 'detached' });
   await next();
@@ -449,6 +474,7 @@ test('local books use the same six decoders and restore a file position after a 
 
   await open('long-index.cbz');
   const number = page.getByRole('spinbutton');
+  await checkPageEntry(page);
   await number.fill('217');
   await number.press('Enter');
   await content.getByRole('img', { name: 'Page 217', exact: true }).waitFor();

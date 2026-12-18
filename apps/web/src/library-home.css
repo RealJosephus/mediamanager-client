@@ -850,12 +850,6 @@ dialog.catalog-filter-modal[open] {
 }
 :is(.catalog-tabs, .scope-chips).rail-track[data-feather] { --fade: 24px; }
 .discovery-view > .catalog-grid { margin-block: var(--panel-gap); }
-.catalog-pending {
-  position: fixed; inset: 0; z-index: 20; margin: auto; width: fit-content; height: fit-content;
-  padding: 12px 18px; border-radius: var(--mm-radius-full); font-size: 14px; font-weight: 500;
-  color: var(--mm-ink); background: var(--mm-surface-modal); box-shadow: var(--mm-shadow-elevated);
-  pointer-events: none; animation: catalog-wait 100ms 260ms backwards;
-}
 .catalog-pending[data-card] {
   position: absolute; display: grid; place-items: center; padding: 0;
   width: 44px; height: 44px; color: white; background: #101013cc;
@@ -865,9 +859,6 @@ dialog.catalog-filter-modal[open] {
 .tile-icon-box > .catalog-pending[data-card] { width: 100%; height: 100%; }
 .catalog-shell:has(.catalog-pending[data-card]) .media-card button:disabled { opacity: 1; }
 .media-card:has(.catalog-pending) > .card-shortcuts { display: none; }
-@keyframes catalog-wait { from { opacity: 0; } to { opacity: 1; } }
-[data-reduced-motion] .catalog-pending { animation-duration: 0s; }
-.discovery-view .catalog-tabs button svg, .home-shell[data-pinned] .discovery-view .catalog-tabs { display: none; }
 .discovery-view .library-search { max-width: 640px; margin-block: var(--mm-space-md); }
 @media (max-width: 799px) {
   .discovery-view .library-search { max-width: none; }

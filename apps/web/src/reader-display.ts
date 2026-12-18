@@ -1,9 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useIdleControls } from './transport';
+import { fitViewport } from './window-appearance';
 
 export function useReaderDisplay(owner: string | null, surface: RefObject<HTMLElement | null>) {
   const [expanded, setExpanded] = useState(true);
   const { stage, inactive, wake, hide } = useIdleControls(expanded ? owner : null);
+  useLayoutEffect(() => fitViewport(stage.current!), [stage]);
   const requested = useRef(false);
   const toggle = useCallback(() => {
     const node = stage.current;

@@ -647,6 +647,15 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   display: flex; align-items: flex-start; gap: 6px; color: var(--mm-status-err-fg); overflow-wrap: anywhere;
 }
 .mm-inline-error svg { flex: none; margin-block-start: 2px; }
+.catalog-pending {
+  position: fixed; inset: 0; z-index: 20; margin: auto; width: fit-content; height: fit-content;
+  padding: 12px 18px; border-radius: var(--mm-radius-full); font-size: 14px; font-weight: 500;
+  color: var(--mm-ink); background: var(--mm-surface-modal); box-shadow: var(--mm-shadow-elevated);
+  pointer-events: none; animation: catalog-wait 100ms 260ms backwards;
+}
+@keyframes catalog-wait { from { opacity: 0; } to { opacity: 1; } }
+[data-reduced-motion] .catalog-pending { animation-duration: 0s; }
+.discovery-view .catalog-tabs button svg, .home-shell[data-pinned] .discovery-view .catalog-tabs { display: none; }
 .mm-spinner, .mm-load-button[aria-busy=true]::after {
   flex: none; width: 1em; height: 1em; border-radius: 50%;
   border: 1.75px solid color-mix(in srgb, currentColor 24%, transparent);

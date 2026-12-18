@@ -10,7 +10,7 @@ import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import type { ReaderBook } from './book-reader-io';
 import Contents from './reader-contents';
 import { Confirmation, InputPrompt } from './modal';
-import { Icon } from './icon';
+import { IconButton, LibraryHeading } from './library-heading';
 import { CredentialField } from './credential-field';
 import { EmptyState } from './empty-state';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
@@ -364,27 +364,35 @@ export default function BookReader({ book, source, release, back }: {
   }
   const fullscreenLabel = t(expanded ? 'reader:exitFullscreen' : 'reader:fullscreen');
   const finishLabel = t(progress.finished ? 'library:readerFinished' : 'library:readerMarkFinished');
+  function pageButton(forward: boolean) {
+    const available = forward ? next : previous;
+    return <IconButton icon={forward ? 'chevron-right' : 'chevron-left'}
+      label={t(forward ? 'library:readerNext' : 'library:readerPrevious')}
+      aria-disabled={busy || exiting || !available} tabIndex={available ? undefined : -1}
+      onClick={event => {
+        // WebKit leaves focus on the document after a click. Keep paging shortcuts
+        // active while rendering and when the user reaches the first or last page.
+        event.currentTarget.focus({ preventScroll: true });
+        navigate(forward);
+      }} />;
+  }
   const location = reader?.mode === 'epub' ? reader.book.view.lastLocation : undefined;
   return <article ref={stage} className={'book-reader' + (expanded ? ' expanded' : '') + (inactive ? ' inactive' : '')}
     data-paper={theme} data-theme={expanded ? theme : 'dark'} style={{ '--paper': paper, '--paper-ink': ink } as CSSProperties}
     aria-busy={busy} onPointerDownCapture={event => { event.currentTarget.dataset.input = 'pointer'; }}
     onKeyDownCapture={event => { event.currentTarget.dataset.input = event.key === 'Tab' ? 'tab' : 'keyboard'; }}
     onKeyDown={event => keyboard.current(event.nativeEvent)}>
-    <header className="library-heading">
-      <button className="secondary" disabled={exiting} aria-label={closeLabel} title={closeLabel} onClick={() => void exit()}>
-        <Icon name="back" /><span>{closeLabel}</span></button>
-      <h1 ref={heading} tabIndex={-1} dir="auto">{book.title}</h1>
-      {reader && <button ref={outline} className="secondary" title={t('library:readerContents')} aria-label={t('library:readerContents')}
-        aria-haspopup="dialog" aria-expanded={contents}
-        disabled={exiting} onClick={() => setContents(true)}><Icon name="menu" /><span>{t('reader:contents')}</span></button>}
-      {reader && <button ref={preferences} className="secondary" title={t('reader:settings')} aria-label={t('reader:settings')}
-        aria-haspopup="dialog" aria-expanded={settings} disabled={exiting} onClick={() => setSettings(true)}>
-        <Icon name="settings" /></button>}
-      {reader && <button className="secondary" disabled={busy || progress.finished || exiting} title={finishLabel}
-        aria-label={finishLabel} onClick={progress.finish}><Icon name="check" /><span>{finishLabel}</span></button>}
-      <button className="secondary" aria-keyshortcuts="F" aria-label={fullscreenLabel} title={fullscreenLabel}
-        aria-pressed={expanded} onClick={toggle}><Icon name={expanded ? 'shrink' : 'expand'} /></button>
-    </header>
+    <LibraryHeading title={book.title} heading={heading} action={{ label: closeLabel, disabled: exiting, run: () => void exit() }}
+      titleControl={reader && <IconButton ref={outline} className="reader-outline" icon="down" size={16}
+        label={t('library:readerContents')} caption={book.title} aria-haspopup="dialog" aria-expanded={contents}
+        disabled={exiting} onClick={() => setContents(true)} />}>
+      {reader && <IconButton ref={preferences} icon="settings" label={t('reader:settings')}
+        aria-haspopup="dialog" aria-expanded={settings} disabled={exiting} onClick={() => setSettings(true)} />}
+      {reader && <IconButton icon="check" label={finishLabel} caption={finishLabel}
+        disabled={busy || progress.finished || exiting} onClick={progress.finish} />}
+      <IconButton icon={expanded ? 'shrink' : 'expand'} label={fullscreenLabel}
+        aria-keyshortcuts="F" aria-pressed={expanded} onClick={toggle} />
+    </LibraryHeading>
     <div className={'reader-surface reader-' + (reader?.mode ?? book.format) + (paired ? ' paired' : '')} ref={surface}
       dir={direction} tabIndex={0} aria-label={t('library:readerContent')}
       onPointerDown={e => { pointer.current = e.isPrimary && !e.button ? { x: e.clientX, y: e.clientY, inactive } : undefined; }}
@@ -397,14 +405,12 @@ export default function BookReader({ book, source, release, back }: {
       }} />
     {reader && <div className="reader-controls">
       <div className="reader-paging" dir={direction}>
-        <button className="secondary" disabled={busy || !previous} onClick={() => navigate(false)}
-          aria-label={t('library:readerPrevious')} title={t('library:readerPrevious')}><Icon name="chevron-left" /></button>
+        {pageButton(false)}
         {total !== undefined ? <PageNumber page={page} total={total} jump={setPage}
           finish={() => surface.current?.focus({ preventScroll: true })} /> :
           <ReadingProgress fraction={!next ? 1 : !previous ? 0 : Math.min(.99, fraction)}
             jump={target => { if (reader.mode === 'epub') showSection(reader.book.view.goToFraction(target)); }} />}
-        <button className="secondary" disabled={busy || !next} onClick={() => navigate(true)}
-          aria-label={t('library:readerNext')} title={t('library:readerNext')}><Icon name="chevron-right" /></button>
+        {pageButton(true)}
       </div>
       {progress.failure && !progress.confirm && <aside role="alert">{t(progress.failure === 'local' ? 'reader:local' : 'reader:failed')}
         <button disabled={exiting} className="secondary" onClick={() => void progress.flush()}>{t('reader:retry')}</button></aside>}
@@ -438,7 +444,7 @@ export default function BookReader({ book, source, release, back }: {
           onChange={event => setZoom(Number(event.currentTarget.value))} /></label>}
       {(paperPreference.failed || pageMode.failed || directionError) && <p role="alert">{t('common:preferenceError')}</p>}
     </AnchoredPopover>}
-    {busy && !prompt && <div className="reader-progress" role="status">{t(`reader:${phase.stage}`)}
+    {busy && !prompt && <div className="catalog-pending reader-progress" role="status">{t(`reader:${phase.stage}`)}
       {phase.total && phase.done !== undefined && phase.total >= phase.done &&
         <progress value={phase.done} max={phase.total} aria-label={t('reader:progress', { percent: Math.round(100 * phase.done / phase.total) })} />}</div>}
     {error && !busy && <div className="reader-failure">
