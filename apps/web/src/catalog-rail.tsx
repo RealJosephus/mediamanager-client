@@ -1,7 +1,24 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { Children, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { Children, useCallback, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import type { SourceCardShape } from '@mediamanager/plugin-sdk';
 import { Icon } from './icon';
+import { MediaFileList } from './media-file-list';
+
+export function HomeHeading({ title, edit, onOpen, children, busy }: { title: string; edit?: () => void; onOpen?: () => void; children?: ReactNode; busy?: boolean }) {
+  const t = useMessages(), Heading = edit ? 'h1' : 'h2';
+  const clickable = !!onOpen && !edit;
+  return <header className={edit ? 'home-title' : clickable ? 'home-row-head' : undefined}>
+    <Heading dir="auto" title={title}>
+      {clickable ? <button type="button" role="link" className="home-row-title" disabled={busy} onClick={onOpen}>{title}</button> : title}
+    </Heading>
+    {children}
+    {clickable && <button type="button" className="home-row-all" disabled={busy}
+      aria-label={t('library:viewAllCredits') + ' · ' + title} onClick={onOpen}>
+      <span>{t('library:viewAllCredits')}</span><Icon name="chevron-right" size={15} />
+    </button>}
+    {edit && <button type="button" className="home-customize" onClick={edit} aria-haspopup="dialog">{t('home:customize')}</button>}
+  </header>;
+}
 
 /** Touch scrolls natively. A mouse press remains a normal card click until it travels 6px. */
 export function bindRailDrag(track: HTMLElement, vertical = false) {
@@ -183,8 +200,9 @@ export function CatalogTabs({ children, selected, label, className }: { children
   return <nav ref={nav} aria-label={label} className={['catalog-tabs rail-track', className].filter(Boolean).join(' ')} onKeyDown={moveAlongRow}>{children}</nav>;
 }
 
-export function CatalogRail({ shape, children, count }: { shape?: SourceCardShape; children: ReactNode; count: number }) {
-  const t = useMessages(), track = useRef<HTMLDivElement>(null);
+export function CatalogRail({ shape, children, count, files }: { shape?: SourceCardShape; children: ReactNode; count: number; files?: boolean }) {
+  const t = useMessages(), track = useRef<HTMLElement>(null);
+  const attach = useCallback((element: HTMLElement | null) => { track.current = element; }, []);
   const previous = useRef<HTMLButtonElement>(null), next = useRef<HTMLButtonElement>(null);
   const drag = useRef<ReturnType<typeof bindRailDrag>>(undefined);
   useLayoutEffect(() => {
@@ -196,7 +214,7 @@ export function CatalogRail({ shape, children, count }: { shape?: SourceCardShap
     }
     function measure() {
       updateEdges();
-      const first = element.firstElementChild?.querySelector('.card-art, .cast-avatar, .extra-thumb, img, .icon') ?? element.firstElementChild;
+      const first = files ? element : element.firstElementChild?.querySelector('.card-art, .cast-avatar, .extra-thumb, img, .icon') ?? element.firstElementChild;
       if (first) {
         const box = first.getBoundingClientRect();
         element.parentElement!.style.setProperty('--art-center', (box.top + box.height / 2 - element.parentElement!.getBoundingClientRect().top) + 'px');
@@ -209,7 +227,7 @@ export function CatalogRail({ shape, children, count }: { shape?: SourceCardShap
     element.addEventListener('scroll', updateEdges, { passive: true });
     drag.current = bindRailDrag(element);
     return () => { observer.disconnect(); element.removeEventListener('scroll', updateEdges); drag.current?.release(); };
-  }, [shape, count]);
+  }, [shape, count, files]);
   function page(direction: number) {
     const element = track.current!, width = element.firstElementChild?.getBoundingClientRect().width ?? 0;
     if (!width) return;
@@ -225,7 +243,8 @@ export function CatalogRail({ shape, children, count }: { shape?: SourceCardShap
   }
   return <div className="catalog-rail">
     <button hidden ref={previous} className="rail-paddle" aria-label={t('home:previous')} onClick={() => page(-1)}><Icon name="chevron-left" /></button>
-    <div ref={track} className={shape ? 'rail-track home-strip' : 'rail-track'} data-shape={shape} onKeyDown={moveAlongRow}>{children}</div>
+    {files ? <MediaFileList ref={attach} className="rail-track">{children}</MediaFileList> :
+      <div ref={attach} className={shape ? 'rail-track home-strip' : 'rail-track'} data-shape={shape} onKeyDown={moveAlongRow}>{children}</div>}
     <button hidden ref={next} className="rail-paddle" aria-label={t('home:next')} onClick={() => page(1)}><Icon name="chevron-right" /></button>
   </div>;
 }

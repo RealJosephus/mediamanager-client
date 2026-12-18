@@ -4,8 +4,8 @@ import { bookFormat, bookFormats, type bookPreferences } from '@mediamanager/app
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceBookManifest } from '@mediamanager/plugin-sdk';
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps } from 'react';
-import { Icon } from './icon';
 import { EmptyState } from './empty-state';
+import { focusAndReveal } from './gamepad-navigation';
 import { openPluginWorker } from './library-source';
 import type { LibraryHost } from './library-host-port';
 import type { BookBytes } from './book-reader-io';
@@ -22,20 +22,6 @@ export interface DownloadBook {
   resume(): Promise<void>;
 }
 export const readerExtensions = bookFormats.map(type => '.' + type).join(',');
-
-export function BookPicker({ select, disabled }: { select(file: File): void; disabled?: boolean }) {
-  const t = useMessages(), input = useRef<HTMLInputElement>(null);
-  return <>
-    <input ref={input} type="file" className="hidden" accept={readerExtensions} aria-label={t('reader:file')}
-      onChange={event => {
-        const file = event.target.files?.[0];
-        event.target.value = '';
-        if (file) select(file);
-      }} />
-    <button className="secondary" data-reader-entry="picker" disabled={disabled} onClick={() => input.current?.click()} aria-label={t('reader:open')}>
-      <Icon name="book-open" /><span>{t('reader:open')}</span></button>
-  </>;
-}
 
 async function fingerprint(file: File) {
   // Avoid copying a large archive to obtain a stable, opaque local progress key.
@@ -105,7 +91,7 @@ export function LocalReader({ file, host, back }: { file: File | DownloadBook; h
         if (document.activeElement !== document.body) return;
         const trigger = Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-reader-entry]:enabled'))
           .find(button => button.dataset.readerEntry === entry && button.getClientRects().length && !button.closest('[inert]'));
-        trigger?.focus();
+        if (trigger) focusAndReveal(trigger);
       });
       return;
     }

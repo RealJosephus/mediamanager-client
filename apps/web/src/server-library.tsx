@@ -85,7 +85,6 @@ interface ServerLibraryProps {
   retainForReader?: boolean;
   connectOnEntry?: boolean;
   openStartHub?: number;
-  quickStart?: ReactNode;
   files?(): void;
   openSource?: () => Source;
   playback?: LibraryPlaybackBackend;
@@ -97,7 +96,7 @@ export function ServerLibrary(props: ServerLibraryProps = {}) {
   return <LibrarySession key={generation} {...props} suspend={suspend} />;
 }
 
-function LibrarySession({ openSource = openLibrarySource, playback, quickStart, files, localItems, connectOnEntry,
+function LibrarySession({ openSource = openLibrarySource, playback, files, localItems, connectOnEntry,
   openStartHub, foreground = true, retainForReader, suspend }: ServerLibraryProps & { suspend(): void }) {
   const t = useMessages();
   const source = useRef<Source | null>(null);
@@ -135,7 +134,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const [locks, setLocks] = useState<Pick<ConnectionOverview, 'locked' | 'protectedSlots'>>({});
   const [renewing, setRenewing] = useState<ProfileRenewal>();
   const [notice, setNotice] = useState('');
-  const [showForm, setShowForm] = useState(!!connectOnEntry || !quickStart);
+  const [showForm, setShowForm] = useState(!!connectOnEntry);
   const pluginTrigger = useRef<HTMLButtonElement>(null);
   const connectionBack = useRef<HTMLButtonElement>(null);
   const pluginPage = useRef(false);
@@ -517,7 +516,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     leaveSubpage();
     setSlots([]); setLocks({}); setActiveSlotId(undefined); setMergedMode(false); setAddingSource(false); setSourcesOpen(false);
     setStartHubOpen(false);
-    setShowForm(!quickStart); setUnavailable([]); setPreferredSlotId(undefined); setNotice('');
+    setShowForm(false); setUnavailable([]); setPreferredSlotId(undefined); setNotice('');
     setSection('home'); setPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined); setMergedPage(undefined);
     setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
     setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined); setMovie(undefined); setCredits(undefined);
@@ -1435,7 +1434,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           busy={busy && !connecting}
           slots={slots}
           preferredSlotId={preferredSlotId}
-          fallbackQuickStart={quickStart}
           pluginsPanel={!connecting && pluginsPanelOpen ? pluginTogglePanel : undefined}
           onConnect={() => { resetForm(); setShowForm(true); }}
           onTogglePlugins={() => setPluginsPanelOpen(open => !open)}

@@ -23,10 +23,10 @@ import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { nativePlaybackFilters, nativeShaderTarget } from './native-library-playback';
 import { VideoShaderControls } from './video-shader-controls';
-import { BookPicker, LocalReader, readerExtensions, type DownloadBook } from './local-reader';
+import { LocalReader, readerExtensions, type DownloadBook } from './local-reader';
 import { useLocalPhotos } from './local-photos';
 import { ServerLibrary } from './server-library';
-import { BrandScopeCapsule, FileActions, NetworkStreamModal, ShellActionsProvider, type WorkspaceMenu } from './shell-bar';
+import { BrandScopeCapsule, FileActions, LocalPlaybackStart, NetworkStreamModal, ShellActionsProvider, type WorkspaceMenu } from './shell-bar';
 import { HeadsetOptions } from './headset-options';
 import { NativeDirectQuality, NativeTrackMenus } from './native-tracks';
 import { nativeWorkspaces, type WorkspaceCatalog } from './native-workspace';
@@ -292,6 +292,7 @@ export function NativePlayerApp() {
   }
   const photos = useLocalPhotos(setError);
   const bookPicker = useRef<HTMLInputElement>(null);
+  const browserButton = useRef<HTMLButtonElement>(null);
   if (libraryOpen === undefined || !workspacesReady) return <main className="native-stage" aria-busy="true"><Brand /></main>;
   const libraryActive = libraryOpen && !workspace && !reading;
   const browserId = !libraryOpen && !state.title && !download ? catalog?.browser() : undefined;
@@ -299,11 +300,8 @@ export function NativePlayerApp() {
   const returnButton = <button className={state.title ? 'panel-button' : 'secondary'} aria-label={returnTitle} title={returnTitle}
     disabled={switching} onClick={() => download ? void stopOrReturn() : void enterLibrary()}>
     <PlayerIcon name={download ? 'back' : 'library'} />{!state.title && <span>{returnTitle}</span>}</button>;
-  const files = !download && <>
-    <button className={state.title ? 'panel-button' : 'secondary'} aria-label={t('player:openFile')} title={t('player:openFile')}
-      disabled={switching} onClick={() => void command('choose_file')}>
-      <PlayerIcon name="folder" />{!state.title && <span>{t('player:openFile')}</span>}</button>
-    {!state.title && <BookPicker select={setReading} disabled={switching} />}</>;
+  const files = !download && <button className="panel-button" aria-label={t('player:openFile')} title={t('player:openFile')}
+    disabled={switching} onClick={() => void command('choose_file')}><PlayerIcon name="folder" /></button>;
   const chooseNativeFile = async (audioOnly = false) => {
     setSwitching(true);
     try {
@@ -335,7 +333,8 @@ export function NativePlayerApp() {
       });
     },
     activeLocalLabel: state.title ?? undefined,
-    localError: error || undefined,
+    localError: error || (state.notice ? headsetNotice(state.notice) : undefined),
+    localBusy: switching,
     workspaces: entries,
     onOpenWorkspace: openWorkspace,
     onToggleWorkspacePlugin: catalog ? async (id: string, enabled: boolean) => {
@@ -381,19 +380,17 @@ export function NativePlayerApp() {
     </header>
     <ServerLibrary foreground={libraryActive} retainForReader={libraryOpen && !workspace && !!reading}
       connectOnEntry={connectOnEntry} openSource={openNativeLibrary} playback={nativeLibraryPlayback} files={() => setLibraryOpen(false)}
-      localItems={photos.items.length ? photos.items : undefined}
-      quickStart={<section><Icon name="folder" size={40} /><h2>{t('home:quick')}</h2>
-        <button className="primary" disabled={switching} onClick={() => void chooseNativeFile()}>{t('player:openFile')}</button>
-        <BookPicker select={setReading} disabled={switching} />
-        {error && <p role="alert" className="error">{error}</p>}
-      </section>} />
+      localItems={photos.items.length ? photos.items : undefined} />
   </main>}
   {workspace && catalog && <BackScope active={workspaceVisible}><WorkspaceStage key={workspace.id} catalog={catalog} pluginId={workspace.id} initialMedia={workspace.initialMedia} style={safeArea}
     suspended={!!download || !!reading} onRead={setReading} onPlay={resume => { setError(''); setDownload({ resume }); }}
     onLeave={() => {
       setWorkspaceMenu(undefined);
       if (catalog.privateWindow) void catalog.closePrivateWindow();
-      else setWorkspace(undefined);
+      else {
+        setWorkspace(undefined);
+        requestAnimationFrame(() => browserButton.current?.focus({ preventScroll: true }));
+      }
     }} /></BackScope>}
   {reading && <LocalReader host={nativeHost} file={reading} back={() => setReading(undefined)} />}
   {!reading && (download || !libraryOpen && !workspace) && <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
@@ -429,24 +426,14 @@ export function NativePlayerApp() {
       <header className="native-header mm-topbar">
         <BrandScopeCapsule scopeLabel={t('home:localMedia')} inLocalMedia
           onBack={() => void enterLibrary(false)} onStartHub={() => void enterLibrary(false)} />
-        {browserId && <button type="button" className="mm-pill-btn" autoFocus aria-label={t('home:browser')} title={t('home:browser')}
+        {browserId && <button ref={browserButton} type="button" className="mm-pill-btn" aria-label={t('home:browser')} title={t('home:browser')}
           disabled={switching} onClick={() => openWorkspace(browserId)}>
           <Icon name="globe" size={18} /><span>{t('home:browser')}</span>
         </button>}
       </header>
-      <section className="empty">
-        <div className="empty-symbol"><Icon name="film" /></div>
-        <h1>{t('player:localPlayback')}</h1>
-        <div className="mm-start-actions mm-local-hub-actions">
-          <button type="button" className="primary" disabled={switching} onClick={() => void chooseNativeFile()}>
-            <Icon name="file" size={16} />{t('player:openFile')}</button>
-          <button type="button" className="secondary" onClick={() => setStreamModalOpen(true)}>
-            <Icon name="link" size={16} />{t('home:openNetworkUrl')}</button>
-          <BookPicker select={setReading} disabled={switching} />
-        </div>
-      </section>
+      <LocalPlaybackStart items={photos.items} />
     </>}
-    {(error || state.notice) && <p className="native-error" role="alert">{error || headsetNotice(state.notice)}</p>}
+    {(state.title || download) && nativeShellActions.localError && <p className="native-error" role="alert">{nativeShellActions.localError}</p>}
   </main>}
   </ShellActionsProvider>;
 }

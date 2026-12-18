@@ -84,6 +84,11 @@ details.audio-options[open] > summary > svg { transform: rotate(180deg); }
 .empty-symbol svg { width: 32px; height: 32px; }
 h1:not(:where(.osd-title *)) { font-weight: 600; line-height: 1.08; letter-spacing: -.045em; overflow-wrap: anywhere; }
 .empty h1 { margin-block-end: 24px; font-size: clamp(24px, 4vw, 32px); letter-spacing: -.024em; }
+@media (max-height: 390px) {
+  .empty { margin-block-start: var(--mm-space-lg); }
+  .empty-symbol { display: none; }
+  .empty h1 { margin-block-end: var(--mm-space-md); font-size: 20px; }
+}
 .server-library { max-width: 48rem; margin: clamp(32px, 7vh, 84px) auto; }
 .server-library h1:not(:where(.osd-title *)) { margin-block: 1rem 1.5rem; font-size: clamp(26px, 4vw, 48px); }
 .server-library label:not(:where(.player-drawer *)) { display: grid; gap: .35rem; font-size: .9rem; }
@@ -447,7 +452,11 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 .native-header { align-self: stretch; display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; }
 .native-stage:is([aria-busy=true],[data-empty]) { background: var(--mm-canvas); color: var(--mm-ink); }
 .native-stage[data-empty] { padding: 0 0 var(--safe-bottom); overflow-y: auto; }
-.native-stage[data-empty] .empty { margin: auto; padding: 24px; }
+.native-stage[data-empty] :is(.empty, .local-collection) {
+  flex: none; width: 100%;
+  padding-left: calc(var(--gutter, 20px) + var(--safe-left)); padding-right: calc(var(--gutter, 20px) + var(--safe-right));
+}
+.native-stage[data-empty] .empty { margin: auto; padding-block: var(--mm-space-md); }
 .native-stage[data-empty] .native-header { padding: var(--safe-top) var(--shell-inset, 16px) 0; }
 .native-stage[data-empty] .native-header .mm-brand-capsule button { margin: 0; }
 .native-stage[data-empty] .native-header .mm-pill-btn { width: auto; padding-inline: 12px; }
@@ -593,9 +602,6 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 .local-reader:has(> .mm-empty-state) { display: flex; }
 .local-reader > .mm-empty-state[role] { margin: auto; }
 :is(.local-reader, .reader-failure) .mm-empty-state button { min-height: 44px; min-width: 88px; }
-.book-files { display: flex; flex-wrap: wrap; gap: 12px; }
-.book-files h2 { flex-basis: 100%; }
-.book-files button { max-width: 100%; overflow-wrap: anywhere; }
 .file-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 12px; }
 .file-notice details { min-width: 0; flex: 1 1 100%; }
 .file-notice summary { font-weight: 600; cursor: pointer; }

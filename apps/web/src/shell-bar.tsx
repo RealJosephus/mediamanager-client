@@ -21,6 +21,7 @@ export interface ShellActionsContextValue {
   readonly isNative?: boolean;
   readonly activeLocalLabel?: string;
   readonly localError?: string;
+  readonly localBusy?: boolean;
   readonly workspaces?: readonly RegisteredPluginStatus[];
   onChooseFiles?(): void;
   onChooseMusic?(): void;
@@ -355,11 +356,15 @@ function BentoTileGrid({ items, className }: { readonly items: readonly BentoIte
   );
 }
 
-function LocalFileButton() {
+function LocalFileButton({ primary }: { primary: boolean }) {
   const shell = useShellActions(), t = useMessages();
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const file = <button type="button" className="secondary" data-reader-entry="files" onClick={shell.onChooseFiles}>
+  const tone = primary ? 'primary' : 'secondary';
+  const file = <button type="button" className={tone} data-reader-entry="files" onClick={event => {
+    event.currentTarget.focus({ preventScroll: true });
+    shell.onChooseFiles?.();
+  }}>
     <Icon name="file" size={16} />{t(shell.isNative ? 'player:openFile' : 'player:chooseFiles')}
   </button>;
   if (!shell.isNative) return file;
@@ -372,7 +377,7 @@ function LocalFileButton() {
   const label = t('home:localFilterHint');
   return <div className="mm-local-file-group">
     {file}
-    <button type="button" className="secondary" ref={trigger} data-reader-entry="formats" title={label} aria-label={label}
+    <button type="button" className={tone} ref={trigger} data-reader-entry="formats" title={label} aria-label={label}
       aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
       <Icon name="down" size={16} />
     </button>
@@ -386,6 +391,38 @@ function LocalFileButton() {
   </div>;
 }
 
+function LocalOpenActions({ resume, primary = false }: { resume?(): void; primary?: boolean }) {
+  const t = useMessages(), shell = useShellActions();
+  return <div className="mm-local-hub-card">
+    <div className="mm-start-actions mm-local-hub-actions" inert={shell.localBusy} aria-busy={shell.localBusy}>
+      {shell.activeLocalLabel && resume && <button type="button" className="primary" onClick={resume}>
+        <Icon name="play" size={15} /><bdi>{shell.activeLocalLabel}</bdi>
+      </button>}
+      {shell.onChooseFiles && <LocalFileButton primary={primary} />}
+      {shell.onOpenFolder && <button type="button" className="secondary" data-reader-entry="folder" onClick={event => {
+        event.currentTarget.focus({ preventScroll: true });
+        shell.onOpenFolder?.();
+      }}>
+        <Icon name="folder" size={16} />{t('player:openFolder')}
+      </button>}
+      {shell.onOpenStreamModal && <button type="button" className="secondary" aria-haspopup="dialog" onClick={shell.onOpenStreamModal}>
+        <Icon name="link" size={16} />{t('home:openNetworkUrl')}
+      </button>}
+    </div>
+    {shell.localError && <p role="alert" className="error mm-local-hub-error">{shell.localError}</p>}
+  </div>;
+}
+
+export function LocalPlaybackStart({ items }: { items: readonly LocalSearchItem[] }) {
+  const t = useMessages(), shell = useShellActions();
+  return <section className={items.length ? 'mm-start-content local-collection' : 'empty'}>
+    {!items.length && <div className="empty-symbol"><Icon name="film" /></div>}
+    <h1>{t('player:localPlayback')}</h1>
+    <LocalOpenActions primary />
+    {!!items.length && <LocalShelves items={items} openPhotos={shell.onChoosePhotos} />}
+  </section>;
+}
+
 export function StartHubView({
   discoveryLinks = [],
   connected,
@@ -396,9 +433,7 @@ export function StartHubView({
   activeSlotId,
   mergedMode,
   preferredSlotId,
-  fallbackQuickStart,
   pluginsPanel,
-  localError,
   onConnect,
   onOrderSources,
   onTogglePlugins,
@@ -419,9 +454,7 @@ export function StartHubView({
   readonly activeSlotId?: string;
   readonly mergedMode?: boolean;
   readonly preferredSlotId?: string;
-  readonly fallbackQuickStart?: ReactNode;
   readonly pluginsPanel?: ReactNode;
-  readonly localError?: string;
   onConnect(): void;
   onOrderSources?(): void;
   onTogglePlugins?(): void;
@@ -435,7 +468,6 @@ export function StartHubView({
 }) {
   const t = useMessages();
   const shell = useShellActions();
-  const hasShellQuickOpen = Boolean(shell.onChooseFiles || shell.onOpenFolder || shell.onOpenStreamModal);
   const catalogSlots = slots.filter(slot => !slot.isApiKeyAdmin);
   const enabledWorkspaces = (shell.workspaces ?? []).filter(entry => entry.enabled);
 
@@ -569,35 +601,7 @@ export function StartHubView({
         <div className="mm-start-section-head">
           <h2>{t('home:localMedia')}</h2>
         </div>
-        {hasShellQuickOpen ? (
-          <div className="mm-local-hub-card">
-            <div className="mm-start-actions mm-local-hub-actions">
-              {shell.activeLocalLabel && (onLocalMedia ?? shell.onOpenLocalStage) && (
-                <button type="button" className="primary" onClick={() => (onLocalMedia ?? shell.onOpenLocalStage)?.()} dir="auto">
-                  <Icon name="play" size={15} />
-                  <bdi>{shell.activeLocalLabel}</bdi>
-                </button>
-              )}
-              {shell.onChooseFiles && <LocalFileButton />}
-              {shell.onOpenFolder && (
-                <button type="button" className="secondary" data-reader-entry="folder" onClick={shell.onOpenFolder}>
-                  <Icon name="folder" size={16} />{t('player:openFolder')}
-                </button>
-              )}
-              {shell.onOpenStreamModal && (
-                <button type="button" className="secondary" onClick={shell.onOpenStreamModal}>
-                  <Icon name="link" size={16} />{t('home:openNetworkUrl')}
-                </button>
-              )}
-            </div>
-            {(localError ?? shell.localError) && <p role="alert" className="error mm-local-hub-error">{localError ?? shell.localError}</p>}
-          </div>
-        ) : (
-          <>
-            {fallbackQuickStart}
-            {(localError ?? shell.localError) && <p role="alert" className="error">{localError ?? shell.localError}</p>}
-          </>
-        )}
+        <LocalOpenActions resume={onLocalMedia ?? shell.onOpenLocalStage} />
       </section>
 
       {discoveryTiles.length > 0 && <section className="mm-start-section" aria-label={t('library:discover')} inert={busy}>
@@ -605,7 +609,7 @@ export function StartHubView({
         <BentoTileGrid items={discoveryTiles} />
       </section>}
 
-      {!!localItems?.length && <LocalShelves items={localItems} />}
+      {!!localItems?.length && <LocalShelves items={localItems} openPhotos={shell.onChoosePhotos} />}
     </div>
   );
 }

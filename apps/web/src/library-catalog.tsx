@@ -7,7 +7,7 @@ import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/
 import { isMediaAddress, matchMediaLink } from '@mediamanager/plugin-sdk';
 import { useShellActions } from './shell-bar';
 import { SearchSources, SearchTypeFilter, type LocalSearchItem } from './search-sources';
-import { LocalArtwork, localFileCaption } from './local-shelves';
+import { LocalFileRow } from './local-shelves';
 import { MediaFileList, MediaFileRow, MediaFileStatus } from './media-file-list';
 import { downloadChannel, type DownloadEntry } from './offline-media';
 import { breakpoints, mediaGrid } from '@mediamanager/design-tokens';
@@ -373,15 +373,14 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       {localItems.length > 0 && <section><h2>{t('catalog:localFiles')}</h2>
         <MediaFileList className="local-search-results">{localItems.map(item => {
           const { download } = item;
-          const slot = download && (actions.offline?.slots.length ?? 0) > 1 && home.scope.slots.find(row => row.slotId === download.item.slotId);
-          const { name, folder } = localFileCaption(item);
-          return <MediaFileRow key={item.key} itemKey={'local:' + item.key} readerEntry={item.group === 'books' ? item.key : undefined}
-            title={name} subtitle={download ? download.item.edition : folder}
-            artwork={download ? undefined : <span className="local-file-thumb"><LocalArtwork item={item} size={21} /></span>}
-            action={{ disabled: actions.busy || draft.trim() !== term, 'aria-description': download ? t('library:playOffline') : undefined, onClick: item.open }}>
-            {download && <MediaFileStatus bytes={download.bytes}>
+          const disabled = actions.busy || draft.trim() !== term;
+          if (!download) return <LocalFileRow key={item.key} item={item} disabled={disabled} />;
+          const slot = (actions.offline?.slots.length ?? 0) > 1 && home.scope.slots.find(row => row.slotId === download.item.slotId);
+          return <MediaFileRow key={item.key} itemKey={'local:' + item.key} title={item.title} subtitle={download.item.edition}
+            action={{ disabled, 'aria-description': t('library:playOffline'), onClick: item.open }}>
+            <MediaFileStatus bytes={download.bytes}>
               {t('library:downloadReady')}{slot && <> · <bdi>{home.sourceName(slot)}</bdi></>}
-            </MediaFileStatus>}
+            </MediaFileStatus>
           </MediaFileRow>;
         })}</MediaFileList>
       </section>}

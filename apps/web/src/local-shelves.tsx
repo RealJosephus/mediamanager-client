@@ -1,18 +1,33 @@
-import { useMessages } from '@mediamanager/i18n/react';
+import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef } from 'react';
-import { CatalogRail } from './catalog-rail';
+import { CatalogRail, HomeHeading } from './catalog-rail';
 import { Icon } from './icon';
+import { MediaFileRow } from './media-file-list';
+import { formatBytes } from './download-size';
 import type { LocalSearchItem } from './search-sources';
 
-const shelves = [['videos', 'landscape'], ['songs', 'square'], ['books', 'poster'], ['photos', 'landscape']] as const;
+const shelves = ['videos', 'songs', 'books', 'photos'] as const;
 const icons = { videos: 'film', songs: 'music', books: 'book-open', photos: 'photo' } as const;
 
-export function localFileCaption(item: LocalSearchItem) {
+function localFileCaption(item: LocalSearchItem) {
   const folder = item.title.slice(0, Math.max(0, item.title.lastIndexOf('/')));
   return { name: item.file?.name ?? item.title, folder };
 }
 
-export function LocalArtwork({ item, size = 32 }: { item: LocalSearchItem; size?: number }) {
+export function LocalFileRow({ item, disabled }: { item: LocalSearchItem; disabled?: boolean }) {
+  const { formatLocale } = useDeviceFormats();
+  const { name, folder } = localFileCaption(item);
+  return <MediaFileRow itemKey={'local:' + item.key} readerEntry={item.group === 'books' ? item.key : undefined}
+    title={name} subtitle={folder || (item.file?.size ? formatBytes(item.file.size, formatLocale) : undefined)}
+    artwork={<span className="local-file-thumb"><LocalArtwork item={item} size={21} /></span>}
+    action={{ disabled, title: item.title, onClick: event => {
+      // WebKit does not focus a button on pointer activation. Readers need the exact return target.
+      event.currentTarget.focus({ preventScroll: true });
+      item.open();
+    } }} />;
+}
+
+function LocalArtwork({ item, size = 32 }: { item: LocalSearchItem; size?: number }) {
   return <>
     <Icon name={icons[item.group]} size={size} />
     {item.file && (item.group === 'photos' || item.group === 'videos') &&
@@ -72,21 +87,23 @@ function LocalStill({ file, photo }: { file: File; photo: boolean }) {
   return <canvas hidden ref={ref} aria-hidden="true" />;
 }
 
-export function LocalShelves({ items }: { items: readonly LocalSearchItem[] }) {
+export function LocalShelves({ items, openPhotos }: { items: readonly LocalSearchItem[]; openPhotos?(): void }) {
   const t = useMessages();
-  return shelves.map(([group, shape]) => {
+  return shelves.map(group => {
     const entries = items.filter(item => item.group === group);
     if (!entries.length) return null;
+    const files = group === 'books' || group === 'songs';
     return <section className="home-row local-shelf" key={group} aria-label={t(`catalog:${group}`)}>
-      <header><h2>{t(`catalog:${group}`)}</h2><small>{entries.length}</small></header>
-      <CatalogRail shape={shape} count={entries.length}>
-        {entries.map(item => {
+      <HomeHeading title={t(`catalog:${group}`)} onOpen={group === 'photos' ? openPhotos : undefined}>
+        <small>{entries.length}</small>
+      </HomeHeading>
+      <CatalogRail shape={files ? undefined : 'landscape'} files={files} count={entries.length}>
+        {files ? entries.map(item => <LocalFileRow key={item.key} item={item} />) : entries.map(item => {
           const { name, folder } = localFileCaption(item);
           return <div key={item.key} className="media-card">
-            <button type="button" className="card-link" title={item.title} data-reader-entry={group === 'books' ? item.key : undefined} onClick={item.open}>
+            <button type="button" className="card-link" title={item.title} onClick={item.open}>
               <span className="card-art">
                 <LocalArtwork item={item} />
-                <span className="card-source">{t('player:localFile')}</span>
               </span>
               <span className="card-caption"><bdi>{name}</bdi>{folder && <small dir="auto">{folder}</small>}</span>
             </button>

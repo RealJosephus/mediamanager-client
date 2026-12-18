@@ -411,6 +411,42 @@ test('local file controls stay on one row with distinct touch targets in both di
   await page.getByLabel('HTTP or HTTPS stream URL').waitFor();
 });
 
+test('mixed local selections keep the player first and return to the visible book across columns', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US', hasTouch: true, viewport: { width: 320, height: 568 } });
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const buffer = await readFile(new URL('./fixtures/password-protected.pdf', import.meta.url));
+  const books = Array.from({ length: 5 }, (_, i) => ({
+    name: 'Field notes from the coast ' + (i + 1) + '.pdf', mimeType: 'application/pdf', buffer,
+  }));
+  const choose = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Choose files' }).click();
+  await (await choose).setFiles([...books, { name: 'Local.mp4', mimeType: 'video/mp4', buffer: Buffer.from('local') }]);
+  const stage = page.locator('.now > .stage');
+  const files = page.locator('.content .local-shelf .media-file-open');
+  await files.first().waitFor();
+  assert.equal(await files.count(), books.length);
+  const player = await stage.boundingBox(), first = await files.first().boundingBox();
+  assert.ok(player.y + player.height <= first.y && first.y + first.height <= 568);
+  await files.first().focus();
+  await page.keyboard.press('ArrowDown');
+  await files.nth(1).and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowRight');
+  await files.last().and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  await page.getByLabel('PDF password', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await files.last().and(page.locator(':focus')).waitFor();
+  assert.ok(await files.last().evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth && node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }));
+});
+
 test('walks dropped directories across batches and preserves the queue after rejected selections', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -4221,6 +4257,22 @@ test('phone site toolbar hosts a single account-aware page without an address ba
     assert.ok((await chooser.element().getAttribute('accept')).includes(type));
     await chooser.setFiles([]);
   }
+  await button('Switch source or view').click();
+  await button('Local media').click();
+  await page.setViewportSize({ width: 568, height: 260 });
+  const stage = page.locator('.native-stage[data-empty]');
+  await stage.getByRole('button', { name: 'Open by media type' }).waitFor();
+  assert.ok(await stage.evaluate(node => [...node.querySelectorAll('.mm-local-hub-actions button')].every(button => {
+    const box = button.getBoundingClientRect();
+    return box.height >= 44 && box.bottom <= innerHeight;
+  })));
+  const [pictures] = await Promise.all([page.waitForEvent('filechooser'), pick('Photos')]);
+  assert.match(await pictures.element().getAttribute('accept'), /image\/jpeg/);
+  await pictures.setFiles([]);
+  await button('Open by media type').and(page.locator(':focus')).waitFor();
+  await button('Back').click();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await hub.waitFor();
   assert.equal(await button('Spaces').count(), 0);
   const plugins = hub.getByRole('button', { name: 'Plugins', exact: true });
   await plugins.click();

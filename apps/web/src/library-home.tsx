@@ -11,7 +11,7 @@ import type { SourceHomeView, SourceLibrarySort, SourceLibraryTab } from '@media
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CardButton, shapeOf, SkeletonCard, type CatalogActions } from './catalog-card';
 import { selectLibraryQuery } from './library-search';
-import { CatalogRail, moveAlongRow } from './catalog-rail';
+import { CatalogRail, HomeHeading, moveAlongRow } from './catalog-rail';
 import { CatalogScreen, CatalogSheet, catalogTarget, type CatalogRoute } from './library-catalog';
 import { folderPath, type CategoryRoute } from '@mediamanager/app-state/catalog';
 import { HomeSettings, type HomeSettingsPanel } from './home-settings';
@@ -84,22 +84,6 @@ function Spotlight({ items, actions, preview }: { items: CatalogCard[]; actions:
 }
 
 type BrowseCategory = (route: CategoryRoute) => void;
-
-export function HomeHeading({ title, edit, onOpen, children, busy }: { title: string; edit?: () => void; onOpen?: () => void; children?: ReactNode; busy?: boolean }) {
-  const t = useMessages(), Heading = edit ? 'h1' : 'h2';
-  const clickable = !!onOpen && !edit;
-  return <header className={edit ? 'home-title' : clickable ? 'home-row-head' : undefined}>
-    <Heading dir="auto" title={title}>
-      {clickable ? <button type="button" role="link" className="home-row-title" disabled={busy} onClick={onOpen}>{title}</button> : title}
-    </Heading>
-    {children}
-    {clickable && <button type="button" className="home-row-all" disabled={busy}
-      aria-label={t('library:viewAllCredits') + ' · ' + title} onClick={onOpen}>
-      <span>{t('library:viewAllCredits')}</span><Icon name="chevron-right" size={15} />
-    </button>}
-    {edit && <button type="button" className="home-customize" onClick={edit} aria-haspopup="dialog">{t('home:customize')}</button>}
-  </header>;
-}
 
 function HomeStrip({ row, actions, home, browse, openRow, edit }: {
   row: ReadyHomeRow; actions: CatalogActions; home: LibraryHome; browse: BrowseCategory; openRow?: () => void; edit?: () => void;

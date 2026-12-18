@@ -31,7 +31,8 @@ import { LocalReader, readerExtensions } from './local-reader';
 import { photoTypes, useLocalPhotos } from './local-photos';
 import { resolveDirectStream } from './direct-stream';
 import { ServerLibrary } from './server-library';
-import { BrandScopeCapsule, FileActions, NetworkStreamModal, ShellActionsProvider, type ParsedDirectStream } from './shell-bar';
+import { BrandScopeCapsule, FileActions, LocalPlaybackStart, NetworkStreamModal, ShellActionsProvider, type ParsedDirectStream } from './shell-bar';
+import { LocalShelves } from './local-shelves';
 import './player.css';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
@@ -317,11 +318,16 @@ function PlayerApp() {
     }
   }, [libraryOpen, reading, file, networkStream]);
 
+  const documents = [...books.map((book, i) => ({
+    key: 'book-' + i, file: book, title: book.webkitRelativePath || book.name,
+    group: 'books' as const, open() { void stop(); setReading(book); },
+  })), ...photos.items];
   const shellActions = {
     activeLocalLabel: activeMediaName ?? undefined,
     localError: error || undefined,
     onChooseFiles: () => picker.current?.click(),
     onOpenFolder: () => folder.current?.click(),
+    onChoosePhotos: photos.open,
     onOpenStreamModal: () => setStreamModalOpen(true),
     onOpenLocalStage: () => setLibraryOpen(false),
   };
@@ -378,32 +384,8 @@ function PlayerApp() {
         connectOnEntry={connectOnEntry} openStartHub={startHubNonce} files={() => setLibraryOpen(false)}
         localItems={[...titles.map(({ file }, i) => ({ key: 'media-' + i, file, title: file.webkitRelativePath || file.name,
             group: localAudio(file) ? 'songs' as const : 'videos' as const, open: () => { select(i); setLibraryOpen(false); } })),
-          ...books.map((book, i) => ({ key: 'book-' + i, file: book, title: book.webkitRelativePath || book.name,
-            group: 'books' as const, open: () => setReading(book) })), ...photos.items]} quickStart={<section>
-        <Icon name="folder" size={40} /><h2>{t('home:quick')}</h2>
-        <button className="primary" onClick={() => picker.current?.click()}>{t('player:chooseFiles')}</button>
-        <button className="secondary" onClick={() => folder.current?.click()}>{t('player:openFolder')}</button>
-        {activeMediaName && <button className="secondary" onClick={() => setLibraryOpen(false)} dir="auto">{activeMediaName}</button>}
-        {error && <p role="alert" className="error">{error}</p>}
-      </section>} />
-      {!libraryOpen && !reading && phase === 'idle' && photos.items.length > 0 && <section className="book-files">
-        <button className="secondary" onClick={photos.open}><Icon name="photo" />{t('player:localPhotos')} ({photos.items.length})</button>
-      </section>}
-      {!libraryOpen && !reading && books.length > 0 && <section aria-label={t('reader:collection')} className="book-files">
-        <h2>{t('reader:collection')}</h2>
-        {books.map((item, index) => <button key={index} className="secondary" data-reader-entry={'book-' + index}
-          onClick={() => { void stop(); setReading(item); }}><Icon name="book-open" /><bdi>{item.name}</bdi></button>)}
-      </section>}
-      {!libraryOpen && !reading && !file && !networkStream && <section className="empty">
-        <div className="empty-symbol"><Icon name="film" /></div>
-        <h1>{t('player:localPlayback')}</h1>
-        <div className="mm-start-actions mm-local-hub-actions">
-          <button className="primary" data-reader-entry="files" onClick={() => picker.current?.click()}><Icon name="file" size={16} />{t('player:chooseFiles')}</button>
-          <button className="secondary" data-reader-entry="folder" onClick={() => folder.current?.click()}><Icon name="folder" size={16} />{t('player:openFolder')}</button>
-          <button className="secondary" onClick={() => setStreamModalOpen(true)}><Icon name="link" size={16} />{t('home:openNetworkUrl')}</button>
-        </div>
-        {error && <p role="alert" className="error">{error}</p>}
-      </section>}
+          ...documents]} />
+      {!libraryOpen && !reading && !file && !networkStream && <LocalPlaybackStart items={documents} />}
       {!libraryOpen && !reading && (file || networkStream) && <div className="content"><section className="now">
         <section className={'stage' + (inactive ? ' inactive' : '')} ref={stage} data-immersive={immersive || undefined} aria-label={t('player:mediaPlayer')}>
           <div className="surface" ref={surface} />
@@ -471,7 +453,9 @@ function PlayerApp() {
           {phase === 'idle' && <button className="start play-disc" disabled={!!file && prepared?.file !== file}
             aria-label={t('player:start')} onClick={() => void toggle()}><Icon name="play" /></button>}
         </section>
-        {error && <p role="alert" className="error">{error}</p>}</section></div>}
+        {error && <p role="alert" className="error">{error}</p>}</section>
+        {!!documents.length && <LocalShelves items={documents} openPhotos={photos.open} />}
+      </div>}
     </main>
   </div></ShellActionsProvider>;
 }
