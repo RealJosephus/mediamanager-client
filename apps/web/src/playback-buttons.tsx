@@ -7,16 +7,16 @@ import { Icon } from './icon';
 import { IconButton } from './library-heading';
 import './playback-buttons.css';
 
-export function PlaybackStart({ ref, label, resume, start, disabled, pending, children }: {
-  ref?: Ref<HTMLButtonElement>; label?: string; resume: number; disabled?: boolean; pending?: boolean;
+export function PlaybackStart({ ref, label, resume, start, replay, disabled, pending, children }: {
+  ref?: Ref<HTMLButtonElement>; label?: string; resume: number; replay?: boolean; disabled?: boolean; pending?: boolean;
   start(fromBeginning: boolean): void; children?: ReactNode;
 }) {
   const t = useMessages();
-  const text = resume > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(resume) }) : t('player:start');
+  const text = resume > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(resume) }) : t(replay ? 'common:replay' : 'player:start');
   return <div className="detail-start">
     <button ref={ref} className="start primary" type="button" disabled={disabled} aria-disabled={pending} onClick={pending ? undefined : () => start(false)}
       aria-label={label} aria-description={label && resume > 0 ? text : undefined}>
-      <Icon name="play" /><span>{text}</span>
+      <Icon name={replay ? 'reload' : 'play'} /><span>{text}</span>
     </button>
     {resume > 0 && <button className="secondary" type="button" disabled={disabled} aria-disabled={pending}
       onClick={pending ? undefined : () => start(true)}>{t('library:startOver')}</button>}

@@ -29,7 +29,7 @@ import type { openLibrarySource, LibraryMovie, LibraryStream } from './library-s
 import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics';
 import { DevicePanel, DevicePlayback } from './device-playback';
 import { LibraryHeading } from './library-heading';
-import { PlaybackErrorCard } from './playback-error';
+import { PlaybackErrorCard, playbackErrorText, type PlaybackProblem } from './playback-error';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
 import { PlaybackQuality } from './playback-quality';
 import { useDanmakuPanel } from './danmaku-panel';
@@ -92,8 +92,6 @@ interface FailedAttempt {
   selectedQualityId?: string;
   playMethod?: LibraryStream['playMethod'];
 }
-type PlayerError = ReturnType<typeof playbackFailure> | 'library:reportError' | 'library:tapToPlay' | 'library:trackError'
-  | 'library:outputError' | 'library:liveTapToPlay';
 const idle = { time: 0, duration: 0, paused: true, ended: false };
 
 // Only the two edges of the inline player are scroll targets. Keep small wheel steps free elsewhere.
@@ -445,7 +443,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const [audioDelay, setAudioDelay] = useState(0), [subtitleDelay, setSubtitleDelay] = useState(0);
   const delays = useRef({ audio: 0, subtitle: 0 });
   delays.current = { audio: audioDelay, subtitle: subtitleDelay };
-  const [error, setError] = useState<PlayerError>();
+  const [error, setError] = useState<PlaybackProblem>();
   const [failure, setFailure] = useState<FailedAttempt>();
   const live = movie.type === 'channel';
   const position = live ? 0 : movie.position;
@@ -985,7 +983,6 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         onDelay={setSubtitleDelay} />}
     </>} />;
   const message = error ?? (player?.nativeDisplay?.headsetViewFailed ? 'library:playError' : undefined);
-  const alert = message && (typeof message === 'string' ? t(message) : t('diagnostics:mediaHttp', message));
   const method = stream?.playMethod ?? failure?.playMethod;
   const diagnosticRows = message && [
     [t('player:slot'), diagnosticId(stream?.slotId ?? movie.slotId)],
@@ -1012,10 +1009,10 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         aria-label={t(position > 0 ? 'library:resume' : 'player:start')}><Icon name="play" /></button>}
       {captionName && !inactive && <output className="rewind-caption" dir="auto">{t('player:rewoundSubtitle', { track: captionName })}</output>}
       {prompt && <SkipSegment prompt={prompt} />}
-      {windowSurface && alert && <p role="alert" className="native-error">{alert}</p>}
+      {windowSurface && message && <p role="alert" className="native-error">{playbackErrorText(t, message)}</p>}
     </section>
     {!windowSurface && !immersive && groupControls}
-    {!windowSurface && message && alert && <PlaybackErrorCard stage={stage} message={alert} code={message}
+    {!windowSurface && message && <PlaybackErrorCard stage={stage} code={message}
       details={diagnosticRows} disabled={disabled} onRetry={recovery ? () => void start() : undefined}>
       {failure?.transcode && <button type="button" className="secondary" disabled={disabled}
         onClick={() => void start({ quality: failure.transcode })}>{t('library:tryTranscode')}</button>}

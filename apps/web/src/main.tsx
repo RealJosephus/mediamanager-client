@@ -1,5 +1,5 @@
 import { PlayerPanels } from './player-panels';
-import { PlaybackErrorCard } from './playback-error';
+import { PlaybackErrorCard, playbackErrorText } from './playback-error';
 import { connectWindowAppearance, useWindowAppearance } from './window-appearance';
 import { useVideoFullscreen } from './video-fullscreen';
 import { DevicePreferences, useDevicePreferences } from './device-preferences';
@@ -74,8 +74,7 @@ function PlayerApp() {
   const [phase, setPhase] = useState<'idle' | 'opening' | 'playing'>('idle');
   const [issue, setError] = useState<string | { failure: ReturnType<typeof directPlaybackFailure> | 'home:streamUnavailable' }>('');
   const failure = typeof issue !== 'string' ? issue.failure : undefined;
-  const error = typeof issue === 'string' ? issue : typeof issue.failure === 'string'
-    ? t(issue.failure) : t('diagnostics:mediaHttp', issue.failure);
+  const error = typeof issue === 'string' ? issue : playbackErrorText(t, issue.failure);
   const [dragging, setDragging] = useState(false), [immersive, setImmersive] = useState(false);
   const title = titles[index], file = title?.file, companion = title?.companions[audioIndex];
   const queuedFile = useRef<File | undefined>(undefined);
@@ -466,7 +465,7 @@ function PlayerApp() {
             aria-label={t('player:start')} onClick={() => void toggle()}><Icon name="play" /></button>}
         </section>
         {failure ? <PlaybackErrorCard stage={stage} title={hideStage ? activeMediaName ?? undefined : undefined}
-          message={error} code={failure} onRetry={() => void toggle()}
+          code={failure} onRetry={() => void toggle()}
           details={file ? undefined : [[t('diagnostics:playMethod'), 'DirectPlay']]}>
           {file ? <button type="button" className="secondary" onClick={shellActions.onChooseFiles}>
             <Icon name="file" />{t('player:chooseFiles')}

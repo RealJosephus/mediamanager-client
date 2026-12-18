@@ -637,7 +637,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           player.on(Engine.Events.ERROR, () => {
             if (lifetime.signal.aborted) return;
             if (opening) failedToOpen = true;
-            else onError(file ? t('player:decoderFailed') : 'media-decoder');
+            else onError('media-decoder');
           });
           presentation.activate();
           const volume = media.groupTransport || media.startPaused ? player.getVolume() : undefined;

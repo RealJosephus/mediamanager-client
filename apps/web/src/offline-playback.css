@@ -10,10 +10,9 @@
   flex: 1; width: auto; margin-inline: calc(-1 * var(--gutter)); aspect-ratio: auto; max-height: none;
   --safe-bottom: 0px;
 }
-.offline-playback > .library-page-head { flex: none; }
-.offline-playback > .stage:has(> .start) {
-  display: flex; flex-direction: column; justify-content: center; align-items: center;
-  min-height: min-content; padding: var(--mm-space-md) var(--gutter); gap: var(--mm-space-md);
+.server-library.offline-playback:has(> .stage[hidden]) {
+  min-height: var(--video-page-height); height: auto; max-width: 40rem; margin-inline: auto; padding-block-end: var(--panel-padding);
 }
-.offline-playback .stage > .start { position: relative; margin: 0; }
-.offline-playback .stage > p { position: relative; margin: 0; text-align: center; text-wrap: balance; overflow-wrap: anywhere; font-size: 14px; }
+.offline-playback > .mm-empty-state[role] { margin-block: auto; }
+.offline-playback .detail-start { justify-content: center; margin-block-start: var(--mm-space-sm); }
+.offline-playback .detail-start button { min-width: 0; max-width: 100%; }

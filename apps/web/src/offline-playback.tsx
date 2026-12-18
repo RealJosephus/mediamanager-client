@@ -3,6 +3,7 @@ import { hostSafeArea, useWindowAppearance } from './window-appearance';
 import { useVideoDirection, useVideoFullscreen } from './video-fullscreen';
 import { useDevicePreferences } from './device-preferences';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
+import { directPlaybackFailure, mediaFailureCode } from '@mediamanager/app-state/video';
 import { SkipSegment } from './skip-segment';
 import { useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -20,7 +21,10 @@ import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
 import { AudioTracks, SubtitleTracks } from './playback-tracks';
-import { Icon, PlaybackPending, PlaybackOutput, useIdleControls } from './transport';
+import { PlaybackPending, PlaybackOutput, useIdleControls } from './transport';
+import { PlaybackStart } from './playback-buttons';
+import { PlaybackErrorCard } from './playback-error';
+import { EmptyState } from './empty-state';
 import './offline-playback.css';
 
 export function openOfflineFile(source: ReturnType<typeof openLibrarySource>, key: DownloadKey) {
@@ -33,11 +37,13 @@ export function OfflinePlayback({ file, item, source, playback, back, backLabel 
 }) {
   const t = useMessages();
   const surface = useRef<HTMLDivElement>(null);
+  const playButton = useRef<HTMLButtonElement>(null);
   const active = useRef<{ controller: AbortController; player?: LibraryPlayer } | null>(null);
   const position = useRef(item.position);
   const [prepared, setPrepared] = useState<{ file: File; probe: Awaited<ReturnType<typeof inspectLocalMedia>> }>();
   const [state, setState] = useState<import('./transport').TransportState>({ time: item.position, duration: item.duration, paused: true, ended: false });
   const [opening, setOpening] = useState(true), [error, setError] = useState('');
+  const [failure, setFailure] = useState<ReturnType<typeof directPlaybackFailure>>();
   const [needsGesture, setNeedsGesture] = useState(false);
   const [immersive, setImmersive] = useState(false);
   const [audioDelay, setAudioDelay] = useState(0), [subtitleDelay, setSubtitleDelay] = useState(0);
@@ -75,7 +81,7 @@ export function OfflinePlayback({ file, item, source, playback, back, backLabel 
     if (opening) {
       window.scrollTo(0, 0);
       stage.current?.focus({ preventScroll: true });
-    } else if (!player) stage.current?.querySelector<HTMLButtonElement>('.start')?.focus({ preventScroll: true });
+    } else if (!player) playButton.current?.focus();
   }, [opening, player, stage]);
 
   function save(current: ReturnType<LibraryPlayer['state']>) {
@@ -119,35 +125,38 @@ export function OfflinePlayback({ file, item, source, playback, back, backLabel 
   }, [player]);
 
   const { automatic } = useDevicePreferences();
-  async function start() {
+  async function start(restart = false) {
     if (active.current || !surface.current || !stage.current) return;
     preparePlaybackAudio();
+    if (restart) position.current = 0;
     const attempt = { controller: new AbortController(), player: undefined as LibraryPlayer | undefined };
     active.current = attempt;
     const { signal } = attempt.controller;
-    setOpening(true); setError(''); setNeedsGesture(false);
+    setOpening(true); setError(''); setNeedsGesture(false); setFailure(undefined);
     if (automatic.value === 'true') enterOnPlay();
+    function failed(reason: unknown) {
+      if (signal.aborted) return;
+      if (reason instanceof DOMException && reason.name === 'NotAllowedError') setNeedsGesture(true);
+      else setFailure(directPlaybackFailure(reason, false));
+      setImmersive(false);
+      stop();
+    }
     try {
       let player: LibraryPlayer;
       if (file && prepared?.file === file) {
-        player = await playFile(surface.current, stage.current, file, prepared.probe, signal,
-          message => { if (!signal.aborted) setError(message); });
-      } else if (!file && playback?.openOffline) {
-        player = await playback.openOffline(item, signal, () => {
-          if (!signal.aborted) { setError(t('library:playError')); stop(); setImmersive(false); }
+        player = await playFile(surface.current, stage.current, file, prepared.probe, signal, message => {
+          if (mediaFailureCode(message)) failed(message);
+          else if (!signal.aborted) setError(message);
         });
+      } else if (!file && playback?.openOffline) {
+        player = await playback.openOffline({ ...item, position: position.current }, signal, failed);
       } else throw new Error('missing');
       if (signal.aborted) { await player.destroy(); return; }
       attempt.player = player;
       if (file && position.current > 0) await player.seek(position.current);
       if (!signal.aborted) setState(player.state());
     } catch (reason) {
-      if (!signal.aborted) {
-        if (reason instanceof DOMException && reason.name === 'NotAllowedError') setNeedsGesture(true);
-        else setError(t('library:playError'));
-        setImmersive(false);
-        stop();
-      }
+      failed(reason);
     } finally { if (!signal.aborted || !active.current) setOpening(false); }
   }
   async function control(work: () => void | Promise<unknown>) {
@@ -188,16 +197,20 @@ export function OfflinePlayback({ file, item, source, playback, back, backLabel 
     {!opening && !player && <LibraryHeading title={item.title} subtitle={item.edition !== item.title ? item.edition : undefined}
       action={{ run: back, label: backLabel }} />}
     <section className={(native ? 'native-stage native-library-playback' : 'stage') + (inactive ? ' inactive' : '')}
+      hidden={!opening && !player} aria-busy={opening}
       ref={stage} data-immersive={immersive || undefined} tabIndex={-1} aria-label={t('player:mediaPlayer')} style={safeArea}>
       <div className="surface" ref={surface} />
       {panels}
       {opening && !player && <PlaybackPending cancel={back} />}
-      {!opening && !player && !native && <button className="start play-disc" disabled={file ? prepared?.file !== file : !playback?.openOffline}
-        aria-label={t(position.current > 0 ? 'library:resume' : 'player:start')} onClick={() => void start()}><Icon name="play" /></button>}
-      {needsGesture && <p role="status">{t('library:tapToPlay')}</p>}
       {prompt && <SkipSegment prompt={prompt} />}
-      {error && (native || !player) && <p className={native ? 'native-error' : 'error'} role="alert">{error}</p>}
+      {native && error && <p className="native-error" role="alert">{error}</p>}
     </section>
+    {!opening && !player && (failure
+      ? <PlaybackErrorCard stage={stage} code={failure} onRetry={() => void start()} />
+      : <EmptyState icon={state.ended ? 'check' : 'play'} title={t(state.ended ? 'library:watched' : needsGesture ? 'library:tapToPlay' : 'library:playOffline')}>
+        <PlaybackStart ref={playButton} resume={position.current} replay={state.ended}
+          disabled={file ? prepared?.file !== file : !playback?.openOffline} start={restart => void start(restart)} />
+      </EmptyState>)}
     {!native && player && error && <p className="error" role="alert">{error}</p>}
   </section>;
 }

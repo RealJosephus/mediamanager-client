@@ -1,13 +1,20 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import type { directPlaybackFailure } from '@mediamanager/app-state/video';
 import { useMessages } from '@mediamanager/i18n/react';
 import { Icon } from './icon';
 import { IconButton } from './library-heading';
 
-export function PlaybackErrorCard({ stage, title, message, code, details, onRetry, disabled, children }: {
+export type PlaybackProblem = ReturnType<typeof directPlaybackFailure> | 'home:streamUnavailable'
+  | 'library:reportError' | 'library:tapToPlay' | 'library:trackError' | 'library:outputError' | 'library:liveTapToPlay';
+
+export function playbackErrorText(t: ReturnType<typeof useMessages>, code: PlaybackProblem) {
+  return typeof code === 'string' ? t(code) : t('diagnostics:mediaHttp', code);
+}
+
+export function PlaybackErrorCard({ stage, title, code, details, onRetry, disabled, children }: {
   stage: RefObject<HTMLElement | null>;
   title?: string;
-  message: string;
-  code: string | { status: string };
+  code: PlaybackProblem;
   details?: readonly [string, string][];
   onRetry?(): void;
   disabled?: boolean;
@@ -35,7 +42,7 @@ export function PlaybackErrorCard({ stage, title, message, code, details, onRetr
   const rows = [[t('diagnostics:errorCode'), errorCode], ...(details ?? [])];
   return <div className="mm-player-error-card">
     {title && <h1 dir="auto">{title}</h1>}
-    <p role="alert" className="error">{message}</p>
+    <p role="alert" className="error">{playbackErrorText(t, code)}</p>
     <IconButton icon="info" label={t('library:diagnosticDetails')} aria-expanded={expanded} onClick={() => setExpanded(open => !open)} />
     {onRetry && <div className="mm-player-error-actions">
       <button type="button" ref={retry} className="primary" disabled={disabled} onClick={onRetry}>

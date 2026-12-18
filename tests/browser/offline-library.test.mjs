@@ -212,8 +212,25 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   await context.setOffline(true);
   const offline = await library();
   await offline.setViewportSize({ width: 568, height: 320 });
-  await button(offline, 'Play offline').click();
+  if (decoder) {
+    // Simulate eviction of one decoder asset while keeping the actual movie offline.
+    await button(offline, 'Play offline').waitFor();
+    await offline.evaluate(async () => {
+      const cache = await caches.open((await caches.keys()).find(name => name.startsWith('mediamanager-engine:')));
+      const script = (await cache.keys()).find(key => key.url.endsWith('/avplayer/avplayer.js'));
+      const saved = await cache.match(script);
+      await cache.delete(script);
+      window.restoreDecoder = () => cache.put(script, saved);
+    });
+    await button(offline, 'Play offline').press('Enter');
+    await offline.getByRole('alert').filter({ hasText: 'The decoder package could not be loaded.' }).waitFor();
+    const retry = button(offline, 'Retry');
+    await retry.and(offline.locator(':focus')).waitFor();
+    await offline.evaluate(() => window.restoreDecoder());
+    await retry.press('Enter');
+  } else await button(offline, 'Play offline').click();
   await button(offline, 'Skip intro').waitFor();
+  assert.equal(await offline.getByRole('alert').count(), 0);
   assert.ok(await button(offline, 'Skip intro').locator('span').evaluate(node => node.scrollWidth <= node.clientWidth));
   assert.ok(await transportReachable(offline));
   await offline.setViewportSize({ width: 568, height: 260 });
@@ -228,6 +245,14 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   await button(offline, 'Play offline').click();
   await button(offline, 'Stop playback').waitFor();
   await offline.waitForFunction(() => Number(document.querySelector('input[aria-label="Seek"]')?.value) >= 2.5);
+  if (!decoder) {
+    await offline.locator('input[aria-label="Seek"]').press('End');
+    await offline.getByText('Watched', { exact: true }).waitFor();
+    const replay = button(offline, 'Replay');
+    await replay.and(offline.locator(':focus')).waitFor();
+    await replay.press('Enter');
+    await button(offline, 'Skip intro').waitFor();
+  }
   await context.setOffline(false);
   const account = await library();
   await librarySettings(account).click();
