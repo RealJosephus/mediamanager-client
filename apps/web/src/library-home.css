@@ -891,7 +891,7 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
   padding: 0 var(--menu-inset); gap: var(--mm-space-sm); scroll-padding: var(--mm-space-sm);
 }
 .scope-filter-actions {
-  flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
   border-radius: var(--control-radius); background: var(--mm-surface-3);
 }
 .scope-filter-actions button {
@@ -925,7 +925,7 @@ dialog.search-filter.anchored-popover .anchored-popover-head {
   color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg);
   outline: 2px solid transparent; outline-offset: -2px;
 }
-.search-filter-options button:is(:focus-visible, [data-gamepad] :focus) .source-number { color: inherit; }
+.search-filter-options button:is(:focus-visible, [data-gamepad] :focus) :is(.source-number, .mm-scope-item-sub) { color: inherit; }
 .search-filter-options button:is(:focus-visible, [data-gamepad] :focus) .search-check { border-color: currentColor; }
 .search-filter-options [aria-checked=true]:is(:focus-visible, [data-gamepad] :focus) .search-check {
   border-color: var(--mm-btn-primary-fg); color: var(--mm-btn-primary-bg); background: var(--mm-btn-primary-fg);

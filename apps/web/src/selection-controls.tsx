@@ -134,9 +134,16 @@ interface MenuProps<T extends Value> {
   choices: readonly ChoiceOption<T>[];
   disabled?: boolean;
 }
+type MultiSelection<T extends Value> = {
+  value: readonly T[];
+  onChange(next: T[]): void;
+  renderPanel?(panel: {
+    trigger: RefObject<HTMLButtonElement | null>; onClose(): void; onApply(next: T[]): void;
+  }): ReactNode;
+};
 type Selection<T extends Value> =
   | { multiple?: false; value: T | undefined; onChange(value: T): void }
-  | { multiple: true; value: readonly T[]; onChange(values: T[]): void };
+  | ({ multiple: true } & MultiSelection<T>);
 
 export function rangeFillStyle(value: number, min = 0, max = 100): CSSProperties {
   const span = max - min;
@@ -148,7 +155,7 @@ export function ChoiceMenu<T extends Value>(props: MenuProps<T> & { value: T | u
   return <Menu<T> {...props} multiple={false} />;
 }
 
-export function MultiChoiceMenu<T extends Value>(props: MenuProps<T> & { value: readonly T[]; onChange(next: T[]): void }) {
+export function MultiChoiceMenu<T extends Value>(props: MenuProps<T> & MultiSelection<T>) {
   return <Menu<T> {...props} multiple />;
 }
 
@@ -190,8 +197,10 @@ function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
   const t = useMessages(), id = useId(), trigger = useRef<HTMLButtonElement>(null);
   const [opening, setOpening] = useState<Opening>();
   const pointer = useRef('');
-  const summary = choices.filter(item => props.multiple ? props.value.includes(item.value) : props.value === item.value)
-    .map(item => item.triggerLabel ?? item.label).join(', ');
+  const selected = choices.filter(item => props.multiple ? props.value.includes(item.value) : props.value === item.value);
+  const summary = selected.map(item => item.triggerLabel ?? item.label).join(', ');
+  const custom = props.multiple && props.renderPanel;
+  const dismiss = () => setOpening(undefined);
   const unavailable = disabled || !choices.some(item => !item.disabled);
   useLayoutEffect(() => { if (unavailable) setOpening(undefined); }, [unavailable]);
   function show(touch: boolean, fromEnd = false) {
@@ -200,9 +209,9 @@ function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
   return <div className={'choice-menu' + (className ? ' ' + className : '')}>
     {props.shortLabel && !hideLabel && <span aria-hidden="true">{props.shortLabel}</span>}
     <span className={hideLabel || props.shortLabel ? 'sr-only' : undefined} id={id + '-label'}>{label}</span>
-    <button ref={trigger} type="button" className="choice-trigger" aria-haspopup="listbox" aria-expanded={!!opening}
+    <button ref={trigger} type="button" className="choice-trigger" aria-haspopup={custom ? 'dialog' : 'listbox'} aria-expanded={!!opening}
       aria-description={props.description} title={hideLabel && (triggerIcon || props.iconOnly) ? [label, summary].filter(Boolean).join(' · ') : undefined}
-      aria-controls={opening ? id : undefined} aria-labelledby={id + '-label ' + id + '-value'}
+      aria-controls={opening && !custom ? id : undefined} aria-labelledby={id + '-label ' + id + '-value'}
       aria-disabled={unavailable || undefined} tabIndex={unavailable ? -1 : 0} disabled={!choices.length}
       onPointerDown={event => { pointer.current = event.pointerType; }}
       onClick={event => show(event.detail > 0 && (pointer.current === 'touch' || pointer.current === 'pen'))}
@@ -214,13 +223,15 @@ function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
       {triggerIcon && <TriggerIcon name={triggerIcon} size={15} />}
       {!props.multiple && props.value !== undefined && props.renderIcon?.(props.value)}
       {props.inlineLabel && <span className="choice-kind" aria-hidden="true">{props.inlineLabel}</span>}
+      {props.multiple && selected.length > 1 && <bdi dir="ltr" className="choice-count" aria-hidden="true">{selected.length}/{choices.length}</bdi>}
       <span id={id + '-value'} className={props.iconOnly ? 'sr-only' : undefined} dir="auto">
         {summary || placeholder || t('common:choose')}{props.valueSuffix}
       </span>
       <Icon name={props.inlineLabel ? 'chevron-right' : 'down'} size={16} />
     </button>
-    {opening && !unavailable && <ChoicePanel id={id} source={props} trigger={trigger} opening={opening}
-      dismiss={() => setOpening(undefined)} />}
+    {opening && !unavailable && (props.multiple && custom
+      ? custom({ trigger, onClose: dismiss, onApply: props.onChange })
+      : <ChoicePanel id={id} source={props} trigger={trigger} opening={opening} dismiss={dismiss} />)}
   </div>;
 }
 

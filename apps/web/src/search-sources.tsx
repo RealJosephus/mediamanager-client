@@ -1,4 +1,5 @@
-import { accountChoices, type SourceName } from '@mediamanager/app-state/accounts';
+import { accountChoices } from '@mediamanager/app-state/accounts';
+import type { ConnectionSlot } from '@mediamanager/host-core';
 import { defaultSearchExclusions } from '@mediamanager/app-state/catalog';
 import { moveAlongRow, useButtonRail } from './catalog-rail';
 import { newLibraryId } from '@mediamanager/app-state/library';
@@ -7,6 +8,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Icon } from './icon';
+import { SourceSummary } from './source-summary';
 import { Confirmation, Modal } from './modal';
 import { AnchoredPopover, MultiChoiceMenu } from './selection-controls';
 
@@ -16,11 +18,11 @@ export interface LocalSearchItem {
   open(): void;
 }
 
-type FilterChoice<T extends string> = { value: T; label: string; badge?: string };
+type FilterChoice<T extends string> = { value: T; label: string; slot?: ConnectionSlot; index?: number };
 
-function SearchFilter<T extends string>({ title, trigger, choices, initial, defaults, active, manage, onApply, onClose }: {
+function SearchFilter<T extends string>({ title, trigger, choices, initial, defaults, active, manage, columns = 1, onApply, onClose }: {
   title: string; trigger: RefObject<HTMLButtonElement | null>; choices: FilterChoice<T>[];
-  initial: readonly T[]; defaults: readonly T[]; active?: FilterChoice<T>;
+  initial: readonly T[]; defaults?: readonly T[]; active?: FilterChoice<T>; columns?: 1 | 2;
   manage?: { create: boolean; editing: boolean; open(): void };
   onApply(values: T[]): void; onClose(): void;
 }) {
@@ -38,7 +40,7 @@ function SearchFilter<T extends string>({ title, trigger, choices, initial, defa
   }, [manage?.editing]);
   return <AnchoredPopover title={title} trigger={trigger} align="end" centerCompact className="search-filter"
     width={352} maxHeight={536} onClose={onClose} visible={!manage?.editing}
-    header={<><span>{title}</span><bdi dir="ltr" aria-live="polite">{selected.length} / {values.length}</bdi></>}
+    headerAction={<bdi dir="ltr" aria-live="polite">{selected.length} / {values.length}</bdi>}
     footer={<>
       <button type="button" className="secondary" onClick={onClose}>{t('common:cancel')}</button>
       <button type="button" className="primary" disabled={!selected.length} onClick={() => {
@@ -48,17 +50,16 @@ function SearchFilter<T extends string>({ title, trigger, choices, initial, defa
     <div className="scope-filter-actions">
       <button type="button" onClick={() => setDraft(values)}>{t('catalog:selectAll')}</button>
       <button type="button" onClick={() => setDraft([])}>{t('catalog:clearSelection')}</button>
-      <button type="button" title={manage && defaults.length ? t('catalog:followGroups') : undefined}
-        onClick={() => setDraft(defaults.length ? defaults : values)}>{t('catalog:default')}</button>
+      {defaults && <button type="button" title={manage && defaults.length ? t('catalog:followGroups') : undefined}
+        onClick={() => setDraft(defaults.length ? defaults : values)}>{t('catalog:default')}</button>}
     </div>
-    <div className="search-filter-options" data-columns={manage || choices.length === 1 ? 1 : 2}>
-      {choices.map(({ value, label, badge }) => {
+    <div className="search-filter-options" data-columns={choices.length === 1 ? 1 : columns}>
+      {choices.map(({ value, label, slot, index }) => {
         const checked = draft.includes(value);
-        return <button key={value} type="button" role="checkbox" aria-checked={checked}
+        return <button key={value} type="button" role="checkbox" aria-checked={checked} aria-label={label}
           onClick={() => setDraft(checked ? draft.filter(item => item !== value) : [...draft, value])}>
           <span className="search-check">{checked && <Icon name="check" size={14} />}</span>
-          {badge && <bdi dir="ltr" className="source-number" aria-hidden="true">{badge}</bdi>}
-          <bdi>{label}</bdi>
+          {slot ? <SourceSummary slot={slot} index={index} /> : <bdi>{label}</bdi>}
         </button>;
       })}
     </div>
@@ -90,16 +91,18 @@ export function SearchTypeFilter({ trigger, groups, excluded, onChange }: {
       <Icon name="filter" size={17} /><span>{single ?? label}</span>
       <bdi dir="ltr">{count}</bdi>
     </button>
-    {open && <SearchFilter title={label} trigger={trigger} initial={selected} onClose={() => show(false)}
+    {open && <SearchFilter title={label} trigger={trigger} columns={2} initial={selected} onClose={() => show(false)}
       choices={groups.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
       defaults={groups.filter(group => !defaultSearchExclusions.includes(group))}
       onApply={values => onChange([...excluded.filter(group => !groups.includes(group)), ...groups.filter(group => !values.includes(group))])} />}
   </>;
 }
 
-export function searchChoices(scope: ReturnType<typeof useSearchScope>, localLabel?: string) {
+export function searchChoices(scope: ReturnType<typeof useSearchScope>, slots: readonly ConnectionSlot[], localLabel?: string): FilterChoice<string>[] {
   return [
-    ...accountChoices(scope.searchable),
+    ...accountChoices(scope.searchable).map((choice, i) => ({
+      ...choice, slot: scope.searchable[i], index: scope.searchable.length > 1 ? slots.findIndex(slot => slot.slotId === choice.value) : undefined,
+    })),
     ...scope.sites.map(item => ({ value: workspaceSearchId(item.id), label: item.name })),
     ...(localLabel ? [{ value: localSearchId, label: localLabel }] : []),
   ];
@@ -135,7 +138,8 @@ export function SearchGroupEditor({ initial, scope, choices, close }: GroupProps
         <label className="catalog-filter-field">{t('catalog:name')}<input ref={input} autoComplete="off" maxLength={100} value={draft.name}
           disabled={busy} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
         <MultiChoiceMenu label={t('library:sources')} disabled={busy} choices={choices} value={draft.members}
-          onChange={members => setDraft({ ...draft, members: [...members] })} />
+          onChange={members => setDraft({ ...draft, members })}
+          renderPanel={panel => <SearchFilter {...panel} title={t('library:sources')} choices={choices} initial={draft.members} />} />
         {error && <p role="alert">{t('common:preferenceError')}</p>}
       </div>
       <footer className="catalog-filter-footer">
@@ -184,16 +188,13 @@ export function SearchGroupList({ scope, edit, onEmpty }: Pick<GroupProps, 'scop
   </>;
 }
 
-export function SearchSources({ trigger, scope, local, current, sourceName }: {
+export function SearchSources({ trigger, scope, local, current, slots }: {
   trigger: RefObject<HTMLButtonElement | null>; scope: ReturnType<typeof useSearchScope>;
-  local: boolean; current?: string; sourceName?: SourceName;
+  local: boolean; current?: string; slots: readonly ConnectionSlot[];
 }) {
   const t = useMessages(), [editing, edit] = useState(false), [draft, setDraft] = useState<SearchGroup>();
   const [open, show] = useState(false);
-  const choices = searchChoices(scope, local ? t('catalog:localFiles') : undefined).map(choice => {
-    const slot = scope.searchable.find(candidate => candidate.slotId === choice.value);
-    return { ...choice, badge: slot && scope.searchable.length > 1 ? sourceName?.(slot, 'badge') : undefined };
-  });
+  const choices = searchChoices(scope, slots, local ? t('catalog:localFiles') : undefined);
   const active = choices.find(option => option.value === current);
   const chips = useButtonRail<HTMLDivElement>(choices.length ? scope.groups.length : 0);
   const total = scope.selected.length + '/' + choices.length;

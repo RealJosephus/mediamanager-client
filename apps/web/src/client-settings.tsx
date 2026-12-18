@@ -205,7 +205,7 @@ export function ClientSettingsModal({
     }
   }
 
-  const groupChoices = searchChoices(searchScope, t('catalog:localFiles'));
+  const groupChoices = searchChoices(searchScope, slots, t('catalog:localFiles'));
 
   const navigation = (
     <nav className="mm-settings-sidebar" aria-label={t('home:settings')} onKeyDown={moveMenuFocus}>

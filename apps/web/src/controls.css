@@ -403,6 +403,7 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 }
 .choice-trigger[aria-disabled=true] { cursor: not-allowed; opacity: .5; }
 .choice-trigger span { flex: 1; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.choice-count { flex: none; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .choice-panel[open], .anchored-popover[open] {
   display: flex;
   flex-direction: column;

@@ -363,7 +363,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       <bdi aria-current="page" title={title}>{title}</bdi>
     </CatalogTabs>}
     {search ? <>
-      <SearchSources trigger={sourceButton} scope={scope} local={hasLocal} sourceName={home.sourceName} current={home.scope.merged ? undefined : home.scope.activeSlotId} />
+      <SearchSources trigger={sourceButton} scope={scope} local={hasLocal} slots={home.scope.slots} current={home.scope.merged ? undefined : home.scope.activeSlotId} />
       {direct.map(({ site, id, input }) => <button type="button" className="media-link-result" key={site.id}
         disabled={actions.busy || draft.trim() !== term || !shell.onOpenWorkspace}
         onClick={() => shell.onOpenWorkspace?.(site.id, input)}>
