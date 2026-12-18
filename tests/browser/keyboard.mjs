@@ -12,7 +12,7 @@ export async function checkKeyboardAccess(page, field) {
   await keyboard(288);
   await page.waitForFunction(() => {
     const field = document.activeElement;
-    const label = field.closest('label'), submit = field.form?.querySelector('button.primary');
+    const label = field.labels?.[0], submit = field.form?.querySelector('button.primary');
     if (!label || !submit) return false;
     const top = label.getBoundingClientRect(), bottom = submit.getBoundingClientRect();
     return bottom.bottom <= 280 && label.contains(document.elementFromPoint(top.x + 4, top.y + 4)) &&
