@@ -206,18 +206,15 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .danmaku-panel { font-size: 13px; color: var(--mm-ink); }
 .danmaku-panel > .setting-switch:has(small) { padding-block: 8px; align-items: flex-start; }
 .danmaku-panel > .setting-switch small { display: block; font-size: 13px; line-height: 1.5; margin-top: 6px; }
-.danmaku-matches { display: grid; gap: 2px; }
-.danmaku-matches > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.danmaku-matches button { min-height: 44px; font-size: 14px; border-radius: 10px; white-space: normal; overflow-wrap: anywhere; }
-.danmaku-matches > header button { margin-inline-end: -8px; padding-inline: 8px; color: var(--mm-ink-secondary); }
-.danmaku-matches > button {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: start;
-  margin-inline: -8px; padding: 10px 8px;
+.danmaku-matches { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.danmaku-matches > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
+.danmaku-matches > header button { margin-inline-end: -8px; }
+.danmaku-matches > .anchored-popover-item {
+  min-height: 44px; width: calc(100% + 16px); margin-inline: -8px; padding: 10px 8px;
+  font-size: 14px; white-space: normal; overflow-wrap: anywhere;
 }
-.danmaku-matches > button svg { flex: none; color: var(--mm-ink-secondary); }
-.danmaku-matches button:is(:hover, :focus-visible, [data-gamepad] :focus) { background: var(--mm-surface-3); outline: none; }
-.danmaku-matches button:is(:focus-visible, [data-gamepad] :focus) { background: var(--mm-ink); color: var(--mm-canvas); }
-.danmaku-matches button:is(:focus-visible, [data-gamepad] :focus) svg { color: inherit; }
+.danmaku-matches > button svg { flex: none; }
+.danmaku-matches > button:not([aria-current]) svg { opacity: .7; }
 .danmaku-mask-options { padding-inline-start: 16px; margin-block-end: 8px; }
 .danmaku-mask-options .setting-switch { min-height: 44px; padding-block: 7px; font-size: 14px; line-height: 1.4; }
 .danmaku-panel details.audio-options { display: block; margin: 0; min-width: 0; }
@@ -241,7 +238,9 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .danmaku-panel .danmaku-file input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .danmaku-file:has(:focus-visible) { box-shadow: inset 0 0 0 2px currentColor; }
 .danmaku-file:has(:disabled) { opacity: .5; }
-.danmaku-query { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 3fr); gap: 8px; align-items: end; }
+.danmaku-query { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.danmaku-query label { flex: 5 1 10em; }
+.danmaku-query label:last-child { flex: 3 1 8em; }
 .danmaku-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .danmaku-actions > :is(button, .danmaku-file) { flex: 1 1 max-content; min-width: 0; }
 .danmaku-actions > :is(button, .danmaku-file), .danmaku-form > button {
@@ -257,10 +256,13 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .danmaku-rules li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; overflow-wrap: anywhere; }
 .danmaku-panel [role=status], .danmaku-panel [role=alert] { margin: 0; padding-block: 4px; line-height: 1.5; }
 .danmaku-panel [role=alert] { color: var(--mm-status-err-fg); scroll-margin-block: 8px; }
-.danmaku-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.danmaku-status, .danmaku-status > div { display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 12px; }
+.danmaku-status:empty { display: none; }
+.danmaku-status > div { width: 100%; }
 .danmaku-status bdi { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .danmaku-status span { flex: none; color: var(--mm-ink-secondary); }
-.danmaku-status button { min-height: 44px; flex: none; }
+.danmaku-status .secondary { min-height: 44px; flex: none; }
+.danmaku-panel button[aria-disabled=true] { cursor: wait; }
 .ass-surface { position: absolute; inset: 0; margin: auto; pointer-events: none; }
 .bitmap-subtitles { position: absolute; inset: 0; margin: auto; overflow: hidden; pointer-events: none; }
 .bitmap-subtitles canvas { position: absolute; }

@@ -160,6 +160,18 @@ export function MultiChoiceMenu<T extends Value>(props: MenuProps<T> & MultiSele
   return <Menu<T> {...props} multiple />;
 }
 
+/** Keep the player and the page fixed when opening a group or following a list of results. */
+export function revealPlayerSection(section: HTMLElement, align: 'auto' | 'start' | 'nearest' = 'auto') {
+  const body = section.closest<HTMLElement>('[data-player-drawer=open] > [data-group]');
+  if (!body?.clientHeight || !section.getClientRects().length) return;
+  const bounds = section.getBoundingClientRect(), viewport = body.getBoundingClientRect();
+  if (align !== 'start' && bounds.top >= viewport.top && bounds.bottom <= viewport.bottom) return;
+  const scale = viewport.height / body.offsetHeight;
+  if (!scale) return;
+  body.scrollTop += align === 'nearest' && bounds.top >= viewport.top
+    ? (bounds.bottom - viewport.bottom) / scale + 6 : (bounds.top - viewport.top) / scale - 6;
+}
+
 export function PlaybackOptions({ ref, label, name, onOpen, children }: {
   ref?: RefObject<HTMLDetailsElement | null>; label: string; name?: string; onOpen?(): void; children: ReactNode;
 }) {
@@ -180,10 +192,7 @@ export function PlaybackOptions({ ref, label, name, onOpen, children }: {
     const section = event.currentTarget;
     if (!section.open) return;
     onOpen?.();
-    const body = section.closest<HTMLElement>('.player-drawer > [data-group]');
-    if (!body?.clientHeight) return;
-    const bounds = section.getBoundingClientRect(), viewport = body.getBoundingClientRect();
-    if (bounds.top < viewport.top || bounds.bottom > viewport.bottom) body.scrollTop += bounds.top - viewport.top - 6;
+    revealPlayerSection(section);
   }}>
     <summary>{label}<Icon name="down" size={16} /></summary>
     {children}

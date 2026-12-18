@@ -32,6 +32,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
     + '<d p="8,4,25,65280,0,0,user,2">LATER COMMENT</d></i>';
   const title = 'Night Sky';
   const requests = [], proxyRequests = [];
+  let recovered = false;
   const service = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type,x-appid,x-signature,x-timestamp');
@@ -54,11 +55,14 @@ test('real playback renders XML at the media clock, matches a file, selects an e
     res.setHeader('Content-Type', 'application/json');
     if (url.pathname === root + 'match') {
       const { fileName } = requests.at(-1).body;
-      if (fileName === 'Broken') return res.writeHead(503).end();
+      if (fileName === 'Broken' && !recovered) return res.writeHead(503).end();
       if (fileName === 'Verified') return res.end(JSON.stringify({ isMatched: true, matches: [
         { episodeId: 32, animeTitle: fileName, episodeTitle: 'Pilot' },
       ] }));
       return res.end(JSON.stringify({ isMatched: false, matches: [] }));
+    }
+    if (url.pathname === root + 'search/episodes' && url.searchParams.get('anime') === 'Empty') {
+      return res.end(JSON.stringify({ animes: [] }));
     }
     if (url.pathname === root + 'search/episodes') return res.end(JSON.stringify({ animes: [
         { animeTitle: title, episodes: Array.from({ length: 13 }, (_, i) => ({ episodeId: i + 31, episodeTitle: 'Episode ' + (i + 1) })) },
@@ -191,8 +195,10 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   assert.equal(await panel.getByLabel('Application secret').inputValue(), '');
   await proxy.fill(service + '/cors/');
   await panel.getByRole('button', { name: 'Search episodes' }).click();
-  await panel.getByRole('button', { name: /Choose an episode/ }).click();
-  await panel.getByRole('option', { name: title + ' · Pilot' }).click();
+  const pilot = panel.getByRole('button', { name: title + ' · Pilot', exact: true });
+  await pilot.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  await pilot.and(page.locator('[aria-current=true]')).waitFor();
   await panel.getByText('1 comment', { exact: true }).waitFor();
   assert.equal(proxyRequests.length, 2);
   for (const { headers } of proxyRequests) {
@@ -204,7 +210,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   assert.equal(proxyRequests.length, 2);
   await panel.getByLabel('Application secret').fill('fixture-secret');
   await panel.getByRole('button', { name: 'Search episodes' }).click();
-  await panel.getByRole('button', { name: /Choose an episode/ }).waitFor();
+  await pilot.and(page.locator(':focus')).waitFor();
   const signed = proxyRequests.at(-1).headers;
   assert.equal(signed['x-appid'], 'proxy-app');
   assert.equal(signed['x-signature'], createHash('sha256')
@@ -216,16 +222,16 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await panel.getByLabel('Server API token').fill('local-token');
   await panel.getByRole('button', { name: 'Match this file' }).click();
   await panel.getByRole('button', { name: 'More episodes' }).click();
-  await panel.getByRole('button', { name: /Choose an episode/ }).click();
-  await panel.getByRole('option', { name: title + ' · Episode 13' }).waitFor();
-  await page.keyboard.press('Escape');
+  const episode = n => panel.getByRole('button', { name: title + ' · Episode ' + n, exact: true });
+  await episode(13).and(page.locator(':focus')).waitFor();
   await panel.getByRole('button', { name: 'Previous episodes' }).click();
-  await panel.getByRole('button', { name: /Choose an episode/ }).click();
+  await episode(1).and(page.locator(':focus')).waitFor();
   assert.equal(requests.length, 2);
   assert.equal(requests[0].body.fileHash, createHash('md5').update(media).digest('hex'));
   assert.equal(requests[0].body.fileSize, media.length);
   assert.deepEqual(requests[1].query, { anime: title });
-  await panel.getByRole('option', { name: title + ' · Episode 2' }).click();
+  await episode(2).click();
+  await episode(2).and(page.locator('[aria-current=true]')).waitFor();
   await panel.getByText('1 comment', { exact: true }).waitFor();
   assert.equal(requests[2].path, '/configured/api/v1/local-token/api/v2/comment/32');
   await filters.click();
@@ -300,11 +306,13 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   // A new playback has no in-memory selection. A lookup never opens the drawer by itself.
   async function replay(fileName, companions = []) {
     await page.reload();
-    await page.getByLabel('Media files').setInputFiles([{ name: fileName + '.webm', mimeType: 'video/webm', buffer: media }, ...companions]);
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Choose files' }).click();
+    await (await chooser).setFiles([{ name: fileName + '.webm', mimeType: 'video/webm', buffer: media }, ...companions]);
     await page.getByRole('button', { name: 'Start playback' }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
   }
-  const pending = panel.locator('.danmaku-matches');
+  const pending = panel.locator(':scope > .danmaku-matches');
   const closed = stage.locator('[data-player-drawer=closed]');
   await replay(title);
   await pending.waitFor({ state: 'attached' });
@@ -333,8 +341,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await panel.getByText('Find comments online', { exact: true }).click();
   assert.equal(await panel.getByLabel('Server URL').inputValue(), service + '/configured');
   await panel.getByRole('button', { name: 'Search episodes' }).click();
-  await panel.getByRole('button', { name: /Choose an episode/ }).click();
-  await panel.getByRole('option', { name: title + ' · Episode 2' }).click();
+  await episode(2).click();
   await panel.getByText('1 comment', { exact: true }).waitFor();
   assert.equal(await layer.evaluate(el => getComputedStyle(el).opacity), '0.8');
   assert.equal(requests.length, 3);
@@ -362,7 +369,34 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   assert.equal(await layer.count(), 0);
   await openPanel(page, 'comments');
   await failed.waitFor();
-  await panel.getByRole('button', { name: 'Retry' }).waitFor();
+  const retry = panel.getByRole('button', { name: 'Retry' });
+  const attempts = () => requests.filter(request => request.body.fileName === 'Broken').length;
+  assert.equal(attempts(), 1);
+  await retry.press('Enter');
+  await retry.and(page.locator(':focus[aria-disabled=false]')).waitFor();
+  await failed.waitFor();
+  assert.equal(attempts(), 2);
+  recovered = true;
+  await page.keyboard.press('Enter');
+  await episode(1).and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  const alert = pending.getByRole('alert');
+  await alert.waitFor();
+  assert.equal(await episode(1).getAttribute('aria-describedby'), await alert.getAttribute('id'));
+  await episode(1).and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowDown');
+  await episode(2).and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  await closed.waitFor({ state: 'attached' });
+  await layer.waitFor();
+  await openPanel(page, 'comments');
+  await panel.getByText('Find comments online', { exact: true }).click();
+  await searchTitle.fill('Empty');
+  await searchTitle.press('Enter');
+  await panel.locator('details[open]').getByText('No matching episodes. Try another title.').waitFor();
+  await panel.getByRole('button', { name: 'Search episodes' }).and(page.locator(':focus')).waitFor();
+  await panel.locator('.danmaku-status').getByText(title + ' · Episode 2').waitFor();
+  assert.ok(await layer.isVisible());
   const commentFile = (name, value = xml) => ({ name, mimeType: 'text/xml', buffer: Buffer.from(value) });
   await replay('Harbour', [commentFile('Harbour.xml'), commentFile('Harbour.1.xml')]);
   await openPanel(page, 'comments');
@@ -446,8 +480,7 @@ test('real playback renders XML at the media clock, matches a file, selects an e
           await controls.getByLabel('Application secret').fill('fixture-secret');
         }
         await controls.getByRole('button', { name: 'Search episodes' }).click();
-        await controls.getByRole('button', { name: /Choose an episode/ }).click();
-        await controls.getByRole('option', { name: title + ' · Episode 1' }).click();
+        await controls.getByRole('button', { name: title + ' · Episode 1', exact: true }).click();
         await controls.getByText('1 comment', { exact: true }).waitFor();
       }
       assert.equal(delivered.length, 1);

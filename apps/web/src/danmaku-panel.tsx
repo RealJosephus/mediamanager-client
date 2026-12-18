@@ -1,18 +1,18 @@
-import { pluginLabel } from '@mediamanager/i18n';
 import { useClosePlayerPanel, usePlayerAction } from './player-panels';
 import { automaticCommentMatch, commentMaskMode, commentWrites, danmakuError as errorKey } from '@mediamanager/app-state/danmaku';
 import { usePlaybackPluginRevision } from './playback-plugin-events';
-import { i18n, type MessageKey } from '@mediamanager/i18n';
+import { i18n, pluginLabel, type MessageKey } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { RegisteredPluginStatus } from '@mediamanager/host-core';
 import { pluginInputValues, restoreSchemaValues, type DanmakuComment, type DanmakuFingerprint,
   type DanmakuMatch, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
-import { useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { openPluginWorker } from './library-source';
 import type { LibraryHost } from './library-host-port';
 import { PluginFields, type PluginFieldValues } from './plugin-fields';
 import { Icon } from './icon';
-import { ChoiceMenu, PlaybackOptions, SettingSwitch } from './selection-controls';
+import { IconButton } from './library-heading';
+import { ChoiceMenu, moveMenuFocus, PlaybackOptions, revealPlayerSection, SettingSwitch } from './selection-controls';
 import { DanmakuLayer } from './video-mask-controls';
 import { DanmakuHeatmap } from './danmaku-heatmap';
 import type { CommentClock } from './danmaku-layout';
@@ -20,7 +20,7 @@ import { useDanmakuPreference } from './danmaku-preference';
 import type { PreferenceStore } from '@mediamanager/app-state/preferences';
 import type { LevelController } from '@mediamanager/app-state/playback-levels';
 import type { MaskFrameSource } from './video-mask-plan';
-import { CommentAlert, DanmakuDelay, DanmakuFile, DanmakuFilters, initialDanmakuSettings, type DanmakuSettings } from './danmaku-filters';
+import { CommentFeedback, DanmakuDelay, DanmakuFile, DanmakuFilters, initialDanmakuSettings, type DanmakuSettings } from './danmaku-filters';
 
 type ClockSample = { time: number; paused: boolean; ended: boolean; buffering?: boolean };
 interface PlaybackComments {
@@ -39,7 +39,41 @@ interface PlaybackComments {
   readFingerprint?(): Promise<Pick<DanmakuFingerprint, 'prefixMd5' | 'fileSizeBytes'>>;
 }
 
-type ErrorSource = 'online' | 'file' | 'panel';
+type CommentRequest = { source: 'online' | 'file' | 'panel' | 'retry' | 'match'; id?: string };
+type CommentError = CommentRequest & { message: MessageKey };
+const pageSize = 12;
+
+function DanmakuMatches({ list, page, matches, selected, request, error, dismiss, choose, changePage }: {
+  list: RefObject<HTMLElement | null>; page: number; matches: readonly DanmakuMatch[]; selected?: string;
+  request?: CommentRequest; error?: CommentError; dismiss?(): void;
+  choose(match: DanmakuMatch, button: HTMLButtonElement): void; changePage(page: number, button: HTMLButtonElement): void;
+}) {
+  const t = useMessages(), alert = useId();
+  return <section ref={list} className="danmaku-matches" aria-label={t('danmaku:chooseMatch')}
+    aria-busy={!!request} onKeyDown={moveMenuFocus}>
+    <header>
+      <strong>{t('danmaku:chooseMatch')}</strong>
+      {dismiss && <IconButton icon="close" label={t('danmaku:noneOfThese')} disabled={!!request} onClick={dismiss} />}
+    </header>
+    {matches.slice(page, page + pageSize).map(match => {
+      const current = selected === match.id, loading = request?.id === match.id, failed = error?.id === match.id;
+      return <Fragment key={match.id}>
+        <button type="button" className="anchored-popover-item" data-match="" aria-current={current || undefined}
+          aria-disabled={!!request} aria-busy={loading} aria-describedby={failed ? alert : undefined}
+          onClick={event => { if (!request) choose(match, event.currentTarget); }}>
+          <bdi>{match.label}</bdi>
+          <Icon name={failed || loading ? 'reload' : current ? 'check' : 'chevron-right'} size={16} />
+        </button>
+        {loading && <p role="status">{t('danmaku:loading')}</p>}
+        {failed && <CommentFeedback id={alert}>{t(error.message)}</CommentFeedback>}
+      </Fragment>;
+    })}
+    {page > 0 && <button className="anchored-popover-item" type="button" disabled={!!request}
+      onClick={event => changePage(page - pageSize, event.currentTarget)}>{t('danmaku:previousMatches')}</button>}
+    {page + pageSize < matches.length && <button className="anchored-popover-item" type="button" disabled={!!request}
+      onClick={event => changePage(page + pageSize, event.currentTarget)}>{t('danmaku:moreMatches')}</button>}
+  </section>;
+}
 
 interface CurrentSelection {
   pluginId?: string;
@@ -53,7 +87,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
   readSidecar, readFingerprint, selection }: PlaybackComments & { selection: RefObject<CurrentSelection> }) {
   const t = useMessages(), client = useRef<ReturnType<typeof openPluginWorker>>(null);
   const closePanel = useClosePlayerPanel(), group = useId();
-  const [choosing, setChoosing] = useState(false), [automaticError, setAutomaticError] = useState<MessageKey>();
+  const [choosing, setChoosing] = useState(false), [automaticStatus, setAutomaticStatus] = useState<MessageKey>();
   const [plugins, setPlugins] = useState<RegisteredPluginStatus[]>([]), [plugin, setPlugin] = useState<RegisteredPluginStatus>();
   const [writes] = useState(commentWrites);
   const [saveError, setSaveError] = useState(false);
@@ -63,7 +97,9 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
   const [episode, setEpisode] = useState(fingerprint.episodeNumber?.toString() ?? '');
   const [selected, setSelected] = useState<string>(), [comments, setComments] = useState<readonly DanmakuComment[]>();
   const [settings, setSettings] = useState(selection.current.settings);
-  const [busy, setBusy] = useState(true), [error, setError] = useState<{ source: ErrorSource; message: MessageKey }>();
+  const [request, setRequest] = useState<CommentRequest | undefined>({ source: 'panel' });
+  const [error, setError] = useState<CommentError>();
+  const busy = !!request;
   const [rendererFailed, setRendererFailed] = useState(false);
   const locked = useRef(true);
   const sample = typeof clock === 'function' ? undefined : clock;
@@ -91,7 +127,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
     if (client.current !== worker) return;
     const fields = restoreSchemaValues(next.manifest.uiSchema, saved);
     setSaveError(false); setPlugin(next); setValues(fields); setComments(undefined); setMatches(undefined); setSelected(undefined);
-    setPage(0); setChoosing(false); setAutomaticError(undefined);
+    setPage(0); setChoosing(false); setAutomaticStatus(undefined);
     if (selection.current.pluginId !== next.id) {
       const previous = await worker.call('commentSettings').catch(() => {
         if (client.current === worker) setSaveError(true);
@@ -127,7 +163,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
   useLayoutEffect(() => {
     let worker: ReturnType<typeof openPluginWorker>;
     try { worker = openPluginWorker(host); }
-    catch { setBusy(false); setError({ source: 'panel', message: 'danmaku:unavailable' }); return; }
+    catch { setRequest(undefined); setError({ source: 'panel', message: 'danmaku:unavailable' }); return; }
     client.current = worker;
     async function initialize() {
       const available = await worker.call('listDanmakuPlugins');
@@ -137,19 +173,19 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
       if (next) await activate(worker, next);
       else setError({ source: 'panel', message: 'danmaku:unavailable' });
     }
-    void initialize().catch(reason => { if (client.current === worker) setAutomaticError(errorKey(reason)); }).finally(() => {
-      if (client.current === worker) { locked.current = false; setBusy(false); }
+    void initialize().catch(reason => { if (client.current === worker) setAutomaticStatus(errorKey(reason)); }).finally(() => {
+      if (client.current === worker) { locked.current = false; setRequest(undefined); }
     });
     return () => { client.current = null; void writes.flush().then(worker.close); };
   }, [host, scope]);
 
-  function run(action: (worker: ReturnType<typeof openPluginWorker>) => Promise<void>, source: ErrorSource = 'panel') {
+  function run(action: (worker: ReturnType<typeof openPluginWorker>) => Promise<void>, source: CommentRequest['source'] = 'panel', id?: string) {
     const worker = client.current;
     if (!worker || locked.current) return;
     locked.current = true;
-    setBusy(true); setError(undefined); setAutomaticError(undefined);
-    void action(worker).catch(reason => { if (client.current === worker) setError({ source, message: errorKey(reason) }); }).finally(() => {
-      if (client.current === worker) { locked.current = false; setBusy(false); }
+    setRequest({ source, id }); setError(undefined); setAutomaticStatus(undefined);
+    void action(worker).catch(reason => { if (client.current === worker) setError({ source, id, message: errorKey(reason) }); }).finally(() => {
+      if (client.current === worker) { locked.current = false; setRequest(undefined); }
     });
   }
 
@@ -176,6 +212,10 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
     if (worker !== client.current) return;
     const result = await worker.call('findDanmaku', { ...fp, ...info }, fields, method, method === 'match' ? media : undefined);
     if (worker !== client.current) return;
+    if (automatic && !result.matches.length) {
+      setAutomaticStatus('danmaku:noMatches');
+      return;
+    }
     setPage(0); setMatches(result.matches);
     const match = automaticCommentMatch(result);
     if (match) await load(worker, match, undefined, fields);
@@ -183,14 +223,11 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
   }
   async function matchAutomatically(worker: ReturnType<typeof openPluginWorker>, fields: SourcePluginFieldValues) {
     try { await lookup(worker, 'match', fields, true); }
-    catch (reason) { if (client.current === worker) setAutomaticError(errorKey(reason)); }
-  }
-  function find(method: 'search' | 'match') {
-    run(worker => lookup(worker, method, serviceValues(), false), 'online');
+    catch (reason) { if (client.current === worker) setAutomaticStatus(errorKey(reason)); }
   }
   function changeQuery() {
     setMatches(undefined); setSelected(undefined);
-    if (error?.source === 'online') setError(undefined);
+    if (error?.source === 'online' || error?.source === 'match') setError(undefined);
   }
   function updateSettings(next: DanmakuSettings) {
     const update = () => {
@@ -207,41 +244,56 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
     });
   }
 
-  const choices = useRef<HTMLElement>(null);
+  const choices = useRef<HTMLElement>(null), status = useRef<HTMLDivElement>(null);
+  const follow = useRef<HTMLButtonElement>(null);
+  function followResults(button: HTMLButtonElement) {
+    button.focus({ preventScroll: true });
+    follow.current = button;
+  }
   useLayoutEffect(() => {
-    const section = choices.current?.closest<HTMLElement>('[data-group]');
-    if (section) section.scrollTop = 0;
-  }, [choosing, page]);
-  // The drawer stays mounted while closed. Pending choices never open it or take focus during playback.
-  if (choosing && matches?.length) return <section ref={choices} className="danmaku-matches" aria-label={t('danmaku:chooseMatch')}>
-    <header>
-      <strong>{t('danmaku:chooseMatch')}</strong>
-      <button type="button" onClick={() => { setChoosing(false); setMatches(undefined); closePanel?.(); }}>
-        {t('danmaku:noneOfThese')}
-      </button>
-    </header>
-    {matches.slice(page, page + 12).map(match => <button key={match.id} type="button" disabled={busy}
-      onClick={() => { setChoosing(false); closePanel?.(); run(worker => load(worker, match)); }}>
-      <bdi>{match.label}</bdi><Icon name="chevron-right" size={16} />
-    </button>)}
-    {!!page && <button type="button" onClick={() => setPage(page - 12)}>{t('danmaku:previousMatches')}</button>}
-    {page + 12 < matches.length && <button type="button" onClick={() => setPage(page + 12)}>{t('danmaku:moreMatches')}</button>}
-  </section>;
+    const origin = follow.current;
+    if (!origin || busy) return;
+    follow.current = null;
+    // The drawer stays mounted during playback. Only follow a request the viewer is still using.
+    if (error || matches?.length === 0 || document.activeElement !== origin && document.activeElement !== document.body) return;
+    const list = choices.current;
+    const target = list?.querySelector<HTMLElement>('[data-match]') ?? status.current;
+    if (!target?.getClientRects().length || !target.closest('[data-player-drawer=open]')) return;
+    revealPlayerSection(list ?? target, list ? 'start' : 'nearest');
+    if (list || !origin.isConnected) target.focus({ preventScroll: true });
+  }, [busy, page, matches, error]);
+
+  const results = matches?.length ? <DanmakuMatches list={choices} page={page} matches={matches} selected={selected}
+    request={request} error={error} dismiss={choosing ? () => { setChoosing(false); setMatches(undefined); closePanel?.(); } : undefined}
+    changePage={(next, button) => { followResults(button); setPage(next); }}
+    choose={(match, button) => {
+      button.focus({ preventScroll: true });
+      run(async worker => {
+        await load(worker, match);
+        if (!choosing || worker !== client.current) return;
+        setChoosing(false);
+        if (button.getClientRects().length && button.closest('[data-player-drawer=open]')) closePanel?.();
+      }, 'match', match.id);
+    }} /> : null;
+  if (choosing && results) return results;
   const { file, match } = selection.current;
   const files = sidecars && sidecars.length > 1 ? file && !sidecars.includes(file) ? [...sidecars, file] : sidecars : undefined;
   const sourceLabel = match?.label ?? (files ? undefined : file?.name);
   return <>
-    {busy ? <p role="status">{t('danmaku:loading')}</p>
-      : comments && <div className="danmaku-status" role="status">
-        {sourceLabel && <bdi title={sourceLabel}>{sourceLabel}</bdi>}
-        <span>{t('danmaku:loaded', { count: comments.length })}</span>
-      </div>}
-    {automaticError && <div className="danmaku-status">
-      <p role="status">{t(automaticError)}</p>
-      {plugin && automaticError === 'danmaku:failed' && <button type="button" className="secondary" disabled={busy}
-        onClick={() => run(worker => matchAutomatically(worker, serviceValues()))}>{t('common:retry')}</button>}
-    </div>}
-    {!busy && matches?.length === 0 && <p role="status">{t('danmaku:noMatches')}</p>}
+    <div ref={status} className="danmaku-status" tabIndex={-1}>
+      {request && request.source !== 'match' && request.source !== 'online' ? <p role="status">{t('danmaku:loading')}</p>
+        : automaticStatus ? <p role="status">{t(automaticStatus)}</p>
+        : comments && <div role="status">
+          {sourceLabel && <bdi title={sourceLabel}>{sourceLabel}</bdi>}
+          <span>{t('danmaku:loaded', { count: comments.length })}</span>
+        </div>}
+      {plugin && (automaticStatus === 'danmaku:failed' || request?.source === 'retry') &&
+        <button type="button" className="secondary" aria-disabled={busy} onClick={event => {
+          if (busy) return;
+          followResults(event.currentTarget);
+          run(worker => matchAutomatically(worker, serviceValues()), 'retry');
+        }}>{t('common:retry')}</button>}
+    </div>
     {plugins.length > 1 && <ChoiceMenu label={t('danmaku:provider')} value={plugin?.id} disabled={busy}
       choices={plugins.map(p => ({ value: p.id, label: pluginLabel(p.manifest) }))}
       onChange={id => { const next = plugins.find(p => p.id === id); if (next) run(worker => activate(worker, next)); }} />}
@@ -257,13 +309,16 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
         if (!xml) throw new Error('xml');
         await load(worker, undefined, xml);
       }, 'file')}>{t('danmaku:sidecar')}</button>}
-      {error?.source === 'file' && <CommentAlert>{t(error.message)}</CommentAlert>}
+      {error?.source === 'file' && <CommentFeedback>{t(error.message)}</CommentFeedback>}
       <DanmakuDelay key={plugin.id} settings={settings} busy={busy} onChange={updateSettings} />
       <PlaybackOptions name={group} label={t('danmaku:online')}>
         <form className="danmaku-form" onSubmit={event => {
           event.preventDefault();
+          if (busy) return;
           const submitter = (event.nativeEvent as SubmitEvent).submitter;
-          find(submitter?.getAttribute('value') === 'match' ? 'match' : 'search');
+          if (submitter instanceof HTMLButtonElement) followResults(submitter);
+          const method = submitter?.getAttribute('value') === 'match' ? 'match' : 'search';
+          run(worker => lookup(worker, method, serviceValues(), false), 'online');
         }}>
           {schema && <PluginFields key={plugin.id} scope={plugin.id + '/' + scope} schema={schema} locale={i18n.resolvedLanguage ?? i18n.language}
             values={values} busy={busy} change={(id, value) => {
@@ -276,22 +331,18 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
               onChange={event => { setEpisode(event.target.value); changeQuery(); }} /></label>
           </div>
           <div className="danmaku-actions">
-            <button type="submit" className="primary" disabled={busy}>{t('danmaku:search')}</button>
-            <button type="submit" value="match" className="secondary" disabled={busy}>{t(media || readFingerprint ? 'danmaku:match' : 'danmaku:matchDetails')}</button>
+            <button type="submit" className="primary" aria-disabled={busy}>{t('danmaku:search')}</button>
+            <button type="submit" value="match" className="secondary" aria-disabled={busy}>{t(media || readFingerprint ? 'danmaku:match' : 'danmaku:matchDetails')}</button>
           </div>
         </form>
-        {error?.source === 'online' && <CommentAlert>{t(error.message)}</CommentAlert>}
-        {!!matches?.length && <ChoiceMenu label={t('danmaku:chooseMatch')} value={selected} disabled={busy}
-          choices={matches.slice(page, page + 12).map(row => ({ value: row.id, label: row.label }))}
-          onChange={id => { const match = matches.find(row => row.id === id); if (match) run(worker => load(worker, match), 'online'); }} />}
-        {page > 0 && !!matches?.length && <button className="secondary" disabled={busy}
-          onClick={() => setPage(page - 12)}>{t('danmaku:previousMatches')}</button>}
-        {matches && page + 12 < matches.length && <button className="secondary" disabled={busy}
-          onClick={() => setPage(page + 12)}>{t('danmaku:moreMatches')}</button>}
+        {request?.source === 'online' && <CommentFeedback role="status">{t('danmaku:loading')}</CommentFeedback>}
+        {error?.source === 'online' && <CommentFeedback>{t(error.message)}</CommentFeedback>}
+        {!busy && matches?.length === 0 && <CommentFeedback role="status">{t('danmaku:noMatches')}</CommentFeedback>}
+        {results}
       </PlaybackOptions>
       {saveError && <p role="alert">{t('danmaku:saveFailed')}</p>}
     </>}
-    {error?.source === 'panel' && <CommentAlert>{t(error.message)}</CommentAlert>}
+    {error?.source === 'panel' && <CommentFeedback>{t(error.message)}</CommentFeedback>}
     {rendererFailed && <p role="alert">{t('danmaku:rendererError')}</p>}
     {plugin && <DanmakuFilters key={plugin.id} group={group} settings={settings} busy={busy} onChange={updateSettings} />}
     {!!comments?.length && stage.current && <DanmakuHeatmap stage={stage.current} comments={comments}

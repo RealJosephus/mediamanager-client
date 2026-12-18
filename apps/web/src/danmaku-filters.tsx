@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useMessages } from '@mediamanager/i18n/react';
 import { ruleFileLimit, type DanmakuFilterRule } from '@mediamanager/plugin-sdk';
-import { ChoiceMenu, PlaybackDelay, PlaybackOptions, SettingSwitch } from './selection-controls';
+import { ChoiceMenu, PlaybackDelay, PlaybackOptions, revealPlayerSection, SettingSwitch } from './selection-controls';
 import { Icon } from './icon';
 import { IconButton } from './library-heading';
 import { Confirmation } from './modal';
@@ -14,13 +14,13 @@ interface SettingsProps {
   settings: DanmakuSettings; busy: boolean; onChange(next: DanmakuSettings): void;
 }
 
-export function CommentAlert({ id, children }: { id?: string; children: string }) {
-  const error = useRef<HTMLParagraphElement>(null);
+export function CommentFeedback({ id, role = 'alert', children }: { id?: string; role?: 'alert' | 'status'; children: string }) {
+  const message = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
-    const node = error.current;
-    if (node?.clientHeight && node.closest('[data-player-drawer=open]')) node.scrollIntoView({ block: 'nearest' });
+    const node = message.current;
+    if (node) revealPlayerSection(node, 'nearest');
   }, [children]);
-  return <p ref={error} id={id} role="alert">{children}</p>;
+  return <p ref={message} id={id} role={role}>{children}</p>;
 }
 
 export function DanmakuFile({ label, accept, busy, onSelect }: {
@@ -140,7 +140,7 @@ export function DanmakuFilters({ settings, busy, group, onChange }: SettingsProp
           : <label>{t('danmaku:pattern')}<input ref={field} value={pattern} maxLength={256} readOnly={busy}
             aria-invalid={invalid} aria-describedby={invalid ? errorId : undefined} enterKeyHint="done"
             inputMode={kind === 'below-level' ? 'numeric' : 'text'} onChange={event => changePattern(event.currentTarget.value)} /></label>}
-        {invalid && <CommentAlert id={errorId}>{t('danmaku:invalidFilter')}</CommentAlert>}
+        {invalid && <CommentFeedback id={errorId}>{t('danmaku:invalidFilter')}</CommentFeedback>}
         <button type="submit" className="secondary" disabled={busy || !pattern.trim()}>
           <Icon name="plus" size={17} />{t('danmaku:addRule')}
         </button>
@@ -161,7 +161,7 @@ export function DanmakuFilters({ settings, busy, group, onChange }: SettingsProp
           <Icon name="download" size={17} />{t('danmaku:export')}
         </button>
       </div>
-      {importError && <CommentAlert>{importError}</CommentAlert>}
+      {importError && <CommentFeedback>{importError}</CommentFeedback>}
     </PlaybackOptions>
     {preview && <Confirmation title={t('danmaku:import')} onCancel={() => setPreview(undefined)} busy={busy}
       action={{ label: t('danmaku:applyImport'), run: () => {
