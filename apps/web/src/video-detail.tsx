@@ -462,7 +462,7 @@ export function TrackPicker({ movie, value, change, disabled }: {
           <Icon name="volume" size={16} /><span><span className="sr-only">{label} </span>{single.label}</span>
         </span>;
       }
-      return <ChoiceMenu<number> key={kind} label={label} hideLabel triggerIcon={audio ? 'volume' : 'subtitles'}
+      return <ChoiceMenu<number> key={kind} className="track-menu" label={label} hideLabel triggerIcon={audio ? 'volume' : 'subtitles'}
         value={value[kind] ?? -2} disabled={disabled} choices={choices}
         onChange={next => change({ [kind]: next === -2 ? undefined : next })} />;
     })}

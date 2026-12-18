@@ -14,7 +14,7 @@ import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { sourceTracks } from './source-tracks';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, videoOutputNotice } from '@mediamanager/i18n';
-import { diagnosticId, episodeHeading, playbackFailureText, playbackLogo, serverStreamFallback, streamMetrics } from '@mediamanager/app-state/video';
+import { diagnosticId, episodeHeading, playbackFailureText, playbackLogo, serverStreamFallback, streamMetrics, type TrackLabel } from '@mediamanager/app-state/video';
 import { applyDecoderTracks, deviceTrackPreferences } from '@mediamanager/i18n/react';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
@@ -85,7 +85,7 @@ export interface NetworkPlayback {
   failed?(reason?: unknown, delays?: TrackDelays, levels?: PlaybackLevels): void;
   localRecovery?: import('@mediamanager/app-state/playback-recovery').LocalRecovery;
   stream: LibraryStream;
-  subtitleTitles?: ReadonlyMap<number, string>;
+  subtitleLabels?: ReadonlyMap<number, TrackLabel>;
   refreshStream?(id: string, deadline: number): Promise<LibraryStream>;
   position: number;
   paused?: boolean;
@@ -768,7 +768,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
         timeline={timeline} onChapters={setLocalChapters}
         bookChapters={network?.chapters} hideChapters={network?.hideChapters}
         libraryAudio={audioControls} external={network?.stream.externalSubtitles}
-        stream={network?.stream} subtitleTitles={network?.subtitleTitles}
+        stream={network?.stream} subtitleLabels={network?.subtitleLabels}
         attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined}>
         {actions => <PlayerOsd {...transport}
           header={{

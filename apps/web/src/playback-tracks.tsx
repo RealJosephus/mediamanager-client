@@ -1,4 +1,5 @@
 import { delayLimitMs, useTrackDelay } from '@mediamanager/app-state/track-delay';
+import type { TrackLabel } from '@mediamanager/app-state/video';
 import { mediaLanguageName, mediaLanguageTitle, mediaTrackLabel, orderMediaTracks } from '@mediamanager/i18n';
 import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
 import { audioTrackLabel, type FilePlayback } from './file-player';
@@ -30,7 +31,7 @@ export function PlaybackTrackMenu({ kind, tracks, value, disabled, off = -1, onC
 }) {
   const t = useMessages(), audio = kind === 'audio';
   const choices = orderMediaTracks(tracks, kind, deviceTrackPreferences());
-  return <ChoiceMenu<number> label={t(audio ? 'player:audioTrack' : 'player:subtitleTrack')}
+  return <ChoiceMenu<number> className="track-menu" label={t(audio ? 'player:audioTrack' : 'player:subtitleTrack')}
     inlineLabel={t(audio ? 'player:audioTrack' : 'player:subtitles')} hideLabel triggerIcon={audio ? 'volume' : 'subtitles'}
     value={value} disabled={disabled} onChange={onChange}
     choices={audio ? choices : [{ value: off, label: t('common:off') }, ...choices]} />;
@@ -48,7 +49,7 @@ export function SingleAudioTrack({ track }: { track: { title?: string | null; la
 export function AudioTracks({ audio, single, labels, select, delay, onDelay, more, disabled }: {
   audio?: FilePlayback['audio'];
   single?: { title?: string; language?: string };
-  labels?: ReadonlyMap<number, { label: string; subtitle?: string }>;
+  labels?: ReadonlyMap<number, TrackLabel>;
   select: SelectTrack;
   delay: number;
   onDelay(value: number): void;
@@ -71,8 +72,8 @@ export function AudioTracks({ audio, single, labels, select, delay, onDelay, mor
   </fieldset>;
 }
 
-export function SubtitleTracks({ captions, titles, select, delay, onDelay, temporary }: {
-  titles?: ReadonlyMap<number, string>;
+export function SubtitleTracks({ captions, labels, select, delay, onDelay, temporary }: {
+  labels?: ReadonlyMap<number, TrackLabel>;
   temporary?: boolean;
   captions: NonNullable<FilePlayback['captions']>;
   select: SelectTrack;
@@ -83,11 +84,9 @@ export function SubtitleTracks({ captions, titles, select, delay, onDelay, tempo
   return <fieldset className="audio-options track-group" aria-label={t('player:subtitles')}>
     <PlaybackTrackMenu kind="subtitle" value={captions.selected()}
       tracks={captions.tracks.map(track => {
-        const title = titles?.get(track.id);
-        const supplement = title && !track.label.includes(title);
-        const name = supplement ? title : track.label;
-        const label = mediaLanguageTitle(track.language, name) || name;
-        return { value: track.id, language: track.language, title: name, subtitle: supplement && track.label !== label ? track.label : undefined,
+        const row = labels?.get(track.id), language = row?.language ?? track.language;
+        const label = row?.label ?? mediaLanguageTitle(language, track.label) ?? track.label;
+        return { value: track.id, language, title: row?.title ?? track.label, subtitle: row?.subtitle,
           label: temporary && track.id === captions.selected() ? t('player:rewoundSubtitle', { track: label }) : label };
       })}
       onChange={next => select(() => captions.select(next))} />

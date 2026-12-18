@@ -5,7 +5,7 @@ import { audioTrackLabels, describeTrack, displayTrack, episodeTitle, firstSeaso
 import { applyLocaleEnvironment, diagnosticValue, i18n, message } from '../../packages/i18n/src/index.ts';
 import { listMemberCaption } from '../../packages/app-state/src/playlists.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
-import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTitles } from '../../packages/app-state/src/video.ts';
+import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTrackLabels } from '../../packages/app-state/src/video.ts';
 import { discoveryVideo, discoveryWork, episodeHeading, episodeLabels, mediaHeading, videoActions, workTerms } from '../../packages/app-state/src/video.ts';
 
 test('detail actions keep the same order and toggle state across media and playback surfaces', () => {
@@ -206,11 +206,18 @@ const feature: LibraryMovie = { id: 'film', slotId: 'owner', versionId: 'edition
 const part = (id: string) => ({ id, kind: 'video' as const, playable: true, title: id, overview: '', position: 0, duration: 30 });
 test('subtitle titles follow the edition and the exact available stream indices', () => {
   const movie: LibraryMovie = { ...feature, versions: [{ ...feature.versions[0]!, tracks: [
-    { kind: 'subtitle', index: 4, title: 'Team A' }, { kind: 'subtitle', index: 5, title: 'Team B' },
+    { kind: 'subtitle', index: 4, title: 'Team A' }, { kind: 'subtitle', index: 5, title: 'Team B', hearingImpaired: true, codec: 'subrip' },
+    { kind: 'subtitle', index: 7, language: 'ger', forced: true }, { kind: 'subtitle', index: 8, language: 'eng' },
   ] }] };
-  const stream = { mediaSourceId: 'edition', subtitleIndices: [5, 6], subtitleTracks: [{ index: 6, title: 'Team C' }] };
-  assert.deepEqual([...subtitleTitles(movie, stream)], [[6, 'Team C'], [5, 'Team B']]);
-  assert.deepEqual([...subtitleTitles(movie, { ...stream, mediaSourceId: 'other' })], [[6, 'Team C']]);
+  const stream = { mediaSourceId: 'edition', subtitleIndices: [5, 6, 7, 8],
+    subtitleTracks: [{ index: 6, title: 'Team C' }, { index: 9, title: 'Unavailable' }] };
+  const labels = subtitleTrackLabels(movie, stream);
+  assert.deepEqual([...labels.keys()], [6, 5, 7]);
+  assert.equal(displayTrack(labels.get(5)!), 'Team B · SDH · SRT');
+  assert.equal(labels.get(7)!.label, describeTrack(movie.versions[0]!.tracks![2]!).label);
+  const other = subtitleTrackLabels(movie, { ...stream, mediaSourceId: 'other' });
+  assert.deepEqual([...other.keys()], [6]);
+  assert.equal(other.get(6)!.label, 'Team C');
 });
 
 test('cinema planning requests only continuation metadata and resolves each step on its own turn', async () => {

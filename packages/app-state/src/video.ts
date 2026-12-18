@@ -172,16 +172,34 @@ export function editionFor(movie: Pick<LibraryMovie, 'versions' | 'versionId'>) 
   return movie.versions.find(version => version.id === movie.versionId);
 }
 
-/** Keep server indices separate from decoder track IDs, which change on each load. */
-export function subtitleTitles(movie: Pick<LibraryMovie, 'versions' | 'versionId'>,
+export interface TrackLabel {
+  label: string;
+  subtitle?: string;
+  language?: string;
+  title?: string;
+}
+
+/** Only reuse details for indices offered by this edition. The decoder assigns its own IDs. */
+export function subtitleTrackLabels(movie: Pick<LibraryMovie, 'versions' | 'versionId'>,
   stream: Pick<import('./library.ts').LibraryStream, 'mediaSourceId' | 'subtitleTracks' | 'subtitleIndices'>) {
-  const titles = new Map(stream.subtitleTracks?.map(track => [track.index, track.title]));
+  const available = new Set(stream.subtitleIndices);
+  const tracks = new Map<number, SourceTrackSummary>();
+  for (const track of stream.subtitleTracks ?? []) {
+    if (available.has(track.index)) tracks.set(track.index, { ...track, kind: 'subtitle' });
+  }
   if (stream.mediaSourceId === movie.versionId) {
     for (const track of editionFor(movie)?.tracks ?? []) {
-      if (track.kind === 'subtitle' && track.title && stream.subtitleIndices.includes(track.index)) titles.set(track.index, track.title);
+      if (track.kind !== 'subtitle' || !available.has(track.index)) continue;
+      const title = track.title || tracks.get(track.index)?.title;
+      // Preserve decoder names when the server only reports a codec or language.
+      if (title || track.hearingImpaired || track.forced) tracks.set(track.index, { ...track, title });
     }
   }
-  return titles;
+  const labels = new Map<number, TrackLabel>();
+  for (const { value, label, subtitle, title, language } of mediaTrackGroups([...tracks.values()])[0]?.rows ?? []) {
+    labels.set(value, { label, subtitle, language, title });
+  }
+  return labels;
 }
 
 function trackCodec(codec?: string) {

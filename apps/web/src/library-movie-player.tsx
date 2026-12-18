@@ -7,7 +7,7 @@ import { EpisodeScreen, useVideoDirection, useVideoFullscreen } from './video-fu
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { PlaybackRecovery, type LocalRecovery } from '@mediamanager/app-state/playback-recovery';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
-import { audioTrackLabels, diagnosticId, editionFor, episodeHeading, playbackFailure, playbackLogo, retryTranscode, subtitleTitles } from '@mediamanager/app-state/video';
+import { audioTrackLabels, diagnosticId, editionFor, episodeHeading, playbackFailure, playbackLogo, retryTranscode, subtitleTrackLabels, type TrackLabel } from '@mediamanager/app-state/video';
 import { SkipSegment } from './skip-segment';
 import { useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useForegroundPlayback, type QueueMusic } from '@mediamanager/app-state/music-playback';
@@ -829,12 +829,12 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     return () => { screen.stop.current = null; };
   });
   const matchingVersion = !live && stream?.mediaSourceId === movie.versionId;
-  const titles = new Map<number, string>();
-  if (!live && stream && player?.captions) {
-    const ids = captionIds(player.captions, stream);
-    for (const [index, title] of subtitleTitles(movie, stream)) {
-      const id = ids.get(index);
-      if (id !== undefined) titles.set(id, title);
+  const subtitleLabels = useMemo(() => !live && stream ? subtitleTrackLabels(movie, stream) : undefined, [movie, stream, live, t]);
+  const captionLabels = new Map<number, TrackLabel>();
+  if (stream && player?.captions && subtitleLabels?.size) {
+    for (const [index, id] of captionIds(player.captions, stream)) {
+      const row = subtitleLabels.get(index);
+      if (row) captionLabels.set(id, row);
     }
   }
   const sessionKey = JSON.stringify([movie.slotId, movie.id, version, round, group?.revision]);
@@ -868,7 +868,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const audio = serverAudio ?? player?.audio;
   const sourceLabels = useMemo(() => stream && audioTrackLabels(stream.audioTracks,
     matchingVersion ? editionFor(movie) : undefined), [stream, movie, matchingVersion, t]);
-  const audioLabels = new Map<number, { label: string; subtitle?: string }>();
+  const audioLabels = new Map<number, TrackLabel>();
   if (stream && audio && sourceLabels?.size) {
     const indices = audioIndices(stream);
     for (const [ordinal, track] of audio.tracks.entries()) {
@@ -978,7 +978,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     tracks={<>
       <AudioTracks audio={audio} labels={audioLabels} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay}
         single={player.captions && stream?.audioTracks.length === 1 ? stream.audioTracks[0] : undefined} />
-      {player.captions && <SubtitleTracks captions={player.captions} titles={titles} temporary={temporary !== undefined}
+      {player.captions && <SubtitleTracks captions={player.captions} labels={captionLabels} temporary={temporary !== undefined}
         select={change => { active?.rewind?.cancel(); changeTrack(change); }} delay={subtitleDelay}
         onDelay={setSubtitleDelay} />}
     </>} />;

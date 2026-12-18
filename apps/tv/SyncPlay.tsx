@@ -4,7 +4,7 @@ import { ScrollView, TextInput, View } from 'react-native';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { LibraryMovie, LibraryStream } from '@mediamanager/app-state/library';
-import { subtitleTitles } from '@mediamanager/app-state/video';
+import { subtitleTrackLabels } from '@mediamanager/app-state/video';
 import type { GroupPlayback, SyncPlayRoom } from '@mediamanager/app-state/sync-play';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { syncItemAction, syncStateLabel, useSyncPlayView, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
@@ -102,7 +102,7 @@ function GroupVideo({ hub, movie, group, insets }: Pick<Props, 'hub' | 'insets'>
       if (!active || !group.active) { void stop(current); return; }
       stream = current;
       setNetwork({ stream: current, refreshStream: hub.refreshStream, position: group.position, group, failed: () => group.failed(), comments: libraryCommentMedia(hub, movie),
-        playbackSettings: movie.playbackSettings, subtitleTitles: subtitleTitles(movie, current),
+        playbackSettings: movie.playbackSettings, subtitleLabels: subtitleTrackLabels(movie, current),
         segments: current.mediaSourceId === movie.versionId ? movie.segments : undefined,
         hideChapters: !!movie.spoilerHidden,
         chapters: current.mediaSourceId === movie.versionId && !movie.spoilerHidden ? movie.chapters : undefined,

@@ -1275,7 +1275,7 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + itemId) {
       json(200, { Id: itemId, Type: 'Movie', Name: 'Captioned Film', ProductionYear: 2026, RunTimeTicks: 100000000, UserData: { PlaybackPositionTicks: 0 },
         MediaSources: [{ Id: itemId, MediaStreams: [
-          { Type: 'Subtitle', Index: 4, Codec: 'srt', IsExternal: true, Language: 'eng', Title: 'Team North' },
+          { Type: 'Subtitle', Index: 4, Codec: 'srt', IsExternal: true, Language: 'eng', Title: 'Team North', IsHearingImpaired: true },
           { Type: 'Subtitle', Index: 5, Codec: 'ass', IsExternal: true, Language: 'eng', DisplayTitle: 'Team South · Restored translation' },
         ] }] });
     } else if (url.pathname === '/media/Items/' + itemId + '/PlaybackInfo') {
@@ -1309,11 +1309,13 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Captioned Film 2026', exact: true }).click();
   await page.locator('.media-info li').first().waitFor();
-  assert.deepEqual(await page.locator('.media-info li bdi').allTextContents(), ['Team North', 'Team South · Restored translation']);
+  const names = ['Team North · SDH', 'Team South · Restored translation'];
+  assert.deepEqual(await page.locator('.media-info li bdi').allTextContents(), names);
   await page.locator('.detail-tracks .choice-trigger').click();
-  for (const title of ['Team North', 'Team South · Restored translation']) {
+  for (const title of names) {
     await page.getByRole('option').getByText(title, { exact: true }).waitFor();
   }
+  const choices = await page.getByRole('option').allTextContents();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
@@ -1321,7 +1323,9 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
 
   await openPanel(page, 'tracks');
   const subtitles = page.getByRole('group', { name: 'Subtitles' });
-  await chooseTrack(subtitles, 'Team North · English');
+  await subtitles.getByRole('button', { expanded: false }).click();
+  assert.deepEqual(await page.getByRole('option').allTextContents(), choices.slice(1));
+  await page.getByRole('option', { name: /Team North · SDH/ }).click();
   await page.waitForFunction(() => Array.from(document.querySelector('.surface video')?.textTracks ?? [])
     .some(track => track.mode === 'showing' && Array.from(track.activeCues ?? []).some(cue => cue.text === 'External SRT line')));
   assert.deepEqual(subtitleFetches, ['srt']);

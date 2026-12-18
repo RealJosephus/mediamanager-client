@@ -798,11 +798,6 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
 .detail-tracks .choice-static { max-width: 100%; }
 .detail-tracks .choice-static span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .detail-tracks svg { flex: none; }
-.detail-tracks .choice-option-main {
-  flex: 1; flex-flow: row wrap; gap: 2px var(--mm-space-md); align-items: baseline; justify-content: space-between;
-}
-.detail-tracks .choice-list button:not(:has(> .icon))::after { content: ''; flex: 0 0 16px; }
-.detail-tracks .choice-list button { font-size: 14px; }
 @media (max-width: 639px) {
   .detail-body > .detail-controls .detail-options > .library-version { flex: 1 1 42%; }
   .detail-body > .detail-controls .detail-tracks { flex: 1 1 100%; }

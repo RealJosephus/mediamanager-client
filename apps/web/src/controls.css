@@ -490,6 +490,12 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   color: var(--mm-ink-secondary);
   font-variant-numeric: tabular-nums;
 }
+/* Reserve the checkmark column so selecting a track never reflows its language or format. */
+.track-menu .choice-option-main {
+  flex: 1; flex-flow: row wrap; gap: 2px var(--mm-space-md); align-items: baseline; justify-content: space-between;
+}
+.track-menu .choice-list button[aria-selected=false]::after { content: ''; flex: 0 0 16px; }
+.track-menu .choice-list button { font-size: 14px; }
 .choice-panel .choice-list button {
   display: flex;
   align-items: center;
