@@ -1,5 +1,5 @@
 import { libraryCard, librarySettings, signOut } from './library-controls.mjs';
-import { checkConfirmationActions, checkKeyboardAccess } from './keyboard.mjs';
+import { checkConfirmationActions, checkKeyboardAccess, keyboardInset } from './keyboard.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -2698,6 +2698,13 @@ test('search keeps profile tiles aligned and offers a way out of empty filters',
   await page.getByRole('checkbox', { name: 'TV shows', exact: true }).click();
   await button('Apply').click();
   await types.getByText('TV shows').waitFor();
+  await input.focus();
+  await keyboardInset(page, 320);
+  await page.waitForFunction(() => {
+    const empty = document.querySelector('.catalog-view .mm-empty-state');
+    return empty?.getBoundingClientRect().bottom <= 320 && document.activeElement?.type === 'search';
+  });
+  await keyboardInset(page, 0);
   await button('Clear filters').click();
   await portraits.first().waitFor();
   assert.ok(await types.evaluate(node => node.matches(':focus')));
@@ -2797,6 +2804,27 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   await page.locator('.catalog-grid .card-link').first().waitFor();
   const posters = page.locator('.catalog-grid .media-card');
   await posters.nth(1).getByText('Drama 1: Across the mountains', { exact: true }).waitFor();
+  const visibleCard = (index, shape) => page.waitForFunction(([index, shape]) => {
+    const card = document.querySelectorAll('.catalog-grid .media-card')[index];
+    if (card?.dataset.shape !== shape || !card.querySelector('.card-link:focus')) return false;
+    const art = card.querySelector('.card-art').getBoundingClientRect();
+    const menu = card.querySelector('.card-actions');
+    const box = menu.getBoundingClientRect();
+    return Math.abs(art.height / art.width - 1.5) < .02 &&
+      [art.top + 2, art.bottom - 2].every(y => card.contains(document.elementFromPoint(art.left + art.width / 2, y))) &&
+      menu.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }, [index, shape]);
+  await posters.nth(1).locator('.card-link').focus();
+  await page.setViewportSize({ width: 568, height: 320 });
+  await visibleCard(1, 'list');
+  await page.keyboard.press('End');
+  await visibleCard(35, 'list');
+  for (const [width, height, shape] of [[354, 760, 'poster'], [274, 168, 'list'], [354, 760, 'poster']]) {
+    await page.setViewportSize({ width, height });
+    await visibleCard(35, shape);
+  }
+  await page.keyboard.press('Home');
+  await visibleCard(0, 'poster');
   const switchLayout = async (before, after) => {
     await button('View').click();
     await button('View ' + before).click();

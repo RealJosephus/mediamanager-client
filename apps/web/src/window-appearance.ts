@@ -18,19 +18,8 @@ export function dialogHeight(dialog: HTMLElement) {
   return height;
 }
 
-export function fitViewport(view: HTMLElement, sheetBelow?: number) {
-  const win = view.ownerDocument.defaultView!, viewport = win.visualViewport;
-  function resize() {
-    const height = dialogHeight(view);
-    view.toggleAttribute('data-obscured', height < win.innerHeight);
-    if (sheetBelow) view.dataset.sheet = String(win.innerWidth < sheetBelow);
-    // The new viewport lays out before its resize callback. Keep unobstructed views
-    // responsive on that first frame, and still respect a keyboard or zoomed viewport.
-    const full = height === win.innerHeight && CSS.supports('height', '100dvh');
-    view.style.setProperty('--visible-height', full ? '100dvh' : height + 'px');
-    view.style.top = (viewport?.offsetTop ?? 0) + 'px';
-    view.style.bottom = Math.max(0, win.innerHeight - (viewport?.offsetTop ?? 0) - height) + 'px';
-  }
+export function observeViewport(win: Window, resize: () => void) {
+  const viewport = win.visualViewport;
   resize();
   win.addEventListener('resize', resize);
   win.addEventListener('host-insets-changed', resize);
@@ -42,6 +31,21 @@ export function fitViewport(view: HTMLElement, sheetBelow?: number) {
     viewport?.removeEventListener('resize', resize);
     viewport?.removeEventListener('scroll', resize);
   };
+}
+
+export function fitViewport(view: HTMLElement, sheetBelow?: number) {
+  const win = view.ownerDocument.defaultView!, viewport = win.visualViewport;
+  return observeViewport(win, () => {
+    const height = dialogHeight(view);
+    view.toggleAttribute('data-obscured', height < win.innerHeight);
+    if (sheetBelow) view.dataset.sheet = String(win.innerWidth < sheetBelow);
+    // The new viewport lays out before its resize callback. Keep unobstructed views
+    // responsive on that first frame, and still respect a keyboard or zoomed viewport.
+    const full = height === win.innerHeight && CSS.supports('height', '100dvh');
+    view.style.setProperty('--visible-height', full ? '100dvh' : height + 'px');
+    view.style.top = (viewport?.offsetTop ?? 0) + 'px';
+    view.style.bottom = Math.max(0, win.innerHeight - (viewport?.offsetTop ?? 0) - height) + 'px';
+  });
 }
 
 const colors = {

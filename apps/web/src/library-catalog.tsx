@@ -25,10 +25,20 @@ import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls
 import { LibraryHeading } from './library-heading';
 import { LibrarySearchFields, usePageAction, useSearchResultFocus } from './library-search';
 import { EmptyState, LoadButton, RetryNotice } from './empty-state';
+import { observeViewport, visibleHeight } from './window-appearance';
 import { SourceNotices } from './library-source-notices';
 export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
 
 type Filters = NonNullable<SourceLibraryRequest['filters']>;
+
+// Wait for the bar and adjacent captions to settle before revealing a row after
+// rotation or a Home/End jump. Never move a focus that has since gone elsewhere.
+function revealGridItem(active: HTMLElement) {
+  let frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(() => { if (document.activeElement === active) focusAndReveal(active); });
+  });
+  return () => cancelAnimationFrame(frame);
+}
 
 // A list row and a poster row can differ by hundreds of pixels. Measure one
 // grid cell so skipped rows follow the current layout even after resizing.
@@ -36,10 +46,70 @@ function measureCatalogRow(cell: HTMLDivElement | null) {
   const grid = cell?.parentElement;
   if (!cell || !grid) return;
   const observer = new ResizeObserver(([row]) => {
-    if (row?.contentRect.height) grid.style.setProperty('--catalog-row-height', row.contentRect.height + 'px');
+    if (!row?.contentRect.height) return;
+    grid.style.setProperty('--catalog-row-height', row.contentRect.height + 'px');
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && grid.contains(active) && active.matches('.card-link, .card-actions')) revealGridItem(active);
   });
+  // content-visibility:auto otherwise remembers offscreen poster heights across
+  // rotations. Only substitute the measured row for cells the browser is skipping.
+  function visibility(event: Event) {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || target.parentElement !== grid) return;
+    const skipped = (event as ContentVisibilityAutoStateChangeEvent).skipped;
+    target.toggleAttribute('data-skipped', skipped);
+    const active = document.activeElement;
+    if (!skipped && active instanceof HTMLElement && target.contains(active)) revealGridItem(active);
+  }
+  grid.addEventListener('contentvisibilityautostatechange', visibility, true);
   observer.observe(cell);
-  return () => observer.disconnect();
+  return () => { observer.disconnect(); grid.removeEventListener('contentvisibilityautostatechange', visibility, true); };
+}
+
+function useGridViewport(grid: RefObject<HTMLElement | null>, active: boolean, sheet = false, docked?: boolean) {
+  const [dimensions, measure] = useState(() => ({
+    width: innerWidth, height: innerHeight, covered: 0, pinned: !!docked,
+  }));
+  useLayoutEffect(() => {
+    if (!active) return;
+    const container = sheet ? grid.current?.closest<HTMLElement>('.category-scroll') : null;
+    const shell = docked === undefined && grid.current?.closest('.home-shell');
+    const update = () => {
+      if (container?.clientWidth === 0) return;
+      const width = container?.clientWidth ?? innerWidth;
+      const height = container?.clientHeight ?? Math.round(visibleHeight(window));
+      const covered = sheet ? 0 : Math.max(0, innerHeight - height);
+      const pinned = docked ?? (!!shell && shell.hasAttribute('data-pinned'));
+      measure(last => last.width === width && last.height === height && last.covered === covered && last.pinned === pinned
+        ? last : { width, height, covered, pinned });
+    };
+    // A grid's own height changes when virtualized rows become visible. Observe its surroundings instead.
+    const observer = new ResizeObserver(update);
+    if (container) observer.observe(container);
+    const pin = new MutationObserver(update);
+    if (shell) pin.observe(shell, { attributes: true, attributeFilter: ['data-pinned'] });
+    const stop = observeViewport(window, update);
+    return () => { stop(); observer.disconnect(); pin.disconnect(); };
+  }, [grid, active, sheet, docked]);
+  return dimensions;
+}
+
+function browseLayout({ width, height, covered, pinned }: ReturnType<typeof useGridViewport>,
+  shape: SourceCardShape, size: -1 | 0 | 1 = 0, mixed: readonly SourceCardShape[] = []) {
+  const grid = mediaGrid(width, shape === 'list' ? 'landscape' : shape, { pinned, adjust: size });
+  const count = mixed.includes('landscape')
+    ? Math.max(2, mediaGrid(width, 'landscape', { pinned }).columns + (width >= 600 ? 1 : 0)) :
+    shape === 'list' ? 1 : grid.columns;
+  const cell = (grid.columnWidth + grid.gap) * grid.columns / count - grid.gap;
+  const ratio = { poster: 3 / 2, square: 1, landscape: 9 / 16, banner: 1 / 3, list: 0 };
+  const art = cell * mixed.reduce((tallest, value) => Math.max(tallest, ratio[value]), ratio[shape]);
+  const bars = chrome.topBar + (width < breakpoints.expanded && !covered ? chrome.bottomBar : 0);
+  // Reserve two title lines, metadata and the focus ring on both edges.
+  const rows = shape !== 'list' && art + 100 > height - bars;
+  const columns = rows ? mediaGrid(width, 'banner', { pinned }).columns : count;
+  const style = { '--columns': columns, '--user-cards-size-adjust': size } as CSSProperties;
+  const viewport = { '--grid-covered': covered + 'px', '--grid-height': covered ? height + 'px' : '100dvh' } as CSSProperties;
+  return { rows, columns, style, viewport };
 }
 
 function useGridFocus(grid: RefObject<HTMLElement | null>, layout: object, action: RefObject<HTMLElement | null>,
@@ -49,9 +119,7 @@ function useGridFocus(grid: RefObject<HTMLElement | null>, layout: object, actio
     if (!(active instanceof HTMLElement)) return;
     const card = grid.current?.contains(active) && active.matches('.card-link, .card-actions');
     if (!card && active !== action.current && active !== recovery?.current) return;
-    // The title bar measures its buttons before moving the mobile navigation in or out.
-    const frame = requestAnimationFrame(() => { if (active === document.activeElement) focusAndReveal(active); });
-    return () => cancelAnimationFrame(frame);
+    return revealGridItem(active);
   }, [grid, layout, action, recovery]);
 }
 
@@ -62,33 +130,15 @@ export function BrowseGrid({ landscape = false, children, empty, more, failure, 
   failure?: { message: string; retry(): void; pending: boolean };
 }) {
   const list = useRef<HTMLDivElement>(null);
-  const [layout, setLayout] = useState({ columns: 1, rows: false });
   const populated = Children.count(children) > 0;
   const { action, recovery, request } = usePageAction(list, busy, '.card-link', heading);
-  useLayoutEffect(() => {
-    const node = list.current ?? recovery.current ?? action.current;
-    if (!node) return;
-    const shell = node.closest('.home-shell');
-    const update = () => {
-      const pinned = !!shell?.hasAttribute('data-pinned');
-      const grid = mediaGrid(innerWidth, landscape ? 'landscape' : 'poster', { pinned });
-      const bars = chrome.topBar + (innerWidth < breakpoints.expanded ? chrome.bottomBar : 0);
-      // Allow two title lines, metadata and the focus ring on both edges.
-      const rows = grid.columnWidth * (landscape ? 9 / 16 : 3 / 2) + 100 > innerHeight - bars;
-      setLayout({ rows, columns: rows ? mediaGrid(innerWidth, 'banner', { pinned }).columns : grid.columns });
-    };
-    update();
-    // Columns depend on the viewport and drawer. Observing the grid's own
-    // height would retrigger layout when virtualized rows become visible.
-    const observer = new MutationObserver(update);
-    if (shell) observer.observe(shell, { attributes: true, attributeFilter: ['data-pinned'] });
-    window.addEventListener('resize', update);
-    return () => { observer.disconnect(); window.removeEventListener('resize', update); };
-  }, [landscape, populated, recovery, action]);
-  useGridFocus(list, layout, action, recovery);
+  const dimensions = useGridViewport(list, populated);
+  const shape = landscape ? 'landscape' : 'poster';
+  const layout = browseLayout(dimensions, shape);
+  useGridFocus(list, dimensions, action, recovery);
   return <>
     {populated ? <div ref={list} className="catalog-grid" onKeyDown={moveInGrid}
-      style={{ '--columns': layout.columns } as CSSProperties} data-shape={landscape ? 'landscape' : 'poster'}>
+      style={{ ...layout.style, ...layout.viewport }} data-shape={shape}>
       <BrowseAsList value={layout.rows}>{children}</BrowseAsList>
     </div> : empty}
     {failure && <RetryNotice ref={recovery} message={failure.message} pending={failure.pending} disabled={busy && !failure.pending}
@@ -173,9 +223,9 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const [letter, jump] = useState<string>();
   const viewButton = useRef<HTMLButtonElement>(null), indexButton = useRef<HTMLButtonElement>(null);
   const [popup, open] = useState<'view' | 'filters' | 'alphabet'>();
-  const [dimensions, measure] = useState(() => ({ width: innerWidth, height: innerHeight }));
   const [failed, setFailed] = useState(false);
   const items = useRef<HTMLDivElement>(null), next = useRef<HTMLButtonElement>(null), input = useRef<HTMLInputElement>(null);
+  const dimensions = useGridViewport(items, foreground, !!sheet, pinned);
   useGridFocus(items, dimensions, next);
   const focusedCard = useRef<{ key: string; cell: Element; index: number }>(undefined);
   const timer = useRef<number>(undefined), composing = useRef(false), anchor = useRef<{ id: string; top: number }>(undefined);
@@ -258,11 +308,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   // Only the desktop gutter has room for a rail outside the cards and toolbar.
   const indexRail = indexVisible && !sheet && dimensions.width >= breakpoints.expanded &&
     dimensions.height > alphabet.length * 24 + 120 && popup !== 'alphabet';
-  const geometry = mediaGrid(dimensions.width, shape === 'list' ? 'landscape' : shape,
-    { pinned, adjust: size });
-  const columns = resultShapes.includes('landscape')
-    ? Math.max(2, mediaGrid(dimensions.width, 'landscape', { pinned }).columns + (dimensions.width >= 600 ? 1 : 0)) :
-    shape === 'list' ? 1 : geometry.columns;
+  const { columns, rows, style, viewport } = browseLayout(dimensions, shape, size, resultShapes);
   // Keep relevance order. A widescreen result should only affect artwork
   // on its own row, never turn an entire page of portraits into thumbnails.
   const rowShapes = Array.from({ length: Math.ceil(resultShapes.length / columns) },
@@ -272,16 +318,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const history = libraryAccounts.filter(account => account.model.search?.empty === 'recent');
   const hasHistory = history.some(({ slot }) => pages.entries.some(entry => entry.slot.slotId === slot.slotId));
   useEffect(() => {
-    const container = sheet && items.current?.closest<HTMLElement>('.category-scroll');
-    const onResize = () => {
-      if (container?.clientWidth === 0) return;
-      measure({ width: container?.clientWidth ?? innerWidth, height: container?.clientHeight ?? innerHeight });
-    };
-    const observer = new ResizeObserver(onResize);
-    if (container) observer.observe(container);
-    window.addEventListener('resize', onResize);
     if (search && foreground) input.current?.focus();
-    return () => { clearTimeout(timer.current); observer.disconnect(); window.removeEventListener('resize', onResize); };
+    return () => clearTimeout(timer.current);
   }, []);
   useEffect(() => {
     const end = next.current;
@@ -359,7 +397,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       onClick={() => { indexButton.current?.focus({ preventScroll: true }); jump(undefined); }}>
       {letter}<Icon name="close" size={16} /></button>}
   </div>;
-  return <section className="catalog-view" aria-busy={waitingForDownloads || undefined}>
+  return <section className="catalog-view" aria-busy={waitingForDownloads || undefined} style={viewport}
+    data-short={dimensions.height < 480 || undefined}>
     {photo && <PhotoLightbox feed={catalogPhotos(actions.source.home, pages)} first={photo} close={(key, index) => {
       viewPhoto(undefined); restoreThumbnail(items.current, key, index);
     }} />}
@@ -466,22 +505,21 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         if (cell?.parentElement === event.currentTarget) focusedCard.current = {
           key: pages.key, cell, index: Array.prototype.indexOf.call(event.currentTarget.children, cell),
         };
-      }} aria-busy={loading || refreshing} ref={items} style={{
-      '--columns': columns, '--user-cards-size-adjust': size,
-    } as CSSProperties}>
-      {/* content-visibility remembers even offscreen heights across layout changes. */}
-      {pages.entries.map((entry, i) => {
-        const cardShape = resultShapes[i] ?? shape;
-        const row = rowShapes[Math.floor(i / columns)];
-        const sharedFrame = row && row.size > 1 && row.has('landscape');
-        return <div data-card={cardKey(entry)} key={`${cardShape}:${size}:${cardKey(entry)}`}
-          data-center-art={cardShape === 'square' && row?.has('poster') && !sharedFrame || undefined}
-          ref={i === 0 ? measureCatalogRow : undefined}>
-          <CardButton actions={cardActions} entry={entry} shape={cardShape} search={search} mixedResults={sharedFrame} />
-        </div>;
-      })}
-      {loading && Array.from({ length: pages.entries.length ? 1 : shape === 'list' ? 8 : columns * 2 }, (_, i) =>
-        <SkeletonCard key={'loading-' + i} shape={shape} tab={activeGroup === 'persons' ? activeGroup : tab} />)}
+      }} aria-busy={loading || refreshing} ref={items} style={style}>
+      <BrowseAsList value={rows}>
+        {pages.entries.map((entry, i) => {
+          const cardShape = resultShapes[i] ?? shape;
+          const row = rowShapes[Math.floor(i / columns)];
+          const sharedFrame = !rows && row && row.size > 1 && row.has('landscape');
+          return <div data-card={cardKey(entry)} key={`${cardShape}:${size}:${cardKey(entry)}`}
+            data-shape={rows ? cardShape : undefined} data-center-art={!rows && cardShape === 'square' && row?.has('poster') && !sharedFrame || undefined}
+            data-first-row={i < columns || undefined} ref={i === 0 ? measureCatalogRow : undefined}>
+            <CardButton actions={cardActions} entry={entry} shape={cardShape} search={search} mixedResults={sharedFrame} />
+          </div>;
+        })}
+        {loading && Array.from({ length: pages.entries.length ? 1 : shape === 'list' ? 8 : columns * 2 }, (_, i) =>
+          <SkeletonCard key={'loading-' + i} shape={rows ? 'list' : shape} tab={activeGroup === 'persons' ? activeGroup : tab} />)}
+      </BrowseAsList>
     </div>}
     {empty && (
       search && scope.selected.length && (groups.length || local) ? <EmptyState icon="search"
