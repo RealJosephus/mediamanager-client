@@ -8,3 +8,9 @@ export function librarySettings(page, sources) {
 export function libraryCard(page, title) {
   return page.locator('.catalog-grid:visible .card-link').filter({ has: page.getByText(title, { exact: true }) });
 }
+
+export async function signOut(page) {
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  const review = page.getByRole('alertdialog', { name: 'Sign out of all sources?' });
+  await review.getByRole('button', { name: 'Sign out', exact: true }).click();
+}

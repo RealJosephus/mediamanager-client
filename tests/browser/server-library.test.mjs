@@ -1,4 +1,4 @@
-import { libraryCard, librarySettings } from './library-controls.mjs';
+import { libraryCard, librarySettings, signOut } from './library-controls.mjs';
 import { checkKeyboardAccess } from './keyboard.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -855,7 +855,7 @@ test('switches between movie versions with independent resume positions and chap
   assert.equal(requests.filter(r => r.url.pathname.endsWith('/Stopped')).length, 3);
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
   await librarySettings(page).click();
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signOut(page);
   await page.getByRole('button', { name: 'Media library', exact: true }).waitFor();
 });
 
@@ -1103,7 +1103,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   assert.equal(deletes[0].url.searchParams.get('playSessionId'), stops[1].body.PlaySessionId);
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
   await librarySettings(page).click();
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signOut(page);
   await page.getByRole('button', { name: 'Media library', exact: true }).waitFor();
 
   // The same manifest can be opened without any library session. Select the
@@ -1357,7 +1357,7 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
   assert.equal(stopped.body.SubtitleStreamIndex, -1);
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
   await librarySettings(page).click();
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signOut(page);
   await page.getByRole('button', { name: 'Media library', exact: true }).waitFor();
 });
 
@@ -2098,7 +2098,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   const stops = requests.filter(({ url }) => url.pathname.endsWith('/Stopped'));
   assert.deepEqual(stops.map(({ body }) => body.ItemId), [ep1Id, ep2Id]);
   await librarySettings(page).click();
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signOut(page);
   await page.getByRole('button', { name: 'Media library', exact: true }).waitFor();
 });
 
@@ -2293,7 +2293,7 @@ async function playFromLibrary(t, engine, format) {
     await leaveMovie();
     await last.waitFor();
     await librarySettings(page).click();
-    await page.getByRole('button', { name: 'Sign out' }).click();
+    await signOut(page);
     await page.getByRole('button', { name: 'Media library', exact: true }).waitFor();
     assert.equal(byPath('/Sessions/Playing')[0].body.AudioStreamIndex, 2);
     assert.equal(byPath('/Stopped')[0].body.AudioStreamIndex, 1);
@@ -2470,7 +2470,7 @@ async function playFromLibrary(t, engine, format) {
   }
   assert.ok(byPath('/Progress').some(({ body }) => body.PlaySessionId === starts[0].body.PlaySessionId && body.IsPaused));
   await librarySettings(page).click();
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signOut(page);
   await page.getByRole('button', { name: 'Media library', exact: true }).waitFor();
   assert.equal(requests.at(-1).url.pathname, '/media/Sessions/Logout');
   assert.equal(requests.at(-1).method, 'POST');
@@ -3501,6 +3501,16 @@ test('changes the server for a merged series before selecting an episode', async
   await done.click();
   await orderFromSettings.and(page.locator(':focus')).waitFor();
   await page.setViewportSize(viewport);
+  const secondSource = page.locator('.mm-source-more').nth(1);
+  await secondSource.press('Enter');
+  await button('Disconnect').click();
+  const removal = page.getByRole('alertdialog', { name: 'Disconnect this source?' });
+  await removal.getByRole('button', { name: 'Cancel' }).and(page.locator(':focus')).waitFor();
+  assert.equal(await removal.locator('li').count(), 1);
+  await removal.getByText(accounts[1].name, { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await secondSource.and(page.locator(':focus')).waitFor();
+  assert.equal(await page.locator('.mm-source-item').count(), accounts.length);
   await button('Active source All sources').click();
   for (const { name } of accounts) await page.getByRole('option', { name: label(name), exact: true }).waitFor();
   await page.keyboard.press('Escape');

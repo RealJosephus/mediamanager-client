@@ -1,4 +1,4 @@
-import { libraryCard, librarySettings } from './library-controls.mjs';
+import { libraryCard, librarySettings, signOut } from './library-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -190,7 +190,7 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   await context.setOffline(false);
   const account = await library();
   await librarySettings(account).click();
-  await button(account, 'Sign out').click();
+  await signOut(account);
   await button(offline, 'Media library').click();
   await button(offline, 'Sign in').waitFor();
   assert.equal(await offline.locator('video').count(), 0);

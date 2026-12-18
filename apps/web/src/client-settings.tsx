@@ -140,7 +140,7 @@ export function ClientSettingsModal({
   onReauthenticate(slot: ConnectionSlot): void;
   onSetWatchDestinations(next: readonly WatchSyncDestination[]): void;
   onManageServer(slotId: string): void;
-  onRemoveSlot(slotId: string): void;
+  onRemoveSlot(slotId: string, discovery: boolean): void;
   onTogglePlugin(pluginId: string, enabled: boolean): void;
   onConfigureCatalog(plugin: RegisteredSourcePluginInfo): void;
 }) {
@@ -239,7 +239,7 @@ export function ClientSettingsModal({
               type="button"
               className="mm-settings-tab"
               disabled={busy}
-              onClick={() => { setChoosing(false); onSignOut(); }}
+              aria-haspopup="dialog" onClick={() => { setChoosing(false); onSignOut(); }}
             >
               <Icon name="user" size={17} />
               <span>{t('library:signOut')}</span>
@@ -326,7 +326,8 @@ export function ClientSettingsModal({
                                 {t(slot.playable || slot.isApiKeyAdmin ? 'home:reconnect' : 'home:settings')}</button>}
                             {(!discovery || slots.some(other => other !== slot && other.pluginId === slot.pluginId)) &&
                               <button type="button" className="anchored-popover-item" data-danger="true" disabled={busy}
-                                onClick={() => onRemoveSlot(slot.slotId)}><Icon name="trash" size={17} />{t(discovery ? 'common:delete' : 'library:removeSource')}</button>}
+                                aria-haspopup="dialog" onClick={() => onRemoveSlot(slot.slotId, discovery)}>
+                                <Icon name="trash" size={17} />{t(discovery ? 'common:delete' : 'library:removeSource')}</button>}
                           </SourceMenu>
                         </div>
                         <div className="source-actions mm-source-actions">

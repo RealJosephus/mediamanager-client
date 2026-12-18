@@ -300,6 +300,19 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-subcard {
   gap: var(--mm-space-sm);
 }
 
+.modal.confirmation.source-removal[open] { display: flex; flex-direction: column; }
+.source-removal .confirmation-body {
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; min-height: 3em; row-gap: var(--mm-space-sm);
+  font-size: 14px;
+}
+.source-removal .confirmation-body ul { padding: 0; }
+.source-removal li { display: flex; align-items: center; gap: var(--mm-space-sm); padding-block: 6px; }
+.source-removal li + li { border-block-start: 1px solid var(--mm-hairline); }
+.source-removal .mm-source-meta > * { white-space: normal; overflow-wrap: anywhere; -webkit-line-clamp: unset; }
+.modal.source-removal[data-short] { padding-block: 12px; }
+.source-removal[data-short] h2 { font-size: 17px; }
+.source-removal[data-short] .dialog-actions { margin-block-start: 10px; }
+
 .mm-source-item {
   background: var(--mm-surface-2);
   border-radius: var(--tile-radius);

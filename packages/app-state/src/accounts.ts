@@ -1,6 +1,7 @@
-import { formatMeasurement } from '@mediamanager/i18n';
+import { formatMeasurement, message } from '@mediamanager/i18n';
 import { deviceFormats } from '@mediamanager/i18n/react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
+import type { RegisteredSourcePluginInfo } from './library.ts';
 
 type Account = Pick<ConnectionSlot, 'serverName' | 'username' | 'reportedServerName' | 'address'>;
 type Source = Account & { slotId: string; pluginId?: string };
@@ -39,6 +40,33 @@ function distinguish(names: readonly string[], locale = deviceFormats().formatLo
 export function accountChoices(slots: readonly (Account & { slotId: string })[], locale?: string) {
   const labels = distinguish(slots.map(slot => [slot.serverName, slot.username].filter(Boolean).join(' · ')), locale);
   return slots.map((slot, index) => ({ value: slot.slotId, label: labels[index]! }));
+}
+
+export type SourceRemoval =
+  | { kind: 'slot'; slotId: string; discovery: boolean }
+  | { kind: 'plugin'; plugin: RegisteredSourcePluginInfo };
+
+export function sourceRemovalReview(target: SourceRemoval | 'all', slots: readonly Source[], locale?: string): {
+  title: string; hint: string; action: string; pluginName?: string;
+  accounts: { value: string; label: string; index: number }[];
+} {
+  // Distinguish identically named accounts before narrowing the list to a single source.
+  const accounts = accountChoices(slots, locale).map((choice, index) => ({ ...choice, index }))
+    .filter(({ value, index }) => target === 'all' ||
+      (target.kind === 'slot' ? target.slotId === value : target.plugin.id === slots[index]!.pluginId));
+  const hint = message('library:disableSourceHint');
+  if (target === 'all') return { accounts, hint, title: message('library:signOutTitle'), action: message('library:signOut') };
+  if (target.kind === 'slot') return {
+    accounts, hint: target.discovery ? message('library:disableDiscoveryHint') : hint,
+    title: message(target.discovery ? 'common:delete' : 'library:disconnectTitle'),
+    action: message(target.discovery ? 'common:delete' : 'library:removeSource'),
+  };
+  if (target.plugin.directDiscovery) return {
+    accounts, hint: message('library:disableDiscoveryHint'), action: message('library:blockPlugin'),
+    title: message('library:disableDiscoveryTitle', { name: target.plugin.name }),
+  };
+  return { accounts, hint, pluginName: target.plugin.name,
+    title: message('library:disableSourceTitle'), action: message('library:disableSourceConfirm') };
 }
 
 /** Short labels for the current scope and title-specific source menus. */

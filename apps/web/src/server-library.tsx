@@ -1,4 +1,4 @@
-import { accountChoices, sourceLabels } from '@mediamanager/app-state/accounts';
+import { accountChoices, sourceLabels, sourceRemovalReview, type SourceRemoval } from '@mediamanager/app-state/accounts';
 import { ServerLogin } from './server-login';
 import { pluginLabel } from '@mediamanager/i18n';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
@@ -17,6 +17,7 @@ import { IconButton } from './library-heading';
 import { RetainedPage } from './retained-page';
 import { Confirmation, Modal } from './modal';
 import { SourceOrder } from './source-order';
+import { SourceSummary } from './source-summary';
 import { DevicePlayback } from './device-playback';
 import { formatEpisodeTag, mediaHeading, resumeAt, videoActions } from '@mediamanager/app-state/video';
 import { LibraryHomeScreen } from './library-home';
@@ -120,7 +121,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
   const plugins = useMemo(() => installedSources.map(plugin => ({ ...plugin, name: pluginLabel(plugin) })),
     [installedSources, locales.resolvedLanguage]);
   const [pluginsPanelOpen, setPluginsPanelOpen] = useState(false);
-  const [disablePlugin, setDisablePlugin] = useState<RegisteredSourcePluginInfo>();
+  const [removal, setRemoval] = useState<SourceRemoval | 'all'>();
   const [catalogOptions, setCatalogOptions] = useState<{ plugin: RegisteredSourcePluginInfo; slot?: ConnectionSlot }>();
   const [catalogRevision, setCatalogRevision] = useState(0);
 
@@ -559,7 +560,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
 
   function togglePlugin(pluginId: string, enabled: boolean, confirmed = false) {
     if (!enabled && !confirmed && slots.some(slot => slot.pluginId === pluginId)) {
-      setDisablePlugin(plugins.find(plugin => plugin.id === pluginId));
+      const plugin = plugins.find(candidate => candidate.id === pluginId);
+      if (plugin) setRemoval({ kind: 'plugin', plugin });
       return;
     }
     void run(async active => {
@@ -763,7 +765,15 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     }, applyOverview);
   }
 
-  function disconnectSingleSlot(slotId: string) {
+  function confirmRemoval() {
+    if (busy || !removal) return;
+    setRemoval(undefined);
+    if (removal === 'all') {
+      void run(async active => { await release.current?.(); await active.call('signOut'); }, reset);
+      return;
+    }
+    if (removal.kind === 'plugin') { togglePlugin(removal.plugin.id, false, true); return; }
+    const { slotId } = removal;
     void run(async active => {
       await release.current?.();
       await active.call('removeSlot', slotId);
@@ -1344,6 +1354,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     </RetainedPage>}
   </>;
   const scopeName = sourceLabels(mediaSlots, locales.formatLocale)[mediaSlots.findIndex(slot => slot.slotId === activeSlotId)];
+  const review = removal && sourceRemovalReview(removal, slots, locales.formatLocale);
   const discoveryLinks = plugins.flatMap<DiscoveryLink>(plugin => {
     if (!plugin.directDiscovery || !(plugin.enabled || plugin.onDemand)) return [];
     const catalogs = slots.filter(slot => slot.pluginId === plugin.id);
@@ -1492,15 +1503,13 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         </LibraryHomeScreen>
       </div>}
       {!subpage && notice && <p role="status">{notice}</p>}
-      {!covered && disablePlugin && <Confirmation
-        title={disablePlugin.directDiscovery ? t('library:disableDiscoveryTitle', { name: disablePlugin.name }) : t('library:disableSourceTitle')}
-        onCancel={() => setDisablePlugin(undefined)}
-        action={{ label: t(disablePlugin.directDiscovery ? 'library:blockPlugin' : 'library:disableSourceConfirm'), danger: true, disabled: busy,
-          run: () => { setDisablePlugin(undefined); togglePlugin(disablePlugin.id, false, true); } }}>
-        {!disablePlugin.directDiscovery && <p>{disablePlugin.name}</p>}
-        <p>{t(disablePlugin.directDiscovery ? 'library:disableDiscoveryHint' : 'library:disableSourceHint')}</p>
-        {!disablePlugin.directDiscovery && <ul>{slots.filter(slot => slot.pluginId === disablePlugin.id).map(slot => <li key={slot.slotId} dir="auto">
-          {[slot.serverName, slot.username].filter(Boolean).join(' · ')}</li>)}</ul>}
+      {!covered && review && <Confirmation className="source-removal" title={review.title} onCancel={() => setRemoval(undefined)}
+        action={{ label: review.action, danger: true, disabled: busy, run: confirmRemoval }}>
+        {review.pluginName && <p>{review.pluginName}</p>}
+        <p>{review.hint}</p>
+        <ul>{review.accounts.map(({ value, label, index }) => <li key={value} aria-label={label}>
+          <SourceSummary slot={slots[index]!} index={slots.length > 1 ? index : undefined} />
+        </li>)}</ul>
       </Confirmation>}
       {!covered && prompt && <Modal title={t(prompt.title)} onCancel={prompt.close}>
         <form className="server-login" onSubmit={event => { event.preventDefault(); void prompt.submit(); }}>
@@ -1688,7 +1697,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
           if (connected) setAddingSource(true);
           else setShowForm(true);
         }}
-        onSignOut={() => void run(async active => { await release.current?.(); await active.call('signOut'); }, reset)}
+        onSignOut={() => setRemoval('all')}
         onChangeScope={changeScope}
         onOpenSyncPlay={slotId => { setSourcesOpen(false); sync.open(slotId); }}
         onPreferSlot={prefer}
@@ -1699,7 +1708,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         onReauthenticate={reauthenticate}
         onSetWatchDestinations={setWatchDestinations}
         onManageServer={slotId => setAdminSlotId(slotId)}
-        onRemoveSlot={disconnectSingleSlot}
+        onRemoveSlot={(slotId, discovery) => setRemoval({ kind: 'slot', slotId, discovery })}
         onTogglePlugin={togglePlugin}
         onConfigureCatalog={editCatalog}
       />

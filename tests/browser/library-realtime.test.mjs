@@ -1,4 +1,4 @@
-import { librarySettings } from './library-controls.mjs';
+import { librarySettings, signOut } from './library-controls.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
@@ -129,7 +129,7 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     [...sockets.clients][0].send(JSON.stringify({ MessageType: 'UserDataChanged' }));
     await second.getByText(title, { exact: true }).waitFor();
     await librarySettings(second).click();
-    await second.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await signOut(second);
     await until(() => logouts === 1 && sockets.clients.size === 0, 'Signing out must close the socket');
     assert.equal(peak, 1, 'A saved connection slot never has overlapping WebSockets');
   });

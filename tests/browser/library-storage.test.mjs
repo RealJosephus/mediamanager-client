@@ -1,4 +1,4 @@
-import { librarySettings } from './library-controls.mjs';
+import { librarySettings, signOut } from './library-controls.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
@@ -140,7 +140,17 @@ for (const [engine, secure, backend] of [[chromium, true, 'OPFS'], [chromium, fa
       }
       return (await indexedDB.databases()).some(db => db.name === 'mediamanager-idb');
     }, backend === 'OPFS'), true);
-    await reopened.getByRole('button', { name: 'Sign out', exact: true }).click();
+    const leave = reopened.getByRole('button', { name: 'Sign out', exact: true });
+    await leave.press('Enter');
+    const review = reopened.getByRole('alertdialog', { name: 'Sign out of all sources?' });
+    await review.getByRole('button', { name: 'Cancel' }).and(reopened.locator(':focus')).waitFor();
+    assert.equal(await review.locator('li').count(), 2);
+    await review.getByText('Alice', { exact: true }).waitFor();
+    await review.getByText('Bob', { exact: true }).waitFor();
+    await reopened.keyboard.press('Escape');
+    await leave.and(reopened.locator(':focus')).waitFor();
+    assert.deepEqual(logouts, []);
+    await signOut(reopened);
     await reopened.getByRole('button', { name: 'Media library', exact: true }).waitFor();
     if (engine === chromium) {
       const deadline = Date.now() + 2000;

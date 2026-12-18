@@ -28,7 +28,7 @@ import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
 import { preferredTracks } from '@mediamanager/i18n';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, MergedSourceRef, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
 import { accessibleMediaSlots, isPersonalMediaSlot, type ConnectionSlot } from '@mediamanager/host-core';
-import { accountChoices } from '@mediamanager/app-state/accounts';
+import { accountChoices, sourceRemovalReview, type SourceRemoval } from '@mediamanager/app-state/accounts';
 import { restoreSchemaValues, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
@@ -129,7 +129,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [installedSources, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
   const plugins = useMemo(() => installedSources.map(plugin => ({ ...plugin, name: pluginLabel(plugin) })),
     [installedSources, locales.resolvedLanguage]);
-  const [disablePlugin, setDisablePlugin] = useState<RegisteredSourcePluginInfo>();
+  const [removal, setRemoval] = useState<SourceRemoval>();
   const [slots, setSlots] = useState<ConnectionSlot[]>([]);
   const [overview, setOverview] = useState<ConnectionOverview>();
   const [revision, setRevision] = useState(0);
@@ -320,11 +320,22 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   function togglePlugin(plugin: RegisteredSourcePluginInfo, confirmed = false) {
     if (!hub || busy) return;
     if (plugin.enabled && !confirmed && slots.some(slot => slot.pluginId === plugin.id)) {
-      setDisablePlugin(plugin);
+      setRemoval({ kind: 'plugin', plugin });
       return;
     }
-    setDisablePlugin(undefined);
     void run(async () => { await hub.setPluginEnabled(plugin.id, !(plugin.enabled || plugin.onDemand)); return refreshSlots(hub); }, applySlots);
+  }
+
+  function confirmRemoval() {
+    if (!hub || busy || !removal) return;
+    setRemoval(undefined);
+    if (removal.kind === 'plugin') { togglePlugin(removal.plugin, true); return; }
+    const { slotId } = removal;
+    void run(async () => { await hub.removeSlot(slotId); return refreshSlots(hub); }, result => {
+      const [next] = result, selected = next.slots.find(item => item.slotId === next.preferredSlotId);
+      if (overview?.preferredSlotId === slotId && selected) setNotice(t('home:preferredChanged', { name: home.sourceName(selected) }));
+      applySlots(result);
+    });
   }
 
   function openDiscovery(plugin: RegisteredSourcePluginInfo) {
@@ -679,7 +690,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   }
 
   const backAction = () => {
-    if (disablePlugin) setDisablePlugin(undefined);
+    if (removal) setRemoval(undefined);
     else if (prompt) prompt.close();
     else if (sync.visible) sync.hide();
     else if (playerRef.current) stopPlayback();
@@ -708,7 +719,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     return () => subscription.remove();
   }, []);
   // tvOS cannot redispatch an intercepted Menu press to the system. Leave the root gesture to UIKit.
-  const handlesBack = !!(disablePlugin || prompt || sync.visible || player || adminSlot || login || sources || discovery || issue || movie || series || work ||
+  const handlesBack = !!(removal || prompt || sync.visible || player || adminSlot || login || sources || discovery || issue || movie || series || work ||
     legacy && overview?.landing === 'home' || location.path.length || expanded || photosOpen || liveOpen || booksOpen);
   useEffect(() => {
     if (Platform.OS !== 'ios' || !handlesBack) return;
@@ -816,19 +827,17 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           busy={busy} problem={error} open={entry => openCard(entry, 'open')} />}
     </View>;
   }
-  if (disablePlugin) return withMusic(<View className="flex-1 bg-canvas gap-5 justify-center" style={insets}>
-    <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">
-      {disablePlugin.directDiscovery ? t('library:disableDiscoveryTitle', { name: disablePlugin.name }) : t('library:disableSourceTitle')}
-    </Text>
-    {!disablePlugin.directDiscovery && <Text className="text-ink text-2xl">{disablePlugin.name}</Text>}
-    <Text className="text-secondary text-xl">{t(disablePlugin.directDiscovery ? 'library:disableDiscoveryHint' : 'library:disableSourceHint')}</Text>
-    {!disablePlugin.directDiscovery && <ScrollView style={{ maxHeight: 220 }}>
-      {slots.filter(slot => slot.pluginId === disablePlugin.id).map(slot => <Text key={slot.slotId} className="text-ink text-xl">
-        {[slot.serverName, slot.username].filter(Boolean).join(' · ')}</Text>)}
-    </ScrollView>}
+  const review = removal && sourceRemovalReview(removal, slots, locales.formatLocale);
+  if (review) return withMusic(<View className="flex-1 bg-canvas gap-5 justify-center" style={insets}>
+    <Text accessibilityRole="header" className="text-ink text-4xl font-semibold">{review.title}</Text>
+    {review.pluginName && <Text className="text-ink text-2xl">{review.pluginName}</Text>}
+    <Text className="text-secondary text-xl">{review.hint}</Text>
+    <ScrollView style={{ maxHeight: 220 }}>
+      {review.accounts.map(({ value, label }) => <Text key={value} className="text-ink text-xl">{label}</Text>)}
+    </ScrollView>
     <View className="flex-row gap-3">
-      <Action preferred label={t('common:cancel')} press={() => setDisablePlugin(undefined)} />
-      <Action disabled={busy} label={t(disablePlugin.directDiscovery ? 'library:blockPlugin' : 'library:disableSourceConfirm')} press={() => togglePlugin(disablePlugin, true)} />
+      <Action preferred label={t('common:cancel')} press={() => setRemoval(undefined)} />
+      <Action disabled={busy} label={review.action} press={confirmRemoval} />
     </View>
   </View>);
   if (prompt) return withMusic(<View className="flex-1 bg-canvas gap-5 justify-center" style={insets}>
@@ -1050,11 +1059,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             {index < slots.length - 1 && <Action label={t('library:moveDown')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, 1); return refreshSlots(hub); }, applySlots)} />}
             {!overview?.unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin') && <Action label={t('home:manage')} press={() => setAdminSlotId(slot.slotId)} />}
             {(!discoveryIds.has(slot.pluginId) || slots.some(other => other !== slot && other.pluginId === slot.pluginId)) &&
-            <Action label={t(discoveryIds.has(slot.pluginId) ? 'common:delete' : 'library:removeSource')} press={() => void run(async () => { await hub.removeSlot(slot.slotId); return refreshSlots(hub); }, result => {
-              const [next] = result, selected = next.slots.find(item => item.slotId === next.preferredSlotId);
-              if (overview?.preferredSlotId === slot.slotId && selected) setNotice(t('home:preferredChanged', { name: home.sourceName(selected) }));
-              applySlots(result);
-            })} />}
+            <Action label={t(discoveryIds.has(slot.pluginId) ? 'common:delete' : 'library:removeSource')} disabled={busy}
+              press={() => setRemoval({ kind: 'slot', slotId: slot.slotId, discovery: discoveryIds.has(slot.pluginId) })} />}
           </View>
           {originSlots.some(origin => origin.slotId === slot.slotId) && slot.capabilities.includes('approveDeviceSignIn')
             && <ApproveDeviceCode approve={code => hub.approveDeviceSignIn(slot.slotId, code)} />}
