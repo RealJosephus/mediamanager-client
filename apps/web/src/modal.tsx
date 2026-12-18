@@ -109,6 +109,9 @@ export function Confirmation({ title, children, onCancel, cancelLabel, action, a
 }) {
   const t = useMessages(), description = useId();
   const body = useRef<HTMLDivElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  // showModal can focus an overflowing description before it reaches the first button.
+  useLayoutEffect(() => { cancelButton.current?.focus({ preventScroll: true }); }, []);
   useLayoutEffect(() => {
     if (scrollable && body.current) return observeScrollEdges(body.current, true);
   }, [scrollable]);
@@ -134,7 +137,7 @@ export function Confirmation({ title, children, onCancel, cancelLabel, action, a
       event.preventDefault();
       event.stopPropagation();
     }}>
-      <button type="button" className="secondary" autoFocus disabled={busy} onClick={cancel}><span>{cancelLabel ?? t('common:cancel')}</span></button>
+      <button ref={cancelButton} type="button" className="secondary" disabled={busy} onClick={cancel}><span>{cancelLabel ?? t('common:cancel')}</span></button>
       {alternative && button(alternative)}
       {button(action, true)}
     </footer>

@@ -3517,9 +3517,12 @@ test('changes the server for a merged series before selecting an episode', async
   await page.keyboard.press('Escape');
   await secondSource.and(page.locator(':focus')).waitFor();
   assert.equal(await page.locator('.mm-source-item').count(), accounts.length);
+  // The account list must already overflow at open, before switching to the compact layout.
+  await page.setViewportSize({ width: 1024, height: 485 });
   await button('Sign out').press('Enter');
   const signOutPrompt = page.getByRole('alertdialog', { name: 'Sign out of all sources?' });
   const cancelAll = signOutPrompt.getByRole('button', { name: 'Cancel' });
+  await signOutPrompt.locator('.confirmation-body[data-below]').waitFor();
   await cancelAll.and(page.locator(':focus')).waitFor();
   await page.setViewportSize({ width: 568, height: 248 });
   await signOutPrompt.locator('.confirmation-body[data-below]').waitFor();
