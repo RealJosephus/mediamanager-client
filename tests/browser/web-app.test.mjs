@@ -1543,6 +1543,50 @@ test('touch fullscreen follows video dimensions and releases orientation on syst
   await control('Stop playback').tap();
 });
 
+test('browser WebVTT clears the visible controls and preserves positioned cues', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US', hasTouch: true, viewport: { width: 390, height: 844 } });
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const control = name => page.getByRole('button', { name, exact: true });
+  const movie = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:s=180x320:r=8:d=18',
+    '-an', '-c:v', 'libvpx', '-threads', '1', '-g', '8', '-f', 'webm', '-']);
+  const subtitles = 'WEBVTT\n\n00:00:00.000 --> 00:00:10.000\nOpening caption\n\n' +
+    '00:00:10.000 --> 00:00:17.900 line:15%\nLabel at the top\n';
+  await page.getByLabel('Media files').setInputFiles([
+    { name: 'Coast.webm', mimeType: 'video/webm', buffer: movie },
+    { name: 'Coast.en.vtt', mimeType: 'text/vtt', buffer: Buffer.from(subtitles) },
+  ]);
+  await control('Start playback').tap();
+  await control('Pause').tap();
+  await openPanel(page, 'tracks');
+  await chooseTrack(page.getByRole('group', { name: 'Subtitles' }), 'Coast.en.vtt');
+  await closePanel(page);
+  await page.locator('video[data-plain-captions]').waitFor();
+  for (const [width, height] of [[390, 844], [568, 260], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(() => document.querySelector('.stage').hasAttribute('data-short-picture') === (innerHeight < 300));
+    const controls = await page.locator('.controls').boundingBox();
+    // Platform captions live in a closed shadow tree. Look for actual lettering on the blue frame.
+    const strip = PNG.sync.read(await page.screenshot({ clip: {
+      x: Math.floor(width / 4), y: Math.floor(controls.y - 56), width: Math.floor(width / 2), height: 56,
+    } }));
+    let bright = 0;
+    for (let i = 0; i < strip.data.length; i += 4) {
+      if (strip.data[i] > 170 && strip.data[i + 1] > 170 && strip.data[i + 2] > 170) bright++;
+    }
+    assert.ok(bright > 20, 'Expected visible text above the playback controls at ' + width);
+  }
+  await page.locator('.surface video').evaluate(video => { video.currentTime = 12; });
+  await page.waitForFunction(() => {
+    const video = document.querySelector('.surface video');
+    return video.textTracks[0].activeCues?.[0]?.line === 15 && !video.hasAttribute('data-plain-captions');
+  });
+});
+
 test('a paused software picture follows rotation and keeps plain captions above the controls', { timeout: 60000 }, async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

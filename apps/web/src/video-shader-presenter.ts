@@ -1,6 +1,7 @@
 import { supportsShaderTier, type ShaderPlan } from '@mediamanager/host-core/video-shaders';
 import { compileShaderGraph } from './video-shader-gpu';
 import { hasMediaKeys, videoAdapter } from './video-shader-target';
+import { observeVideoCues } from './video-cues';
 
 // Inspect the decoded frame, never the display's HDR capabilities. A stream
 // may change transfer functions without replacing its media element.
@@ -87,26 +88,13 @@ export async function presentShader(input: HTMLVideoElement | HTMLCanvasElement,
 
     // Platform text tracks are normally painted inside the video element, below
     // the shader canvas. ASS, bitmap and decoder overlays already sit above it.
-    function updateCues() {
+    const updateCues = video && observeVideoCues(video, events.signal, active => {
       cues.replaceChildren();
-      for (const track of Array.from(video?.textTracks ?? [])) {
-        if (track.mode !== 'showing' || !['captions', 'subtitles'].includes(track.kind)) continue;
-        for (const cue of Array.from(track.activeCues ?? [])) {
-          if ('getCueAsHTML' in cue && typeof cue.getCueAsHTML === 'function') {
-            const line = document.createElement('div'); line.append(cue.getCueAsHTML()); cues.append(line);
-          }
-        }
+      for (const cue of active) {
+        const line = document.createElement('div'); line.append(cue.getCueAsHTML()); cues.append(line);
       }
       cues.hidden = canvas.hidden || !cues.childElementCount;
-    }
-    const options = { signal: events.signal };
-    function observeTracks() {
-      for (const track of Array.from(video?.textTracks ?? [])) track.addEventListener('cuechange', updateCues, options);
-      updateCues();
-    }
-    video?.textTracks.addEventListener('addtrack', observeTracks, options);
-    video?.textTracks.addEventListener('change', updateCues, options);
-    observeTracks();
+    });
     function draw() {
       if (closed) return;
       if (!input.isConnected || (video && hasMediaKeys(video))) { fail(); return; }
@@ -132,7 +120,7 @@ export async function presentShader(input: HTMLVideoElement | HTMLCanvasElement,
           if (closed) return;
           drawing = false;
           if (submitted === generation && canvas.hidden && !video?.seeking && !(video && hasMediaKeys(video))) {
-            canvas.hidden = false; updateCues();
+            canvas.hidden = false; updateCues?.();
           }
           if (needsFrame) { needsFrame = false; draw(); }
         }, fail);
@@ -151,6 +139,7 @@ export async function presentShader(input: HTMLVideoElement | HTMLCanvasElement,
         });
       }
     }
+    const options = { signal: events.signal };
     for (const event of ['seeking', 'emptied']) video?.addEventListener(event, () => {
       generation++; canvas.hidden = cues.hidden = true;
     }, options);

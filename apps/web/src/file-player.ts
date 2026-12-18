@@ -21,6 +21,7 @@ import type { PlaybackStatistics } from './playback-statistics';
 import { engineNavigation } from './engine-navigation';
 import { browserPlaybackFilters } from './playback-filter-target';
 import { browserMaskSource } from './video-mask-source';
+import { createCueDelay } from './video-cues';
 import { shaderLifetime, webShaderTarget, type ShaderTarget } from './video-shader-target';
 import type { MaskFrameSource } from './video-mask-plan';
 import { prepareSubtitleFiles, readRemoteSubtitleFonts, readSubtitleFonts, withSubtitleOverlays, type RemoteCaption } from './subtitle-overlays';
@@ -161,17 +162,9 @@ function selectedAudioLabel(audio: FilePlayback['audio']) {
 function videoCaptions(video: HTMLVideoElement, signal: AbortSignal): FilePlayback['captions'] {
   const list = Array.from(video.textTracks).filter(t => t.kind === 'captions' || t.kind === 'subtitles');
   if (!list.length) return;
-  const original = new WeakMap<TextTrackCue, [number, number]>();
+  const shift = createCueDelay();
   let seconds = 0;
-  function apply(track: TextTrack) {
-    for (const cue of Array.from(track.cues ?? [])) {
-      let source = original.get(cue);
-      if (!source) { source = [cue.startTime, cue.endTime]; original.set(cue, source); }
-      const start = source[0] + seconds, end = source[1] + seconds;
-      if (cue.endTime !== end) cue.endTime = end;
-      if (cue.startTime !== start) cue.startTime = start;
-    }
-  }
+  const apply = (track: TextTrack) => shift(track, seconds);
   for (const element of video.querySelectorAll('track')) {
     element.addEventListener('load', () => { if (seconds) apply(element.track); }, { signal });
   }

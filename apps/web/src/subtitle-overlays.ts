@@ -4,6 +4,7 @@ import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
 import { readRemoteSubtitleFonts, readSubtitleFonts } from '@mediamanager/libmedia-custom/subtitle-fonts';
 import { parseWebVttCues, readSubtitleText, utf8WebVtt, type TextCue } from '@mediamanager/libmedia-custom/subtitle-text';
 import type { FilePlayback } from './file-player';
+import { createCueDelay } from './video-cues';
 
 export { parseWebVttCues, readRemoteSubtitleFonts, readSubtitleFonts };
 
@@ -20,18 +21,10 @@ const MAX_REMOTE_TEXT_SUBTITLE_BYTES = 16 * 1024 * 1024;
 function createVideoTextOverlay(video: HTMLVideoElement, file: File, label: string, language: string, onError?: () => void) {
   const element = video.ownerDocument.createElement('track');
   const url = URL.createObjectURL(file);
-  const original = new WeakMap<TextTrackCue, [number, number]>();
+  const shift = createCueDelay();
   const events = new AbortController();
   let seconds = 0;
-  function apply() {
-    for (const cue of Array.from(element.track.cues ?? [])) {
-      let base = original.get(cue);
-      if (!base) { base = [cue.startTime, cue.endTime]; original.set(cue, base); }
-      const start = base[0] + seconds, end = base[1] + seconds;
-      if (cue.endTime !== end) cue.endTime = end;
-      if (cue.startTime !== start) cue.startTime = start;
-    }
-  }
+  const apply = () => shift(element.track, seconds);
   element.kind = 'subtitles';
   element.label = label;
   element.srclang = language;
@@ -58,6 +51,7 @@ function createVideoTextOverlay(video: HTMLVideoElement, file: File, label: stri
 function createCanvasTextOverlay(container: HTMLElement, frame: () => { time: number }, cues: readonly TextCue[]) {
   const node = container.ownerDocument.createElement('div');
   node.className = 'text-subtitle-overlay';
+  node.setAttribute('data-plain-captions', '');
   node.setAttribute('aria-hidden', 'true');
   container.append(node);
   // Precompute prefix max end-time so active cue lookup can binary-search start times and stop early.

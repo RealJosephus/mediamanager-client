@@ -4,6 +4,7 @@ import { watchMatroskaPreviews } from '@mediamanager/libmedia-custom/matroska-pr
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import type { FilePlayback } from './file-player';
 import { CorePlayer, type TransportProps } from './core-player';
+import { observeVideoCues } from './video-cues';
 import { brightnessControl } from './window-appearance';
 import 'virtual:player-feedback.css';
 export { Icon } from './icon';
@@ -116,6 +117,17 @@ export function PlaybackOutput({ player, onError }: {
 export function Transport(props: TransportProps) {
   const t = useMessages();
   const source = props.mediaId ?? props.video;
+  useLayoutEffect(() => {
+    const video = props.video;
+    if (!video) return;
+    const events = new AbortController();
+    observeVideoCues(video, events.signal, (cues, showing) => {
+      // Move only plain dialogue. A positioned cue can be labelling a specific part of the picture.
+      video.toggleAttribute('data-plain-captions', showing &&
+        cues.every(cue => cue.line === 'auto' && !cue.vertical && !cue.region));
+    });
+    return () => { events.abort(); video.removeAttribute('data-plain-captions'); };
+  }, [props.video]);
   const brightness = useMemo(() => brightnessControl(), [source]);
   useLayoutEffect(() => () => brightness.release(), [brightness]);
   return <CorePlayer {...props} t={t} brightness={brightness} previewLoader={watchMatroskaPreviews} />;

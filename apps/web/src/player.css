@@ -264,10 +264,32 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .ass-surface { position: absolute; inset: 0; margin: auto; pointer-events: none; }
 .bitmap-subtitles { position: absolute; inset: 0; margin: auto; overflow: hidden; pointer-events: none; }
 .bitmap-subtitles canvas { position: absolute; }
-.text-subtitle-overlay { position: absolute; inset-inline: 6%; inset-block-end: 10%; margin-inline: auto; width: fit-content; max-width: 88%; padding: .25rem .65rem; border-radius: 6px; background: #0a0a0ab8; color: #e5e5ea; text-align: center; white-space: pre-line; pointer-events: none; }
-:is(.stage, .native-stage):not(.inactive):has(> .controls) .text-subtitle-overlay { inset-block-end: max(10%, calc(var(--safe-bottom, 0px) + var(--float-bottom))); }
-@media (max-width: 479px) {
-  :is(.stage, .native-stage):not(.inactive):has(> .skip-media-segment) .text-subtitle-overlay { inset-block-end: max(10%, calc(var(--safe-bottom, 0px) + var(--float-bottom) + 46px)); }
+/* Plain dialogue uses the same clear row above the seek bar across rendering paths. */
+:is(.stage, .native-stage):not(.inactive, [data-controls-locked]):has(> .controls) {
+  --caption-bottom: calc(var(--skip-bottom) + var(--safe-bottom));
+}
+:is(.stage, .native-stage):not(.inactive, [data-controls-locked], [data-short-picture]):has(> .skip-media-segment, .controls > .osd-title) {
+  --caption-bottom: calc(var(--float-bottom) + var(--safe-bottom));
+}
+:is(.stage, .native-stage)[data-controls-locked]:has(.locked-actions) {
+  --caption-bottom: calc(56px + max(20px, var(--safe-bottom)));
+}
+.text-subtitle-overlay {
+  position: absolute; inset-inline: 6%; inset-block-end: max(10%, var(--caption-bottom, 0px));
+  margin-inline: auto; width: fit-content; max-width: 88%; padding: .25rem .65rem; border-radius: 6px;
+  background: #0a0a0ab8; color: #e5e5ea; text-align: center; white-space: pre-line; pointer-events: none;
+}
+.stage[data-short-picture] .text-subtitle-overlay { font-size: 14px; line-height: 1.24; padding-block: 2px; }
+/* Keep this stable between cues. The sheet header still identifies the episode. */
+.stage[data-short-picture]:has([data-plain-captions]) .controls > .osd-title { visibility: hidden; }
+.stage:has([data-plain-captions]):is([data-short-picture], :not(:has(.controls > .osd-title))) > .controls::before {
+  top: -24px;
+}
+.stage video[data-plain-captions]::-webkit-media-text-track-container {
+  transform: translateY(min(-5%, calc(-1 * var(--caption-bottom, 0px))));
+}
+.stage video[data-plain-captions]::cue {
+  font-size: clamp(14px, 5cqh, min(5.2cqw, 38px));
 }
 .engine-surface > svg { position: absolute; inset: 0; pointer-events: none; }
 /* The software decoder also renders plain cues through ASS. Keep authored
@@ -283,8 +305,8 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
   filter: drop-shadow(0 1px 1.5px #000) drop-shadow(0 0 1px #000);
 }
 /* Subtract the lower letterbox bar from the space the controls occupy. */
-.stage:not(.inactive, [data-controls-locked]):has(> .controls) [data-plain-captions] .ASS-box {
-  translate: 0 min(0px, calc((100cqh - 100%) / 2 - var(--float-bottom) + 12px - max(4px, var(--safe-bottom))));
+[data-plain-captions] .ASS-box {
+  translate: 0 min(0px, calc((100cqh - 100%) / 2 - var(--caption-bottom, 0px) + 8px));
 }
 :is(.stage, .native-stage) > .start {
   position: absolute; inset: 0; margin: auto; display: grid; place-items: center;
@@ -360,7 +382,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
   opacity: 0; pointer-events: none;
 }
 /* On short screens the toolbar lifts plain dialogue into the middle of the picture. */
-:is(.stage,.native-stage):not(.inactive,[data-controls-locked]):has(.text-subtitle-overlay:not(:empty), [data-plain-captions] .ASS-dialogue) > .playback-flash {
+:is(.stage,.native-stage):not(.inactive,[data-controls-locked]):has(.text-subtitle-overlay:not(:empty), [data-plain-captions] .ASS-dialogue, video[data-plain-captions]) > .playback-flash {
   bottom: clamp(0px, 500px - 100%, 24%);
   max-width: 20vh;
 }
