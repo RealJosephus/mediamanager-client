@@ -125,6 +125,12 @@ export function episodeHeading(item: EpisodeInfo) {
   return { heading, code, name, subtitle, text: [heading, subtitle].filter(Boolean).join(' · ') };
 }
 
+/** Cards and detail views use different discriminators for the same episode. */
+export function mediaHeading(item: SourceMediaCard | LibraryMovie | LibrarySeries) {
+  if ('kind' in item ? item.kind === 'episode' : 'type' in item && item.type === 'episode') return episodeHeading(item);
+  return { heading: item.title, text: item.title, subtitle: undefined, code: undefined, name: undefined };
+}
+
 // Some sources substitute a padded SxxExx identifier when a title is missing.
 export function episodeTitle(item: Pick<SourceMediaCard, 'title' | 'seasonNumber' | 'episodeNumber'>, ...labels: string[]) {
   const title = item.title.trim();

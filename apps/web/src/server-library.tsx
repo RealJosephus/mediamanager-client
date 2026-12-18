@@ -18,7 +18,7 @@ import { RetainedPage } from './retained-page';
 import { Confirmation, Modal } from './modal';
 import { SourceOrder } from './source-order';
 import { DevicePlayback } from './device-playback';
-import { formatEpisodeTag, resumeAt, videoActions } from '@mediamanager/app-state/video';
+import { formatEpisodeTag, mediaHeading, resumeAt, videoActions } from '@mediamanager/app-state/video';
 import { LibraryHomeScreen } from './library-home';
 import { DiscoveryCard, DiscoveryDetails, DiscoveryHome, DiscoveryOrder } from './library-discovery';
 import { BrowseGrid, CatalogScreen } from './library-catalog';
@@ -892,7 +892,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
     const slot = item.slotId;
     if (!slot || !detailSlot || !isPersonalMediaSlot(detailSlot)) return null;
     return videoActions(item, {
-      add: lists.available(slot) ? () => lists.add(slot, [item.id], item.title) : undefined,
+      add: lists.available(slot) ? () => lists.add(slot, [item.id], mediaHeading(item).text) : undefined,
       favorite: () => {
         if ('type' in item) void run(active => active.call('setFavorite', item, !item.favorite), setMovie);
         else void run(async active => {

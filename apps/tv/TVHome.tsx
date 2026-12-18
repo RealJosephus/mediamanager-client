@@ -2,6 +2,7 @@ import { accountChoices } from '@mediamanager/app-state/accounts';
 import { homePhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { canAddToList, type useListNavigation } from '@mediamanager/app-state/playlists';
+import { mediaHeading } from '@mediamanager/app-state/video';
 import { cardOpenLabel, catalogTarget, folderPath, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, homeSectionTitle, homeSlots, mediaCategories, musicSource, useSearchLibrary, type CatalogCard, type LibraryHome } from '@mediamanager/app-state/home';
 import { TVChoices } from './PluginFields';
@@ -80,7 +81,7 @@ function Spotlight({ items, preview, actions }: { items: CatalogCard[]; preview?
   return <View style={styles.hero}>
     {url && <Image source={{ uri: url }} accessible={false} resizeMode="cover" style={StyleSheet.absoluteFill} />}
     <View className="bg-black/70 self-stretch p-6 gap-3">
-      <Text numberOfLines={2} className="text-ink text-4xl font-semibold">{card.title}</Text>
+      <Text numberOfLines={2} className="text-ink text-4xl font-semibold">{mediaHeading(card).text}</Text>
       {!!card.overview && <Text numberOfLines={3} className="text-ink text-xl">{card.overview}</Text>}
       <View className="flex-row gap-3">
         {card.playable && <Action primary label={t('common:play')} press={() => actions.select(value, 'play')} />}
@@ -98,6 +99,7 @@ function TVCardMenu({ entry, actions, hub, home, lists, close }: {
   entry: CatalogCard; actions: TVCardActions; hub: Props['hub']; lists: Props['lists']; home: LibraryHome; close(): void;
 }) {
   const { slot, card } = entry, t = useMessages();
+  const title = mediaHeading(card).text;
   const [confirm, ask] = useState(false), [busy, setBusy] = useState(false), [error, failed] = useState(false);
   async function save(remove: boolean) {
     if (busy) return;
@@ -112,8 +114,8 @@ function TVCardMenu({ entry, actions, hub, home, lists, close }: {
   return <Modal transparent onRequestClose={() => { if (!busy) close(); }}>
     <View className="flex-1 bg-black/70 justify-center items-center">
       <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight style={styles.modal}>
-        {confirm ? <Text accessibilityRole="header" className="text-ink text-2xl">{card.title}</Text>
-          : <PanelHeading title={card.title} disabled={busy} close={close} />}
+        {confirm ? <Text accessibilityRole="header" className="text-ink text-2xl">{title}</Text>
+          : <PanelHeading title={title} disabled={busy} close={close} />}
         {confirm ? <>
           <Text className="text-ink text-lg">{t('home:removeWarning')}</Text>
           <ConfirmationActions label={t('home:removeResume')} busy={busy} cancel={close} confirm={() => void save(true)} />
@@ -127,7 +129,7 @@ function TVCardMenu({ entry, actions, hub, home, lists, close }: {
             }} />}
           {card.seriesId && <Action label={t('home:seriesDetail')} press={() => { close(); actions.select(entry, 'series'); }} />}
           {lists.available(slot.slotId) && canAddToList(card) && <Action label={t('catalog:addToPlaylist')} disabled={busy}
-            press={() => { close(); lists.add(slot.slotId, [card.id], card.title); }} />}
+            press={() => { close(); lists.add(slot.slotId, [card.id], title); }} />}
           {card.canSetPlayed && <Action label={t(card.played ? 'home:markUnplayed' : 'home:markPlayed')} disabled={busy} press={() => void save(false)} />}
           {card.canHideFromResume && <Action label={t('home:removeResume')} disabled={busy} press={() => ask(true)} />}
         </>}

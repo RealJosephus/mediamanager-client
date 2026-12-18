@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { accountChoices, sourceBadge, sourceLabels, sourceNames } from '../../packages/app-state/src/accounts.ts';
 import test from 'node:test';
 import { audioTrackLabels, describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
-import { applyLocaleEnvironment, diagnosticValue, i18n } from '../../packages/i18n/src/index.ts';
+import { applyLocaleEnvironment, diagnosticValue, i18n, message } from '../../packages/i18n/src/index.ts';
+import { listMemberCaption } from '../../packages/app-state/src/playlists.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
 import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTitles } from '../../packages/app-state/src/video.ts';
-import { discoveryVideo, discoveryWork, episodeHeading, episodeLabels, videoActions, workTerms } from '../../packages/app-state/src/video.ts';
+import { discoveryVideo, discoveryWork, episodeHeading, episodeLabels, mediaHeading, videoActions, workTerms } from '../../packages/app-state/src/video.ts';
 
 test('detail actions keep the same order and toggle state across media and playback surfaces', () => {
   const item = { id: 'x', slotId: 's', title: 'Title', overview: '', seasons: [], played: false, favorite: true };
@@ -59,6 +60,16 @@ test('cards, episode rows and the player share localized episode ranges and spoi
   assert.equal(episodeHeading({ ...series, title: series.seriesName }).subtitle, '第 1 季 第 7–8 集');
   assert.equal(episodeHeading({ ...item, title: 'S01E07' }).text, '第 1 季 第 7–8 集');
   assert.equal(episodeHeading({ title: 'Winter' }).text, 'Winter');
+  const card = { ...series, kind: 'episode' as const, id: 'one', overview: '', position: 0, duration: 123, playable: true, spoilerHidden: true };
+  const caption = listMemberCaption({ card, index: 1, canMove: false, canRemove: true, firstCopyOnly: true, removal: 'all-copies' }, message);
+  assert.equal(caption.text, 'Horizon · 第 1 季 第 7–8 集');
+  assert.equal(caption.info, '2:03');
+  assert.equal(caption.note, message('catalog:firstCopy'));
+  assert.equal(JSON.stringify(caption).includes('Winter'), false);
+  const detail = { ...series, id: 'one', type: 'episode' as const, overview: '', position: 0, duration: 123,
+    versionId: 'v', chapters: [], versions: [], spoilerHidden: true };
+  assert.deepEqual(mediaHeading(detail), mediaHeading(card));
+  assert.equal(mediaHeading({ ...card, kind: 'movie' }).text, 'Winter');
 });
 
 test('only identical episode identifiers disappear beside the localized episode number', () => {

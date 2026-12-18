@@ -1,5 +1,5 @@
 import { artwork, cardBadge, cardIcon, cardKey, type CatalogCard } from '@mediamanager/app-state/home';
-import { episodeHeading } from '@mediamanager/app-state/video';
+import { mediaHeading } from '@mediamanager/app-state/video';
 import { folderItemCount } from '@mediamanager/app-state/catalog';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceName, SourceBadge } from '@mediamanager/app-state/accounts';
@@ -7,7 +7,7 @@ import Svg, { Path } from 'react-native-svg';
 import { TVFolioSymbol } from './Brand';
 import { sourceBadgeCells, tvDesignTokens as tv } from '@mediamanager/design-tokens';
 import type { SourceCardShape } from '@mediamanager/plugin-sdk';
-import { useEffect, useState, type Ref } from 'react';
+import { useEffect, useState, type ReactNode, type Ref } from 'react';
 import { Text } from './LocalizedText';
 import { Animated, Easing, Image, Pressable, StyleSheet, View, type PressableInstance } from 'react-native';
 import { Icon } from './Icon';
@@ -94,19 +94,31 @@ function ServerMarks({ badge, compact, list, reduced, height }: {
   </View>;
 }
 
-export function TVCard({ entry, shape, actions, first, adjust, tileWidth }: { entry: CatalogCard; shape: SourceCardShape;
-  actions: TVCardActions; first: boolean; adjust?: number; tileWidth?: number }) {
-  const { card } = entry, layout = televisionGrid(shape, actions.width, adjust);
-  const episode = card.kind === 'episode' ? episodeHeading(card) : undefined;
-  const title = episode?.heading ?? card.title;
-  const folderCount = folderItemCount(card, useMessages());
-  const subtitle = folderCount ?? episode?.subtitle ?? card.seriesName ?? card.year;
-  const badge = actions.merged && actions.showSourceBadges ? cardBadge(entry, actions.sourceName) : undefined;
+export function TVCardArtwork({ card, shape, width, ratio, children }: {
+  card: CatalogCard['card']; shape: SourceCardShape; width: number; ratio: number; children?: ReactNode;
+}) {
   const url = artwork(card, shape);
   const [broken, setBroken] = useState<string>();
   const progress = card.duration && card.position > 0 ? Math.min(100, 100 * card.position / card.duration) : 0;
+  return <View style={[styles.frame, { width, aspectRatio: ratio }]}>
+    {url && broken !== url ? <Image source={{ uri: url }} resizeMode={card.kind === 'studio' ? 'contain' : 'cover'} accessible={false} onError={() => setBroken(url)}
+      style={StyleSheet.absoluteFill} /> : <Icon name={cardIcon[card.kind]} color={tv.colors.inkSecondary} />}
+    {children}
+    {!card.played && (card.kind === 'series' || card.kind === 'season') && !!card.unplayedCount &&
+      <Text style={styles.unplayed}>{card.unplayedCount}</Text>}
+    {progress > 0 && <View style={{ backgroundColor: '#fff', position: 'absolute', bottom: 0, start: 0, height: 2, width: `${progress}%` }} />}
+  </View>;
+}
+
+export function TVCard({ entry, shape, actions, first, adjust, tileWidth }: { entry: CatalogCard; shape: SourceCardShape;
+  actions: TVCardActions; first: boolean; adjust?: number; tileWidth?: number }) {
+  const { card } = entry, layout = televisionGrid(shape, actions.width, adjust);
+  const { heading: title, text, subtitle: episode } = mediaHeading(card);
+  const folderCount = folderItemCount(card, useMessages());
+  const subtitle = folderCount ?? episode ?? card.seriesName ?? card.year;
+  const badge = actions.merged && actions.showSourceBadges ? cardBadge(entry, actions.sourceName) : undefined;
   const preferred = actions.selection ? actions.selection === cardKey(entry) : first;
-  return <Pressable accessibilityRole="imagebutton" accessibilityLabel={folderCount ? title + ' · ' + folderCount : episode?.text ?? title}
+  return <Pressable accessibilityRole="imagebutton" accessibilityLabel={folderCount ? title + ' · ' + folderCount : text}
     accessibilityHint={badge?.title}
     ref={preferred ? actions.preferredRef : undefined} hasTVPreferredFocus={preferred}
     onFocus={() => actions.preview(entry)} onBlur={() => actions.preview()} onPress={() => actions.select(entry, 'open')}
@@ -118,15 +130,10 @@ export function TVCard({ entry, shape, actions, first, adjust, tileWidth }: { en
       {tileWidth ? <View style={{ width: badge?.stacked ? 90 : 40, height: badge?.stacked ? 68 : 36, alignItems: 'center', justifyContent: 'center' }}>
         {focused && badge ? <ServerMarks badge={badge} compact height={badge.stacked ? 68 : 36} reduced={actions.reduced} /> :
           <Icon name={cardIcon[card.kind]} size={24} color={tv.colors.inkSecondary} />}
-      </View> : <View style={[styles.frame, { width: shape === 'list' ? 140 : layout.size, aspectRatio: layout.ratio }]}>
-        {url && broken !== url ? <Image source={{ uri: url }} resizeMode={card.kind === 'studio' ? 'contain' : 'cover'} accessible={false} onError={() => setBroken(url)}
-          style={StyleSheet.absoluteFill} /> : <Icon name={cardIcon[card.kind]} color={tv.colors.inkSecondary} />}
+      </View> : <TVCardArtwork card={card} shape={shape} width={shape === 'list' ? 140 : layout.size} ratio={layout.ratio}>
         {focused && badge && <ServerMarks badge={badge} list={shape === 'list'} reduced={actions.reduced}
           height={(shape === 'list' ? 140 : layout.size) / layout.ratio} />}
-        {!card.played && (card.kind === 'series' || card.kind === 'season') && !!card.unplayedCount &&
-          <Text style={styles.unplayed}>{card.unplayedCount}</Text>}
-        {progress > 0 && <View style={{ backgroundColor: '#fff', position: 'absolute', bottom: 0, start: 0, height: 2, width: `${progress}%` }} />}
-      </View>}
+      </TVCardArtwork>}
       <View style={tileWidth || shape === 'list' ? { flex: 1 } : undefined}>
         <Text style={[styles.title, !!tileWidth && { marginTop: 0 }]} numberOfLines={1}>{title}</Text>
         {!!subtitle && <Text style={styles.label} numberOfLines={1}>{subtitle}</Text>}

@@ -2,6 +2,8 @@ import type { SourceCardPage, SourceListMember, SourceMediaCard, SourceMediaList
 import { memberSlides, type PhotoFeed } from './photos.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { AccountHome, CatalogCard, LibraryHome } from './home.ts';
+import { formatPlaybackTime, type message } from '@mediamanager/i18n';
+import { mediaHeading } from './video.ts';
 import type { createLibraryHub } from './library.ts';
 
 type Client = Pick<ReturnType<typeof createLibraryHub>, 'playlistDirectory' | 'mediaList' | 'editPlaylist' | 'photo'>;
@@ -10,6 +12,13 @@ export type ListRoute = { slot: string; id?: string; title?: string; itemIds?: s
 
 export function canAddToList(card: SourceMediaCard) {
   return !card.missing && ['movie', 'video', 'episode', 'track', 'album', 'audiobook', 'series', 'season', 'trailer', 'photo'].includes(card.kind);
+}
+export function listMemberCaption({ card, firstCopyOnly }: SourceListMember, t: typeof message) {
+  const title = mediaHeading(card);
+  const info = [card.kind !== 'episode' && card.seriesName, card.kind !== 'episode' && card.year,
+    card.duration > 0 && formatPlaybackTime(card.duration), card.played && t('library:watched'),
+    card.missing && t('library:missing')].filter(Boolean).join(' · ');
+  return { ...title, info, note: firstCopyOnly ? t('catalog:firstCopy') : undefined };
 }
 export function useListNavigation(home: LibraryHome) {
   const [stack, update] = useState<ListRoute[]>([]);

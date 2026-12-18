@@ -4524,9 +4524,12 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   const player = await listen(t, await createPlayerServer());
   const user = '1'.repeat(32), library = '2'.repeat(32), id = '3'.repeat(32);
   const feature = { Id: '4'.repeat(32), Name: 'A feature', Type: 'Movie' };
-  const short = { Id: '5'.repeat(32), Name: 'A short', Type: 'Movie' };
+  const short = { Id: '5'.repeat(32), Name: 'A short', Type: 'Episode', SeriesName: 'Horizon', ParentIndexNumber: 1, IndexNumber: 2,
+    ImageTags: { Thumb: 'unavailable' }, RunTimeTicks: 900000000, UserData: { PlaybackPositionTicks: 200000000 } };
+  const episodeLabel = 'Horizon · S1E2 · A short';
   const playlist = { Id: id, Name: 'Weekend', Type: 'Playlist', IsFolder: true };
-  const favorites = [feature, short];
+  const other = { Id: '6'.repeat(32), Name: 'Another film', Type: 'Movie' };
+  const favorites = [feature, other];
   const items = [], writes = [];
   let editable = true, created = false;
   const api = await listen(t, createServer(async (req, res) => {
@@ -4601,10 +4604,10 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   const tabs = page.locator('.catalog-view .catalog-tabs');
   await tabs.getByRole('button', { name: 'Favorites' }).click();
   const grid = page.locator('.catalog-view .catalog-grid');
-  for (const [index, item] of [feature, short].entries()) {
+  for (const [index, item] of [feature, other].entries()) {
     await grid.getByRole('button', { name: 'More actions for ' + item.Name }).click();
     await page.locator('.card-menu').getByRole('button', { name: 'Remove from favorites' }).click();
-    if (!index) await grid.locator('.card-link:focus').filter({ hasText: short.Name }).waitFor();
+    if (!index) await grid.locator('.card-link:focus').filter({ hasText: other.Name }).waitFor();
   }
   const browse = button('Browse Movies');
   await browse.waitFor();
@@ -4619,6 +4622,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
     await button('More actions for ' + title).click();
     await button('Add to playlist').click();
     const picker = page.getByRole('dialog', { name: 'Add to playlist', exact: true });
+    await picker.getByText(title, { exact: true }).waitFor();
     if (create) {
       const viewport = page.viewportSize();
       await page.setViewportSize({ width: 390, height: 260 });
@@ -4642,7 +4646,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
     await picker.getByRole('button', { name: create ? 'Done' : 'Back', exact: true }).click();
   }
   await add(feature.Name, true);
-  await add(short.Name);
+  await add(episodeLabel);
   await add(feature.Name);
   await button('Library').click();
   await button('Your playlists').click();
@@ -4657,6 +4661,10 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   await page.setViewportSize({ width: 390, height: 700 });
   const more = i => row(i).getByRole('button', { name: /More actions for/ });
   await more(0).waitFor();
+  await row(1).getByRole('group', { name: episodeLabel, exact: true }).waitFor();
+  await row(1).locator('.card-progress').waitFor();
+  const headings = await panel.locator('[data-member] .member bdi').evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().left));
+  assert.equal(new Set(headings).size, 1, 'Rows without artwork keep the same text column as episodes');
   const handle = await row(0).locator('[data-reorder-handle]').boundingBox();
   const trigger = await more(0).boundingBox(), bottom = await row(2).boundingBox();
   assert.ok(handle.width >= 44 && trigger.width >= 44 && handle.x + handle.width <= trigger.x &&
@@ -4673,7 +4681,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   await panel.locator('[data-drop]').waitFor({ state: 'detached' });
   await session.detach();
   await more(1).click();
-  await page.getByRole('dialog', { name: short.Name, exact: true }).getByRole('button', { name: 'Move item up' }).click();
+  await page.getByRole('dialog', { name: episodeLabel, exact: true }).getByRole('button', { name: 'Move item up' }).click();
   await row(0).getByText(short.Name).waitFor();
   await more(2).click();
   const duplicate = page.getByRole('dialog', { name: feature.Name, exact: true });

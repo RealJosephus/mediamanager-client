@@ -2,7 +2,7 @@ import { canAddToList, type AddToPlaylist } from '@mediamanager/app-state/playli
 import { cardOpenLabel, catalogEmpty, folderItemCount } from '@mediamanager/app-state/catalog';
 import { accountChoices, type SourceName, type SourceBadge as Badge } from '@mediamanager/app-state/accounts';
 import { artwork, cardBadge, cardIcon, cardKey, libraryKindIcon, musicSource, type CatalogCard } from '@mediamanager/app-state/home';
-import { episodeHeading, remainingTime } from '@mediamanager/app-state/video';
+import { mediaHeading, remainingTime } from '@mediamanager/app-state/video';
 import { sourceBadgeCells, type IconName } from '@mediamanager/design-tokens';
 import { isPersonalMediaSlot } from '@mediamanager/host-core';
 import { formatPlaybackTime } from '@mediamanager/i18n';
@@ -190,14 +190,14 @@ export function CardButton({ entry, actions, shape, compact, libraryArt, resume,
   const options = !!lib || !!entry.musicSources || addable || card.playable || card.seriesId || card.canSetPlayed || canFavorite || card.canHideFromResume || downloadable;
   const favoriteLabel = t(card.favorite ? 'library:unfavorite' : 'library:favorite');
   const playedLabel = t(card.played ? 'home:markUnplayed' : 'home:markPlayed');
-  const episode = card.kind === 'episode' ? episodeHeading(card) : undefined;
+  const { heading, text: actionTitle, subtitle, code, name } = mediaHeading(card);
   const seasonOf = search && card.kind === 'season' && card.seriesName;
-  const title = episode?.heading || seasonOf || card.title;
+  const title = seasonOf || heading;
   const year = card.year && card.endYear && card.endYear > card.year ? card.year + '–' + card.endYear : card.year;
   const resumeTime = resume ? remainingTime(card) ??
     (!card.duration && card.position > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(card.position) }) : undefined) : undefined;
   const timeOnArt = !!resumeTime && !compact && shape === 'landscape';
-  const context = seasonOf ? seasonCaption(card, t) : folderItemCount(card, t) || episode?.subtitle ||
+  const context = seasonOf ? seasonCaption(card, t) : folderItemCount(card, t) || subtitle ||
     (year ?? (!resumeTime && card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined));
   const menuContext = lib ? [t(`catalog:${lib.view.kind}` as const), lib.sourceLabel].filter(Boolean).join(' · ') : context;
   const canShuffleLibrary = !!lib && !['live-tv', 'playlists', 'collections'].includes(lib.view.kind);
@@ -241,7 +241,7 @@ export function CardButton({ entry, actions, shape, compact, libraryArt, resume,
   }
   return <article className="media-card" data-shape={shape} data-compact={compact || undefined} data-menu-open={!!dialog || undefined}
     data-kind={card.kind} data-tile={tile || undefined}
-    data-stacked-caption={!compact && !tile && !resume && !episode && shape !== 'list' || undefined}
+    data-stacked-caption={!compact && !tile && !resume && card.kind !== 'episode' && shape !== 'list' || undefined}
     data-result={mixedResults ? 'mixed' : undefined}
     onPointerEnter={event => { if (event.pointerType === 'mouse') preview?.(entry); }}
     onPointerLeave={() => preview?.()}
@@ -303,8 +303,8 @@ export function CardButton({ entry, actions, shape, compact, libraryArt, resume,
       <CardCaption title={title} lang={card.titleLanguage}>
         {resumeTime && !timeOnArt ? <small className="resume-caption">
           {context && <><HoverTitle>{String(context)}</HoverTitle>{' · '}</>}<span>{resumeTime}</span>
-        </small> : episode?.code && episode.name ? <small className="episode-caption">
-          <bdi>{episode.code}</bdi><span> · </span><HoverTitle>{episode.name}</HoverTitle>
+        </small> : code && name ? <small className="episode-caption">
+          <bdi>{code}</bdi><span> · </span><HoverTitle>{name}</HoverTitle>
         </small> : context || undefined}
       </CardCaption>
       {compact && !options && <span className="tile-chevron"><Icon name="chevron-right" size={16} /></span>}
@@ -324,8 +324,8 @@ export function CardButton({ entry, actions, shape, compact, libraryArt, resume,
           <Icon name={card.favorite ? 'heart-filled' : 'heart'} size={18} />
         </button>}
       </div>}
-    {options && <button ref={moreTrigger} className="card-actions" aria-label={t('home:moreActions', { name: card.title })}
-      title={t('home:moreActions', { name: card.title })} disabled={busy || saving}
+    {options && <button ref={moreTrigger} className="card-actions" aria-label={t('home:moreActions', { name: actionTitle })}
+      title={t('home:moreActions', { name: actionTitle })} disabled={busy || saving}
       aria-haspopup="dialog" aria-expanded={!!dialog} type="button" onClick={() => show()}><Icon name="more-v" size={18} /></button>}
     {dialog === 'actions' && (
       <AnchoredPopover
@@ -361,7 +361,7 @@ export function CardButton({ entry, actions, shape, compact, libraryArt, resume,
             {(addable || lib.scan || lib.refresh) && <div className="mm-scope-divider" role="separator" />}
             {addable && (
               <button type="button" className="mm-scope-item" disabled={saving} onClick={() => {
-                setDialog(undefined); actions.lists?.add(slot.slotId, [card.id], card.title);
+                setDialog(undefined); actions.lists?.add(slot.slotId, [card.id], actionTitle);
               }}>
                 <Icon name="queue-add" size={17} />
                 <span className="mm-scope-item-title">{t('catalog:addToPlaylist')}</span>
@@ -448,7 +448,7 @@ export function CardButton({ entry, actions, shape, compact, libraryArt, resume,
             )}
             {addable && (
               <button type="button" className="mm-scope-item" disabled={saving} onClick={() => {
-                setDialog(undefined); actions.lists?.add(slot.slotId, [card.id], card.title);
+                setDialog(undefined); actions.lists?.add(slot.slotId, [card.id], actionTitle);
               }}>
                 <Icon name="plus" size={17} />
                 <span className="mm-scope-item-title">{t('catalog:addToPlaylist')}</span>
@@ -494,7 +494,7 @@ export function CardButton({ entry, actions, shape, compact, libraryArt, resume,
     </Modal>}
     {dialog === 'remove' && <Modal title={t('home:removeResume')} onCancel={() => { if (!saving) setDialog(undefined); }}
       className="catalog-actions" alert>
-      <p dir="auto">{card.title}</p><p>{t('home:removeWarning')}</p>
+      <p dir="auto">{actionTitle}</p><p>{t('home:removeWarning')}</p>
       <div className="library-detail-actions">
         <button className="secondary" disabled={saving} onClick={() => setDialog(undefined)}>{t('common:cancel')}</button>
         <button className="primary" disabled={saving} onClick={() => void mutate('remove')}>{t('home:removeResume')}</button>

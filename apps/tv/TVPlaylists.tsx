@@ -1,14 +1,14 @@
 import { catalogCount } from '@mediamanager/app-state/catalog';
-import { removalMessage, useMediaList, type ListProps } from '@mediamanager/app-state/playlists';
+import { listMemberCaption, removalMessage, useMediaList, type ListProps } from '@mediamanager/app-state/playlists';
 import { useMessages } from '@mediamanager/i18n/react';
-import { formatPlaybackTime } from '@mediamanager/i18n';
+import { mediaHeading } from '@mediamanager/app-state/video';
 import { FlashList } from '@shopify/flash-list';
 import { Text } from './LocalizedText';
-import { Image, Pressable, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
+import { Pressable, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { Action, ConfirmationActions, NavigationAction } from './Action';
-import { styles } from './TVCard';
+import { styles, TVCardArtwork } from './TVCard';
 
 export function TVPlaylists(props: ListProps) {
   const { route, account, problem } = props, t = useMessages();
@@ -31,7 +31,7 @@ export function TVPlaylists(props: ListProps) {
       <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
         style={[styles.modal, { width: '90%', height: '90%' }]}>
         {removing ? <View className="gap-6 justify-center flex-1">
-          <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{removing.card.title}</Text>
+          <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{mediaHeading(removing.card).text}</Text>
           <Text className="text-ink text-xl">{t(removalMessage(removing))}</Text>
           <View className="flex-row gap-4">
             <ConfirmationActions label={t('catalog:playlistRemove')} cancel={state.back} confirm={state.remove} />
@@ -57,20 +57,18 @@ export function TVPlaylists(props: ListProps) {
               ListEmptyComponent={list.next == null ? <Text className="text-secondary text-lg">{t('catalog:emptyList')}</Text> : undefined}
               ListFooterComponent={footer}
               renderItem={({ item: member, index, target }) => {
-                const { card } = member, url = card.thumbUrl ?? card.posterUrl;
+                const { card } = member, { heading, text, subtitle, info, note } = listMemberCaption(member, t);
                 const before = list.entries[index - 1], after = list.entries[index + 1];
-                const hint = [card.seriesName, card.year, card.duration > 0 && formatPlaybackTime(card.duration),
-                  card.played && t('library:watched'), card.missing && t('library:missing'),
-                  member.firstCopyOnly && t('catalog:firstCopy')].filter(Boolean).join(' · ');
+                const hint = [subtitle, info, note].filter(Boolean).join(' · ');
                 return <View className="flex-row items-center gap-4 p-3">
                   <Pressable onPress={() => state.activate(member)} disabled={disabled || card.missing}
                     focusable={target === 'Cell' && !card.missing} hasTVPreferredFocus={selected === index}
-                    accessibilityLabel={card.title} accessibilityRole="button"
+                    accessibilityLabel={[text, info, note].filter(Boolean).join(' · ')} accessibilityRole="button"
                     style={({ focused }) => [{ padding: 8, flex: 1, flexDirection: 'row', alignItems: 'center', gap: 16 }, focused && styles.focused]}>
                     <Text className="text-secondary text-lg">{member.index + 1}</Text>
-                    {url && <Image source={{ uri: url }} style={{ width: 90, height: 56, borderRadius: 8 }} />}
+                    <TVCardArtwork card={card} shape="landscape" width={96} ratio={16 / 9} />
                     <View className="flex-1">
-                      <Text className="text-ink text-xl" numberOfLines={2}>{card.title}</Text>
+                      <Text className="text-ink text-xl" numberOfLines={2}>{heading}</Text>
                       {!!hint && <Text className="text-secondary text-lg">{hint}</Text>}
                     </View>
                   </Pressable>

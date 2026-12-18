@@ -1,13 +1,15 @@
 import { useLayoutEffect, useRef } from 'react';
 import { catalogCount } from '@mediamanager/app-state/catalog';
-import { removalMessage, useMediaList, type ListProps } from '@mediamanager/app-state/playlists';
-import { cardIcon } from '@mediamanager/app-state/home';
-import { formatPlaybackTime } from '@mediamanager/i18n';
+import { listMemberCaption, removalMessage, useMediaList, type ListProps } from '@mediamanager/app-state/playlists';
+import { artwork, cardIcon } from '@mediamanager/app-state/home';
+import { mediaHeading } from '@mediamanager/app-state/video';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceListMember } from '@mediamanager/plugin-sdk';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { Icon } from './icon';
 import { MediaImage } from './media-image';
+import { CardProgress, watchedPercent } from './card-flag';
+import { HoverTitle } from './hover-title';
 import { Confirmation, Modal } from './modal';
 import { ListCreationForm } from './media-list';
 import { EmptyState } from './empty-state';
@@ -34,10 +36,10 @@ export function LibraryPlaylists(props: ListProps) {
       element.focus(); restored.current = element;
     }
   }, [state.focus, list, loading, state.saving, error]);
-  function controls(member: SourceListMember, position: number) {
+  function controls(member: SourceListMember, position: number, label: string) {
     if (!member.canMove && !member.canRemove) return null;
     const before = list?.entries[position - 1], after = list?.entries[position + 1];
-    return <ListItemTools title={member.card.title} disabled={disabled} move={member.canMove ? {
+    return <ListItemTools title={label} disabled={disabled} move={member.canMove ? {
       up: before && (() => state.move(member, before.index)), down: after && (() => state.move(member, after.index)),
     } : undefined} remove={member.canRemove ? { label: t('catalog:removeItem'), run: () => state.confirm(member) } : undefined}>
       {member.canMove && reorder.handle(member.index, to => state.move(member, to), t('catalog:moveItem'))}
@@ -73,18 +75,24 @@ export function LibraryPlaylists(props: ListProps) {
           {list.kind === 'playlist' && !list.editable && <p>{t('catalog:readOnlyList')}</p>}
           {list.total != null && list.total > 0 && <p>{catalogCount(list.entries.length, t, list.total)}</p>}
           <ol className="list-rows">{list.entries.map((member, position) => {
-            const { card, index } = member, image = card.thumbUrl ?? card.posterUrl;
+            const { card, index } = member, { heading, text, code, name, info, note } = listMemberCaption(member, t);
             return <li key={JSON.stringify([index, member.entryId, card.id])} data-member={index} {...reorder.row(index)}>
               <button className="member" data-slide={card.kind === 'photo' ? index : undefined} disabled={disabled || card.missing} onClick={() => state.activate(member)}>
                 <span className="list-number">{index + 1}</span>
-                {image && <span className="playlist-thumb"><MediaImage variant="micro" lazy src={image} fallback={<Icon name={cardIcon[card.kind]} size={16} />} /></span>}
-                <span><bdi>{card.title}</bdi>
-                  <small>{[card.seriesName, card.year, card.duration > 0 && formatPlaybackTime(card.duration),
-                    card.played && t('library:watched'), card.missing && t('library:missing')].filter(Boolean).join(' · ')}</small>
-                  {member.firstCopyOnly && <small>{t('catalog:firstCopy')}</small>}
+                <span className="playlist-thumb" aria-hidden="true">
+                  <MediaImage variant="micro" lazy src={artwork(card, 'landscape')} fallback={<Icon name={cardIcon[card.kind]} size={18} />} />
+                  <CardProgress percent={watchedPercent(card)} />
+                </span>
+                <span><HoverTitle lang={card.titleLanguage}>{heading}</HoverTitle>
+                  {(code || name || info) && <small className="member-info">
+                    {code && <span>{code}</span>}
+                    {name && <span dir="auto">{name}</span>}
+                    {info && <span dir="auto">{info}</span>}
+                  </small>}
+                  {note && <small>{note}</small>}
                 </span>
               </button>
-              {controls(member, position)}
+              {controls(member, position, text)}
             </li>;
           })}</ol>
           {!list.entries.length && !list.next && <EmptyState icon="list-tree" title={t('catalog:emptyList')} />}
@@ -97,7 +105,7 @@ export function LibraryPlaylists(props: ListProps) {
     </div>
     {removing && <Confirmation title={t('catalog:removeItem')} onCancel={state.back}
       action={{ label: t('catalog:playlistRemove'), danger: true, run: state.remove }}>
-      <p dir="auto">{removing.card.title}</p><p>{t(removalMessage(removing))}</p>
+      <p dir="auto">{mediaHeading(removing.card).text}</p><p>{t(removalMessage(removing))}</p>
     </Confirmation>}
   </Modal>;
 }

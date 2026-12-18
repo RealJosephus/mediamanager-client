@@ -16,6 +16,12 @@
 .media-list .member small { font-size: 13px; font-variant-numeric: tabular-nums; }
 .media-list .member small:empty { display: none; }
 .media-list .member bdi { display: block; text-wrap: balance; }
+.media-list-detail .member bdi {
+  font-size: var(--mm-fs-card-title); font-weight: 500; letter-spacing: var(--mm-ls-card-title);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; text-wrap: pretty;
+}
+.media-list-detail .member small { margin-block-start: 2px; }
+.media-list-detail .member-info { display: flex; flex-wrap: wrap; column-gap: var(--mm-space-md); }
 .media-list .member[aria-current=true] { background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); }
 .media-list .member[aria-current=true] .list-number { color: inherit; }
 .media-list .member:not([aria-current=true]):is(:active, :focus-visible, [data-gamepad] :focus):enabled { background: var(--mm-surface-3); }
@@ -51,8 +57,10 @@
 }
 @container list-rows (width < 480px) {
   .media-list ol li { gap: 0; }
-  .media-list ol .member { gap: var(--mm-space-sm); padding-inline: var(--mm-space-xs); }
+  .media-list ol .member { gap: 6px; padding-inline: 0 var(--mm-space-xs); }
+  .media-list .member .list-number { text-align: center; }
+  .media-list-detail .member-info { column-gap: var(--mm-space-sm); }
 }
 @container list-rows (width < 320px) {
-  .media-list li:has(.list-tools) .playlist-thumb { display: none; }
+  .media-list ol:has(.list-tools) .playlist-thumb { display: none; }
 }
