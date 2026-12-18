@@ -3491,6 +3491,12 @@ test('changes the server for a merged series before selecting an episode', async
   const orderFromSettings = button('Reorder sources');
   await orderFromSettings.press('Enter');
   await rows.first().getByRole('button', { name: 'Move down' }).and(page.locator(':focus')).waitFor();
+  const handles = rows.locator('[data-reorder-handle]');
+  await handles.nth(2).dragTo(handles.first());
+  await accountAt(0, accounts[2]);
+  await handles.first().dragTo(handles.nth(2));
+  await accountAt(0, accounts[0]);
+  assert.deepEqual(await rows.locator('small').allInnerTexts(), originalOrder);
   await page.setViewportSize({ width: 568, height: 274 });
   await rows.last().scrollIntoViewIfNeeded();
   assert.ok(await priorities.locator('ol').evaluate(list => list.scrollTop > 0 && list.closest('dialog').scrollTop === 0));
@@ -3511,6 +3517,21 @@ test('changes the server for a merged series before selecting an episode', async
   await page.keyboard.press('Escape');
   await secondSource.and(page.locator(':focus')).waitFor();
   assert.equal(await page.locator('.mm-source-item').count(), accounts.length);
+  await button('Sign out').press('Enter');
+  const signOutPrompt = page.getByRole('alertdialog', { name: 'Sign out of all sources?' });
+  const cancelAll = signOutPrompt.getByRole('button', { name: 'Cancel' });
+  await cancelAll.and(page.locator(':focus')).waitFor();
+  await page.setViewportSize({ width: 568, height: 248 });
+  await signOutPrompt.locator('.confirmation-body[data-below]').waitFor();
+  assert.equal(await signOutPrompt.locator('li').count(), accounts.length);
+  await page.keyboard.press('End');
+  await signOutPrompt.locator('.confirmation-body[data-above]:not([data-below])').waitFor();
+  assert.ok(await signOutPrompt.locator('li').last().evaluate(node =>
+    node.getBoundingClientRect().bottom <= node.closest('.confirmation-body').getBoundingClientRect().bottom + 1));
+  await cancelAll.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.mm-settings-section:focus').waitFor();
+  await page.setViewportSize(viewport);
   await button('Active source All sources').click();
   for (const { name } of accounts) await page.getByRole('option', { name: label(name), exact: true }).waitFor();
   await page.keyboard.press('Escape');

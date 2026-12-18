@@ -5,7 +5,7 @@ import { bookmarkHtml, readBookmarks, type BookmarkPreview } from './bookmark-fi
 import type { Execute } from './workspace-chrome';
 import { Icon } from './icon';
 import { Modal } from './modal';
-import { observeScrollEdges } from './selection-controls';
+import { observeScrollEdges } from './anchored-panel';
 
 export function BookmarkTransfer({ snapshot, action, run }: {
   snapshot: WorkspaceSnapshot; action: WorkspaceAction; run: Execute;

@@ -350,6 +350,11 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 .confirmation-body ul { margin: 0; padding-inline-start: var(--mm-space-lg); }
 .dialog-actions { display: flex; flex-wrap: wrap; gap: var(--mm-space-sm); justify-content: flex-end; }
 .confirmation .dialog-actions { margin-block-start: var(--mm-space-lg); }
+.modal.confirmation-scrollable[open] { display: flex; flex-direction: column; }
+.confirmation-scrollable .confirmation-body { overflow-y: auto; overscroll-behavior: contain; min-height: 3em; }
+.modal.confirmation-scrollable[data-short] { padding-block: 12px; }
+.confirmation-scrollable[data-short] h2 { font-size: 17px; }
+.confirmation-scrollable[data-short] .dialog-actions { margin-block-start: 10px; }
 .dialog-actions > button { min-width: min(96px, 100%); max-width: 100%; min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
 .dialog-actions > button[data-danger] { color: var(--mm-status-err-fg); }
 .dialog-actions > button.secondary:enabled:is(:focus-visible, [data-gamepad] :focus) {
@@ -519,12 +524,12 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   flex-direction: column;
   gap: 0;
 }
-:is(.season-episode-popover, .reader-contents) [data-scroll] {
+:is(.season-episode-popover, .reader-contents, .source-order, .confirmation-scrollable) [data-scroll] {
   scrollbar-width: thin; scrollbar-color: var(--mm-scrollbar-thumb) transparent; scroll-padding-block: 14px;
   mask-image: linear-gradient(transparent, black var(--fade-top, 0px), black calc(100% - var(--fade-bottom, 0px)), transparent);
 }
-:is(.season-episode-popover, .reader-contents) [data-above] { --fade-top: 14px; }
-:is(.season-episode-popover, .reader-contents) [data-below] { --fade-bottom: 14px; }
+:is(.season-episode-popover, .reader-contents, .source-order, .confirmation-scrollable) [data-above] { --fade-top: 14px; }
+:is(.season-episode-popover, .reader-contents, .source-order, .confirmation-scrollable) [data-below] { --fade-bottom: 14px; }
 .anchored-popover-item {
   display: flex;
   align-items: center;

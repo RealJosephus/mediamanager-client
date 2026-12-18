@@ -1,7 +1,7 @@
 .modal.source-order[open] { display: flex; flex-direction: column; }
 .source-order ol {
   padding: 0 8px; margin: 0 -8px; list-style: none;
-  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; min-height: 60px;
+  overflow-y: auto; overscroll-behavior: contain; min-height: 60px;
 }
 .source-order li {
   display: flex; position: relative; align-items: center; min-height: 60px;

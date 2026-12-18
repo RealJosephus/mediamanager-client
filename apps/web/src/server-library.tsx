@@ -1503,7 +1503,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, quickStart, 
         </LibraryHomeScreen>
       </div>}
       {!subpage && notice && <p role="status">{notice}</p>}
-      {!covered && review && <Confirmation className="source-removal" title={review.title} onCancel={() => setRemoval(undefined)}
+      {!covered && review && <Confirmation scrollable className="source-removal" title={review.title} onCancel={() => setRemoval(undefined)}
         action={{ label: review.action, danger: true, disabled: busy, run: confirmRemoval }}>
         {review.pluginName && <p>{review.pluginName}</p>}
         <p>{review.hint}</p>

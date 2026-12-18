@@ -215,6 +215,7 @@ export function ClientSettingsModal({
           type="button"
           className="mm-settings-tab"
           aria-current={tab === item.id ? 'page' : undefined}
+          data-focus-fallback={tab === item.id ? '' : undefined}
           onClick={() => { setTab(item.id); setChoosing(false); }}
         >
           <Icon name={item.icon} size={17} />
@@ -239,7 +240,10 @@ export function ClientSettingsModal({
               type="button"
               className="mm-settings-tab"
               disabled={busy}
-              aria-haspopup="dialog" onClick={() => { setChoosing(false); onSignOut(); }}
+              aria-haspopup="dialog" onClick={event => {
+                event.currentTarget.focus({ preventScroll: true });
+                setChoosing(false); onSignOut();
+              }}
             >
               <Icon name="user" size={17} />
               <span>{t('library:signOut')}</span>
@@ -267,7 +271,7 @@ export function ClientSettingsModal({
         <div className="mm-settings-pane">
           <header className="mm-settings-head">
             <h3>{activeTabObj.label}</h3>
-            <button ref={sectionButton} type="button" className="mm-settings-section" aria-haspopup="dialog"
+            <button ref={sectionButton} type="button" className="mm-settings-section" data-focus-fallback="" aria-haspopup="dialog"
               aria-expanded={choosing} title={activeTabObj.label} onClick={() => setChoosing(true)}
               onKeyDown={event => {
                 if (event.key === 'ArrowDown') { event.preventDefault(); setChoosing(true); }

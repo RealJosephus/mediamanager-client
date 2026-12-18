@@ -5,7 +5,7 @@ import {
   Fragment, useId, useLayoutEffect, useRef, useState,
   type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
 } from 'react';
-import { anchorPanel, observePanelSize } from './anchored-panel';
+import { anchorPanel, observePanelSize, observeScrollEdges } from './anchored-panel';
 import { Icon, PlayerIcon } from './icon';
 import { IconButton } from './library-heading';
 import { useModal } from './modal';
@@ -58,22 +58,6 @@ export function PlaybackDelay({ label, decrease, increase, increment, reset, err
     </NumberStepper>
     {error && <p id={id + '-error'} className="error" role="alert">{error}</p>}
   </div>;
-}
-
-export function observeScrollEdges(list: HTMLElement) {
-  const edges = () => {
-    list.toggleAttribute('data-above', list.scrollTop > 1);
-    list.toggleAttribute('data-below', list.scrollHeight - list.clientHeight - list.scrollTop > 1);
-  };
-  const observer = new ResizeObserver(edges);
-  observer.observe(list);
-  for (const group of list.children) observer.observe(group);
-  list.addEventListener('scroll', edges, { passive: true });
-  edges();
-  return () => {
-    observer.disconnect();
-    list.removeEventListener('scroll', edges);
-  };
 }
 
 /** Open a chapter, season or episode list at the current entry. Keep an active filter focused on reset. */

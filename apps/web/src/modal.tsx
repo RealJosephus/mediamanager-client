@@ -1,6 +1,6 @@
 import { visibleHeight } from './window-appearance';
 import { LibraryHeading } from './library-heading';
-import { observePanelSize } from './anchored-panel';
+import { observePanelSize, observeScrollEdges } from './anchored-panel';
 import { useBackAction, type BackLayer } from '@mediamanager/app-state/back-stack';
 import { useMessages } from '@mediamanager/i18n/react';
 import { bindSheetGesture } from './sheet-gesture';
@@ -51,7 +51,12 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
       const parent = opener.closest('dialog');
       const restore = () => {
         if (opener.isConnected && (doc.activeElement === doc.body || doc.activeElement === dialog || doc.activeElement === parent)) {
-          opener.focus({ preventScroll: true });
+          // A responsive layout can hide the opener while the child dialog is open.
+          if (opener.getClientRects().length) opener.focus({ preventScroll: true });
+          else if (parent?.open) {
+            const targets = parent.querySelectorAll<HTMLElement>('[data-focus-fallback]:not(:disabled)');
+            [...targets].find(target => target.getClientRects().length)?.focus();
+          }
         }
       };
       if (!byPad) restore();
@@ -100,20 +105,37 @@ export function fitDialog(dialog: HTMLDialogElement, sheetBelow?: number) {
 
 type ConfirmAction = { label: string; run(): void; disabled?: boolean; danger?: boolean };
 
-export function Confirmation({ title, children, onCancel, cancelLabel, action, alternative, busy, dismissOnBackdrop, className = '' }: {
+export function Confirmation({ title, children, onCancel, cancelLabel, action, alternative, busy, dismissOnBackdrop, className = '', scrollable }: {
   title: string; children?: ReactNode; onCancel(): void; cancelLabel?: string; action: ConfirmAction;
-  alternative?: ConfirmAction; busy?: boolean; dismissOnBackdrop?: boolean; className?: string;
+  alternative?: ConfirmAction; busy?: boolean; dismissOnBackdrop?: boolean; className?: string; scrollable?: boolean;
 }) {
   const t = useMessages(), description = useId();
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (scrollable && body.current) return observeScrollEdges(body.current, true);
+  }, [scrollable]);
   const cancel = () => { if (!busy) onCancel(); };
   function button(item: ConfirmAction, primary = false) {
     return <button type="button" className={primary && !item.danger ? 'primary' : 'secondary'} data-danger={item.danger || undefined}
       disabled={busy || item.disabled} onClick={() => item.run()}><span>{item.label}</span></button>;
   }
-  return <Modal alert title={title} className={'confirmation ' + className} onCancel={cancel}
+  return <Modal alert title={title} className={'confirmation ' + className + (scrollable ? ' confirmation-scrollable' : '')} onCancel={cancel}
     describedBy={children ? description : undefined} dismissOnBackdrop={dismissOnBackdrop}>
-    {children && <div id={description} className="confirmation-body">{children}</div>}
-    <footer className="dialog-actions">
+    {children && <div id={description} ref={body} className="confirmation-body" data-scroll={scrollable ? '' : undefined}>{children}</div>}
+    <footer className="dialog-actions" onKeyDown={event => {
+      const list = body.current;
+      if (!scrollable || !list || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const step = Math.max(1, list.clientHeight - 24);
+      switch (event.key) {
+        case 'PageDown': list.scrollTop += step; break;
+        case 'PageUp': list.scrollTop -= step; break;
+        case 'Home': list.scrollTop = 0; break;
+        case 'End': list.scrollTop = list.scrollHeight; break;
+        default: return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    }}>
       <button type="button" className="secondary" autoFocus disabled={busy} onClick={cancel}><span>{cancelLabel ?? t('common:cancel')}</span></button>
       {alternative && button(alternative)}
       {button(action, true)}

@@ -1,5 +1,6 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { SourceSummary } from './source-summary';
+import { observeScrollEdges } from './anchored-panel';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useId, useLayoutEffect, useRef } from 'react';
 import { useListReorder } from './list-reorder';
@@ -16,7 +17,7 @@ export function SourceOrder({ slots, preferred, busy, error, move, close }: {
   const firstMove = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { firstMove.current?.focus({ preventScroll: true }); }, []);
   return <Modal title={t('library:reorderSources')} className="source-order" onCancel={close} dismissOnBackdrop>
-    <ol aria-live="polite" aria-busy={busy}>
+    <ol ref={observeScrollEdges} data-scroll="" aria-live="polite" aria-busy={busy}>
       {slots.map((slot, index) => {
         const shift = (delta: number) => {
           if (busy || !delta || index + delta < 0 || index + delta >= slots.length) return;

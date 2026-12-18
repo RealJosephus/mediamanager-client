@@ -1,5 +1,22 @@
 import { visibleHeight } from './window-appearance';
 
+export function observeScrollEdges(list: HTMLElement, focusable = false) {
+  const edges = () => {
+    if (focusable) list.tabIndex = list.scrollHeight > list.clientHeight + 1 ? 0 : -1;
+    list.toggleAttribute('data-above', list.scrollTop > 1);
+    list.toggleAttribute('data-below', list.scrollHeight - list.clientHeight - list.scrollTop > 1);
+  };
+  const observer = new ResizeObserver(edges);
+  observer.observe(list);
+  for (const group of list.children) observer.observe(group);
+  list.addEventListener('scroll', edges, { passive: true });
+  edges();
+  return () => {
+    observer.disconnect();
+    list.removeEventListener('scroll', edges);
+  };
+}
+
 // Changing a panel's width or max-height can also resize the observed element.
 // Keep initial placement synchronous, then batch resize writes outside the observer delivery.
 export function observePanelSize(update: () => void, ...elements: (HTMLElement | null | undefined)[]) {

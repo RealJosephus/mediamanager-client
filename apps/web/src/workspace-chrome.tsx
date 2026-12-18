@@ -6,7 +6,8 @@ import { workspaceIconIds, type WorkspaceAction, type WorkspaceChrome, type Work
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { FolioSymbol } from './brand';
 import { Icon } from './icon';
-import { ChoiceMenu, observeScrollEdges } from './selection-controls';
+import { ChoiceMenu } from './selection-controls';
+import { observeScrollEdges } from './anchored-panel';
 import { BrowserSettings } from './browser-settings';
 import { BrowserTabs } from './browser-tabs';
 import { HistoryUndo, linkActions, RecordMenu } from './browser-records';
