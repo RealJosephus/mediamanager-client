@@ -15,9 +15,13 @@ export function SourceOrder({ slots, preferred, busy, error, move, close }: {
   const t = useMessages(), id = useId();
   const reorder = useListReorder(busy);
   const firstMove = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  useLayoutEffect(() => {
+    if (list.current) return observeScrollEdges(list.current);
+  }, [slots.length]);
   useLayoutEffect(() => { firstMove.current?.focus({ preventScroll: true }); }, []);
   return <Modal title={t('library:reorderSources')} className="source-order" onCancel={close} dismissOnBackdrop>
-    <ol ref={observeScrollEdges} data-scroll="" aria-live="polite" aria-busy={busy}>
+    <ol ref={list} data-scroll="" aria-live="polite" aria-busy={busy}>
       {slots.map((slot, index) => {
         const shift = (delta: number) => {
           if (busy || !delta || index + delta < 0 || index + delta >= slots.length) return;
