@@ -4199,9 +4199,14 @@ test('phone site toolbar hosts a single account-aware page without an address ba
     const operations = window.operations = [];
     window.__TAURI_INTERNALS__ = { invoke: async (method, args = {}) => {
       if (method === 'host_navigation') { window.navigationState = args; return; }
-      if (method === 'choose_file') { window.nativePicker = args; return; }
+      if (method === 'choose_file') {
+        window.nativePicker = args;
+        if (!args.audioOnly) window.localTitle = 'Harbour.webm';
+        return;
+      }
+      if (method === 'stop') { window.localTitle = null; return; }
       const r = args.request;
-      if (method === 'playback_status') return { title: null, paused: true, ended: false, time: 0, duration: 0 };
+      if (method === 'playback_status') return { title: window.localTitle ?? null, paused: true, ended: false, time: 0, duration: 20 };
       if (method === 'library_storage') {
         const key = JSON.stringify([r.pluginId, r.slotId, r.key]);
         if (r.operation === 'get') return values.get(key) ?? null;
@@ -4215,6 +4220,7 @@ test('phone site toolbar hosts a single account-aware page without an address ba
       switch (r.operation) {
         case 'capabilities': return { namedProfiles: true, privateProfiles: false, documentScripts: true };
         case 'open': case 'navigate': pages.set(r.tabId, r.url); return;
+        case 'downloads': return [];
         case 'authentication': return { authenticated: window.authenticated };
         case 'scriptExchange': {
           if (!r.text.startsWith('typeof _visual')) return {};
@@ -4262,6 +4268,7 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   await page.setViewportSize({ width: 568, height: 260 });
   const stage = page.locator('.native-stage[data-empty]');
   await stage.getByRole('button', { name: 'Open by media type' }).waitFor();
+  await stage.getByRole('button', { name: 'Browser', exact: true }).and(page.locator(':focus')).waitFor();
   assert.ok(await stage.evaluate(node => [...node.querySelectorAll('.mm-local-hub-actions button')].every(button => {
     const box = button.getBoundingClientRect();
     return box.height >= 44 && box.bottom <= innerHeight;
@@ -4270,6 +4277,19 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   assert.match(await pictures.element().getAttribute('accept'), /image\/jpeg/);
   await pictures.setFiles([]);
   await button('Open by media type').and(page.locator(':focus')).waitFor();
+  const [book] = await Promise.all([page.waitForEvent('filechooser'), pick('Books and comics')]);
+  await book.setFiles({ name: 'Private.pdf', mimeType: 'application/pdf',
+    buffer: await readFile(new URL('./fixtures/password-protected.pdf', import.meta.url)) });
+  await page.locator('.input-prompt').waitFor();
+  await page.keyboard.press('Escape');
+  await button('Open by media type').and(page.locator(':focus')).waitFor();
+  await button('Open file').click();
+  await button('Stop playback').click();
+  await button('Browser').and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  await page.getByRole('textbox', { name: 'Search or enter an address' }).waitFor();
+  await button('Return to media center').click();
+  await button('Browser').and(page.locator(':focus')).waitFor();
   await button('Back').click();
   await page.setViewportSize({ width: 390, height: 800 });
   await hub.waitFor();

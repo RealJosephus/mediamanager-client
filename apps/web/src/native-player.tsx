@@ -293,9 +293,20 @@ export function NativePlayerApp() {
   const photos = useLocalPhotos(setError);
   const bookPicker = useRef<HTMLInputElement>(null);
   const browserButton = useRef<HTMLButtonElement>(null);
+  const browserId = libraryOpen === false && !state.title && !download ? catalog?.browser() : undefined;
+  // Stopping a file or leaving a workspace returns to the browser shortcut.
+  // Reading temporarily covers the same view and restores its own entry point.
+  const browserEntry = workspacesReady && !workspace && browserId;
+  useEffect(() => {
+    if (!browserEntry) return;
+    // The host can clear the title one render before the stop command unlocks the button.
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === document.body) browserButton.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [browserEntry]);
   if (libraryOpen === undefined || !workspacesReady) return <main className="native-stage" aria-busy="true"><Brand /></main>;
   const libraryActive = libraryOpen && !workspace && !reading;
-  const browserId = !libraryOpen && !state.title && !download ? catalog?.browser() : undefined;
   const returnTitle = download ? error ? t('home:retry') : t('library:backToDownloads') : t('library:library');
   const returnButton = <button className={state.title ? 'panel-button' : 'secondary'} aria-label={returnTitle} title={returnTitle}
     disabled={switching} onClick={() => download ? void stopOrReturn() : void enterLibrary()}>
@@ -387,10 +398,7 @@ export function NativePlayerApp() {
     onLeave={() => {
       setWorkspaceMenu(undefined);
       if (catalog.privateWindow) void catalog.closePrivateWindow();
-      else {
-        setWorkspace(undefined);
-        requestAnimationFrame(() => browserButton.current?.focus({ preventScroll: true }));
-      }
+      else setWorkspace(undefined);
     }} /></BackScope>}
   {reading && <LocalReader host={nativeHost} file={reading} back={() => setReading(undefined)} />}
   {!reading && (download || !libraryOpen && !workspace) && <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
