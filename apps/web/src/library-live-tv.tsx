@@ -10,7 +10,7 @@ import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { Confirmation, DiscardChanges, Modal } from './modal';
 import { IconButton, LibraryHeading } from './library-heading';
-import { CatalogTabs } from './catalog-rail';
+import { bindRailDrag, CatalogTabs } from './catalog-rail';
 import { ChoiceMenu, NumberStepper } from './selection-controls';
 import './library-live-tv.css';
 
@@ -81,7 +81,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
         ?? root.current.querySelector<HTMLButtonElement>('.navigate');
       if (grid.current) grid.current.scrollTo({ left: saved.left, top: saved.top });
       target?.focus({ preventScroll: true });
-      (grid.current ?? target)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (target) revealItem(target, grid.current);
     });
     return () => cancelAnimationFrame(frame);
   }, [screen, guide.loading]);
@@ -96,17 +96,19 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
       {airing ? <LiveSummary guide={guide} title={airing.title} program={airing} />
         : watching?.currentProgramTitle && <LiveSummary guide={guide} title={watching.currentProgramTitle} />}
     </> : <>
-      <LibraryHeading heading={heading} title={title} action={{ label: t('library:guideBack'), disabled: guide.saving, run: back }}>
-        {!detail && <>
-          {!channel && slots.length > 1 && <ChoiceMenu hideLabel label={t('library:activeSource')}
-            value={slot.slotId} choices={accountChoices(slots, locale)} onChange={choose} />}
-          <IconButton icon="reload" label={t('library:guideRefresh')} onClick={guide.refresh} />
-        </>}
-      </LibraryHeading>
-      {!detail && !channel && <CatalogTabs label={t('library:liveTv')} selected={guide.section}>
-        {guide.sections.map(name => <button key={name} aria-current={guide.section === name ? 'page' : undefined}
-          onClick={() => guide.setSection(name)}>{t(guideSections[name])}</button>)}
-      </CatalogTabs>}
+      <div className="library-navigation">
+        <LibraryHeading heading={heading} title={title} action={{ label: t('library:guideBack'), disabled: guide.saving, run: back }}>
+          {!detail && <>
+            {!channel && slots.length > 1 && <ChoiceMenu hideLabel label={t('library:activeSource')}
+              value={slot.slotId} choices={accountChoices(slots, locale)} onChange={choose} />}
+            <IconButton icon="reload" label={t('library:guideRefresh')} onClick={guide.refresh} />
+          </>}
+        </LibraryHeading>
+        {!detail && !channel && <CatalogTabs label={t('library:liveTv')} selected={guide.section}>
+          {guide.sections.map(name => <button key={name} aria-current={guide.section === name ? 'page' : undefined}
+            onClick={() => guide.setSection(name)}>{t(guideSections[name])}</button>)}
+        </CatalogTabs>}
+      </div>
       {guide.error && !detail && !guide.channels.length
         ? <EmptyState role="alert" icon="tv" title={t(guide.error)}>
           <button className="secondary" onClick={guide.refresh}>{t('common:retry')}</button>
@@ -266,18 +268,36 @@ function AiringProgress({ start, end, clock }: { start: number; end: number; clo
   return <span aria-hidden="true" className="live-elapsed"><i style={{ width: (clock - start) / (end - start) * 100 + '%' }} /></span>;
 }
 
+function revealItem(target: HTMLElement, grid: HTMLDivElement | null) {
+  const options = { block: 'nearest', inline: 'nearest' } as const;
+  target.scrollIntoView(options);
+  // The page and the grid scroll separately. Keep the time axis and the focused row between both bars.
+  if (grid?.contains(target)) grid.scrollIntoView(options);
+}
+
 function ProgramGrid({ guide, grid }: { guide: LiveGuide; grid: RefObject<HTMLDivElement | null> }) {
   const t = useMessages(), { rows: listings, ticks, now } = useGuideGrid(guide);
   const axis = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
-    const node = axis.current!;
-    const measure = () => setWidth(node.clientWidth);
+    const node = axis.current!, scroller = grid.current!;
+    const measure = () => {
+      setWidth(node.clientWidth);
+      const active = document.activeElement;
+      if (active instanceof HTMLButtonElement && node.parentElement?.contains(active)) revealItem(active, scroller);
+    };
     const observer = new ResizeObserver(measure);
+    const drag = bindRailDrag(scroller);
+    scroller.addEventListener('keydown', drag.stop, true);
     observer.observe(node);
+    observer.observe(scroller);
     measure();
-    return () => observer.disconnect();
-  }, []);
+    return () => {
+      observer.disconnect();
+      scroller.removeEventListener('keydown', drag.stop, true);
+      drag.release();
+    };
+  }, [grid]);
   const rows = useMemo(() => listings.map(({ channel, cells }) => ({
     channel, ...groupGuidePrograms(cells, ticks, width),
   })), [listings, ticks, width]);
@@ -317,20 +337,21 @@ function ProgramGrid({ guide, grid }: { guide: LiveGuide; grid: RefObject<HTMLDi
     event.preventDefault(); event.stopPropagation();
     moving.current = true;
     node.focus({ preventScroll: true });
-    node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     moving.current = false;
   }
   const bucket = slot && listings[slot.index];
-  return <div className="live-scroll" ref={grid}><div className="live-grid">
+  return <><div className="live-scroll rail-track" ref={grid}><div className="live-grid" onFocus={event => {
+    if (!moving.current) cursor.current = undefined;
+    if (moving.current || event.target.matches(':focus-visible, [data-gamepad] :focus')) revealItem(event.target, grid.current);
+  }}>
     <div className="live-axis-corner" aria-hidden="true">{!changes && zone}</div><div className="live-axis" ref={axis}>
-      {ticks.map(tick => <time dateTime={new Date(tick).toISOString()} key={tick}>{(changes ? guide.formats.time : guide.formats.wall).format(tick)}</time>)}
+      {ticks.map(tick => <time dateTime={new Date(tick).toISOString()} key={tick}><span>{(changes ? guide.formats.time : guide.formats.wall).format(tick)}</span></time>)}
       {now !== undefined && <i className="live-now" aria-hidden="true" style={{ insetInlineStart: now + '%' }} />}
     </div>
     {rows.map(({ channel, cells, lanes, hasBrief }, index) => <div className="live-row" key={channel.id}>
       <button ref={target(index)} className="live-channel" data-live-item={'channel-' + channel.id} onClick={() => guide.setChannel(channel)}
-        onFocus={() => { if (!moving.current) cursor.current = undefined; }}
         onKeyDown={event => arrow(event, index)} aria-label={channelLabel(channel)} title={channelLabel(channel)}>
-        {channel.number && <small>{channel.number}</small>}<bdi>{channel.name}</bdi></button>
+        <span>{channel.number && <small>{channel.number}</small>}<bdi>{channel.name}</bdi></span></button>
       <div className="live-programs" style={{ height: 'calc(' + (cells.length ? lanes : 1) + ' * var(--lane)' + (hasBrief ? ' + var(--brief)' : '') + ')' }}>
         {!guide.loading && !guide.error && !cells.length && <span>{t('library:noGuidePrograms')}</span>}
         {cells.map(item => {
@@ -340,7 +361,6 @@ function ProgramGrid({ guide, grid }: { guide: LiveGuide; grid: RefObject<HTMLDi
           return <button key={program.id} data-live-item={'show-' + program.id} ref={target(index, item)} title={name} aria-label={name}
             className={brief ? 'live-brief' : undefined} aria-haspopup={brief ? 'dialog' : undefined}
             onKeyDown={event => arrow(event, index, item)}
-            onFocus={() => { if (!moving.current) cursor.current = undefined; }}
             onClick={() => brief ? setSlot({ index, start: brief.start, id: program.id }) : guide.chooseProgram(program)}
             style={{ insetInlineStart: left + '%', top: 'calc(' + (brief ? lanes : lane) + ' * var(--lane))', width: width + '%' }}>
             {brief ? <>
@@ -355,7 +375,7 @@ function ProgramGrid({ guide, grid }: { guide: LiveGuide; grid: RefObject<HTMLDi
         })}
       </div>
     </div>)}
-  </div>
+  </div></div>
     {slot && bucket && <Modal navigation={{ icon: 'close' }} dismissOnBackdrop
       title={channelLabel(bucket.channel) + ' · ' + (changes ? guide.formats.time : guide.formats.wall).format(slot.start)}
       onCancel={() => setSlot(undefined)}>
@@ -364,5 +384,5 @@ function ProgramGrid({ guide, grid }: { guide: LiveGuide; grid: RefObject<HTMLDi
           <strong dir="auto">{program.title}</strong><small>{programTime(guide, program, true)}</small><ProgramTags program={program} />
         </button></li>)}</ul>
     </Modal>}
-  </div>;
+  </>;
 }

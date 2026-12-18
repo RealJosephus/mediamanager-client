@@ -113,7 +113,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
       if (event.key !== 'Escape' && !(event.altKey && event.key === 'ArrowLeft')) event.stopPropagation();
     }}>
     {expanded && <section ref={pane} className="server-library library-page music-library">
-      <div className="music-navigation">
+      <div className="library-navigation">
         <LibraryHeading heading={heading}
           title={listening.readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')}
           subtitle={!listening.readingLyrics ? route.album?.artist : undefined}

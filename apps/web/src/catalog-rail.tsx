@@ -202,6 +202,13 @@ export function useButtonRail<T extends HTMLElement>(count: number, selected?: s
 export function CatalogTabs({ children, selected, label, className }: { children: ReactNode; selected?: string; label?: string; className?: string }) {
   const count = Children.count(children);
   const nav = useButtonRail<HTMLElement>(count, selected);
+  useLayoutEffect(() => {
+    // Back can change pages while focus is still on the tab we just left.
+    const element = nav.current;
+    if (element && document.activeElement?.parentElement === element) {
+      element.querySelector<HTMLButtonElement>(':scope > button[aria-current=page]:enabled')?.focus({ preventScroll: true });
+    }
+  }, [nav, selected]);
   return <nav ref={nav} aria-label={label} className={['catalog-tabs rail-track', className].filter(Boolean).join(' ')} onKeyDown={moveAlongRow}>{children}</nav>;
 }
 

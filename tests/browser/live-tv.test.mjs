@@ -45,9 +45,11 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
           { Id: other, Name: 'Regional TV', Number: '8' }], TotalRecordCount: 2 });
         if (path === 'LiveTv/Programs') {
           const first = Date.parse(url.searchParams.get('MinEndDate'));
+          if (!Number.isFinite(first)) return json({ Items: [item], TotalRecordCount: 1 });
           const brief = { ...item, Id: '6'.repeat(32), Name: 'Bulletin', StartDate: new Date(first + 16 * 60000).toISOString(),
             EndDate: new Date(first + 17 * 60000).toISOString() };
-          const rows = [brief, { ...item, SeriesTimerId: rule?.Id }, { ...item, Id: '7'.repeat(32), ChannelId: other, Name: 'Morning show' }];
+          const rows = [brief, { ...item, SeriesTimerId: rule?.Id }, { ...item, Id: '7'.repeat(32), ChannelId: other, Name: 'Morning show',
+            EndDate: new Date(first + 95 * 60000).toISOString() }];
           const items = rows.filter(row => url.searchParams.get('ChannelIds').includes(row.ChannelId));
           return json({ Items: items, TotalRecordCount: items.length });
         }
@@ -107,11 +109,52 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.ok(await station.locator('.live-tags > span').evaluateAll(tags => tags.every(node => node.scrollWidth <= node.clientWidth)));
     const watch = await station.getByRole('button', { name: 'Watch live' }).boundingBox();
     assert.ok(watch.width >= 44 && watch.height >= 44 && watch.x + watch.width <= 354);
-    await page.setViewportSize(originalViewport);
+    await page.setViewportSize({ width: 568, height: 260 });
+    const aboveNavigation = button => button.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return box.height >= 44 && box.top >= document.querySelector('.catalog-shell').getBoundingClientRect().bottom &&
+        box.bottom <= document.querySelector('.home-bar nav').getBoundingClientRect().top;
+    });
+    assert.ok(await aboveNavigation(station.getByRole('button', { name: 'Watch live' })));
+    assert.ok(await aboveNavigation(station.locator('.live-airing').first()));
     await button('Program guide').click();
     const broadcast = page.getByRole('button', { name: /Studio broadcast/ }), bulletin = page.getByRole('button', { name: /Bulletin/ });
+    const morning = page.getByRole('button', { name: /Morning show/ });
     await page.locator('.live-grid').getByRole('button', { name: /Studio broadcast/ }).waitFor();
     const scroller = page.locator('.live-scroll');
+    assert.ok(await aboveNavigation(broadcast));
+    await broadcast.focus();
+    await page.keyboard.press('ArrowDown');
+    await morning.and(page.locator(':focus')).waitFor();
+    assert.ok(await aboveNavigation(morning));
+    await page.keyboard.press('Enter');
+    await page.getByRole('heading', { name: 'Morning show' }).waitFor();
+    await page.keyboard.press('Escape');
+    await morning.and(page.locator(':focus')).waitFor();
+    assert.ok(await aboveNavigation(morning));
+    assert.ok(await page.locator('.live-channel span').first().evaluate(node =>
+      node.getBoundingClientRect().top >= document.querySelector('.live-axis').getBoundingClientRect().bottom));
+    const row = await morning.boundingBox();
+    await page.mouse.move(row.x + 180, row.y + 22);
+    await page.mouse.down();
+    await page.mouse.move(row.x + 55, row.y + 22, { steps: 6 });
+    await page.mouse.up();
+    assert.ok(await scroller.evaluate(el => el.scrollLeft >= 124));
+    assert.equal(await page.locator('.live-detail').count(), 0);
+    await page.keyboard.press('Shift');
+    await page.setViewportSize({ width: 320, height: 568 });
+    await scroller.evaluate(el => { el.scrollLeft = 110; });
+    assert.ok(await morning.locator('b').evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return box.left >= document.querySelector('.live-channel').getBoundingClientRect().right &&
+        box.right <= innerWidth && node.contains(document.elementFromPoint(box.left + 2, box.top + box.height / 2));
+    }));
+    await button('Series timers').press('Enter');
+    await page.getByText('No series timers.').waitFor();
+    await page.keyboard.press('Escape');
+    await button('Program guide').and(page.locator(':focus')).waitFor();
+    await page.setViewportSize(originalViewport);
+    await broadcast.waitFor();
     assert.ok(await scroller.evaluate(el => { el.scrollLeft = 160; return el.scrollLeft > 0; }));
     await button('Now').click();
     await page.waitForFunction(() => document.querySelector('.live-scroll')?.scrollLeft === 0);
@@ -125,7 +168,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.equal(await bulletin.getAttribute('aria-haspopup'), 'dialog');
     await broadcast.focus();
     await page.keyboard.press('ArrowDown');
-    assert.equal(await page.getByRole('button', { name: /Morning show/ }).evaluate(el => el === document.activeElement), true);
+    assert.equal(await morning.evaluate(el => el === document.activeElement), true);
     await page.keyboard.press('ArrowUp');
     assert.equal(await broadcast.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
     await broadcast.click();
