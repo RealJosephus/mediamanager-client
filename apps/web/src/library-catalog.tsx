@@ -46,15 +46,19 @@ export function BrowseGrid({ landscape = false, children }: { landscape?: boolea
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const node = list.current!;
+    const shell = node.closest('.home-shell');
     const update = () => {
-      const pinned = !!node.closest('.home-shell[data-pinned]');
+      const pinned = !!shell?.hasAttribute('data-pinned');
       const { columns } = mediaGrid(innerWidth, landscape ? 'landscape' : 'poster', { pinned });
       node.style.setProperty('--columns', String(columns));
     };
     update();
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
-    return () => observer.disconnect();
+    // Columns depend on the viewport and drawer. Observing the grid's own
+    // height would retrigger layout when virtualized rows become visible.
+    const observer = new MutationObserver(update);
+    if (shell) observer.observe(shell, { attributes: true, attributeFilter: ['data-pinned'] });
+    window.addEventListener('resize', update);
+    return () => { observer.disconnect(); window.removeEventListener('resize', update); };
   }, [landscape]);
   return <div ref={list} className="catalog-grid" onKeyDown={moveInGrid} data-shape={landscape ? 'landscape' : 'poster'}>{children}</div>;
 }

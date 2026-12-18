@@ -129,6 +129,22 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'Books', exact: true }).click();
   const open = title => page.getByRole('button', { name: title, exact: true }).click();
+  const gridErrors = [];
+  const reportGridError = error => {
+    if (error.message.includes('ResizeObserver loop')) gridErrors.push(error.message);
+  };
+  page.on('pageerror', reportGridError);
+  const grid = page.locator('.catalog-grid').filter({ has: page.getByRole('button', { name: 'Paged PDF', exact: true }) });
+  for (const [width, columns] of [[980, 5], [320, 2], [1280, 7]]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.waitForFunction(count => {
+      const row = [...document.querySelectorAll('.catalog-grid')].find(grid => grid.clientWidth > 0);
+      return row && getComputedStyle(row).gridTemplateColumns.split(' ').length === count;
+    }, columns);
+    assert.ok(await grid.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+  }
+  page.off('pageerror', reportGridError);
+  assert.deepEqual(gridErrors, [], 'Book rows do not feed a layout change back into their own resize observer');
   const next = () => page.getByRole('button', { name: 'Next page', exact: true }).click();
   const back = async () => {
     await page.getByRole('button', { name: 'Back to books' }).click();
