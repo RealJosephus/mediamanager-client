@@ -90,7 +90,6 @@ html:is([data-mm-site-video],[data-mm-menu]) :is(.workspace, .workspace-surface)
 .workspace .filter-subheading .secondary { width: auto; flex: none; }
 .workspace .filter-settings .setting-switch { background: transparent; padding: 0; gap: 12px; font-size: 15px; flex: 0 1 auto; min-height: 44px; }
 .workspace .filter-option .setting-switch { flex: none; width: auto; min-width: 44px; justify-content: center; }
-.filter-option .setting-switch > span:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .workspace .filter-settings .filter-details {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; text-align: start;
   background: transparent; white-space: normal; font-size: 15px; padding: 10px 6px; margin-inline-start: -6px;

@@ -586,7 +586,7 @@ export function StartHubView({
             )}
           </>
         )}
-        {pluginsPanel && <div className="mm-start-plugins-card">{pluginsPanel}</div>}
+        {pluginsPanel}
       </section>
 
       {workspaceTiles.length > 0 && (

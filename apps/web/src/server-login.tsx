@@ -148,8 +148,8 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
   const picker = <ChoiceMenu<string> label={t('library:sourcePlugin')} hideLabel={!!endpoint}
     value={manual ?? ''} disabled={locked || !!renewing}
     choices={[...automatic ? [{ value: '', label: t('library:autoDetect'),
-      triggerLabel: result ? plugin.name : t('library:autoDetect') }] : [],
-      ...plugins.map(item => ({ value: item.id, label: item.name }))]}
+      triggerLabel: result ? plugin.serverProduct ?? plugin.name : t('common:automatic') }] : [],
+      ...plugins.map(item => ({ value: item.id, label: item.name, triggerLabel: item.serverProduct }))]}
     onChange={changePlugin} />;
   return <form ref={form} className="server-login connection-form" noValidate onSubmit={event => {
     event.preventDefault(); void submit(false);
@@ -162,7 +162,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
         </div>
       </div>
       <input id={id} ref={address} required type="url" inputMode="url" dir="ltr" spellCheck={false} autoComplete="url"
-        autoCapitalize="none" placeholder="https://media.example.com" enterKeyHint="next" value={current} disabled={locked}
+        autoCapitalize="none" placeholder="https://example.com" enterKeyHint="next" value={current} disabled={locked}
         aria-invalid={invalid || failed || undefined} aria-describedby={invalid || failed ? id + '-error' : undefined}
         onChange={event => {
           const value = event.currentTarget.value;

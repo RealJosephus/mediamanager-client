@@ -309,6 +309,51 @@ test('the start bar keeps page width stable when menus lock a classic scrollbar'
   }
 });
 
+test('compact sign-in keeps long plugin names beside aligned, independent switches', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'de-DE', hasTouch: true, viewport: { width: 274, height: 488 } });
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const plugins = page.getByRole('button', { name: 'Plugins', exact: true });
+  const manager = page.getByRole('region', { name: 'Installierte Plugins', exact: true });
+  const toggle = manager.getByRole('switch', { name: 'TMDB', exact: true });
+  const settings = manager.getByRole('button', { name: 'TMDB · Einstellungen', exact: true });
+  for (const wizard of [false, true]) {
+    if (wizard) {
+      await page.locator('.mm-connect-hero-card').tap();
+      const dialog = page.getByRole('dialog', { name: 'Quelle hinzufügen' });
+      await dialog.getByRole('button', { name: 'Anmelden', exact: true }).waitFor();
+      assert.ok(await dialog.evaluate(node => {
+        const title = node.querySelector('h2'), body = node.querySelector('.connection-body').getBoundingClientRect();
+        const submit = node.querySelector('.login-actions .primary').getBoundingClientRect();
+        const pill = node.querySelector('.server-detection').getBoundingClientRect();
+        return title.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(title).lineHeight) * 2) &&
+          pill.bottom < node.querySelector('.server-address input').getBoundingClientRect().top && submit.bottom <= body.bottom;
+      }));
+    }
+    await plugins.tap();
+    await settings.waitFor();
+    assert.ok(await manager.evaluate(node => {
+      const button = node.querySelector('.catalog-settings'), toggle = node.querySelector('.catalog-plugin [role=switch]');
+      const edges = [...node.querySelectorAll('.switch-track')].map(e => e.getBoundingClientRect().right);
+      return button.offsetHeight >= 44 && button.scrollWidth <= button.clientWidth &&
+        button.querySelector('bdi').offsetHeight <= 30 && toggle.offsetWidth >= 44 && toggle.offsetHeight >= 44 &&
+        button.getBoundingClientRect().right < toggle.getBoundingClientRect().left &&
+        Math.max(...edges) - Math.min(...edges) <= 1;
+    }));
+    await settings.press('Enter');
+    await page.getByRole('dialog', { name: /TMDB/ }).waitFor();
+    await page.keyboard.press('Escape');
+    await settings.and(page.locator(':focus')).waitFor();
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+    await page.keyboard.press('Escape');
+    await manager.waitFor({ state: 'hidden' });
+  }
+});
+
 test('the start bar keeps the source control still and reopens real local files from the correct shelf', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

@@ -16,7 +16,7 @@ export function WorkspaceFilters({ panel, run }: { panel: Panel; run: Execute })
   const [master, refresh] = panel.actions;
   function control(action: WorkspaceAction, title?: string) {
     return action.input === 'switch' ?
-      <SettingSwitch label={action.label} checked={!!action.pressed} disabled={action.disabled || saving}
+      <SettingSwitch label={action.label} hideLabel={title !== undefined} checked={!!action.pressed} disabled={action.disabled || saving}
         onChange={() => void run(action)} /> :
       <button className="secondary" type="button" disabled={saving || action.disabled}
         aria-label={title ? action.label + ' · ' + title : action.label} onClick={() => void run(action)}>{action.label}</button>;

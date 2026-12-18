@@ -121,13 +121,17 @@ export function InstalledPlugins({ source, plugins, busy, toggle, configure }: {
     </div>
     {!!catalogs.length && <>
       <h4>{t('library:discover')}</h4>
-      {catalogs.map(plugin => <div key={plugin.id} className="catalog-plugin">
-        <SettingSwitch label={plugin.name} checked={plugin.enabled || !!plugin.onDemand} disabled={disabled}
-          onChange={next => toggle(plugin.id, next)} />
-        {(plugin.enabled || plugin.onDemand) && plugin.uiSchema && <button type="button" className="secondary"
-          disabled={disabled} aria-haspopup="dialog" aria-label={plugin.name + ' · ' + t('home:settings')}
-          onClick={() => configure(plugin)}><Icon name="settings" size={16} />{t('home:settings')}</button>}
-      </div>)}
+      {catalogs.map(plugin => {
+        const enabled = plugin.enabled || !!plugin.onDemand;
+        const configurable = enabled && !!plugin.uiSchema;
+        return <div key={plugin.id} className="catalog-plugin">
+          {configurable && <button type="button" className="catalog-settings" disabled={disabled} aria-haspopup="dialog"
+            aria-label={plugin.name + ' · ' + t('home:settings')} title={t('home:settings')}
+            onClick={() => configure(plugin)}><bdi>{plugin.name}</bdi><Icon name="settings" size={18} /></button>}
+          <SettingSwitch label={plugin.name} hideLabel={configurable} checked={enabled} disabled={disabled}
+            onChange={next => toggle(plugin.id, next)} />
+        </div>;
+      })}
     </>}
     {!!effects.length && <>
       <h4>{t('library:playbackPlugins')}</h4>

@@ -552,22 +552,9 @@
   background: var(--mm-btn-primary-hover);
 }
 
-/* Framed Collapsible Plugins Card on Start Hub */
-.mm-start-plugins-card {
-  padding: 16px 20px;
-  border-radius: var(--mm-radius-lg, 16px);
+.mm-start-section > .plugin-panel {
   border: 1px solid var(--mm-hairline);
-  background: var(--mm-surface-1);
 }
-.mm-start-plugins-card h4 {
-  margin: 16px 0 8px;
-  padding-top: 14px;
-  border-top: 1px solid var(--mm-hairline);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--mm-ink-secondary);
-}
-.mm-start-plugins-card h4:first-child { margin-block-start: 0; padding-block-start: 0; border-top: 0; }
 
 /* Connected Server Cards & Server Quick Libraries */
 .mm-server-bento .mm-bento-tile {

@@ -1,12 +1,20 @@
 .plugin-panel, .plugin-list { font-size: 14px; }
 .plugin-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-xs); }
-.catalog-plugin { display: flex; align-items: center; gap: var(--mm-space-md); }
+.plugin-panel.mm-settings-card > h4 { margin: 0; font-size: 13px; font-weight: 600; color: var(--mm-ink-secondary); }
+.plugin-panel.mm-settings-card > h4:not(:first-child) {
+  margin-block-start: var(--mm-space-sm); padding-block-start: var(--mm-space-md); border-block-start: 1px solid var(--mm-hairline);
+}
+.catalog-plugin { display: flex; align-items: center; gap: var(--mm-space-sm); }
 .catalog-plugin .setting-switch { flex: 1; min-width: 0; }
-.catalog-plugin .secondary { display: inline-flex; gap: 6px; align-items: center; flex-shrink: 0; }
-.plugin-list .choice-menu { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(50%); }
-.plugin-list .choice-menu > span:not(.sr-only) { max-width: none; }
-.plugin-list .choice-trigger { justify-self: end; }
-.plugin-list .choice-trigger span { white-space: normal; text-wrap: balance; overflow-wrap: anywhere; }
+.catalog-settings {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--mm-space-xs);
+  min-width: 0; min-height: var(--tap-target); flex: 1; padding-inline: 5px var(--mm-space-sm); margin-inline-start: -5px;
+  text-align: start; font: inherit; overflow-wrap: anywhere; border-radius: var(--control-radius);
+}
+.catalog-settings svg { color: var(--mm-ink-secondary); flex: none; }
+.catalog-settings:hover:enabled { background: var(--mm-surface-3); }
+.catalog-settings:enabled:is(:focus-visible, [data-gamepad] :focus) svg { color: inherit; }
+.catalog-settings + .setting-switch { flex: none; width: auto; justify-content: flex-end; min-width: var(--tap-target); }
 
 /* A whole preference row opens its list. The value and chevron share one trailing edge. */
 :is(.mm-settings-card, .server-login) .choice-menu { position: relative; }
@@ -48,7 +56,8 @@
 }
 .mm-settings-card .choice-menu .choice-trigger:hover:not(:focus-visible, [aria-expanded=true]) { background-color: transparent; }
 .mm-settings-card .choice-menu .choice-trigger:is(:focus-visible, [data-gamepad] :focus),
-.mm-connect-wizard :is(.plugin-panel .choice-trigger, .library-heading button):enabled:is(:focus-visible, [data-gamepad] :focus),
+.catalog-settings:enabled:is(:focus-visible, [data-gamepad] :focus),
+.mm-connect-wizard :is(.plugin-panel .choice-trigger, .library-page-head button):enabled:is(:focus-visible, [data-gamepad] :focus),
 .mm-settings-modal .mm-settings-head .mm-settings-section:is(:focus-visible, [data-gamepad] :focus),
 .mm-settings-modal .mm-settings-card .mm-icon-button:is(:focus-visible, [data-gamepad] :focus),
 .mm-settings-modal .mm-source-item summary:is(:focus-visible, [data-gamepad] :focus),
@@ -400,13 +409,11 @@ dialog.modal.mm-connect-wizard > .library-page-head {
 .mm-connect-wizard .library-page-head .secondary { min-height: var(--tap-target); padding-inline: 12px; }
 .mm-connect-wizard .connection-body {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 12px;
-  padding: 4px var(--connect-padding) var(--connect-padding);
+  padding: 4px var(--connect-padding) max(var(--connect-bottom, var(--connect-padding)), var(--host-bottom, 0px), env(safe-area-inset-bottom));
 }
-dialog.modal.mm-connect-wizard[data-short] { --wizard-edge: 8px; }
+dialog.modal.mm-connect-wizard[data-short] { --wizard-edge: 8px; --connect-bottom: 12px; }
 dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block: 0; }
-.mm-connect-wizard[data-short] .connection-body {
-  scroll-padding-block: 6px; padding-bottom: max(12px, var(--host-bottom, 0px), env(safe-area-inset-bottom));
-}
+.mm-connect-wizard[data-short] .connection-body { scroll-padding-block: 6px; }
 .login-secret button {
   display: grid; place-items: center; width: 44px; height: 44px; color: var(--mm-ink-secondary);
   border-radius: var(--mm-radius-sm);
@@ -422,14 +429,14 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
 .server-login.connection-form {
   width: 100%; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-lg); min-width: 0;
 }
-.server-address { display: grid; min-width: 0; }
+.server-address { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .server-address:has(.server-address-status) { margin-block-end: calc(-1 * var(--mm-space-sm)); }
 .server-address-heading, .server-detection, .login-options summary, .login-error {
   display: flex; align-items: center; gap: var(--mm-space-sm);
 }
-.server-address-heading { justify-content: space-between; flex-wrap: wrap; row-gap: 4px; margin-block-end: .35rem; min-height: 26px; }
+.server-address-heading { justify-content: space-between; flex-wrap: wrap; row-gap: 0; margin-block-start: -4px; }
 .connection-form .server-detection {
-  margin: 0; min-width: 0; max-width: 100%; gap: 4px; height: 26px; padding-inline: 8px 4px;
+  margin-block: 9px; min-width: 0; max-width: 100%; gap: 4px; height: 26px; padding-inline: 8px 4px;
   border-radius: 9999px; background: var(--mm-surface-2); border: 1px solid var(--mm-hairline);
   color: var(--mm-ink-secondary); transition: background-color var(--mm-motion-press), border-color var(--mm-motion-press), color var(--mm-motion-press);
 }
@@ -450,6 +457,7 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
 .server-address-status {
   min-height: 20px; margin-block-start: 6px; display: flex; align-items: center; min-width: 0;
 }
+.server-address:has(.server-address-status:empty) { margin-block-end: calc(-1 * var(--mm-space-md)); }
 .server-address[data-manual]:has(.server-address-status:empty) { margin-block-end: 0; }
 .server-address[data-manual] .server-address-status:empty { display: none; }
 .server-name, .server-probing {
@@ -515,11 +523,27 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
 .login-actions .primary { flex-grow: 2; }
 @media (pointer: coarse) {
   .connection-form input { font-size: 16px; }
-  .server-address-heading { min-height: 44px; margin-block: -8px -3px; }
   .connection-form .server-detection .choice-trigger::before { inset: -10px -5px; }
 }
 @media (max-width: 400px) {
-  .mm-connect-wizard .library-page-head .secondary { flex: none; max-width: 36%; }
+  .mm-connect-wizard .library-page-head .secondary { flex: none; max-width: 40%; padding-inline: 8px; white-space: normal; overflow-wrap: anywhere; }
+}
+@media (max-width: 339px) {
+  dialog.modal.mm-connect-wizard { --connect-padding: 14px; }
+  .mm-connect-wizard .library-page-head { gap: var(--mm-space-xs); }
+  .mm-connect-wizard .library-page-head .library-page-title > h2 { font-size: 17px; }
+  .mm-connect-wizard .library-page-head .secondary { font-size: 13px; max-width: 50%; padding-inline: 6px; }
+  .mm-connect-wizard .server-address-heading { column-gap: var(--mm-space-xs); }
+  .mm-connect-wizard .server-detection { padding-inline: 5px 2px; }
+  .mm-connect-wizard .login-actions button { padding-inline: 6px; }
+}
+@media (max-height: 540px) {
+  dialog.modal.mm-connect-wizard { --wizard-edge: 8px; --connect-bottom: 12px; }
+  dialog.modal.mm-connect-wizard > .library-page-head { padding-block: 4px; }
+  .mm-connect-wizard .library-page-title { padding-block: 0; }
+  .mm-connect-wizard .server-login.connection-form, .mm-connect-wizard .connection-form .schema-section { gap: 10px; }
+  .mm-connect-wizard .server-address:has(.server-address-status:empty) { margin-block-end: 0; }
+  .mm-connect-wizard .server-address-status:empty { display: none; }
 }
 
 .mm-connect-qr-card {
@@ -569,5 +593,4 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
   dialog.modal.mm-connect-wizard {
     width: min(440px, calc(100vw - 24px));
   }
-  .mm-connect-wizard .connection-body { padding-bottom: max(var(--connect-padding), var(--host-bottom, 0px), env(safe-area-inset-bottom)); }
 }
