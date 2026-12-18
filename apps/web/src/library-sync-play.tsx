@@ -10,7 +10,7 @@ import { fitDialog, useModal } from './modal';
 import { EmptyState } from './empty-state';
 import { Icon } from './icon';
 import { ListCreationForm } from './media-list';
-import { ListItemTools, scrollMediaList, useListReorder } from './list-reorder';
+import { ListItemTools, useListReorder } from './list-reorder';
 import { IconButton, LibraryHeading } from './library-heading';
 import './library-sync-play.css';
 import { SettingSwitch } from './selection-controls';
@@ -72,7 +72,7 @@ function RoomControls({ room, view, seed, close }: { room: SyncPlayRoom; view: R
   const t = useMessages(), { state } = view;
   const field = useRef<HTMLInputElement>(null), results = useRef<HTMLUListElement>(null);
   const focusResult = useSearchResultFocus(field, results, view.searching);
-  const reorder = useListReorder(view.blocked, scrollMediaList);
+  const reorder = useListReorder(view.blocked);
   const returnIndex = useRef<number>(undefined), back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (returnIndex.current === undefined) return;

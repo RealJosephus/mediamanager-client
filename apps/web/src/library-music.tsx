@@ -14,7 +14,7 @@ import { Icon } from './icon';
 import { MediaImage } from './media-image';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import { LibraryMusicPlayer } from './library-music-player';
-import { ListItemTools, scrollMediaList, useListReorder } from './list-reorder';
+import { ListItemTools, useListReorder } from './list-reorder';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu, MoreActions } from './selection-controls';
 import { BrowseSearch } from './library-search';
@@ -109,7 +109,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
     onKeyDown={event => {
       if (event.key !== 'Escape' && !(event.altKey && event.key === 'ArrowLeft')) event.stopPropagation();
     }}>
-    {expanded && <section ref={pane} className="server-library library-page music-library" data-reorder-scroll="">
+    {expanded && <section ref={pane} className="server-library library-page music-library">
       <div className="music-navigation">
         <LibraryHeading heading={heading}
           title={listening.readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')}
@@ -147,7 +147,7 @@ function MusicCatalog({ library, lists, field, queueTab, remember }: {
 }) {
   const t = useMessages(), { route } = library;
   const list = useRef<HTMLOListElement>(null);
-  const reorder = useListReorder(false, scrollMediaList);
+  const reorder = useListReorder(false);
   const play = t(library.discNumber === undefined ? 'library:playAlbum' : 'library:playDisc');
   return <>
     {!route.album && !library.queueView && <BrowseSearch shortcut field={field} results={list} draft={library.draft}

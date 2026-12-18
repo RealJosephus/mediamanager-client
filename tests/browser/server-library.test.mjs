@@ -4688,6 +4688,16 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   assert.equal(await panel.evaluate(node => node.style.translate), '', 'Reordering must not pull down the sheet');
   await touch('touchCancel');
   await panel.locator('[data-drop]').waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 390, height: 260 });
+  const first = await row(0).locator('[data-reorder-handle]').boundingBox();
+  await touch('touchStart', first.y + first.height / 2);
+  await touch('touchMove', 242);
+  await page.waitForFunction(() => document.querySelector('.media-list-detail')?.scrollTop > 30);
+  await panel.locator('[data-member="2"][data-drop=after]').waitFor();
+  await touch('touchCancel');
+  await panel.locator('[data-dragging], [data-drop]').waitFor({ state: 'detached' });
+  assert.equal(writes.length, 3, 'Holding the edge scrolls the list without committing a cancelled drag');
+  await page.setViewportSize({ width: 390, height: 700 });
   await session.detach();
   await more(1).click();
   await page.getByRole('dialog', { name: episodeLabel, exact: true }).getByRole('button', { name: 'Move item up' }).click();

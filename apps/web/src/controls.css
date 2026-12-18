@@ -597,7 +597,7 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 [data-reorder-handle]:hover { color: var(--mm-ink); }
 [data-reorder-row][data-dragging] { background: var(--mm-surface-3); }
 [data-reorder-row][data-dragging] [data-reorder-handle] { cursor: grabbing; }
-[data-reorder-row][data-drop] { position: relative; }
+[data-reorder-row][data-drop] { position: relative; background: color-mix(in srgb, var(--mm-ink) 8%, transparent); }
 [data-reorder-row][data-drop]::after {
   content: ''; pointer-events: none; position: absolute; inset-inline: 0; height: 2px; border-radius: 2px; background: var(--mm-ink);
 }

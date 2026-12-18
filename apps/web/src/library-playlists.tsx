@@ -14,13 +14,13 @@ import { Confirmation, Modal } from './modal';
 import { ListCreationForm } from './media-list';
 import { EmptyState } from './empty-state';
 import { CatalogEmptyState } from './catalog-card';
-import { ListItemTools, scrollMediaList, useListReorder } from './list-reorder';
+import { ListItemTools, useListReorder } from './list-reorder';
 
 export function LibraryPlaylists(props: ListProps) {
   const { route, account, problem } = props, t = useMessages();
   const state = useMediaList(props);
   const { list, directory, removing, disabled, saved, error, loading } = state;
-  const reorder = useListReorder(disabled, scrollMediaList);
+  const reorder = useListReorder(disabled);
   const header = useRef<HTMLElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null), retrying = useRef(false);
