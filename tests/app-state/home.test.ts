@@ -6,7 +6,7 @@ import { mergeCatalogCards, orderCatalogCards } from '../../packages/app-state/s
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
-import { catalogControls, catalogEmpty, catalogIdentifiers, catalogLanding, catalogShape, catalogTarget, folderAncestors, folderPath, libraryTabs, libraryTargets, searchLayout, singleFolderDestination,
+import { catalogControls, catalogEmpty, catalogIdentifiers, catalogLanding, catalogShape, catalogTarget, folderAncestors, folderPath, libraryTabs, libraryTargets, searchLayout, searchTypeSelection, singleFolderDestination,
   type CatalogRoute, type LibraryRoute } from '../../packages/app-state/src/catalog.ts';
 import { readFile } from 'node:fs/promises';
 import { validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
@@ -21,6 +21,21 @@ test('source marks accept the app symbol and monochrome paths without markup or 
       assert.equal(validatePluginManifest({ ...raw, sourceMark }).valid, false);
     }
   }
+});
+
+test('switching search scope temporarily falls back to usable media types without forgetting the prior filter', () => {
+  const preferred = ['photos', 'videos', 'series', 'episodes', 'seasons'] as const;
+  const local = searchTypeSelection(['photos', 'videos'], preferred);
+  assert.deepEqual(local.included, ['photos', 'videos']);
+  assert.equal(local.filtered, false);
+  assert.equal(local.narrowed, false);
+  assert.equal(local.apply(local.included), preferred);
+  assert.deepEqual(searchTypeSelection(['movies', 'photos', 'videos'], preferred).included, ['movies']);
+  assert.deepEqual(searchTypeSelection(['movies', 'series', 'photos', 'videos'], local.apply(['photos'])).included, ['movies', 'photos']);
+  const onlyEpisodes = searchTypeSelection(['episodes'], preferred);
+  assert.deepEqual(onlyEpisodes.included, ['episodes']);
+  assert.deepEqual(onlyEpisodes.excluded, []);
+  assert.deepEqual(onlyEpisodes.defaults, ['episodes']);
 });
 
 test('overlapping search groups retain independent selections and explicit source overrides', async () => {

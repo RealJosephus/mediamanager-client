@@ -15,6 +15,24 @@ export type LibraryRoute = {
 export type CategoryRoute = { type: 'category'; kind: SourceLibraryKind; slotId?: string; viewId?: string; tab?: SourceLibraryTab; sort?: SourceLibrarySort };
 export type CatalogRoute = { type: 'search' } | CategoryRoute | LibraryRoute;
 export const defaultSearchExclusions: readonly SourceSearchGroup[] = ['seasons', 'episodes'];
+
+/** A narrower scope can have no types in common with the user's filter. Keep that filter for the return trip. */
+export function searchTypeSelection(groups: readonly SourceSearchGroup[], preferred: readonly SourceSearchGroup[]) {
+  const defaults: readonly SourceSearchGroup[] = groups.some(group => !defaultSearchExclusions.includes(group)) ? defaultSearchExclusions : [];
+  const excluded = groups.length && groups.every(group => preferred.includes(group)) ? defaults : preferred;
+  const included = groups.filter(group => !excluded.includes(group));
+  return {
+    excluded, included,
+    defaults: groups.filter(group => !defaults.includes(group)),
+    filtered: groups.some(group => excluded.includes(group) !== defaults.includes(group)),
+    narrowed: groups.some(group => excluded.includes(group) && !defaults.includes(group)),
+    apply(values: readonly SourceSearchGroup[]) {
+      if (included.length === values.length && included.every(group => values.includes(group))) return preferred;
+      return [...preferred.filter(group => !groups.includes(group)), ...groups.filter(group => !values.includes(group))];
+    },
+  };
+}
+
 type Filters = NonNullable<SourceLibraryRequest['filters']>;
 
 export const catalogAlphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];

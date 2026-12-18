@@ -1,7 +1,7 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { catalogAlphabet as alphabet, catalogCount, catalogFilters, catalogShapes, catalogSizes,
-  defaultSearchExclusions, routeViews, searchLayout, useCatalogLayout, useCatalogOrder, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
+  defaultSearchExclusions, routeViews, searchLayout, searchTypeSelection, useCatalogLayout, useCatalogOrder, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
 import { isMediaAddress, matchMediaLink } from '@mediamanager/plugin-sdk';
@@ -123,7 +123,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const [photo, viewPhoto] = useState<string>();
   const { tabs, tab, setTab, sort, descending, order, releaseLabel, sorts, canFilter, film } = useCatalogOrder(route, views, home.orders);
   const [draft, type] = useState(''), [term, commit] = useState('');
-  const [excluded, exclude] = useState<readonly SourceSearchGroup[]>(defaultSearchExclusions);
+  const [preferredExclusions, exclude] = useState<readonly SourceSearchGroup[]>(defaultSearchExclusions);
   const [filters, filter] = useState<Filters>({});
   const filterButton = useRef<HTMLButtonElement>(null);
   const sourceButton = useRef<HTMLButtonElement>(null);
@@ -163,8 +163,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       known.groups.every((group, i) => group === groups[i])) return;
     rememberTypes({ sourcesKey, groups });
   }, [search, refreshing, sourcesKey, groups, known]);
-  const included = groups.filter(group => !excluded.includes(group));
-  const narrowed = groups.some(group => excluded.includes(group) && !defaultSearchExclusions.includes(group));
+  const selection = searchTypeSelection(groups, preferredExclusions);
+  const { included, narrowed, excluded } = selection;
   const activeGroup = term && included.length === 1 && groups.length > 1 ? included[0] : undefined;
   const excludeGroups = search && term && !activeGroup ? excluded : undefined;
   const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group: activeGroup,
@@ -353,7 +353,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
           onCompositionEnd={event => { composing.current = false; update(event.currentTarget.value); }}
           onChange={update} />
       </form>}
-      {search && !link && groups.length > 0 && <SearchTypeFilter trigger={filterButton} groups={groups} excluded={excluded} onChange={exclude} />}
+      {search && !link && groups.length > 0 && <SearchTypeFilter trigger={filterButton} groups={groups} selection={selection} onChange={exclude} />}
     </div>
     {!!pages.parents.length && visitFolder && <CatalogTabs label={t('catalog:folderPath')} className="folder-path" selected={title}>
       {pages.parents.map((parent, i) => <Fragment key={i}>

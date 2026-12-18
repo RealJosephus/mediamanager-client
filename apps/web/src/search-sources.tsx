@@ -1,7 +1,7 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import type { ConnectionSlot } from '@mediamanager/host-core';
-import { defaultSearchExclusions } from '@mediamanager/app-state/catalog';
-import { moveAlongRow, useButtonRail } from './catalog-rail';
+import type { searchTypeSelection } from '@mediamanager/app-state/catalog';
+import { moveAlongRow, revealRailItem, useButtonRail } from './catalog-rail';
 import { newLibraryId } from '@mediamanager/app-state/library';
 import { localSearchId, workspaceSearchId, type SearchGroup, type useSearchScope } from '@mediamanager/app-state/search-scope';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -74,14 +74,13 @@ function SearchFilter<T extends string>({ title, trigger, choices, initial, defa
   </AnchoredPopover>;
 }
 
-export function SearchTypeFilter({ trigger, groups, excluded, onChange }: {
+export function SearchTypeFilter({ trigger, groups, selection, onChange }: {
   trigger: RefObject<HTMLButtonElement | null>;
-  groups: SourceSearchGroup[]; excluded: readonly SourceSearchGroup[]; onChange(value: SourceSearchGroup[]): void;
+  groups: SourceSearchGroup[]; selection: ReturnType<typeof searchTypeSelection>; onChange(value: readonly SourceSearchGroup[]): void;
 }) {
   const t = useMessages(), [open, show] = useState(false);
-  const selected = groups.filter(group => !excluded.includes(group));
+  const { included: selected, filtered, defaults } = selection;
   const single = selected.length === 1 ? t(`catalog:${selected[0]!}` as const) : undefined;
-  const filtered = groups.some(group => excluded.includes(group) !== defaultSearchExclusions.includes(group));
   const count = selected.length + '/' + groups.length;
   const label = t('player:mediaType');
   return <>
@@ -93,8 +92,7 @@ export function SearchTypeFilter({ trigger, groups, excluded, onChange }: {
     </button>
     {open && <SearchFilter title={label} trigger={trigger} columns={2} initial={selected} onClose={() => show(false)}
       choices={groups.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
-      defaults={groups.filter(group => !defaultSearchExclusions.includes(group))}
-      onApply={values => onChange([...excluded.filter(group => !groups.includes(group)), ...groups.filter(group => !values.includes(group))])} />}
+      defaults={defaults} onApply={values => onChange(selection.apply(values))} />}
   </>;
 }
 
@@ -213,6 +211,13 @@ export function SearchSources({ trigger, scope, local, current, slots }: {
   const choices = searchChoices(scope, slots, local ? t('catalog:localFiles') : undefined);
   const active = choices.find(option => option.value === current);
   const chips = useButtonRail<HTMLDivElement>(choices.length ? scope.groups.length : 0);
+  const selectedKey = JSON.stringify(scope.selected);
+  useLayoutEffect(() => {
+    const row = chips.current;
+    if (!row || row.querySelector('button:focus-visible, [data-gamepad] button:focus')) return;
+    const active = row.querySelectorAll('button[aria-pressed=true], button[aria-pressed=mixed]');
+    if (active.length === 1) revealRailItem(row, active[0]!);
+  }, [chips, selectedKey, scope.groups.length]);
   const total = scope.selected.length + '/' + choices.length;
   const name = (g: SearchGroup) => g.name || t(g.id === 'libraries' ? 'catalog:allLibraries' : g.id === 'online' ? 'catalog:onlineVideo' : 'catalog:localFiles');
   return <div className="search-sources">

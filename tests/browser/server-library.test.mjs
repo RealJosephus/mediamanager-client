@@ -2599,6 +2599,37 @@ test('search keeps profile tiles aligned and offers a way out of empty filters',
   assert.equal(await input.inputValue(), 'Avery');
 });
 
+test('switching to local photos reveals matches and returning restores the library type filter', async t => {
+  const { page, button } = await openSearchCatalog(t);
+  await page.setViewportSize({ width: 320, height: 568 });
+  const image = new PNG({ width: 16, height: 9 });
+  image.data.fill(255);
+  await page.getByLabel('Media files', { exact: true }).setInputFiles({
+    name: 'North shore.png', mimeType: 'image/png', buffer: PNG.sync.write(image),
+  });
+  await button('Back to photos').click();
+  await button('Search').click();
+  const input = page.getByRole('searchbox');
+  await input.fill('North');
+  const local = page.locator('.local-search-results').getByRole('button', { name: 'North shore.png' });
+  await local.waitFor();
+  const types = page.getByRole('button', { name: /^Media type / });
+  await types.click();
+  await button('Clear all').click();
+  await page.getByRole('checkbox', { name: 'TV shows', exact: true }).click();
+  await button('Apply').click();
+  await local.waitFor({ state: 'hidden' });
+  await button('All libraries').click();
+  await local.waitFor();
+  await types.click();
+  assert.ok(await page.getByRole('checkbox', { name: 'Photos' }).isChecked());
+  await button('Apply').click();
+  await button('All libraries').click();
+  await types.getByText('TV shows').waitFor();
+  await local.waitFor({ state: 'hidden' });
+  assert.equal(await input.inputValue(), 'North');
+});
+
 test('search opens credits across libraries and returns to the selected work and profile', async t => {
   const { page } = await openSearchCatalog(t);
   await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
