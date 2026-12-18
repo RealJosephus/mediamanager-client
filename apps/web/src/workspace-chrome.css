@@ -308,16 +308,6 @@ html[data-window-caption] .workspace .browser-tab-bar:has(+ .space-bar[data-star
 .workspace-confirm ul { list-style: none; padding: 0; }
 .workspace-confirm li { margin-block: 10px; font-size: 15px; }
 .workspace-confirm li small { display: block; font-size: 13px; color: var(--mm-ink-secondary); }
-.workspace .space-sheet form.bookmark-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-block: 4px; }
-.bookmark-editor > div { display: grid; gap: 7px; color: var(--mm-ink-secondary); font-size: 13px; font-weight: 500; scroll-margin-block: 12px; }
-.workspace .bookmark-editor input { width: 100%; color: var(--mm-ink); height: 44px; font-size: 15px; font-weight: 400; }
-.bookmark-editor input { scroll-margin-block: 32px 8px; }
-.bookmark-editor > div:last-of-type input { scroll-margin-block-end: 68px; }
-.workspace .bookmark-editor button { min-height: 44px; min-width: 100px; justify-self: end; }
-@media (max-width: 639px), (pointer: coarse) {
-  .workspace .bookmark-editor button { justify-self: stretch; }
-  .workspace .bookmark-editor input { font-size: 16px; }
-}
 .space-sheet > [data-scroll] { overflow-y: auto; min-height: 0; padding: var(--menu-padding) var(--menu-inset); overscroll-behavior: contain; }
 .workspace .space-sheet[data-sheet=true] {
   --sheet-limit: min(max(352px, var(--visible-height) * .85), var(--visible-height) - max(8px, var(--host-top, 0px), env(safe-area-inset-top)));

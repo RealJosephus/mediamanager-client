@@ -1,0 +1,34 @@
+.browser-location { display: flex; min-width: 0; }
+.address-origin { display: flex; flex: none; max-width: 100%; }
+.address-host, .address-path { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.address-port { flex: none; font-variant-numeric: tabular-nums; }
+
+.browser-address-editor { scroll-margin-block: 10px; }
+.workspace .browser-address-editor.start-page-editor {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: 100%; margin: 0; padding-block: 8px;
+}
+.browser-address-editor > div { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 8px; }
+.workspace .browser-address-editor input { width: 100%; min-height: 40px; padding-inline: 12px; font-size: 15px; }
+.workspace :is(.browser-address-editor, .bookmark-editor) input[aria-invalid=true] { border-color: var(--mm-status-err-fg); }
+.workspace :is(.browser-address-editor, .bookmark-editor) [role=alert] { padding: 0; font-size: 13px; font-weight: 400; }
+.browser-address-editor > div > div { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.workspace .browser-address-editor button { min-width: 84px; min-height: 40px; padding-inline: 15px; white-space: normal; }
+@media (max-width: 719px), (pointer: coarse) {
+  .workspace .browser-address-editor button { min-height: 44px; }
+  .workspace .browser-address-editor input { min-height: 44px; font-size: 16px; }
+}
+@media (max-height: 340px) {
+  .browser-address-editor { scroll-margin-block: 0; }
+  .workspace .browser-address-editor:is(.browser-setting, .start-page-editor), .browser-address-editor > div { gap: 4px; padding-block: 0; }
+}
+
+.workspace .space-sheet form.bookmark-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-block: 4px; }
+.bookmark-editor > div { display: grid; gap: 7px; color: var(--mm-ink-secondary); font-size: 13px; font-weight: 500; scroll-margin-block: 12px; }
+.workspace .bookmark-editor input { width: 100%; color: var(--mm-ink); height: 44px; font-size: 15px; font-weight: 400; }
+.bookmark-editor input { scroll-margin-block: 32px 8px; }
+.bookmark-editor > div:last-of-type input { scroll-margin-block-end: 68px; }
+.workspace .bookmark-editor button { min-height: 44px; min-width: 100px; justify-self: end; }
+@media (max-width: 639px), (pointer: coarse) {
+  .workspace .bookmark-editor button { justify-self: stretch; }
+  .workspace .bookmark-editor input { font-size: 16px; }
+}

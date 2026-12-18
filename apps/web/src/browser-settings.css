@@ -89,25 +89,7 @@
 .browser-setting-link svg { color: var(--mm-ink-secondary); }
 .browser-setting .choice-menu { max-width: 63%; min-width: 0; }
 .workspace .browser-setting .choice-menu > button { border-radius: 10px; min-height: 38px; white-space: normal; text-align: start; }
-.browser-address-editor { scroll-margin-block: 10px; }
-.workspace .browser-address-editor.start-page-editor {
-  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: 100%; margin: 0; padding-block: 8px;
-}
-.browser-address-editor > div { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 8px; }
 .browser-home-field > div { width: 62%; }
-.workspace .browser-address-editor input { width: 100%; min-height: 40px; padding-inline: 12px; font-size: 15px; }
-.workspace :is(.browser-address-editor, .bookmark-editor) input[aria-invalid=true] { border-color: var(--mm-status-err-fg); }
-.workspace :is(.browser-address-editor, .bookmark-editor) [role=alert] { padding: 0; font-size: 13px; font-weight: 400; }
-.browser-address-editor > div > div { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-.workspace .browser-address-editor button { min-width: 84px; min-height: 40px; padding-inline: 15px; white-space: normal; }
-@media (max-width: 719px), (pointer: coarse) {
-  .workspace .browser-address-editor button { min-height: 44px; }
-  .workspace .browser-address-editor input { min-height: 44px; font-size: 16px; }
-}
-@media (max-height: 340px) {
-  .browser-address-editor { scroll-margin-block: 0; }
-  .workspace .browser-address-editor:is(.browser-setting, .start-page-editor), .browser-address-editor > div { gap: 4px; padding-block: 0; }
-}
 .workspace .browser-settings-list .agent-editor {
   gap: 8px; padding-block: 12px 20px; font-size: 15px; grid-template-columns: minmax(0, 1fr);
 }

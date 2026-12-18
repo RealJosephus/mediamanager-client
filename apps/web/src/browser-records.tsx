@@ -262,7 +262,7 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
             <bdi>{row.title}</bdi>
             {file && row.notes ? <small>{row.notes} · <bdi>{size}</bdi>{row.detail && <> · <bdi dir="ltr">{row.detail}</bdi></>}</small> :
               url ? <small className="record-location"><BrowserLocation url={url} />
-                {folderName && <> · <bdi>{folderName}</bdi></>}
+                {folderName && <span className="record-folder"><Icon name="folder" size={12} /><bdi>{folderName}</bdi></span>}
               </small> : <small dir="ltr">{row.detail}</small>}
             {file?.status === 'downloading' && <MediaProgress label={row.title} total={file.totalBytes} value={file.receivedBytes} />}
           </span>
@@ -276,7 +276,7 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
             }}
             onFocus={() => { focused.current = { key: row.key, index }; }}>
             {open ? <button className="record-open" type="button" disabled={open.disabled}
-              aria-label={mediaLabel} aria-description={media ? row.title : undefined}
+              aria-label={mediaLabel} aria-description={media ? row.title : url}
               title={[mediaLabel, row.title, row.detail].filter(Boolean).join('\n')} onClick={() => void run(open)}>
               {text}
               {media && <span className="record-launch"><Icon name={media === 'play' ? 'play' : 'book-open'} size={18} /></span>}

@@ -77,13 +77,12 @@
   font-size: 14px; font-weight: 550;
 }
 .record-label > small { font-size: 12.5px; font-weight: 400; color: var(--mm-ink-secondary); }
-.record-location { display: flex; gap: 5px; }
-.record-location > bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.record-location > bdi + bdi { flex: none; max-width: 36%; }
-.record-location .address-scheme { display: none; }
-@media (max-width: 360px) {
-  .record-location:has(> bdi + bdi) .browser-location > span + span { display: none; }
-}
+.record-location { display: flex; flex-wrap: wrap; gap: 1px 9px; }
+.record-location .browser-location { max-width: 100%; }
+.record-location .address-scheme, .record-location:has(.record-folder) .address-path { display: none; }
+.record-folder { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1 0 34%; }
+.record-folder svg { flex: none; }
+.record-folder bdi { overflow: hidden; text-overflow: ellipsis; }
 .history-swipe { position: relative; overflow: clip; border-radius: var(--control-radius); touch-action: pan-y pinch-zoom; user-select: none; }
 .history-swipe:dir(rtl) { --reveal-x: 76px; }
 .history-swipe > :is(.address-result,.browser-record) { position: relative; background: var(--mm-canvas); }

@@ -4,6 +4,7 @@ import { message as t } from '@mediamanager/i18n';
 import { useId, useRef, useState, type ComponentProps } from 'react';
 import { revealSettingsEditor } from './settings-editor';
 import type { Execute } from './workspace-chrome';
+import './browser-address.css';
 
 function webAddress(text: string) {
   let value = text.trim();
@@ -16,14 +17,20 @@ function webAddress(text: string) {
   } catch { /* The field reports the localized validation error. */ }
 }
 
-// Narrow rows can omit HTTPS, but always show non-secure schemes and ports.
+// The parent button announces the full URL. Narrow rows can omit HTTPS but keep explicit ports.
 export function BrowserLocation({ url }: { url: string }) {
   const scheme = url.startsWith('https://') ? 'https://' : '';
   const split = url.indexOf('/', url.indexOf('://') + 3);
   const host = url.slice(scheme.length, split < 0 ? undefined : split);
+  const port = host.match(/:\d+$/)?.[0];
   const path = split < 0 ? '' : url.slice(split);
-  return <bdi className="browser-location" dir="ltr"><span>{scheme && <span className="address-scheme">{scheme}</span>}{host}</span>
-    {path && path !== '/' && <span>{path}</span>}</bdi>;
+  return <bdi className="browser-location" dir="ltr" aria-hidden="true">
+    <span className="address-origin">
+      <span className="address-host">{scheme && <span className="address-scheme">{scheme}</span>}{port ? host.slice(0, -port.length) : host}</span>
+      {port && <span className="address-port">{port}</span>}
+    </span>
+    {path && path !== '/' && <span className="address-path">{path}</span>}
+  </bdi>;
 }
 
 function BrowserField({ id, error, type, ...props }: ComponentProps<'input'> & { id: string; error?: string }) {

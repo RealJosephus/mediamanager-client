@@ -3403,6 +3403,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await records.getByRole('button', { name: /Second folder/ }).first().waitFor({ state: 'detached' });
   assert.equal(await records.locator('.record-open').count(), 1);
   assert.match(await records.locator('.record-open').innerText(), /A < B/);
+  assert.equal(await records.locator('.record-open').getAttribute('aria-description'), 'https://film.example/?a=1&b=2');
   await folderPicker.click();
   await page.getByRole('option', { name: 'All folders', exact: true }).click();
   await records.locator('.record-open').nth(1).waitFor();
@@ -3613,17 +3614,24 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await startupRows.first().and(page.locator(':focus')).waitFor();
   assert.equal(await startupRows.first().getAttribute('title'), 'https://cinema.example/series');
   await button('Add a page').click();
-  await editor.fill('cinema.example/films');
+  const filmAddress = 'http://archive.cinema.example:8096/films';
+  await editor.fill(filmAddress);
   await editor.press('Enter');
   await startupRows.nth(2).waitFor();
+  await page.setViewportSize({ width: 320, height: 568 });
+  assert.ok(await startupRows.nth(2).locator('.address-port').evaluate(port => {
+    const box = port.getBoundingClientRect(), row = port.closest('button').getBoundingClientRect();
+    return port.textContent === ':8096' && box.width > 0 && box.right <= row.right && box.left >= row.left;
+  }));
+  await page.setViewportSize(settingsSize);
   const handles = page.locator('.start-pages [data-reorder-handle]');
   await handles.last().dragTo(handles.first());
-  await page.waitForFunction(() => document.querySelector('.start-page-link')?.title === 'https://cinema.example/films');
-  assert.deepEqual(await startupRows.allTextContents(), ['https://cinema.example/films', 'https://cinema.example/series', 'https://video.example/watch']);
+  await page.waitForFunction(url => document.querySelector('.start-page-link')?.title === url, filmAddress);
+  assert.deepEqual(await startupRows.allTextContents(), [filmAddress, 'https://cinema.example/series', 'https://video.example/watch']);
   await startupRows.first().click();
   await editor.press('Escape');
   await page.waitForFunction(() => document.activeElement === document.querySelector('.start-page-link'));
-  await button('More actions for https://cinema.example/films').click();
+  await button('More actions for ' + filmAddress).click();
   await button('Remove').click();
   await startupRows.first().and(page.locator(':focus')).waitFor();
   assert.equal(await startupRows.first().getAttribute('title'), 'https://cinema.example/series');
