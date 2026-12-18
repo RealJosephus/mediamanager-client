@@ -24,7 +24,8 @@ export function TVPlaylists(props: ListProps) {
     </View>}
     {state.next != null && <Action label={t('home:more')} disabled={disabled} press={state.more} />}
   </View>;
-  const selected = list?.entries.findIndex(row => row.index === state.focus) ?? -1;
+  const selected = directory && state.focus != null ? Math.min(state.focus, directory.entries.length - 1)
+    : list?.entries.findIndex(row => row.index === state.focus) ?? -1;
   if (state.feed && state.photo) return <TVPhotoLightbox feed={state.feed} first={state.photo} close={state.closePhoto} />;
   return <Modal onRequestClose={state.back} transparent>
     <View className="flex-1 items-center justify-center bg-black/70">
@@ -93,7 +94,7 @@ export function TVPlaylists(props: ListProps) {
                   </View>
                   {!!directory?.entries.length && <Text className="text-secondary text-lg">{t('catalog:chooseList')}</Text>}
                 </>}
-                {directory?.entries.map(card => <Action key={card.id} label={card.title} icon={route.itemIds ? 'plus' : 'library'}
+                {directory?.entries.map((card, index) => <Action key={card.id} label={card.title} preferred={selected === index} icon={route.itemIds ? 'plus' : 'library'}
                   disabled={disabled} press={() => state.choose(card)} />)}
                 {directory && !directory.entries.length && !directory.next &&
                   <Text className="text-secondary text-lg">{t('catalog:playlistNone')}</Text>}

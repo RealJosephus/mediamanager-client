@@ -4531,7 +4531,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   const other = { Id: '6'.repeat(32), Name: 'Another film', Type: 'Movie' };
   const favorites = [feature, other];
   const items = [], writes = [];
-  let editable = true, created = false;
+  let editable = true, created = false, paged = false;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
@@ -4558,7 +4558,12 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
       favorites.splice(index, 1);
       return res.writeHead(204).end();
     }
-    if (path === '/Users/' + user + '/Items') return json(200, { Items: created ? [playlist] : [] });
+    if (path === '/Users/' + user + '/Items') {
+      if (paged && url.searchParams.get('StartIndex') === '0') {
+        return json(200, { Items: [{ ...playlist, Name: 'Archive', Id: '7'.repeat(32) }], TotalRecordCount: 2 });
+      }
+      return json(200, { Items: created ? [playlist] : [] });
+    }
     if (path === '/Users/' + user + '/Items/' + id) return json(200, playlist);
     if (path === '/Playlists/' + id + '/Users/' + user) return json(200, { UserId: user, CanEdit: editable });
     if (path === '/Playlists/' + id) return json(200, { ItemIds: items.map(row => row.Id) });
@@ -4648,8 +4653,12 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   await add(feature.Name, true);
   await add(episodeLabel);
   await add(feature.Name);
+  paged = true;
   await button('Library').click();
   await button('Your playlists').click();
+  await button('Load more').press('Enter');
+  await button('Weekend').waitFor();
+  assert.ok(await button('Weekend').evaluate(node => node.matches(':focus')));
   await button('Weekend').click();
   const panel = page.getByRole('dialog', { name: 'Weekend', exact: true });
   assert.equal(await panel.locator('.library-page-head').evaluate(node => getComputedStyle(node).position), 'sticky');
@@ -4703,8 +4712,13 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   await confirm.getByRole('button', { name: 'Remove', exact: true }).click();
   await panel.getByRole('alert').waitFor();
   assert.ok(await panel.getByRole('alert').locator('button').evaluate(node => node.matches(':focus')));
+  await panel.getByRole('button', { name: 'Reload' }).press('Enter');
+  await panel.getByText('This playlist is read-only.').waitFor();
+  assert.ok(await row(0).locator('.member').evaluate(node => node.matches(':focus')));
   assert.deepEqual(writes, [{ Name: 'Weekend', Ids: [feature.Id], UserId: user, IsPublic: false },
     'add-' + short.Id, 'add-' + feature.Id, 'move', 'remove-' + feature.Id]);
   await page.keyboard.press('Escape');
   await page.getByRole('dialog', { name: 'Your playlists' }).waitFor();
+  await button('Weekend').waitFor();
+  assert.ok(await button('Weekend').evaluate(node => node.matches(':focus')), 'Returning restores the playlist on page two');
 });

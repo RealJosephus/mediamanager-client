@@ -1,5 +1,19 @@
 .modal.media-list { overflow-wrap: anywhere; }
 .modal.media-list-detail { width: min(800px, 92vw); }
+.modal.media-list .library-page-title > h2 {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+.modal.media-list .library-page-title > bdi { white-space: nowrap; }
+.modal.media-list[data-short] .library-page-title > h2 { -webkit-line-clamp: 1; }
+.media-list .catalog-notice { --gutter: var(--mm-space-md); margin-block-start: var(--mm-space-md);
+  border: 0; border-radius: var(--mm-radius-md); font-size: 14px; }
+.media-list .catalog-notice span { min-width: min(10rem, 100%); }
+.modal.media-list .catalog-notice button, .modal.media-list :is(ul, ol) ~ button {
+  min-height: var(--tap-target); max-width: 100%; white-space: normal;
+}
+@media (max-height: 420px) {
+  .modal.media-list .library-page-title > h2 { -webkit-line-clamp: 1; }
+}
 .media-list li, .media-list .member {
   display: flex; gap: var(--mm-space-md); align-items: center;
 }

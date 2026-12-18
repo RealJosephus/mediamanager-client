@@ -23,19 +23,22 @@ export function LibraryPlaylists(props: ListProps) {
   const reorder = useListReorder(disabled, scrollMediaList);
   const header = useRef<HTMLElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
-  const root = useRef<HTMLDivElement>(null), restored = useRef<HTMLButtonElement>(null);
+  const root = useRef<HTMLDivElement>(null), retrying = useRef(false);
   useLayoutEffect(() => {
-    if (state.saving) { restored.current = null; return; }
-    if (loading) return;
+    if (disabled || saved || state.photo) return;
     if (error) { retry.current?.focus(); return; }
-    if (state.focus == null || !list) return;
-    const target = list.entries.find(row => row.index === state.focus) ?? list.entries.at(-1);
-    const element = (target && root.current?.querySelector<HTMLButtonElement>('[data-member="' + target.index + '"] .member:enabled')) ??
-      header.current?.querySelector<HTMLButtonElement>('button:enabled');
-    if (element && restored.current !== element) {
-      element.focus(); restored.current = element;
-    }
-  }, [state.focus, list, loading, state.saving, error]);
+    const index = state.focus, reload = retrying.current;
+    retrying.current = false;
+    if (index == null && !reload) return;
+    const panel = root.current;
+    if (!panel || panel.contains(document.activeElement)) return;
+    const rows = [...panel.querySelectorAll<HTMLButtonElement>('[data-member] .member:enabled')];
+    const row = rows.find(button => Number(button.closest('li')?.dataset.member) >= (index ?? 0)) ?? rows.at(-1);
+    const field = index == null && panel.querySelector<HTMLInputElement>('input:enabled');
+    const element = field || row || header.current?.querySelector<HTMLButtonElement>('button:enabled');
+    element?.focus({ preventScroll: true });
+    element?.scrollIntoView({ block: 'nearest' });
+  }, [state.focus, list, directory, disabled, saved, state.photo, error]);
   function controls(member: SourceListMember, position: number, label: string) {
     if (!member.canMove && !member.canRemove) return null;
     const before = list?.entries[position - 1], after = list?.entries[position + 1];
@@ -63,7 +66,7 @@ export function LibraryPlaylists(props: ListProps) {
             name={state.name} rename={state.rename} create={state.create} disabled={disabled} busy={state.saving} />
           {!!directory?.entries.length && <p>{t('catalog:chooseList')}</p>}
         </>}
-        {!!directory?.entries.length && <ul>{directory.entries.map(card => <li key={card.id}>
+        {!!directory?.entries.length && <ul>{directory.entries.map((card, index) => <li key={card.id} data-member={index}>
           <button className="member" disabled={disabled} onClick={() => state.choose(card)}>
             <Icon name={route.itemIds ? 'plus' : 'list-tree'} size={18} /><bdi>{card.title}</bdi>
           </button>
@@ -99,8 +102,12 @@ export function LibraryPlaylists(props: ListProps) {
         </>}
         {(loading || state.saving) && <p role="status">{t('library:loading')}</p>}
         {problem && <p role="alert">{problem}</p>}
-        {error && <p role="alert">{t(error)} <button ref={retry} className="secondary" disabled={disabled} onClick={state.retry}>{t('catalog:refresh')}</button></p>}
-        {state.next != null && <button className="secondary" disabled={disabled} onClick={state.more}>{t('home:more')}</button>}
+        {error && <div role="alert" className="catalog-notice">
+          <span>{t(error)}</span>
+          <button ref={retry} className="secondary" disabled={disabled}
+            onClick={() => { retrying.current = true; state.retry(); }}>{t('catalog:refresh')}</button>
+        </div>}
+        {state.next != null && !error && <button className="secondary" disabled={disabled} onClick={state.more}>{t('home:more')}</button>}
       </>}
     </div>
     {removing && <Confirmation title={t('catalog:removeItem')} onCancel={state.back}

@@ -8,7 +8,7 @@ import type { createLibraryHub } from './library.ts';
 
 type Client = Pick<ReturnType<typeof createLibraryHub>, 'playlistDirectory' | 'mediaList' | 'editPlaylist' | 'photo'>;
 export type AddToPlaylist = (slot: string, ids: string[], title: string) => void;
-export type ListRoute = { slot: string; id?: string; title?: string; itemIds?: string[]; selected?: number };
+export type ListRoute = { slot: string; id?: string; title?: string; itemIds?: string[]; selected?: number; selectedId?: string };
 
 export function canAddToList(card: SourceMediaCard) {
   return !card.missing && ['movie', 'video', 'episode', 'track', 'album', 'audiobook', 'series', 'season', 'trailer', 'photo'].includes(card.kind);
@@ -34,8 +34,8 @@ export function useListNavigation(home: LibraryHome) {
     update(rows => rows.slice(0, -1));
     if (stack.length === 1 && dirty.current) { dirty.current = false; home.refresh(); }
   }
-  function select(index: number) {
-    update(rows => rows.map((row, i) => i === rows.length - 1 ? { ...row, selected: index } : row));
+  function select(index: number, selectedId?: string) {
+    update(rows => rows.map((row, i) => i === rows.length - 1 ? { ...row, selected: index, selectedId } : row));
   }
   const add: AddToPlaylist = (slot, itemIds, title) => push({ slot, itemIds, title });
   function available(slot: string) { return !!home.accounts.find(row => row.slot.slotId === slot)?.model.playlists; }
@@ -75,30 +75,39 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   const [saved, success] = useState<{ title?: string }>();
   const [photo, view] = useState<string>();
   const [focus, restore] = useState(selected);
+  const retryAt = useRef<{ index?: number; playlist?: string }>({});
   const generation = useRef(0), writing = useRef(false);
   const disabled = busy || saving || loading;
   const next = id ? list?.next : directory?.next;
-  async function load(offset = 0, target?: number) {
+  async function load(offset = 0, target?: number, playlist?: string) {
     const serial = ++generation.current;
+    retryAt.current = { index: target, playlist };
     pending(true); fail('');
     try {
-      if (id) {
-        let start = offset, merged = offset ? list : undefined;
-        do {
+      let start = offset, members = offset ? list : undefined, choices = offset ? directory : undefined;
+      do {
+        let nextPage: number | null;
+        if (id) {
           const page = await client.mediaList(slot, revision, id, start);
           if (serial !== generation.current) return;
-          merged = mergeMembers(merged, page, start);
-          set(merged);
-          if (page.next == null || target === undefined || page.next > target) break;
-          if (page.next <= start) throw new Error('response');
-          start = page.next;
-        } while (true);
-        restore(target);
-      } else {
-        const page = await client.playlistDirectory(slot, revision, offset);
-        if (serial !== generation.current) return;
-        show(previous => offset ? { ...page, entries: [...(previous?.entries ?? []), ...page.entries] } : page);
-      }
+          members = mergeMembers(members, page, start);
+          set(members);
+          nextPage = page.next;
+        } else {
+          const page = await client.playlistDirectory(slot, revision, start);
+          if (serial !== generation.current) return;
+          choices = choices ? { ...page, entries: [...choices.entries, ...page.entries] } : page;
+          show(choices);
+          nextPage = page.next;
+          // Prefer the same playlist if the directory was re-sorted while it was open.
+          const found = playlist ? choices.entries.findIndex(row => row.id === playlist) : -1;
+          if (found >= 0) { target = found; break; }
+        }
+        if (nextPage == null || target == null || nextPage > target) break;
+        if (nextPage <= start) throw new Error('response');
+        start = nextPage;
+      } while (true);
+      restore(target);
     } catch (reason) {
       if (serial === generation.current) {
         const error = reason instanceof Error ? reason.message : '';
@@ -109,13 +118,15 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
     } finally { if (serial === generation.current) pending(false); }
   }
   useEffect(() => {
-    void load(0, selected);
+    void load(0, selected, route.selectedId);
     return () => { ++generation.current; };
   }, [client, slot, revision, id]);
 
   async function edit(change: SourcePlaylistEdit, target?: number) {
     if (disabled || writing.current || saved) return;
     writing.current = true;
+    retryAt.current = change.type === 'add' ? { index: directory?.entries.findIndex(row => row.id === change.id), playlist: change.id }
+      : change.type === 'create' ? {} : { index: change.index };
     const serial = generation.current;
     save(true); fail(''); confirm(undefined);
     try {
@@ -138,7 +149,10 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   function choose(card: SourceMediaCard) {
     if (disabled) return;
     if (itemIds) void edit({ type: 'add', itemIds, id: card.id });
-    else navigation.push({ slot, id: card.id, title: card.title });
+    else {
+      if (directory) navigation.select(directory.entries.indexOf(card), card.id);
+      navigation.push({ slot, id: card.id, title: card.title });
+    }
   }
   function back() {
     if (saving) return;
@@ -171,5 +185,6 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   } : undefined;
   function closePhoto(key: string) { view(undefined); navigation.select(Number(key)); restore(Number(key)); }
   return { photo, feed, closePhoto, directory, list, saving, saved, name, rename, disabled, loading, next, error, focus, back, removing, confirm, create, choose,
-    activate, move, remove, more: () => void load(next ?? 0), retry: () => void load(0, selected) } as const;
+    activate, move, remove, more: () => { if (next != null) void load(next, id ? next : directory?.entries.length); },
+    retry: () => void load(0, retryAt.current.index, retryAt.current.playlist) } as const;
 }
