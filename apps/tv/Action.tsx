@@ -10,16 +10,16 @@ import { Pressable, ScrollView, StyleSheet, TextInput, TVFocusGuideView, View, t
 
 export const TVControlsActive = createContext(true);
 
-export function BrowseSearch({ label, library }: {
-  label: string; library: { draft: string; route: { search: string }; setDraft(text: string): void; search(text: string): void };
+export function BrowseSearch({ label, draft, change, query, search }: {
+  label: string; draft: string; change(text: string): void; query: string; search(text: string): void;
 }) {
   const t = useMessages();
-  const submit = () => library.search(library.draft);
+  const submit = () => search(draft.trim());
   return <View className="flex-row items-center gap-3">
     <TextInput className="flex-1 bg-stage text-ink rounded-lg px-4 py-2 text-xl" accessibilityLabel={label} placeholder={label}
-      value={library.draft} onChangeText={value => {
-        library.setDraft(value);
-        if (!value && library.route.search) library.search('');
+      value={draft} onChangeText={value => {
+        change(value);
+        if (!value && query) search('');
       }} onSubmitEditing={submit} returnKeyType="search" />
     <Action label={t('library:search')} press={submit} />
   </View>;
@@ -36,10 +36,13 @@ export function RetryNotice({ error, loading, retry, disabled, retryLabel, prefe
   </View>;
 }
 
-export function PageFooter({ more, error, load, ...props }: RetryProps & { more: boolean; error?: string; load(): void }) {
+export function PageFooter({ more, moreLabel, error, load, ...props }: RetryProps & {
+  more: boolean; moreLabel?: string; error?: string; load(): void;
+}) {
   const t = useMessages();
   if (error) return <RetryNotice error={error} {...props} />;
-  if (more) return <Action label={t(props.loading ? 'library:loading' : 'home:more')} pending={props.loading} disabled={props.disabled} press={load} />;
+  if (more) return <Action label={props.loading ? t('library:loading') : moreLabel ?? t('home:more')}
+    pending={props.loading} disabled={props.disabled} press={load} />;
   return props.loading ? <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text> : null;
 }
 

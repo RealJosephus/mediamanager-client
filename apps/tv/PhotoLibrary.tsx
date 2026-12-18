@@ -49,7 +49,8 @@ function PhotoGrid({ slot, slots, insets, load, choose, close }: {
     {slots.length > 1 && <View className="flex-row flex-wrap gap-3">{accountChoices(slots).map(({ value, label }) => <Action key={value}
       label={label} checked={slot.slotId === value}
       press={() => choose(value)} />)}</View>}
-    <BrowseSearch label={t('player:searchPhotos')} library={gallery} />
+    <BrowseSearch label={t('player:searchPhotos')} draft={gallery.draft} change={gallery.setDraft}
+      query={route.search} search={gallery.search} />
     <FlashList key={JSON.stringify([route.album?.id, route.search])} initialScrollIndex={gallery.page.entries.length ? returnIndex : undefined} data={gallery.page.entries} numColumns={4} drawDistance={480}
       keyExtractor={entry => `${entry.kind}:${entry.id}`}
       ListEmptyComponent={gallery.loading || gallery.failed || canLoadMore ? undefined : <Text className="text-secondary text-lg">{t('player:emptyPhotos')}</Text>}

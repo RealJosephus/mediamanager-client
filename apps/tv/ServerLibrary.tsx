@@ -13,7 +13,7 @@ import { deviceVideoOptions, discoveryWork, firstSeasonId, followingEpisode, has
   episodeHeading, mediaHeading, subtitleTrackLabels, useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, WorkPanel, type TVWork, type VideoIssue } from './TVVideoDetail';
 import { catalogWork } from '@mediamanager/app-state/catalog';
-import { cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
+import { appendEntries, cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
 import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { playbackSlotLabels } from '@mediamanager/app-state/playback-plugins';
 import { usePlaybackPlugins } from './playback-plugins';
@@ -35,7 +35,7 @@ import type { TrackDelays } from '@mediamanager/app-state/track-delay';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, TextInput, TVEventControl, View, type PressableInstance } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
-import { Action, LibraryHeading, NavigationAction, actionListContent } from './Action';
+import { Action, BrowseSearch, LibraryHeading, NavigationAction, PageFooter, RetryNotice, actionListContent } from './Action';
 import { TVFolioAppIcon } from './Brand';
 import { closeLibrary, createLibraryDeviceId, openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
@@ -54,7 +54,9 @@ type TextInputHandle = ComponentRef<typeof TextInput>;
 type Inset = { paddingHorizontal: number; paddingVertical: number };
 type Shelf = 'movie' | 'series' | 'resume' | 'next' | 'trending';
 type Card = { key: string; id: string; title: string; kind: 'movie' | 'series' | 'episode'; slotId?: string; poster?: string; merged?: MergedCatalogEntry };
-type Catalog = { entries: Card[]; next: number | null; cursor?: MergedBrowseCursor; warnings?: string[] };
+type Catalog = {
+  entries: Card[]; next: number | null; cursor?: MergedBrowseCursor; retryCursor?: MergedBrowseCursor; warnings?: string[];
+};
 type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[]; seasonId?: string; alternatives?: MergedCatalogEntry };
 type Sequence = { main: LibraryMovie; steps: VideoStep[]; index: number; tracks: Preselection };
 type Run = { generation: number; cancelled?: boolean; queue: Sequence; movie: LibraryMovie; stream: LibraryStream; network: NetworkPlayback; seen?: PlaybackState;
@@ -142,7 +144,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [scope, setScope] = useState('');
   const [shelf, setShelf] = useState<Shelf>('movie');
   const discoveryOrder = shelf === 'series' ? seriesOrder : movieOrder;
-  const [catalog, setCatalog] = useState<Catalog>();
+  const [catalog, setCatalog] = useState<Catalog | null>();
+  const [paging, setPaging] = useState<'more' | 'retry'>();
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [sources, setSources] = useState(false);
@@ -215,6 +218,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     : sync.canRejoin ? t('library:groupRejoin') : syncState?.rejoinId ? t('library:groupDisconnected') : undefined;
   const sourceSlot = overview?.landing === 'discovery' ? undefined :
     originSlots.find(slot => slot.slotId === (scope || overview?.activeSlotId)) ?? (scope ? undefined : originSlots[0]);
+  const catalogSlot = shelf === 'next' || shelf === 'resume' ? sourceSlot?.slotId ?? '' : scope;
   const home = useLibraryHome(hub, overview ?? { slots: [], unavailable: [], merged: false },
     { television: true, locale: locales.uiLocale }, String(revision), hub, plugins);
   const lists = useListNavigation(home);
@@ -255,7 +259,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if ((!slotId || overview?.landing === 'discovery') && kind !== 'resume') {
       const result = await target.browseMerged(kind, term, { cursor, discoverySlotId: slotId || undefined,
         discoveryOrder: kind === 'trending' ? period.value : overview?.landing === 'discovery' ? discoveryOrder.value : undefined });
-      return { next: result.nextOffset, cursor: result.cursor, warnings: result.warnings, entries: result.entries.map(mergedCard) };
+      return { next: result.nextOffset, cursor: result.cursor, retryCursor: result.retryCursor,
+        warnings: result.warnings, entries: result.entries.map(mergedCard) };
     }
     const result = kind === 'series' ? await target.browseSeries(term, offset, slotId)
       : await target.browse(term, offset, kind === 'resume', slotId || undefined);
@@ -306,12 +311,30 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if (!legacy || !hub || !slots.length || movie || series || discovery || sources || photosOpen || liveOpen || booksOpen) return;
     if (overview?.landing === 'discovery' && (!discoveryOrder.loaded || !period.loaded)) return;
     let active = true;
-    const slot = shelf === 'next' || shelf === 'resume' ? sourceSlot?.slotId : scope;
-    load(hub, shelf, slot ?? '', query, 0).then(page => { if (active) setCatalog(page); }, () => {
-      if (active) setError(t('library:requestError'));
+    load(hub, shelf, catalogSlot, query, 0).then(page => { if (active) setCatalog(page); }, () => {
+      if (!active) return;
+      if (catalog) setError(t('library:requestError'));
+      else setCatalog(null);
     });
     return () => { active = false; };
-  }, [legacy, hub, slots, shelf, scope, query, sources, movie, series, discovery, photosOpen, liveOpen, booksOpen, sourceSlot?.slotId, overview?.landing, discoveryOrder.loaded, discoveryOrder.value, period.loaded, period.value, t]);
+  }, [legacy, hub, slots, shelf, catalogSlot, query, sources, movie, series, discovery, photosOpen, liveOpen, booksOpen, overview?.landing, discoveryOrder.loaded, discoveryOrder.value, period.loaded, period.value, t]);
+
+  const warning = catalog?.warnings?.length ? t('library:sourceUnavailable', { names: catalog.warnings.join(', ') }) : undefined;
+  function readCatalog(mode: 'more' | 'retry') {
+    if (!hub || busy || operation.current) return;
+    const cursor = mode === 'retry' ? catalog?.retryCursor : catalog?.cursor;
+    const offset = mode === 'more' ? catalog?.next : 0;
+    if (offset == null) return;
+    setPaging(mode);
+    void run(() => load(hub, shelf, catalogSlot, query, offset, cursor), page => {
+      // Merged reads include all settled sources. Only single-source appends need combining.
+      setCatalog(current => {
+        if (current !== catalog) return current;
+        if (cursor || !catalog || !offset) return page;
+        return { ...page, entries: appendEntries(catalog.entries, page.entries, item => item.key) };
+      });
+    }).finally(() => setPaging(undefined));
+  }
 
   function refreshSlots(target: Hub) {
     return Promise.all([target.connectionOverview(), target.listPlugins(), target.watchSyncDestinations()]);
@@ -982,7 +1005,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       {hub && !sources && !movie && !series && !discovery && <Action label={t('library:sources')} press={() => setSources(true)} />}
     </LibraryHeading>
     {visibleError}
-    {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
+    {busy && !paging && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
     {challenge ? <View className="items-start gap-3">
       {!!deviceSignIn.image && challenge.qrUrl && <View className="flex-row gap-5 items-center">
         <Image accessibilityLabel={t('library:deviceSignInQrAlt')} source={{ uri: 'data:image/png;base64,' + toBase64(deviceSignIn.image) }}
@@ -1122,9 +1145,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         {musicSlots.length > 0 && <Action ref={musicButton} label={t('library:music')} press={() => setMusicOpen(true)} />}
         {readerSlots.length > 0 && <Action label={t('library:books')} press={() => setBooksOpen(true)} />}
       </View>
-      {(shelf === 'movie' || shelf === 'series') && <TextInput accessibilityLabel={t('library:search')} value={search} onChangeText={setSearch}
-        className="bg-stage text-ink rounded-lg px-4 py-2 text-xl" onSubmitEditing={() => {
-          if (query !== search.trim()) { focus.current = null; setCatalog(undefined); setQuery(search.trim()); }
+      {(shelf === 'movie' || shelf === 'series') && <BrowseSearch label={t(shelf === 'movie' ? 'library:searchMovies' : 'library:searchShows')}
+        draft={search} change={setSearch} query={query} search={text => {
+          if (text !== query) { focus.current = null; setCatalog(undefined); setQuery(text); }
+          else if (catalog === null) readCatalog('retry');
         }} />}
       {shelf === 'trending' && <TVChoices label={t('catalog:trending')} disabled={busy} selected={[period.value]}
         choices={(['day', 'week'] as const).map(value => ({ value, label: t(`catalog:trend-${value}` as const) }))}
@@ -1137,15 +1161,15 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           const order = discoveryOrders.find(option => option === value);
           if (order && order !== discoveryOrder.value) { focus.current = null; setCatalog(undefined); discoveryOrder.update(order); }
         }} />}
-      {!!catalog?.warnings?.length && <Text className="text-secondary text-lg">{t('library:sourceUnavailable', { names: catalog.warnings.join(', ') })}</Text>}
+      {warning && (catalog?.retryCursor ? <RetryNotice error={warning} retry={() => readCatalog('retry')}
+        loading={paging === 'retry'} disabled={busy && paging !== 'retry'} /> : <Text className="text-secondary text-lg">{warning}</Text>)}
       <FlashList data={catalog?.entries ?? []} numColumns={4} drawDistance={480} keyExtractor={entry => entry.key}
-        ListEmptyComponent={catalog ? <Text className="text-secondary text-lg">{t('library:empty')}</Text> : undefined}
-        ListFooterComponent={catalog?.next != null ? <Action label={t(shelf === 'movie' ? 'library:loadMore' : shelf === 'series' ?
-          'library:loadMoreShows' : shelf === 'next' ? 'library:loadMoreNextUp' : 'home:more')} pending={busy} press={() => {
-          const slot = shelf === 'next' || shelf === 'resume' ? sourceSlot?.slotId : scope;
-          void run(() => load(hub, shelf, slot ?? '', query, catalog.next!, catalog.cursor), page => setCatalog(catalog.cursor ? page : { ...page,
-            entries: [...new Map([...catalog.entries, ...page.entries].map(entry => [entry.key, entry])).values()] }));
-        }} /> : undefined}
+        ListEmptyComponent={catalog && !warning && catalog.next === null ? <Text className="text-secondary text-lg">{t('library:empty')}</Text> : undefined}
+        ListFooterComponent={<PageFooter more={catalog?.next != null} moreLabel={t(shelf === 'movie' ? 'library:loadMore' : shelf === 'series' ?
+          'library:loadMoreShows' : shelf === 'next' ? 'library:loadMoreNextUp' : 'home:more')}
+          loading={catalog === undefined || paging === 'more' || catalog === null && paging === 'retry'}
+          error={catalog === null ? t('library:requestError') : undefined} disabled={busy && !paging || !!catalog && paging === 'retry'}
+          retry={() => readCatalog('retry')} load={() => readCatalog('more')} />}
         renderItem={({ item, target, index }) => <Pressable focusable={target === 'Cell'} accessibilityRole="imagebutton" accessibilityLabel={item.title}
           ref={target !== 'Cell' ? undefined : node => {
             if (node) cards.current.set(item.key, node);

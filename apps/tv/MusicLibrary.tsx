@@ -117,7 +117,8 @@ function MusicCatalog({ library, slots, lists }: { lists: ReturnType<typeof useL
       press={() => library.chooseSource(value)} />)}</View>}
     <CatalogTabs items={library.shelves} selected={route.shelf} select={library.chooseShelf}
       label={shelf => t(musicShelfLabel[shelf]) + (shelf === 'queue' && library.count ? ' (' + library.count + ')' : '')} />
-    {!route.album && !library.queueView && <BrowseSearch label={t(library.searchLabel)} library={library} />}
+    {!route.album && !library.queueView && <BrowseSearch label={t(library.searchLabel)} draft={library.draft}
+      change={library.setDraft} query={route.search} search={library.search} />}
     {library.discs.length > 1 && <View className="flex-row flex-wrap gap-2">
       <Action label={t('library:allDiscs')} checked={library.discNumber === undefined} press={() => library.chooseDisc()} />
       {library.discs.map(number => <Action key={number} label={t('library:musicDisc', { number })}
