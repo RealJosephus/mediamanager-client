@@ -19,7 +19,7 @@ import { openMatroskaWindows, type SeekableMatroskaInput } from '@mediamanager/l
 import { openDirectMatroska, type FetchInputConstructor } from '@mediamanager/libmedia-custom/direct-matroska';
 import type { MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { PlaybackStatistics } from './playback-statistics';
-import { engineNavigation } from './engine-navigation';
+import { bufferedAhead, engineNavigation } from './engine-navigation';
 import { browserPlaybackFilters } from './playback-filter-target';
 import { browserMaskSource } from './video-mask-source';
 import { createCueDelay } from './video-cues';
@@ -660,6 +660,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           signal.throwIfAborted();
           const audio = playerAudioTracks(player);
           destroyPlayer = audio.destroy;
+          if (video && !player.isLive()) navigation.watchMediaSource(video);
+          const audioControls = video ? { ...audio, select: (id: number) => navigation.change(() => audio.select(id)) } : audio;
           // A software canvas keeps its original viewport until the renderer
           // redraws it, including the cached frame when rotation happens paused.
           if (!player.isMSE() && player.getSelectedVideoStreamId() >= 0) {
@@ -676,10 +678,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           opening = false;
           function bufferedSeconds() {
             if (video) {
-              const ranges = video.buffered;
-              for (let i = 0; i < ranges.length; ++i) {
-                if (ranges.start(i) <= video.currentTime && video.currentTime <= ranges.end(i)) return ranges.end(i) - video.currentTime;
-              }
+              const remaining = bufferedAhead(video);
+              if (remaining !== undefined) return remaining;
             }
             const stats = player.getStats();
             return stats.videoEncodeFramerate > 0 ? stats.videoPacketQueueLength / stats.videoEncodeFramerate : 0;
@@ -728,7 +728,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
             return { pipeline: serverPipeline ?? t('player:softwareDecoder'), fallback, audioTrack, width: stats.width, height: stats.height,
               ...paths, videoCodec: stats.videocodec, audioCodec: stats.audiocodec,
               frames: Number(stats.videoFrameRenderCount), dropped: stats.videoFrameDropCount };
-          }, audio: audio.tracks.length > 1 && audio.selected() !== -1 ? audio : undefined,
+          }, audio: audio.tracks.length > 1 && audio.selected() !== -1 ? audioControls : undefined,
             captions: engineCaptions(player, host), play: () => player.play(), pause: () => player.pause(), setImmersive: presentation.setImmersive,
             seek: navigation.seek,
             state: () => ({ time: Number(player.currentTime) / 1000, duration: Number(player.getDuration()) / 1000, paused, ended, ...capabilities }) };

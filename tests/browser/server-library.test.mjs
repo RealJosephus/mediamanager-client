@@ -2384,6 +2384,9 @@ async function playFromLibrary(t, engine, format) {
     await outputTone(page, 480);
     await chooseTrack(audio, 'Commentary · French');
     await outputTone(page, 960);
+    assert.ok(await page.locator('.surface video').evaluate(video => {
+      return !video.seeking && !video.paused && video.readyState >= video.HAVE_CURRENT_DATA && !video.testLoads;
+    }), 'The new audio and video play together without reloading the movie');
     await chooseTrack(subtitles, 'Dialogue');
     await page.locator('.ASS-dialogue').filter({ hasText: 'Library dialogue' }).first().waitFor();
     await chooseTrack(subtitles, 'Off');
