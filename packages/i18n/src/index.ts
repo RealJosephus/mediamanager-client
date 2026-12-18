@@ -382,6 +382,13 @@ export function formatMeasurement(value: number, locale = resolvedUiLocale(), di
   }).format(value);
 }
 
+/** Match fixed-page jump limits to the counter and reflowable books to the percent slider. */
+export function formatReadingRange(count: number | undefined, locale = resolvedUiLocale()) {
+  return count === undefined
+    ? formatMeasurement(0, locale, 0, 'percent') + '–' + formatMeasurement(1, locale, 0, 'percent')
+    : formatMeasurement(1, locale) + '–' + formatMeasurement(count, locale);
+}
+
 /** Reserve the two endpoints for transfers that have actually started or finished. */
 export function formatProgressPercent(ratio: number, locale = resolvedUiLocale()) {
   const percent = (value: number) => formatMeasurement(value, locale, 0, 'percent');

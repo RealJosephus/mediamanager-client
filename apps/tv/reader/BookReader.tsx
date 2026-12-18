@@ -1,6 +1,7 @@
 import { usePreference, type PreferenceStore } from '@mediamanager/app-state/preferences';
 import { useReaderProgress } from '@mediamanager/app-state/reader-session';
 import { colors } from '@mediamanager/design-tokens';
+import { formatMeasurement } from '@mediamanager/i18n';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { pageSpread, pageTurn, readingThemes, spreadsEnabled, type Chapter,
   type ReadingDirection, type ReadingPhase } from '@mediamanager/app-state/reading';
@@ -51,7 +52,7 @@ export function BookReader({ book, insets, save, close, preferences, rememberDir
   const [available, setAvailable] = useState(0);
   const paired = spreadsEnabled(layout.value, width, height, available);
   const direction = override ?? book.readingDirection ?? publication ?? 'ltr';
-  const { cjk } = useDeviceFormats();
+  const { cjk, formatLocale } = useDeviceFormats();
   const display: ReaderDisplay = { paper: theme.value, direction: override ?? book.readingDirection, paired, cjk };
   const initialDisplay = useRef<ReaderDisplay>(display);
   if (!surface.current) initialDisplay.current = display;
@@ -140,12 +141,13 @@ export function BookReader({ book, insets, save, close, preferences, rememberDir
     setBusy(true); setPhase({ stage: 'rendering' });
     surface.current.configure({ ...display, ...changes });
   }
+  const number = (value: number) => formatMeasurement(value, formatLocale);
   const status = location && ('page' in location ? spread && spread.pages.length > 1 ?
-    t('reader:spread', { start: spread.pages[0]! + 1, end: spread.pages[1]! + 1, total: location.count }) :
-    t('reader:of', { page: location.page + 1, total: location.count }) :
-    t('library:readerPercent', { percent: Math.round(location.fraction * 100) }));
+    t('reader:spread', { start: number(spread.pages[0]! + 1), end: number(spread.pages[1]! + 1), total: number(location.count) }) :
+    t('reader:of', { page: number(location.page + 1), total: number(location.count) }) :
+    t('library:readerPercent', { percent: number(Math.round(location.fraction * 100)) }));
   const percent = phase.total && phase.done !== undefined && phase.done <= phase.total
-    ? ' · ' + t('reader:progress', { percent: Math.round(100 * phase.done / phase.total) }) : '';
+    ? ' · ' + t('reader:progress', { percent: number(Math.round(100 * phase.done / phase.total)) }) : '';
   const themeable = book.format === 'epub' || book.format === 'pdf';
   const paper = theme.value, light = themeable && paper !== 'dark';
   const margin = { paddingHorizontal: Math.max(insets.paddingHorizontal, width >= 1024 ? 64 : width >= 640 ? 40 : 20),

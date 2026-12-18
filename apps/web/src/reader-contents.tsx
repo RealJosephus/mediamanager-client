@@ -1,5 +1,6 @@
 import type { Chapter } from '@mediamanager/app-state/reading';
-import { useMessages } from '@mediamanager/i18n/react';
+import { formatMeasurement } from '@mediamanager/i18n';
+import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Icon } from './icon';
 import { LibrarySearchFields, useSearchResultFocus } from './library-search';
@@ -14,6 +15,7 @@ export default function Contents({ trigger, close, choose, chapters, pdf, page, 
   chapter?: Chapter['target'];
 }) {
   const t = useMessages();
+  const { formatLocale } = useDeviceFormats();
   const [bookmarks, setBookmarks] = useState<Chapter[]>(), [failed, setFailed] = useState(false);
   const [query, setQuery] = useState('');
   const [bounds, setBounds] = useState<{ start: number; end: number }>();
@@ -69,7 +71,8 @@ export default function Contents({ trigger, close, choose, chapters, pdf, page, 
             aria-current={current === entry ? 'page' : undefined}
             onClick={() => { close(); choose(entry.target); }}>
             <bdi>{entry.label}</bdi>
-            {page !== undefined && typeof entry.target === 'number' && <span className="source-number">{entry.target + 1}</span>}
+            {page !== undefined && typeof entry.target === 'number' &&
+              <span className="source-number">{formatMeasurement(entry.target + 1, formatLocale)}</span>}
             {current === entry && <Icon name="check" size={16} />}
           </button>
         </li>)}

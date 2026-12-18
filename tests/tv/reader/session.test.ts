@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { pageSpread, pageTap, pageTurn, spreadsEnabled } from '../../../packages/app-state/src/reading.ts';
+import { pageSpread, pageTap, pageTurn, readingTarget, spreadsEnabled } from '../../../packages/app-state/src/reading.ts';
 import { bookProgress, epubPagePosition } from '../../../apps/tv/reader/session.ts';
 import { epubPublication, epubRuns, epubSpine, memberPath, resumeSection, sectionPage } from '../../../apps/tv/reader/epub.ts';
 
@@ -15,6 +15,18 @@ test('a publication mirrors side taps and arrows independently of UI language an
   assert.ok(!spreadsEnabled('paired', 640, 700, 480));
   assert.ok(!spreadsEnabled('paired', 640, 600, 479));
   assert.ok(!spreadsEnabled('single', 1920, 1080, 1440));
+});
+
+test('reader jumps use whole page numbers or a bounded percentage in local digits', () => {
+  for (const text of ['', ' ', '-1', '0', '2.5', '12e1', '0xf', '326', '٢٬٠']) {
+    assert.equal(readingTarget(text, 325), undefined, text);
+  }
+  assert.deepEqual(readingTarget(' １ ', 325), { kind: 'page', value: 0 });
+  assert.deepEqual(readingTarget('۳۲۵', 325), { kind: 'page', value: 324 });
+  assert.deepEqual(readingTarget('٠٢', 325), { kind: 'page', value: 1 });
+  for (const text of ['', ' ', '101', '1e1', '3.2.1', '-1', '١٠٠٫٥']) assert.equal(readingTarget(text), undefined);
+  for (const text of ['0.5', '0,5', '٠٫٥']) assert.deepEqual(readingTarget(text), { kind: 'fraction', value: .005 });
+  assert.equal(readingTarget('100')?.value, 1);
 });
 
 test('spreads retain the current leaf across rotation and never skip an odd final page', () => {

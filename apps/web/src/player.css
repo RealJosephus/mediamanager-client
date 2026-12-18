@@ -588,9 +588,10 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 .reader-controls { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .75rem; margin-block: 8px; }
 .reader-paging label { display: flex; align-items: center; gap: 10px; font-size: 14px; min-width: 0; }
 .reader-paging .reader-fraction { flex: 1; }
-.reader-fraction span { display: grid; max-width: 48%; align-items: center; text-align: center; overflow-wrap: anywhere; }
-.reader-fraction span::before { content: attr(data-width); visibility: hidden; }
-.reader-fraction span::before, .reader-fraction bdi { grid-area: 1 / 1; }
+.reader-paging [data-width] { display: grid; place-items: center; text-align: center; }
+.reader-paging [data-width]::before { content: attr(data-width); visibility: hidden; }
+.reader-paging [data-width]::before, .reader-paging [data-width] > * { grid-area: 1 / 1; }
+.reader-fraction span { max-width: 48%; overflow-wrap: anywhere; }
 .reader-fraction input[type=range] { width: 0; min-width: 48px; height: 44px; flex: 1; touch-action: none; }
 .reader-paging input[type=number] {
   appearance: textfield; width: 4.5em; min-width: var(--tap-target); padding: 5px; height: var(--tap-target); border-radius: 9px;
@@ -599,6 +600,10 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
 }
 .reader-page { min-height: var(--tap-target); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .reader-page > span { flex: none; }
+.reader-page .reader-count::before { padding-inline-start: calc(14px + var(--mm-space-xs)); }
+.reader-page .mm-inline-error { align-items: center; gap: var(--mm-space-xs); }
+.reader-page .mm-inline-error svg { margin: 0; }
+.reader-page input[aria-invalid=true] { border-color: var(--mm-status-err-fg); outline-color: var(--mm-status-err-fg); }
 .reader-page input::-webkit-inner-spin-button { appearance: none; }
 .reader-surface.paired { gap: 0; }
 .reader-surface.paired:not(.reader-comic) .reader-leaf:first-child:not(:only-child) {
@@ -700,6 +705,8 @@ button:is([aria-current], :focus-visible) .queue-icon .play-disc { visibility: v
   .reader-paging, .reader-paging label { gap: var(--mm-space-xs); }
   .reader-paging input[type=number] { width: 3.75em; }
   .book-reader[data-short] .reader-controls:has(.reader-save) .reader-paging input[type=number] { width: 3em; }
+  .book-reader[data-short] .reader-controls:has(.reader-save) .reader-page .mm-inline-error svg { display: none; }
+  .book-reader[data-short] .reader-controls:has(.reader-save) .reader-count::before { padding: 0; }
   .book-reader[data-short] .reader-save .mm-load-button { width: var(--tap-target); padding: 0; }
   .book-reader[data-short] .reader-save .mm-load-button > svg { display: block; }
   .book-reader[data-short] .reader-save .mm-load-button > bdi { display: none; }

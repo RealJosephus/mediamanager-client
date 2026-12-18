@@ -15,6 +15,22 @@ export function readingColors(theme: ReadingTheme) {
   return { paper: theme === 'dark' ? colors.dark.canvas : colors[theme].surface1, ink: colors[theme].ink };
 }
 
+/** Page numbers start at one. Reflowable books use a percentage instead. */
+export function readingTarget(input: string, count?: number) {
+  const text = input.trim().replace(/[０-９٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) & 15));
+  if (count !== undefined) {
+    const page = Number(text);
+    if (/^\d+$/.test(text) && Number.isSafeInteger(page) && page >= 1 && page <= count) {
+      return { kind: 'page', value: page - 1 } as const;
+    }
+    return;
+  }
+  const decimal = text.replace(/[,٫]/, '.');
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(decimal)) return;
+  const percent = Number(decimal);
+  if (percent <= 100) return { kind: 'fraction', value: percent / 100 } as const;
+}
+
 export function pageSpread(page: number, count: number, paired: boolean) {
   const size = paired ? 2 : 1;
   const first = page - page % size;

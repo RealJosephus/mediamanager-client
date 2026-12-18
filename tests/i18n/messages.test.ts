@@ -4,11 +4,18 @@ import { test } from 'node:test';
 import { english, messageFields } from '../../packages/i18n/src/en.ts';
 import { localeLoaders } from '../../packages/i18n/src/locales.ts';
 import {
-  accountTrackSettings, applyLocaleEnvironment, createMediaCollator, formatMeasurement, formatProgressPercent, formatWallClockTime, i18n, languageMatchesPreference,
+  accountTrackSettings, applyLocaleEnvironment, createMediaCollator, formatMeasurement, formatProgressPercent, formatReadingRange,
+  formatWallClockTime, i18n, languageMatchesPreference,
   extensionLabels, headsetNotice, ruleTransferLabels, videoOutputNotice, preferredTracks, supportedLocaleCatalog, type TrackPreferences,
   inlineStep, localeTag, mediaLanguageName, mediaTrackLabel, message, metadataFallbackChain, orderMediaTracks, resolveCjkGlyphVariant,
   resolveFormatLocale, resolveMetadataLocale, textDirection, translateServerContractTerm,
 } from '../../packages/i18n/src/index.ts';
+
+test('reader ranges follow the counter digits without adding thousands separators', () => {
+  assert.equal(formatReadingRange(2000, 'en-US'), '1–2000');
+  assert.equal(formatReadingRange(325, 'ar-EG-u-nu-arab'), '١–٣٢٥');
+  assert.equal(formatReadingRange(undefined, 'en-US'), '0%–100%');
+});
 
 test('progress reserves zero and completion for the actual endpoints in the selected locale', () => {
   assert.deepEqual([0, .00001, .01, .335, .99, .99999, 1].map(n => formatProgressPercent(n, 'en-US')),

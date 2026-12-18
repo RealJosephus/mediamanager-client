@@ -1,9 +1,9 @@
-import { formatMeasurement, message as localText } from '@mediamanager/i18n';
+import { formatMeasurement, formatReadingRange, message as localText } from '@mediamanager/i18n';
 import { useWindowAppearance } from './window-appearance';
 import { backStack, useBackAction } from '@mediamanager/app-state/back-stack';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { useReaderProgress } from '@mediamanager/app-state/reader-session';
-import { pageSpread, pageTap, pageTurn, readingColors, spreadsEnabled, type ReadingDirection,
+import { pageSpread, pageTap, pageTurn, readingColors, readingTarget, spreadsEnabled, type ReadingDirection,
   type ReadingLayout, type ReadingPhase, type ReadingTheme } from '@mediamanager/app-state/reading';
 import { useReaderDisplay } from './reader-display';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
@@ -12,8 +12,8 @@ import Contents from './reader-contents';
 import { Confirmation, InputPrompt } from './modal';
 import { IconButton, LibraryHeading } from './library-heading';
 import { CredentialField } from './credential-field';
-import { EmptyState, RetryNotice } from './empty-state';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { EmptyState, InlineError, RetryNotice } from './empty-state';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import type { openLibrarySource } from './library-source';
 import type { ComicReader } from './comic-reader';
 import type { PdfReader } from './pdf-reader';
@@ -37,15 +37,20 @@ function ReadingProgress({ fraction, jump }: { fraction: number; jump(fraction: 
 }
 
 function PageNumber({ page, total, jump, finish }: { page: number; total: number; jump(page: number): void; finish(): void }) {
-  const t = useMessages();
+  const t = useMessages(), issue = useId();
+  const { formatLocale } = useDeviceFormats();
+  const count = formatMeasurement(total, formatLocale);
+  const range = formatReadingRange(total, formatLocale);
+  const [invalid, setInvalid] = useState(false);
   const firstEdit = useRef(false);
   function selectInitialPage(field: HTMLInputElement) {
     if (firstEdit.current) field.select();
     firstEdit.current = false;
   }
   return <label className="reader-page" dir="ltr">
-    <input key={page} aria-label={t('library:readerPage', { total })} type="number" inputMode="numeric"
+    <input key={page} aria-label={t('library:readerPage', { total: count })} type="number" inputMode="numeric"
       min="1" max={total} defaultValue={page + 1} enterKeyHint="go"
+      aria-invalid={invalid || undefined} aria-describedby={invalid ? issue : undefined}
       onPointerDown={() => { firstEdit.current = false; }}
       onFocus={event => { firstEdit.current = true; event.currentTarget.select(); }}
       onClick={event => {
@@ -55,24 +60,37 @@ function PageNumber({ page, total, jump, finish }: { page: number; total: number
           if (document.activeElement === field && firstEdit.current) field.select();
         }, 0);
       }}
-      onInput={() => { firstEdit.current = false; }}
+      onInput={() => { firstEdit.current = false; setInvalid(false); }}
       onPaste={event => selectInitialPage(event.currentTarget)}
       onKeyDown={event => {
-        if (event.nativeEvent.isComposing) return;
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
         if (event.key !== 'Enter' && event.key !== 'Escape') {
           if (!event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) selectInitialPage(event.currentTarget);
           return;
         }
         event.preventDefault(); event.stopPropagation();
-        if (event.key === 'Escape') event.currentTarget.value = String(page + 1);
+        const field = event.currentTarget;
+        if (event.key === 'Escape') field.value = String(page + 1);
+        else if (!readingTarget(field.value, total)) {
+          setInvalid(true);
+          firstEdit.current = true;
+          field.select();
+          return;
+        }
         finish();
       }}
       onBlur={event => {
-        const target = event.currentTarget.valueAsNumber;
-        if (Number.isSafeInteger(target) && target >= 1 && target <= total) jump(target - 1);
+        setInvalid(false);
+        const target = readingTarget(event.currentTarget.value, total);
+        if (target && target.value !== page) jump(target.value);
         else event.currentTarget.value = String(page + 1);
       }} />
-    <span aria-hidden="true">/ {total}</span>
+    <span className="reader-count" data-width={range}>
+      {invalid ? <InlineError id={issue}>
+        <span className="sr-only">{t('reader:invalidPage')} </span>
+        <bdi dir="ltr">{range}</bdi>
+      </InlineError> : <span aria-hidden="true">/ {count}</span>}
+    </span>
   </label>;
 }
 
@@ -261,7 +279,7 @@ export default function BookReader({ book, source, release, back }: {
             urls.push(url);
             const image = new Image();
             image.src = url;
-            image.alt = t('library:readerPageImage', { page: index + 1 });
+            image.alt = t('library:readerPageImage', { page: formatMeasurement(index + 1, formatLocale) });
             await image.decode();
             leaf.append(image);
           }
@@ -281,7 +299,7 @@ export default function BookReader({ book, source, release, back }: {
       }
     })();
     return () => { controller.abort(); for (const url of urls) URL.revokeObjectURL(url); };
-  }, [reader, page, measured, available, limit, paired, theme, t, accept, pageAttempt]);
+  }, [reader, page, measured, available, limit, paired, theme, t, formatLocale, accept, pageAttempt]);
 
   useEffect(() => { if (progress.failure) wake(); }, [progress.failure, wake]);
 
@@ -458,7 +476,7 @@ export default function BookReader({ book, source, release, back }: {
     </AnchoredPopover>}
     {busy && !prompt && <div className="catalog-pending reader-progress" role="status">{t(`reader:${phase.stage}`)}
       {phase.total && phase.done !== undefined && phase.total >= phase.done &&
-        <progress value={phase.done} max={phase.total} aria-label={t('reader:progress', { percent: Math.round(100 * phase.done / phase.total) })} />}</div>}
+        <progress value={phase.done} max={phase.total} aria-label={t('reader:progress', { percent: formatMeasurement(100 * phase.done / phase.total, formatLocale, 0) })} />}</div>}
     {error && !busy && <div className="reader-failure">
       <EmptyState role="alert" icon="book-open" title={t(error)} hint={book.title}>
         <button ref={recovery} type="button" className="secondary" disabled={exiting}

@@ -30,6 +30,27 @@ async function checkPageEntry(page) {
     return box.height >= 44 && box.bottom <= 168 && box.top >= 0 && document.activeElement === input &&
       document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === input;
   }), 'The page field remains focused and usable above the keyboard');
+  const original = await field.inputValue();
+  const start = await field.boundingBox();
+  const range = page.locator('.reader-page [role=alert]');
+  for (const invalid of ['0', '1.5', String(Number(await field.getAttribute('max')) + 1)]) {
+    await field.fill(invalid);
+    await field.press('Enter');
+    assert.equal(await field.inputValue(), invalid);
+    assert.equal(await field.getAttribute('aria-invalid'), 'true');
+    assert.equal(await field.getAttribute('aria-describedby'), await range.getAttribute('id'));
+    assert.ok(await field.evaluate((input, start) => {
+      const box = input.getBoundingClientRect();
+      const error = document.getElementById(input.getAttribute('aria-describedby')).getBoundingClientRect();
+      return document.activeElement === input && Math.abs(start.x - box.x) < 1 && error.top >= 0 &&
+        error.bottom <= 168 && error.left >= box.right && error.right <= innerWidth;
+    }, start));
+  }
+  await page.keyboard.type('2');
+  assert.equal(await field.inputValue(), '2');
+  assert.equal(await range.count(), 0);
+  await field.press('Escape');
+  assert.equal(await field.inputValue(), original);
   await keyboardInset(page, 0);
   await page.setViewportSize(previous);
   await page.locator('.book-reader[aria-busy=false]').waitFor();
