@@ -143,6 +143,12 @@ function rememberDraft(drafts: TabDrafts | undefined, id: string | undefined, no
   else drafts.delete(id);
 }
 
+function addressShortcut(event: KeyboardEvent) {
+  const mod = event.ctrlKey || event.metaKey;
+  return !event.shiftKey && (event.altKey ? !mod && event.key.toLowerCase() === 'd'
+    : mod ? event.key.toLowerCase() === 'l' : event.key === 'F6');
+}
+
 function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clearError, drafts, privateNotice, startPage, mobile }: {
   chrome: WorkspaceChrome; snapshot: WorkspaceSnapshot; form: WorkspaceForm; run: Execute; done(): void; inline?: boolean; error?: string;
   clearError(): void;
@@ -281,9 +287,15 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
         autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} required
         aria-controls={results.length ? list : undefined} aria-autocomplete="list"
         aria-activedescendant={active >= 0 ? list + '-' + active : undefined}
-        onFocus={() => dismiss(false)}
+        onFocus={() => { dismiss(false); setHighlight(undefined); }}
+        onPointerDown={() => setHighlight(undefined)}
         onKeyDown={event => {
-          if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey) return;
+          if (event.nativeEvent.isComposing) return;
+          // Editing the typed text hands Enter back to the field, even when the value hasn't changed.
+          const mod = event.metaKey || event.ctrlKey;
+          if (highlight && (addressShortcut(event.nativeEvent) || mod && event.key.toLowerCase() === 'a' ||
+              ['Home', 'End', 'ArrowLeft', 'ArrowRight'].includes(event.key))) setHighlight(undefined);
+          if (mod) return;
           if (event.altKey) {
             if (event.key === 'Enter' && !event.shiftKey && chrome.mode === 'browser') {
               event.preventDefault(); event.stopPropagation();
@@ -672,7 +684,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       else if (mod && !event.altKey && !manage && isBrowser && key === 'w' && page) {
         const command = chrome.tabs?.find(item => item.tabId === page.tabId)?.close;
         if (command) { event.preventDefault(); if (!command.disabled) void action(command); }
-      } else if (meta && !manage && !event.altKey && (key === 'f6' || mod && key === 'l')) {
+      } else if (meta && !manage && addressShortcut(event)) {
         event.preventDefault(); address();
       } else if (mod && !event.altKey && key === 'f' && chrome.find && !manage) {
         event.preventDefault();
@@ -692,9 +704,9 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     // The document in a native child view cannot bubble key events into this window.
     // Drop shortcuts queued before a tab switch or while a panel covers the child.
     const shortcut = (event: Event) => {
-      const { tabId, key, ctrlKey, shiftKey } = (event as CustomEvent).detail;
+      const { tabId, key, ctrlKey, shiftKey, altKey } = (event as CustomEvent).detail;
       if (!isBrowser || !page || tabId !== page.tabId || internal || manage || overlay || document.querySelector('dialog[open]')) return;
-      window.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey, shiftKey, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey, shiftKey, altKey, cancelable: true }));
     };
     window.addEventListener('keydown', keys);
     window.addEventListener('host-web-shortcut', shortcut);

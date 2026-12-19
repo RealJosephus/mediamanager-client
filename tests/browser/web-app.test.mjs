@@ -3537,6 +3537,12 @@ test('opens local media online and offline and loads the prepared engine only fo
     embeddedVideo, embeddedCommentary, embeddedMain, cached: receipt.cached, offlineDecoder: pinned, engineRequests: engineAssets.length }));
 });
 
+function childShortcut(page, tabId, key, modifiers = {}) {
+  return page.evaluate(detail => {
+    window.dispatchEvent(new CustomEvent('host-web-shortcut', { detail }));
+  }, { tabId, key, ...modifiers });
+}
+
 async function openNativeWorkspace(t, visits = 0, { hasTouch = false } = {}) {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -4041,6 +4047,50 @@ test('record and tab menus distinguish touch dismissal from keyboard navigation'
   assert.deepEqual(errors, []);
 });
 
+test('address selection cancels a stale suggestion and native Alt shortcuts stay in the active tab', async t => {
+  const { page, button, address, errors } = await openNativeWorkspace(t, 3);
+  await page.setViewportSize({ width: 1180, height: 680 });
+  const selected = page.getByRole('option', { selected: true });
+  const location = url => page.locator('.address-capsule').getByText(url, { exact: true });
+  await address.fill('clip');
+  for (const key of ['Home', 'Control+a', 'Alt+d', 'F6', 'Control+l']) {
+    await address.press('ArrowDown');
+    await selected.waitFor();
+    await address.press(key);
+    await selected.waitFor({ state: 'detached' });
+    assert.equal(await address.getAttribute('aria-activedescendant'), null);
+  }
+  assert.ok(await address.evaluate(field => field.selectionStart === 0 && field.selectionEnd === 4));
+  await address.press('Enter');
+  const first = 'https://duckduckgo.com/?q=clip', next = 'https://film.example/clip/2';
+  await location(first).waitFor();
+  const id = await page.evaluate(() => window.operations.find(item => item.operation === 'open').tabId);
+  const alt = (key, tabId = id) => childShortcut(page, tabId, key, { altKey: true });
+  await alt('d', 'stale');
+  assert.equal(await address.count(), 0);
+  await alt('d');
+  await address.and(page.locator(':focus')).waitFor();
+  assert.ok(await address.evaluate(field => field.selectionStart === 0 && field.selectionEnd === field.value.length));
+  await address.fill('clip');
+  await address.press('ArrowDown');
+  await selected.waitFor();
+  await address.click();
+  await selected.waitFor({ state: 'detached' });
+  await address.fill(next);
+  await address.press('Enter');
+  await location(next).waitFor();
+  await page.locator('.space-bar [data-symbol=back]:enabled').waitFor();
+  await alt('ArrowLeft');
+  await location(first).waitFor();
+  await alt('ArrowRight');
+  await location(next).waitFor();
+  await button('Tabs (1)').waitFor();
+  await alt('Home');
+  await address.and(page.locator(':focus')).waitFor();
+  await button('Tabs (2)').waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('browser history shortcuts stay within the tab and Find takes focus back from suggestions', async t => {
   const { page, button, address, errors } = await openNativeWorkspace(t);
   await page.setViewportSize({ width: 1160, height: 660 });
@@ -4481,11 +4531,8 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.keyboard.press('Escape');
   await find.waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => window.operations.filter(call => call.operation === 'clearMatches').length), 1);
-  const childShortcut = (tabId, key) => page.evaluate(detail => {
-    window.dispatchEvent(new CustomEvent('host-web-shortcut', { detail }));
-  }, { tabId, key });
-  await childShortcut('inactive-tab', 'F12');
-  await childShortcut(open.tabId, 'F6');
+  await childShortcut(page, 'inactive-tab', 'F12');
+  await childShortcut(page, open.tabId, 'F6');
   await omnibox.waitFor();
   assert.equal(await page.evaluate(() => window.operations.some(r => r.operation === 'pageTool')), false);
   await page.keyboard.press('Escape');

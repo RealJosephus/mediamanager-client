@@ -7,7 +7,11 @@ struct Target {
     id: String,
 }
 
-fn reserved(key: &str, ctrl: bool, shift: bool) -> bool {
+fn reserved(key: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
+    if alt {
+        // Never intercept AltGr input (Ctrl+Alt) or selection shortcuts.
+        return !ctrl && !shift && matches!(key, "d" | "Home" | "ArrowLeft" | "ArrowRight");
+    }
     match (ctrl, shift) {
         (false, _) if key == "F3" => true,
         (false, false) => matches!(key, "F5" | "F6" | "F12"),
@@ -47,15 +51,18 @@ fn visible(id: &str) -> bool {
 }
 
 impl Target {
-    fn send(&self, key: &str, ctrl: bool, shift: bool, repeat: bool) -> bool {
-        if !reserved(key, ctrl, shift) || !visible(&self.id) {
+    fn send(&self, key: &str, ctrl: bool, shift: bool, alt: bool, repeat: bool) -> bool {
+        if !reserved(key, ctrl, shift, alt) || !visible(&self.id) {
             return false;
         }
         if repeat {
             return true;
         }
-        let focus = matches!(key, "F3" | "F6" | "l" | "f" | "g" | "t" | "w" | ",");
-        let detail = json!({"tabId": self.id, "key": key, "ctrlKey": ctrl, "shiftKey": shift});
+        let focus = matches!(key, "F3" | "F6" | "l" | "f" | "g" | "t" | "w" | ",")
+            || alt && matches!(key, "d" | "Home");
+        let detail = json!({
+            "tabId": self.id, "key": key, "ctrlKey": ctrl, "shiftKey": shift, "altKey": alt
+        });
         let window = self.window.clone();
         let id = self.id.clone();
         // WebView2 blocks synchronous browser calls inside AcceleratorKeyPressed.
@@ -98,8 +105,9 @@ fn install(view: &WebView, target: Target) -> Result<(), String> {
                     let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
                     args.KeyEventKind(&mut kind)?;
                     let held = |key: u16| GetKeyState(i32::from(key)) < 0;
-                    if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
-                        || held(VK_MENU)
+                    let alt = held(VK_MENU);
+                    if !(kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                        || alt && kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN)
                         || held(VK_LWIN)
                         || held(VK_RWIN)
                     {
@@ -118,15 +126,18 @@ fn install(view: &WebView, target: Target) -> Result<(), String> {
                         VK_PRIOR => "PageUp",
                         VK_NEXT => "PageDown",
                         VK_DELETE => "Delete",
+                        VK_HOME => "Home",
+                        VK_LEFT => "ArrowLeft",
+                        VK_RIGHT => "ArrowRight",
                         VK_OEM_COMMA => ",",
-                        VK_1..=VK_9 | VK_A..=VK_Z if ctrl => (code as u8 as char)
+                        VK_1..=VK_9 | VK_A..=VK_Z if ctrl || alt => (code as u8 as char)
                             .to_ascii_lowercase()
                             .encode_utf8(&mut buf),
                         _ => return Ok(()),
                     };
                     let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
                     args.PhysicalKeyStatus(&mut status)?;
-                    if target.send(key, ctrl, held(VK_SHIFT), status.WasKeyDown.as_bool()) {
+                    if target.send(key, ctrl, held(VK_SHIFT), alt, status.WasKeyDown.as_bool()) {
                         args.SetHandled(true)?;
                     }
                     Ok(())
@@ -147,10 +158,11 @@ fn install(view: &WebView, target: Target) -> Result<(), String> {
     use wry::WebViewExtUnix;
     view.webview().connect_key_press_event(move |_, event| {
         let flags = event.state();
-        if flags.intersects(M::MOD1_MASK | M::SUPER_MASK | M::META_MASK | M::MOD5_MASK) {
+        if flags.intersects(M::SUPER_MASK | M::META_MASK | M::MOD5_MASK) {
             return Propagation::Proceed;
         }
         let ctrl = flags.contains(M::CONTROL_MASK);
+        let alt = flags.contains(M::MOD1_MASK);
         let mut buf = [0; 4];
         let key: &str = match event.keyval() {
             K::F3 => "F3",
@@ -161,7 +173,10 @@ fn install(view: &WebView, target: Target) -> Result<(), String> {
             K::Page_Up => "PageUp",
             K::Page_Down => "PageDown",
             K::Delete => "Delete",
-            key if ctrl => key
+            K::Home => "Home",
+            K::Left => "ArrowLeft",
+            K::Right => "ArrowRight",
+            key if ctrl || alt => key
                 .to_lower()
                 .to_unicode()
                 .unwrap_or_default()
@@ -169,7 +184,7 @@ fn install(view: &WebView, target: Target) -> Result<(), String> {
             _ => return Propagation::Proceed,
         };
         target
-            .send(key, ctrl, flags.contains(M::SHIFT_MASK), false)
+            .send(key, ctrl, flags.contains(M::SHIFT_MASK), alt, false)
             .into()
     });
     Ok(())
@@ -197,7 +212,7 @@ fn install(view: &WebView, target: Target) -> Result<(), String> {
         let target = unsafe { &*context.cast::<Target>() };
         unsafe { CStr::from_ptr(value) }
             .to_str()
-            .is_ok_and(|key| target.send(key, ctrl, shift, repeat))
+            .is_ok_and(|key| target.send(key, ctrl, shift, false, repeat))
     }
     extern "C" fn release(context: *mut c_void) {
         unsafe { drop(Box::from_raw(context.cast::<Target>())) };
@@ -220,11 +235,16 @@ mod tests {
     #[test]
     fn only_toolbar_shortcuts_are_consumed() {
         for key in ["f", "l", "p", "t", "w", "Tab", "1", "9", ","] {
-            assert!(reserved(key, true, false));
-            assert!(!reserved(key, false, false));
+            assert!(reserved(key, true, false, false));
+            assert!(!reserved(key, false, false, false));
         }
         for key in ["t", "s", "i", "Delete"] {
-            assert!(reserved(key, true, true));
+            assert!(reserved(key, true, true, false));
+        }
+        for key in ["d", "Home", "ArrowLeft", "ArrowRight"] {
+            assert!(reserved(key, false, false, true));
+            assert!(!reserved(key, false, true, true));
+            assert!(!reserved(key, true, false, true));
         }
         for key in [
             "a",
@@ -237,10 +257,11 @@ mod tests {
             "ArrowLeft",
             "0",
         ] {
-            assert!(!reserved(key, true, false));
+            assert!(!reserved(key, true, false, false));
         }
-        assert!(reserved("F12", false, false));
-        assert!(reserved("F3", false, true));
-        assert!(!reserved("F12", true, false));
+        assert!(reserved("F12", false, false, false));
+        assert!(reserved("F3", false, true, false));
+        assert!(!reserved("F12", true, false, false));
+        assert!(!reserved("Tab", false, false, true));
     }
 }
