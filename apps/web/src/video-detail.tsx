@@ -1038,7 +1038,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
       <h2>{t('library:showChapters')}</h2>
       <CatalogRail count={movie.chapters.length}>
         {movie.chapters.map((chapter, i) => {
-          const title = chapterName(chapter, i), time = formatPlaybackTime(chapter.start);
+          const title = chapterName(chapter, i, t), time = formatPlaybackTime(chapter.start);
           return <button key={i} disabled={busy || disabled} aria-current={currentChapter === i || undefined}
             aria-label={title + ' · ' + t('library:jumpTo', { time })} onClick={() => void begin(chapter.start, 'skip')}>
             <span dir="auto" title={title}>{title}</span>

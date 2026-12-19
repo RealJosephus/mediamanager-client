@@ -53,11 +53,11 @@ type Props = Partial<Record<Group, ReactNode>> & {
 function ChapterList({ chapters, time, jump }: {
   chapters: readonly PlaybackChapter[]; time: number; jump(seconds: number): void;
 }) {
-  const index = chapterIndexAt(chapters, time);
+  const t = useMessages(), index = chapterIndexAt(chapters, time);
   return <section className="panel-chapters">
     {chapters.map((chapter, i) => <button key={i} aria-current={index === i ? 'true' : undefined}
       onClick={() => jump(chapter.start)}><time>{formatPlaybackTime(chapter.start)}</time>
-      <bdi>{chapterName(chapter, i)}</bdi></button>)}</section>;
+      <bdi>{chapterName(chapter, i, t)}</bdi></button>)}</section>;
 }
 
 /** Panels stay mounted while hidden. Closing a drawer must not tear down the shader,

@@ -1,5 +1,6 @@
 import type { SegmentSettings, SourceChapter, SourceMediaSegment, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
-import { formatPlaybackTime, message } from '@mediamanager/i18n';
+import type { message } from '@mediamanager/i18n';
+import { formatPlaybackTime } from '@mediamanager/host-core/player-osd';
 import { useEffect, useMemo, useReducer } from 'react';
 
 type Chapter = SourceChapter & { end?: number };
@@ -29,12 +30,13 @@ export function resumeChapterIndex({ chapters, position, duration }: { chapters:
   return position > 0 && position < duration ? chapterIndexAt(chapters, position) : -1;
 }
 
-export function chapterName(chapter: SourceChapter, index: number) {
-  return chapter.title.trim() || message('player:numberedChapter', { number: index + 1 });
+// The isolated site player supplies its own translations.
+export function chapterName(chapter: SourceChapter, index: number, t: typeof message) {
+  return chapter.title.trim() || t('player:numberedChapter', { number: index + 1 });
 }
 
-export function chapterOption(chapter: SourceChapter, index: number) {
-  return formatPlaybackTime(chapter.start) + ' · ' + chapterName(chapter, index);
+export function chapterOption(chapter: SourceChapter, index: number, t: typeof message) {
+  return formatPlaybackTime(chapter.start) + ' · ' + chapterName(chapter, index, t);
 }
 
 interface SegmentCandidate {

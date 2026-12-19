@@ -337,7 +337,7 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
     {!movie.spoilerHidden && !movie.missing && !!movie.chapters.length && <View className="gap-2">
       <Text accessibilityRole="header" className="text-ink text-2xl font-semibold">{t('library:showChapters')}</Text>
       <ScrollView horizontal contentContainerStyle={styles.row}>
-        {movie.chapters.map((chapter, i) => <Action rail tabularNums key={i} label={chapterOption(chapter, i)}
+        {movie.chapters.map((chapter, i) => <Action rail tabularNums key={i} label={chapterOption(chapter, i, t)}
           icon={currentChapter === i ? 'play' : undefined} disabled={busy} press={() => play(chapter.start)} />)}
       </ScrollView>
     </View>}

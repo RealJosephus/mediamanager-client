@@ -298,7 +298,7 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
           {open === 'chapters' && current && showChapters && <FlatList data={chapters} extraData={active}
             contentContainerStyle={actionListContent} keyExtractor={(_, index) => String(index)}
             renderItem={({ item, index }) => <Action overlay tabularNums checked={index === active}
-              label={chapterOption(item, index)}
+              label={chapterOption(item, index, t)}
               press={() => { seek(item.start); setOpen(null); }} />} />}
           {open === 'tracks' && <ScrollView contentContainerStyle={actionListContent}>
             {error ? <View style={styles.errorBox} className="gap-2">

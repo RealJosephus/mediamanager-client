@@ -360,7 +360,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
       <div className="mm-listening-meta">
         <strong dir="auto" title={entry.track.title}>{entry.track.title}</strong>
         {entry.track.isAudiobook && chapter >= 0 ? <span className="mm-listening-sub" dir="auto">
-          {chapterName(chapters[chapter]!, chapter)}
+          {chapterName(chapters[chapter]!, chapter, t)}
         </span> : (entry.track.artist || entry.track.albumTitle) && (
           <span className="mm-listening-sub" dir="auto">{[entry.track.artist, entry.track.albumTitle].filter(Boolean).join(' · ')}</span>
         )}
@@ -394,7 +394,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
           disabled={!ready} select={quality => output.selectQuality(quality.id)} />}
         {chapters.length > 0 && <fieldset aria-label={t('player:chapters')}>
           <ChoiceMenu<number> label={t('player:chapters')} disabled={!canSeek} value={chapter < 0 ? undefined : chapter}
-            choices={chapters.map((item, index) => ({ value: index, label: chapterOption(item, index) }))}
+            choices={chapters.map((item, index) => ({ value: index, label: chapterOption(item, index, t) }))}
             onChange={index => seek(chapters[index]!.start)} />
         </fieldset>}
         {library.attached && <fieldset aria-label={t(audioPanels.sleep.label)}>
