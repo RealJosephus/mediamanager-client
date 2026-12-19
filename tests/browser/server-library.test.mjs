@@ -1824,6 +1824,16 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.keyboard.press('Escape');
   await episodeMenu.waitFor({ state: 'detached' });
   assert.ok(await episodePicker.evaluate(node => node === document.activeElement));
+  for (const [picker, fallback] of [['.detail-episode-picker', '.detail-next'], ['.detail-season-picker', '.detail-back']]) {
+    await episodeNav.locator(picker).press('ArrowDown');
+    await episodeMenu.locator('button[aria-current]:focus').waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await episodeMenu.waitFor({ state: 'detached' });
+    await episodeNav.locator(fallback + ':focus').waitFor();
+    await page.setViewportSize({ width: 616, height: 641 });
+    await episodePicker.waitFor();
+    await episodeNav.locator(fallback + ':focus').waitFor();
+  }
   for (const width of [320, 360, 440, 519, 520, 640, initialViewport.width]) {
     await page.setViewportSize({ width, height: 780 });
     await episodeNav.locator(width < 520 ? '.detail-next svg:not(.directional)' : '.detail-next svg.directional').waitFor();
@@ -2151,6 +2161,8 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.locator('.detail-season-picker').filter({ hasText: 'Starlight' }).click();
   await page.locator('.season-episode-popover').getByRole('button', { name: /Season 1/ }).click();
   await page.getByRole('heading', { name: 'Season 1' }).waitFor();
+  await page.locator('.detail-back').click();
+  await seasonGrid.getByRole('button', { name: /Season 1/ }).and(page.locator(':focus')).waitFor();
   await page.mouse.click(4, 4);
   await page.locator('.detail-sheet').waitFor({ state: 'detached' });
   await nextCard.waitFor();

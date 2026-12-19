@@ -99,10 +99,16 @@ export function DetailSheet({ children, name, tools, busy, suspended, error, cle
     setSelection(target && saved?.work ? { depth, work: saved.work } : undefined);
     scroll.toggleAttribute('data-scrolled', scroll.scrollTop > 8);
   }, [depth, seasonPage, screen.host, positions, suspended]);
-  // The next button and the episode picker replace the current detail in place.
+  // Switching a season or advancing an episode replaces the detail in place.
+  // Update both parents, keeping their scroll positions while the row is still visible.
   useLayoutEffect(() => {
-    if (episode) positions.set(depth - 1, { entry: episode, top: positions.get(depth - 1)?.top ?? 0 });
-  }, [depth, episode, positions]);
+    function rememberParent(level: number, entry: string) {
+      const saved = positions.get(level);
+      if (saved?.entry !== entry) positions.set(level, { ...saved, entry, top: saved?.top ?? 0 });
+    }
+    if (episode) rememberParent(depth - 1, episode);
+    if (season) rememberParent(depth - (episode ? 2 : 1), season.id);
+  }, [depth, episode, season, positions]);
   function back() {
     const node = panel.current;
     if (!node || busy) return;
@@ -471,15 +477,35 @@ export function TrackPicker({ movie, value, change, disabled }: {
   </div>;
 }
 
+const compactEpisodeQuery = '(max-width: 519px)';
+
 export function useCompactEpisodeNav() {
-  const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 519px)').matches);
+  const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.matchMedia(compactEpisodeQuery).matches);
+  const restore = useRef<{ bar: HTMLElement; next: boolean }>(undefined);
   useEffect(() => {
-    const media = window.matchMedia('(max-width: 519px)');
-    const onChange = () => setCompact(media.matches);
+    const media = window.matchMedia(compactEpisodeQuery);
+    const onChange = () => {
+      // Capture the active half before the split buttons and their dialogs unmount.
+      const active = document.activeElement;
+      const bar = active?.closest<HTMLElement>('.library-detail-actions[data-episode]');
+      if (bar && active) restore.current = { bar, next: !!active.closest('.detail-episode-split, .detail-next') };
+      setCompact(media.matches);
+    };
     onChange();
     media.addEventListener('change', onChange);
     return () => media.removeEventListener('change', onChange);
   }, []);
+  useLayoutEffect(() => {
+    const saved = restore.current;
+    restore.current = undefined;
+    if (!saved?.bar.isConnected) return;
+    if (document.activeElement !== document.body && document.activeElement !== saved.bar.closest('dialog')) return;
+    const candidates = saved.next ? ['.detail-next', '.detail-series', '.detail-back'] : ['.detail-back'];
+    for (const selector of candidates) {
+      const target = saved.bar.querySelector<HTMLButtonElement>(selector + ':enabled');
+      if (target?.getClientRects().length) { target.focus({ preventScroll: true }); break; }
+    }
+  }, [compact]);
   return compact;
 }
 
