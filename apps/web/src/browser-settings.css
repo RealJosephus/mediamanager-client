@@ -125,13 +125,13 @@
   .browser-home-field > div { width: 100%; }
 }
 .workspace .bookmark-bar { padding: 0 12px; gap: 4px; height: 36px; border-block-end: 1px solid var(--mm-hairline); scrollbar-width: none; }
-.workspace .bookmark-bar button { display: flex; align-items: center; width: auto; gap: 7px; padding: 5px 10px; height: 28px; background: transparent; font-size: 13px; }
+.workspace .bookmark-bar button:not(:where(.record-actions *)) { display: flex; align-items: center; width: auto; gap: 7px; padding: 5px 10px; height: 28px; background: transparent; font-size: 13px; }
 .bookmark-bar bdi { max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bookmark-bar svg { color: var(--mm-ink-secondary); }
+.bookmark-bar button:not(:where(.record-actions *)) svg { color: var(--mm-ink-secondary); }
 .workspace[data-page-fullscreen] .bookmark-bar { display: none; }
 @media (pointer: coarse), (max-width: 639px) {
   .workspace .bookmark-bar { height: 46px; }
-  .workspace .bookmark-bar button { height: 44px; }
+  .workspace .bookmark-bar button:not(:where(.record-actions *)) { height: 44px; }
 }
 
 .website-languages { min-width: 0; }

@@ -1,4 +1,4 @@
-import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { message as t } from '@mediamanager/i18n';
 import { useDeviceFormats } from '@mediamanager/i18n/react';
 import type { WorkspaceAction, WorkspaceControls, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
@@ -103,31 +103,53 @@ export function useRecordFocus(keys: readonly string[], entry: (index: number) =
   };
 }
 
-export function RecordMenu({ name, actions, run, children, className, onFocus, swipe }: {
+// A modified link activation must not navigate the active tab or dismiss a filtered list.
+export function browserLink(actions: Actions, run: Execute, open: (event: MouseEvent<HTMLButtonElement>) => void) {
+  const background = actions.find(item => item.id === 'background');
+  if (!background) return { onClick: open };
+  return {
+    onMouseDown(event: MouseEvent<HTMLButtonElement>) {
+      if (event.button === 1 || event.button === 0 && (event.ctrlKey || event.metaKey)) event.preventDefault();
+    },
+    onAuxClick(event: MouseEvent<HTMLButtonElement>) {
+      if (event.button === 1) { event.preventDefault(); void run(background); }
+    },
+    onClick(event: MouseEvent<HTMLButtonElement>) {
+      if (event.ctrlKey || event.metaKey) void run(background);
+      else open(event);
+    },
+  };
+}
+
+export function RecordMenu({ name, actions, run, children, className, onFocus, swipe, contextTrigger }: {
   name: string; actions: Actions; run: Execute; children?: ReactNode; className?: string; onFocus?(): void;
-  swipe?: string;
+  swipe?: string; contextTrigger?: RefObject<HTMLButtonElement | null>;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, show] = useState<{ point?: { x: number; y: number } }>();
   const removeRow = actions.find(item => ['removeVisit', 'forgetClosed', 'removeBookmark'].includes(item.id));
   if (!actions.length && !children) return null;
   const title = t('home:moreActions', { name });
+  function openMenu(row: HTMLElement, point?: { x: number; y: number }) {
+    if (contextTrigger) trigger.current = row.querySelector('button');
+    trigger.current?.focus({ preventScroll: true });
+    show({ point });
+  }
   const row = <div className={className ?? 'record-menu'} onFocusCapture={onFocus} onContextMenu={event => {
     if (!actions.length || (event.target as Element).closest('.record-actions')) return;
     event.preventDefault();
-    trigger.current?.focus({ preventScroll: true });
-    show({ point: event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined });
+    openMenu(event.currentTarget, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined);
   }} onKeyDown={event => {
     if (open || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
     if (actions.length && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) {
-      event.preventDefault(); event.stopPropagation(); show({});
+      event.preventDefault(); event.stopPropagation(); openMenu(event.currentTarget);
     } else if (removeRow && event.key === 'Delete') {
       event.preventDefault(); event.stopPropagation();
       if (!event.repeat) void run(removeRow);
     }
   }}>
     {children}
-    {!!actions.length && <button className="record-more" ref={trigger} type="button" aria-label={title} title={title}
+    {!!actions.length && !contextTrigger && <button className="record-more" ref={trigger} type="button" aria-label={title} title={title}
       aria-haspopup="dialog" aria-expanded={!!open} onClick={() => show({})}><Icon name="more" size={18} /></button>}
     {open && <AnchoredPopover trigger={trigger} title={name} point={open.point} align="end" width={264} className="record-actions"
       hideHeader={!children} onClose={() => show(undefined)}>
@@ -140,7 +162,10 @@ export function RecordMenu({ name, actions, run, children, className, onFocus, s
           : action.id === 'panel' ? 'settings' : action.id === 'extension' ? 'play' : 'close';
         return <button className="anchored-popover-item" type="button" key={index}
           disabled={action.disabled} data-danger={remove || undefined}
-          onClick={() => { show(undefined); void run(action); }}>
+          onClick={() => {
+            if (contextTrigger && action.id === 'edit') contextTrigger.current = trigger.current;
+            show(undefined); void run(action);
+          }}>
           <Icon name={icon} size={17} />
           <span>{label}</span>
         </button>;
@@ -221,15 +246,21 @@ function filterForm(panel: Panel) {
   return panel.forms?.find(form => form.submit.id === 'filter' && form.fields.length);
 }
 
+export function BookmarkFolders({ labels, selected, select }: {
+  labels: string[]; selected: number; select(index: number): void;
+}) {
+  return <ChoiceMenu className="record-folders" label={t('workspace:folders')} hideLabel triggerIcon="folder"
+    value={selected} choices={labels.map((label, value) => ({ value, label }))} onChange={select} />;
+}
+
 export function RecordTools({ panel, actions, run }: { panel: Panel; actions: Actions; run: Execute }) {
   const filter = filterForm(panel);
   const folders = actions.filter(action => action.id === 'folder');
   const tools = actions.filter(action => action.id !== 'folder');
   const clear = tools.length === 1 && tools[0]?.id === 'clearDownloads' && tools[0];
   return <>
-    {!!folders.length && <ChoiceMenu className="record-folders" label={t('workspace:folders')} hideLabel triggerIcon="folder"
-      value={folders.findIndex(item => item.pressed)} choices={folders.map(({ label }, value) => ({ value, label }))}
-      onChange={index => void run(folders[index]!)} />}
+    {!!folders.length && <BookmarkFolders labels={folders.map(item => item.label)}
+      selected={folders.findIndex(item => item.pressed)} select={index => void run(folders[index]!)} />}
     {!!tools.length && <div className="record-tools">
       {clear ? <button className="record-clear" type="button" disabled={clear.disabled} title={clear.label} aria-label={clear.label}
         onClick={recordClick(clear, run)}><Icon name="trash" size={16} /><span>{clear.label}</span></button>
@@ -309,6 +340,7 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
         const media = open?.download?.operation;
         const mediaLabel = open?.download && recordAction(open).label;
         const other = row.actions.filter(action => action !== open && !fileActions.includes(action));
+        const actions = url ? [...linkActions(snapshot, url).slice(0, bookmark ? 2 : 3), ...other] : other;
         const labelId = file ? listId + '-' + index : undefined;
         const downloading = file?.status === 'downloading';
         const rowClass = file ? 'record-open media-file-open' : 'record-open';
@@ -331,15 +363,15 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
         </>;
         return <Fragment key={row.key}>
           {heading && <h3>{heading}</h3>}
-          <RecordMenu className="browser-record" name={row.title} swipe={visit && snapshot.controls?.chrome?.linkMenu?.delete} actions={url
-            ? [...linkActions(snapshot, url).slice(0, bookmark ? 2 : 3), ...other] : other} run={action => {
+          <RecordMenu className="browser-record" name={row.title} swipe={visit && snapshot.controls?.chrome?.linkMenu?.delete}
+            actions={actions} run={action => {
               if (action.id === 'edit') navigation.remember(row.key, index);
               return records.execute(action);
             }}
             onFocus={() => records.remember(row.key, index)}>
             {open ? <button className={rowClass} type="button" disabled={open.disabled}
               aria-label={mediaLabel} aria-description={url} aria-describedby={labelId}
-              title={[mediaLabel, row.title, row.detail].filter(Boolean).join('\n')} onClick={recordClick(open, run)}>
+              title={[mediaLabel, row.title, row.detail].filter(Boolean).join('\n')} {...browserLink(actions, run, recordClick(open, run))}>
               {text}
             </button> : <div className={rowClass} title={[row.title, row.detail].filter(Boolean).join('\n')}>{text}</div>}
             {fileActions.slice(1).map(action => {

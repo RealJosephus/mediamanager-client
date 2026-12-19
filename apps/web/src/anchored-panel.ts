@@ -31,7 +31,7 @@ export function playerPanelButton(stage: HTMLElement, group?: string) {
 
 /** Place a fixed panel in the visible part of its viewport, including after panning or opening a keyboard. */
 export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
-  player?: HTMLElement; width: number; height?: number; align?: 'start' | 'end';
+  player?: HTMLElement; width: number | ((trigger: HTMLElement) => number); height?: number; align?: 'start' | 'end';
   point?: { x: number; y: number };
 }) {
   const stage = options.player;
@@ -68,7 +68,8 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     const expanded = drawer && portrait && panel.dataset.expanded === 'true';
     const bottom = expanded ? expandedBottom : compactBottom;
     const rtl = getComputedStyle(target).direction === 'rtl';
-    let width = Math.max(0, Math.min(options.width, right - left));
+    const preferredWidth = typeof options.width === 'number' ? options.width : options.width(target);
+    let width = Math.max(0, Math.min(preferredWidth, right - left));
     if (options.point) {
       panel.style.width = width + 'px';
       panel.style.maxHeight = Math.max(0, Math.min(options.height ?? Infinity, bottom - top)) + 'px';

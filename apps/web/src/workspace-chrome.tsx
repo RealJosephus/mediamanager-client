@@ -11,7 +11,8 @@ import { ChoiceMenu } from './selection-controls';
 import { anchorPanel, observePanelSize, observeScrollEdges } from './anchored-panel';
 import { BrowserSettings } from './browser-settings';
 import { BrowserTabs } from './browser-tabs';
-import { linkActions, RecordMenu, useRecordFocus } from './browser-records';
+import { BookmarkFolders, browserLink, linkActions, RecordMenu, useRecordFocus } from './browser-records';
+import { BrowserLocation } from './browser-address';
 import { PageScreenshot } from './page-screenshot';
 import { useWindowCaption } from './window-caption';
 import { useShellActions } from './shell-bar';
@@ -140,15 +141,17 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
   const tabId = snapshot.activeTabId;
   const [draft] = useState(() => tabId ? drafts?.get(tabId) : undefined);
   const [value, set] = useState(draft?.value ?? meta?.fullUrl ?? field.value ?? '');
-  const [folder, selectFolder] = useState(''), [busy, setBusy] = useState(false);
+  const [selectedFolder, selectFolder] = useState(''), [busy, setBusy] = useState(false);
+  const [dismissed, dismiss] = useState(false);
   const query = value.trim().toLocaleLowerCase();
   const prefs = chrome.preferences;
-  const start = !!chrome.startPage && !query;
+  const start = !!chrome.startPage && (!query || dismissed);
   const suggest = prefs?.suggestions !== false && (!query || value !== meta?.fullUrl);
   const showBookmarks = start ? prefs?.newTabBookmarks !== false : suggest;
   const showHistory = start ? prefs?.newTabHistory !== false : suggest;
-  const folders = showBookmarks ? [...new Set(snapshot.bookmarks.map(row => row.folder).filter((value): value is string => !!value))].sort() : [];
-  const matches = (entry: { title: string; url: string }) => !query ||
+  const folders = start && showBookmarks ? [...new Set(snapshot.bookmarks.map(row => row.folder).filter((value): value is string => !!value))].sort() : [];
+  const folder = folders.includes(selectedFolder) ? selectedFolder : '';
+  const matches = (entry: { title: string; url: string }) => start || !query ||
     (entry.title + ' ' + entry.url).toLocaleLowerCase().includes(query);
   const bookmarks = showBookmarks ? snapshot.bookmarks.filter(row => (!folder || folder === row.folder) && matches(row)) : [];
   const seen = new Set(bookmarks.map(row => row.url));
@@ -160,12 +163,13 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
   const results = [...bookmarks, ...history];
   const active = highlight === undefined ? -1 : results.findIndex(row => row.id === highlight);
   const label = meta ? localText('workspace:address') : field.label;
-  const shortcuts = start ? chrome.startPage?.shortcuts : undefined;
+  const landing = start || !!drafts && !results.length && !error && !chrome.historyUndo;
+  const shortcuts = landing ? chrome.startPage?.shortcuts : undefined;
   const records = useRecordFocus(results.map(row => row.id), index => document.getElementById(list + '-' + index),
     () => input.current, !chrome.activeSheet || chrome.activeSheet === 'new' ? chrome.historyUndo : undefined, run);
-  const showResults = !!(shortcuts?.length || privateNotice || error || folders.length || results.length || records.notice);
+  const showResults = !!(shortcuts?.length || privateNotice && landing || error || folders.length || results.length || records.notice);
   // Keep the input in the toolbar. On phones the list needs the full page width even while typing.
-  const destination = start || mobile ? startPage : undefined;
+  const destination = landing || mobile ? startPage : undefined;
   useLayoutEffect(() => {
     const node = input.current!;
     // Arrow keys belong to the tab strip even when a new tab page mounts.
@@ -176,7 +180,29 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
     else if (node.value) node.select();
     return () => rememberDraft(drafts, tabId, node);
   }, [drafts, draft, tabId]);
-  useLayoutEffect(() => { if (suggestions.current) suggestions.current.scrollTop = 0; }, [query, folder]);
+  useEffect(() => {
+    if (!inline || drafts && (start || busy)) return;
+    const outside = (event: Event) => {
+      if (!(event.target instanceof Element) || event.target.closest('.address-editor.inline, .space-start .address-suggestions')) return;
+      if (!drafts) return done();
+      setHighlight(undefined);
+      dismiss(true);
+      if (error) clearError();
+    };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('focusin', outside, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('focusin', outside, true);
+    };
+  }, [inline, drafts, start, busy, error, clearError, done]);
+  useLayoutEffect(() => {
+    const panel = suggestions.current?.parentElement;
+    const trigger = input.current?.closest<HTMLElement>('.address-field');
+    if (!inline || destination || !panel || !trigger) return;
+    return anchorPanel(panel, trigger, { width: field => Math.max(400, field.offsetWidth), height: 500, align: 'start' });
+  }, [inline, destination, showResults]);
+  useLayoutEffect(() => { if (suggestions.current) suggestions.current.scrollTop = 0; }, [query, folder, start]);
   useLayoutEffect(() => {
     const node = suggestions.current;
     if (!node) return;
@@ -190,7 +216,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
   const update = (node: HTMLInputElement) => {
     if (error) clearError();
     rememberDraft(drafts, tabId, node);
-    set(node.value); setHighlight(undefined);
+    set(node.value); setHighlight(undefined); dismiss(false);
   };
   const replace = (text: string) => {
     if (!input.current) return;
@@ -235,6 +261,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
         autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} required
         aria-controls={results.length ? list : undefined} aria-autocomplete="list"
         aria-activedescendant={active >= 0 ? list + '-' + active : undefined}
+        onFocus={() => dismiss(false)}
         onKeyDown={event => {
           if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
           if (event.shiftKey) {
@@ -274,35 +301,31 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
       {shortcuts.map(item => <Action key={item.icon} item={item} run={run} text />)}
     </div>}
     {error && <p role="alert">{error}</p>}
-    {folders.length > 0 && <div className="space-options" aria-label={localText('workspace:folders')}>
-      {['', ...folders].map(name => <button key={name} aria-pressed={folder === name}
-        onClick={() => { setHighlight(undefined); selectFolder(name); }}>{name || localText('workspace:allFolders')}</button>)}
+    {folders.length > 0 && <div className="address-bookmarks">
+      <h3>{localText('workspace:bookmarks')}</h3>
+      <BookmarkFolders labels={[localText('workspace:allFolders'), ...folders]} selected={folders.indexOf(folder) + 1}
+        select={index => { setHighlight(undefined); selectFolder(folders[index - 1] ?? ''); }} />
     </div>}
     {!!results.length && <div role="listbox" id={list} aria-label={label}>
     {([[localText('workspace:bookmarks'), bookmarks, 'bookmark'], [localText('workspace:history'), history, 'history']] as const).map(([title, items, icon]) =>
-      items.length ? <div key={title} role="group" aria-label={title} className="address-matches"><h3>{title}</h3>
+      items.length ? <div key={title} role="group" aria-label={title} className="address-matches">
+        {!(icon === 'bookmark' && folders.length) && <h3>{title}</h3>}
         {items.map((row, i) => {
           const index = icon === 'bookmark' ? i : bookmarks.length + i;
           const actions = linkActions(snapshot, row.url, icon === 'bookmark' ? row.id : undefined, icon === 'history' ? row.id : undefined);
-          const background = actions.find(item => item.id === 'background');
           return <RecordMenu key={row.id} className="address-result" name={row.title} actions={actions} run={records.execute}
             swipe={icon === 'history' ? chrome.linkMenu?.delete : undefined}
             onFocus={() => { setHighlight(undefined); records.remember(row.id, index); }}>
             <button id={list + '-' + index} title={row.title + '\n' + row.url}
-              role="option" aria-selected={highlight === row.id} type="button"
-              onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
-              onAuxClick={event => { if (event.button === 1 && background) { event.preventDefault(); void run(background); } }}
-              onClick={event => {
-                if ((event.ctrlKey || event.metaKey) && background) { void run(background); return; }
-                replace(row.url); void submit(row.url);
-              }}>
-              <Icon name={icon} /><span><bdi>{row.title}</bdi><small dir="ltr">{row.url}</small></span>
+              role="option" aria-selected={highlight === row.id} aria-description={row.url} type="button"
+              {...browserLink(actions, run, () => { replace(row.url); void submit(row.url); })}>
+              <Icon name={icon} /><span><bdi>{row.title}</bdi><small className="record-location"><BrowserLocation url={row.url} /></small></span>
             </button>
           </RecordMenu>;
         })}
       </div> : null)}
     </div>}
-    {privateNotice && <p className="private-notice">{localText('workspace:privateNotice')}</p>}
+    {privateNotice && landing && <p className="private-notice">{localText('workspace:privateNotice')}</p>}
     </div>
     {records.notice}
   </div>;
@@ -392,6 +415,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const scriptTrigger = useRef<HTMLButtonElement>(null);
   const shieldTrigger = useRef<HTMLButtonElement>(null);
   const bookmarkTrigger = useRef<HTMLButtonElement>(null);
+  const bookmarkOrigin = useRef<HTMLButtonElement>(null);
   const shield = chrome.siteActions?.find(item => item.id === 'toggleFilter');
   const shieldSettings = chrome.overflowSections.flatMap(group => group.actions).find(item => item.payload?.name === 'filters');
   const switchingScripts = useRef<string>(undefined);
@@ -473,16 +497,6 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     setInline(false); show(undefined);
   };
   useBackAction('drawer', inline && !suspended ? () => { stopEditing(); requestAnimationFrame(() => editButton.current?.focus()); } : undefined);
-  useEffect(() => {
-    if (!inline) return;
-    const outside = (event: Event) => { if (!(event.target as Element).closest('.address-editor.inline')) stopEditing(); };
-    document.addEventListener('pointerdown', outside, true);
-    document.addEventListener('focusin', outside, true);
-    return () => {
-      document.removeEventListener('pointerdown', outside, true);
-      document.removeEventListener('focusin', outside, true);
-    };
-  }, [inline, clearError]);
   useLayoutEffect(() => {
     setInline(false);
     if (!scriptOpen || !switchingScripts.current || switchingScripts.current !== chrome.scriptMenu?.title) show(undefined);
@@ -496,7 +510,11 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     return () => observer.disconnect();
   }, []);
   const closePanel = () => { if (chrome.back) void run(chrome.back); else leave(); };
+  useLayoutEffect(() => {
+    if (chrome.activeSheet !== 'bookmark-editor') bookmarkOrigin.current = null;
+  }, [chrome.activeSheet]);
   const action: Execute = (item, data) => {
+    if (item.id === 'edit') bookmarkOrigin.current = bookmarkTrigger.current;
     if (item.id === 'pageScripts' && chrome.scriptMenu) {
       show(overlay === 'more' ? 'scriptsMore' : 'scripts');
       return;
@@ -540,7 +558,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const switchingTabs = chrome.activeSheet === 'tabs' && chrome.tabs;
   const settingsAction = chrome.overflowSections.flatMap(group => group.actions).find(item => item.id === 'settings');
   const anchor = switchingTabs && tabButton ? tabMenu :
-    chrome.activeSheet === 'bookmark-editor' && secondary ? bookmarkTrigger :
+    chrome.activeSheet === 'bookmark-editor' && !mobile ? bookmarkOrigin :
     chrome.activeSheet === 'profiles' && tabs && secondary && chrome.profile ? profileMenu :
     ['profiles', 'tabs'].includes(chrome.activeSheet ?? '') ? more : undefined;
   const homeLabel = localText(privateWindow ? 'workspace:closePrivate' : 'workspace:returnHome');
@@ -742,10 +760,15 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     </div>
     {prefs?.bar.pressed && ui.primary && <nav className="bookmark-bar" aria-label={prefs.bar.label}>
       <button type="button" onClick={() => void action(prefs.bookmarks)}><Icon name="folder" size={16} />{prefs.bookmarks.label}</button>
-      {snapshot.bookmarks.map(row => <button key={row.id} type="button" title={row.title + '\n' + row.url}
-        onClick={() => void action(ui.primary!.submit, { address: row.url })}>
-        <Icon name="bookmark" size={15} /><bdi>{row.title}</bdi>
-      </button>)}
+      {snapshot.bookmarks.map(row => {
+        const actions = linkActions(snapshot, row.url, row.id);
+        return <RecordMenu key={row.id} name={row.title} actions={actions} run={run} contextTrigger={bookmarkOrigin}>
+          <button type="button" title={row.title + '\n' + row.url} aria-description={row.url}
+            {...browserLink(actions, run, () => void action(ui.primary!.submit, { address: row.url }))}>
+            <Icon name="bookmark" size={15} /><bdi>{row.title}</bdi>
+          </button>
+        </RecordMenu>;
+      })}
     </nav>}
     {chrome.findBar?.open && ui.tools && <FindBar chrome={chrome} form={ui.tools} run={run} key={ui.tools.key} />}
     {settings && prefs ? <BrowserSettings preferences={prefs} selected={section} select={selectSection} run={(item, data) => {

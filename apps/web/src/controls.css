@@ -287,11 +287,11 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
 }
 
 /* Keep the current destination visible when keyboard focus moves to a sibling. */
-:is(.catalog-tabs, .home-bar > nav, .start-bar > nav, .mm-settings-sidebar, .space-options, .library-drawer) {
+:is(.catalog-tabs, .home-bar > nav, .start-bar > nav, .mm-settings-sidebar, .library-drawer) {
   --nav-current-bg: var(--mm-btn-primary-bg);
   --nav-current-fg: var(--mm-btn-primary-fg);
 }
-:is(.catalog-tabs, .home-bar > nav, .start-bar > nav, .mm-settings-sidebar, .space-options, .library-drawer):is(:has(:focus-visible), [data-gamepad] :focus-within) {
+:is(.catalog-tabs, .home-bar > nav, .start-bar > nav, .mm-settings-sidebar, .library-drawer):is(:has(:focus-visible), [data-gamepad] :focus-within) {
   --nav-current-bg: var(--mm-surface-3);
   --nav-current-fg: var(--mm-ink);
 }
@@ -316,19 +316,12 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   color: var(--mm-btn-primary-fg); --nav-face: var(--mm-btn-primary-bg);
   outline: 2px solid transparent; outline-offset: -2px;
 }
-.space-options > button {
-  flex: none; padding-inline: var(--mm-space-md); white-space: nowrap;
-  background-color: transparent; color: var(--mm-ink-secondary);
-}
-.space-options > button:hover { background-color: var(--mm-surface-2); color: var(--mm-ink); }
-.space-options > button:is([aria-checked=true], [aria-pressed=true], [aria-current=page]),
 .mm-settings-sidebar .mm-settings-tab[aria-current=page],
 .start-bar > nav .mm-pill-btn[aria-current=page],
 .library-drawer button[aria-current=page] {
   background-color: var(--nav-current-bg); color: var(--nav-current-fg);
 }
 
-.space-options > button:is(:focus-visible, [data-gamepad] :focus),
 .mm-settings-sidebar .mm-settings-tab:is(:focus-visible, [data-gamepad] :focus),
 .library-drawer :is(button, summary):is(:focus-visible, [data-gamepad] :focus),
 .mm-topbar :is(.mm-brand-capsule-home, .mm-brand-capsule-peer, .mm-pill-btn):is(:focus-visible, [data-gamepad] :focus) {

@@ -4,7 +4,7 @@
 .workspace header, .workspace nav, .workspace form, .workspace-actions, .workspace-row { display: flex; align-items: center; gap: 6px; }
 .workspace header, .workspace nav, .workspace > form { flex: none; padding: 8px 12px; }
 .workspace nav { overflow-x: auto; padding-top: 0; scrollbar-width: thin; }
-.workspace button:not(:where(.primary, .secondary, .choice-menu button, .space-options button, .catalog-tabs button, .list-tools button)) {
+.workspace button:not(:where(.primary, .secondary, .choice-menu button, .catalog-tabs button, .list-tools button)) {
   border-radius: var(--control-radius); padding: var(--mm-space-sm) var(--mm-space-md); font-size: var(--control-font);
   font-weight: 500; background-color: var(--mm-surface-2); flex: none; white-space: nowrap;
 }

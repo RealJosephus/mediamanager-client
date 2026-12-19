@@ -3692,6 +3692,73 @@ test('history and address suggestions restore the deleted visit without obscurin
   assert.deepEqual(errors, []);
 });
 
+test('browser links open in the background without losing filters, folders or address drafts', async t => {
+  const { page, button, address, errors } = await openNativeWorkspace(t, 6);
+  await page.setViewportSize({ width: 1160, height: 660 });
+  const tabs = page.locator('.browser-tabs [role=tab]');
+  const focused = page.locator(':focus');
+  await page.keyboard.press('Control+h');
+  const filter = page.locator('.browser-filter input');
+  await filter.fill('Clip 2');
+  const row = page.locator('.browser-records .record-open');
+  await page.waitForFunction(() => document.querySelectorAll('.browser-records .record-open').length === 1);
+  await row.click({ button: 'middle' });
+  await tabs.nth(1).waitFor();
+  await row.click({ modifiers: ['Control'] });
+  await tabs.nth(2).waitFor();
+  assert.equal(await filter.inputValue(), 'Clip 2');
+  assert.equal(await row.getAttribute('aria-description'), 'https://film.example/clip/2');
+  await filter.fill('');
+  await page.keyboard.press('Escape');
+  await filter.waitFor({ state: 'detached' });
+
+  await address.fill('https://radio.example/listen');
+  await address.press('Enter');
+  await page.locator('.space-bar [data-symbol=reload]:enabled').waitFor();
+  await page.keyboard.press('Control+d');
+  const editor = page.locator('.bookmark-editor');
+  await editor.locator('input').first().fill('Radio Archive');
+  await editor.locator('input').last().fill('Weekend');
+  await editor.locator('button[type=submit]').click();
+  await editor.waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+Shift+b');
+  const bookmark = page.locator('.bookmark-bar .record-menu > button').filter({ hasText: 'Radio Archive' });
+  await bookmark.click({ button: 'middle' });
+  await button('Tabs (4)').waitFor();
+  const menu = page.locator('.record-actions');
+  await bookmark.click({ button: 'right' });
+  await menu.getByRole('button', { name: 'Edit bookmark', exact: true }).click();
+  await editor.locator('input').first().and(focused).waitFor();
+  assert.ok((await editor.boundingBox()).x < (await bookmark.boundingBox()).x + 60);
+  await page.keyboard.press('Escape');
+  await bookmark.and(focused).waitFor();
+  await bookmark.press('Shift+F10');
+  await menu.waitFor();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'detached' });
+
+  await page.keyboard.press('Control+t');
+  const folders = page.locator('.space-start .record-folders .choice-trigger');
+  await folders.click();
+  await page.getByRole('option', { name: 'Weekend', exact: true }).click();
+  await folders.filter({ hasText: 'Weekend' }).waitFor();
+  const clip = page.getByRole('option', { name: 'Clip 1', exact: true });
+  assert.equal(await clip.count(), 0);
+  await address.fill('clip');
+  await clip.click({ modifiers: ['Control'] });
+  await button('Tabs (6)').waitFor();
+  await address.and(focused).waitFor();
+  await page.mouse.click(48, 390);
+  await folders.filter({ hasText: 'Weekend' }).waitFor();
+  assert.equal(await address.inputValue(), 'clip');
+  await page.keyboard.press('Control+l');
+  await clip.waitFor();
+  await address.press('Escape');
+  assert.equal(await address.inputValue(), '');
+  await folders.filter({ hasText: 'Weekend' }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('new tabs and settings share the navigation toolbar with web pages', async t => {
   const { page, button, address, errors } = await openNativeWorkspace(t, 3);
   const toolbar = page.getByRole('toolbar', { name: 'Browser' });
@@ -3708,6 +3775,25 @@ test('new tabs and settings share the navigation toolbar with web pages', async 
     assert.equal(await address.inputValue(), '');
     await button('More').waitFor();
   }
+  await page.setViewportSize({ width: 654, height: 500 });
+  await address.fill('film.example');
+  await toolbar.getByRole('option', { name: 'Clip 1', exact: true }).waitFor();
+  await page.waitForFunction(() => {
+    const path = document.querySelector('.space-bar .address-path');
+    const panel = path?.closest('.address-suggestions').getBoundingClientRect();
+    return panel && panel.left >= 0 && panel.right <= innerWidth && path.clientWidth >= path.scrollWidth;
+  });
+  await page.setViewportSize({ width: 1180, height: 168 });
+  await address.press('ArrowDown');
+  await address.press('Shift+Delete');
+  await button('Undo').waitFor();
+  await page.waitForFunction(() => {
+    const row = document.querySelector('.address-result [aria-selected=true]')?.getBoundingClientRect();
+    const undo = document.querySelector('.history-undo button')?.getBoundingClientRect();
+    return row && undo && row.bottom <= innerHeight && row.right <= undo.left && undo.bottom <= innerHeight;
+  });
+  await button('Undo').click();
+  await toolbar.getByRole('option', { name: 'Clip 1', exact: true }).waitFor();
   await page.setViewportSize({ width: 1180, height: 740 });
   await page.getByRole('tab', { name: 'New tab', selected: true }).waitFor();
   assert.equal(await page.getByRole('textbox').count(), 1);

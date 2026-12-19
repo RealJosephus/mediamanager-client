@@ -180,11 +180,14 @@
 }
 .workspace[data-short] .address-editor:not(.inline) .address-suggestions:has(.history-undo) { display: contents; }
 .workspace[data-short] .address-editor:not(.inline) .address-scroll { grid-row: 2; grid-column: 1 / -1; }
-.workspace[data-short] .address-editor:not(.inline) .history-undo { align-self: center; padding: 0; margin: 0; }
-.workspace[data-short] .address-editor:not(.inline) .history-undo > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.workspace[data-short] .address-editor.inline .address-suggestions:has(.history-undo) {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr); gap: var(--mm-space-sm);
+}
+.workspace[data-short] .address-editor .history-undo { align-self: center; padding: 0; margin: 0; }
+.workspace[data-short] .address-editor .history-undo > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .workspace[data-short] .address-suggestions .address-matches [role=option] { padding-block: 5px; }
 @media (max-width: 389px) {
-  .workspace[data-short] .address-editor:not(.inline) .history-undo button {
+  .workspace[data-short] .address-editor .history-undo button {
     display: grid; place-items: center; width: 44px; padding: 0;
   }
   .workspace[data-short] .address-suggestions .history-undo button span { display: none; }

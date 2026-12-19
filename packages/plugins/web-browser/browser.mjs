@@ -635,7 +635,7 @@ export async function openWorkspace(_values, context) {
       case 'background':
         if (offerScript(data.url)) break;
         await open(data.url, pageId(), true);
-        show();
+        if (panel === 'context') show();
         break;
       case 'private': {
         if (!engine.privateProfiles) throw workspaceMessage(tr('privateUnavailable'));

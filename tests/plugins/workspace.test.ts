@@ -211,6 +211,10 @@ test('bookmark edits return to the page or the original filtered folder and reje
     await session.executeAction('panel', { name: 'bookmarks' });
     await session.executeAction('folder', { name: 'Cinema' });
     await session.executeAction('filter', { query: 'Film' });
+    const background = await session.executeAction('background', { url });
+    assert.equal(background.controls?.chrome?.activeSheet, 'bookmarks');
+    assert.equal(background.searchQuery, 'Film');
+    assert.ok(background.controls?.panel?.actions.some(action => action.label === 'Cinema' && action.pressed));
     const edit = await session.executeAction('edit', { id });
     assert.equal(edit.controls?.chrome?.back?.label, 'Back to bookmarks');
     const edited = await session.executeAction('bookmark', { title: 'Film 2', url, folder: 'Cinema' });
