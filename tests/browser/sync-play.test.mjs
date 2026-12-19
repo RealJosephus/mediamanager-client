@@ -85,6 +85,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
           requests.push({ route, body });
           if (route === '/Users/Me') return json({ Id: user, Policy: { SyncPlayAccess: canCreate ? 'CreateAndJoinGroups' : 'JoinGroups' } });
           if (route === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Movie,Series,Episode') {
+            if (url.searchParams.get('SearchTerm') === 'empty') return json({ Items: [], TotalRecordCount: 0 });
             if (++searchAttempts === 1) return json({}, 503);
             return json({ Items: [movie, show, earlier, episode], TotalRecordCount: 4 });
           }
@@ -203,19 +204,28 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await page.setViewportSize({ width: 568, height: 488 });
   await keyboardInset(page, 320);
   const search = drawer.getByLabel('Search movies, shows and episodes');
+  const checkFeedback = selector => page.waitForFunction(selector => {
+    const root = document.querySelector('.room-drawer');
+    const input = root.querySelector('input[type=search]');
+    const notice = root.querySelector('.room-queue ' + selector);
+    return input === document.activeElement && input.getBoundingClientRect().top >= root.querySelector('header').getBoundingClientRect().bottom
+      && notice?.getBoundingClientRect().bottom <= 168;
+  }, selector);
+  await search.fill('empty');
+  await search.press('Enter');
+  const clear = drawer.getByRole('button', { name: 'Clear search', exact: true });
+  await clear.waitFor();
+  await checkFeedback('.mm-empty-state');
+  await clear.click();
+  await search.and(page.locator(':focus')).waitFor();
+  assert.equal(await search.inputValue(), '');
   await search.fill('film');
   await search.press('Enter');
   const queueError = drawer.locator('.room-queue').getByRole('alert');
   const retry = queueError.getByRole('button', { name: 'Retry' });
   await retry.waitFor();
   assert.equal(await search.inputValue(), 'film');
-  await page.waitForFunction(() => {
-    const root = document.querySelector('.room-drawer');
-    const input = root.querySelector('input[type=search]');
-    const notice = root.querySelector('.room-queue [role=alert]');
-    return input === document.activeElement && input.getBoundingClientRect().top >= root.querySelector('header').getBoundingClientRect().bottom
-      && notice.getBoundingClientRect().bottom <= 168;
-  });
+  await checkFeedback('[role=alert]');
   await retry.press('Enter');
   const series = drawer.getByRole('button', { name: 'Choose episodes of Film school' });
   const addEpisode = code => drawer.getByRole('button', { name: 'Add Film school · ' + code + ' · Framing to the group queue', exact: true });

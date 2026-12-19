@@ -242,7 +242,7 @@ function RoomControls({ room, view, seed, close, starting, feedback }: {
           submitDisabled={view.searching || !view.term.trim()} />
       </form>
       {view.show && <LibraryHeading dialog title={view.show.title} action={{ ref: back, label: t('library:groupResults'), run: view.backToResults }} />}
-      {view.results && <ul ref={results} onKeyDown={moveMenuFocus}>{view.results.entries.map((entry, index) => {
+      {!!view.results?.entries.length && <ul ref={results} onKeyDown={moveMenuFocus}>{view.results.entries.map((entry, index) => {
         const series = entry.kind === 'series', { label, title, detail } = syncItemAction(entry, !!view.show);
         return <li key={entry.id}>
           <ListOption icon={cardIcon[entry.kind]} action={series ? 'chevron-right' : 'plus'} label={title} detail={detail}

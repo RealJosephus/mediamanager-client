@@ -66,6 +66,17 @@
 .room-drawer[data-short] .room-queue .catalog-notice { padding-block: 4px; }
 .room-drawer[data-short] .mm-empty-state[role] { margin-block: 4px; }
 .room-drawer[data-short] .mm-empty-state > svg { display: none; }
+:is(.room-drawer[data-short], .room-drawer[data-obscured], .room-drawer .player-drawer) .room-queue .mm-empty-state {
+  margin: 0; padding: 0; gap: var(--mm-space-xs); align-items: center; justify-items: start;
+  grid-template-columns: minmax(0, 1fr) fit-content(45%); text-align: start;
+}
+:is(.room-drawer[data-short], .room-drawer[data-obscured], .room-drawer .player-drawer) .room-queue .mm-empty-state > svg { display: none; }
+:is(.room-drawer[data-short], .room-drawer[data-obscured], .room-drawer .player-drawer) .room-queue .mm-empty-state > strong {
+  font-size: 14px; line-height: 1.25;
+}
+:is(.room-drawer[data-short], .room-drawer[data-obscured], .room-drawer .player-drawer) .room-queue .mm-empty-state > button {
+  min-width: 0; margin: 0; padding-inline: var(--mm-space-sm); white-space: normal;
+}
 .room-drawer .room-queue > button { min-height: var(--tap-target); overflow-wrap: anywhere; white-space: normal; }
 .room-drawer .room-minimize { display: none; }
 .room-drawer .native-library-playback .room-minimize { display: inline-grid; margin-inline-start: auto; }
