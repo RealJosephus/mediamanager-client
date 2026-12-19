@@ -704,6 +704,10 @@ test('switches between movie versions with independent resume positions and chap
   }
   const sheet = PNG.sync.write(grid);
   const saved = new Map([[primaryId, 0], [extendedId, 150000000]]);
+  const livingRoom = { Id: 'receiver', DeviceId: 'tv', DeviceName: 'Living room', UserId: user, ServerId: 'film-server',
+    SupportsRemoteControl: true, PlayableMediaTypes: ['Video'], NowPlayingItem: { Id: primaryId, Name: 'Dual Cut', RunTimeTicks: 350000000 },
+    PlayState: { IsPaused: false, CanSeek: true, PositionTicks: 200000000 } };
+  let receivers = [], scan;
   const requests = [];
   let unavailableCut;
   let negotiations = 0;
@@ -774,9 +778,12 @@ test('switches between movie versions with independent resume positions and chap
       });
     } else if (url.pathname === '/media/Sessions') {
       assert.equal(url.searchParams.get('controllableByUserId'), user);
-      json(200, [{ Id: 'receiver', DeviceId: 'tv', DeviceName: 'Living room', UserId: user, ServerId: 'film-server',
-        SupportsRemoteControl: true, PlayableMediaTypes: ['Video'], NowPlayingItem: { Id: primaryId, Name: 'Dual Cut', RunTimeTicks: 350000000 },
-        PlayState: { IsPaused: false, CanSeek: true, PositionTicks: 200000000 } }]);
+      if (scan) {
+        scan.reads++;
+        await scan.promise;
+        return json(503, {});
+      }
+      json(200, receivers);
     } else if (url.pathname.startsWith('/media/Sessions/receiver/Playing')) {
       assert.equal(req.method, 'POST');
       res.writeHead(204).end();
@@ -809,6 +816,38 @@ test('switches between movie versions with independent resume positions and chap
 
   await page.getByRole('button', { name: 'Play on another device' }).click();
   const receiver = page.getByRole('dialog', { name: 'Play on another device' });
+  await receiver.getByText('No receivers available.').waitFor();
+  const refresh = receiver.getByRole('button', { name: 'Refresh devices' });
+  scan = { ...Promise.withResolvers(), reads: 0 };
+  await refresh.press('Enter');
+  await receiver.getByText('Looking for devices…').waitFor();
+  assert.equal(await receiver.locator('button[aria-busy=true]:focus').isDisabled(), true);
+  await page.keyboard.press('Enter');
+  scan.resolve();
+  await receiver.getByText('Could not refresh devices.').waitFor();
+  assert.equal(scan.reads, 1);
+  scan = undefined;
+
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 460 });
+  receivers = [livingRoom, ...['Upstairs', 'Study'].map(name =>
+    ({ ...livingRoom, Id: name, DeviceId: name, DeviceName: name }))];
+  await receiver.getByRole('button', { name: 'Retry' }).press('Enter');
+  const study = receiver.getByRole('region', { name: 'Study' });
+  await study.waitFor();
+  // The target drops off the server between the last scan and the command's session check.
+  receivers.pop();
+  await study.getByRole('button', { name: 'Pause' }).press('Enter');
+  await study.waitFor({ state: 'detached' });
+  await receiver.getByText('Could not send this request.', { exact: false }).waitFor();
+  assert.ok(await refresh.evaluate(button => {
+    const box = button.getBoundingClientRect();
+    return button === document.activeElement && button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }));
+  receivers = [livingRoom];
+  await refresh.press('Enter');
+  await receiver.getByRole('region', { name: 'Upstairs' }).waitFor({ state: 'detached' });
+  await page.setViewportSize(viewport);
   await receiver.getByRole('heading', { name: 'Living room' }).waitFor();
   const transport = receiver.locator('.inline-transport');
   const geometry = () => transport.locator('button').evaluateAll(nodes => nodes.map(button => {

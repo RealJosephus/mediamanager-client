@@ -1,11 +1,12 @@
-import { message as localText } from '@mediamanager/i18n';
+import { formatPlaybackTime, message as localText } from '@mediamanager/i18n';
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
-import { formatPlaybackTime } from '@mediamanager/i18n';
 import type { DeviceTransport, LibraryMovie, PlaybackDevice } from '@mediamanager/app-state/library';
 import type { Preselection } from '@mediamanager/app-state/video';
 import type { openLibrarySource } from './library-source';
 import { skipTarget } from '@mediamanager/host-core/player-osd';
 import { InlineTransport, PlaybackStart } from './playback-buttons';
+import { EmptyState, LoadButton } from './empty-state';
+import { focusAndReveal } from './gamepad-navigation';
 import { IconButton } from './library-heading';
 import { Icon } from './icon';
 import { Modal } from './modal';
@@ -37,12 +38,14 @@ export function DevicePlayback({ showLabel, ...props }: Props & { showLabel?: bo
 export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
   const slot = movie.slotId!;
   const [devices, update] = useState<PlaybackDevice[]>();
+  const [refreshing, setRefreshing] = useState(true);
   const [busy, setBusy] = useState(false);
   const [failed, fail] = useState(false);
   const [notice, setNotice] = useState<{ sent: string } | 'error'>();
   const [retry, refresh] = useState(0);
   const revision = useRef(0);
   const sending = useRef(false);
+  const readNow = useRef<() => void>(null);
   const reload = useRef<HTMLButtonElement>(null);
   const restore = useRef<HTMLElement | null>(null);
 
@@ -50,9 +53,9 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
     const section = restore.current;
     restore.current = null;
     if (!section || document.activeElement !== document.body) return;
-    const target = section.isConnected && (section.querySelector<HTMLButtonElement>('.inline-toggle') ??
-      section.querySelector<HTMLButtonElement>('.start'));
-    (target || reload.current)?.focus({ preventScroll: true });
+    const target = section.isConnected ? section.querySelector<HTMLButtonElement>('.inline-toggle') ??
+      section.querySelector<HTMLButtonElement>('.start') : reload.current;
+    if (target) focusAndReveal(target);
   }, [devices]);
 
   useEffect(() => {
@@ -63,9 +66,14 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let reading = false;
     const generation = ++revision.current;
     async function read() {
-      if (!sending.current && !document.hidden) {
+      // A manual refresh can join a background poll already in flight.
+      if (reading || sending.current || revision.current !== generation) return;
+      clearTimeout(timer);
+      if (!document.hidden) {
+        reading = true;
         try {
           const values = await source.call('playbackDevices', slot);
           if (revision.current === generation) {
@@ -76,15 +84,20 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
             update(values); fail(false);
           }
         } catch { if (revision.current === generation) fail(true); }
+        finally {
+          reading = false;
+          if (revision.current === generation) setRefreshing(false);
+        }
       }
       if (revision.current === generation) timer = setTimeout(read, 5000);
     }
+    readNow.current = read;
     void read();
-    return () => { ++revision.current; clearTimeout(timer); };
+    return () => { readNow.current = null; ++revision.current; clearTimeout(timer); };
   }, [source, slot, retry]);
 
   async function send(device: PlaybackDevice, command: DeviceTransport | number) {
-    if (sending.current) return;
+    if (sending.current || refreshing || failed) return;
     sending.current = true;
     const generation = ++revision.current;
     setBusy(true);
@@ -103,28 +116,29 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
     }
   }
 
-  const status = failed ? localText('library:deviceRefresh') : !devices ? localText('library:searchingDevices') :
-    !devices.length ? localText('library:noReceivers') : notice === 'error' ? localText('library:castError') :
-      notice && localText('library:requestSent', { name: notice.sent });
+  const error = !refreshing && (failed || notice === 'error');
+  const status = refreshing ? localText('library:searchingDevices') : failed ? localText('library:deviceRefresh') :
+    notice === 'error' ? localText('library:castError') : notice && localText('library:requestSent', { name: notice.sent });
+  const pending = busy || refreshing || failed;
   return <>
-    <div className="receiver-source">
+    <div className="receiver-source" data-failed={failed || undefined}>
       <p><bdi>{movie.title}</bdi>
-        <span role="status" data-error={failed || notice === 'error' || undefined} title={status || server}>{status || <bdi>{server}</bdi>}</span>
+        {!!devices?.length && <span role="status" data-error={error || undefined}>{status || <bdi title={server}>{server}</bdi>}</span>}
       </p>
-      <IconButton icon="reload" ref={reload} label={localText('library:refreshDevices')} aria-disabled={busy}
-        onClick={() => { setNotice(undefined); refresh(value => value + 1); }} />
+      <LoadButton compactIcon="reload" ref={reload} label={localText(failed ? 'common:retry' : 'library:refreshDevices')}
+        disabled={busy} pending={refreshing} load={() => { setNotice(undefined); setRefreshing(true); readNow.current?.(); }} />
     </div>
-    {!devices?.length && (devices || failed) && <p>{localText('library:castHelp')}</p>}
+    {!devices?.length && <EmptyState icon={error ? 'warning' : 'tv'}
+      title={status || localText('library:noReceivers')} hint={error || failed ? undefined : localText('library:castHelp')} />}
     {devices?.map(device => {
       const current = device.playing;
-      const title = current?.title;
-      return <section key={device.id}>
-        <h3><bdi>{device.name}</bdi>{device.client && <> · <bdi>{device.client}</bdi></>}</h3>
-        <PlaybackStart resume={resume} pending={busy || failed} start={restart => void send(device, restart ? 0 : resume)} />
+      return <section key={device.id} aria-label={device.name}>
+        <h3><bdi>{device.name}</bdi>{device.client && <small dir="auto">{device.client}</small>}</h3>
+        <PlaybackStart resume={resume} pending={pending} start={restart => void send(device, restart ? 0 : resume)} />
         {current && <>
-          <p><bdi>{title}</bdi> · <bdi dir="ltr">{formatPlaybackTime(current.position)}
+          <p className="receiver-playing"><bdi>{current.title}</bdi><bdi dir="ltr">{formatPlaybackTime(current.position)}
             {!!current.duration && <> / {formatPlaybackTime(current.duration)}</>}</bdi></p>
-          <ReceiverTransport key={current.itemId} current={current} pending={busy || failed} send={command => void send(device, command)} />
+          <ReceiverTransport key={current.itemId} current={current} pending={pending} send={command => void send(device, command)} />
         </>}
       </section>;
     })}
