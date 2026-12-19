@@ -1061,9 +1061,9 @@ dialog.search-filter[data-short] .anchored-popover-head { padding-block: 8px; }
 .home-row[data-discovery="trending"] :is(h2, .trend-window) { flex: none; max-width: 100%; }
 .home-row[data-discovery] .card-caption > small { font-size: 12px; }
 .catalog-alphabet { position: fixed; inset-inline-end: max(8px, var(--side-right)); top: calc(64px + var(--bar-top));
-  bottom: calc(36px + var(--bar-bottom)); display: grid; gap: 0; z-index: 4; width: 28px;
+  bottom: calc(36px + var(--bar-bottom)); display: grid; gap: 0; z-index: 4; width: 32px;
   padding: 4px 2px; border-radius: 9999px; background: color-mix(in srgb, var(--mm-surface-1) 88%, transparent); border: 1px solid var(--mm-hairline, #262628); }
-.catalog-alphabet button { font-size: 11px; font-weight: 650; border-radius: 9999px; color: var(--color-secondary-ink); }
+.catalog-alphabet button { font-size: 12px; font-weight: 650; border-radius: 9999px; color: var(--color-secondary-ink); }
 .catalog-alphabet button[aria-pressed=true] { background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); }
 @media (hover: hover) {
   .catalog-alphabet button:hover:not([aria-pressed=true]) { color: var(--mm-ink); background: var(--mm-surface-3); }

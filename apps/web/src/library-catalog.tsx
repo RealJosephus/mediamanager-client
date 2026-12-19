@@ -15,7 +15,7 @@ import { breakpoints, chrome, mediaGrid } from '@mediamanager/design-tokens';
 import { isPersonalMediaSlot } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
-import { Children, Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { Children, Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { BrowseAsList, CardButton, CatalogEmptyState, SkeletonCard, type CatalogActions } from './catalog-card';
 import { CatalogTabs } from './catalog-rail';
 import { focusAndReveal, moveInGrid } from './gamepad-navigation';
@@ -221,7 +221,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const applied = catalogFilters(filters, t);
   const { shape: layout, size, change } = useCatalogLayout(tab, first?.defaultViewShape);
   const [letter, jump] = useState<string>();
-  const viewButton = useRef<HTMLButtonElement>(null), indexButton = useRef<HTMLButtonElement>(null);
+  const viewButton = useRef<HTMLButtonElement>(null), indexControl = useRef<HTMLElement>(null);
   const [popup, open] = useState<'view' | 'filters' | 'alphabet'>();
   const [failed, setFailed] = useState(false);
   const items = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null);
@@ -311,6 +311,27 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   // Only the desktop gutter has room for a rail outside the cards and toolbar.
   const indexRail = indexVisible && !sheet && dimensions.width >= breakpoints.expanded &&
     dimensions.height > alphabet.length * 24 + 120 && popup !== 'alphabet';
+  // The letter picker becomes a permanent rail when the window is large enough.
+  const restoreIndex = useRef(false);
+  const bindIndex = useCallback((node: HTMLElement | null) => {
+    if (!node) return;
+    indexControl.current = node;
+    return () => {
+      restoreIndex.current = node.matches(':focus-within, [aria-expanded=true]');
+      indexControl.current = null;
+    };
+  }, []);
+  function indexTarget() {
+    const node = indexControl.current;
+    return node?.matches('button') ? node : node?.querySelector<HTMLButtonElement>('button[aria-pressed=true]') ?? node?.querySelector('button');
+  }
+  useLayoutEffect(() => {
+    if (!restoreIndex.current) return;
+    restoreIndex.current = false;
+    if (!foreground || document.activeElement !== document.body) return;
+    const target = indexTarget();
+    if (target) focusAndReveal(target);
+  }, [indexRail, indexVisible, foreground]);
   const { columns, rows, style, viewport } = browseLayout(dimensions, shape, size, resultShapes);
   // Keep relevance order. A widescreen result should only affect artwork
   // on its own row, never turn an entire page of portraits into thumbnails.
@@ -374,6 +395,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     jump(value); open(undefined);
     if (indexRail) items.current?.scrollIntoView({ block: 'start' });
   };
+  const letters = (indexRail || popup === 'alphabet') && alphabet.map(value =>
+    <button type="button" key={value} aria-pressed={letter === value} onClick={() => pickLetter(value)}>{value}</button>);
   const count = pages.entries.length ? catalogCount(pages.entries.length, t, pages.total)
     : loading ? t('library:loading') : undefined;
   const unavailable = search && !link ? home.failed.filter(slot => scope.selected.includes(slot.slotId)) : [];
@@ -388,14 +411,14 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     if (tab !== value) { setTab(value); filter({}); jump(undefined); }
   }
   function resetFilters() {
-    (filterButton.current ?? indexButton.current)?.focus({ preventScroll: true });
+    (filterButton.current ?? indexTarget())?.focus({ preventScroll: true });
     if (search) exclude(defaultSearchExclusions);
     else { filter({}); jump(undefined); }
   }
   const summary = !search && <div className="catalog-summary">
     {count && <span title={count}>{count}</span>}
     {letter && index === 'filter' && <button className="secondary" aria-label={t('catalog:clear') + ' ' + letter}
-      onClick={() => { indexButton.current?.focus({ preventScroll: true }); jump(undefined); }}>
+      onClick={() => { indexTarget()?.focus({ preventScroll: true }); jump(undefined); }}>
       {letter}<Icon name="close" size={16} /></button>}
   </div>;
   return <section className="catalog-view" aria-busy={waitingForDownloads || undefined} style={viewport}
@@ -475,7 +498,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
             {!pages.mixed && <button aria-label={t('catalog:descending')} title={t('catalog:order')} aria-pressed={descending}
               onClick={() => { order(sort, !descending); jump(undefined); }}><Icon name="sort-descending" size={18} /></button>}
           </div>}
-          {indexVisible && !indexRail && <button ref={indexButton} title={t('catalog:alphabet')} aria-haspopup="dialog"
+          {indexVisible && !indexRail && <button ref={bindIndex} title={t('catalog:alphabet')} aria-haspopup="dialog"
             aria-expanded={popup === 'alphabet'} onClick={() => open('alphabet')}>A–Z</button>}
           {canFilter && <button ref={filterButton} aria-label={t('catalog:filter')} title={t('catalog:filter')}
             aria-expanded={popup === 'filters'} data-active={!!applied.length || undefined} onClick={() => open('filters')}>
@@ -494,10 +517,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
           }} data-condition={key}><bdi>{label}</bdi><Icon name="close" size={15} /></button>)}
         {applied.length > 1 && !!pages.entries.length && <button type="button" onClick={resetFilters}>{t('catalog:reset')}</button>}
       </div>}
-      {indexRail && <nav className="catalog-alphabet" aria-label={t('catalog:alphabet')}>
-        {alphabet.map(value => <button key={value} ref={letter === value ? indexButton : undefined}
-          aria-pressed={letter === value} onClick={() => pickLetter(value)}>{value}</button>)}
-      </nav>}
+      {indexRail && <nav ref={bindIndex} className="catalog-alphabet" aria-label={t('catalog:alphabet')}
+        data-choice-grid="" onKeyDown={moveInGrid}>{letters}</nav>}
     </>}
     {(pages.previous.length > 0 || pages.loadingPrevious) && <LoadButton ref={previous} label={t('home:previous')}
       pending={pages.loadingPrevious} disabled={loading && !pages.loadingPrevious} load={() => request(pages.loadPrevious, previous.current)} />}
@@ -555,8 +576,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     })}
     {!pages.mixed && (pages.more.length > 0 || pages.loadingMore) && <LoadButton ref={next} label={t('home:more')}
       pending={pages.loadingMore} disabled={loading && !pages.loadingMore} load={() => request(pages.loadMore)} />}
-    {popup === 'alphabet' && <AnchoredPopover trigger={indexButton} align="end" title={t('catalog:alphabet')} onClose={() => open(undefined)}>
-      <div className="alphabet-grid">{alphabet.map(value => <button key={value} aria-pressed={letter === value} onClick={() => pickLetter(value)}>{value}</button>)}</div>
+    {popup === 'alphabet' && <AnchoredPopover trigger={indexControl} choiceGrid align="end" title={t('catalog:alphabet')} onClose={() => open(undefined)}>
+      <div className="alphabet-grid">{letters}</div>
     </AnchoredPopover>}
     {popup === 'view' && <AnchoredPopover className="catalog-view-popover" width={256} trigger={viewButton} align="end" title={t('catalog:view')} hideHeader onClose={() => open(undefined)}>
       <ChoiceMenu<SourceCardShape> label={t('catalog:view')} value={shape}

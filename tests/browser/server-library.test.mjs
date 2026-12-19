@@ -3040,10 +3040,25 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
     }));
   }
   await indexPicker.click();
+  const letterFocus = value => page.locator('.alphabet-grid button:focus, .catalog-alphabet button:focus')
+    .filter({ hasText: new RegExp('^' + value + '$') }).waitFor();
+  await letterFocus('#');
+  await page.keyboard.press('ArrowRight');
+  await letterFocus('A');
   await page.locator('.alphabet-grid').getByRole('button', { name: 'D', exact: true }).click();
   await page.locator('.catalog-grid[aria-busy=false]').waitFor();
   assert.ok(await indexPicker.evaluate(node => node.matches(':focus')));
+  await indexPicker.press('Enter');
+  await letterFocus('D');
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.keyboard.press('Escape');
+  await page.locator('.catalog-alphabet button[aria-pressed=true]:focus').waitFor();
+  await page.keyboard.press('ArrowDown');
+  await letterFocus('E');
+  await page.keyboard.press('End');
+  await letterFocus('Z');
   await page.setViewportSize({ width: 354, height: 760 });
+  await indexPicker.and(page.locator(':focus')).waitFor();
   const upcoming = tabs.getByRole('button', { name: 'Upcoming', exact: true });
   const firstTab = tabs.getByRole('button').first();
   await firstTab.press('End');

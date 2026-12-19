@@ -465,16 +465,15 @@ export function AnchoredPopover({ title, subtitle, header, headerAction, footer,
   useLayoutEffect(() => {
     const pane = body.current;
     if (!visible || !pane) return;
-    if (choiceGrid) return observeScrollEdges(pane);
-    if (!pane.firstElementChild?.matches('.mm-scope-menu')) return;
+    if (!choiceGrid && !pane.firstElementChild?.matches('.mm-scope-menu')) return;
     const stop = observeScrollEdges(pane);
-    const release = centerOnResize(pane, () => pane.querySelector('.mm-scope-item:focus'));
+    const release = centerOnResize(pane, () => pane.querySelector('button:focus'));
     return () => { release(); stop(); };
   }, [visible, choiceGrid]);
   // Let showModal focus the active destination directly, without flashing the first row.
   useLayoutEffect(() => {
     if (!visible) return;
-    const current = dialog.current?.querySelector<HTMLElement>('.mm-scope-item[data-active=true], .mm-settings-tab[aria-current=page], .library-drawer [aria-current=page], .anchored-popover-item[aria-current=page]') ??
+    const current = dialog.current?.querySelector<HTMLElement>('.mm-scope-item[data-active=true], .mm-settings-tab[aria-current=page], .library-drawer [aria-current=page], .anchored-popover-item[aria-current=page], [data-choice-grid] button[aria-pressed=true]:enabled') ??
       dialog.current?.querySelector<HTMLElement>('.library-drawer :is(button:enabled, summary), [data-choice-grid] button:enabled, .mm-scope-menu .mm-scope-item:enabled');
     current?.setAttribute('autofocus', '');
     return () => current?.removeAttribute('autofocus');
