@@ -22,13 +22,17 @@ if (chunk?.type !== 'chunk' || player.output.length !== 1 || chunk.imports.lengt
 }
 // Restrict both the adapter and the shared React component. No network,
 // storage, platform bridge, application bootstrap or service plugin code.
+export const sitePlayerFiles = [
+  'viewport-player.tsx', 'playback-info.tsx', 'setting-switch.tsx', 'core-player.tsx', 'osd-icon.tsx',
+  'player-rate.tsx', 'transport-gestures.ts', 'timeline-scrubber.tsx', 'played-frames.ts', 'element-observers.ts',
+];
 for (const name of Object.keys(chunk.modules)) {
   const id = name.replaceAll('\\', '/');
   if (id === 'rolldown:runtime' || id === '\0rolldown/runtime.js' || /\/node_modules\/(react|react-dom|scheduler)\//.test(id) ||
       /\/host-core\/osd\/[\w-]+\.mjs$/.test(id) ||
       /\/app-state\/src\/(?:(playback-levels|back-stack|timeline)\.ts|player-controls\.tsx)$/.test(id) ||
       /\/libmedia-custom\/src\/chapters\.ts$/.test(id) ||
-      /\/apps\/web\/src\/(viewport-player|playback-info|setting-switch|core-player|osd-icon|player-rate|transport-gestures|timeline-scrubber|played-frames)\.tsx?$/.test(id)) continue;
+      sitePlayerFiles.some(file => id.endsWith('/apps/web/src/' + file))) continue;
   throw Error('Unexpected dependency in the isolated player: ' + id);
 }
 export const sitePlayerSource = '((pluginLocale, pluginPlayerMessages, pluginNativeVideo) => {\n' + chunk.code + '\nreturn CorePlayer;\n})';

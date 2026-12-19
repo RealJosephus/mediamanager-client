@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import tailwind from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 import { rendererSource } from './viewport-renderer.mjs';
-import { sitePlayerSource } from '../../tools/viewport-player.mjs';
+import { sitePlayerFiles, sitePlayerSource } from '../../tools/viewport-player.mjs';
 // Bundle this workspace input with the config so a dev-server restart
 // also picks up changes to the shell's copy of the shared player styles.
 import { feedbackStyles } from '../../packages/host-core/osd/feedback.mjs';
@@ -86,9 +86,7 @@ export default defineConfig({
     async configureServer(server) {
       // These bundles are built outside Vite's normal module graph. Refresh
       // their digests and the isolated player together on a development edit.
-      const inputs = ['../../packages/plugins', '../../packages/host-core/osd', 'src/viewport-player.tsx',
-        'src/core-player.tsx', 'src/playback-info.tsx', 'src/setting-switch.tsx',
-        'src/transport-gestures.ts', 'src/timeline-scrubber.tsx', 'src/player-rate.tsx']
+      const inputs = ['../../packages/plugins', '../../packages/host-core/osd', ...sitePlayerFiles.map(file => 'src/' + file)]
         .map(path => join(server.config.root, path).replaceAll('\\', '/'));
       server.watcher.add(inputs);
       let restart: ReturnType<typeof setTimeout> | undefined;
