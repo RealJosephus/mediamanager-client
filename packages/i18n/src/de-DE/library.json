@@ -314,6 +314,7 @@
   "groupRepeatAll": "Alle wiederholen",
   "groupShuffle": "Warteschlange mischen",
   "groupWaitForMe": "Auf diesen Player warten",
+  "groupWaitHint": "Ist diese Option aus, können die anderen weiterschauen, ohne auf dieses Gerät zu warten.",
   "groupAdd": "{name} zur Gruppenwarteschlange hinzufügen",
   "groupRemove": "Entfernen",
   "deviceSignInPending": "Warten auf Freigabe",

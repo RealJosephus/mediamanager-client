@@ -314,6 +314,7 @@
   "groupRepeatAll": "전체 반복",
   "groupShuffle": "대기열 섞기",
   "groupWaitForMe": "이 플레이어 기다리기",
+  "groupWaitHint": "끄면 다른 참여자는 이 기기를 기다리지 않고 계속 시청할 수 있습니다.",
   "groupAdd": "그룹 대기열에 {name} 추가",
   "groupRemove": "삭제",
   "deviceSignInPending": "승인 대기 중",

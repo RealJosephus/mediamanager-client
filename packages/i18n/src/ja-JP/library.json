@@ -314,6 +314,7 @@
   "groupRepeatAll": "すべてリピート",
   "groupShuffle": "キューをシャッフル",
   "groupWaitForMe": "このプレーヤーを待つ",
+  "groupWaitHint": "オフにすると、他の参加者はこの端末を待たずに視聴を続けられます。",
   "groupAdd": "{name} をグループのキューに追加",
   "groupRemove": "削除",
   "deviceSignInPending": "承認待ち",

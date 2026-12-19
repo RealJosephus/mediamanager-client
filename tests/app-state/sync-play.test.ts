@@ -275,7 +275,29 @@ test('queue edits wait for matching occurrences, keep the decoder and time out w
   await frame({ ...queue, currentId: 'occurrence-2' });
   assert.equal(room.snapshot().currentId, 'occurrence-2');
   assert.equal(room.snapshot().error, undefined);
+  assert.ok(!requests.includes('ignoreWait'));
   assert.ok(!decoder?.active);
+});
+
+test('only reapply an opted-out wait on a confirmed refresh and show a rejected change', async t => {
+  const sent: boolean[] = [];
+  const { room, frame } = fixture({ async sendSyncAction(_slot, action) {
+    if (action.type !== 'ignoreWait') return;
+    sent.push(action.enabled);
+    if (sent.length > 1) throw new Error('request');
+  } });
+  t.after(() => room.close());
+  await room.join(group.groupId);
+  await frame({ type: 'joined', group });
+  await room.request({ type: 'ignoreWait', enabled: true });
+  assert.ok(room.snapshot().ignoreWait);
+  await room.refresh();
+  assert.deepEqual(sent, [true]);
+  await frame({ type: 'joined', group });
+  assert.deepEqual(sent, [true, true]);
+  assert.equal(room.snapshot().ignoreWait, false);
+  assert.equal(room.snapshot().error, 'request');
+  assert.equal(room.snapshot().awaiting, undefined);
 });
 
 test('a failed local decoder keeps leave available and a rejoin suggestion requires a current group listing', async t => {
@@ -286,13 +308,15 @@ test('a failed local decoder keeps leave available and a rejoin suggestion requi
   await frame({ type: 'joined', group });
   await frame(queue);
   const playback = room.snapshot().playback!;
-  playback.failed();
+  playback.failed('library:unsupported');
   assert.ok(!playback.active && owned());
   assert.equal(room.snapshot().error, 'playback');
+  assert.equal(room.snapshot().playbackProblem, 'library:unsupported');
   assert.equal(room.snapshot().group?.groupId, group.groupId);
   assert.equal(room.snapshot().group?.state, 'waiting');
   assert.ok(!requests.includes('leave'));
   await frame({ type: 'error', reason: 'not-member' });
+  assert.equal(room.snapshot().playbackProblem, undefined);
   assert.equal(room.snapshot().rejoinAvailable, false);
   await room.list();
   assert.ok(room.snapshot().rejoinAvailable);

@@ -42,7 +42,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   const queued = [{ ItemId: item, PlaylistItemId: occurrence }];
   let canCreate = false;
   let searchAttempts = 0, episodeAttempts = 0;
-  let listOffline = false, extraGroups = [];
+  let listOffline = false, extraGroups = [], unavailable = false;
   const group = { GroupId: groupId, GroupName: 'Screening', State: 'Idle', Participants: ['Alice', 'Bob'] };
   const requests = [];
   let serial = 0, connections = 0, peak = 0, created = false;
@@ -96,7 +96,8 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
           if (route === '/Users/' + user + '/Items/' + episode.Id) return json(episode);
           if (route === '/Users/' + user + '/Items') return json({ Items: [movie], TotalRecordCount: 1 });
           if (route === '/Users/' + user + '/Items/' + item) return json(movie);
-          if (route === '/Items/' + item + '/PlaybackInfo') return json({ PlaySessionId: (++serial).toString().padStart(32, 'f'),
+          if (route === '/Items/' + item + '/PlaybackInfo') return json(unavailable ? { MediaSources: [] } : {
+            PlaySessionId: (++serial).toString().padStart(32, 'f'),
             MediaSources: [{ Id: item, Container: 'webm', SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Codec: 'vp8', Index: 0 }] }] });
           if (route === '/GetUtcTime') {
             const now = new Date().toISOString();
@@ -416,7 +417,23 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await page.close();
   await until(() => connections === previousConnections + 1 && sockets.clients.size === 1);
   await reader.bringToFront();
+  await reader.setViewportSize({ width: 320, height: 568 });
+  unavailable = true;
   await reader.getByRole('button', { name: 'Join Screening' }).click();
+  const recovery = reader.locator('.room-recovery');
+  await recovery.getByRole('alert').filter({ hasText: 'There is no supported playback method for this version.' }).waitFor();
+  const waitSwitch = reader.getByRole('switch', { name: 'Wait for this player', exact: true });
+  assert.equal(await waitSwitch.count(), 1);
+  assert.ok(await recovery.evaluate(reachable));
+  const waits = count('SetIgnoreWait'), ready = count('Ready');
+  await waitSwitch.click();
+  await reader.getByRole('switch', { name: 'Wait for this player', checked: false }).waitFor();
+  unavailable = false;
+  await recovery.getByRole('button', { name: 'Retry' }).press('Enter');
+  await until(() => count('SetIgnoreWait') === waits + 2 && count('Ready') > ready);
+  await recovery.waitFor({ state: 'detached' });
+  assert.equal(await waitSwitch.getAttribute('aria-checked'), 'false');
+  assert.ok(await reader.locator('.room-drawer .stage').evaluate(reachable));
   await reader.getByRole('button', { name: 'Leave group' }).click();
   await reader.close();
   await until(() => sockets.clients.size === 0);

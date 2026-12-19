@@ -47,7 +47,7 @@ export function streamMetrics(stats?: SourceStreamStripStats, locale?: string): 
 
 export { mediaFailureCode } from './playback-recovery.ts';
 
-type PlaybackFailure = 'library:expired' | 'library:forbidden' | 'library:playbackLimit' | 'library:tunerBusy'
+export type PlaybackFailure = 'library:expired' | 'library:forbidden' | 'library:playbackLimit' | 'library:tunerBusy'
   | 'library:unsupported' | 'diagnostics:streamExpired' | 'diagnostics:networkFailed' | 'diagnostics:audioFailed'
   | 'diagnostics:videoFailed' | 'player:decoderFailed' | 'player:memoryUnavailable' | 'player:decoderUnavailable'
   | 'library:livePlaybackError' | 'library:playError' | { status: string };

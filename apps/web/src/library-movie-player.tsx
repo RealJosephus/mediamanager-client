@@ -568,7 +568,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         playMethod: stream?.playMethod, transcode: canRetry && stream ? retryTranscode(stream, problem) : undefined });
       setError(problem);
       setPhase('stopping'); setImmersive(false);
-      group?.failed();
+      group?.failed(problem);
       await stop(time).catch(() => {});
       if (mounted.current && !attempt.current) setPhase('idle');
     }

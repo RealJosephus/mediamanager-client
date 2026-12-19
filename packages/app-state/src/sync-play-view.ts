@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { message } from '@mediamanager/i18n';
 import type { SourceCardPage, SourceMediaCard, SourceSyncGroup, SyncAction, SyncQueueEntry } from '@mediamanager/plugin-sdk';
-import { mediaHeading } from './video.ts';
+import { mediaHeading, playbackFailure } from './video.ts';
 import type { LibraryMovie } from './library.ts';
 import type { SyncPlayRoom } from './sync-play.ts';
 
@@ -143,7 +143,7 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
       if (movie.slotId !== room.slotId) { playback.failed(); return; }
       names.current.set(playback.entry.itemId, mediaHeading(movie).text);
       setDetail({ revision: playback.revision, movie });
-    }, () => { if (active) playback.failed(); });
+    }, reason => { if (active) playback.failed(playbackFailure(reason)); });
     return () => { active = false; };
   }, [api, room, playback]);
 
@@ -215,6 +215,7 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
     nextResults: () => { if (!failedSearch && !searching && results?.next != null) void search(results.next, show); },
     visibleEntries, moreQueue: visibleEntries.length < state.entries.length, showMoreQueue: () => setQueueLimit(value => value + queuePageSize),
     repeatLabel: repeatLabels[state.repeat], cycleRepeat: () => send({ type: 'repeat', mode: nextRepeat[state.repeat] }),
-    refresh: refreshRoom, listFailed, error: state.group && state.error === 'request' ? 'library:groupUpdateFailed' as const
-      : state.error ? syncErrorLabel[state.error] : undefined };
+    refresh: refreshRoom, listFailed, playbackFailed: state.error === 'playback',
+    error: state.playbackProblem ?? (state.group && state.error === 'request' ? 'library:groupUpdateFailed' as const
+      : state.error ? syncErrorLabel[state.error] : undefined) };
 }

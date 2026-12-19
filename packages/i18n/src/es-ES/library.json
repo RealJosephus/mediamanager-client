@@ -314,6 +314,7 @@
   "groupRepeatAll": "Repetir todo",
   "groupShuffle": "Mezclar cola",
   "groupWaitForMe": "Esperar a este reproductor",
+  "groupWaitHint": "Si desactivas esta opción, los demás podrán seguir viendo el vídeo sin esperar a este dispositivo.",
   "groupAdd": "Añadir {name} a la cola del grupo",
   "groupRemove": "Quitar",
   "deviceSignInPending": "Esperando aprobación",

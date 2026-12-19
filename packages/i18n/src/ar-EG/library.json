@@ -314,6 +314,7 @@
   "groupRepeatAll": "تكرار الكل",
   "groupShuffle": "خلط قائمة الانتظار",
   "groupWaitForMe": "انتظار هذا المشغّل",
+  "groupWaitHint": "عند إيقاف هذا الخيار، يمكن للآخرين متابعة المشاهدة دون انتظار هذا الجهاز.",
   "groupAdd": "إضافة {name} إلى قائمة انتظار المجموعة",
   "groupRemove": "إزالة",
   "deviceSignInPending": "بانتظار الموافقة",

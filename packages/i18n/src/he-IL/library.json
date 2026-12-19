@@ -314,6 +314,7 @@
   "groupRepeatAll": "חזרה על הכול",
   "groupShuffle": "ערבוב התור",
   "groupWaitForMe": "המתנה לנגן זה",
+  "groupWaitHint": "כשהאפשרות כבויה, שאר המשתתפים יכולים להמשיך לצפות בלי להמתין למכשיר הזה.",
   "groupAdd": "הוספת {name} לתור הקבוצתי",
   "groupRemove": "הסרה",
   "deviceSignInPending": "בהמתנה לאישור",

@@ -4,7 +4,7 @@ import { ScrollView, TextInput, View } from 'react-native';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { LibraryMovie, LibraryStream } from '@mediamanager/app-state/library';
-import { subtitleTrackLabels } from '@mediamanager/app-state/video';
+import { playbackFailure, subtitleTrackLabels } from '@mediamanager/app-state/video';
 import type { GroupPlayback, SyncPlayRoom } from '@mediamanager/app-state/sync-play';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { syncItemAction, syncStateLabel, useSyncPlayView, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
@@ -52,13 +52,15 @@ export function SyncPlay({ hub, slot, seed, insets, close, api, room, visible, o
         <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{t(syncStateLabel[state.group.state])}</Text>
         <Text className="text-ink text-lg">{t('library:groupMembers')} · {state.group.participants.join(', ')}</Text>
         <Action label={t('library:groupLeave')} disabled={state.pending} press={() => void room.leave()} />
-        {state.error && <Action label={t('library:groupRefreshRoom')} disabled={state.pending} press={view.refresh} />}
+        {state.error && <Action label={t(view.playbackFailed ? 'common:retry' : 'library:groupRefreshRoom')} disabled={view.blocked} press={view.refresh} />}
         {state.awaiting && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:groupConfirmation')}</Text>}
         <Text className="text-ink text-xl">{t('player:queue')}</Text>
         <View className="flex-row flex-wrap gap-2">
           <Action disabled={view.blocked} label={t(view.repeatLabel)} press={view.cycleRepeat} />
           <Action disabled={view.blocked} label={t('library:groupShuffle')} checked={state.shuffled} toggle press={() => view.send({ type: 'shuffle', enabled: !state.shuffled })} />
-          <Action disabled={view.blocked} label={t('library:groupWaitForMe')} checked={!state.ignoreWait} toggle press={() => view.send({ type: 'ignoreWait', enabled: !state.ignoreWait })} />
+          <Action disabled={view.blocked} label={t('library:groupWaitForMe')} checked={!state.ignoreWait} toggle
+            description={view.playbackFailed ? t('library:groupWaitHint') : undefined}
+            press={() => view.send({ type: 'ignoreWait', enabled: !state.ignoreWait })} />
         </View>
         {view.visibleEntries.map((entry, index) => <View key={entry.queueId} className="flex-row flex-wrap gap-2">
           <Action disabled={view.blocked} label={view.queueItem(entry, index, t).label} checked={entry.queueId === state.currentId}
@@ -121,7 +123,7 @@ function GroupVideo({ hub, movie, group, insets }: Pick<Props, 'hub' | 'insets'>
           reporting = reporting.then(async () => hub.update(current.id, event, state.time, state.paused, await tracks().catch(() => undefined)))
             .catch(() => { if (active) group.failed(); });
         } });
-    }).catch(() => { if (active) group.failed(); });
+    }).catch(reason => { if (active) group.failed(playbackFailure(reason)); });
     return () => { active = false; if (stream) void stop(stream); };
   }, [hub, group, movie]);
   return network && <VideoPlayer item={{ uri: network.stream.url, name: movie.title }} network={network} insets={insets}

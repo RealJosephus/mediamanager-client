@@ -42,10 +42,12 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
   }, [groupId]);
   useLayoutEffect(() => {
     const node = dialog.current;
-    if (!visible || !groupId || state.error || !inline) starting.current = undefined;
+    if (!visible || !groupId || !inline) starting.current = undefined;
     if (!node?.open || view.blocked || !visible) return;
-    // Reveal the player only on the client that started the empty queue. A remote
+    if (state.error) starting.current = undefined;
+    // Reveal the player only on the client that started or retried playback. A remote
     // start must leave another member's search, selection and scroll position alone.
+    if (starting.current && !state.playback && state.currentId) return;
     if (starting.current && state.playback?.entry.itemId === starting.current) {
       if (!active) return;
       node.scrollTop = 0;
@@ -57,7 +59,7 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
     const target = focused.current;
     if (document.activeElement === document.body || document.activeElement === node) {
       const current = target?.matches('.room-refresh') && node.querySelector<HTMLElement>('.room-occurrence[aria-current]');
-      const retry = view.listFailed && node.querySelector<HTMLElement>('.room-lobby .mm-empty-state button');
+      const retry = node.querySelector<HTMLElement>('.room-recovery .mm-load-button, .room-lobby .mm-empty-state[role=alert] button');
       const restored = (target?.closest('.mm-empty-state') || target?.matches('.member')) &&
         node.querySelector<HTMLElement>('.room-list-refresh');
       const fallback = retry || current || restored;
@@ -78,10 +80,10 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
   const waiting = state.pending || view.listing && !view.error && !view.listFailed ? t('library:loading')
     : state.awaiting ? t('library:groupConfirmation') : undefined;
   const message = waiting ?? (view.error && t(view.error) + (state.error === 'group-in-use' ? ' ' + t('library:groupOriginalTab') : ''));
-  const notice = !inForm && message && <div className="room-notice">
+  const notice = !inForm && !view.playbackFailed && message && <div className="room-notice">
     {waiting ? <span id={feedback} role="status">{message}</span> : <InlineError id={feedback}>{message}</InlineError>}
   </div>;
-  const refresh = state.group && view.error && <IconButton className="room-refresh" icon="reload" label={t('library:groupRefreshRoom')}
+  const refresh = state.group && view.error && !view.playbackFailed && <IconButton className="room-refresh" icon="reload" label={t('library:groupRefreshRoom')}
     aria-describedby={feedback} aria-busy={state.pending} aria-disabled={state.pending} onClick={view.refresh} />;
   const heading = <LibraryHeading ref={header} dialog title={state.group?.name || t('library:syncPlay')}
     subtitle={notice || [slot.serverName, slot.username].filter(Boolean).join(' · ')}
@@ -187,9 +189,20 @@ function RoomControls({ room, view, seed, close, starting, feedback }: {
   }
   if (!state.group) return null;
   const suggestion = seed && view.offerSeed ? syncItemAction(seed) : undefined;
+  const wait = <SettingSwitch label={t('library:groupWaitForMe')} checked={!state.ignoreWait} disabled={view.blocked}
+    description={view.playbackFailed ? t('library:groupWaitHint') : undefined}
+    onChange={wait => send({ type: 'ignoreWait', enabled: !wait })} />;
   const footer = <PageFooter ref={action} more={view.results?.next != null} loading={view.searching}
     error={view.searchError && t(view.searchError)} load={() => request(view.nextResults)} retry={() => request(view.retrySearch)} />;
   return <>
+      {view.playbackFailed && view.error && <div className="room-recovery media-list">
+        <RetryNotice message={t(view.error)} pending={state.pending} disabled={!!state.awaiting} retry={() => {
+          const current = state.entries.find(entry => entry.queueId === state.currentId);
+          if (current) starting(current.itemId);
+          view.refresh();
+        }} />
+        {wait}
+      </div>}
       <div className="room-roster">
         <div><p role="status">{t(syncStateLabel[state.group.state])}</p>
           <p>{t('library:groupMembers')} · <bdi>{state.group.participants.join(', ')}</bdi></p></div>
@@ -205,8 +218,7 @@ function RoomControls({ room, view, seed, close, starting, feedback }: {
       <div className="library-detail-actions">
         <SettingSwitch label={t('library:groupShuffle')} checked={state.shuffled}
           onChange={enabled => send({ type: 'shuffle', enabled })} />
-        <SettingSwitch label={t('library:groupWaitForMe')} checked={!state.ignoreWait}
-          onChange={wait => send({ type: 'ignoreWait', enabled: !wait })} />
+        {!view.playbackFailed && wait}
       </div>
       {!!view.visibleEntries.length && <ol className="list-rows" onKeyDown={moveMenuFocus}>{view.visibleEntries.map((entry, index) => {
         const { title, label } = view.queueItem(entry, index, t);

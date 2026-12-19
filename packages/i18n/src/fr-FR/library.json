@@ -314,6 +314,7 @@
   "groupRepeatAll": "Tout répéter",
   "groupShuffle": "Mélanger la file",
   "groupWaitForMe": "Attendre ce lecteur",
+  "groupWaitHint": "Si vous désactivez cette option, les autres peuvent continuer sans attendre cet appareil.",
   "groupAdd": "Ajouter {name} à la file du groupe",
   "groupRemove": "Retirer",
   "deviceSignInPending": "En attente d’approbation",

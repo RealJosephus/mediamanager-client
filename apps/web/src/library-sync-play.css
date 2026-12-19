@@ -33,6 +33,11 @@
   padding: var(--mm-space-sm) var(--menu-inset); border-block-end: 1px solid var(--mm-hairline);
 }
 .room-panel-notice:has(button) { padding-block: 0; padding-inline-end: var(--mm-space-xs); }
+.room-recovery { display: grid; gap: var(--mm-space-sm); }
+.room-recovery .catalog-notice span { min-width: 0; }
+.room-recovery .setting-switch { text-align: start; padding-block: var(--mm-space-xs); }
+.room-recovery .setting-switch small { margin-block-start: var(--mm-space-xs); line-height: 1.4; }
+.room-drawer[data-short] .room-recovery .catalog-notice { margin-block-start: var(--mm-space-xs); padding-block: var(--mm-space-xs); }
 .room-drawer[data-short] .room-lobby { padding-block-start: var(--mm-space-sm); }
 .room-drawer[data-short] .room-lobby .list-creation:has(~ ul) { padding-block-end: 0; border: 0; }
 .room-drawer p { overflow-wrap: anywhere; min-width: 0; }

@@ -1,4 +1,7 @@
 import type { SyncAction, SyncCommand, SyncQueueEntry } from '@mediamanager/plugin-sdk';
+import type { PlaybackFailure } from './video.ts';
+
+type FailureHandler = (problem?: PlaybackFailure) => void;
 
 export interface SyncPlayer {
   state(): { time: number; paused: boolean; ended: boolean; buffering?: boolean };
@@ -15,7 +18,7 @@ export class GroupPlayback {
   readonly #serverNow: () => number;
   readonly #send: (action: SyncAction) => Promise<void>;
   readonly #onEnd: () => void;
-  readonly #onFailure: () => void;
+  readonly #onFailure: FailureHandler;
   #player?: SyncPlayer;
   #command?: SyncCommand;
   #preparePosition: number;
@@ -30,7 +33,7 @@ export class GroupPlayback {
   #closed = false;
 
   constructor(entry: SyncQueueEntry, position: number, revision: number, serverNow: () => number,
-    send: (action: SyncAction) => Promise<void>, onEnd: () => void, onFailure: () => void) {
+    send: (action: SyncAction) => Promise<void>, onEnd: () => void, onFailure: FailureHandler) {
     this.entry = entry;
     this.position = position;
     this.#preparePosition = position;
@@ -43,7 +46,7 @@ export class GroupPlayback {
 
   get active() { return !this.#closed; }
   request(action: SyncAction) { return this.active ? this.#send(action) : Promise.resolve(); }
-  failed() { if (this.active) this.#onFailure(); }
+  failed(problem?: PlaybackFailure) { if (this.active) this.#onFailure(problem); }
 
   reopening(position: number, playing: boolean) {
     this.#generation++;

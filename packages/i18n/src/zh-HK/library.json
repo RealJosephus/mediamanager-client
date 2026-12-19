@@ -314,6 +314,7 @@
   "groupRepeatAll": "全部循環",
   "groupShuffle": "打亂佇列",
   "groupWaitForMe": "等待此播放器",
+  "groupWaitHint": "關閉後，其他人可以繼續播放，無需等待這部裝置。",
   "groupAdd": "將 {name} 加入羣組佇列",
   "groupRemove": "移除",
   "deviceSignInPending": "等待批准",

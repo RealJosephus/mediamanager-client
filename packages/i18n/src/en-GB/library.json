@@ -314,6 +314,7 @@
   "groupRepeatAll": "Repeat all",
   "groupShuffle": "Shuffle queue",
   "groupWaitForMe": "Wait for this player",
+  "groupWaitHint": "When off, others can keep watching without waiting for this device.",
   "groupAdd": "Add {name} to the group queue",
   "groupRemove": "Remove",
   "deviceSignInPending": "Waiting for approval",

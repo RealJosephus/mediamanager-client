@@ -1,6 +1,7 @@
 import type { SourceSyncGroup, SyncAction, SyncEvent, SyncQueueEntry, SyncRepeat } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 import type { LibraryRealtimeNotice } from './realtime-sockets.ts';
+import type { PlaybackFailure } from './video.ts';
 import { GroupPlayback } from './sync-player.ts';
 export { GroupPlayback, type SyncPlayer } from './sync-player.ts';
 
@@ -20,6 +21,7 @@ export interface SyncRoomState {
   group?: SourceSyncGroup;
   rejoinId?: string;
   error?: GroupError;
+  playbackProblem?: Extract<PlaybackFailure, string>;
   entries: readonly SyncQueueEntry[];
   currentId?: string;
   playback?: GroupPlayback;
@@ -106,6 +108,7 @@ export class SyncPlayRoom {
   };
   #set(changes: Partial<SyncRoomState>) {
     this.#state = { ...this.#state, ...changes };
+    if (this.#state.error !== 'playback') this.#state.playbackProblem = undefined;
     for (const listener of this.#listeners) listener();
   }
   #enqueue<T>(work: () => Promise<T>) {
@@ -291,8 +294,12 @@ export class SyncPlayRoom {
       this.#clearConfirmation();
       clearInterval(this.#clockTimer);
       this.#set({ pending: false, group: event.group, rejoinId: undefined, rejoinAvailable: false, error: undefined });
-      void this.request({ type: 'ping', milliseconds: this.#ping }).catch(() => {});
       const epoch = this.#epoch;
+      // Rejoining to refresh the queue can put this session back in the server's wait set.
+      if (this.#state.ignoreWait) void this.request({ type: 'ignoreWait', enabled: true }).catch(() => {
+        if (this.#current(epoch)) this.#set({ ignoreWait: false });
+      });
+      void this.request({ type: 'ping', milliseconds: this.#ping }).catch(() => {});
       this.#clockTimer = setInterval(() => { void this.#calibrate(epoch).catch(() => {}); }, 60000);
       return;
     }
@@ -331,11 +338,12 @@ export class SyncPlayRoom {
         let playback: GroupPlayback | undefined;
         if (entry) {
           playback = new GroupPlayback(entry, event.position, ++this.#sequence, this.#serverNow,
-            action => this.request(action, playback), () => this.#ended(entry), () => {
+            action => this.request(action, playback), () => this.#ended(entry), problem => {
               if (playback && this.#state.playback === playback) {
                 playback.close();
-                this.#clearConfirmation();
-                this.#set({ playback: undefined, error: 'playback' });
+                if (this.#state.awaiting !== 'ignoreWait') this.#clearConfirmation();
+                this.#set({ playback: undefined, error: 'playback',
+                  playbackProblem: typeof problem === 'string' && problem !== 'library:playError' ? problem : undefined });
               }
             });
         }
