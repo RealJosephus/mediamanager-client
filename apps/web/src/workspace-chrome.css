@@ -3,7 +3,7 @@
 }
 .space-bar, .browser-tab-bar, .workspace .space-find { height: var(--mm-bar-top, 48px); padding: 0 8px; background: var(--mm-canvas); }
 .workspace .space-bar { position: relative; gap: 4px; border-bottom: 1px solid var(--mm-hairline); }
-.workspace .space-bar button:not(:where(.address-editor *)), .workspace .space-find button, .workspace .browser-tab-bar button, .space-sheet > header > button {
+.workspace :is(.space-bar, .space-find, .browser-tab-bar) button:not(:where(.address-editor *, dialog *)), .space-sheet > header > button {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   background: transparent; padding: 0; width: 38px; height: 38px; min-height: 0; border-radius: 9999px; color: var(--color-ink);
 }
@@ -31,8 +31,8 @@
   border: 1px solid var(--mm-hairline); font-weight: 450; font-size: 13px;
 }
 @media (hover: hover) {
-  .workspace .space-bar button:hover:enabled:not(:where(.address-editor *)), .workspace .browser-tab-bar button:hover:enabled,
-  .workspace .space-find button:hover:enabled, .workspace .space-bar button.address-capsule:hover:enabled { background: var(--mm-surface-3); }
+  .workspace :is(.space-bar, .space-find, .browser-tab-bar) button:hover:enabled:not(:where(.address-editor *, dialog *)),
+  .workspace .space-bar button.address-capsule:hover:enabled { background: var(--mm-surface-3); }
 }
 @media (max-width: 639px) {
   .space-bar[data-mode=browser] .address-capsule { touch-action: pan-y pinch-zoom; }
@@ -56,7 +56,7 @@
 :where(html:not([data-reduced-motion])) .space-bar[data-loading=true]::after { transform-origin: left center; animation: space-loading 1.2s ease-in-out infinite alternate; }
 [dir=rtl] .space-bar[data-loading=true]::after { transform-origin: right center; }
 .workspace .browser-tab-bar { padding-inline: 20px; gap: 6px; box-shadow: inset 0 -1px var(--mm-hairline); }
-.workspace .browser-tab-bar button { width: 34px; height: 32px; border-radius: 9999px; }
+.workspace .browser-tab-bar button:not(:where(dialog *)) { width: 34px; height: 32px; }
 .workspace .browser-tabs {
   --tab-min: 120px;
   overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none;
@@ -440,7 +440,7 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
   display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; text-align: start;
   min-height: 48px; padding: 8px 10px; font-size: 14px;
 }
-.workspace[data-short] .space-tab-list button:first-child { padding-block: 3px; }
+.workspace[data-short] .space-tab-list button:first-child { min-height: 50px; padding-block: 4px; }
 .workspace .space-tab-list button:not(:first-child) {
   display: grid; place-items: center; width: 36px; height: 36px; min-height: 0; color: var(--mm-ink-secondary);
 }

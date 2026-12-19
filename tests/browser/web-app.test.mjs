@@ -3939,7 +3939,12 @@ test('opening links follows click modifiers and tab commands respect the opener'
   await page.keyboard.press('Control+w');
   await tabs.first().and(active).waitFor();
   await tabs.nth(1).click({ button: 'right' });
-  await page.locator('.tab-actions').getByRole('button', { name: 'New tab', exact: true }).click();
+  const menu = page.locator('.tab-actions');
+  await menu.waitFor();
+  assert.ok(await menu.evaluate(panel => [...panel.querySelectorAll('button')].every(item =>
+    item.clientWidth >= panel.clientWidth * .85 && item.scrollWidth <= item.clientWidth + 1 &&
+    item.scrollHeight <= item.clientHeight + 1)));
+  await menu.getByRole('button', { name: 'New tab', exact: true }).click();
   await tabs.nth(2).and(active).waitFor();
   await address.and(page.locator(':focus')).waitFor();
   await clip(4).click({ modifiers: ['Control', 'Shift'] });
