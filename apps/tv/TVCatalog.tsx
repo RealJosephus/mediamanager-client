@@ -1,7 +1,7 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
-import { catalogAlphabet as alphabet, catalogCount, catalogEmpty, catalogFilters, catalogIdentifiers, catalogShapes, catalogSizes,
-  routeViews, searchLayout, useCatalogLayout, useCatalogOrder, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
+import { catalogAlphabet as alphabet, catalogCount, catalogEmpty, catalogIdentifiers, catalogShapes, catalogSizes,
+  routeViews, searchLayout, useCatalogControls, useCatalogLayout, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, type SearchGroupStore, type SearchScopeSelection } from '@mediamanager/app-state/search-scope';
 import { TVSearchSources } from './TVSearchSources';
@@ -28,13 +28,12 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
   plugins: readonly import('@mediamanager/app-state/library').RegisteredSourcePluginInfo[];
   insets: { paddingHorizontal: number; paddingVertical: number } }) {
   const t = useMessages(), search = route.type === 'search', views = routeViews(route, home), first = views[0]?.view;
-  const { tabs, tab, setTab, sort, descending, order, releaseLabel, sorts, canFilter, film } = useCatalogOrder(route, views, home.orders);
+  const { tabs, tab, selectTab, sort, descending, order, releaseLabel, sorts, canFilter, film,
+    letter, jump, filters, filter, applied, removeFilter, reset } = useCatalogControls(route, views, home.orders, t);
   const [query, type] = useState(restore?.term ?? ''), [term, commit] = useState(query), [group, choose] = useState(restore?.group);
-  const [filters, filter] = useState<Filters>({});
-  const applied = catalogFilters(filters, t);
   const [draft, edit] = useState<Filters>();
   const { shape: libraryShape, size, change } = useCatalogLayout(tab, first?.defaultViewShape);
-  const [letter, jump] = useState<string>(), [error, fail] = useState(false);
+  const [error, fail] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const delay = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => { clearTimeout(timer.current); clearTimeout(delay.current); }, []);
@@ -133,7 +132,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
     </> : <>
       {!(route.type === 'library' && (route.parentId || route.filters)) && <CatalogTabs items={tabs} selected={tab}
         label={value => t(`catalog:${value}` as const)}
-        select={value => { if (tab !== value) { setTab(value); filter({}); jump(undefined); remember(undefined); } }} />}
+        select={value => { if (tab !== value) { selectTab(value); remember(undefined); } }} />}
       {showTools && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8, alignItems: 'center' }}>
         {count > 0 && <Text className="text-secondary text-lg">{catalogCount(count, t, pages.total)}</Text>}
         {sorts && <>
@@ -143,22 +142,21 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
             choose={value => {
               if (value === 'random') { pages.shuffle(); return; }
               if (pages.mixed) pages.shuffle();
-              order(value as SourceLibrarySort); jump(undefined);
+              order(value as SourceLibrarySort);
             }} />
-          {!pages.mixed && <Action label={t('catalog:descending')} checked={descending} toggle press={() => { order(sort, !descending); jump(undefined); }} />}
+          {!pages.mixed && <Action label={t('catalog:descending')} checked={descending} toggle press={() => order(sort, !descending)} />}
         </>}
         {canFilter &&
           <Action label={t('catalog:filter')} press={() => edit(filters)} />}
-        {!!applied.length && <Action label={t('catalog:reset')} press={() => { filter({}); jump(undefined); }} />}
+        {!!applied.length && <Action label={t('catalog:reset')} press={reset} />}
         {applied.map(({ key, label }) => <Action key={key} icon="close" label={label}
-          accessibilityLabel={t('catalog:clear') + ' · ' + label} press={() => { filter({ ...filters, [key]: undefined }); jump(undefined); }} />)}
+          accessibilityLabel={t('catalog:clear') + ' · ' + label} press={() => removeFilter(key)} />)}
         <TVChoices label={t('catalog:view')} disabled={false} selected={[shape]}
           choices={catalogShapes.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
           choose={value => { remember(visible.current); change({ shape: value as SourceCardShape }); }} />
         <TVChoices label={t('catalog:size')} disabled={false} selected={[String(size)]}
           choices={catalogSizes.map((id, i) => ({ value: String(i - 1), label: t(`catalog:${id}` as const) }))}
           choose={value => { remember(visible.current); change({ size: Number(value) as -1 | 0 | 1 }); }} />
-        {letter && singular?.alphabet === 'filter' && <Action label={t('catalog:clear') + ' · ' + letter} press={() => jump(undefined)} />}
       </ScrollView>}
     </>}
     {error && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:requestError')}</Text>}
@@ -186,8 +184,8 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
       </View>
       {indexVisible && <ScrollView style={{ maxWidth: 76 }} contentContainerStyle={{ gap: 10, padding: 8 }}>
         {alphabet.map(value => <Action key={value} checked={value === letter} label={value}
-          onFocus={() => { clearTimeout(timer.current); timer.current = setTimeout(() => jump(value), 600); }}
-          onBlur={() => clearTimeout(timer.current)} press={() => { clearTimeout(timer.current); jump(value); }} />)}
+          onFocus={() => { clearTimeout(timer.current); timer.current = setTimeout(() => jump(value, singular?.alphabet), 600); }}
+          onBlur={() => clearTimeout(timer.current)} press={() => { clearTimeout(timer.current); jump(value, singular?.alphabet); }} />)}
       </ScrollView>}
     </View>
     {draft && <Modal transparent onRequestClose={() => edit(undefined)}>
@@ -218,7 +216,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
           </ScrollView>
           <View className="flex-row gap-3">
             <Action label={t('catalog:reset')} press={() => edit({})} /><Action label={t('common:cancel')} press={() => edit(undefined)} />
-            <Action primary label={t('common:apply')} press={() => { filter({ ...draft, rating: draft.rating?.trim() || undefined }); jump(undefined); edit(undefined); }} />
+            <Action primary label={t('common:apply')} press={() => { filter({ ...draft, rating: draft.rating?.trim() || undefined }); edit(undefined); }} />
           </View>
         </TVFocusGuideView>
       </View>

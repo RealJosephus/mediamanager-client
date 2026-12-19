@@ -1,7 +1,7 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { catalogAlphabet as alphabet, catalogCount, catalogFilters, catalogShapes, catalogSizes,
-  defaultSearchExclusions, routeViews, searchLayout, searchTypeSelection, useCatalogLayout, useCatalogOrder, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
+import { catalogAlphabet as alphabet, catalogCount, catalogShapes, catalogSizes,
+  defaultSearchExclusions, routeViews, searchLayout, searchTypeSelection, useCatalogControls, useCatalogLayout, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
 import { isMediaAddress, matchMediaLink } from '@mediamanager/plugin-sdk';
@@ -212,15 +212,13 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const t = useMessages(), search = route.type === 'search';
   const views = routeViews(route, home), first = views[0]?.view;
   const [photo, viewPhoto] = useState<string>();
-  const { tabs, tab, setTab, sort, descending, order, releaseLabel, sorts, canFilter, film } = useCatalogOrder(route, views, home.orders);
+  const { tabs, tab, selectTab, sort, descending, order, releaseLabel, sorts, canFilter, film,
+    letter, jump, filters, filter, applied, removeFilter, reset } = useCatalogControls(route, views, home.orders, t);
   const [draft, type] = useState(''), [term, commit] = useState('');
   const [preferredExclusions, exclude] = useState<readonly SourceSearchGroup[]>(defaultSearchExclusions);
-  const [filters, filter] = useState<Filters>({});
   const filterButton = useRef<HTMLButtonElement>(null);
   const sourceButton = useRef<HTMLButtonElement>(null);
-  const applied = catalogFilters(filters, t);
   const { shape: layout, size, change } = useCatalogLayout(tab, first?.defaultViewShape);
-  const [letter, jump] = useState<string>();
   const viewButton = useRef<HTMLButtonElement>(null), indexControl = useRef<HTMLElement>(null);
   const [popup, open] = useState<'view' | 'filters' | 'alphabet'>();
   const [failed, setFailed] = useState(false);
@@ -329,7 +327,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     if (!restoreIndex.current) return;
     restoreIndex.current = false;
     if (!foreground || document.activeElement !== document.body) return;
-    const target = indexTarget();
+    const target = indexTarget() ?? filterButton.current ?? viewButton.current;
     if (target) focusAndReveal(target);
   }, [indexRail, indexVisible, foreground]);
   const { columns, rows, style, viewport } = browseLayout(dimensions, shape, size, resultShapes);
@@ -392,7 +390,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       else actions.openCard(entry, action, trigger);
     } };
   const pickLetter = (value: string) => {
-    jump(value); open(undefined);
+    jump(value, index); open(undefined);
     if (indexRail) items.current?.scrollIntoView({ block: 'start' });
   };
   const letters = (indexRail || popup === 'alphabet') && alphabet.map(value =>
@@ -407,19 +405,13 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const browseButton = useRef<HTMLButtonElement>(null);
   const browseTab = empty && !filtered && showTabs && (tab === 'favorites' || tab === 'playlists')
     ? tabs.find(value => value !== 'favorites' && value !== 'playlists') : undefined;
-  function selectTab(value: typeof tabs[number]) {
-    if (tab !== value) { setTab(value); filter({}); jump(undefined); }
-  }
   function resetFilters() {
     (filterButton.current ?? indexTarget())?.focus({ preventScroll: true });
     if (search) exclude(defaultSearchExclusions);
-    else { filter({}); jump(undefined); }
+    else reset();
   }
   const summary = !search && <div className="catalog-summary">
     {count && <span title={count}>{count}</span>}
-    {letter && index === 'filter' && <button className="secondary" aria-label={t('catalog:clear') + ' ' + letter}
-      onClick={() => { indexTarget()?.focus({ preventScroll: true }); jump(undefined); }}>
-      {letter}<Icon name="close" size={16} /></button>}
   </div>;
   return <section className="catalog-view" aria-busy={waitingForDownloads || undefined} style={viewport}
     data-short={dimensions.height < compactHeight || undefined}>
@@ -493,15 +485,15 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
               onChange={value => {
                 if (value === 'random') { pages.shuffle(); return; }
                 if (pages.mixed) pages.shuffle();
-                order(value); jump(undefined);
+                order(value);
               }} />
             {!pages.mixed && <button aria-label={t('catalog:descending')} title={t('catalog:order')} aria-pressed={descending}
-              onClick={() => { order(sort, !descending); jump(undefined); }}><Icon name="sort-descending" size={18} /></button>}
+              onClick={() => order(sort, !descending)}><Icon name="sort-descending" size={18} /></button>}
           </div>}
           {indexVisible && !indexRail && <button ref={bindIndex} title={t('catalog:alphabet')} aria-haspopup="dialog"
-            aria-expanded={popup === 'alphabet'} onClick={() => open('alphabet')}>A–Z</button>}
+            aria-expanded={popup === 'alphabet'} data-active={!!letter || undefined} onClick={() => open('alphabet')}>A–Z</button>}
           {canFilter && <button ref={filterButton} aria-label={t('catalog:filter')} title={t('catalog:filter')}
-            aria-expanded={popup === 'filters'} data-active={!!applied.length || undefined} onClick={() => open('filters')}>
+            aria-expanded={popup === 'filters'} data-active={applied.some(item => item.key !== 'letter') || undefined} onClick={() => open('filters')}>
             <Icon name="filter" size={17} /></button>}
           <button ref={viewButton} aria-haspopup="dialog" aria-expanded={popup === 'view'} aria-label={t('catalog:view')}
             title={t('catalog:view')} onClick={() => open('view')}><Icon name="grid" size={17} /></button>
@@ -512,8 +504,9 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
           title={label} onClick={({ currentTarget }) => {
             const nextChip = currentTarget.nextElementSibling;
             const neighbor = nextChip?.hasAttribute('data-condition') ? nextChip : currentTarget.previousElementSibling;
-            (neighbor instanceof HTMLButtonElement ? neighbor : filterButton.current)?.focus({ preventScroll: true });
-            filter({ ...filters, [key]: undefined }); jump(undefined);
+            const opener = key === 'letter' ? indexTarget() : filterButton.current;
+            (neighbor instanceof HTMLButtonElement ? neighbor : opener ?? viewButton.current)?.focus({ preventScroll: true });
+            removeFilter(key);
           }} data-condition={key}><bdi>{label}</bdi><Icon name="close" size={15} /></button>)}
         {applied.length > 1 && !!pages.entries.length && <button type="button" onClick={resetFilters}>{t('catalog:reset')}</button>}
       </div>}
@@ -589,7 +582,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     </AnchoredPopover>}
     {popup === 'filters' && <FilterPanel initial={filters} film={film} hdr={views.every(item => item.view.canFilterHdr)}
       group={tab === 'movies' && views.every(item => item.view.collectionGrouping === 'optional')}
-      close={() => open(undefined)} apply={next => { filter(next); jump(undefined); open(undefined); }} />}
+      close={() => open(undefined)} apply={next => { filter(next); open(undefined); }} />}
   </section>;
 }
 

@@ -2660,7 +2660,7 @@ async function openSearchCatalog(t, readSearch) {
   const film = { Id: '7'.repeat(32), Type: 'Movie', Name: 'Harbor', RunTimeTicks: 900000000 };
   const person = { Id: '8'.repeat(32), Name: 'Avery Day', Type: 'Person' };
   const studio = { Id: 'b'.repeat(32), Name: 'North Studios', Type: 'Studio' };
-  const mutations = [], searches = [];
+  const mutations = [], searches = [], titlePages = [];
   let holdViews;
   let favorite = false, played = false;
   const api = await listen(t, createServer(async (req, res) => {
@@ -2718,6 +2718,8 @@ async function openSearchCatalog(t, readSearch) {
       return json({ Items: items, TotalRecordCount: items.length });
     }
     if (path.endsWith('/Items') && url.searchParams.get('SortBy') === 'SortName' && url.searchParams.get('ParentId') === library) {
+      // Saving the order also refreshes the 12-card home rail.
+      if (url.searchParams.get('Limit') === '48') titlePages.push(url.searchParams);
       const items = Array.from({ length: 36 }, (_, i) => ({ Id: String(i + 100).padStart(32, '0'), Type: 'Series',
         Name: i === 1 ? 'Drama 1: Across the mountains' : 'Drama ' + i, ProductionYear: 2025, UserData: { IsFavorite: false } }));
       return json({ Items: items, TotalRecordCount: items.length });
@@ -2739,7 +2741,7 @@ async function openSearchCatalog(t, readSearch) {
   await page.getByLabel('Server URL').fill(api);
   await page.getByLabel('Username').fill('Ava');
   await button('Sign in').click();
-  return { page, button, mutations, searches, film, user, episode, delayViews() {
+  return { page, button, mutations, searches, titlePages, film, user, episode, delayViews() {
     holdViews = Promise.withResolvers();
     return holdViews;
   } };
@@ -2916,6 +2918,43 @@ test('search opens credits across libraries and returns to the selected work and
   await results.locator('[data-shape=list]').getByText('North Studios').click();
   await credits.getByText('Northbound').waitFor();
   await movie.waitFor();
+});
+
+test('a letter filter survives other filter changes and reversing title order', async t => {
+  const { page, button, titlePages } = await openSearchCatalog(t);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await button('Drama').click();
+  await button('Sort by Air date').click();
+  await page.getByRole('option', { name: 'Title', exact: true }).click();
+  const grid = page.locator('.catalog-grid[aria-busy=false] .card-link').first();
+  const chips = page.locator('.catalog-applied');
+  const letter = chips.locator('[data-condition=letter]');
+  await button('A–Z').click();
+  await page.locator('.alphabet-grid').getByRole('button', { name: 'D', exact: true }).click();
+  await grid.waitFor();
+  assert.equal(await letter.innerText(), 'D');
+  assert.ok(await page.locator('.catalog-summary span').evaluate(node => node.scrollWidth <= node.clientWidth));
+  await button('Filters').click();
+  const dialog = page.locator('.catalog-filter-modal');
+  await dialog.getByRole('spinbutton').fill('2025');
+  await dialog.getByRole('button', { name: 'Apply' }).click();
+  await grid.waitFor();
+  assert.deepEqual(await chips.locator('bdi').allTextContents(), ['D', 'Year 2025']);
+  assert.equal(titlePages.at(-1).get('NameStartsWith'), 'D');
+  assert.equal(titlePages.at(-1).get('Years'), '2025');
+  await chips.locator('[data-condition=year]').press('Enter');
+  await letter.and(page.locator(':focus')).waitFor();
+  await grid.waitFor();
+  assert.equal(titlePages.at(-1).has('Years'), false);
+  await button('Descending').click();
+  await grid.waitFor();
+  assert.equal(titlePages.at(-1).get('SortOrder'), 'Descending');
+  assert.equal(titlePages.at(-1).get('NameStartsWith'), 'D');
+  await letter.press('Enter');
+  await button('A–Z').and(page.locator(':focus')).waitFor();
+  await grid.waitFor();
+  assert.equal(titlePages.at(-1).has('NameStartsWith'), false);
+  assert.equal(await chips.count(), 0);
 });
 
 test('narrow episode cards preserve titles, actions and mixed search filters across sizes', async t => {

@@ -888,14 +888,13 @@ dialog.catalog-filter-modal[open] {
   color: var(--color-secondary-ink); font-variant-numeric: tabular-nums;
 }
 .catalog-summary > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.catalog-summary button { display: inline-flex; flex: none; align-items: center; gap: var(--mm-space-xs); padding-inline: var(--mm-space-sm); }
 .catalog-heading:has(.catalog-summary) h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .catalog-sort > button[aria-pressed=false] .icon { scale: 1 -1; }
 .catalog-tools .choice-trigger { font-size: 14px; }
 /* Light the painted face only. The transparent touch target can extend beyond it. */
 .search-group-row button:enabled:is(:focus-visible, [data-gamepad] :focus),
 .search-group-modal .choice-menu .choice-trigger:is(:focus-visible, [data-gamepad] :focus),
-.catalog-view :is(.catalog-sort, .catalog-tools, .catalog-heading, .scope-row, .scope-chips, .catalog-summary, .catalog-applied, .mm-empty-state) > button:is(:focus-visible, [data-gamepad] :focus),
+.catalog-view :is(.catalog-sort, .catalog-tools, .catalog-heading, .scope-row, .scope-chips, .catalog-applied, .mm-empty-state) > button:is(:focus-visible, [data-gamepad] :focus),
 :is(.catalog-view, .home-settings) .choice-menu .choice-trigger:is(:focus-visible, [data-gamepad] :focus),
 .library-page-head .mm-icon-button:enabled:is(:focus-visible, [data-gamepad] :focus),
 .search-filter .scope-filter-actions button:is(:focus-visible, [data-gamepad] :focus) {

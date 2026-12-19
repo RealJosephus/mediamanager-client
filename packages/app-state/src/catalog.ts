@@ -118,8 +118,9 @@ export function useCatalogLayout(tab?: SourceLibraryTab, fallback?: SourceCardSh
 }
 
 /** Describe only the editable filters. Genre, person and folder constraints belong to the route. */
-export function catalogFilters(filters: Filters, t: typeof message) {
-  const active: { key: keyof Filters; label: string }[] = [];
+export function catalogFilters(filters: Filters, t: typeof message, prefix?: string) {
+  const active: { key: keyof Filters | 'letter'; label: string }[] = [];
+  if (prefix) active.push({ key: 'letter', label: prefix });
   if (filters.resumable) active.push({ key: 'resumable', label: t('catalog:progress') });
   else if (filters.played !== undefined) active.push({ key: 'played', label: t(filters.played ? 'catalog:played' : 'catalog:unplayed') });
   if (filters.favorite) active.push({ key: 'favorite', label: t('catalog:favorites') });
@@ -239,10 +240,12 @@ export function catalogLanding(route: CatalogRoute, views: readonly CatalogView[
   return tabs.includes(landing) ? landing : tabs[0];
 }
 
-export function useCatalogOrder(route: CatalogRoute, views: readonly CatalogView[], orders: LibraryHome['orders']) {
+export function useCatalogControls(route: CatalogRoute, views: readonly CatalogView[], orders: LibraryHome['orders'], t: typeof message) {
   const tabs = libraryTabs(views);
   const [picked, setTab] = useState<SourceLibraryTab>();
   const tab = picked && tabs.includes(picked) ? picked : catalogLanding(route, views, tabs);
+  const [filters, setFilters] = useState<Filters>({});
+  const [index, setIndex] = useState<{ value: string; mode: SourceCardPage['alphabet'] }>();
   const [choices, set] = useState<Partial<Record<SourceLibraryTab, { sort: SourceLibrarySort; descending: boolean }>>>({});
   const pref = tab === 'episodes' || tab === 'series' ? orders.series : tab === 'movies' ? orders.movies : undefined;
   const library = (tab === 'movies' || tab === 'series') && views[0]?.view.kind === tab &&
@@ -258,12 +261,31 @@ export function useCatalogOrder(route: CatalogRoute, views: readonly CatalogView
   const controls = catalogControls(tab);
   const { sort, descending } = controls.named && selection.sort !== 'title'
     ? { sort: 'title' as const, descending: false } : selection;
+  // A prefix narrows the results. A jump only positions the current ordered list.
+  const letter = sort === 'title' ? index?.value : undefined;
+  const prefix = index?.mode === 'filter' ? letter : undefined;
+  const applied = catalogFilters(filters, t, prefix);
+  function jump(value: string, mode: SourceCardPage['alphabet']) { setIndex({ value, mode }); }
+  function filter(next: Filters) {
+    setFilters(next);
+    if (!prefix) setIndex(undefined);
+  }
+  function removeFilter(key: keyof Filters | 'letter') {
+    if (key === 'letter') setIndex(undefined);
+    else filter({ ...filters, [key]: undefined });
+  }
+  function reset() { setFilters({}); setIndex(undefined); }
+  function selectTab(value: SourceLibraryTab) {
+    if (tab !== value) { setTab(value); reset(); }
+  }
   function order(next: SourceLibrarySort, down = next === sort ? descending : next !== 'title') {
+    if (next !== 'title' || !prefix) setIndex(undefined);
     if (tab) set(current => ({ ...current, [tab]: { sort: next, descending: down } }));
     if (library && next !== 'random' && next !== 'order') orders.saveOrder(views, { sort: next, descending: down });
   }
   const releaseLabel = tab === 'episodes' || tab === 'series' ? 'airDate' : tab === 'movies' ? 'movieDate' : 'release';
-  return { tabs, tab, setTab, sort, descending, order, releaseLabel, ...controls } as const;
+  return { tabs, tab, selectTab, sort, descending, order, releaseLabel, ...controls,
+    letter, jump, filters, filter, applied, removeFilter, reset } as const;
 }
 
 interface Cursor extends SourceCardPage {
