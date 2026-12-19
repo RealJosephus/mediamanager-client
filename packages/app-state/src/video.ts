@@ -307,29 +307,33 @@ export function mediaBadges(edition?: SourceMediaVersion) {
   const sound = /atmos/i.test(audio?.title ?? '') ? 'Atmos' : audio?.codec?.toUpperCase();
   return [definition, edition.dynamicRange, sound].filter((value): value is string => !!value);
 }
+
 export function seasonLabel(number?: number, fallback?: string) {
   return number === 0 ? message('library:special') : number !== undefined ?
     message('library:seasonNumber', { number }) : fallback || message('library:episodes');
 }
 
 export function seasonHeading(season: SourceSeasonEntry, series: string) {
-  const title = season.name.trim();
-  const number = season.number;
-  const seriesTrimmed = series.trim();
-  let rest = seriesTrimmed && title.startsWith(seriesTrimmed) ? title.slice(seriesTrimmed.length).trim() : title;
-  rest = rest.replace(/^[-–—:：·]\s*/, '');
-  const label = seasonLabel(number, rest === season.id ? '' : rest);
-  if (number === undefined) return { label, caption: '', text: label };
-  const compactLabel = label.replace(/\s/g, '');
-  if (compactLabel) {
-    const escaped = [...compactLabel].map(ch => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
-    rest = rest.replace(new RegExp('^' + escaped, 'i'), '').trim();
+  const { number } = season;
+  const show = series.trim();
+  const separator = /^[-–—:：·]\s*/;
+  let rest = season.name.trim();
+  // A shared word or stem is not a repeated series title.
+  if (show && rest.startsWith(show)) {
+    const tail = rest.slice(show.length).trim();
+    if (!tail || separator.test(tail) || /^(?:season\s*\d|第\s*\d+\s*季|[（(【\[])/i.test(tail)) rest = tail.replace(separator, '');
   }
-  rest = rest.replace(/^(?:season\s*\d+|第\s*\d+\s*季|specials?|特别篇)\s*/i, '');
-  rest = rest.match(/^[（(【\[](.+)[）)】\]]$/)?.[1]?.trim() ?? rest.replace(/^[-–—:：·]\s*/, '').trim();
-  const generic = !rest || rest === seriesTrimmed || rest === season.id || rest.replace(/\s/g, '') === compactLabel ||
-    /^(?:season\s*\d+|第\s*\d+\s*季|specials?|特别篇)$/i.test(rest);
-  const caption = generic ? '' : rest;
+  if (rest === season.id) rest = '';
+  const label = seasonLabel(number, rest);
+  if (number === undefined) return { label, caption: '', text: label };
+  const localized = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
+  const numbered = 'season\\s*0*' + number + '(?!\\d)|第\\s*0*' + number + '\\s*季';
+  // “Special Ops” is a title. Only strip a standalone or delimited Specials label.
+  const prefix = number === 0 ? '(?:specials?|特[別别]篇|' + localized + ')(?=$|\\s*[-–—:：·（(【\\[])' : localized + '(?!\\d)';
+  const marker = new RegExp('^(?:' + numbered + '|' + prefix + ')', 'i');
+  rest = rest.replace(marker, '').trim().replace(separator, '');
+  rest = rest.match(/^[（(【\[](.+)[）)】\]]$/)?.[1]?.trim() ?? rest;
+  const caption = rest === show || rest === season.id || !rest.replace(marker, '').trim() ? '' : rest;
   return { label, caption, text: caption ? label + ' · ' + caption : label };
 }
 

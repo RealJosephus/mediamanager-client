@@ -337,6 +337,11 @@ test('season labels are localized once and a flat queue keeps its order beyond t
     label: 'Season 2', caption: 'Winter', text: 'Season 2 · Winter',
   });
   assert.equal(seasonHeading({ id: 'arc', name: 'Horizon · Origin' }, detail.title).text, 'Origin');
+  assert.equal(seasonHeading({ id: 'one', name: 'Special Ops', number: 1 }, 'Starlight').text, 'Season 1 · Special Ops');
+  assert.equal(seasonHeading({ id: 'two', name: 'Starlightfall', number: 2 }, 'Starlight').caption, 'Starlightfall');
+  assert.equal(seasonHeading({ id: 'arc', name: 'Special Ops', number: 0 }, 'Starlight').caption, 'Special Ops');
+  assert.equal(seasonHeading({ id: 'arc', name: 'Specials · Behind the Scenes', number: 0 }, 'Starlight').caption, 'Behind the Scenes');
+  assert.equal(seasonHeading({ id: 'one', name: 'Season 10', number: 1 }, 'Starlight').caption, 'Season 10');
   const movie: LibraryMovie = { ...feature, id: 'a', type: 'episode', seriesId: detail.id, seasonId: 'one', episodeNumber: 1 };
   const first = { ...movie, seriesName: detail.title };
   const second = { ...first, id: 'b', seasonId: 'two' };
