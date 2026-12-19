@@ -62,11 +62,11 @@ const nextRepeat = { none: 'one', one: 'all', all: 'none' } as const;
 const queuePageSize = 12;
 
 export function syncItemAction(item: SourceMediaCard | LibraryMovie, inSeries = false) {
-  const { heading, subtitle, text } = mediaHeading(item);
+  const { heading, subtitle, text, code, name } = mediaHeading(item);
   const series = 'kind' in item && item.kind === 'series';
   return {
     label: message(series ? 'library:groupEpisodes' : 'library:groupAdd', { name: text }),
-    title: inSeries && subtitle || heading, detail: inSeries ? undefined : subtitle,
+    title: inSeries && code || heading, detail: inSeries && code ? name : subtitle,
   };
 }
 
@@ -208,7 +208,7 @@ export function useSyncPlayView(room: SyncPlayRoom, api: SyncLibraryView, visibl
     }
   }
   return { state, groups, canCreate, createFailed, name, setName, term, setTerm, results, search, add, queueItem, send, movie,
-    offerSeed: !!seed && !results?.entries.some(entry => entry.id === seed.id && entry.playable && !entry.missing),
+    offerSeed: !!seed && !term.trim() && !state.entries.some(entry => entry.itemId === seed.id),
     blocked: !state.connected || state.pending || !!state.awaiting, show, listing, searching, backToResults, selectResult,
     searchError: failedSearch && 'library:searchResultsFailed' as const,
     retrySearch: () => { if (failedSearch) void search(failedSearch.offset, failedSearch.series, true); },

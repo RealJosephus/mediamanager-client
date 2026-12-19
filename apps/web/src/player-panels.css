@@ -83,6 +83,7 @@
 .player-drawer .quality-static svg { flex: none; }
 .player-drawer-title h2 { flex: 1; font-size: 14px; font-weight: 600; margin: 0 var(--mm-space-xs); line-height: 1.3; min-width: 0; overflow-wrap: anywhere; }
 .player-drawer-title h2:first-child { margin-inline-start: calc(var(--menu-inset) - var(--mm-space-xs)); }
+.player-drawer-title .hover-title { display: block; }
 .player-drawer-title .resize-panel { display: none; }
 .player-drawer-title .close-panel { display: none; }
 .player-drawer[data-over-bars] .close-panel { display: grid; place-items: center; }

@@ -181,6 +181,8 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await checkKeyboardAccess(page, groupName);
   await button('Create group').click();
   await drawer.getByRole('button', { name: 'Leave group' }).waitFor();
+  const suggestion = drawer.getByRole('button', { name: 'Add The group film to the group queue', exact: true });
+  await suggestion.waitFor();
   await drawer.getByRole('button', { name: 'Close', exact: true }).click();
   await drawer.waitFor({ state: 'hidden' });
   const status = 'Screening · 2 watching';
@@ -191,6 +193,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await libraryCard(page, movie.Name).click();
   await page.getByRole('dialog', { name: movie.Name }).getByRole('button', { name: 'Add The group film to the group queue' }).click();
   await until(() => count('Ready') === 1);
+  assert.equal(await suggestion.count(), 0, 'Do not suggest adding the film that just started');
   const element = page.locator('.surface video');
   assert.deepEqual(await element.evaluate(v => [v.paused, v.currentTime]), [true, 3]);
   await page.keyboard.press('Escape');
@@ -351,6 +354,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await roomButton.click();
   const panel = page.locator('[data-player-drawer="open"][data-menu="room"]');
   await panel.getByRole('button', { name: 'Refresh room' }).waitFor();
+  await panel.getByRole('heading', { name: 'Screening' }).waitFor();
   assert.ok(await panel.getByRole('alert').evaluate(reachable));
   assert.ok(await panel.locator('.room-occurrence[aria-current]').evaluate(reachable));
   await page.keyboard.press('Escape');

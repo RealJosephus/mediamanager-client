@@ -76,7 +76,7 @@ export function LibraryPlaylists(props: ListProps) {
           <p className="playlist-selection" dir="auto" title={route.title}>{route.title}</p>
           {state.showForm ? <ListCreationForm label={t('catalog:playlistName')} action={t('catalog:playlistAddNew')}
             name={state.name} rename={state.rename} create={state.create} disabled={disabled} busy={state.saving} autoFocus={state.creating} />
-            : !!directory?.entries.length && <div className="playlist-create">
+            : !!directory?.entries.length && <div className="list-shortcut">
               <ListOption ref={createTrigger} icon="plus" label={t('catalog:savePlaylist')} onClick={state.beginCreate} disabled={disabled} />
             </div>}
         </>}

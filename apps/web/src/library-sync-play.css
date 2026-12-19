@@ -42,19 +42,31 @@
 .room-drawer .room-lobby .login-field input { width: 100%; }
 .room-roster { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-sm);
   padding-block: var(--mm-space-md); border-block-end: 1px solid var(--mm-hairline); }
-.room-roster > div { flex: 1 1 140px; min-width: 0; }
+.room-roster > div { flex: 1 1 110px; min-width: 0; }
+.room-drawer :is(.room-roster, .room-queue .library-nav) > button { min-height: var(--tap-target); }
 .room-drawer .room-roster p[role=status] { margin: 0; font-weight: 550; }
 .room-roster p + p { font-size: 13px; margin: 4px 0 0; color: var(--mm-ink-secondary); }
-.room-drawer .room-queue .library-detail-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+.room-drawer .room-queue .library-detail-actions {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(204px, 100%), 1fr)); column-gap: var(--mm-space-xl);
+}
 .room-queue .library-nav { justify-content: space-between; margin-block: var(--mm-space-md) 0; }
 .room-queue .library-nav h3 { margin: 0; font-size: 18px; font-weight: 600; }
 .room-drawer .room-queue input[type=search] { scroll-margin-block-end: 60px; }
 .room-drawer .room-queue .catalog-notice { margin-block-start: 0; }
+.room-drawer .room-queue .member-option bdi { font-weight: 500; font-variant-numeric: tabular-nums; }
+.room-drawer .room-queue .member-option small { margin-block-start: 2px; line-height: 1.4; }
+.room-drawer .player-drawer .room-roster { padding-block-start: 0; }
+@media (max-height: 420px) {
+  .room-drawer .server-library > .library-page-head { padding-block: var(--safe-top, 0px) 0; }
+  .room-drawer .room-roster { padding-block: var(--mm-space-xs); }
+  .room-drawer .room-queue { gap: var(--mm-space-xs); }
+  .room-queue .library-nav { margin-block-start: var(--mm-space-xs); }
+}
 .room-drawer[data-short] .room-queue { gap: var(--mm-space-sm); }
 .room-drawer[data-short] .room-queue .catalog-notice { padding-block: 4px; }
 .room-drawer[data-short] .mm-empty-state[role] { margin-block: 4px; }
 .room-drawer[data-short] .mm-empty-state > svg { display: none; }
-.room-drawer .room-queue > button { overflow-wrap: anywhere; white-space: normal; }
+.room-drawer .room-queue > button { min-height: var(--tap-target); overflow-wrap: anywhere; white-space: normal; }
 .room-drawer .room-minimize { display: none; }
 .room-drawer .native-library-playback .room-minimize { display: inline-grid; margin-inline-start: auto; }
 .room-drawer[open]:has(.native-library-playback), .room-drawer[open]:has(.native-library-playback)::backdrop { background: transparent; }

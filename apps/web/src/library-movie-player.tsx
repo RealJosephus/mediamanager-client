@@ -425,7 +425,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   selection?: import('@mediamanager/app-state/video').Preselection;
   playback?: LibraryPlaybackBackend;
   group?: GroupPlayback;
-  groupControls?: { setPanel(active: boolean): void; notice: ReactNode; body: ReactNode };
+  groupControls?: { setPanel(active: boolean): void; name: string; notice: ReactNode; body: ReactNode };
   versionRecovery?: ReactNode;
 }) {
   const t = useMessages(), surface = useRef<HTMLDivElement>(null);
@@ -977,7 +977,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       {statistics}
       {!group && <PlaybackOutput player={player} onError={() => { if (active === attempt.current) setError('library:outputError'); }} />}
     </>}
-    room={(nativeActive || immersive) && groupControls?.body}
+    room={(nativeActive || immersive) && groupControls?.body} roomName={groupControls?.name}
     notices={groupControls && { room: groupControls.notice }}
     quality={stream && <PlaybackQuality options={stream.qualities} selected={stream.selectedQualityId} renditions={rendition}
         disabled={disabled} select={quality => void switchStream({ quality })}

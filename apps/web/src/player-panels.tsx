@@ -45,7 +45,7 @@ type Props = Partial<Record<Group, ReactNode>> & {
   title: string; stage: Stage; leading?: ReactNode; files?: ReactNode; exitPlayback?(): void; exitImmersive?(): void; wake(): void;
   chapters?: readonly PlaybackChapter[];
   playback?: Omit<TransportProps, 'wake' | 'chapters' | 'header' | 'actions' | 'layout' | 'menuRef'>;
-  logo?: string; episode?: string; audioOnly?: boolean; onSyncPlay?(): void;
+  logo?: string; episode?: string; audioOnly?: boolean; roomName?: string; onSyncPlay?(): void;
   renderEpisodes?(close: () => void): ReactNode;
   renderQueue?(close: () => void): ReactNode;
 };
@@ -181,7 +181,9 @@ export function PlayerPanels(props: Props) {
     returnTo.current = undefined;
     if (restored || !section.contains(panel.ownerDocument.activeElement)) (restored || panel).focus({ preventScroll: true });
     section.scrollTop = 0;
-    const current = section.querySelector<HTMLElement>('[aria-current=true]');
+    // A room opens on its members and status. Keep the affected item next to
+    // the recovery action when a queue update fails.
+    const current = active !== 'room' || props.notices?.room ? section.querySelector<HTMLElement>('[aria-current=true]') : null;
     if (current) section.scrollTop = Math.max(0, current.getBoundingClientRect().top - section.getBoundingClientRect().top - 12);
     const reveal = () => {
       const field = document.activeElement;
@@ -262,7 +264,7 @@ export function PlayerPanels(props: Props) {
       }}>
         {fromDirectory && <button className="panel-button" aria-label={t('player:allControls')}
           title={t('player:allControls')} onClick={showDirectory}><Icon name="back" size={21} /></button>}
-        <h2>{label(active ?? 'settings')}</h2>
+        <h2>{active === 'room' && props.roomName ? <HoverTitle>{props.roomName}</HoverTitle> : label(active ?? 'settings')}</h2>
         <button className="panel-button resize-panel" aria-expanded={expanded} aria-label={t(expanded ? 'player:reducePanel' : 'player:expandPanel')}
           onClick={() => setExpanded(!expanded)}><Icon name={expanded ? 'shrink' : 'expand'} size={20} /></button>
         <button className="panel-button close-panel" aria-label={t('common:close')} onClick={close}><Icon name="close" /></button>

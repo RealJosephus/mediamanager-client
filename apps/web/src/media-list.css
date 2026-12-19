@@ -20,10 +20,11 @@
 .media-list small { display: block; font-size: .875rem; }
 .media-list p { margin-block: var(--mm-space-md); font-size: 14px; }
 .media-list p.playlist-selection { margin-block: var(--mm-space-xs) var(--mm-space-lg); text-wrap: pretty; }
-.playlist-create { display: flex; padding-block-end: var(--mm-space-md); margin-block-end: var(--mm-space-sm);
+.list-shortcut { display: flex; }
+.modal.media-list .list-shortcut { padding-block-end: var(--mm-space-md); margin-block-end: var(--mm-space-sm);
   border-block-end: 1px solid var(--mm-hairline); }
-.playlist-create .member { background: var(--mm-surface-2); font-weight: 500; }
-.playlist-create .member > svg { color: inherit; }
+.list-shortcut .member { background: var(--mm-surface-2); font-weight: 500; }
+.list-shortcut .member > svg { color: inherit; }
 .media-list .member { min-width: 0; flex: 1; text-align: start; padding: var(--mm-space-sm); min-height: var(--tap-target); border-radius: var(--mm-radius-md); overflow-wrap: anywhere; }
 .media-list .member > span { min-width: 0; }
 .media-list .member-option > span { flex: 1; }

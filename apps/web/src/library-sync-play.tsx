@@ -35,13 +35,23 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
   const feedback = useId();
   const inForm = view.createFailed && view.canCreate;
   const focused = useRef<HTMLElement>(null), dismiss = useRef<HTMLButtonElement>(null);
+  const starting = useRef<string>(undefined);
   const groupId = state.group?.groupId;
   useLayoutEffect(() => {
     if (dialog.current) dialog.current.scrollTop = 0;
   }, [groupId]);
   useLayoutEffect(() => {
     const node = dialog.current;
+    if (!visible || !groupId || state.error || !inline) starting.current = undefined;
     if (!node?.open || view.blocked || !visible) return;
+    // Reveal the player only on the client that started the empty queue. A remote
+    // start must leave another member's search, selection and scroll position alone.
+    if (starting.current && state.playback?.entry.itemId === starting.current) {
+      if (!active) return;
+      node.scrollTop = 0;
+      node.querySelector<HTMLElement>('.stage')?.focus({ preventScroll: true });
+    }
+    if (state.playback) starting.current = undefined;
     if (inForm) node.querySelector('.list-creation')?.scrollIntoView({ block: 'nearest' });
     // A disabled fieldset releases focus until the server confirms the operation.
     const target = focused.current;
@@ -56,7 +66,7 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
       else dismiss.current?.focus({ preventScroll: true });
     }
     if (target?.matches('.room-lobby .member:focus')) target.scrollIntoView({ block: 'nearest' });
-  }, [view.blocked, groupId, inForm, visible, view.listFailed, view.listing]);
+  }, [view.blocked, groupId, inForm, visible, view.listFailed, view.listing, inline, state.error, state.playback, active]);
   useLayoutEffect(() => {
     const target = document.activeElement;
     if (!visible || !inline || !target?.closest('.room-queue')) return;
@@ -79,10 +89,14 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
     {state.group ? refresh : !view.listFailed && <IconButton className="room-list-refresh" icon="reload" label={t('library:groupRefresh')} onClick={view.refresh}
       disabled={!state.connected || state.pending} aria-disabled={view.listing} aria-busy={view.listing} />}
   </LibraryHeading>;
-  const controls = state.group && <RoomControls room={room} view={view} seed={seed} close={close} feedback={notice ? feedback : undefined} />;
+  const controls = state.group && <RoomControls room={room} view={view} seed={seed} close={close}
+    starting={id => { starting.current = id; }} feedback={notice ? feedback : undefined} />;
   return <dialog ref={dialog} className="room-drawer" aria-label={t('library:syncPlay')}
     onFocusCapture={event => {
-      if (event.target instanceof HTMLElement && event.target !== dialog.current) focused.current = event.target;
+      if (event.target instanceof HTMLElement && event.target !== dialog.current) {
+        if (event.target !== focused.current) starting.current = undefined;
+        focused.current = event.target;
+      }
     }}
     onClick={event => {
       if (event.target !== dialog.current) return;
@@ -114,14 +128,15 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
     </fieldset> : active && state.playback && movie &&
       <LibraryMoviePlayer key={state.playback.revision} movie={movie} source={source} release={release}
         disabled={false} playback={playback} group={state.playback} onStopped={() => {}}
-        groupControls={{ setPanel, body: panel && controls, notice: notice && <div className="room-panel-notice">{notice}{refresh}</div> }} />}
+        groupControls={{ setPanel, name: state.group.name, body: panel && controls,
+          notice: notice && <div className="room-panel-notice">{notice}{refresh}</div> }} />}
     {inline && controls}
     </section>
   </dialog>;
 }
 
-function RoomControls({ room, view, seed, close, feedback }: {
-  room: SyncPlayRoom; view: ReturnType<typeof useSyncPlayView>; seed?: LibraryMovie; close(): void; feedback?: string;
+function RoomControls({ room, view, seed, close, starting, feedback }: {
+  room: SyncPlayRoom; view: ReturnType<typeof useSyncPlayView>; seed?: LibraryMovie; close(): void; starting(id: string): void; feedback?: string;
 }) {
   const t = useMessages(), { state } = view;
   const field = useRef<HTMLInputElement>(null), results = useRef<HTMLUListElement>(null);
@@ -163,7 +178,15 @@ function RoomControls({ room, view, seed, close, feedback }: {
     reorder.rememberFocus(index, action.type === 'remove' ? () => field.current : undefined);
     view.send(action);
   }
+  function rememberAdd(button: HTMLButtonElement, id: string) {
+    if (state.entries.length) reorder.rememberFocus(undefined, () => field.current);
+    else {
+      button.focus({ preventScroll: true });
+      starting(id);
+    }
+  }
   if (!state.group) return null;
+  const suggestion = seed && view.offerSeed ? syncItemAction(seed) : undefined;
   const footer = <PageFooter ref={action} more={view.results?.next != null} loading={view.searching}
     error={view.searchError && t(view.searchError)} load={() => request(view.nextResults)} retry={() => request(view.retrySearch)} />;
   return <>
@@ -201,10 +224,13 @@ function RoomControls({ room, view, seed, close, feedback }: {
         </li>;
       })}</ol>}
       {view.moreQueue && <button className="secondary" onClick={view.showMoreQueue}>{t('library:groupMoreQueue')}</button>}
-      {seed && view.offerSeed && <button className="secondary" onClick={() => {
-        reorder.rememberFocus();
-        view.add(seed);
-      }}>{syncItemAction(seed).label}</button>}
+      {seed && suggestion && <div className="list-shortcut">
+        <ListOption icon={cardIcon[seed.type]} action="plus" label={suggestion.title} detail={suggestion.detail}
+          aria-label={suggestion.label} title={suggestion.label} onClick={event => {
+            rememberAdd(event.currentTarget, seed.id);
+            view.add(seed);
+          }} />
+      </div>}
       <form className="library-search" role="search" onSubmit={event => {
         event.preventDefault();
         focusResult(false);
@@ -221,9 +247,9 @@ function RoomControls({ room, view, seed, close, feedback }: {
         return <li key={entry.id}>
           <ListOption icon={cardIcon[entry.kind]} action={series ? 'chevron-right' : 'plus'} label={title} detail={detail}
             aria-label={label} title={label} disabled={!series && (!entry.playable || entry.missing)}
-            onClick={() => {
+            onClick={event => {
               if (series) origin.current = { index, scrollTop: resultsPane()?.scrollTop };
-              else reorder.rememberFocus();
+              else rememberAdd(event.currentTarget, entry.id);
               view.selectResult(entry);
             }} />
         </li>;
