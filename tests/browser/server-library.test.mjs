@@ -2193,9 +2193,24 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.locator('.detail-season-picker').click();
   await page.locator('.season-episode-popover').getByRole('button', { name: /Season 2/ }).click();
   await page.getByRole('heading', { name: 'Season 2' }).waitFor();
+  await page.setViewportSize({ width: 844, height: 390 });
+  episodeRetry = { ...Promise.withResolvers(), reads: 0 };
   await page.locator('.detail-season-picker').filter({ hasText: 'Starlight' }).click();
   await page.locator('.season-episode-popover').getByRole('button', { name: /Season 1/ }).click();
+  const retrySeason = page.locator('.detail-scroll > .catalog-notice .mm-load-button:focus');
+  await retrySeason.waitFor();
+  const retryBounds = await retrySeason.boundingBox();
+  assert.ok(retryBounds.y >= 0 && retryBounds.y + retryBounds.height <= 390);
+  try {
+    await page.keyboard.press('Enter');
+    await retrySeason.and(page.locator('[aria-busy=true]')).waitFor();
+    assert.deepEqual(await retrySeason.boundingBox(), retryBounds);
+    await page.keyboard.press('Enter');
+  } finally { episodeRetry.resolve(); }
   await page.getByRole('heading', { name: 'Season 1' }).waitFor();
+  assert.equal(episodeRetry.reads, 2);
+  episodeRetry = undefined;
+  await page.setViewportSize(desktop);
   await page.locator('.detail-back').click();
   await seasonGrid.getByRole('button', { name: /Season 1/ }).and(page.locator(':focus')).waitFor();
   await page.mouse.click(4, 4);

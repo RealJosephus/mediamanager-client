@@ -22,7 +22,7 @@ import { MediaProgress } from './media-progress';
 import { MediaImage, type MediaImageVariant } from './media-image';
 import { Confirmation, Modal, useModal } from './modal';
 import { useDevicePreferences } from './device-preferences';
-import { RetryNotice } from './empty-state';
+import { CatalogNotice, RetryNotice } from './empty-state';
 import type { EpisodePage } from './episode-page';
 import { Icon } from './icon';
 import { PlaybackStart } from './playback-buttons';
@@ -64,8 +64,8 @@ function restorePosition(scroll: HTMLElement, saved: DetailPosition | undefined,
   return target;
 }
 
-export function DetailSheet({ children, name, tools, busy, suspended, error, clearError, depth, dismiss, item, series, season }: {
-  error?: string; clearError(): void; suspended?: boolean;
+export function DetailSheet({ children, name, tools, busy, suspended, error, retry, clearError, depth, dismiss, item, series, season }: {
+  error?: string; retry?(): void; clearError(): void; suspended?: boolean;
   item?: LibraryMovie | SourceCatalogDetail; series?: LibrarySeries | SourceCatalogDetail; season?: SourceSeasonEntry;
   depth: number; children: ReactNode; name: string; tools: ReactNode; busy: boolean; dismiss(): void | Promise<void>;
 }) {
@@ -89,6 +89,13 @@ export function DetailSheet({ children, name, tools, busy, suspended, error, cle
   }
   const seasonPage = !item ? season?.id : undefined;
   const episode = item && 'type' in item && item.type === 'episode' && (series || item.seriesId) ? item.id : undefined;
+  const notice = useRef<HTMLButtonElement>(null);
+  const [retrying, setRetrying] = useState<string>();
+  const issue = busy ? retrying : error;
+  useLayoutEffect(() => {
+    if (!busy) setRetrying(undefined);
+    if (error && !suspended) notice.current?.focus({ preventScroll: true });
+  }, [busy, error, suspended]);
   useLayoutEffect(() => {
     const scroll = screen.host.current;
     if (!scroll || suspended) return;
@@ -140,8 +147,18 @@ export function DetailSheet({ children, name, tools, busy, suspended, error, cle
       <EpisodeScreen.Provider value={screen}>
         <WorkNavigation.Provider value={{ rows, visit, select, remember, busy, error, clearError }}>{children}</WorkNavigation.Provider>
       </EpisodeScreen.Provider>
-      {!visit && busy && <p role="status">{t('library:loading')}</p>}
-      {!visit && error && <p role="alert" className="error">{error}</p>}
+      {!visit && busy && !issue && <p role="status">{t('library:loading')}</p>}
+      {!visit && issue && (busy || retry
+        ? <RetryNotice ref={notice} message={issue} pending={busy} retry={() => {
+          setRetrying(issue);
+          retry?.();
+        }} />
+        : <CatalogNotice role="alert" message={issue}>
+          <button type="button" className="secondary" ref={notice} onClick={() => {
+            clearError();
+            panel.current?.querySelector<HTMLButtonElement>('.detail-back')?.focus({ preventScroll: true });
+          }}>{t('common:close')}</button>
+        </CatalogNotice>)}
     </div>
   </dialog>;
 }

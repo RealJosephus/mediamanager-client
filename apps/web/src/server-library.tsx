@@ -202,6 +202,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const [trail, setTrail] = useState<{ movie?: LibraryMovie; series?: LibrarySeries; seasonId?: string;
     episodes?: readonly LibraryEpisode[]; merged?: MergedCatalogEntry; episodeLink?: boolean }[]>([]);
   const [busy, setBusy] = useState(true), [error, setError] = useState<LibraryMessage>();
+  const [detailRetry, setDetailRetry] = useState<() => void>();
   const [paging, setPaging] = useState<{ action: PageAction; issue?: LibraryMessage }>();
   useLayoutEffect(() => {
     if (showForm && pluginsPanelOpen) connectionBack.current?.focus({ preventScroll: true });
@@ -546,9 +547,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     libraryOpener.current = null;
   }
 
-  async function run<T>(work: (active: Source) => Promise<T>, apply: (result: T) => void, signal?: AbortSignal, append?: PageAction) {
+  async function run<T>(work: (active: Source) => Promise<T>, apply: (result: T) => void, signal?: AbortSignal, action?: PageAction | 'detail') {
     if (busy || signal?.aborted) return;
-    setError(undefined); setBusy(true);
+    const append = action === 'detail' ? undefined : action;
+    setError(undefined); setDetailRetry(undefined); setBusy(true);
     setPaging(current => {
       if (!append) return undefined;
       return current?.action === append ? current : { action: append };
@@ -581,6 +583,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       } else if (append) {
         setPaging({ action: append, issue: code === 'forbidden' ? 'library:forbidden' : 'library:moreFailed' });
       } else {
+        if (action === 'detail' && code !== 'forbidden') setDetailRetry(() => () => readDetail(work, apply));
         setError(code === 'stop-failed' ? 'library:disableSourceFailed' : code === 'identity-mismatch' ? 'library:differentIdentity' : code === 'address' ? 'library:addressError' : code === 'unauthorized' ? 'library:loginError'
           : code === 'forbidden' ? 'library:forbidden' : code === 'response' ? 'library:responseError'
           : code === 'device-sign-in-expired' ? 'library:deviceSignInExpired'
@@ -590,6 +593,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       signal?.removeEventListener('abort', finish);
       if (!signal?.aborted) finish();
     }
+  }
+
+  // Only explicitly repeatable navigation reads can offer one-click recovery.
+  function readDetail<T>(read: (active: Source) => Promise<T>, apply: (result: T) => void) {
+    void run(read, apply, undefined, 'detail');
   }
 
   function togglePlugin(pluginId: string, enabled: boolean, confirmed = false) {
@@ -769,7 +777,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   function selectSeason(nextSeasonId: string) {
     if (!series || nextSeasonId === seasonId) return;
     if (flatSeries(series)) { setSeasonId(nextSeasonId); return; }
-    void run(active => active.call('seasonEpisodes', series.id, nextSeasonId, series.slotId), list => {
+    readDetail(active => active.call('seasonEpisodes', series.id, nextSeasonId, series.slotId), list => {
       setSeasonId(nextSeasonId); setEpisodes(list);
     });
   }
@@ -1041,8 +1049,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   function openEpisodeParent(current: LibraryMovie, level: 'season' | 'series', targetId?: string) {
     const seriesId = current.seriesId ?? series?.id;
     if (!seriesId) return;
-    void run(async active => {
-      await release.current?.();
+    const readParent = async (active: Source) => {
       const context = episodePage.value ?? (episodePage.pending ? await loadEpisodes?.() : undefined);
       if (context) {
         const { detail: show, episodes: queue } = context;
@@ -1058,6 +1065,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       if (series && level === 'series') return { show: series, season: undefined, list: episodes };
       return readSeries(active, seriesId, current.slotId, level === 'series' ? undefined :
         { id: current.seasonId, number: current.seasonNumber });
+    };
+    readDetail(async active => {
+      const parent = await readParent(active);
+      await release.current?.();
+      return parent;
     }, showEpisodeParent);
   }
   function popRelated() {
@@ -1095,7 +1107,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   }
   function advance(selectedEpisode?: EpisodeContext & { next: LibraryEpisode }, play = true) {
     if (!movie) return;
-    void run(async active => {
+    readDetail(async active => {
       const next = selectedEpisode ?? knownNext ?? await nextPlayable(active.episodes, movie, episodePage.value ?? await loadEpisodes?.());
       const detail = next ? await active.call('details', next.next.id, undefined, movie.slotId)
         : await active.call('details', movie.id, movie.versionId, movie.slotId);
@@ -1581,7 +1593,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           select: () => setCredits(undefined), remember: visit => setCredits({ ...credits, visit }),
         }} />}
       {!covered && detail && <DetailSheet suspended={!detailVisible} dismiss={dismissDetail} depth={detailDepth} name={movie?.title ?? series?.title ?? metadataOnlyItem?.title ?? ''} busy={busy}
-        error={error && !sourcesOpen ? t(error) : undefined} clearError={() => setError(undefined)}
+        error={error && !sourcesOpen ? t(error) : undefined} retry={detailRetry} clearError={() => { setError(undefined); setDetailRetry(undefined); }}
         item={movie ?? (metadataOnlyItem?.domain !== 'series' ? discoveryArt : undefined)}
         series={series ?? (metadataOnlyItem?.domain === 'series' ? discoveryArt : undefined)}
         season={season ?? discoveryArt?.seasons?.find(entry => entry.id === seasonId)}
@@ -1623,7 +1635,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
             spoilerBlur={videoPrefs.spoilerBlur.value === 'true'}
             reveal={() => source.current!.call('details', entry.id, undefined, series.slotId, true)}
             open={() => {
-              void run(active => active.call('details', entry.id, undefined, series.slotId), value => { setMovie(value); setAutoplay(false); });
+              readDetail(active => active.call('details', entry.id, undefined, series.slotId), value => { setMovie(value); setAutoplay(false); });
             }} />)}</ul> : <p role="status">{t(seasonRows?.length ? 'library:allPlayed' : 'library:noEpisodes')}</p>)
           : <>
             <Seasons title={series.title} poster={series.posterUrl} seasons={seasons} busy={busy} select={selectSeason} />

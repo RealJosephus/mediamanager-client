@@ -57,7 +57,7 @@
 .detail-playing > .stage:not([data-immersive]) {
   width: 100%; max-height: max(168px, calc(var(--detail-height) - var(--detail-anchor) - var(--bottom) - 10px));
 }
-.detail-scroll > :is(.error, [role=status]) { padding-inline: var(--side); }
+.detail-scroll > [role=status] { padding-inline: var(--side); }
 .detail-sheet .library-detail { padding: 0 var(--side) calc(32px + var(--bottom)); }
 .detail-sheet .library-detail-actions { position: sticky; inset-block-start: 0; z-index: 4; min-height: calc(60px + var(--top));
   padding: calc(var(--top) + 8px) var(--side) 8px; padding-inline-end: calc(var(--side) + var(--tap-target) + 6px); margin-inline: calc(-1 * var(--side));
@@ -515,12 +515,14 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
 .person-modal .detail-synopsis p, .person-facts { text-wrap: pretty; }
 .person-modal .filmography { border-top: 1px solid var(--mm-hairline); margin-block-start: 14px; }
 .person-modal .filmography:first-child, .person-modal > .filmography { margin-block-start: 0; }
-.person-modal > .catalog-notice {
-  position: sticky; inset-block-end: var(--modal-edge); z-index: 1; margin: 0 var(--modal-edge) var(--modal-edge);
-  flex-wrap: nowrap; padding: 8px var(--modal-inset); font-size: .875rem; border-block-start: 1px solid var(--mm-hairline); border-block-end: 0;
+:is(.person-modal, .detail-scroll) > .catalog-notice {
+  position: sticky; inset-block-end: var(--modal-edge, 0px); z-index: 1;
+  flex-wrap: nowrap; padding: 8px var(--modal-inset, var(--side)); font-size: .875rem; border-block-start: 1px solid var(--mm-hairline); border-block-end: 0;
 }
-.person-modal > .catalog-notice span { min-width: 0; text-wrap: balance; }
-.person-modal > .catalog-notice button { flex: none; }
+.person-modal > .catalog-notice { margin: 0 var(--modal-edge) var(--modal-edge); }
+.detail-scroll > .catalog-notice { padding-block-end: calc(8px + var(--bottom)); }
+:is(.person-modal, .detail-scroll) > .catalog-notice > span { min-width: 0; text-wrap: balance; }
+:is(.person-modal, .detail-scroll) > .catalog-notice > button { flex: none; }
 .credit-group + .credit-group { margin-block-start: 8px; }
 .credit-group h3, .credit-all, .credit-all > span { display: flex; align-items: center; gap: 8px; }
 .credit-group h3, .credit-all { min-height: 44px; font-size: 1.0625rem; font-weight: 600; }
