@@ -81,13 +81,13 @@
 }
 .workspace .browser-tabs > div:hover { background: var(--mm-surface-2); color: var(--mm-ink); }
 .browser-tabs [data-state=crashed][data-selected=false] [role=tab] svg { color: var(--mm-status-err-fg); }
-.browser-tabs .tab-loading, .workspace-loading {
+:is(.browser-tabs, .space-tab-list) .tab-loading, .workspace-loading {
   width: 14px; height: 14px; flex: none; margin-inline-end: 8px; border-radius: 50%;
   border: 1.5px solid currentColor; border-inline-end-color: transparent;
 }
 @keyframes tab-loading { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: no-preference) {
-  :where(html:not([data-reduced-motion])) :is(.browser-tabs .tab-loading, .workspace-loading) { animation: tab-loading .8s linear infinite; }
+  :where(html:not([data-reduced-motion])) :is(.tab-loading, .workspace-loading) { animation: tab-loading .8s linear infinite; }
 }
 .workspace .browser-tabs > [data-selected=true], .workspace .space-tab-list li[data-selected=true] {
   background: var(--mm-surface-3); color: var(--mm-ink); box-shadow: inset 0 0 0 1px var(--mm-hairline);
@@ -382,7 +382,7 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 .workspace .space-sheet[data-anchored] :is(.workspace-row, .workspace-actions) { margin: 0; padding: var(--menu-padding); }
 .workspace .space-sheet[data-anchored] .workspace-row :is(h3, p) { font-size: 14px; }
 .workspace .space-sheet[data-anchored] .workspace-row p { font-size: 13px; }
-.workspace .space-sheet[data-anchored] form { margin: 8px 6px; }
+.workspace .space-sheet[data-anchored] form:not(.browser-filter) { margin: 8px 6px; }
 .space-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
 .workspace .space-sheet .space-footer { flex: none; padding: 5px var(--menu-padding); border-block-start: 1px solid var(--mm-hairline); }
 .workspace .space-sheet:has(.space-footer) > header { min-height: 40px; }
@@ -414,18 +414,18 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 .workspace .space-grid button[role=switch] > span:not(.switch-track, .space-badge) { flex: 1; min-width: 0; }
 .workspace .space-grid .switch-track { margin-inline-start: auto; }
 .workspace .space-grid .space-action[role=switch] kbd { display: none; }
-.space-tab-list { list-style: none; padding: 0; margin: 5px 0 0; }
+.space-tab-list {
+  list-style: none; padding: 0; margin: 0; min-height: 0;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
 .workspace .space-sheet:has(.space-tab-list) > header > .space-action {
   flex: none; margin-inline: auto -8px; width: var(--tap-target); height: var(--tap-target);
   color: var(--mm-ink); border-radius: var(--control-radius);
 }
 .workspace .space-sheet:has(.space-tab-list) > header > .space-action:hover:enabled { background: var(--mm-surface-3); }
-.workspace .space-sheet:has(.space-tab-list) > [data-scroll] { padding-inline: var(--menu-padding); }
-.workspace .space-sheet > [data-scroll]:has(> .browser-filter) {
-  display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+.workspace .space-sheet:has(.space-tab-list) > [data-scroll] {
+  display: flex; flex-direction: column; padding-inline: var(--menu-padding);
 }
-.workspace .space-sheet > [data-scroll] > .browser-filter { margin-inline: var(--menu-padding); }
-.browser-filter ~ .space-tab-list { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .space-tab-list li { display: flex; align-items: center; border-radius: 10px; padding-inline-end: 4px; }
 .workspace .space-tab-list li[data-selected=true] button { color: inherit; }
 .workspace .space-tab-list li[data-selected=true] small { color: inherit; opacity: .72; }
@@ -436,8 +436,9 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 .workspace .space-tab-list button { background: transparent; border-radius: 9px; padding: 0; }
 .workspace .space-tab-list button:first-child {
   display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; text-align: start;
-  min-height: 48px; padding: 9px 10px; font-size: 14px;
+  min-height: 48px; padding: 8px 10px; font-size: 14px;
 }
+.workspace[data-short] .space-tab-list button:first-child { padding-block: 3px; }
 .workspace .space-tab-list button:not(:first-child) {
   display: grid; place-items: center; width: 36px; height: 36px; min-height: 0; color: var(--mm-ink-secondary);
 }
@@ -452,8 +453,9 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 .workspace .tab-actions button svg { flex: none; }
 .workspace .tab-actions .anchored-popover-head { padding-inline: calc(var(--menu-padding) + 10px); }
 .workspace .space-tab-list button:first-child > svg { color: var(--mm-ink-secondary); }
-.workspace .space-tab-list li[data-selected=true] button:first-child { font-weight: 600; }
-.workspace .space-tab-list .tab-loading { margin: 0; }
+.workspace .space-tab-list li[data-selected=true] button:first-child > svg { color: inherit; }
+.workspace .space-tab-list li[data-selected=true] .record-label > bdi { font-weight: 600; }
+.workspace .space-tab-list .tab-loading { margin: 0; color: var(--mm-ink-secondary); }
 .workspace .tab-actions hr { flex: none; height: 1px; border: 0; margin: 5px 10px; background: var(--mm-hairline); }
 .workspace .tab-actions button.anchored-popover-item:hover:enabled { background: var(--mm-surface-3); }
 .workspace .tab-actions button.anchored-popover-item:focus-visible,
@@ -464,8 +466,9 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
   .workspace .tab-actions button.anchored-popover-item { min-height: 44px; }
   .workspace .space-tab-list button:not(:first-child) { width: 44px; height: 44px; }
 }
-.space-tab-list bdi { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.space-tab-list small { display: block; margin-top: 3px; font-size: 12.5px; font-weight: 400; color: var(--mm-ink-secondary); }
+.space-tab-list .record-label > bdi { display: block; white-space: nowrap; font-weight: 450; }
+.space-tab-list .record-location { flex-wrap: nowrap; }
+.space-tab-list .record-location > bdi:not(.browser-location) { flex-shrink: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .workspace :is(.space-grid, .space-tab-list, .browser-tab-bar, .space-bar, .space-find) button.space-action:focus-visible:enabled,
 .workspace :is(.browser-tab-bar, .browser-tab-end, .space-bar, .space-find) > button:focus-visible:enabled,
 .workspace .space-grid button:focus-visible:enabled {

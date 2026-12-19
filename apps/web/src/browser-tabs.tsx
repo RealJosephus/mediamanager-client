@@ -1,9 +1,11 @@
 import type { IconName } from '@mediamanager/design-tokens';
 import { message as t } from '@mediamanager/i18n';
 import type { WorkspaceAction, WorkspaceChrome, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { centerOnResize } from './anchored-panel';
+import { BrowserLocation } from './browser-address';
 import { Icon } from './icon';
-import { BrowserFilter } from './browser-records';
+import { BrowserFilter, useRemovalFocus } from './browser-records';
 import { EmptyState } from './empty-state';
 import { AnchoredPopover } from './selection-controls';
 import type { Execute } from './workspace-chrome';
@@ -12,35 +14,46 @@ type Tab = NonNullable<WorkspaceChrome['tabs']>[number];
 type Menu = { id: string; point?: { x: number; y: number } };
 type Move = { id: string; target: string; pointer: number; x: number; scroll: number; moved: boolean };
 
-export function BrowserTabs({ chrome, snapshot, run, vertical = false, drafts }: {
-  chrome: WorkspaceChrome; snapshot: WorkspaceSnapshot; run: Execute; vertical?: boolean;
+export function BrowserTabs({ chrome, snapshot, run, sheet, drafts }: {
+  chrome: WorkspaceChrome; snapshot: WorkspaceSnapshot; run: Execute;
+  sheet?: (list: ReactNode, search: ReactNode) => ReactNode;
   drafts?: ReadonlyMap<string, { value: string }>;
 }) {
   const all = chrome.tabs!, labels = chrome.tabMenu, active = snapshot.activeTabId;
+  const vertical = !!sheet;
   // Keep the search field mounted even if closing a match makes the list short.
   const [searchable] = useState(vertical && all.length >= 6);
   const search = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState('');
   const query = filter.trim().toLocaleLowerCase();
-  const details = vertical ? new Map(snapshot.controls?.panel?.rows.map(row => [row.key, row.detail])) : undefined;
-  const sites = new Map(snapshot.tabs.filter(row => row.url !== 'about:blank').map(row => [row.tabId, row.url]));
+  const sites = new Map(snapshot.tabs.filter(row => row.url !== 'about:blank').map(row => [row.tabId, row]));
   const tabs = query ? all.filter(tab =>
-    [tab.label, sites.get(tab.tabId), drafts?.get(tab.tabId)?.value].some(value => value?.toLocaleLowerCase().includes(query))) : all;
+    [tab.label, sites.get(tab.tabId)?.url, drafts?.get(tab.tabId)?.value].some(value => value?.toLocaleLowerCase().includes(query))) : all;
   const reorder = !!labels && !query && tabs.length > 1;
   const list = useRef<HTMLElement | null>(null), trigger = useRef<HTMLButtonElement>(null);
   const [menu, show] = useState<Menu>();
   const menuIndex = tabs.findIndex(tab => tab.tabId === menu?.id);
-  const item = tabs[menuIndex], url = item && sites.get(item.tabId);
+  const item = tabs[menuIndex], url = item && sites.get(item.tabId)?.url;
   const drag = useRef<Move>(undefined);
   const pan = useRef<number>(0);
   const [drop, mark] = useState<{ from: string; to: string }>();
   const skipClick = useRef(false);
   const selected = () => list.current?.querySelector<HTMLButtonElement>('[data-selected=true] > button');
+  const rowAt = (index: number) => list.current?.children[index]?.querySelector<HTMLButtonElement>('button');
+  const remember = useRemovalFocus(tabs.map(tab => tab.tabId), vertical ? rowAt : selected, () => search.current);
+  useLayoutEffect(() => { show(undefined); }, [active, tabs.length, query]);
+  // Keep the place in the results while closing tabs. Only a new search starts at the top.
   useLayoutEffect(() => {
-    show(undefined);
+    if (!vertical) return;
+    const node = list.current!;
+    if (query) { node.scrollTop = 0; return; }
+    return centerOnResize(node, () => node.querySelector('li:focus-within') ?? selected()?.parentElement ?? null);
+  }, [vertical, query]);
+  useLayoutEffect(() => {
+    if (vertical) return;
     const node = list.current!;
     const reveal = () => {
-      if (!vertical && node.clientWidth) {
+      if (node.clientWidth) {
         // Fit whole tabs so a clipped neighbour cannot leave only its close button in view.
         const style = getComputedStyle(node), gap = parseFloat(style.columnGap);
         const min = parseFloat(style.getPropertyValue('--tab-min'));
@@ -48,11 +61,9 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false, drafts }:
         if (tabs.length > slots) node.style.setProperty('--tab-fit', (node.clientWidth + gap) / slots - gap + 'px');
         else node.style.removeProperty('--tab-fit');
       }
-      if (query) node.scrollTop = 0;
-      else selected()?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      selected()?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     };
     reveal();
-    if (vertical) return;
     const resize = new ResizeObserver(reveal);
     resize.observe(node);
     let distance = 0, lastWheel = 0;
@@ -81,7 +92,7 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false, drafts }:
       resize.disconnect(); node.removeEventListener('wheel', wheel);
       window.removeEventListener('keydown', cancel, true);
     };
-  }, [active, vertical, tabs.length, query]);
+  }, [active, vertical, tabs.length]);
 
   function clearSearch() {
     setFilter('');
@@ -106,12 +117,7 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false, drafts }:
   function close(tab: Tab) {
     if (tab.close.disabled) return;
     show(undefined);
-    const index = tabs.indexOf(tab);
-    void Promise.resolve(run(tab.close)).then(() => requestAnimationFrame(() => {
-      if (document.activeElement !== document.body) return;
-      const rows = list.current?.querySelectorAll<HTMLButtonElement>('[data-tab-id] > button:first-child');
-      (vertical ? rows?.[index] ?? rows?.[index - 1] ?? search.current : selected())?.focus();
-    }));
+    void run(tab.close);
   }
   function key(event: KeyboardEvent<HTMLButtonElement>, tab: Tab, index: number) {
     if (event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
@@ -144,7 +150,7 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false, drafts }:
     event.preventDefault();
     if (offset === -1 && index === 0 && search.current) { search.current.focus(); return; }
     const at = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + offset + tabs.length) % tabs.length;
-    const next = list.current?.querySelectorAll<HTMLButtonElement>('[data-tab-id] > button:first-child')[at];
+    const next = rowAt(at);
     next?.focus();
     if (!vertical) void Promise.resolve(run(tabs[at]!.select)).then(() => requestAnimationFrame(() => {
       // Waking a discarded view gives it a new native ID and replaces the tab button.
@@ -179,31 +185,35 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false, drafts }:
   const perform = (action: WorkspaceAction, icon: IconName, data?: Record<string, string>) =>
     <button type="button" className="anchored-popover-item" disabled={action.disabled}
       onClick={() => { show(undefined); void run(action, data); }}><Icon name={icon} size={17} />{action.label}</button>;
-  return <>
-    {searchable && <BrowserFilter ref={search} label={t('workspace:searchTabs')} enterKeyHint="go"
-      value={filter} onChange={event => setFilter(event.currentTarget.value)} clear={clearSearch}
-      submit={() => {
-        if (tabs[0] && !tabs[0].select.disabled) void run(tabs[0].select);
-      }} onKeyDown={event => {
-        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          event.preventDefault();
-          const rows = list.current?.querySelectorAll<HTMLButtonElement>('[data-tab-id] > button:first-child:enabled');
-          if (rows?.length) rows[event.key === 'ArrowDown' ? 0 : rows.length - 1]?.focus();
-        }
-      }} />}
+  const field = searchable && <BrowserFilter ref={search} label={t('workspace:searchTabs')} enterKeyHint="go"
+    value={filter} onChange={event => setFilter(event.currentTarget.value)} clear={clearSearch}
+    submit={() => {
+      if (tabs[0] && !tabs[0].select.disabled) void run(tabs[0].select);
+    }} onKeyDown={event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const rows = list.current?.querySelectorAll<HTMLButtonElement>('[data-tab-id] > button:first-child:enabled');
+        if (rows?.length) rows[event.key === 'ArrowDown' ? 0 : rows.length - 1]?.focus();
+      }
+    }} />;
+  const content = <>
     {searchable && !tabs.length && <EmptyState icon="search" title={t('home:noResults')} />}
     <List ref={(node: HTMLUListElement | HTMLDivElement | null) => { list.current = node; }}
       className={vertical ? 'space-tab-list' : 'browser-tabs'}
       role={vertical ? undefined : 'tablist'} aria-label={t('workspace:openTabs')}>
       {tabs.map((tab, index) => {
         const current = tab.tabId === active;
-        const draft = drafts?.get(tab.tabId)?.value.trim();
+        const page = sites.get(tab.tabId);
+        const draft = !page && (vertical || !current) && drafts?.get(tab.tabId)?.value.trim();
         const name = draft || tab.label;
-        const detail = draft ? tab.label : details?.get(tab.tabId);
+        const location = vertical && page?.title?.trim() && page.title !== page.url ? page.url : undefined;
+        const detail = vertical && (draft ? tab.label : tab.statusLabel);
+        const description = [tab.statusLabel, page?.url].filter(Boolean).join(' · ');
         const more = t('home:moreActions', { name });
         const closeLabel = tab.close.label + ' ' + name;
         return <Row key={tab.tabId} data-state={tab.status} data-selected={current} data-tab-id={tab.tabId}
+          onFocus={() => remember(tab.tabId, index)}
           data-dragging={drop?.from === tab.tabId || undefined}
           data-drop={drop?.to === tab.tabId && from !== index ? from < index ? 'after' : 'before' : undefined}
           onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
@@ -214,8 +224,9 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false, drafts }:
             openMenu(tab, event.currentTarget.querySelector('button')!,
               event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined);
           }}>
-          <button type="button" title={[name, tab.statusLabel].filter(Boolean).join(' · ')}
-            role={vertical ? undefined : 'tab'} aria-description={tab.statusLabel} disabled={tab.select.disabled}
+          <button type="button" title={[name, description].filter(Boolean).join('\n')}
+            role={vertical ? undefined : 'tab'} aria-description={vertical ? page?.url : description || undefined}
+            disabled={tab.select.disabled}
             aria-selected={vertical ? undefined : current} aria-current={vertical && current || undefined}
             aria-keyshortcuts={reorder ? vertical ? 'Alt+ArrowUp Alt+ArrowDown' :
               'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight' : undefined}
@@ -239,8 +250,13 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false, drafts }:
               tab.status === 'sleeping' ? <Icon name="moon" size={15} /> :
               tab.status === 'crashed' ? <Icon name="warning" size={15} /> :
               tab.status === 'loading' ? <span className="tab-loading" aria-hidden="true" /> :
-              <Icon name={sites.has(tab.tabId) ? 'globe' : 'tabs'} size={16} />}
-            <span className="tab-label"><bdi>{name}</bdi>{detail && <small><bdi>{detail}</bdi></small>}</span>
+              <Icon name={vertical && current ? 'check' : page ? 'globe' : 'tabs'} size={16} />}
+            <span className={vertical ? 'record-label' : 'tab-label'}><bdi>{name}</bdi>
+              {(detail || location) && <small className="record-location">
+                {detail && <bdi>{detail}</bdi>}
+                {location && <BrowserLocation url={location} />}
+              </small>}
+            </span>
           </button>
           {vertical && labels && <button className="tab-more" type="button" aria-label={more} title={more}
             aria-haspopup="dialog" aria-expanded={menu?.id === tab.tabId}
@@ -273,4 +289,5 @@ export function BrowserTabs({ chrome, snapshot, run, vertical = false, drafts }:
       {chrome.reopenTab && !chrome.reopenTab.disabled && perform(chrome.reopenTab, 'reopen')}
     </AnchoredPopover>}
   </>;
+  return sheet ? sheet(content, field) : content;
 }

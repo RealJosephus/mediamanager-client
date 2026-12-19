@@ -3924,7 +3924,9 @@ test('opening links follows click modifiers and tab commands respect the opener'
   const active = page.locator('.browser-tabs [role=tab][aria-selected=true]');
   for (let i = 1; i <= 3; i++) {
     await clip(i).click({ button: 'middle' });
-    await tabs.nth(i).filter({ hasText: 'film.example/clip/' + i }).waitFor();
+    const linked = tabs.nth(i).filter({ hasText: 'Clip ' + i });
+    await linked.waitFor();
+    assert.equal(await linked.getAttribute('aria-description'), 'https://film.example/clip/' + i);
   }
   await page.keyboard.press('Control+t');
   await tabs.nth(4).and(active).waitFor();
@@ -3942,6 +3944,53 @@ test('opening links follows click modifiers and tab commands respect the opener'
   await page.locator('.browser-records .record-open').filter({ hasText: 'Clip 2' }).click();
   await current.getByText('https://film.example/clip/2', { exact: true }).waitFor();
   await button('Tabs (6)').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('the tab switcher reveals the current page and keeps keyboard focus and the filter across closes', async t => {
+  const { page, button, errors } = await openNativeWorkspace(t, 7, { hasTouch: true });
+  await page.setViewportSize({ width: 1180, height: 660 });
+  for (let i = 1; i <= 7; i++) {
+    await page.getByRole('option', { name: 'Clip ' + i, exact: true }).click({ button: 'middle' });
+    await button('Tabs (' + (i + 1) + ')').waitFor();
+  }
+  await page.getByRole('tab', { name: 'Clip 7' }).click();
+  await page.getByRole('tab', { name: 'The current page', selected: true }).waitFor();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await button('Tabs (8)').click();
+  const sheet = page.getByRole('dialog', { name: 'Open tabs' });
+  const filter = sheet.getByRole('textbox', { name: 'Search open tabs' });
+  const list = sheet.getByRole('list');
+  await list.locator('[aria-current=true] .address-path').filter({ hasText: '/clip/7' }).waitFor();
+  const visible = () => page.waitForFunction(() => {
+    const list = document.querySelector('.space-tab-list');
+    const box = list.getBoundingClientRect();
+    const row = list.querySelector('[aria-current=true]').closest('li').getBoundingClientRect();
+    return box.height >= row.height && row.top >= box.top - 1 && row.bottom <= box.bottom + 1 && box.bottom <= innerHeight;
+  });
+  await visible();
+  await page.setViewportSize({ width: 568, height: 168 });
+  await visible();
+  await filter.fill('film');
+  await filter.press('ArrowUp');
+  const focused = list.locator('button:focus');
+  await focused.and(list.locator('[aria-current=true]')).waitFor();
+  for (const name of ['Clip 6', 'Clip 5']) {
+    await page.keyboard.press('Delete');
+    await focused.filter({ hasText: name }).waitFor();
+    assert.equal(await filter.inputValue(), 'film');
+    assert.ok(await list.evaluate(node => node.scrollTop > 0));
+  }
+  await filter.fill('/clip/5');
+  await filter.press('ArrowDown');
+  await page.keyboard.press('Delete');
+  await sheet.getByRole('status').getByText('No matches').waitFor();
+  await filter.and(page.locator(':focus')).waitFor();
+  await filter.press('Escape');
+  await visible();
+  assert.equal(await filter.inputValue(), '');
+  await filter.press('Escape');
+  await sheet.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 });
 

@@ -722,6 +722,12 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     inline={inline || start} error={!manage && (!overlay || overlay === 'address') ? error : undefined} clearError={clearError}
     privateNotice={start && profile?.ephemeral}
     startPage={start ? startPage : undefined} mobile={mobile} />;
+  const managementSheet = (body: ReactNode, search?: ReactNode) => ui.panel &&
+    <Sheet key={chrome.activeSheet} title={ui.panel.title} {...sheet} error={error} anchor={anchor} back={!anchor || mobile}
+      headerAction={switchingTabs ? <>{chrome.newTab && <Action item={chrome.newTab} run={action} />}{search}</> : panelHeader}
+      guard={chrome.activeSheet === 'script-editor' || chrome.activeSheet === 'bookmark-editor'} close={closePanel}>
+      {body}
+    </Sheet>;
   return <>
     {capture && !suspended && <PageScreenshot png={capture} close={() => setCapture(undefined)} />}
     {toolFailure && !suspended && <Modal alert title={localText('workspace:actionFailed')} onCancel={() => setToolFailure(false)}>
@@ -736,7 +742,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       field.focus({ preventScroll: true });
     }}>
       {openHome}
-      <BrowserTabs chrome={chrome} snapshot={snapshot} run={action} />
+      <BrowserTabs chrome={chrome} snapshot={snapshot} run={action} drafts={drafts} />
       {chrome.newTab && <Action item={chrome.newTab} run={action} />}
       <div className="browser-tab-end">
       {tabSwitcher}
@@ -884,10 +890,8 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         </button></RecordMenu>)}
       </div>
     </Sheet>}
-    {manage && !child && ui.panel && <Sheet key={chrome.activeSheet} title={ui.panel.title} {...sheet} error={error} anchor={anchor} back={!anchor || mobile}
-      headerAction={switchingTabs && chrome.newTab ? <Action item={chrome.newTab} run={action} /> : panelHeader}
-      guard={chrome.activeSheet === 'script-editor' || chrome.activeSheet === 'bookmark-editor'} close={closePanel}>
-      {switchingTabs ? <BrowserTabs chrome={chrome} snapshot={snapshot} run={action} vertical drafts={drafts} /> : panelBody}
-    </Sheet>}
+    {manage && !child && (switchingTabs ?
+      <BrowserTabs chrome={chrome} snapshot={snapshot} run={action} sheet={managementSheet} drafts={drafts} /> :
+      managementSheet(panelBody))}
   </>;
 }

@@ -186,9 +186,14 @@ export async function openWorkspace(_values, context) {
     }
   }
 
-  async function open(url, parentTabId, { background = false, duplicate } = {}) {
+  async function open(url, parentTabId, { background = false, duplicate, recordId } = {}) {
     const opened = await openView(url);
     live.add(opened.tabId);
+    // Background views aren't polled until selected. Keep the title of the exact link the user opened.
+    if (background && recordId && !opened.title) {
+      const source = row => row.id === recordId && row.url === opened.url;
+      opened.title = (bookmarks.find(source) ?? history.find(source))?.title || '';
+    }
     const index = tabs.findIndex(tab => tab.tabId === parentTabId);
     let position = index === -1 ? tabs.length : index + 1;
     // Keep consecutive background links in click order without moving unrelated tabs.
@@ -647,7 +652,7 @@ export async function openWorkspace(_values, context) {
         return open(data.url, pageId());
       case 'background':
         if (offerScript(data.url)) break;
-        await open(data.url, pageId(), { background: true });
+        await open(data.url, pageId(), { background: true, recordId: data.recordId });
         if (panel === 'context') show();
         break;
       case 'private': {

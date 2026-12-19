@@ -40,7 +40,7 @@ export function linkActions(snapshot: WorkspaceSnapshot, url: string, bookmarkId
   if (!labels) return [];
   const id = bookmarkId ?? snapshot.bookmarks.find(item => item.url === url)?.id;
   const items: WorkspaceAction[] = [
-    { id: 'background', label: labels.background, icon: 'plus', payload: { url } },
+    { id: 'background', label: labels.background, icon: 'plus', payload: { url, recordId: bookmarkId ?? visitId } },
     { id: 'copy', label: labels.copy, icon: 'copy', copyAddress: url },
     { id: 'edit', label: id ? labels.edit : labels.bookmark, icon: 'bookmark', payload: { url, id } },
   ];
@@ -49,11 +49,27 @@ export function linkActions(snapshot: WorkspaceSnapshot, url: string, bookmarkId
   return items;
 }
 
+type Entry = (index: number) => HTMLElement | null | undefined;
+
+// The storage write can finish before React removes the focused row.
+export function useRemovalFocus(keys: readonly string[], entry: Entry, fallback: () => HTMLElement | null | undefined,
+  hasUndo = false) {
+  const focused = useRef<{ key?: string; index: number }>(undefined);
+  useLayoutEffect(() => {
+    const previous = focused.current;
+    if (!previous || (previous.key === undefined ? hasUndo : keys.includes(previous.key))) return;
+    focused.current = undefined;
+    if (document.activeElement !== document.body) return;
+    const next = entry(Math.min(previous.index, keys.length - 1));
+    (next ?? fallback())?.focus();
+  }, [keys, hasUndo]);
+  return (key?: string, index = focused.current?.index ?? 0) => { focused.current = { key, index }; };
+}
+
 // The omnibox and the history sheet can both remove and restore visits. Keep
 // navigation local to the list the user acted on, including after a filter.
-export function useRecordFocus(keys: readonly string[], entry: (index: number) => HTMLElement | null | undefined,
+export function useRecordFocus(keys: readonly string[], entry: Entry,
   fallback: () => HTMLElement | null | undefined, undo: NonNullable<WorkspaceControls['chrome']>['historyUndo'], run: Execute) {
-  const focused = useRef<{ key?: string; index: number }>(undefined);
   const lastVisit = useRef<string>(undefined);
   const restoring = useRef<{ keys: Set<string>; origin: Element | null }>(undefined);
   const undoButton = useRef<HTMLButtonElement>(null);
@@ -69,21 +85,17 @@ export function useRecordFocus(keys: readonly string[], entry: (index: number) =
     return result;
   };
   useLayoutEffect(() => {
-    const pending = restoring.current, previous = focused.current;
+    const pending = restoring.current;
     if (pending && !undo) {
       restoring.current = undefined;
       // Do not steal focus if the user moved on during the storage write.
       if (document.activeElement !== document.body && document.activeElement !== pending.origin) return;
       let index = lastVisit.current ? keys.indexOf(lastVisit.current) : -1;
       if (index < 0) index = keys.findIndex(key => !pending.keys.has(key));
-      if (index >= 0) { entry(index)?.focus(); return; }
+      if (index >= 0) entry(index)?.focus();
     }
-    if (!previous || (previous.key === undefined ? undo : keys.includes(previous.key))) return;
-    focused.current = undefined;
-    if (document.activeElement !== document.body) return;
-    const next = entry(Math.min(previous.index, keys.length - 1));
-    (next ?? undoButton.current ?? fallback())?.focus();
   }, [keys, undo]);
+  const remember = useRemovalFocus(keys, entry, () => undoButton.current ?? fallback(), !!undo);
   function shortcut(event: KeyboardEvent<HTMLElement>) {
     if (!undo || event.defaultPrevented || event.nativeEvent.isComposing || event.shiftKey || event.altKey ||
       !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z' ||
@@ -92,12 +104,11 @@ export function useRecordFocus(keys: readonly string[], entry: (index: number) =
     if (!event.repeat) void execute(undo.action);
   }
   return {
-    execute, shortcut,
-    remember(key: string, index: number) { focused.current = { key, index }; },
+    execute, shortcut, remember,
     notice: undo && <div className="history-undo" role="status">
       <span>{undo.message}</span>
       <button ref={undoButton} type="button" aria-keyshortcuts="Control+z Meta+z" aria-label={undo.action.label} title={undo.action.label}
-        onFocus={() => { focused.current = { index: focused.current?.index ?? 0 }; }}
+        onFocus={() => remember()}
         onClick={() => void execute(undo.action)}><Icon name="reply" size={18} /><span>{undo.action.label}</span></button>
     </div>,
   };
@@ -344,7 +355,7 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
         const media = open?.download?.operation;
         const mediaLabel = open?.download && recordAction(open).label;
         const other = row.actions.filter(action => action !== open && !fileActions.includes(action));
-        const actions = url ? [...linkActions(snapshot, url).slice(0, bookmark ? 2 : 3), ...other] : other;
+        const actions = url ? [...linkActions(snapshot, url, bookmark?.id, visit?.id).slice(0, bookmark ? 2 : 3), ...other] : other;
         const labelId = file ? listId + '-' + index : undefined;
         const downloading = file?.status === 'downloading';
         const rowClass = file ? 'record-open media-file-open' : 'record-open';
