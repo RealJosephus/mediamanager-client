@@ -56,6 +56,18 @@ export const feedbackStyles = transportStyles + `
 .player-diagnostics[data-compact] strong { display: none; }
 .player-diagnostics[data-compact] .stats-body { flex: 1; }
 .player-diagnostics[data-compact] :is(dl,p) { padding-block: 6px; padding-inline: 12px 0; }
+:is(.stage,.native-stage):has(> .player-diagnostics[data-in-header]) .player-strip > .osd-title { visibility: hidden; }
+.player-diagnostics[data-in-header] { --stats-start: var(--stats-slot); max-width: var(--stats-width); }
+.player-diagnostics[data-in-header] .stats-body {
+  scroll-snap-type: y proximity; scroll-padding-block: 6px; --fade-top: 6px; --fade-bottom: 6px;
+}
+.player-diagnostics[data-in-header] dl { padding-inline-start: 8px; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.player-diagnostics[data-in-header] dl div {
+  min-height: calc((var(--stats-room) - 8px) / var(--stats-rows) - 6px); scroll-snap-align: start;
+  flex-direction: column-reverse; justify-content: center; gap: 0; line-height: 17px;
+}
+.player-diagnostics[data-in-header] dt { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.player-diagnostics[data-in-header] dd { text-align: start; font-weight: 600; }
 .setting-switch { width: 100%; min-height: var(--control-height); padding: 0; text-align: start; }
 .setting-switch small { display: block; color: var(--mm-ink-secondary); }
 /* The whole label is clickable. Keyboard and controller focus belongs to the switch. */

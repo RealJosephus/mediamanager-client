@@ -4992,6 +4992,21 @@ test('site controls keep the player, yield to an ad and perform a single seek on
     await resizeVideo(320, 180);
     await layer.locator('[data-short-picture]').waitFor();
     await checkShortcuts('.player-tools');
+    await button('Video options').press('i');
+    const metrics = layer.locator('.playback-stats');
+    await metrics.getByText('320 × 180', { exact: true }).waitFor();
+    assert.ok(await metrics.evaluate(node => {
+      const box = node.getBoundingClientRect(), stage = node.closest('.stage');
+      return box.bottom <= stage.querySelector('.timeline-row').getBoundingClientRect().top &&
+        box.right <= stage.querySelector('.player-tools').getBoundingClientRect().left;
+    }), 'Statistics fit beside the header tools and above the clock');
+    const readings = metrics.locator('.stats-body');
+    const position = await slider.getAttribute('aria-valuetext');
+    await readings.press('End');
+    assert.equal(await slider.getAttribute('aria-valuetext'), position);
+    await readings.press('Escape');
+    await metrics.waitFor({ state: 'detached' });
+    assert.ok(await button('Video options').evaluate(node => node.matches(':focus')));
     const lock = await button('Lock controls').boundingBox();
     const play = await button('Play').boundingBox();
     assert.equal(lock.y, play.y);

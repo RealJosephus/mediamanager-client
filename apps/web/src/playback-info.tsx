@@ -69,19 +69,34 @@ function placeMetrics(panel: HTMLElement, dockable: boolean) {
   function place() {
     const box = stage.getBoundingClientRect();
     if (!box.height || stage.hasAttribute('data-controls-locked')) return;
+    const strip = header?.getBoundingClientRect();
     const logo = header?.querySelector('.osd-brand img')?.getBoundingClientRect();
     const title = controls?.querySelector(':scope > .osd-title')?.getBoundingClientRect();
     const lock = controls?.querySelector('.transport-lock:not([hidden])')?.getBoundingClientRect();
-    const top = Math.ceil(Math.max(header?.getBoundingClientRect().bottom ?? box.top, logo?.bottom ?? box.top) - box.top) + 6;
+    let top = Math.ceil(Math.max(strip?.bottom ?? box.top, logo?.bottom ?? box.top) - box.top) + 6;
     const bar = controls?.getBoundingClientRect().top ?? box.bottom;
     const floating = lock && lock.width > 0 && lock.top < bar;
     const inset = floating && (box.width >= 560 || lock.top - box.top - top < 96);
     const bottom = Math.min(bar, title?.height ? title.top : bar, floating && !inset ? lock.top : bar);
-    const room = Math.floor(bottom - box.top - top) - 6;
+    let room = Math.floor(bottom - box.top - top) - 6;
     const dock = dockable && stage.matches('.stage:not([data-immersive])') && room < 160 &&
       (room < 64 || innerHeight - box.height > 170);
+    // A small embedded video has no space outside its bounds. Borrow only
+    // the title's slot, leaving both the header buttons and the scrubber live.
+    const slot = !dock && room < 52 ? header?.querySelector(':scope > .osd-title')?.getBoundingClientRect() : undefined;
+    const inHeader = !!slot && slot.width >= 100;
+    if (inHeader) {
+      const start = getComputedStyle(stage).direction === 'rtl' ? box.right - slot.right : slot.left - box.left;
+      top = Math.max(0, Math.min(Math.ceil((strip?.top ?? box.top) - box.top) + 6, Math.floor(bottom - box.top) - 44));
+      room = Math.floor(bottom - box.top - top) - 6;
+      panel.style.setProperty('--stats-slot', start + 2 + 'px');
+      panel.style.setProperty('--stats-width', slot.width - 4 + 'px');
+      // Each pair needs two 17px lines and a 6px gap. Leave room for the border and end padding.
+      panel.style.setProperty('--stats-rows', String(Math.max(1, Math.floor((room - 8) / 40))));
+    }
+    panel.toggleAttribute('data-in-header', inHeader);
     panel.toggleAttribute('data-docked', dock);
-    panel.toggleAttribute('data-compact', !dock && room < 140);
+    panel.toggleAttribute('data-compact', !dock && (inHeader || room < 140));
     panel.toggleAttribute('data-inset', !dock && !!inset);
     panel.style.setProperty('--stats-top', top + 'px');
     panel.style.setProperty('--stats-room', Math.max(44, room) + 'px');
@@ -94,7 +109,7 @@ function placeMetrics(panel: HTMLElement, dockable: boolean) {
   }
   place();
   const stop = observePanelSize(place, panel, stage, header, controls, header?.querySelector<HTMLElement>('.osd-brand img'),
-    controls?.querySelector<HTMLElement>(':scope > .osd-title'));
+    header?.querySelector<HTMLElement>(':scope > .osd-title'), controls?.querySelector<HTMLElement>(':scope > .osd-title'));
   window.addEventListener('resize', place);
   return () => {
     stop();
