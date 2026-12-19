@@ -8,6 +8,19 @@ export function centerScrollItem(list: HTMLElement, item: Element) {
   list.scrollTop += (row.top - view.top + row.height / 2) / scale - list.clientTop - list.clientHeight / 2;
 }
 
+/** Recenter on entry and layout changes, leaving normal scrolling and arrows alone. */
+export function centerOnResize(pane: HTMLElement, current: () => Element | null) {
+  let width = 0, height = 0;
+  function center() {
+    if (width === pane.clientWidth && height === pane.clientHeight) return;
+    width = pane.clientWidth; height = pane.clientHeight;
+    const row = current();
+    if (row) centerScrollItem(pane, row);
+  }
+  center();
+  return observePanelSize(center, pane);
+}
+
 export function observeScrollEdges(list: HTMLElement, focusable = false) {
   const edges = () => {
     if (focusable) list.tabIndex = list.scrollHeight > list.clientHeight + 1 ? 0 : -1;

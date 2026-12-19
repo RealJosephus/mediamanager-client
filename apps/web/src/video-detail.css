@@ -177,6 +177,11 @@
 }
 dialog.anchored-popover.season-episode-popover { padding: 6px; }
 dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding: 0; }
+.season-episode-popover .catalog-notice {
+  padding: var(--mm-space-sm); gap: var(--mm-space-sm); border: 0; border-radius: var(--control-radius);
+  font-size: 13px; line-height: 1.4;
+}
+.season-episode-popover .catalog-notice > span { min-width: 0; text-wrap: balance; }
 .season-episode-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .season-episode-list .season-episode-item {
   display: flex; align-items: center; justify-content: flex-start; gap: 10px;

@@ -1442,6 +1442,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   const saved = new Map([[ep1Id, 0], [ep2Id, 40000000], [ep3Id, 0]]);
   const requests = [];
   let sessions = 0, holdPlayback;
+  let episodeRetry;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, range');
@@ -1525,6 +1526,10 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       ] });
     } else if (url.pathname === '/media/Shows/' + seriesId + '/Episodes') {
       const season = url.searchParams.get('SeasonId');
+      if (episodeRetry && season === s1Id) {
+        if (++episodeRetry.reads === 1) return json(503, {});
+        await episodeRetry.promise;
+      }
       json(200, { Items: season === s2Id ? [
         { Id: ep3Id, Type: 'Episode', Name: 'Orbit', SeriesId: seriesId, SeriesName: 'Starlight', SeasonId: s2Id,
           ParentIndexNumber: 2, IndexNumber: 1, Overview: longOverview, RunTimeTicks: 100000000, UserData: { Played: true, PlaybackPositionTicks: saved.get(ep3Id) } },
@@ -2138,7 +2143,26 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await cardMenu.getByRole('button', { name: 'Play', exact: true }).waitFor();
   await page.keyboard.press('Escape');
   assert.ok(await nextCard.evaluate(button => button === document.activeElement));
+  // Next Up opens the episode directly, without a prior visit to the season.
+  episodeRetry = { ...Promise.withResolvers(), reads: 0 };
   await nextCard.click();
+  await episodePicker.click();
+  const retryEpisodes = episodeMenu.locator('.mm-load-button:focus');
+  await retryEpisodes.waitFor();
+  const retryPosition = await retryEpisodes.boundingBox();
+  try {
+    await page.keyboard.press('Enter');
+    await retryEpisodes.and(page.locator('[aria-busy=true]')).waitFor();
+    assert.deepEqual(await retryEpisodes.boundingBox(), retryPosition);
+    await page.keyboard.press('Enter');
+  } finally { episodeRetry.resolve(); }
+  await checkedEpisode.filter({ hasText: 'Drift' }).and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Escape');
+  await episodeNav.locator('.detail-season-picker').click();
+  await checkedEpisode.filter({ hasText: 'Season 1' }).and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(episodeRetry.reads, 2);
+  episodeRetry = undefined;
   await page.locator('.detail-next').click();
   await page.locator('.detail-back').filter({ hasText: 'Season 2' }).waitFor();
   assert.equal(await page.locator('.detail-episode-picker').innerText(), 'E1');

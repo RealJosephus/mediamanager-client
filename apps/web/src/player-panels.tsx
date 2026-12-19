@@ -178,7 +178,7 @@ export function PlayerPanels(props: Props) {
     const section = panel.querySelector<HTMLElement>('[data-group="' + active + '"]')!;
     const restored = returnTo.current && panel.querySelector<HTMLElement>('[data-go="' + returnTo.current + '"]');
     returnTo.current = undefined;
-    (restored || panel).focus({ preventScroll: true });
+    if (restored || !section.contains(panel.ownerDocument.activeElement)) (restored || panel).focus({ preventScroll: true });
     section.scrollTop = 0;
     const current = section.querySelector<HTMLElement>('[aria-current=true]');
     if (current) section.scrollTop = Math.max(0, current.getBoundingClientRect().top - section.getBoundingClientRect().top - 12);

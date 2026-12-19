@@ -203,7 +203,16 @@
   font-size: max(15px,17px * var(--episode-scale)); font-weight: 650; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .episode-heading > span { flex: none; margin-inline-start: auto; font-size: max(12px,14px * var(--episode-scale)); color: var(--mm-ink-secondary); }
-.episode-heading ~ :is(p,[role=alert]) { margin: 16px 18px; }
+.episode-heading ~ p { margin: 16px 18px; }
+.episode-heading ~ .catalog-notice {
+  min-height: 0; margin: auto var(--mm-space-xs); flex-flow: column nowrap; gap: var(--mm-space-sm);
+  background: transparent; padding: var(--mm-space-sm); border: 0; text-align: center;
+  font-size: 13px; line-height: 1.4;
+}
+.episode-heading ~ .catalog-notice > span {
+  min-width: 0; flex: 0 1 auto; overflow-y: auto; overscroll-behavior: contain; text-wrap: balance;
+}
+.episode-heading ~ .catalog-notice > button { margin-inline: auto; flex: none; max-width: 100%; }
 .season-options, .episode-options, .episode-details {
   position: relative; min-height: 0; overflow-y: auto; overscroll-behavior: contain; user-select: none;
   overflow-anchor: none; scrollbar-width: thin; scrollbar-color: var(--mm-scrollbar-thumb) transparent;

@@ -3,17 +3,20 @@ import type { SourceSeasonEntry } from '@mediamanager/plugin-sdk';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEpisodePage, type EpisodePage } from './episode-page';
+import { RetryNotice } from './empty-state';
 import { PlayerIcon, Icon } from './icon';
 import type { LibraryEpisode, LibraryMovie, openLibrarySource } from './library-source';
 import { bindRailDrag } from './catalog-rail';
+import { centerOnResize, centerScrollItem } from './anchored-panel';
 import { CardFlag, CardProgress, watchedPercent } from './card-flag';
 import { HoverTitle } from './hover-title';
 import { MediaImage } from './media-image';
 
 type Props = {
   current: LibraryMovie;
-  load(): Promise<EpisodeContext | undefined>;
+  initial: EpisodePage;
   source: ReturnType<typeof openLibrarySource>;
   busy: boolean;
   spoilerBlur: boolean;
@@ -40,6 +43,13 @@ function seasonChoice(t: ReturnType<typeof useMessages>, value: string, label: s
   return { value, label, season, subtitle: [season?.year, total].filter(Boolean).join(' · ') };
 }
 
+// The drawer gets its final dimensions after mount. Rows scale with its height.
+function bindEpisodeList(node: HTMLElement) {
+  const drag = bindRailDrag(node, true);
+  const stop = centerOnResize(node, () => node.querySelector('li:focus-within') ?? node.querySelector('[aria-current=true]'));
+  return () => { stop(); drag.release(); };
+}
+
 function Seasons({ items, selected, choose }: {
   items: ReturnType<typeof seasonChoice>[]; selected?: string; choose(value: string): void;
 }) {
@@ -48,8 +58,7 @@ function Seasons({ items, selected, choose }: {
     const node = list.current!;
     const current = node.querySelector<HTMLButtonElement>('[aria-current=true]');
     current?.focus({ preventScroll: true });
-    current?.scrollIntoView({ block: 'nearest' });
-    return bindRailDrag(node, true).release;
+    return bindEpisodeList(node);
   }, []);
   const artwork = items.some(item => item.season?.posterUrl);
   return <div className="season-options" ref={list}>
@@ -145,36 +154,25 @@ function EpisodeDetails({ item, current, source, busy, play, back }: Pick<Props,
   </>;
 }
 
-export function PlayerEpisodes({ current, load, source, busy, spoilerBlur, select }: Props) {
+export function PlayerEpisodes({ current, initial, source, busy, spoilerBlur, select }: Props) {
   const t = useMessages();
-  const [origin, setOrigin] = useState<EpisodeContext>();
+  const origin = initial.value;
   const [season, setSeason] = useState<string>();
-  const [page, setPage] = useState<EpisodeContext>();
-  const [failed, fail] = useState(false), [attempt, retry] = useState(0);
   const list = useRef<HTMLDivElement>(null);
   const [detail, showDetail] = useState<LibraryEpisode>();
   const [atSeasons, showSeasons] = useState(false);
   const backButton = useRef<HTMLButtonElement>(null);
-  const seasonScroll = useRef<number | undefined>(undefined);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const seasonScroll = useRef<{ top: number; index: number }>(undefined);
   const previous = useRef<{ trigger: HTMLButtonElement; scroll: number } | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    fail(false);
-    async function read() {
-      const base = await load();
-      if (!base || !active) return;
-      setOrigin(base);
-      if (season === undefined || season === base.seasonId || base.seasonId === undefined) {
-        setPage(base);
-        return;
-      }
-      const episodes = await source.episodes.seasonEpisodes(base.detail.id, season, current.slotId);
-      if (active) setPage({ detail: base.detail, seasonId: season, episodes });
-    }
-    void read().catch(() => { if (active) fail(true); });
-    return () => { active = false; };
-  }, [load, source, current.slotId, season, attempt]);
+  const readSeason = useMemo(() => {
+    if (!origin?.seasonId || season === undefined || season === origin.seasonId) return;
+    return async () => ({ detail: origin.detail, seasonId: season,
+      episodes: await source.episodes.seasonEpisodes(origin.detail.id, season, current.slotId) });
+  }, [origin, season, source, current.slotId]);
+  const other = useEpisodePage(readSeason);
+  const { value: page, failed, retry, pending } = readSeason ? other : initial;
 
   // Some libraries return all seasons in one ordered list. Filter for display
   // only, keeping that original order for Next and autoplay.
@@ -198,13 +196,14 @@ export function PlayerEpisodes({ current, load, source, busy, spoilerBlur, selec
   const selectedSeason = seasons.find(item => item.value === selected);
   const multiple = seasons.length > 1;
   function toSeasons() {
-    seasonScroll.current = list.current?.scrollTop;
+    const node = list.current;
+    if (node) seasonScroll.current = { top: node.scrollTop,
+      index: [...node.querySelectorAll('button')].findIndex(item => item === node.ownerDocument.activeElement) };
     showSeasons(true);
   }
   function chooseSeason(value: string) {
     if (value !== selected) {
       seasonScroll.current = undefined;
-      if (!flat) setPage(undefined);
       setSeason(value);
     }
     showSeasons(false);
@@ -214,22 +213,30 @@ export function PlayerEpisodes({ current, load, source, busy, spoilerBlur, selec
   useLayoutEffect(() => {
     const node = list.current;
     if (!node || detail || atSeasons) return;
+    const stop = bindEpisodeList(node);
     if (previous.current) {
       node.scrollTop = previous.current.scroll;
-      previous.current.trigger.focus({ preventScroll: true });
+      const { trigger } = previous.current;
+      trigger.focus({ preventScroll: true });
+      const row = trigger.getBoundingClientRect(), viewport = node.getBoundingClientRect();
+      if (row.top < viewport.top || row.bottom > viewport.bottom) centerScrollItem(node, trigger);
       previous.current = null;
-    } else if (seasonScroll.current !== undefined) {
-      node.scrollTop = seasonScroll.current;
+    } else if (seasonScroll.current) {
+      const { top, index } = seasonScroll.current;
+      node.scrollTop = top;
+      const trigger = node.querySelectorAll('button')[index];
+      const box = trigger?.getBoundingClientRect(), viewport = node.getBoundingClientRect();
+      (box && box.top >= viewport.top && box.bottom <= viewport.bottom ? trigger : backButton.current)?.focus({ preventScroll: true });
       seasonScroll.current = undefined;
-    } else {
-      const playing = node.querySelector('[aria-current=true]')?.getBoundingClientRect();
-      node.scrollTop = playing ? node.scrollTop + playing.top - node.getBoundingClientRect().top - (node.clientHeight - playing.height) / 2 : 0;
-    }
-    return bindRailDrag(node, true).release;
+    } else if (!node.querySelector('[aria-current=true]')) node.scrollTop = 0;
+    return stop;
   }, [page, selected, detail, atSeasons]);
   useLayoutEffect(() => {
-    if (!atSeasons) backButton.current?.focus({ preventScroll: true });
-  }, [atSeasons]);
+    if (atSeasons || detail || list.current?.contains(document.activeElement) ||
+      !failed && backButton.current === document.activeElement) return;
+    const current = list.current?.querySelector<HTMLButtonElement>('[aria-current] .episode-text');
+    (retryButton.current ?? current ?? backButton.current ?? list.current?.querySelector<HTMLButtonElement>('button:enabled'))?.focus({ preventScroll: true });
+  }, [atSeasons, failed, page, detail]);
   return <>
     {detail && page && <EpisodeDetails item={detail} current={current} source={source} busy={busy}
       play={() => select({ ...page, next: detail })} back={backToList} />}
@@ -243,8 +250,7 @@ export function PlayerEpisodes({ current, load, source, busy, spoilerBlur, selec
         rows && <span>{t('library:episodeCount', { count: rows.length })}</span>}
     </div>}
     {atSeasons ? <Seasons items={seasons} selected={selected} choose={chooseSeason} />
-      : failed ? <div role="alert">{t('library:requestError')}
-      <button onClick={() => retry(attempt + 1)}>{t('common:retry')}</button></div>
+      : failed ? <RetryNotice ref={retryButton} message={t('library:requestError')} retry={retry} pending={pending} />
       : !rows || !page ? <p role="status">{t('library:loading')}</p>
       : rows.length === 0 ? <p>{t('library:noEpisodes')}</p>
       : <div hidden={!!detail} ref={list} className="episode-options"><ol>

@@ -5,7 +5,7 @@ import {
   Fragment, useId, useLayoutEffect, useRef, useState,
   type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
 } from 'react';
-import { anchorPanel, centerScrollItem, observePanelSize, observeScrollEdges } from './anchored-panel';
+import { anchorPanel, centerOnResize, observePanelSize, observeScrollEdges } from './anchored-panel';
 import { moveInGrid } from './gamepad-navigation';
 import { isStationaryPointer } from './transport-gestures';
 import { Icon, PlayerIcon } from './icon';
@@ -81,19 +81,6 @@ export function useCenteredCurrentFocus(open: boolean, listRef: RefObject<HTMLEl
       return () => { release(); stop(); };
     }
   }, [open, listRef, depKey, filtering]);
-}
-
-/** Recenter on entry and layout changes, leaving normal scrolling and arrows alone. */
-function centerOnResize(pane: HTMLElement, current: () => Element | null) {
-  let width = 0, height = 0;
-  function center() {
-    if (width === pane.clientWidth && height === pane.clientHeight) return;
-    width = pane.clientWidth; height = pane.clientHeight;
-    const row = current();
-    if (row) centerScrollItem(pane, row);
-  }
-  center();
-  return observePanelSize(center, pane);
 }
 
 const menuRows = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab,.library-drawer button):enabled, .library-drawer summary';
@@ -511,7 +498,7 @@ export function AnchoredPopover({ title, subtitle, header, headerAction, footer,
       const compact = centered && vh < compactHeight;
       const x = viewport?.offsetLeft ?? 0;
       const y = viewport?.offsetTop ?? 0;
-      const sheet = sheetOnCompact && (vw < breakpoints.medium || compact);
+      const sheet = compact || sheetOnCompact && vw < breakpoints.medium;
       node!.dataset.sheet = String(sheet);
       if (sheet || !target) {
         const w = centered ? Math.min(vw - 32, Math.max(336, width)) : vw;

@@ -23,6 +23,7 @@ import { MediaImage, type MediaImageVariant } from './media-image';
 import { Confirmation, Modal, useModal } from './modal';
 import { useDevicePreferences } from './device-preferences';
 import { RetryNotice } from './empty-state';
+import type { EpisodePage } from './episode-page';
 import { Icon } from './icon';
 import { PlaybackStart } from './playback-buttons';
 import './video-detail.css';
@@ -509,101 +510,88 @@ export function useCompactEpisodeNav() {
   return compact;
 }
 
-function useResolvedEpisodeContext(open: boolean, initialContext?: EpisodeContext, load?: () => Promise<EpisodeContext | undefined>) {
-  const [loaded, setLoaded] = useState<EpisodeContext | null>();
-  useEffect(() => {
-    if (!open || initialContext || !load) return;
-    let live = true;
-    setLoaded(undefined);
-    void load().then(context => { if (live) setLoaded(context ?? null); },
-      () => { if (live) setLoaded(null); });
-    return () => { live = false; };
-  }, [open, initialContext, load]);
-  return initialContext ?? loaded;
+type PickerOption = {
+  id: string; code?: string; title: string; current: boolean; played?: boolean; missing?: boolean; choose(): void;
+};
+
+function seasonOptions<T extends SourceSeasonEntry>(t: ReturnType<typeof useMessages>, title: string,
+  seasons: readonly T[], currentId: string | undefined, select: (season: T) => void): PickerOption[] {
+  return seasons.map(entry => {
+    const { label, caption } = seasonName(t, entry, title);
+    return { id: entry.id, code: caption ? label : undefined, title: caption || label, current: entry.id === currentId,
+      played: entry.played, choose: () => select(entry) };
+  });
+}
+
+/** The season and episode halves share one menu, including focus, retry and keyboard navigation. */
+function DetailPicker({ kind, label, busy, disabled, page, options }: {
+  kind: 'season' | 'episode'; label: string; busy: boolean; disabled?: boolean;
+  page?: EpisodePage; options(): PickerOption[];
+}) {
+  const t = useMessages(), trigger = useRef<HTMLButtonElement>(null), list = useRef<HTMLDivElement>(null);
+  const retry = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const episodes = kind === 'episode';
+  const name = t(episodes ? 'player:selectEpisode' : 'catalog:seasons');
+  const title = name === label ? name : name + ' · ' + label;
+  const items = open ? options() : [];
+  const selected = items.find(row => row.current)?.id;
+  useCenteredCurrentFocus(open && !!items.length, list, `${selected}:${items.length}`);
+  useLayoutEffect(() => {
+    if (open && page?.failed) retry.current?.focus({ preventScroll: true });
+  }, [open, page?.failed]);
+
+  return <>
+    <button ref={trigger} type="button" className={`secondary detail-${kind}-picker`}
+      disabled={busy || disabled || page && !page.enabled} aria-label={title} aria-haspopup="dialog" aria-expanded={open} title={title}
+      onClick={() => setOpen(true)} onKeyDown={event => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          setOpen(true);
+        }
+      }}>
+      <span>{label}</span>
+    </button>
+    {open && <AnchoredPopover trigger={trigger} width={episodes ? 352 : 268} maxHeight={episodes ? 400 : 340}
+      sheetOnCompact={false} centerCompact="short" title={title} hideHeader className="season-episode-popover" onClose={() => setOpen(false)}>
+      {page?.failed ? <RetryNotice ref={retry} message={t('library:requestError')} retry={page.retry} pending={page.pending} />
+        : items.length ? <div ref={list} className="season-episode-list">
+          {items.map(row => <button key={row.id} type="button" className="anchored-popover-item season-episode-item"
+            data-played={!row.current && row.played || undefined} aria-current={row.current || undefined}
+            disabled={busy || row.missing} onClick={() => { setOpen(false); row.choose(); }}>
+            {row.code && <span className="season-ep-code">{row.code}</span>}
+            <span className="season-ep-title" dir="auto">{row.title}</span>
+            {row.current && <Icon name="check" size={16} />}
+          </button>)}
+        </div> : <p role="status" className="season-episode-status">{t(page?.pending ? 'library:loading' : 'library:noEpisodes')}</p>}
+    </AnchoredPopover>}
+  </>;
 }
 
 export function SeriesSeasonSplitNav<T extends SourceSeasonEntry>({ seriesTitle, seasons, currentSeasonId, busy, onBack, selectSeason }: {
-  seriesTitle: string;
-  seasons: readonly T[];
-  currentSeasonId: string;
-  busy: boolean;
-  onBack(): void;
-  selectSeason(season: T): void;
+  seriesTitle: string; seasons: readonly T[]; currentSeasonId: string; busy: boolean;
+  onBack(): void; selectSeason(season: T): void;
 }) {
   const t = useMessages();
-  const trigger = useRef<HTMLButtonElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-
-  useCenteredCurrentFocus(open && seasons.length > 0, listRef, `${currentSeasonId}:${seasons.length}`);
-
   const backLabel = t('library:musicBack') + ' · ' + seriesTitle;
   return <div className="detail-split-pill detail-parent-split">
     <button type="button" className="secondary detail-back" data-parent disabled={busy}
       aria-label={backLabel} title={backLabel} onClick={onBack}>
       <Icon name="back" /><span className="sr-only">{seriesTitle}</span>
     </button>
-    <button ref={trigger} type="button" className="secondary detail-season-picker"
-      disabled={busy || !seasons.length} aria-haspopup="dialog" aria-expanded={open} title={seriesTitle}
-      onClick={() => setOpen(prev => !prev)}
-      onKeyDown={event => {
-        if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && seasons.length && !busy) {
-          event.preventDefault();
-          setOpen(true);
-        }
-      }}>
-      <span>{seriesTitle}</span>
-    </button>
-    {open && <AnchoredPopover trigger={trigger} align="start" width={268} maxHeight={340} sheetOnCompact={false}
-      title={seriesTitle} hideHeader className="season-episode-popover" onClose={() => setOpen(false)}>
-      <div ref={listRef} className="season-episode-list">
-        {seasons.length ? seasons.map(entry => {
-          const { label: sLabel, caption } = seasonName(t, entry, seriesTitle);
-          const isCurrent = entry.id === currentSeasonId;
-          return <button key={entry.id} type="button"
-            className="anchored-popover-item season-episode-item"
-            data-played={!isCurrent && entry.played || undefined}
-            aria-current={isCurrent ? 'true' : undefined}
-            disabled={busy}
-            onClick={() => {
-              setOpen(false);
-              if (!isCurrent) selectSeason(entry);
-            }}>
-            {caption ? <>
-              <span className="season-ep-code">{sLabel}</span>
-              <span className="season-ep-title" dir="auto">{caption}</span>
-            </> : <span className="season-ep-title" dir="auto">{sLabel}</span>}
-            {isCurrent && <Icon name="check" size={16} />}
-          </button>;
-        }) : <p role="status" className="season-episode-status">{t('library:noEpisodes')}</p>}
-      </div>
-    </AnchoredPopover>}
+    <DetailPicker kind="season" label={seriesTitle} busy={busy} disabled={!seasons.length}
+      options={() => seasonOptions(t, seriesTitle, seasons, currentSeasonId, season => {
+        if (season.id !== currentSeasonId) selectSeason(season);
+      })} />
   </div>;
 }
 
-export function MovieBackNav({ label, hasParent, playing, backToWork, current, compact, initialContext, load, busy, onBack, selectSeason }: {
-  label: string;
-  hasParent: boolean;
-  playing: boolean;
-  backToWork?: boolean;
-  current: LibraryMovie;
-  compact: boolean;
-  initialContext?: EpisodeContext;
-  load?: () => Promise<EpisodeContext | undefined>;
-  busy: boolean;
-  onBack(): void;
-  selectSeason(detail: LibrarySeries, season: ReturnType<typeof detailSeasons>[number]): void;
+export function MovieBackNav({ label, hasParent, playing, backToWork, current, compact, page, busy, onBack, selectSeason }: {
+  label: string; hasParent: boolean; playing: boolean; backToWork?: boolean; current: LibraryMovie;
+  compact: boolean; page: EpisodePage; busy: boolean; onBack(): void;
+  selectSeason(context: EpisodeContext, season: SourceSeasonEntry): void;
 }) {
   const t = useMessages();
-  const trigger = useRef<HTMLButtonElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  const resolved = useResolvedEpisodeContext(open, initialContext, load);
-  const seasons = useMemo(() => resolved ? detailSeasons(resolved.detail, resolved.episodes) : [], [resolved]);
-
-  useEffect(() => { if (compact) setOpen(false); }, [compact]);
-  useCenteredCurrentFocus(open && seasons.length > 0, listRef, `${current.id}:${seasons.length}`);
-
   const screen = useContext(EpisodeScreen);
   const backLabel = playing ? t('library:backToDetails') : backToWork ? t('library:musicBack')
     : hasParent ? t('library:musicBack') + ' · ' + label : label;
@@ -619,43 +607,15 @@ export function MovieBackNav({ label, hasParent, playing, backToWork, current, c
   if (!hasParent || compact) return back;
   return <div className="detail-split-pill detail-parent-split">
     {back}
-    <button ref={trigger} type="button" className="secondary detail-season-picker"
-      disabled={busy || !load} aria-haspopup="dialog" aria-expanded={open} title={label}
-      onClick={() => setOpen(prev => !prev)}
-      onKeyDown={event => {
-        if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && load && !busy) {
-          event.preventDefault();
-          setOpen(true);
-        }
-      }}>
-      <span>{label}</span>
-    </button>
-    {open && <AnchoredPopover trigger={trigger} align="start" width={268} maxHeight={340} sheetOnCompact={false}
-      title={label} hideHeader className="season-episode-popover" onClose={() => setOpen(false)}>
-      <div ref={listRef} className="season-episode-list">
-        {resolved ? (seasons.length ? seasons.map(entry => {
-          const { label: sLabel, caption } = seasonName(t, entry, resolved.detail.title);
-          const isCurrent = resolved.seasonId ? entry.id === resolved.seasonId
-            : (entry.number !== undefined && entry.number === current.seasonNumber) || seasons.length === 1;
-          return <button key={entry.id} type="button"
-            className="anchored-popover-item season-episode-item"
-            data-played={!isCurrent && entry.played || undefined}
-            aria-current={isCurrent ? 'true' : undefined}
-            disabled={busy}
-            onClick={() => {
-              setOpen(false);
-              selectSeason(resolved.detail, entry);
-            }}>
-            {caption ? <>
-              <span className="season-ep-code">{sLabel}</span>
-              <span className="season-ep-title" dir="auto">{caption}</span>
-            </> : <span className="season-ep-title" dir="auto">{sLabel}</span>}
-            {isCurrent && <Icon name="check" size={16} />}
-          </button>;
-        }) : <p role="status" className="season-episode-status">{t('library:noEpisodes')}</p>)
-          : <p role="status" className="season-episode-status">{t(resolved === null ? 'library:requestError' : 'library:loading')}</p>}
-      </div>
-    </AnchoredPopover>}
+    <DetailPicker kind="season" label={label} busy={busy} page={page} options={() => {
+      const context = page.value;
+      if (!context) return [];
+      const seasons = detailSeasons(context.detail, context.episodes);
+      const selected = context.seasonId ?? seasons.find(row => row.rows?.some(ep => ep.id === current.id))?.id ??
+        seasons.find(row => row.number !== undefined && row.number === current.seasonNumber)?.id ??
+        (seasons.length === 1 ? seasons[0]?.id : undefined);
+      return seasonOptions(t, context.detail.title, seasons, selected, season => selectSeason(context, season));
+    }} />
   </div>;
 }
 
@@ -669,59 +629,23 @@ export function NextEpisodeButton({ compact, title, busy, onNext }: {
   </button>;
 }
 
-export function EpisodeSplitNextNav({ label, current, initialContext, load, busy, selectEpisode, children }: {
-  label: string;
-  current: LibraryMovie;
-  children: ReactNode;
-  initialContext?: EpisodeContext;
-  load?: () => Promise<EpisodeContext | undefined>;
-  busy: boolean;
+export function EpisodeSplitNextNav({ label, current, page, busy, selectEpisode, children }: {
+  label: string; current: LibraryMovie; children: ReactNode; page: EpisodePage; busy: boolean;
   selectEpisode(choice: EpisodeContext & { next: LibraryEpisode }): void;
 }) {
-  const t = useMessages();
-  const trigger = useRef<HTMLButtonElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  const resolved = useResolvedEpisodeContext(open, initialContext, load);
-
-  useCenteredCurrentFocus(open && !!resolved?.episodes.length, listRef, `${current.id}:${resolved?.episodes.length ?? 0}`);
-
   return <div className="detail-split-pill detail-episode-split">
-    <button ref={trigger} type="button" className="secondary detail-episode-picker"
-      disabled={busy || !load} aria-haspopup="dialog" aria-expanded={open} title={t('player:selectEpisode') + ' · ' + label}
-      onClick={() => setOpen(prev => !prev)}
-      onKeyDown={event => {
-        if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && load && !busy) {
-          event.preventDefault();
-          setOpen(true);
-        }
-      }}>
-      <span>{label}</span>
-    </button>
+    <DetailPicker kind="episode" label={label} busy={busy} page={page} options={() => {
+      const context = page.value;
+      if (!context) return [];
+      return context.episodes.map(entry => {
+        const { number: code, title } = episodeLabels(entry);
+        const selected = entry.id === current.id;
+        return { id: entry.id, code, title: title || (!code && !entry.spoilerHidden ? entry.title : ''),
+          current: selected, played: entry.played, missing: entry.missing,
+          choose: () => { if (!selected) selectEpisode({ ...context, next: entry }); } };
+      });
+    }} />
     {children}
-    {open && <AnchoredPopover trigger={trigger} align="start" width={352} maxHeight={400} sheetOnCompact={false}
-      title={t('player:selectEpisode')} hideHeader className="season-episode-popover" onClose={() => setOpen(false)}>
-      <div ref={listRef} className="season-episode-list">
-        {resolved ? (resolved.episodes.length ? resolved.episodes.map(entry => {
-          const { number: code, title: epTitle } = episodeLabels(entry);
-          const isCurrent = entry.id === current.id;
-          return <button key={entry.id} type="button"
-            className="anchored-popover-item season-episode-item"
-            data-played={!isCurrent && entry.played || undefined}
-            aria-current={isCurrent ? 'true' : undefined}
-            disabled={busy || entry.missing}
-            onClick={() => {
-              setOpen(false);
-              if (!isCurrent) selectEpisode({ ...resolved, next: entry });
-            }}>
-            {code && <span className="season-ep-code">{code}</span>}
-            <span className="season-ep-title" dir="auto">{epTitle || (!code && !entry.spoilerHidden && entry.title)}</span>
-            {isCurrent && <Icon name="check" size={16} />}
-          </button>;
-        }) : <p role="status" className="season-episode-status">{t('library:noEpisodes')}</p>)
-          : <p role="status" className="season-episode-status">{t(resolved === null ? 'library:requestError' : 'library:loading')}</p>}
-      </div>
-    </AnchoredPopover>}
   </div>;
 }
 

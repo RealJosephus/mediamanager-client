@@ -44,6 +44,7 @@ import type { DownloadItem } from './offline-media';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import { detailSeasons, flatSeries, editionFor, hasWatchHistory, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, followingEpisode as nextPlayable, useVideoPreferences, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
 import { PlayerEpisodes } from './player-episodes';
+import { useEpisodePage } from './episode-page';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
 import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, NextEpisodeButton, SeasonHeading, seasonLabel, Seasons, MovieBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav, WorksDialog, type WorkVisit } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
@@ -897,24 +898,27 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     ? episodes.slice(currentEpisodeIndex + 1).find(entry => !entry.missing) : undefined;
   // Continue Watching can open an episode without visiting its series page.
   // Share the season lookup with the Next episode button, even at the end of a series.
+  const localEpisodes = useMemo(() => series && episodes
+    ? { detail: series, seasonId: flatSeries(series) ? undefined : seasonId, episodes }
+    : undefined, [series, seasonId, episodes]);
   const loadEpisodes = useMemo(() => {
     if (group || movie?.type !== 'episode' || !movie.slotId || !movie.seriesId && !series) return;
     let pending: ReturnType<typeof playbackEpisodes> | undefined;
-    return () => pending ??= playbackEpisodes(source.current!.episodes, movie,
-      series && episodes ? { detail: series, seasonId: flatSeries(series) ? undefined : seasonId, episodes } : undefined)
+    return () => pending ??= playbackEpisodes(source.current!.episodes, movie, localEpisodes)
       .catch(error => { pending = undefined; throw error; });
-  }, [group, movie, series, episodes, seasonId]);
+  }, [group, movie, series, localEpisodes]);
+  const episodePage = useEpisodePage(loadEpisodes, localEpisodes);
   const [nextAfter, setNextAfter] = useState<{ movie: LibraryMovie; result: NonNullable<Awaited<ReturnType<typeof nextPlayable>>> }>();
   useEffect(() => {
     const active = source.current;
-    if (!active || !loadEpisodes || followingEpisode || !movie) return;
+    if (!active || !loadEpisodes || !episodePage.value || followingEpisode || !movie) return;
     let current = true;
     // At a season boundary or when opened from Continue Watching the local list is incomplete.
-    void loadEpisodes().then(context => context && current ? nextPlayable(active.episodes, movie, context) : undefined)
+    void nextPlayable(active.episodes, movie, episodePage.value)
       .then(result => { if (current && result) setNextAfter({ movie, result }); })
       .catch(() => { /* Keep playback usable when the server cannot list more episodes. */ });
     return () => { current = false; };
-  }, [movie, followingEpisode, loadEpisodes]);
+  }, [movie, followingEpisode, loadEpisodes, episodePage.value]);
   const knownNext = nextAfter?.movie === movie ? nextAfter?.result : undefined;
   const nextEpisodeItem = followingEpisode ?? knownNext?.next;
   const canAdvance = !!nextEpisodeItem;
@@ -1623,18 +1627,19 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
             backToWork={episodeLink}
             current={movie}
             compact={compactEpisodeNav}
-            initialContext={series && episodes ? { detail: series, seasonId: flatSeries(series) ? undefined : seasonId, episodes } : undefined}
-            load={loadEpisodes}
+            page={episodePage}
             busy={busy}
             onBack={() => {
               if (hasParent) {
                 if (!episodeLink || !popRelated()) openEpisodeParent(movie, 'season');
               } else if (!popRelated()) dismissDetail();
             }}
-            selectSeason={(show, targetSeason) => {
+            selectSeason={({ detail: show, seasonId: current, episodes: queue }, targetSeason) => {
               void run(async active => {
                 await release.current?.();
-                const list = targetSeason.rows ?? await active.call('seasonEpisodes', show.id, flatSeries(show) ? undefined : targetSeason.id, movie.slotId);
+                // Group a flat queue for display only. Keep the next season available for autoplay.
+                const list = flatSeries(show) || current === targetSeason.id ? queue :
+                  await active.call('seasonEpisodes', show.id, targetSeason.id, movie.slotId);
                 return { show, season: targetSeason.id, list };
               }, showEpisodeParent);
             }}
@@ -1644,8 +1649,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           {hasParent && !compactEpisodeNav ? <EpisodeSplitNextNav
             label={episodeContext || t('library:episodes')}
             current={movie}
-            initialContext={series && episodes ? { detail: series, seasonId: flatSeries(series) ? undefined : seasonId, episodes } : undefined}
-            load={loadEpisodes}
+            page={episodePage}
             busy={busy}
             selectEpisode={selection => advance(selection, playing)}
           >{nextButton}</EpisodeSplitNextNav> : nextButton}
@@ -1654,7 +1658,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           seriesLogo={movie.type === 'episode' ? series?.logoUrl : undefined}
           receiverServer={!group && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') ? home.sourceName(detailSlot) : undefined}
           onNext={!group && movie.type === 'episode' && canAdvance ? () => advance() : undefined}
-          renderEpisodes={loadEpisodes ? close => <PlayerEpisodes current={movie} load={loadEpisodes} source={source.current!}
+          renderEpisodes={loadEpisodes ? close => <PlayerEpisodes current={movie} initial={episodePage} source={source.current!}
             busy={busy} spoilerBlur={videoPrefs.spoilerBlur.value === 'true'} select={selection => {
               close(selection.next.id === movie.id);
               if (selection.next.id !== movie.id) advance(selection);
