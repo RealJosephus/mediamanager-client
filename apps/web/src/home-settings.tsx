@@ -1,10 +1,11 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useVideoPreferences, deviceVideoOptions } from '@mediamanager/app-state/video';
 import type { AccountHome, LibraryHome } from '@mediamanager/app-state/home';
-import { segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions, fixedReorder, moved, useHomeEditor, viewChanges } from '@mediamanager/app-state/home-editor';
+import { segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
+  useHomeDraft, useHomeEditor, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
 import type { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor, SourceLibraryView } from '@mediamanager/plugin-sdk';
+import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor } from '@mediamanager/plugin-sdk';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Confirmation, DiscardChanges, Modal } from './modal';
 import { Icon } from './icon';
@@ -14,7 +15,7 @@ import { MediaImage } from './media-image';
 import { ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
 import type { openLibrarySource } from './library-source';
 
-export type HomeSettingsPanel = 'sections' | 'libraries' | 'display';
+export type { HomeSettingsPanel };
 type Props = { home: LibraryHome; source: ReturnType<typeof openLibrarySource>;
   hero: ReturnType<typeof usePreference<'hero_enabled'>>; initialSlotId?: string; initialPanel?: HomeSettingsPanel; close(): void };
 type Editor = ReturnType<typeof useHomeEditor>;
@@ -27,19 +28,17 @@ export function HomeSettings(props: Props) {
     ? props.initialSlotId : home.template!.slot.slotId);
   const account = home.accounts.find(item => item.slot.slotId === selected) ?? home.template!;
   const [panel, setPanel] = useState<Panel>(props.initialPanel ?? 'sections');
-  const [dirty, setDirty] = useState(false), [discard, setDiscard] = useState<() => void>();
+  const [discard, setDiscard] = useState<() => void>();
   const controller = useHomeEditor(source.home, home, account);
   const { error, editor, saving, saved } = controller;
   function change(action: () => void) {
-    if (saving) return;
-    if (dirty) setDiscard(() => action);
-    else action();
+    controller.leave(action, proceed => setDiscard(() => proceed));
   }
   const preferences = <>
     <div className="home-general">
       {home.accounts.length > 1 && <ChoiceMenu<string> label={t('home:server')} value={account.slot.slotId} disabled={saving}
         choices={accountChoices(home.accounts.map(row => row.slot))}
-        onChange={id => change(() => { controller.dirty(); select(id); })} />}
+        onChange={id => change(() => select(id))} />}
       <SettingSwitch label={t('home:hero')} checked={hero.value === 'true'} onChange={value => hero.update(value ? 'true' : 'false')} />
     </div>
     {(hero.failed || home.sourceBadges.failed || home.orders.movies.failed || home.orders.series.failed ||
@@ -65,18 +64,18 @@ export function HomeSettings(props: Props) {
       actions: saved && <span role="status"><Icon name="check" size={16} />{t('home:saved')}</span> }}>
     <CatalogTabs selected={panel} label={t('home:customize')}>
       {(['sections', 'libraries', 'display'] as const).map(key => <button key={key} aria-pressed={key === panel} disabled={saving}
-        onClick={() => { if (key !== panel) change(() => { controller.dirty(); setPanel(key); }); }}>
+        onClick={() => { if (key !== panel) change(() => setPanel(key)); }}>
         {t(key === 'sections' ? 'catalog:sections' : key === 'libraries' ? 'home:libraries' : 'home:display')}</button>)}
     </CatalogTabs>
     {editor ? <EditorPanel key={[account.slot.slotId, editor.revision, panel].join('/')} controller={controller} account={account}
-      editor={editor} panel={panel} dirty={dirty} setDirty={value => { setDirty(value); if (value) controller.dirty(); }}>
+      editor={editor} panel={panel}>
       {preferences}
     </EditorPanel> : <div className="home-settings-body">
       {preferences}
       {!error && <p role="status">{t('library:loading')}</p>}
     </div>}
     {discard && <DiscardChanges onCancel={() => setDiscard(undefined)}
-      discard={() => { setDirty(false); setDiscard(undefined); discard(); }} />}
+      discard={() => { setDiscard(undefined); discard(); }} />}
   </Modal>;
 }
 
@@ -88,14 +87,14 @@ function Reorder({ index, count, name, move }: { index: number; count: number; n
   </div>;
 }
 
-function EditorPanel({ editor, panel, controller, account, dirty, setDirty, children }: {
-  editor: SourceHomeEditor; panel: Panel; controller: Editor; account: AccountHome; dirty: boolean; setDirty(value: boolean): void; children: ReactNode;
+function EditorPanel({ editor, panel, controller, account, children }: {
+  editor: SourceHomeEditor; panel: Panel; controller: Editor; account: AccountHome; children: ReactNode;
 }) {
   const t = useMessages();
-  const [blocks, replace] = useState(editor.blocks), [block, configure] = useState<SourceHomeBlock>();
+  const { fixed, blocks, block, views, values, display, configure, reorder, submit, changeView, chooseSection, editBlock, cancelBlock }
+    = useHomeDraft(panel, editor, account, controller);
+  const { dirty, save } = controller;
   const [remove, confirm] = useState<SourceHomeBlock>();
-  const [views, update] = useState(editor.views), [settings, patch] = useState<Partial<SourceDisplaySettings>>({});
-  const fixed = account.model.home.format === 'fixed';
   const list = useRef<HTMLFieldSetElement>(null);
   const follow = useRef<{ index: number; direction: number } | undefined>(undefined);
   useLayoutEffect(() => {
@@ -108,23 +107,11 @@ function EditorPanel({ editor, panel, controller, account, dirty, setDirty, chil
     const row = controls?.parentElement?.querySelector<HTMLElement>('summary, .choice-trigger');
     (button?.disabled ? row : button)?.focus();
   }, [blocks, views]);
-  function reorder(from: number, to: number) {
-    if (panel === 'sections' && !fixed) {
-      void save({ action: 'move', id: blocks[from]!.id, index: to });
-      return;
-    }
+  function moveRow(from: number, to: number) {
     if (list.current?.querySelector('.editor-order button:is(:focus-visible, [data-gamepad] :focus)')) {
       follow.current = { index: to, direction: to > from ? 1 : 0 };
     }
-    if (panel === 'libraries') update(moved(views, from, to));
-    else replace(fixedReorder(blocks, from, to));
-    setDirty(true);
-  }
-  async function save(change: Parameters<Editor['save']>[0]) {
-    if (await controller.save(change)) setDirty(false);
-  }
-  function changeView(value: SourceLibraryView) {
-    update(views.map(view => view.id === value.id ? value : view)); setDirty(true);
+    reorder(from, to);
   }
   const fields = <fieldset className="home-editor" ref={list} disabled={controller.saving}>
     {panel === 'libraries' ? <>
@@ -143,10 +130,10 @@ function EditorPanel({ editor, panel, controller, account, dirty, setDirty, chil
           {view.canGroup && <SettingSwitch label={t('catalog:grouped')} checked={!!view.grouped} onChange={grouped => changeView({ ...view, grouped })} />}
           <SettingSwitch label={t('catalog:excludeFromHome')} checked={view.excludeFromHome} onChange={excludeFromHome => changeView({ ...view, excludeFromHome })} />
         </details>
-        {views.length > 1 && <Reorder index={index} name={view.name} count={views.length} move={to => reorder(index, to)} />}
+        {views.length > 1 && <Reorder index={index} name={view.name} count={views.length} move={to => moveRow(index, to)} />}
       </div>)}
     </> : panel === 'display' ?
-      <DisplaySettings values={{ ...account.model.settings, ...settings }} change={value => { patch({ ...settings, ...value }); setDirty(true); }} />
+      <DisplaySettings values={values} change={display} />
     : <>
       {editor.readOnly && <p role="status">{t('catalog:readonly')}</p>}
       <fieldset disabled={editor.readOnly || !!block}>
@@ -154,10 +141,10 @@ function EditorPanel({ editor, panel, controller, account, dirty, setDirty, chil
           {fixed ? <ChoiceMenu<SourceHomeBlock['value']> label={String(i + 1)} value={row.value}
             choices={[...row.value === 'unknown' ? ['unknown' as const] : [], ...editor.choices].map(value => ({ value,
               label: t(`home:${value}` as const) + (value === 'default' && row.defaultValue ? ' · ' + t(`home:${row.defaultValue}` as const) : '') }))}
-            onChange={value => { replace(blocks.map(item => item.id === row.id ? { ...item, value } : item)); setDirty(true); }} /> :
+            onChange={value => chooseSection(row.id, value)} /> :
             <bdi>{row.title || t(`home:${row.value}` as const)}</bdi>}
           <Reorder index={i} name={row.title || t(`home:${row.value === 'default' && row.defaultValue ? row.defaultValue : row.value}` as const)}
-            count={blocks.length} move={to => reorder(i, to)} />
+            count={blocks.length} move={to => moveRow(i, to)} />
           {!fixed && <>
             {row.value !== 'unknown' && editor.choices.some(item => item === row.value) &&
               <IconButton label={t('catalog:editSection')} icon="edit" size={18} onClick={() => configure(row)} />}
@@ -166,8 +153,8 @@ function EditorPanel({ editor, panel, controller, account, dirty, setDirty, chil
         </div>)}
         {!fixed && <button className="secondary" onClick={() => configure({ id: '', value: 'libraries' })}>{t('catalog:newSection')}</button>}
       </fieldset>
-      {block && <BlockSettings editor={editor} block={block} change={value => { configure(value); setDirty(true); }}
-        cancel={() => { configure(undefined); setDirty(false); }} submit={() => void save({ action: 'save', block })} />}
+      {block && <BlockSettings editor={editor} block={block} change={editBlock}
+        cancel={cancelBlock} submit={() => void save({ action: 'save', block })} />}
       {remove && <Confirmation title={t('catalog:delete')} onCancel={() => confirm(undefined)}
         action={{ label: t('catalog:delete'), danger: true, run: () => { confirm(undefined); void save({ action: 'delete', id: remove.id }); } }}>
         <p dir="auto">{remove.title || t(`home:${remove.value}` as const)}</p>
@@ -179,8 +166,7 @@ function EditorPanel({ editor, panel, controller, account, dirty, setDirty, chil
     <div className="home-settings-body">{children}{fields}</div>
     {(panel !== 'sections' || fixed) && <footer>
       <button className="primary" disabled={!dirty || controller.saving || (panel === 'sections' && editor.readOnly)}
-        onClick={() => void save(panel === 'sections' ? { action: 'replace', values: blocks.map(row => row.value) }
-          : panel === 'display' ? { settings } : viewChanges(editor.views, views))}>{t('home:save')}</button>
+        onClick={submit}>{t('home:save')}</button>
     </footer>}
   </>;
 }

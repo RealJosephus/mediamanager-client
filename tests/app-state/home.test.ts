@@ -385,13 +385,22 @@ test('overlapping pages refresh existing entries without shifting the first new 
   assert.deepEqual(page.map(row => row.title), ['Updated', 'Second', 'Third']);
 });
 
-test('moving default home blocks preserves their effective contents and unidentified slots stay in place', async () => {
+test('moving default home blocks preserves their contents and moving back restores the defaults', async () => {
   const { fixedReorder } = await import('../../packages/app-state/src/home-editor.ts');
-  const blocks = fixedReorder([
+  const original = [
     { id: '0', value: 'default', defaultValue: 'libraries' }, { id: '1', value: 'default', defaultValue: 'resume-video' },
     { id: '2', value: 'unknown' },
-  ], 0, 1);
+  ] as const;
+  const blocks = fixedReorder(original, 0, 1);
   assert.deepEqual(blocks.map(row => [row.id, row.value]), [['0', 'resume-video'], ['1', 'libraries'], ['2', 'unknown']]);
+  assert.deepEqual(fixedReorder(blocks, 1, 0, original), original);
+});
+
+test('a display patch only sends settings that still differ from the loaded account', async () => {
+  const { displayChanges } = await import('../../packages/app-state/src/home-editor.ts');
+  const initial = { ...account('local').model.settings, audioLanguage: '', subtitleLanguage: 'de' };
+  assert.deepEqual(displayChanges(initial, { autoplayNext: true, audioLanguage: '', subtitleLanguage: 'fr' }), { subtitleLanguage: 'fr' });
+  assert.deepEqual(displayChanges(initial, { autoplayNext: true, audioLanguage: '', subtitleLanguage: 'de' }), {});
 });
 
 test('refreshing a visible range follows provider offsets, retains editions and stops when cancelled', async () => {

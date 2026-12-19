@@ -1,14 +1,17 @@
-import type { SourceHomeBlock, SourceHomeEdit, SourceHomeEditor, SourcePresentationPatch, SourceLibraryView } from '@mediamanager/plugin-sdk';
+import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEdit, SourceHomeEditor, SourcePresentationPatch, SourceLibraryView } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
 import type { AccountHome, HomeClient, LibraryHome } from './home.ts';
 import { moved } from './reorder.ts';
 export { moved } from './reorder.ts';
 
-export function fixedReorder(blocks: readonly SourceHomeBlock[], index: number, to: number) {
+export function fixedReorder(blocks: readonly SourceHomeBlock[], index: number, to: number, original = blocks) {
   // A default means the default of that position. Materialize it when it moves to another position.
   return moved(blocks, index, to).map((block, i) => {
-    const target = blocks[i]!;
-    return { ...target, value: block.id !== target.id && block.value === 'default' ? block.defaultValue ?? 'none' : block.value };
+    const target = blocks[i]!, initial = original[i];
+    if (block.id === target.id) return target;
+    const value = block.value === 'default' ? block.defaultValue ?? 'none' : block.value;
+    // Moving a section back should restore the original default, not pin its current value.
+    return initial?.value === 'default' && (target.defaultValue ?? 'none') === value ? initial : { ...target, value };
   });
 }
 
@@ -21,8 +24,8 @@ export function viewChanges(initial: readonly SourceLibraryView[], views: readon
     if (view.defaultLandingTab !== old.get(view.id)?.defaultLandingTab) landing[view.id] = view.defaultLandingTab;
   }
   if (Object.keys(landing).length) patch.landing = landing;
-  if (views.some(v => v.hidden !== old.get(v.id)?.hidden)) patch.hiddenViews = views.filter(v => v.canHide && v.hidden).map(v => v.id);
-  if (views.some(v => v.grouped !== old.get(v.id)?.grouped)) patch.groupedViews = views.filter(v => v.canGroup && v.grouped).map(v => v.id);
+  if (views.some(v => !!v.hidden !== !!old.get(v.id)?.hidden)) patch.hiddenViews = views.filter(v => v.canHide && v.hidden).map(v => v.id);
+  if (views.some(v => !!v.grouped !== !!old.get(v.id)?.grouped)) patch.groupedViews = views.filter(v => v.canGroup && v.grouped).map(v => v.id);
   if (views.some(v => v.excludeFromHome !== old.get(v.id)?.excludeFromHome)) patch.excludedViews = views.filter(v => v.excludeFromHome).map(v => v.id);
   return patch;
 }
@@ -30,17 +33,18 @@ export function viewChanges(initial: readonly SourceLibraryView[], views: readon
 export function useHomeEditor(client: HomeClient, home: LibraryHome, account: AccountHome) {
   const { slot: { slotId }, model } = account;
   const [editor, setEditor] = useState<SourceHomeEditor>();
+  const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string>(), [saved, setSaved] = useState(false), [saving, setSaving] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const serial = useRef(0);
   useEffect(() => {
     const id = ++serial.current;
-    setEditor(undefined); setError(undefined);
+    setEditor(undefined); setError(undefined); setDirty(false);
     void client.homeEditor(slotId, model.revision).then(result => {
       if (id === serial.current && result.revision === model.revision) setEditor(result);
     }, reason => { if (id === serial.current) setError(reason instanceof Error ? reason.message : 'unavailable'); });
     return () => { ++serial.current; };
-  }, [client, model, slotId, attempt]);
+  }, [client, model.revision, slotId, attempt]);
   async function save(change: SourceHomeEdit | SourcePresentationPatch) {
     if (saving || editor?.revision !== model.revision) return false;
     const id = serial.current;
@@ -50,15 +54,77 @@ export function useHomeEditor(client: HomeClient, home: LibraryHome, account: Ac
         : await client.updatePresentation(slotId, model.revision, change);
       if (id !== serial.current) return false;
       home.replace(slotId, result);
-      setSaved(true);
+      setDirty(false); setSaved(true);
       return true;
     } catch (reason) {
       if (id === serial.current) setError(reason instanceof Error ? reason.message : 'unavailable');
       return false;
     } finally { setSaving(false); }
   }
-  return { editor: editor?.revision === model.revision ? editor : undefined, error, saving, saved, save,
-    dirty() { setSaved(false); }, retry() { setAttempt(i => i + 1); } };
+  function changed(value: boolean) { setDirty(value); setSaved(false); }
+  function leave(action: () => void, confirm: (discard: () => void) => void) {
+    if (saving) return;
+    const proceed = () => { changed(false); action(); };
+    if (dirty) confirm(proceed);
+    else proceed();
+  }
+  return { editor: editor?.revision === model.revision ? editor : undefined, error, saving, saved, save, dirty, changed, leave,
+    retry() { setAttempt(i => i + 1); } };
+}
+
+export function displayChanges(initial: SourceDisplaySettings, values: Partial<SourceDisplaySettings>) {
+  const patch = { ...values };
+  for (const key of Object.keys(patch) as (keyof SourceDisplaySettings)[]) {
+    if (patch[key] === initial[key]) delete patch[key];
+  }
+  return patch;
+}
+
+export type HomeSettingsPanel = 'sections' | 'libraries' | 'display';
+
+function blockValues(row: SourceHomeBlock) {
+  return JSON.stringify([row.value, row.title ?? '', row.parentId ?? '', row.viewType ?? 'poster-cards',
+    row.imagePreference ?? 'auto', row.direction ?? 'auto', row.display ?? 'always',
+    [...row.excludedLibraries ?? []].sort(), row.includeNextUp ?? true]);
+}
+
+/** One draft per mounted panel. The same patch drives Save and the discard prompt. */
+export function useHomeDraft(panel: HomeSettingsPanel, editor: SourceHomeEditor, account: AccountHome, controller: ReturnType<typeof useHomeEditor>) {
+  const fixed = account.model.home.format === 'fixed';
+  const [blocks, replace] = useState(editor.blocks), [block, configure] = useState<SourceHomeBlock>();
+  const [views, update] = useState(editor.views), [settings, patch] = useState<Partial<SourceDisplaySettings>>({});
+  const { changed, save } = controller;
+  function display(next: Partial<SourceDisplaySettings>) {
+    const diff = displayChanges(account.model.settings, { ...settings, ...next });
+    patch(diff); changed(Object.keys(diff).length > 0);
+  }
+  function changeViews(next: readonly SourceLibraryView[]) {
+    update(next); changed(Object.keys(viewChanges(editor.views, next)).length > 0);
+  }
+  function changeBlocks(next: readonly SourceHomeBlock[]) {
+    replace(next); changed(next.some((row, i) => row.value !== editor.blocks[i]?.value));
+  }
+  function reorder(from: number, to: number) {
+    if (panel === 'libraries') changeViews(moved(views, from, to));
+    else if (fixed) changeBlocks(fixedReorder(blocks, from, to, editor.blocks));
+    else void save({ action: 'move', id: blocks[from]!.id, index: to });
+  }
+  function submit() {
+    if (!controller.dirty) return;
+    void save(panel === 'sections' ? { action: 'replace', values: blocks.map(row => row.value) }
+      : panel === 'display' ? { settings } : viewChanges(editor.views, views));
+  }
+  return { fixed, blocks, block, views, values: { ...account.model.settings, ...settings }, display, configure, reorder, submit,
+    changeView(next: SourceLibraryView) { changeViews(views.map(view => view.id === next.id ? next : view)); },
+    chooseSection(id: string, value: SourceHomeBlock['value']) {
+      changeBlocks(blocks.map(row => row.id === id ? { ...row, value } : row));
+    },
+    editBlock(next: SourceHomeBlock) {
+      const initial = editor.blocks.find(row => row.id === next.id) ?? { id: '', value: 'libraries' as const };
+      configure(next); changed(blockValues(next) !== blockValues(initial));
+    },
+    cancelBlock() { configure(undefined); changed(false); },
+  };
 }
 
 export const displayToggles = ['autoplayNext', 'hidePlayedInLatest', 'useEpisodeImages', 'hideSpoilers', 'logoAsTitle', 'enableFocusPreviews',

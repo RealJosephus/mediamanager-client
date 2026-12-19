@@ -2970,6 +2970,43 @@ test('home settings keep the focused language and both actions above the keyboar
   }
 });
 
+test('home settings only warn when leaving real changes behind', async t => {
+  const { page, button } = await openSearchCatalog(t);
+  await button('Customize home').click();
+  const dialog = page.locator('.home-settings');
+  const save = dialog.locator('footer button');
+  const sections = dialog.locator('.editor-row');
+  await sections.nth(1).waitFor();
+  const original = await sections.allInnerTexts();
+  await sections.nth(0).getByRole('button', { name: 'Move down' }).press('Enter');
+  assert.ok(await save.isEnabled());
+  await sections.nth(1).getByRole('button', { name: 'Move up' }).press('Enter');
+  assert.ok(await save.isDisabled());
+  assert.deepEqual(await sections.allInnerTexts(), original);
+  await dialog.getByRole('button', { name: 'My media', exact: true }).click();
+  const library = dialog.locator('.home-library-row').first();
+  await library.locator('summary').click();
+  const exclude = library.locator('.setting-switch').last();
+  await exclude.click();
+  assert.ok(await save.isEnabled());
+  await exclude.click();
+  assert.ok(await save.isDisabled());
+  await dialog.getByRole('button', { name: 'Display and playback' }).click();
+  const language = dialog.getByLabel('Audio language code');
+  const autoplay = dialog.locator('.home-editor .setting-switch').first();
+  await language.fill('de');
+  await autoplay.click();
+  await language.fill('');
+  assert.ok(await save.isEnabled());
+  await page.keyboard.press('Escape');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Continue editing' }).click();
+  await autoplay.click();
+  assert.ok(await save.isDisabled());
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await page.getByRole('alertdialog').count(), 0);
+});
+
 test('a letter filter survives other filter changes and reversing title order', async t => {
   const { page, button, titlePages, browseByLetter } = await openSearchCatalog(t);
   await page.setViewportSize({ width: 320, height: 568 });

@@ -1,11 +1,11 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useVideoPreferences, deviceVideoOptions } from '@mediamanager/app-state/video';
 import type { AccountHome, HomeClient, LibraryHome } from '@mediamanager/app-state/home';
-import { segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions, fixedReorder, moved,
-  useHomeEditor, viewChanges } from '@mediamanager/app-state/home-editor';
+import { segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
+  useHomeDraft, useHomeEditor, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
 import type { useLocalePreferences, usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor, SourceLibraryView } from '@mediamanager/plugin-sdk';
+import type { SourceHomeBlock, SourceHomeEditor, SourceLibraryView } from '@mediamanager/plugin-sdk';
 import { useEffect, useState } from 'react';
 import { Text } from './LocalizedText';
 import { BackHandler, ScrollView, TextInput, View } from 'react-native';
@@ -13,7 +13,7 @@ import { Action, ConfirmationDialog, LibraryHeading, Reorder } from './Action';
 import { TVChoices } from './PluginFields';
 import { TVLocaleSettings } from './TVLocaleSettings';
 
-type Panel = 'sections' | 'libraries' | 'display' | 'language';
+type Panel = HomeSettingsPanel | 'language';
 type Editor = ReturnType<typeof useHomeEditor>;
 type Confirmation = { text: string; label: string; confirm(): void };
 
@@ -23,15 +23,13 @@ export function TVHomeSettings({ hub, home, hero, localePrefs, close }: {
 }) {
   const t = useMessages(), [selected, select] = useState(home.template!.slot.slotId);
   const account = home.accounts.find(row => row.slot.slotId === selected) ?? home.template!;
-  const [panel, setPanel] = useState<Panel>('sections'), [dirty, setDirty] = useState(false);
+  const [panel, setPanel] = useState<Panel>('sections');
   const local = useVideoPreferences(hub, true);
   const [confirmation, ask] = useState<Confirmation>();
   const controller = useHomeEditor(hub, home, account);
   const { editor, error, saving, saved } = controller;
   function change(action: () => void) {
-    if (saving) return;
-    if (dirty) ask({ text: t('catalog:discard'), label: t('catalog:discardChanges'), confirm() { setDirty(false); action(); } });
-    else action();
+    controller.leave(action, confirm => ask({ text: t('catalog:discard'), label: t('catalog:discardChanges'), confirm }));
   }
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => { change(close); return true; });
@@ -67,37 +65,28 @@ export function TVHomeSettings({ hub, home, hero, localePrefs, close }: {
         <TVLocaleSettings localePrefs={localePrefs} preferredAccount={account} homeClient={hub} home={home} />
       </ScrollView>
     ) : editor ? <SettingsPanel key={JSON.stringify([panel, account.slot.slotId, editor.revision])}
-      home={home} account={account} editor={editor} controller={controller} panel={panel} dirty={dirty} ask={ask}
-      changed={value => { setDirty(value); if (value) controller.dirty(); }} /> :
+      home={home} account={account} editor={editor} controller={controller} panel={panel} ask={ask} /> :
       !error && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
     {confirmation && <ConfirmationDialog title={confirmation.text} label={confirmation.label} cancel={() => ask(undefined)}
       confirm={() => { ask(undefined); confirmation.confirm(); }} />}
   </View>;
 }
 
-function SettingsPanel({ home, account, editor, controller, panel, dirty, changed, ask }: { home: LibraryHome; account: AccountHome;
-  editor: SourceHomeEditor; controller: Editor; panel: Panel; dirty: boolean; changed(value: boolean): void; ask(value: Confirmation): void;
+function SettingsPanel({ home, account, editor, controller, panel, ask }: { home: LibraryHome; account: AccountHome;
+  editor: SourceHomeEditor; controller: Editor; panel: HomeSettingsPanel; ask(value: Confirmation): void;
 }) {
-  const t = useMessages(), fixed = account.model.home.format === 'fixed';
-  const [blocks, replace] = useState(editor.blocks), [block, configure] = useState<SourceHomeBlock>();
-  const [views, update] = useState(editor.views), [patch, setPatch] = useState<Partial<SourceDisplaySettings>>({});
-  const values = { ...account.model.settings, ...patch };
-  const { saving } = controller;
-  function display(next: Partial<SourceDisplaySettings>) { setPatch({ ...patch, ...next }); changed(true); }
-  async function save(change: Parameters<Editor['save']>[0]) {
-    if (await controller.save(change)) changed(false);
-  }
-  function changeView(next: SourceLibraryView) {
-    update(views.map(view => view.id === next.id ? next : view)); changed(true);
-  }
-  if (block) return <BlockEditor editor={editor} block={block} change={value => { configure(value); changed(true); }}
-    cancel={() => { configure(undefined); changed(false); }} busy={saving} submit={() => void save({ action: 'save', block })} />;
+  const t = useMessages();
+  const { fixed, blocks, block, views, values, display, configure, reorder, submit, changeView, chooseSection, editBlock, cancelBlock }
+    = useHomeDraft(panel, editor, account, controller);
+  const { saving, dirty, save } = controller;
+  if (block) return <BlockEditor editor={editor} block={block} change={editBlock}
+    cancel={cancelBlock} busy={saving} submit={() => void save({ action: 'save', block })} />;
   return <>
     <ScrollView className="flex-1" contentContainerStyle={{ gap: 18, padding: 8 }} keyboardShouldPersistTaps="handled">
       {panel === 'libraries' ? views.map((view, index) => <View key={view.id} className="gap-3 bg-stage p-4 rounded-lg">
         <Text className="text-ink text-xl">{view.name}</Text>
         <View className="flex-row flex-wrap gap-3">
-          <Reorder index={index} count={views.length} move={to => { update(moved(views, index, to)); changed(true); }} />
+          <Reorder index={index} count={views.length} move={to => reorder(index, to)} />
           {view.canSetLanding && view.tabs.length > 1 && <TVChoices disabled={saving} label={t('catalog:landing')}
             selected={[view.defaultLandingTab]} choices={view.tabs.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
             choose={value => changeView({ ...view, defaultLandingTab: value as SourceLibraryView['defaultLandingTab'] })} />}
@@ -139,13 +128,9 @@ function SettingsPanel({ home, account, editor, controller, panel, dirty, change
           {fixed ? <TVChoices label={String(i + 1)} selected={[row.value]} disabled={saving}
             choices={[...row.value === 'unknown' ? ['unknown' as const] : [], ...editor.choices].map(value => ({ value,
               label: t(`home:${value}` as const) + (value === 'default' && row.defaultValue ? ' · ' + t(`home:${row.defaultValue}` as const) : '') }))}
-            choose={value => {
-              replace(blocks.map(item => item.id === row.id ? { ...item, value: value as SourceHomeBlock['value'] } : item)); changed(true);
-            }} /> : <Text className="text-ink text-xl">{row.title || t(`home:${row.value}` as const)}</Text>}
-          <Reorder index={i} count={blocks.length} move={to => {
-            if (fixed) { replace(fixedReorder(blocks, i, to)); changed(true); }
-            else void save({ action: 'move', id: row.id, index: to });
-          }} />
+            choose={value => chooseSection(row.id, value as SourceHomeBlock['value'])} /> :
+            <Text className="text-ink text-xl">{row.title || t(`home:${row.value}` as const)}</Text>}
+          <Reorder index={i} count={blocks.length} move={to => reorder(i, to)} />
           {!fixed && <>
             {editor.choices.some(item => item === row.value) && <Action label={t('catalog:editSection')} press={() => configure(row)} />}
             <Action label={t('catalog:delete')} disabled={saving}
@@ -156,9 +141,7 @@ function SettingsPanel({ home, account, editor, controller, panel, dirty, change
         {!fixed && <Action label={t('catalog:newSection')} disabled={saving} press={() => configure({ id: '', value: 'libraries' })} />}
       </>}
     </ScrollView>
-    {(panel !== 'sections' || fixed) && <Action primary label={t('home:save')} disabled={saving || !dirty} press={() => void save(
-      panel === 'sections' ? { action: 'replace', values: blocks.map(row => row.value) } : panel === 'display' ?
-        { settings: patch } : viewChanges(editor.views, views))} />}
+    {(panel !== 'sections' || fixed) && <Action primary label={t('home:save')} disabled={saving || !dirty} press={submit} />}
   </>;
 }
 
