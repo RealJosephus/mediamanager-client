@@ -901,13 +901,16 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const localEpisodes = useMemo(() => series && episodes
     ? { detail: series, seasonId: flatSeries(series) ? undefined : seasonId, episodes }
     : undefined, [series, seasonId, episodes]);
+  // A fresh position or watch flag does not change the season we are browsing.
+  const { type, slotId, seriesId: parentId, seasonId: parentSeason, seasonNumber } = movie ?? {};
   const loadEpisodes = useMemo(() => {
-    if (group || movie?.type !== 'episode' || !movie.slotId || !movie.seriesId && !series) return;
+    if (group || type !== 'episode' || !slotId || !parentId && !localEpisodes) return;
+    const target = { type, slotId, seriesId: parentId, seasonId: parentSeason, seasonNumber } as const;
     let pending: ReturnType<typeof playbackEpisodes> | undefined;
-    return () => pending ??= playbackEpisodes(source.current!.episodes, movie, localEpisodes)
+    return () => pending ??= playbackEpisodes(source.current!.episodes, target, localEpisodes)
       .catch(error => { pending = undefined; throw error; });
-  }, [group, movie, series, localEpisodes]);
-  const episodePage = useEpisodePage(loadEpisodes, localEpisodes);
+  }, [group, type, slotId, parentId, parentSeason, seasonNumber, localEpisodes]);
+  const episodePage = useEpisodePage(loadEpisodes, localEpisodes, movie);
   const [nextAfter, setNextAfter] = useState<{ movie: LibraryMovie; result: NonNullable<Awaited<ReturnType<typeof nextPlayable>>> }>();
   useEffect(() => {
     const active = source.current;
@@ -1035,19 +1038,25 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     if (episodeLink) setTrail(stack => [...stack.slice(0, -1), { ...stack.at(-1), episodeLink: false }]);
     setAutoplay(false); setMovie(undefined); setSeries(show); setSeasonId(season); setEpisodes(list);
   }
-  function openEpisodeParent(current: LibraryMovie, level: 'season' | 'series') {
+  function openEpisodeParent(current: LibraryMovie, level: 'season' | 'series', targetId?: string) {
     const seriesId = current.seriesId ?? series?.id;
     if (!seriesId) return;
     void run(async active => {
       await release.current?.();
-      if (level === 'series') {
-        return series ? { show: series, season: undefined, list: episodes } : readSeries(active, seriesId, current.slotId);
+      const context = episodePage.value ?? (episodePage.pending ? await loadEpisodes?.() : undefined);
+      if (context) {
+        const { detail: show, episodes: queue } = context;
+        if (level === 'series') return { show, season: undefined, list: queue };
+        const { seasons, current: selected } = episodeSeasons(context, current);
+        const season = targetId ?? selected?.id;
+        // Keep a flat queue intact for autoplay, even when browsing one season.
+        const cached = flatSeries(show) || context.seasonId === season
+          ? queue : seasons.find(row => row.id === season)?.rows;
+        const list = cached ?? (season ? await active.call('seasonEpisodes', show.id, season, current.slotId) : undefined);
+        return { show, season, list };
       }
-      if (series && seasonId) {
-        const list = await active.call('seasonEpisodes', series.id, flatSeries(series) ? undefined : seasonId, series.slotId);
-        return { show: series, season: seasonId, list };
-      }
-      return readSeries(active, seriesId, current.slotId,
+      if (series && level === 'series') return { show: series, season: undefined, list: episodes };
+      return readSeries(active, seriesId, current.slotId, level === 'series' ? undefined :
         { id: current.seasonId, number: current.seasonNumber });
     }, showEpisodeParent);
   }
@@ -1087,7 +1096,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   function advance(selectedEpisode?: EpisodeContext & { next: LibraryEpisode }, play = true) {
     if (!movie) return;
     void run(async active => {
-      const next = selectedEpisode ?? knownNext ?? await nextPlayable(active.episodes, movie, await loadEpisodes?.());
+      const next = selectedEpisode ?? knownNext ?? await nextPlayable(active.episodes, movie, episodePage.value ?? await loadEpisodes?.());
       const detail = next ? await active.call('details', next.next.id, undefined, movie.slotId)
         : await active.call('details', movie.id, movie.versionId, movie.slotId);
       await release.current?.(play && !!next && !detail.missing);
@@ -1634,15 +1643,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
                 if (!episodeLink || !popRelated()) openEpisodeParent(movie, 'season');
               } else if (!popRelated()) dismissDetail();
             }}
-            selectSeason={({ detail: show, seasonId: current, episodes: queue }, targetSeason) => {
-              void run(async active => {
-                await release.current?.();
-                // Group a flat queue for display only. Keep the next season available for autoplay.
-                const list = flatSeries(show) || current === targetSeason.id ? queue :
-                  await active.call('seasonEpisodes', show.id, targetSeason.id, movie.slotId);
-                return { show, season: targetSeason.id, list };
-              }, showEpisodeParent);
-            }}
+            selectSeason={target => openEpisodeParent(movie, 'season', target.id)}
           />
           {seriesName && <button type="button" className="secondary detail-series" disabled={busy}
             onClick={() => openEpisodeParent(movie, 'series')}><HoverTitle>{seriesName}</HoverTitle></button>}

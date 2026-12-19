@@ -561,7 +561,7 @@ export function SeriesSeasonSplitNav<T extends SourceSeasonEntry>({ seriesTitle,
 export function MovieBackNav({ label, hasParent, playing, backToWork, current, compact, page, busy, onBack, selectSeason }: {
   label: string; hasParent: boolean; playing: boolean; backToWork?: boolean; current: LibraryMovie;
   compact: boolean; page: EpisodePage; busy: boolean; onBack(): void;
-  selectSeason(context: EpisodeContext, season: SourceSeasonEntry): void;
+  selectSeason(season: SourceSeasonEntry): void;
 }) {
   const t = useMessages();
   const screen = useContext(EpisodeScreen);
@@ -583,7 +583,7 @@ export function MovieBackNav({ label, hasParent, playing, backToWork, current, c
       const context = page.value;
       if (!context) return [];
       const { seasons, current: selected } = episodeSeasons(context, current);
-      return seasonOptions(context.detail.title, seasons, selected?.id, season => selectSeason(context, season));
+      return seasonOptions(context.detail.title, seasons, selected?.id, selectSeason);
     }} />
   </div>;
 }

@@ -2131,8 +2131,11 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.locator('.detail-start .start:enabled:focus').waitFor();
   assert.equal(await page.locator('.detail-title h1').innerText(), 'Drift');
   assert.equal(await page.locator('.detail-scroll').evaluate(scroll => scroll.scrollTop), 0);
+  const seasonReads = () => requests.filter(({ url }) => url.pathname.endsWith('/Episodes') && url.searchParams.get('SeasonId') === s1Id).length;
+  const beforeBack = seasonReads();
   await page.locator('.detail-back').filter({ hasText: 'Season 1' }).click();
   await page.locator('.season-heading').waitFor();
+  assert.equal(seasonReads(), beforeBack, 'Back reuses the loaded queue even after switching episodes');
   assert.ok(await partial.evaluate(button => button === document.activeElement), 'Return follows the most recent episode');
   await page.locator('.detail-back').click();
   await seasonGrid.waitFor();
@@ -2172,8 +2175,14 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.mouse.click(4, 4);
   await page.locator('.detail-sheet').waitFor({ state: 'detached' });
   await nextCard.click();
+  await episodePicker.click();
+  await checkedEpisode.filter({ hasText: 'Drift' }).waitFor();
+  await page.keyboard.press('Escape');
+  const directReads = seasonReads();
   await page.locator('.detail-back').filter({ hasText: 'Season 1' }).click();
   await page.locator('.season-heading').waitFor();
+  assert.equal(seasonReads(), directReads, 'Direct episode navigation shares the picker queue with Back');
+  assert.ok(await partial.evaluate(button => button === document.activeElement));
   await page.locator('.detail-back').filter({ hasText: 'Starlight' }).click();
   await seasonTwo.click();
   await page.locator('.episode-link').first().click();

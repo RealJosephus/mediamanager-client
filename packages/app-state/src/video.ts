@@ -654,7 +654,8 @@ export async function resolveEpisodeSource(client: Pick<ReturnType<typeof create
 
 type EpisodeSource = Pick<ReturnType<typeof createLibraryHub>, 'seriesSeasons' | 'seasonEpisodes'>;
 
-export async function playbackEpisodes(client: EpisodeSource, current: LibraryMovie, context?: EpisodeContext) {
+export async function playbackEpisodes(client: EpisodeSource,
+  current: Pick<LibraryMovie, 'type' | 'slotId' | 'seriesId' | 'seasonId' | 'seasonNumber'>, context?: EpisodeContext) {
   if (current.type !== 'episode' || !current.slotId || !current.seriesId && !context) return;
   if (context) return context;
   const detail = await client.seriesSeasons(current.seriesId!, current.slotId);
