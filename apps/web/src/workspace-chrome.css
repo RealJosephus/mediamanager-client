@@ -384,7 +384,7 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 .workspace .space-sheet[data-anchored] :is(.workspace-row, .workspace-actions) { margin: 0; padding: var(--menu-padding); }
 .workspace .space-sheet[data-anchored] .workspace-row :is(h3, p) { font-size: 14px; }
 .workspace .space-sheet[data-anchored] .workspace-row p { font-size: 13px; }
-.workspace .space-sheet[data-anchored] form:not(.browser-filter) { margin: 8px 6px; }
+.workspace .space-sheet[data-anchored] form:not(.browser-filter, .bookmark-editor) { margin: 8px 6px; }
 .space-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
 .workspace .space-sheet .space-footer { flex: none; padding: 5px var(--menu-padding); border-block-start: 1px solid var(--mm-hairline); }
 .workspace .space-sheet:has(.space-footer) > header { min-height: 40px; }

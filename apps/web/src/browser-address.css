@@ -22,13 +22,42 @@
   .workspace .browser-address-editor:is(.browser-setting, .start-page-editor), .browser-address-editor > div { gap: 4px; padding-block: 0; }
 }
 
-.workspace .space-sheet form.bookmark-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-block: 4px; }
-.bookmark-editor > div { display: grid; gap: 7px; color: var(--mm-ink-secondary); font-size: 13px; font-weight: 500; scroll-margin-block: 12px; }
+.workspace .space-sheet:has(.bookmark-editor):not([data-anchored], [data-sheet=true]) {
+  height: fit-content; margin: auto; inset-inline: 0; border: 1px solid var(--mm-hairline);
+  border-radius: 16px; box-shadow: var(--mm-shadow-elevated);
+}
+.workspace .space-sheet[data-sheet=true]:has(.bookmark-editor) {
+  max-height: calc(var(--visible-height) - max(8px, var(--host-top, 0px), env(safe-area-inset-top)));
+}
+.workspace .space-sheet:has(.bookmark-editor) { overflow: clip; }
+.workspace .space-sheet[open]:has(.bookmark-editor) > [data-scroll] {
+  display: flex; flex-direction: column; overflow: hidden; padding: 4px var(--menu-inset) 14px;
+}
+.workspace .space-sheet form.bookmark-editor {
+  display: flex; flex-flow: column nowrap; align-items: stretch; gap: 14px; min-height: 0; margin: 0;
+}
+.bookmark-fields {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-height: 0;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+.bookmark-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding: 2px; }
+.bookmark-field label { color: var(--mm-ink-secondary); font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.bookmark-value { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.bookmark-value:has(.bookmark-folder-picker) { grid-template-columns: minmax(0, 1fr) auto; }
+.bookmark-value [role=alert] { grid-column: 1 / -1; }
 .workspace .bookmark-editor input { width: 100%; color: var(--mm-ink); height: 44px; font-size: 15px; font-weight: 400; }
-.bookmark-editor input { scroll-margin-block: 32px 8px; }
-.bookmark-editor > div:last-of-type input { scroll-margin-block-end: 68px; }
-.workspace .bookmark-editor button { min-height: 44px; min-width: 100px; justify-self: end; }
+.workspace .space-sheet .bookmark-folder-picker .choice-trigger { gap: 5px; min-height: 44px; padding-inline: 10px; }
+.bookmark-editor .bookmark-actions { justify-content: flex-end; margin-block-start: 0; padding-inline: 2px; }
+.workspace .space-sheet .bookmark-actions button { min-height: 44px; min-width: 100px; }
 @media (max-width: 639px), (pointer: coarse) {
-  .workspace .bookmark-editor button { justify-self: stretch; }
+  .bookmark-editor .bookmark-actions button { flex: 1; }
   .workspace .bookmark-editor input { font-size: 16px; }
+}
+.workspace[data-short] .space-sheet:has(.bookmark-editor) > .choice-handle { display: none; }
+.workspace[data-short] .space-sheet:has(.bookmark-editor) > header { min-height: 44px; padding-block: 0; }
+.workspace[data-short] .space-sheet[open]:has(.bookmark-editor) > [data-scroll] { padding-block: 0 8px; }
+.workspace[data-short] .space-sheet form.bookmark-editor { gap: 8px; }
+.workspace[data-short] .bookmark-fields { gap: 8px; scroll-snap-type: y proximity; }
+.workspace[data-short] .bookmark-field {
+  grid-template-columns: min(23%, 96px) minmax(0, 1fr); align-items: center; scroll-snap-align: start;
 }

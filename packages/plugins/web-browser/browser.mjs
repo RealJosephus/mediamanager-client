@@ -186,14 +186,17 @@ export async function openWorkspace(_values, context) {
     }
   }
 
+  function linkedTitle(url, recordId) {
+    if (!recordId) return '';
+    const source = row => row.id === recordId && row.url === url;
+    return (bookmarks.find(source) ?? history.find(source))?.title || '';
+  }
+
   async function open(url, parentTabId, { background = false, duplicate, recordId } = {}) {
     const opened = await openView(url);
     live.add(opened.tabId);
     // Background views aren't polled until selected. Keep the title of the exact link the user opened.
-    if (background && recordId && !opened.title) {
-      const source = row => row.id === recordId && row.url === opened.url;
-      opened.title = (bookmarks.find(source) ?? history.find(source))?.title || '';
-    }
+    if (background && !opened.title) opened.title = linkedTitle(opened.url, recordId);
     const index = tabs.findIndex(tab => tab.tabId === parentTabId);
     let position = index === -1 ? tabs.length : index + 1;
     // Keep consecutive background links in click order without moving unrelated tabs.
@@ -746,7 +749,7 @@ export async function openWorkspace(_values, context) {
       case 'edit':
         show('edit');
         editId = data.id;
-        bookmarkTarget = data.url;
+        bookmarkTarget = { url: data.url, title: linkedTitle(data.url, data.recordId) };
         break;
       case 'importBookmarks': {
         if (panel !== 'bookmarks' || activeProfileId !== data.profileId) throw workspaceMessage(tr('profileChanged'));
@@ -791,9 +794,13 @@ export async function openWorkspace(_values, context) {
         try { parsed = new URL(data.url); }
         catch { throw workspaceMessage(tr('invalidBookmark')); }
         if (!title || !/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) throw workspaceMessage(tr('invalidBookmark'));
-        const values = { title, url: parsed.href, folder: data.folder?.trim() || undefined };
-        const next = item ? bookmarks.map(row => row === item ? { ...row, ...values,
-          folderPath: row.folder === values.folder ? row.folderPath : undefined } : row) :
+        const name = data.folder?.trim() || undefined;
+        // Reuse imported paths, including empty folders. A literal slash in a new name isn't a separator.
+        const folderPath = item?.folder === name ? item?.folderPath : name ?
+          bookmarkFolders.find(row => row.path.join(' / ') === name)?.path ??
+          bookmarks.find(row => row.folder === name && row.folderPath)?.folderPath : undefined;
+        const values = { title, url: parsed.href, folder: name, folderPath };
+        const next = item ? bookmarks.map(row => row === item ? { ...row, ...values } : row) :
           [{ id: id(), profileId: activeProfileId, createdAt: Date.now(), ...values }, ...bookmarks];
         await writeBookmarks(next);
         bookmarks = next;

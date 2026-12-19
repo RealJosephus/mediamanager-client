@@ -1,8 +1,9 @@
-import type { WorkspaceAction, WorkspaceForm } from '@mediamanager/plugin-sdk';
+import type { WorkspaceAction, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { message as t } from '@mediamanager/i18n';
 import { useId, useRef, useState, type ComponentProps } from 'react';
 import { revealSettingsEditor } from './settings-editor';
+import { ChoiceMenu } from './selection-controls';
 import type { Execute } from './workspace-chrome';
 import './browser-address.css';
 
@@ -42,8 +43,25 @@ function BrowserField({ id, error, type, ...props }: ComponentProps<'input'> & {
   </>;
 }
 
-export function BookmarkEditor({ form, run }: { form: WorkspaceForm; run: Execute }) {
+export function bookmarkFolderNames(snapshot: WorkspaceSnapshot, includeEmpty = false) {
+  const names = new Set(snapshot.bookmarks.map(row => row.folder).filter((value): value is string => !!value));
+  if (includeEmpty) snapshot.bookmarkFolders?.forEach(row => names.add(row.path.join(' / ')));
+  return [...names].sort();
+}
+
+export function BookmarkFolders({ labels, selected, select, compact, disabled }: {
+  labels: string[]; selected: number; select(index: number): void; compact?: boolean; disabled?: boolean;
+}) {
+  return <ChoiceMenu className={compact ? 'bookmark-folder-picker' : 'record-folders'} label={t('workspace:folders')}
+    hideLabel iconOnly={compact} triggerIcon="folder" disabled={disabled} value={selected < 0 ? undefined : selected}
+    choices={labels.map((label, value) => ({ value, label }))} onChange={select} />;
+}
+
+export function BookmarkEditor({ form, run, snapshot }: { form: WorkspaceForm; run: Execute; snapshot: WorkspaceSnapshot }) {
   const id = useId();
+  const folders = bookmarkFolderNames(snapshot, true);
+  const folderInput = useRef<HTMLInputElement>(null);
+  const [folder, setFolder] = useState(form.fields.find(field => field.name === 'folder')?.value ?? '');
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
   return <form className="bookmark-editor" autoComplete="off" noValidate onSubmit={async event => {
@@ -63,14 +81,39 @@ export function BookmarkEditor({ form, run }: { form: WorkspaceForm; run: Execut
     try { await run(form.submit, { ...data, url }); }
     finally { setBusy(false); }
   }}>
-    {form.fields.map(field => <div key={field.name} ref={revealSettingsEditor}>
-      <label htmlFor={id + field.name}>{field.label}</label>
-      <BrowserField id={id + field.name} name={field.name} type={field.name === 'url' ? 'url' : 'text'}
-        required={field.required} defaultValue={field.value} autoFocus={field.focus} readOnly={busy}
-        error={problem === field.name ? field.invalid ?? t('workspace:invalidAddress') : undefined}
-        onChange={() => { if (problem === field.name) setProblem(undefined); }} />
-    </div>)}
-    <button className="primary workspace-submit" type="submit" disabled={busy || form.submit.disabled}>{form.submit.label}</button>
+    <div className="bookmark-fields" data-scroll>
+      {form.fields.map(field => {
+        const choose = field.name === 'folder' && folders.length > 0;
+        return <div key={field.name} className="bookmark-field" ref={revealSettingsEditor}>
+          <label htmlFor={id + field.name}>{field.label}</label>
+          <div className="bookmark-value">
+            <BrowserField id={id + field.name} name={field.name} type={field.name === 'url' ? 'url' : 'text'}
+              required={field.required} defaultValue={field.value} autoFocus={field.focus} readOnly={busy}
+              error={problem === field.name ? field.invalid ?? t('workspace:invalidAddress') : undefined}
+              ref={choose ? folderInput : undefined} onInput={event => {
+                if (choose) setFolder(event.currentTarget.value);
+                if (problem === field.name) setProblem(undefined);
+              }}
+              onKeyDown={event => {
+                if (!choose || event.key !== 'ArrowDown' || event.nativeEvent.isComposing || event.shiftKey || event.ctrlKey || event.metaKey) return;
+                event.preventDefault();
+                event.currentTarget.parentElement?.querySelector<HTMLButtonElement>('.choice-trigger')?.click();
+              }} />
+            {choose && <BookmarkFolders compact disabled={busy} labels={folders} selected={folders.indexOf(folder)}
+              select={index => {
+                const input = folderInput.current;
+                if (!input) return;
+                input.value = folders[index]!;
+                // Preserve the original value for the sheet's unsaved-changes guard.
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+              }} />}
+          </div>
+        </div>;
+      })}
+    </div>
+    <div className="bookmark-actions">
+      <button className="primary workspace-submit" type="submit" disabled={busy || form.submit.disabled}>{form.submit.label}</button>
+    </div>
   </form>;
 }
 

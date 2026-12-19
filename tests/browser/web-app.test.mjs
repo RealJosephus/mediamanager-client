@@ -4096,6 +4096,41 @@ test('address selection cancels a stale suggestion and native Alt shortcuts stay
   assert.deepEqual(errors, []);
 });
 
+test('browser bookmarks reuse visit titles and folders with the keyboard open', async t => {
+  const { page, errors } = await openNativeWorkspace(t, 6, { hasTouch: true });
+  const editor = page.locator('.bookmark-editor');
+  const folder = editor.locator('input[name=folder]');
+  const save = editor.locator('button[type=submit]');
+  const add = async n => {
+    const row = page.locator('.address-result').filter({ has: page.getByRole('option', { name: 'Clip ' + n, exact: true }) });
+    await row.locator('.record-more').click();
+    await page.locator('.record-actions').getByRole('button', { name: 'Bookmark', exact: true }).click();
+    assert.equal(await editor.locator('input[name=title]').inputValue(), 'Clip ' + n);
+    assert.equal(await editor.locator('input[name=url]').inputValue(), 'https://film.example/clip/' + n);
+  };
+  await add(3);
+  assert.equal(await editor.locator('.choice-trigger').count(), 0);
+  await folder.fill('Watch later');
+  await save.click();
+  await editor.waitFor({ state: 'detached' });
+  await add(2);
+  await folder.press('ArrowDown');
+  await page.getByRole('option', { name: 'Watch later', exact: true }).and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  await page.locator('.choice-panel').waitFor({ state: 'detached' });
+  assert.equal(await folder.inputValue(), 'Watch later');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Continue editing' }).click();
+  await checkKeyboardAccess(page, folder, { width: 568, visible: 168 });
+  await save.click();
+  await editor.waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+Shift+o');
+  await page.locator('.browser-records .record-folder').nth(1).waitFor();
+  assert.ok(await page.locator('.browser-records .record-folder').evaluateAll(nodes =>
+    nodes.length === 2 && nodes.every(node => node.textContent.trim() === 'Watch later')));
+  assert.deepEqual(errors, []);
+});
+
 test('browser history shortcuts stay within the tab and Find takes focus back from suggestions', async t => {
   const { page, button, address, errors } = await openNativeWorkspace(t);
   await page.setViewportSize({ width: 1160, height: 660 });

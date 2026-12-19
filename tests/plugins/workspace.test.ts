@@ -228,6 +228,29 @@ test('bookmark edits return to the page or the original filtered folder and reje
   } finally { await registry.disposeAll(); }
 });
 
+test('bookmark titles belong to the selected visit and reused folders keep their imported hierarchy', async () => {
+  const { session, registry } = await packaged(environment().transport);
+  try {
+    const url = 'https://example.org/cinema';
+    await session.executeAction('go', { address: url });
+    const visit = (await session.getSnapshot()).history[0]!;
+    await session.executeAction('go', { address: 'https://example.org/home' });
+    const path = ['Watch / Listen', 'Weekend'];
+    const { activeProfileId: profileId } = await session.executeAction('panel', { name: 'bookmarks' });
+    await session.executeAction('importBookmarks', { profileId, items: [], folders: [{ path }] });
+    const other = 'https://example.org/stage';
+    const stale = await session.executeAction('edit', { url: other, recordId: visit.id });
+    assert.equal(stale.controls?.panel?.forms?.[0]?.fields[0]?.value, other);
+    const edit = await session.executeAction('edit', { url, recordId: visit.id });
+    assert.equal(edit.controls?.panel?.forms?.[0]?.fields[0]?.value, '/cinema');
+    const saved = await session.executeAction('bookmark', { title: visit.title, url, folder: path.join(' / ') });
+    assert.deepEqual(saved.bookmarks[0]?.folderPath, path);
+    await session.executeAction('edit', { id: saved.bookmarks[0]!.id });
+    const moved = await session.executeAction('bookmark', { title: visit.title, url, folder: 'TV / Radio' });
+    assert.equal(moved.bookmarks[0]?.folderPath, undefined);
+  } finally { await registry.disposeAll(); }
+});
+
 test('adding a bookmark from history preserves the filtered visits on cancel and save', async () => {
   const { session, registry } = await packaged(environment().transport);
   try {

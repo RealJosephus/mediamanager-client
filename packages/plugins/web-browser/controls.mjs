@@ -270,10 +270,11 @@ export function controls(state, ui) {
     }
     case 'edit': {
       const row = bookmarks.find(item => item.id === ui.editId);
-      const url = row?.url || ui.bookmarkTarget || tab?.url;
+      const url = row?.url || ui.bookmarkTarget?.url || tab?.url;
+      const name = row?.title || ui.bookmarkTarget?.title || (url === tab?.url && tab?.title) || url;
       title = row ? tr('editBookmark') : tr('saveBookmark');
       forms.push(form('bookmark-' + (row?.id ?? tab?.tabId), [
-        { ...field('title', tr('title'), row?.title || (url === tab?.url && tab?.title) || url, true, true), invalid: tr('invalidBookmark') },
+        { ...field('title', tr('title'), name, true, true), invalid: tr('invalidBookmark') },
         { ...field('url', tr('webAddress'), url), invalid: tr('invalidAddress') },
         field('folder', tr('folder'), row?.folder, false),
       ], button('bookmark', tr('save'))));

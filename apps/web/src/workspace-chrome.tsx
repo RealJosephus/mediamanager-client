@@ -11,8 +11,8 @@ import { ChoiceMenu, followMenuPointer, menuButton, moveMenuFocus, useMenuFocus,
 import { anchorPanel, observePanelSize, observeScrollEdges } from './anchored-panel';
 import { BrowserSettings } from './browser-settings';
 import { BrowserTabs } from './browser-tabs';
-import { BookmarkFolders, browserLink, linkActions, RecordMenu, useRecordFocus } from './browser-records';
-import { BrowserLocation } from './browser-address';
+import { browserLink, linkActions, RecordMenu, useRecordFocus } from './browser-records';
+import { BookmarkFolders, bookmarkFolderNames, BrowserLocation } from './browser-address';
 import { PageScreenshot } from './page-screenshot';
 import { useWindowCaption } from './window-caption';
 import { useShellActions } from './shell-bar';
@@ -169,7 +169,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
   const suggest = prefs?.suggestions !== false && (!query || value !== meta?.fullUrl);
   const showBookmarks = start ? prefs?.newTabBookmarks !== false : suggest;
   const showHistory = start ? prefs?.newTabHistory !== false : suggest;
-  const folders = start && showBookmarks ? [...new Set(snapshot.bookmarks.map(row => row.folder).filter((value): value is string => !!value))].sort() : [];
+  const folders = start && showBookmarks ? bookmarkFolderNames(snapshot) : [];
   const folder = folders.includes(selectedFolder) ? selectedFolder : '';
   const matches = (entry: { title: string; url: string }) => start || !query ||
     (entry.title + ' ' + entry.url).toLocaleLowerCase().includes(query);

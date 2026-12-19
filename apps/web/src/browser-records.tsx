@@ -3,13 +3,13 @@ import { message as t } from '@mediamanager/i18n';
 import { useDeviceFormats } from '@mediamanager/i18n/react';
 import type { WorkspaceAction, WorkspaceControls, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { BookmarkTransfer } from './bookmark-transfer';
-import { BrowserLocation } from './browser-address';
+import { BookmarkFolders, BrowserLocation } from './browser-address';
 import { MediaFileArtwork, MediaFileLabel, MediaFileStatus } from './media-file-list';
 import { SearchField } from './search-field';
 import { Icon } from './icon';
 import { EmptyState } from './empty-state';
 import { HistorySwipe } from './history-swipe';
-import { AnchoredPopover, ChoiceMenu, menuButton, type MenuFocus } from './selection-controls';
+import { AnchoredPopover, menuButton, type MenuFocus } from './selection-controls';
 import type { Execute } from './workspace-chrome';
 import './browser-records.css';
 
@@ -42,7 +42,7 @@ export function linkActions(snapshot: WorkspaceSnapshot, url: string, bookmarkId
   const items: WorkspaceAction[] = [
     { id: 'background', label: labels.background, icon: 'plus', payload: { url, recordId: bookmarkId ?? visitId } },
     { id: 'copy', label: labels.copy, icon: 'copy', copyAddress: url },
-    { id: 'edit', label: id ? labels.edit : labels.bookmark, icon: 'bookmark', payload: { url, id } },
+    { id: 'edit', label: id ? labels.edit : labels.bookmark, icon: 'bookmark', payload: { url, id, recordId: visitId } },
   ];
   if (visitId) items.push({ id: 'removeVisit', label: labels.removeHistory, payload: { id: visitId, suggestion: true } });
   if (bookmarkId) items.push({ id: 'removeBookmark', label: labels.remove, payload: { id: bookmarkId } });
@@ -259,13 +259,6 @@ function moveBetweenRecords(event: KeyboardEvent<HTMLElement>) {
 
 function filterForm(panel: Panel) {
   return panel.forms?.find(form => form.submit.id === 'filter' && form.fields.length);
-}
-
-export function BookmarkFolders({ labels, selected, select }: {
-  labels: string[]; selected: number; select(index: number): void;
-}) {
-  return <ChoiceMenu className="record-folders" label={t('workspace:folders')} hideLabel triggerIcon="folder"
-    value={selected} choices={labels.map((label, value) => ({ value, label }))} onChange={select} />;
 }
 
 export function RecordTools({ panel, actions, run }: { panel: Panel; actions: Actions; run: Execute }) {

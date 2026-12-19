@@ -152,9 +152,9 @@ function ScriptImport({ url, profile, finish, load, run }: {
   </form>;
 }
 
-function Fields({ form, run }: { form: WorkspaceForm; run: Execute }) {
+function Fields({ form, run, snapshot }: { form: WorkspaceForm; run: Execute; snapshot?: WorkspaceSnapshot }) {
   const values = useRef<Record<string, string>>({});
-  if (form.submit.id === 'bookmark') return <BookmarkEditor form={form} run={run} />;
+  if (form.submit.id === 'bookmark' && snapshot) return <BookmarkEditor form={form} run={run} snapshot={snapshot} />;
   return <form autoComplete="off" onSubmit={event => {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(event.currentTarget).entries()) as Record<string, string>;
@@ -419,7 +419,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
         <Icon name={item.payload?.ephemeral ? 'incognito' : item.payload?.name === 'permissions' ? 'lock' : 'trash'} size={18} />
         <span>{item.label}</span>{item.id === 'panel' && <Icon name="chevron-right" size={16} />}</button>)}
     </div> : !!panelActions?.length && <div className="workspace-actions"><Controls actions={panelActions} run={run} /></div>}
-    {panel.forms?.map(form => <Fields key={form.key} form={form} run={run} />)}
+    {panel.forms?.map(form => <Fields key={form.key} form={form} run={run} snapshot={snapshot} />)}
     {['profiles', 'scripts', 'extensions'].includes(chrome?.activeSheet ?? '') ? <ManagementRows panel={panel} run={run} /> :
     panel.rows.map(row => <div key={row.key} className="workspace-row" style={{ paddingInlineStart: Math.min(row.depth ?? 0, 3) * 16 }}>
       <div><h3 title={row.title}>{row.title}</h3>{row.detail && <p title={row.detail}>{row.detail}</p>}</div>
