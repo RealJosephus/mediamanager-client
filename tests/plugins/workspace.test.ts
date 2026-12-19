@@ -497,6 +497,51 @@ test('one new tab is always available without starting a renderer or overwriting
   await session.dispose();
 });
 
+test('a queued bookmark shortcut follows navigation in its tab without overwriting the previous page', async () => {
+  const { session, registry } = await packaged(environment().transport);
+  try {
+    const url = 'https://example.org/one', address = 'https://example.org/two';
+    await session.executeAction('go', { address: url });
+    const saved = await session.executeAction('bookmark', { title: 'First', url });
+    const command = saved.controls!.chrome!.bookmark!;
+    await session.executeAction('go', { address });
+    const edit = await session.executeAction(command.id, command.payload);
+    const form = edit.controls!.panel!.forms![0]!;
+    assert.equal(form.fields.find(field => field.name === 'url')?.value, address);
+    assert.equal(form.remove, undefined);
+    const second = await session.executeAction('bookmark', { title: 'Second', url: address });
+    assert.deepEqual(second.bookmarks.map(row => row.url), [address, url]);
+  } finally { await registry.disposeAll(); }
+});
+
+test('bookmark removal restores the original order and rejects stale or mismatched undo actions', async () => {
+  const { session, registry } = await packaged(environment().transport);
+  try {
+    const { activeProfileId: profileId } = await session.executeAction('panel', { name: 'bookmarks' });
+    const path = ['Films', 'Festival'];
+    const items = ['First', 'Second', 'Third', 'Fourth'].map(title => ({ title, path, url: 'https://example.org/' + title }));
+    const { bookmarks } = await session.executeAction('importBookmarks', { profileId, items, folders: [{ path }] });
+    await session.executeAction('folder', { name: path.join(' / ') });
+    const edit = await session.executeAction('edit', { id: bookmarks[1]!.id });
+    const remove = edit.controls!.panel!.forms![0]!.remove!;
+    const first = await session.executeAction(remove.id, remove.payload);
+    assert.equal(first.controls?.chrome?.activeSheet, 'bookmarks');
+    assert.ok(first.controls?.panel?.actions.some(action => action.id === 'folder' && action.pressed && action.payload?.name === path.join(' / ')));
+    const stale = first.controls!.chrome!.bookmarkUndo!.action;
+    const second = await session.executeAction('removeBookmark', { id: bookmarks[2]!.id });
+    assert.equal(second.controls?.chrome?.historyUndo, undefined);
+    const undo = second.controls!.chrome!.bookmarkUndo!.action;
+    assert.equal((await session.executeAction(stale.id, stale.payload)).bookmarks.length, 2);
+    assert.equal((await session.executeAction('undoVisits', undo.payload)).bookmarks.length, 2);
+    assert.deepEqual((await session.executeAction(undo.id, undo.payload)).bookmarks, bookmarks);
+    assert.deepEqual((await session.executeAction(undo.id, undo.payload)).bookmarks, bookmarks);
+    const again = await session.executeAction(remove.id, remove.payload);
+    const expired = again.controls!.chrome!.bookmarkUndo!.action;
+    await session.executeAction('importBookmarks', { profileId, items: [items[1]], folders: [] });
+    assert.equal((await session.executeAction(expired.id, expired.payload)).bookmarks.length, 4);
+  } finally { await registry.disposeAll(); }
+});
+
 test('new tab controls stay stable under panels and history deletion can be undone only in its profile', async () => {
   const { session } = await packaged(environment().transport);
   await session.executeAction('go', { address: 'example.org/one' });

@@ -34,6 +34,7 @@ export function controls(state, ui) {
   const blank = !tab && activeTabId !== ui.settingsId || panel === 'new';
   const site = tab && new URL(tab.url).hostname;
   const saved = bookmarks.find(row => row.url === tab?.url);
+  const removeBookmark = row => button('removeBookmark', tr('remove'), { id: row.id });
   const meta = new URL(tab?.url ?? 'about:blank');
   const back = button('back', tr('back'), {}, { icon: 'back', disabled: !tab?.canGoBack });
   const forward = button('forward', tr('forward'), {}, { icon: 'forward', disabled: !tab?.canGoForward });
@@ -46,7 +47,7 @@ export function controls(state, ui) {
       section(tab?.crashed ? 'recovery' : undefined, tr('back')) : blank && selected && tabs.length > 1 ? close : undefined) :
     ui.finding ? button('find', tr('closeFindBar')) : tab?.canGoBack ? back : tab?.parentTabId ? close : undefined;
   const tabsAction = { ...section('tabs', tr('tabCount', { count: tabs.length.toLocaleString(ui.formatLocale ?? ui.locale) })), icon: 'tabs', badge: tabs.length };
-  const bookmark = tab && button('edit', saved ? tr('editBookmark') : tr('savePage'), { id: saved?.id },
+  const bookmark = tab && button('edit', saved ? tr('editBookmark') : tr('savePage'), { tabId: tab.tabId },
     { icon: saved ? 'bookmark-filled' : 'bookmark', pressed: !!saved, shortcut: 'Ctrl+D' });
   const scriptCount = tab?.activeScriptCount ?? 0;
   const profileTitle = label => profile.builtInDefault ? label : label + ' · ' + profileName(profile);
@@ -151,7 +152,8 @@ export function controls(state, ui) {
     tabMenu: { duplicate: tr('duplicateTab'), earlier: tr('moveTabEarlier'), later: tr('moveTabLater') },
     linkMenu: { background: tr('openBackground'), copy: tr('copyAddress'), edit: tr('editBookmark'),
       bookmark: tr('bookmark'), remove: tr('remove'), removeHistory: tr('removeHistory'), delete: tr('delete') },
-    historyUndo: ui.undoToken ? { message: tr('historyRemoved'), action: button('undoVisits', tr('undo'), { token: ui.undoToken }) } : undefined,
+    historyUndo: ui.undoKind === 'history' ? { message: tr('historyRemoved'), action: button('undoVisits', tr('undo'), { token: ui.undoToken }) } : undefined,
+    bookmarkUndo: ui.undoKind === 'bookmarks' ? { message: tr('bookmarkRemoved'), action: button('undoBookmarks', tr('undo'), { token: ui.undoToken }) } : undefined,
     mediaAccessory: shader && { status: tab.video.status, shaderActive: !!tab.video.target, spatialCaptureAvailable: !!tab.video.spatial, action: shader },
     activeSheet: ({ context: 'context-menu', filters: 'shields', edit: 'bookmark-editor', scriptEditor: 'script-editor' })[panel] ?? panel,
     findBar: tab && { open: ui.finding, query: ui.findText, result: tab.matches?.query === ui.findText ? tab.matches : undefined,
@@ -174,7 +176,7 @@ export function controls(state, ui) {
     actions: [
       ...(shader && !panel ? [shader] : []),
       section('new', tr('newTab')), section('tabs', tr('tabCount', { count: tabs.length.toLocaleString(ui.formatLocale ?? ui.locale) })),
-      ...(tab ? [button('edit', saved ? tr('editBookmark') : tr('savePage'), { id: saved?.id })] : []),
+      ...(bookmark ? [bookmark] : []),
       section('bookmarks', tr('bookmarks')), section('history', tr('history')),
       section('downloads', downloads.length ? tr('downloads') + ' (' + downloads.length.toLocaleString(ui.formatLocale ?? ui.locale) + ')' : tr('downloads')),
       ...(tab && !panel ? [button('find', tr('find'), {}, { pressed: ui.finding })] : []),
@@ -273,11 +275,13 @@ export function controls(state, ui) {
       const url = row?.url || ui.bookmarkTarget?.url || tab?.url;
       const name = row?.title || ui.bookmarkTarget?.title || (url === tab?.url && tab?.title) || url;
       title = row ? tr('editBookmark') : tr('saveBookmark');
-      forms.push(form('bookmark-' + (row?.id ?? tab?.tabId), [
+      const editor = form('bookmark-' + (row?.id ?? tab?.tabId), [
         { ...field('title', tr('title'), name, true, true), invalid: tr('invalidBookmark') },
         { ...field('url', tr('webAddress'), url), invalid: tr('invalidAddress') },
         field('folder', tr('folder'), row?.folder, false),
-      ], button('bookmark', tr('save'))));
+      ], button('bookmark', tr('save')));
+      if (row) editor.remove = removeBookmark(row);
+      forms.push(editor);
       break;
     }
     case 'bookmarks': {
@@ -290,7 +294,7 @@ export function controls(state, ui) {
       for (const row of bookmarks) {
         if ((ui.folder && ui.folder !== row.folder) || !match(row, ui.query)) continue;
         rows.push({ key: row.id, title: row.title, detail: [row.folder, row.url].filter(Boolean).join(' · '),
-          actions: [open(row.url), button('edit', tr('edit'), { id: row.id }), button('removeBookmark', tr('remove'), { id: row.id })] });
+          actions: [open(row.url), button('edit', tr('edit'), { id: row.id }), removeBookmark(row)] });
       }
       empty = bookmarks.length ? tr('noMatchingBookmarks') : tr('emptyBookmarks');
       break;

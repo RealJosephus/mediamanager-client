@@ -183,10 +183,11 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
   const results = [...bookmarks, ...history];
   const active = highlight === undefined ? -1 : results.findIndex(row => row.id === highlight);
   const label = meta ? localText('workspace:address') : field.label;
-  const landing = start || !!drafts && !results.length && !error && !chrome.historyUndo;
+  const undo = !chrome.activeSheet || chrome.activeSheet === 'new' ? chrome.bookmarkUndo ?? chrome.historyUndo : undefined;
+  const landing = start || !!drafts && !results.length && !error && !undo;
   const shortcuts = landing ? chrome.startPage?.shortcuts : undefined;
   const records = useRecordFocus(results.map(row => row.id), index => document.getElementById(list + '-' + index),
-    () => input.current, !chrome.activeSheet || chrome.activeSheet === 'new' ? chrome.historyUndo : undefined, run);
+    () => input.current, undo, run);
   const showResults = !!(shortcuts?.length || privateNotice && landing || error || folders.length || results.length || records.notice);
   // Keep the input in the toolbar. On phones the list needs the full page width even while typing.
   const destination = landing || mobile ? startPage : undefined;
@@ -353,7 +354,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
           const index = icon === 'bookmark' ? i : bookmarks.length + i;
           const actions = linkActions(snapshot, row.url, icon === 'bookmark' ? row.id : undefined, icon === 'history' ? row.id : undefined);
           return <RecordMenu key={row.id} className="address-result" name={row.title} actions={actions} run={records.execute}
-            swipe={icon === 'history' ? chrome.linkMenu?.delete : undefined}
+            swipe={chrome.linkMenu?.delete}
             onFocus={() => { setHighlight(undefined); records.remember(row.id, index); }}>
             <button id={list + '-' + index} title={row.title + '\n' + row.url}
               role="option" aria-selected={highlight === row.id} aria-description={row.url} type="button"
@@ -368,8 +369,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
     </div>
     {records.notice}
   </div>;
-  return <div className={'address-editor' + (inline ? ' inline' : '')} data-occludes-page={inline && !drafts || undefined}
-    onKeyDown={records.shortcut}>
+  return <div className={'address-editor' + (inline ? ' inline' : '')} data-occludes-page={inline && !drafts || undefined}>
     {editor}
     {destination ? createPortal(matchesPanel, destination) : matchesPanel}
   </div>;
@@ -456,6 +456,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const shieldTrigger = useRef<HTMLButtonElement>(null);
   const bookmarkTrigger = useRef<HTMLButtonElement>(null);
   const bookmarkOrigin = useRef<HTMLButtonElement>(null);
+  const bookmarkBar = useRef<HTMLElement>(null);
   const shield = chrome.siteActions?.find(item => item.id === 'toggleFilter');
   const shieldSettings = chrome.overflowSections.flatMap(group => group.actions).find(item => item.payload?.name === 'filters');
   const switchingScripts = useRef<string>(undefined);
@@ -522,6 +523,10 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const internal = start || settings;
   const recovery = chrome.activeSheet === 'recovery';
   const manage = ui.panel && chrome.activeSheet !== 'new' && !recovery && chrome.activeSheet !== 'settings';
+  const barRecords = useRecordFocus(snapshot.bookmarks.map(row => row.id),
+    index => bookmarkBar.current?.querySelectorAll<HTMLButtonElement>('.record-menu > button')[index],
+    () => bookmarkBar.current?.querySelector('button') ?? bookmarkTrigger.current,
+    !start && !inline && !manage && !overlay ? chrome.bookmarkUndo : undefined, run);
   const child = settings && fromSettings && manage && chrome.activeSheet &&
     ['profiles', 'downloads', 'scripts', 'extensions', 'shields', 'privacy', 'permissions'].includes(chrome.activeSheet)
     ? chrome.activeSheet : undefined;
@@ -636,6 +641,11 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         }
       }
       const editing = event.target instanceof Element && event.target.closest('input,textarea,[contenteditable=true]');
+      if (isBrowser && mod && key === 'z' && !editing && !event.altKey && !event.shiftKey) {
+        const scope = document.querySelector('.space-sheet[open]') ?? document.querySelector('.workspace');
+        const undo = scope?.querySelector<HTMLButtonElement>('.history-undo button');
+        if (undo?.getClientRects().length) { event.preventDefault(); undo.click(); return; }
+      }
       const inspector = key === 'i' && event.metaKey && event.altKey && !event.shiftKey;
       if (isBrowser && !manage && (!event.altKey || inspector)) {
         const command = tools.find(item => item.id === (key === 'f12' && !mod || inspector || mod && event.shiftKey && key === 'i' ? 'devtools'
@@ -811,11 +821,12 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       {!tabs && tabSwitcher}
       {!tabs && overflow}
     </div>
-    {prefs?.bar.pressed && ui.primary && <nav className="bookmark-bar" aria-label={prefs.bar.label}>
+    {prefs?.bar.pressed && ui.primary && <nav className="bookmark-bar" ref={bookmarkBar} aria-label={prefs.bar.label}>
       <button type="button" onClick={() => void action(prefs.bookmarks)}><Icon name="folder" size={16} />{prefs.bookmarks.label}</button>
-      {snapshot.bookmarks.map(row => {
+      {snapshot.bookmarks.map((row, index) => {
         const actions = linkActions(snapshot, row.url, row.id);
-        return <RecordMenu key={row.id} name={row.title} actions={actions} run={run} contextTrigger={bookmarkOrigin}>
+        return <RecordMenu key={row.id} name={row.title} actions={actions} run={barRecords.execute} contextTrigger={bookmarkOrigin}
+          onFocus={() => barRecords.remember(row.id, index)}>
           <button type="button" title={row.title + '\n' + row.url} aria-description={row.url}
             {...browserLink(actions, run, () => void action(ui.primary!.submit, { address: row.url }))}>
             <Icon name="bookmark" size={15} /><bdi>{row.title}</bdi>
@@ -823,6 +834,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         </RecordMenu>;
       })}
     </nav>}
+    {barRecords.notice}
     {chrome.findBar?.open && ui.tools && <FindBar chrome={chrome} form={ui.tools} run={run} key={ui.tools.key} />}
     {settings && prefs ? <BrowserSettings preferences={prefs} selected={section} select={selectSection} run={(item, data) => {
       if (item.id === 'panel') enterSettings(true);

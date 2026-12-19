@@ -64,6 +64,12 @@ export function BookmarkEditor({ form, run, snapshot }: { form: WorkspaceForm; r
   const [folder, setFolder] = useState(form.fields.find(field => field.name === 'folder')?.value ?? '');
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
+  async function apply(action: WorkspaceAction, data?: Record<string, string>) {
+    if (busy || action.disabled) return;
+    setBusy(true);
+    try { await run(action, data); }
+    finally { setBusy(false); }
+  }
   return <form className="bookmark-editor" autoComplete="off" noValidate onSubmit={async event => {
     event.preventDefault();
     if (busy || form.submit.disabled) return;
@@ -77,9 +83,7 @@ export function BookmarkEditor({ form, run, snapshot }: { form: WorkspaceForm; r
       if (input instanceof HTMLInputElement) input.focus();
       return;
     }
-    setBusy(true);
-    try { await run(form.submit, { ...data, url }); }
-    finally { setBusy(false); }
+    await apply(form.submit, { ...data, url });
   }}>
     <div className="bookmark-fields" data-scroll>
       {form.fields.map(field => {
@@ -111,7 +115,9 @@ export function BookmarkEditor({ form, run, snapshot }: { form: WorkspaceForm; r
         </div>;
       })}
     </div>
-    <div className="bookmark-actions">
+    <div className="dialog-actions">
+      {form.remove && <button type="button" className="secondary" data-danger disabled={busy || form.remove.disabled}
+        onClick={() => void apply(form.remove!)}>{form.remove.label}</button>}
       <button className="primary workspace-submit" type="submit" disabled={busy || form.submit.disabled}>{form.submit.label}</button>
     </div>
   </form>;

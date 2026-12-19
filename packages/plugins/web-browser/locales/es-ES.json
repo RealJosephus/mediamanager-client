@@ -4,6 +4,7 @@
   "moveTabLater": "Mover pestaña hacia el final",
   "undo": "Deshacer",
   "historyRemoved": "Se ha eliminado del historial",
+  "bookmarkRemoved": "Marcador eliminado",
   "removeHistory": "Eliminar del historial",
   "allowSiteScripts": "Ejecutar scripts en este sitio",
   "manageScripts": "Gestionar scripts",

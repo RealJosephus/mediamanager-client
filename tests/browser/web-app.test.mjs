@@ -4131,6 +4131,56 @@ test('browser bookmarks reuse visit titles and folders with the keyboard open', 
   assert.deepEqual(errors, []);
 });
 
+test('browser bookmark removal keeps undo reachable from the list, page and bookmarks bar', async t => {
+  const { page, address, errors } = await openNativeWorkspace(t);
+  await page.setViewportSize({ width: 1160, height: 660 });
+  const editor = page.locator('.bookmark-editor');
+  const save = editor.locator('button[type=submit]');
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  const focused = page.locator(':focus');
+  const rows = page.locator('.browser-records .record-open');
+  const bar = page.locator('.bookmark-bar .record-menu > button');
+  for (const n of [1, 2, 3]) {
+    await page.keyboard.press('Control+l');
+    await address.fill('https://festival.example/film/' + n);
+    await address.press('Enter');
+    await page.locator('.space-bar [data-symbol=reload]:enabled').waitFor();
+    await page.keyboard.press('Control+d');
+    assert.equal(await editor.locator('input[name=url]').inputValue(), 'https://festival.example/film/' + n);
+    await editor.locator('input[name=title]').fill('Film ' + n);
+    await editor.locator('input[name=folder]').fill('Festival');
+    await save.click();
+    await editor.waitFor({ state: 'detached' });
+  }
+  await page.keyboard.press('Control+d');
+  await editor.getByRole('button', { name: 'Remove', exact: true }).click();
+  await undo.waitFor();
+  await page.keyboard.press('Control+z');
+  await undo.waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+Shift+b');
+  await bar.nth(2).waitFor();
+  await bar.first().press('Delete');
+  await bar.filter({ hasText: 'Film 2' }).and(focused).waitFor();
+  await undo.click();
+  await bar.filter({ hasText: 'Film 3' }).and(focused).waitFor();
+  await page.keyboard.press('Control+Shift+o');
+  await rows.nth(2).waitFor();
+  await page.setViewportSize({ width: 568, height: 168 });
+  await rows.first().press('Delete');
+  await rows.filter({ hasText: 'Film 2' }).and(focused).waitFor();
+  assert.ok(await undo.evaluate(button => {
+    const box = button.getBoundingClientRect();
+    return box.bottom <= innerHeight && box.height >= 44 && button.contains(document.elementFromPoint(box.x + 8, box.y + 8));
+  }));
+  await page.keyboard.press('Delete');
+  await rows.filter({ hasText: 'Film 1' }).and(focused).waitFor();
+  await page.keyboard.press('Control+z');
+  await rows.filter({ hasText: 'Film 2' }).and(focused).waitFor();
+  assert.equal(await rows.evaluateAll(nodes => nodes.map(node => node.querySelector('.record-label > bdi').textContent).join(',')),
+    'Film 3,Film 2,Film 1');
+  assert.deepEqual(errors, []);
+});
+
 test('browser history shortcuts stay within the tab and Find takes focus back from suggestions', async t => {
   const { page, button, address, errors } = await openNativeWorkspace(t);
   await page.setViewportSize({ width: 1160, height: 660 });

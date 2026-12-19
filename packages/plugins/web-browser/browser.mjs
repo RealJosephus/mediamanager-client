@@ -420,6 +420,12 @@ export async function openWorkspace(_values, context) {
     findText = '';
   }
 
+  function rememberRemoval(kind, rows) {
+    const now = Date.now();
+    const previous = removed?.kind === kind && removed.until > now ? removed.rows : [];
+    removed = { kind, token: id(), until: now + 6500, rows: [...previous, ...rows] };
+  }
+
   async function act(action, data) {
     const tab = current();
     const staysOnPage = action === 'background' || action === 'close' && data.tabId !== activeTabId;
@@ -746,11 +752,15 @@ export async function openWorkspace(_values, context) {
         break;
       case 'filter': query = data.query.trim(); break;
       case 'folder': folder = data.name; break;
-      case 'edit':
+      case 'edit': {
+        // A navigation may have finished while the toolbar command was queued.
+        if (data.tabId && (tab?.tabId !== data.tabId || tab.url === 'about:blank' || tab.settings)) break;
+        const url = data.tabId ? tab.url : data.url;
         show('edit');
-        editId = data.id;
-        bookmarkTarget = { url: data.url, title: linkedTitle(data.url, data.recordId) };
+        editId = data.tabId ? bookmarks.find(row => row.url === url)?.id : data.id;
+        bookmarkTarget = { url, title: linkedTitle(url, data.recordId) };
         break;
+      }
       case 'importBookmarks': {
         if (panel !== 'bookmarks' || activeProfileId !== data.profileId) throw workspaceMessage(tr('profileChanged'));
         const validPath = path => Array.isArray(path) && path.length <= 64 && path.every(part =>
@@ -782,6 +792,7 @@ export async function openWorkspace(_values, context) {
             importOrder: Number(importOrder) || 0, folderPath: path, folder: path.join(' / ') || undefined });
         }
         await writeBookmarks(next, folders);
+        if (removed?.kind === 'bookmarks') removed = undefined;
         bookmarks = next;
         bookmarkFolders = folders;
         query = folder = '';
@@ -803,15 +814,21 @@ export async function openWorkspace(_values, context) {
         const next = item ? bookmarks.map(row => row === item ? { ...row, ...values } : row) :
           [{ id: id(), profileId: activeProfileId, createdAt: Date.now(), ...values }, ...bookmarks];
         await writeBookmarks(next);
+        if (removed?.kind === 'bookmarks') removed = undefined;
         bookmarks = next;
         show(bookmarkOrigin?.panel);
         if (folder && !bookmarks.some(row => row.folder === folder)) folder = '';
         break;
       }
       case 'removeBookmark': {
-        const next = bookmarks.filter(item => item.id !== data.id);
+        const index = bookmarks.findIndex(item => item.id === data.id);
+        if (index < 0) break;
+        const next = bookmarks.slice();
+        const [row] = next.splice(index, 1);
         await writeBookmarks(next);
         bookmarks = next;
+        rememberRemoval('bookmarks', [{ row, index }]);
+        if (panel === 'edit' && editId === data.id) show(bookmarkOrigin?.panel);
         if (folder && !bookmarks.some(row => row.folder === folder)) folder = '';
         break;
       }
@@ -822,15 +839,25 @@ export async function openWorkspace(_values, context) {
         const next = history.filter(item => !dropped.includes(item));
         await write('history', next);
         history = next;
-        const now = Date.now();
-        removed = { token: id(), until: now + 6500, rows: [...(removed?.until > now ? removed.rows : []), ...dropped] };
+        rememberRemoval('history', dropped);
         break;
       }
+      case 'undoBookmarks':
       case 'undoVisits': {
         if (!removed || removed.token !== data.token || removed.until <= Date.now()) break;
-        const next = [...history, ...removed.rows].sort((a, b) => b.visitedAt - a.visitedAt);
-        await write('history', next);
-        history = next;
+        if (removed.kind === 'bookmarks') {
+          if (action !== 'undoBookmarks') break;
+          // Each index refers to the list immediately before that deletion.
+          const next = bookmarks.slice();
+          for (const { row, index } of removed.rows.slice().reverse()) next.splice(index, 0, row);
+          await writeBookmarks(next);
+          bookmarks = next;
+        } else {
+          if (action !== 'undoVisits') break;
+          const next = [...history, ...removed.rows].sort((a, b) => b.visitedAt - a.visitedAt);
+          await write('history', next);
+          history = next;
+        }
         removed = undefined;
         break;
       }
@@ -851,7 +878,7 @@ export async function openWorkspace(_values, context) {
         break;
       }
       case 'clearVisits': {
-        removed = undefined;
+        if (removed?.kind === 'history') removed = undefined;
         const since = data.hours ? Date.now() - data.hours * 3600000 : 0;
         history = history.filter(item => item.visitedAt < since || (data.site && new URL(item.url).hostname !== data.site));
         closedTabs = closedTabs.filter(item => item.closedAt < since || (data.site &&
@@ -904,7 +931,8 @@ export async function openWorkspace(_values, context) {
         canGoBack: t.canGoBack || t.cursor > 0, canGoForward: t.canGoForward || t.cursor + 1 < t.stack.length,
         adblockPaused: t.adblockPaused, scriptsPaused: t.scriptsPaused, certificateWarning: t.certificateWarning,
         crashed: t.crashed, video: t.video })) };
-    return { ...state, controls: controls(state, { tr, panel, query, folder, editId, bookmarkOrigin: bookmarkOrigin?.panel, finding, findText, search, closedTabs, undoToken: removed?.token,
+    return { ...state, controls: controls(state, { tr, panel, query, folder, editId, bookmarkOrigin: bookmarkOrigin?.panel, finding, findText, search, closedTabs,
+      undoToken: removed?.token, undoKind: removed?.kind,
       matchingScripts: scripts?.filter(item => current()?.matchingScriptIds?.includes(item.id)),
       preferences, languages, userAgents: engine.userAgents, settingsId: tabs.find(item => item.settings)?.tabId,
       performance, keepActive, hasWebPages: tabs.some(item => item.url !== 'about:blank'),

@@ -4,6 +4,7 @@
   "moveTabLater": "Move tab later",
   "undo": "Undo",
   "historyRemoved": "Removed from history",
+  "bookmarkRemoved": "Bookmark removed",
   "removeHistory": "Remove from history",
   "allowSiteScripts": "Run scripts on this site",
   "manageScripts": "Manage scripts",

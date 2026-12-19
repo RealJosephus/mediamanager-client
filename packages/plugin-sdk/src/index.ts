@@ -1294,6 +1294,7 @@ export interface WorkspaceForm {
   key: string;
   fields: readonly { name: string; label: string; value?: string; required?: boolean; focus?: boolean; multiline?: boolean; invalid?: string }[];
   submit: WorkspaceAction;
+  remove?: WorkspaceAction;
 }
 
 export interface WorkspaceChrome {
@@ -1340,6 +1341,7 @@ export interface WorkspaceChrome {
   startPage?: { title: string; shortcuts: readonly WorkspaceAction[] };
   linkMenu?: { background: string; copy: string; edit: string; bookmark: string; remove: string; removeHistory: string; delete: string };
   historyUndo?: { message: string; action: WorkspaceAction };
+  bookmarkUndo?: WorkspaceChrome['historyUndo'];
   profile?: WorkspaceAction;
   bookmark?: WorkspaceAction;
   siteActions?: readonly WorkspaceAction[];

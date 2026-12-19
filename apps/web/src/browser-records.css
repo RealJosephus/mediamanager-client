@@ -6,7 +6,7 @@
 .browser-records {
   min-height: 0; display: flex; flex-direction: column; gap: 12px; flex: 1;
 }
-.browser-records > :not(.record-results) { flex: none; }
+.bookmark-list { display: contents; }
 .browser-records .bookmark-transfer { padding: 12px 0 4px; border-block: 0; border-block-start: 1px solid var(--mm-hairline); }
 .record-tools, .browser-record { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .record-tools { margin-inline: auto -8px; flex: none; }
@@ -86,7 +86,8 @@
 .record-label > small { font-size: 12.5px; font-weight: 400; color: var(--mm-ink-secondary); }
 .record-location { display: flex; flex-wrap: wrap; gap: 1px 9px; }
 .record-location .browser-location { max-width: 100%; }
-.record-location .address-scheme, .record-location:has(.record-folder) .address-path { display: none; }
+.record-location .address-scheme { display: none; }
+.record-location:has(.record-folder) .browser-location { max-width: calc(66% - 9px); }
 .record-folder { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1 0 34%; }
 .record-folder svg { flex: none; }
 .record-folder bdi { overflow: hidden; text-overflow: ellipsis; }
@@ -94,7 +95,7 @@
 .history-swipe:dir(rtl) { --reveal-x: 76px; }
 .history-swipe > :is(.address-result,.browser-record) { position: relative; background: var(--mm-canvas); }
 :is(.address-editor.inline, .space-sheet) .history-swipe > .address-result { background: var(--mm-surface-modal); }
-.browser-records .history-swipe > .browser-record { background: var(--mm-surface-1); }
+.browser-records .history-swipe > .browser-record { background: var(--mm-surface-modal); }
 .history-swipe:is([data-open],[data-dragging]) > :is(.address-result,.browser-record) {
   transform: translateX(var(--swipe-x, var(--reveal-x, -76px)));
 }
@@ -112,6 +113,8 @@
   box-shadow: inset 0 0 0 1px var(--mm-hairline); overflow-wrap: anywhere;
 }
 .workspace .address-suggestions .history-undo { margin-block-start: var(--mm-space-sm); }
+.workspace > .history-undo { justify-content: center; border-radius: 0; box-shadow: inset 0 -1px var(--mm-hairline); padding-block: 0; }
+.workspace[data-page-fullscreen] > .history-undo { display: none; }
 .workspace .history-undo button { flex: none; background: transparent; color: var(--mm-ink); font-weight: 650; min-height: 44px; }
 .workspace .history-undo button svg { display: none; }
 .workspace .history-undo button:is(:focus-visible,[data-gamepad] :focus) { outline: 2px solid currentColor; outline-offset: -4px; }
@@ -167,16 +170,23 @@
   .record-label > small { font-size: 13px; }
 }
 @media (max-height: 420px) {
-  .browser-records { display: block; }
-  .record-results { overflow: visible; }
+  .browser-records:not([data-links]) { display: block; }
+  .browser-records:not([data-links]) .record-results { overflow: visible; }
 }
-/* Keep the same scroller when the Undo action appears halfway through a long history. */
-.browser-records[data-history] { display: flex; }
-.browser-records[data-history] .record-results { flex: 1; min-height: 0; overflow-y: auto; }
-.workspace[data-short] .space-sheet:has(.browser-records[data-history], .space-tab-list) > [data-scroll] { padding-block: 0 4px; }
-.space-sheet[data-short] .browser-records[data-history] { gap: 4px; }
-.workspace .space-sheet[data-short] .browser-records[data-history] .record-open { min-height: 54px; }
-.space-sheet[data-short] .browser-records[data-history] .record-results { scroll-padding-block: 0; }
+/* On a short screen the import tools scroll with bookmarks, while Undo stays in reach. */
+.browser-records[data-links] { container: record-area / size; }
+.browser-records[data-links] > .record-results { flex: 1; min-height: 0; overflow-y: auto; }
+@container record-area (max-height: 248px) {
+  .bookmark-list {
+    display: block; min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain;
+    margin-inline: -8px; padding-inline: 8px; scrollbar-width: thin;
+  }
+  .bookmark-list .record-results { overflow: visible; min-height: 0; }
+}
+.workspace[data-short] .space-sheet:has(.browser-records[data-links], .space-tab-list) > [data-scroll] { padding-block: 0 4px; }
+.space-sheet[data-short] .browser-records[data-links] { gap: 4px; }
+.workspace .space-sheet[data-short] .browser-records[data-links] .record-open { min-height: 54px; }
+.space-sheet[data-short] .browser-records[data-links] .record-results { scroll-padding-block: 0; }
 .workspace[data-short] .history-undo { padding-block: 0; }
 .workspace[data-short] .address-editor:not(.inline):has(.history-undo) {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr);

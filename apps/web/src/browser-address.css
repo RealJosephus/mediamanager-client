@@ -47,10 +47,11 @@
 .bookmark-value [role=alert] { grid-column: 1 / -1; }
 .workspace .bookmark-editor input { width: 100%; color: var(--mm-ink); height: 44px; font-size: 15px; font-weight: 400; }
 .workspace .space-sheet .bookmark-folder-picker .choice-trigger { gap: 5px; min-height: 44px; padding-inline: 10px; }
-.bookmark-editor .bookmark-actions { justify-content: flex-end; margin-block-start: 0; padding-inline: 2px; }
-.workspace .space-sheet .bookmark-actions button { min-height: 44px; min-width: 100px; }
+.bookmark-editor .dialog-actions { flex: none; flex-wrap: nowrap; padding-inline: 2px; }
+.bookmark-editor .dialog-actions [data-danger] { margin-inline-end: auto; }
+.workspace .space-sheet .bookmark-editor .dialog-actions button { min-height: 44px; min-width: min(100px, 45%); }
 @media (max-width: 639px), (pointer: coarse) {
-  .bookmark-editor .bookmark-actions button { flex: 1; }
+  .bookmark-editor .dialog-actions button { flex: 1; }
   .workspace .bookmark-editor input { font-size: 16px; }
 }
 .workspace[data-short] .space-sheet:has(.bookmark-editor) > .choice-handle { display: none; }

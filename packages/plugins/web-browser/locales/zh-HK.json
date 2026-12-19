@@ -4,6 +4,7 @@
   "moveTabLater": "將分頁後移",
   "undo": "還原",
   "historyRemoved": "已從瀏覽記錄移除",
+  "bookmarkRemoved": "已移除書籤",
   "removeHistory": "從瀏覽記錄移除",
   "allowSiteScripts": "在此網站執行指令碼",
   "manageScripts": "管理指令碼",

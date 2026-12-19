@@ -4,6 +4,7 @@
   "moveTabLater": "タブを後ろに移動",
   "undo": "元に戻す",
   "historyRemoved": "履歴から削除しました",
+  "bookmarkRemoved": "ブックマークを削除しました",
   "removeHistory": "履歴から削除",
   "allowSiteScripts": "このサイトでスクリプトを実行",
   "manageScripts": "スクリプトを管理",

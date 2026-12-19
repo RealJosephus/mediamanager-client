@@ -51,6 +51,11 @@ export function linkActions(snapshot: WorkspaceSnapshot, url: string, bookmarkId
 
 type Entry = (index: number) => HTMLElement | null | undefined;
 
+// A tap should not highlight the next row or bring the keyboard back on an empty list.
+function focusRecord(target: HTMLElement | null | undefined, options?: FocusOptions) {
+  if (target && !target.closest('.workspace[data-touch]')) target.focus(options);
+}
+
 // The storage write can finish before React removes the focused row.
 export function useRemovalFocus(keys: readonly string[], entry: Entry, fallback: () => HTMLElement | null | undefined,
   hasUndo = false) {
@@ -60,21 +65,21 @@ export function useRemovalFocus(keys: readonly string[], entry: Entry, fallback:
     if (!previous || (previous.key === undefined ? hasUndo : keys.includes(previous.key))) return;
     focused.current = undefined;
     if (document.activeElement !== document.body) return;
-    const next = entry(Math.min(previous.index, keys.length - 1));
-    (next ?? fallback())?.focus();
+    focusRecord(entry(Math.min(previous.index, keys.length - 1)) ?? fallback());
   }, [keys, hasUndo]);
   return (key?: string, index = focused.current?.index ?? 0) => { focused.current = { key, index }; };
 }
 
-// The omnibox and the history sheet can both remove and restore visits. Keep
-// navigation local to the list the user acted on, including after a filter.
+// Keep focus in the list the user acted on, including after a filter.
 export function useRecordFocus(keys: readonly string[], entry: Entry,
   fallback: () => HTMLElement | null | undefined, undo: NonNullable<WorkspaceControls['chrome']>['historyUndo'], run: Execute) {
-  const lastVisit = useRef<string>(undefined);
+  const lastRemoved = useRef<string>(undefined);
   const restoring = useRef<{ keys: Set<string>; origin: Element | null }>(undefined);
   const undoButton = useRef<HTMLButtonElement>(null);
   const execute: Execute = (action, data) => {
-    if (action.id === 'removeVisit' && typeof action.payload?.id === 'string') lastVisit.current = action.payload.id;
+    if ((action.id === 'removeVisit' || action.id === 'removeBookmark') && typeof action.payload?.id === 'string') {
+      lastRemoved.current = action.payload.id;
+    }
     if (action !== undo?.action) return run(action, data);
     if (restoring.current) return;
     const pending = { keys: new Set(keys), origin: document.activeElement };
@@ -90,21 +95,14 @@ export function useRecordFocus(keys: readonly string[], entry: Entry,
       restoring.current = undefined;
       // Do not steal focus if the user moved on during the storage write.
       if (document.activeElement !== document.body && document.activeElement !== pending.origin) return;
-      let index = lastVisit.current ? keys.indexOf(lastVisit.current) : -1;
+      let index = lastRemoved.current ? keys.indexOf(lastRemoved.current) : -1;
       if (index < 0) index = keys.findIndex(key => !pending.keys.has(key));
-      if (index >= 0) entry(index)?.focus();
+      if (index >= 0) focusRecord(entry(index));
     }
   }, [keys, undo]);
   const remember = useRemovalFocus(keys, entry, () => undoButton.current ?? fallback(), !!undo);
-  function shortcut(event: KeyboardEvent<HTMLElement>) {
-    if (!undo || event.defaultPrevented || event.nativeEvent.isComposing || event.shiftKey || event.altKey ||
-      !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z' ||
-      (event.target as Element).closest('input,textarea,[contenteditable=true]')) return;
-    event.preventDefault(); event.stopPropagation();
-    if (!event.repeat) void execute(undo.action);
-  }
   return {
-    execute, shortcut, remember,
+    execute, remember,
     notice: undo && <div className="history-undo" role="status">
       <span>{undo.message}</span>
       <button ref={undoButton} type="button" aria-keyshortcuts="Control+z Meta+z" aria-label={undo.action.label} title={undo.action.label}
@@ -299,7 +297,7 @@ export function useRecordReturn(snapshot: WorkspaceSnapshot | undefined, panel: 
     const menu = row?.querySelector<HTMLButtonElement>('.record-more');
     if (!row || !menu) return;
     recordScroller(list).scrollTop = previous.top;
-    menu.focus({ preventScroll: true });
+    focusRecord(menu, { preventScroll: true });
     row.scrollIntoView({ block: 'nearest' });
   }, [sheet, profile]);
   function remember(key: string, index: number) {
@@ -328,13 +326,13 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
     index => results.current?.querySelectorAll<HTMLElement>('.browser-record')[index]?.querySelector<HTMLElement>('button:enabled'),
     () => results.current?.closest('.space-sheet')?.querySelector<HTMLElement>('.browser-filter input') ??
       results.current?.closest('dialog')?.querySelector<HTMLElement>('header button'),
-    kind === 'history' ? snapshot.controls?.chrome?.historyUndo : undefined, run);
+    kind === 'history' ? snapshot.controls?.chrome?.historyUndo ?? snapshot.controls?.chrome?.bookmarkUndo :
+      kind === 'bookmarks' ? snapshot.controls?.chrome?.bookmarkUndo : undefined, run);
   useLayoutEffect(() => {
     if (results.current) recordScroller(results.current).scrollTop = 0;
   }, [filter?.fields[0]?.value, folder]);
   let lastDay: string | undefined;
-  return <div className="browser-records" data-history={kind === 'history' || undefined}
-    onKeyDown={event => { records.shortcut(event); moveBetweenRecords(event); }}>
+  const rows =
     <div className="record-results" ref={results}>
       {panel.rows.map((row, index) => {
         const visit = visits.get(row.key), bookmark = bookmarks.get(row.key), file = downloads.get(row.key);
@@ -371,7 +369,7 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
         </>;
         return <Fragment key={row.key}>
           {heading && <h3>{heading}</h3>}
-          <RecordMenu className="browser-record" name={row.title} swipe={visit && snapshot.controls?.chrome?.linkMenu?.delete}
+          <RecordMenu className="browser-record" name={row.title} swipe={url ? snapshot.controls?.chrome?.linkMenu?.delete : undefined}
             actions={actions} run={action => {
               if (action.id === 'edit') navigation.remember(row.key, index);
               return records.execute(action);
@@ -394,8 +392,12 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
       })}
       {!panel.rows.length && panel.empty && <EmptyState title={panel.empty}
         icon={filter?.fields[0]?.value ? 'search' : kind === 'bookmarks' ? 'bookmark' : kind === 'downloads' ? 'download' : 'history'} />}
-    </div>
+    </div>;
+  return <div className="browser-records" data-links={kind !== 'downloads' || undefined} onKeyDown={moveBetweenRecords}>
+    {panel.bookmarkImport ? <div className="bookmark-list" data-scroll>
+      {rows}
+      <BookmarkTransfer snapshot={snapshot} action={panel.bookmarkImport} run={run} />
+    </div> : rows}
     {records.notice}
-    {panel.bookmarkImport && <BookmarkTransfer snapshot={snapshot} action={panel.bookmarkImport} run={run} />}
   </div>;
 }
