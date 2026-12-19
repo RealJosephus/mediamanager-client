@@ -6,7 +6,7 @@ import {
   type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
 } from 'react';
 import { anchorPanel, centerOnResize, observePanelSize, observeScrollEdges } from './anchored-panel';
-import { moveInGrid } from './gamepad-navigation';
+import { focusAndReveal, moveInGrid } from './gamepad-navigation';
 import { isStationaryPointer } from './transport-gestures';
 import { Icon, PlayerIcon } from './icon';
 import { IconButton } from './library-heading';
@@ -83,7 +83,7 @@ export function useCenteredCurrentFocus(open: boolean, listRef: RefObject<HTMLEl
   }, [open, listRef, depKey, filtering]);
 }
 
-const menuRows = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab,.library-drawer button,.panel-chapters button):enabled, .library-drawer summary';
+const menuRows = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab,.library-drawer button,.panel-chapters button,.media-list .member):enabled, .library-drawer summary';
 
 // Keep Enter on the row the mouse actually moved to. A stationary pointer
 // must not take focus back when the keyboard scrolls a menu underneath it.
@@ -107,8 +107,7 @@ export function moveMenuFocus(event: KeyboardEvent<HTMLElement>) {
   event.preventDefault(); event.stopPropagation();
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
     (index + (event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length;
-  buttons[next]?.focus({ preventScroll: true });
-  buttons[next]?.scrollIntoView({ block: 'nearest' });
+  focusAndReveal(buttons[next]!);
 }
 
 export interface ChoiceOption<T extends Value> {

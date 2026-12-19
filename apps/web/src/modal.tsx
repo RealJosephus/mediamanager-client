@@ -89,9 +89,9 @@ export function revealFormControl(field: Element) {
   }
 }
 
-export function fitDialog(dialog: HTMLDialogElement, sheetBelow?: number) {
+export function fitDialog(dialog: HTMLDialogElement, sheetBelow?: number,
+  header = dialog.querySelector<HTMLElement>(':scope[data-navigation] > .library-page-head')) {
   const release = fitViewport(dialog, sheetBelow);
-  const header = dialog.querySelector<HTMLElement>(':scope[data-navigation] > .library-page-head');
   const stop = observePanelSize(() => {
     if (header) dialog.style.setProperty('--modal-heading-height', header.offsetHeight + 'px');
     const focused = dialog.ownerDocument.activeElement;

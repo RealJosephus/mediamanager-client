@@ -11,7 +11,7 @@
   padding: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  scroll-padding-block: calc(var(--safe-top, 0px) + 84px) var(--mm-space-md);
+  scroll-padding-block: calc(var(--modal-heading-height, 84px) + var(--mm-space-sm)) var(--mm-space-md);
 }
 .room-drawer::backdrop { background: rgb(0 0 0 / 55%); }
 .room-drawer:has(.stage) { width: min(100%, 880px); }
@@ -23,10 +23,7 @@
 .room-drawer .server-library > .library-page-head { position: sticky; top: 0; z-index: 3; background: var(--mm-surface-1);
   padding: calc(var(--safe-top, 0px) + 14px) 0 14px; border-bottom: 1px solid var(--color-line); }
 .room-drawer[data-short] .server-library > .library-page-head { padding-block: var(--safe-top, 0px) 0; }
-.room-drawer[data-short] { scroll-padding-block: calc(var(--safe-top, 0px) + 56px) 6px; }
-.room-drawer:has(.library-page-head .room-notice) {
-  scroll-padding-block-start: calc(var(--room-notice-height, 0px) + 6px);
-}
+.room-drawer[data-short] { scroll-padding-block-end: 6px; }
 .room-drawer .room-notice {
   font-size: 13px; font-weight: 400; line-height: 1.4; color: var(--mm-ink-secondary);
   overflow-wrap: anywhere; white-space: normal; min-width: 0;

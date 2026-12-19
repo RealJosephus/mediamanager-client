@@ -7,15 +7,14 @@ import type { SyncPlayRoom } from '@mediamanager/app-state/sync-play';
 import { syncItemAction, syncStateLabel, useSyncPlayView, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import { fitDialog, useModal } from './modal';
-import { EmptyState, InlineError, RetryNotice } from './empty-state';
+import { EmptyState, InlineError, PageFooter, RetryNotice } from './empty-state';
 import { focusAndReveal } from './gamepad-navigation';
-import { observePanelSize } from './anchored-panel';
 import { ListCreationForm, ListOption } from './media-list';
 import { ListItemTools, useListReorder } from './list-reorder';
 import { IconButton, LibraryHeading } from './library-heading';
 import './library-sync-play.css';
-import { SettingSwitch } from './selection-controls';
-import { LibrarySearchFields, useSearchResultFocus } from './library-search';
+import { moveMenuFocus, SettingSwitch } from './selection-controls';
+import { EmptySearch, LibrarySearchFields, restoreBrowsePosition, usePageAction, useSearchResultFocus } from './library-search';
 import type { LibraryMovie, openLibrarySource } from './library-source';
 
 type Props = { source: ReturnType<typeof openLibrarySource>; slot: ConnectionSlot; seed?: LibraryMovie;
@@ -25,13 +24,14 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
   const t = useMessages(), release = useRef<(() => Promise<boolean>) | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   useModal(dialog, undefined, visible, 'drawer');
-  useLayoutEffect(() => { if (visible) return fitDialog(dialog.current!); }, [visible]);
   const view = useSyncPlayView(room, api, visible, seed);
   const { state, movie } = view;
   // Keep the inline form and its selection mounted across remote queue changes.
   const [panel, setPanel] = useState(false);
   const active = state.playback && movie && !occupied;
   const inline = !active || !panel;
+  const header = useRef<HTMLElement>(null);
+  useLayoutEffect(() => { if (visible) return fitDialog(dialog.current!, undefined, header.current); }, [visible, inline]);
   const feedback = useId();
   const inForm = view.createFailed && view.canCreate;
   const focused = useRef<HTMLElement>(null), dismiss = useRef<HTMLButtonElement>(null);
@@ -68,10 +68,12 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
   const waiting = state.pending || view.listing && !view.error && !view.listFailed ? t('library:loading')
     : state.awaiting ? t('library:groupConfirmation') : undefined;
   const message = waiting ?? (view.error && t(view.error) + (state.error === 'group-in-use' ? ' ' + t('library:groupOriginalTab') : ''));
-  const notice = !inForm && message && <RoomNotice id={feedback} message={message} error={!waiting} />;
+  const notice = !inForm && message && <div className="room-notice">
+    {waiting ? <span id={feedback} role="status">{message}</span> : <InlineError id={feedback}>{message}</InlineError>}
+  </div>;
   const refresh = state.group && view.error && <IconButton className="room-refresh" icon="reload" label={t('library:groupRefreshRoom')}
     aria-describedby={feedback} aria-busy={state.pending} aria-disabled={state.pending} onClick={view.refresh} />;
-  const heading = <LibraryHeading dialog title={state.group?.name || t('library:syncPlay')}
+  const heading = <LibraryHeading ref={header} dialog title={state.group?.name || t('library:syncPlay')}
     subtitle={notice || [slot.serverName, slot.username].filter(Boolean).join(' · ')}
     action={{ icon: 'close', run: close, ref: dismiss }}>
     {state.group ? refresh : !view.listFailed && <IconButton className="room-list-refresh" icon="reload" label={t('library:groupRefresh')} onClick={view.refresh}
@@ -105,7 +107,7 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
         name={view.name} rename={view.setName} maxLength={200} create={() => void room.create(view.name.trim())}
         error={inForm && view.error ? t(view.error) : undefined} />}
       {state.connected && !state.pending && !view.listing && !view.listFailed && !view.error && !view.groups.length && <EmptyState icon="people" title={t('library:groupEmpty')} />}
-      {!!view.groups.length && <ul>{view.groups.map(group => <li key={group.groupId}>
+      {!!view.groups.length && <ul onKeyDown={moveMenuFocus}>{view.groups.map(group => <li key={group.groupId}>
         <ListOption icon="people" label={t('library:groupJoin', { name: group.name })} detail={group.participants.join(', ')}
           onClick={() => void room.join(group.groupId)} />
       </li>)}</ul>}
@@ -118,22 +120,6 @@ export default function LibrarySyncPlay({ source, slot, seed, playback, close, a
   </dialog>;
 }
 
-function RoomNotice({ id, message, error }: { id: string; message: string; error: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const header = ref.current?.closest<HTMLElement>('.library-page-head');
-    const scroller = header?.closest<HTMLElement>('.room-drawer');
-    if (!header || !scroller) return;
-    const measure = () => scroller.style.setProperty('--room-notice-height', header.offsetHeight + 'px');
-    measure();
-    const stop = observePanelSize(measure, header);
-    return () => { stop(); scroller.style.removeProperty('--room-notice-height'); };
-  }, [message]);
-  return <div ref={ref} className="room-notice">
-    {error ? <InlineError id={id}>{message}</InlineError> : <span id={id} role="status">{message}</span>}
-  </div>;
-}
-
 function RoomControls({ room, view, seed, close, feedback }: {
   room: SyncPlayRoom; view: ReturnType<typeof useSyncPlayView>; seed?: LibraryMovie; close(): void; feedback?: string;
 }) {
@@ -141,23 +127,25 @@ function RoomControls({ room, view, seed, close, feedback }: {
   const field = useRef<HTMLInputElement>(null), results = useRef<HTMLUListElement>(null);
   const focusResult = useSearchResultFocus(field, results, view.searching);
   const notice = useRef<HTMLDivElement>(null), describedBy = useId();
-  const nextFocus = useRef<number>(undefined);
+  const submitted = useRef(false);
+  const { action, request } = usePageAction(results, view.searching, '.member:enabled', field, view.show);
   const reorder = useListReorder(view.blocked);
-  const returnIndex = useRef<number>(undefined), back = useRef<HTMLButtonElement>(null);
+  const origin = useRef<{ index: number; scrollTop?: number }>(undefined), back = useRef<HTMLButtonElement>(null);
+  const resultsPane = () => results.current?.closest<HTMLElement>('[data-group=room], .room-drawer');
   useLayoutEffect(() => {
-    if (returnIndex.current === undefined) return;
-    const target = view.show ? back.current : results.current?.querySelectorAll('button')[returnIndex.current];
-    if (target) focusAndReveal(target);
-    if (!view.show) returnIndex.current = undefined;
+    if (!origin.current) return;
+    if (view.show) {
+      if (back.current) focusAndReveal(back.current);
+      return;
+    }
+    const pane = resultsPane();
+    if (pane) restoreBrowsePosition(pane, '.room-queue ul .member', origin.current);
+    origin.current = undefined;
   }, [view.show]);
-  function readMore(read: () => void) {
-    nextFocus.current = view.results?.entries.length ?? 0;
-    read();
-  }
   useLayoutEffect(() => {
     if (view.searching) return;
-    const index = nextFocus.current;
-    nextFocus.current = undefined;
+    const fromButton = submitted.current;
+    submitted.current = false;
     const active = document.activeElement;
     const form = field.current?.form;
     const released = active === document.body;
@@ -166,9 +154,8 @@ function RoomControls({ room, view, seed, close, feedback }: {
       if (!released && active !== back.current && !form?.contains(active) && !box.contains(active)) return;
       if (released) (box.querySelector('button') ?? field.current)?.focus({ preventScroll: true });
       box.scrollIntoView({ block: 'nearest' });
-    } else if (index != null && released) {
-      const buttons = results.current?.querySelectorAll('button') ?? [];
-      const target = Array.from(buttons).slice(index).find(node => !node.matches(':disabled')) ?? field.current;
+    } else if (fromButton && released) {
+      const target = results.current?.querySelector<HTMLButtonElement>('.member:enabled') ?? field.current;
       if (target) focusAndReveal(target);
     } else if (view.results && form?.contains(active)) form.scrollIntoView({ block: 'nearest' });
   }, [view.searching, view.searchError, view.results]);
@@ -177,6 +164,8 @@ function RoomControls({ room, view, seed, close, feedback }: {
     view.send(action);
   }
   if (!state.group) return null;
+  const footer = <PageFooter ref={action} more={view.results?.next != null} loading={view.searching}
+    error={view.searchError && t(view.searchError)} load={() => request(view.nextResults)} retry={() => request(view.retrySearch)} />;
   return <>
       <div className="room-roster">
         <div><p role="status">{t(syncStateLabel[state.group.state])}</p>
@@ -196,7 +185,7 @@ function RoomControls({ room, view, seed, close, feedback }: {
         <SettingSwitch label={t('library:groupWaitForMe')} checked={!state.ignoreWait}
           onChange={wait => send({ type: 'ignoreWait', enabled: !wait })} />
       </div>
-      {!!view.visibleEntries.length && <ol className="list-rows">{view.visibleEntries.map((entry, index) => {
+      {!!view.visibleEntries.length && <ol className="list-rows" onKeyDown={moveMenuFocus}>{view.visibleEntries.map((entry, index) => {
         const { title, label } = view.queueItem(entry, index, t);
         const move = (to: number) => send({ type: 'move', queueId: entry.queueId, index: to }, index);
         return <li key={entry.queueId} {...reorder.row(index)}>
@@ -219,7 +208,7 @@ function RoomControls({ room, view, seed, close, feedback }: {
       <form className="library-search" role="search" onSubmit={event => {
         event.preventDefault();
         focusResult(false);
-        if (document.activeElement !== field.current) nextFocus.current = 0;
+        submitted.current = document.activeElement !== field.current;
         void view.search();
       }}>
         <LibrarySearchFields ref={field} label={t('library:groupSearch')} value={view.term} onChange={view.setTerm}
@@ -227,28 +216,22 @@ function RoomControls({ room, view, seed, close, feedback }: {
           submitDisabled={view.searching || !view.term.trim()} />
       </form>
       {view.show && <LibraryHeading dialog title={view.show.title} action={{ ref: back, label: t('library:groupResults'), run: view.backToResults }} />}
-      {view.searching && !view.searchError && <p role="status">{t('library:loading')}</p>}
-      {view.results && <ul ref={results}>{view.results.entries.map((entry, index) => {
+      {view.results && <ul ref={results} onKeyDown={moveMenuFocus}>{view.results.entries.map((entry, index) => {
         const series = entry.kind === 'series', { label, title, detail } = syncItemAction(entry, !!view.show);
         return <li key={entry.id}>
           <ListOption icon={cardIcon[entry.kind]} action={series ? 'chevron-right' : 'plus'} label={title} detail={detail}
             aria-label={label} title={label} disabled={!series && (!entry.playable || entry.missing)}
             onClick={() => {
-              if (series) returnIndex.current = index;
+              if (series) origin.current = { index, scrollTop: resultsPane()?.scrollTop };
               else reorder.rememberFocus();
               view.selectResult(entry);
             }} />
         </li>;
       })}</ul>}
-      {view.searchError ? <div ref={notice} id={describedBy}>
-        <RetryNotice message={t(view.searchError)} pending={view.searching} retry={() => readMore(view.retrySearch)} />
-      </div> : <>
-        {view.results && !view.results.entries.length && !view.searching && <div ref={notice}>
-          <EmptyState icon="search" title={t('library:groupNoMatches')} />
-        </div>}
-        {view.results?.next != null && <button className="secondary" disabled={view.searching}
-          onClick={() => readMore(view.nextResults)}>{t('library:groupMore')}</button>}
-      </>}
+      {view.results && !view.results.entries.length && !view.searching && !view.searchError && <div ref={notice}>
+        <EmptySearch title={t('library:groupNoMatches')} field={field} change={view.setTerm} />
+      </div>}
+      {view.searchError ? <div ref={notice} id={describedBy}>{footer}</div> : footer}
       </fieldset>
   </>;
 }

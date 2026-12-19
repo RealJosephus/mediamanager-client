@@ -12,6 +12,7 @@ import { CardProgress, watchedPercent } from './card-flag';
 import { HoverTitle } from './hover-title';
 import { Confirmation, Modal } from './modal';
 import { ListCreationForm, ListOption } from './media-list';
+import { moveMenuFocus } from './selection-controls';
 import { EmptyState, PageFooter } from './empty-state';
 import { usePageAction } from './library-search';
 import { CatalogEmptyState } from './catalog-card';
@@ -79,7 +80,7 @@ export function LibraryPlaylists(props: ListProps) {
               <ListOption ref={createTrigger} icon="plus" label={t('catalog:savePlaylist')} onClick={state.beginCreate} disabled={disabled} />
             </div>}
         </>}
-        {!!directory?.entries.length && <ul aria-label={route.itemIds ? t('catalog:chooseList') : undefined}>
+        {!!directory?.entries.length && <ul aria-label={route.itemIds ? t('catalog:chooseList') : undefined} onKeyDown={moveMenuFocus}>
           {directory.entries.map((card, index) => <li key={card.id} data-member={index}>
             <ListOption icon="list-tree" action={route.itemIds ? 'plus' : 'chevron-right'} label={card.title}
               disabled={state.selectDisabled} onClick={() => state.choose(card)} />
@@ -91,7 +92,7 @@ export function LibraryPlaylists(props: ListProps) {
           {list.overview && <p dir="auto">{list.overview}</p>}
           {list.kind === 'playlist' && !list.editable && <p>{t('catalog:readOnlyList')}</p>}
           {list.total != null && list.total > 0 && <p>{catalogCount(list.entries.length, t, list.total)}</p>}
-          <ol className="list-rows">{list.entries.map((member, position) => {
+          <ol className="list-rows" onKeyDown={moveMenuFocus}>{list.entries.map((member, position) => {
             const { card, index } = member, { heading, text, code, name, info, note } = listMemberCaption(member, t);
             return <li key={JSON.stringify([index, member.entryId, card.id])} data-member={index} {...reorder.row(index)}>
               <button className="member" data-slide={card.kind === 'photo' ? index : undefined} disabled={state.selectDisabled || card.missing} onClick={() => state.activate(member)}>

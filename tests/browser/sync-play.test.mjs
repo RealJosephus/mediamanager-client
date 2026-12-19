@@ -222,6 +222,12 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await film.and(page.locator(':focus')).waitFor();
   assert.equal(await film.count(), 1);
   assert.equal(searchAttempts, 2);
+  await film.press('ArrowDown');
+  await series.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('End');
+  await addEpisode('S2E4').and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Home');
+  await film.and(page.locator(':focus')).waitFor();
   await keyboardInset(page, 0);
   await page.setViewportSize(original);
   await series.click();
@@ -255,6 +261,10 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await rows.nth(2).locator('.list-more').waitFor();
   const colors = node => [getComputedStyle(node).color, getComputedStyle(node).backgroundColor];
   const selectedColors = await current.evaluate(colors);
+  await current.press('ArrowDown');
+  await rows.nth(1).locator('.member:focus').waitFor();
+  await page.keyboard.press('Home');
+  await current.and(page.locator(':focus')).waitFor();
   await current.press('Tab');
   await page.keyboard.press('Shift+Tab');
   await current.and(page.locator(':focus-visible')).waitFor();
@@ -366,7 +376,9 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
     GroupId: (i + 1).toString(16).padStart(32, '9'), GroupName: 'Lobby ' + (i + 1) }));
   await retryList.press('Enter');
   const last = button('Join Lobby 18');
-  await last.scrollIntoViewIfNeeded();
+  await button('Join Screening').press('End');
+  await last.and(page.locator(':focus')).waitFor();
+  assert.ok(await last.evaluate(reachable));
   await last.press('Enter');
   const unconfirmed = drawer.getByRole('alert').filter({ hasText: 'The server didn’t confirm that you joined.' });
   await unconfirmed.waitFor();
