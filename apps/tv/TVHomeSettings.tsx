@@ -35,7 +35,7 @@ export function TVHomeSettings({ hub, home, localePrefs, close }: {
   const account = home.accounts.find(row => row.slot.slotId === selected) ?? home.template!;
   const [panel, setPanel] = useState<Panel>('sections');
   const [confirmation, ask] = useState<Confirmation>();
-  const controller = useHomeEditor(hub, home, account);
+  const controller = useHomeEditor(hub, home, account, panel);
   const { editor, error, saving, saved } = controller;
   function change(action: () => void) {
     controller.leave(action, confirm => ask({ text: t('catalog:discard'), label: t('catalog:discardChanges'), confirm }));
@@ -55,7 +55,7 @@ export function TVHomeSettings({ hub, home, localePrefs, close }: {
     </View>
     {error && <RetryNotice preferred loading={saving} retryLabel={t('catalog:refresh')}
       error={t(error)} retry={() => change(controller.refresh)} />}
-    {saved && <Text className="text-ink text-lg">{t('home:saved')}</Text>}
+    {saved && !controller.showSave && <SavedStatus />}
     {panel === 'language' ? (
       <ScrollView className="flex-1" contentContainerStyle={{ gap: 16, padding: 8 }}>
         <TVLocaleSettings localePrefs={localePrefs} preferredAccount={account} homeClient={hub} home={home} />
@@ -68,13 +68,18 @@ export function TVHomeSettings({ hub, home, localePrefs, close }: {
   </View>;
 }
 
+function SavedStatus() {
+  const t = useMessages();
+  return <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{t('home:saved')}</Text>;
+}
+
 function SettingsPanel({ home, account, editor, controller, panel, ask }: { home: LibraryHome; account: AccountHome;
   editor: SourceHomeEditor; controller: Editor; panel: HomeSettingsPanel; ask(value: Confirmation): void;
 }) {
   const t = useMessages();
   const { fixed, blocks, block, views, values, display, configure, reorder, submit, changeView, chooseSection, editBlock, cancelBlock }
     = useHomeDraft(panel, editor, account, controller);
-  const { saving, dirty, save } = controller;
+  const { saving, save } = controller;
   if (block) return <BlockEditor editor={editor} block={block} change={editBlock}
     cancel={cancelBlock} busy={saving} submit={() => void save({ action: 'save', block })} />;
   const content = (
@@ -142,9 +147,9 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
   );
   return <>
     <TVControlsActive.Provider value={!saving}>{content}</TVControlsActive.Provider>
-    {(panel !== 'sections' || fixed) && (controller.saveFailed
+    {controller.showSave && (controller.saved ? <SavedStatus /> : controller.saveFailed
       ? <RetryNotice preferred error={t('home:saveFailed')} loading={saving} retry={submit} />
-      : <Action primary label={t('home:save')} disabled={!dirty} pending={saving} press={submit} />)}
+      : <Action primary label={t('home:save')} disabled={!controller.canSubmit} pending={saving} press={submit} />)}
   </>;
 }
 

@@ -2771,7 +2771,8 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
     await button('A–Z').click();
     await page.locator('.alphabet-grid').getByRole('button', { name: letter, exact: true }).click();
   }
-  return { page, button, mutations, searches, titlePages, browseByLetter, film, user, episode, delayViews() {
+  return { page, button, mutations, searches, titlePages, browseByLetter, film, user, episode,
+    changeConfiguration(value) { configuration = value; }, delayViews() {
     holdViews = Promise.withResolvers();
     return holdViews;
   } };
@@ -3052,6 +3053,40 @@ test('home settings and app settings share live device switches without a server
   assert.equal(await blur.getAttribute('aria-checked'), 'true');
 });
 
+test('home settings reveal conflicts without overwriting newer preferences', async t => {
+  const writes = [];
+  const { page, button, changeConfiguration } = await openSearchCatalog(t, { saveConfiguration(value) {
+    writes.push(value);
+    return 204;
+  } });
+  await button('Customize home').click();
+  const dialog = page.locator('.home-settings');
+  const display = dialog.getByRole('button', { name: 'Display and playback' });
+  await display.click();
+  const language = dialog.getByLabel('Audio language code');
+  await language.fill('en');
+  changeConfiguration({ AudioLanguagePreference: 'fr' });
+  await page.setViewportSize({ width: 274, height: 168 });
+  await dialog.locator('footer button').press('Enter');
+  const alert = dialog.getByRole('alert');
+  const refresh = alert.getByRole('button', { name: 'Reload' });
+  await refresh.and(page.locator(':focus')).waitFor();
+  assert.ok(await dialog.locator('footer button').isDisabled());
+  assert.ok(await alert.evaluate(node => {
+    const box = node.getBoundingClientRect(), view = node.parentElement.getBoundingClientRect();
+    return box.top >= view.top - 1 && box.bottom <= view.bottom + 1;
+  }));
+  await page.keyboard.press('Enter');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Continue editing' }).click();
+  assert.equal(await language.inputValue(), 'en');
+  await refresh.press('Enter');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click();
+  await display.and(page.locator(':focus')).waitFor();
+  assert.equal(await language.inputValue(), 'fr');
+  assert.equal(await alert.count(), 0);
+  assert.equal(writes.length, 0);
+});
+
 test('home settings retry failed saves in place and preserve the reading position', async t => {
   const writes = [], first = Promise.withResolvers();
   const { page, button } = await openSearchCatalog(t, { saveConfiguration(value) {
@@ -3092,14 +3127,20 @@ test('home settings retry failed saves in place and preserve the reading positio
   }
   const beforeRetry = await body.evaluate(node => node.scrollTop);
   await page.keyboard.press('Enter');
-  await dialog.getByText('Saved', { exact: true }).waitFor();
+  const saved = dialog.locator('footer').getByText('Saved', { exact: true });
+  await saved.waitFor();
   await display.and(page.locator(':focus')).waitFor();
   assert.equal(await language.inputValue(), 'de');
   assert.equal(await body.evaluate(node => node.scrollTop), beforeRetry);
-  assert.ok(await save.isDisabled());
+  assert.equal(await save.count(), 0);
   assert.equal(await dialog.getByRole('alert').count(), 0);
   assert.equal(writes.length, 2);
   assert.deepEqual(writes[1], writes[0]);
+  await language.fill('en');
+  assert.equal(await saved.count(), 0);
+  assert.ok(await save.isEnabled());
+  await language.fill('de');
+  assert.ok(await save.isDisabled());
   await page.keyboard.press('Escape');
   await button('Customize home').and(page.locator(':focus')).waitFor();
 });

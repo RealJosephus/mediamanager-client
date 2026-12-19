@@ -21,6 +21,11 @@ type Props = { home: LibraryHome; source: ReturnType<typeof openLibrarySource>;
 type Editor = ReturnType<typeof useHomeEditor>;
 type Panel = HomeSettingsPanel;
 
+function SavedStatus() {
+  const t = useMessages();
+  return <span className="home-saved" role="status"><Icon name="check" size={16} />{t('home:saved')}</span>;
+}
+
 export function DeviceDisplaySwitches({ home, failed, children }: { home: LibraryHome; failed?: boolean; children?: ReactNode }) {
   const t = useMessages(), options = deviceDisplayOptions(home, matchMedia('(any-hover: hover)').matches);
   return <>
@@ -38,33 +43,34 @@ export function HomeSettings(props: Props) {
   const account = home.accounts.find(item => item.slot.slotId === selected) ?? home.template!;
   const [panel, setPanel] = useState<Panel>(props.initialPanel ?? 'sections');
   const [discard, setDiscard] = useState<() => void>();
-  const controller = useHomeEditor(source.home, home, account);
-  const { error, editor, saving, saved } = controller;
+  const controller = useHomeEditor(source.home, home, account, panel);
+  const { error, editor, saving, saved, saveFailed } = controller;
   const activeTab = useRef<HTMLButtonElement>(null), recovery = useRef<HTMLButtonElement>(null);
-  const position = useRef<{ top: number; expanded: Set<string> } | undefined>(undefined);
+  const position = useRef<{ panel: Panel; slot: string; top: number; expanded: Set<string> } | undefined>(undefined);
   useLayoutEffect(() => {
     if (error && recovery.current) focusAndReveal(recovery.current);
   }, [error]);
-  // A successful write replaces the editor with a new revision, including the scroll container.
+  // Both a successful write and a conflict reload replace the whole scroll container.
   useLayoutEffect(() => {
     const tab = activeTab.current, dialog = tab?.closest('dialog');
     const body = dialog?.querySelector<HTMLElement>('.home-settings-body');
     if (!tab || !dialog || !body || !editor) return;
     if (saving) {
       const open = body.querySelectorAll<HTMLDetailsElement>('details[open][data-library]');
-      position.current = { top: body.scrollTop, expanded: new Set([...open].map(row => row.dataset.library!)) };
+      position.current = { panel, slot: account.slot.slotId, top: body.scrollTop, expanded: new Set([...open].map(row => row.dataset.library!)) };
       return;
     }
+    if (error) return;
     const previous = position.current;
     position.current = undefined;
-    if (!saved || !previous) return;
+    if (saveFailed || !previous || previous.panel !== panel || previous.slot !== account.slot.slotId) return;
     for (const row of body.querySelectorAll<HTMLDetailsElement>('details[data-library]')) {
       if (previous.expanded.has(row.dataset.library!)) row.open = true;
     }
     body.scrollTop = previous.top;
     const doc = dialog.ownerDocument;
     if (doc.activeElement === doc.body || doc.activeElement === dialog) tab.focus({ preventScroll: true });
-  }, [editor, saved, saving]);
+  }, [account.slot.slotId, editor, error, panel, saveFailed, saving]);
   function change(action: () => void) {
     controller.leave(action, proceed => setDiscard(() => proceed));
   }
@@ -87,8 +93,7 @@ export function HomeSettings(props: Props) {
       actionLabel={t('catalog:refresh')} />}
   </>;
   return <Modal title={t('home:customize')} className="home-settings" onCancel={() => change(close)}
-    navigation={{ icon: 'back', disabled: saving,
-      actions: saved && <span role="status"><Icon name="check" size={16} />{t('home:saved')}</span> }}>
+    navigation={{ icon: 'back', disabled: saving, actions: !controller.showSave && saved && <SavedStatus /> }}>
     <CatalogTabs selected={panel} label={t('home:customize')}>
       {(['sections', 'libraries', 'display'] as const).map(key => <button key={key} ref={key === panel ? activeTab : undefined}
         aria-pressed={key === panel} disabled={saving}
@@ -121,7 +126,7 @@ function EditorPanel({ editor, panel, controller, account, children }: {
   const t = useMessages();
   const { fixed, blocks, block, views, values, display, configure, reorder, submit, changeView, chooseSection, editBlock, cancelBlock }
     = useHomeDraft(panel, editor, account, controller);
-  const { dirty, save, saveFailed, saving } = controller;
+  const { save, saveFailed, saving } = controller;
   const failureId = useId();
   const [remove, confirm] = useState<SourceHomeBlock>();
   const list = useRef<HTMLFieldSetElement>(null);
@@ -193,11 +198,11 @@ function EditorPanel({ editor, panel, controller, account, children }: {
   </fieldset>;
   return <>
     <div className="home-settings-body">{children}{fields}</div>
-    {(panel !== 'sections' || fixed) && <footer>
+    {controller.showSave && <footer>
       {saveFailed && <InlineError id={failureId}>{t('home:saveFailed')}</InlineError>}
-      <LoadButton primary disabled={!dirty || (panel === 'sections' && editor.readOnly)} pending={saving}
+      {controller.saved ? <SavedStatus /> : <LoadButton primary pending={saving} disabled={!controller.canSubmit}
         compactIcon={saveFailed ? 'reload' : undefined} describedBy={saveFailed ? failureId : undefined}
-        label={t(saveFailed ? 'common:retry' : 'home:save')} load={submit} />
+        label={t(saveFailed ? 'common:retry' : 'home:save')} load={submit} />}
     </footer>}
   </>;
 }

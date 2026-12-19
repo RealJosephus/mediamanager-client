@@ -30,7 +30,7 @@ export function viewChanges(initial: readonly SourceLibraryView[], views: readon
   return patch;
 }
 
-export function useHomeEditor(client: HomeClient, home: LibraryHome, account: AccountHome) {
+export function useHomeEditor(client: HomeClient, home: LibraryHome, account: AccountHome, panel: HomeSettingsPanel | 'language') {
   const { slot: { slotId }, model } = account;
   const [editor, setEditor] = useState<SourceHomeEditor>();
   const [dirty, setDirty] = useState(false);
@@ -77,8 +77,10 @@ export function useHomeEditor(client: HomeClient, home: LibraryHome, account: Ac
   }
   const message = error === 'configuration-changed' ? 'home:changed' : error === 'unauthorized' ? 'library:expired'
     : error === 'forbidden' ? 'catalog:noPermission' : error ? 'library:requestError' : undefined;
+  const showSave = panel === 'display' || panel === 'libraries' || (panel === 'sections' && model.home.format === 'fixed');
+  const canSubmit = showSave && dirty && error !== 'configuration-changed' && !(panel === 'sections' && editor?.readOnly);
   return { editor: editor?.revision === model.revision ? editor : undefined, error: message, saving, saved: result === 'saved',
-    saveFailed: result === 'failed', save, dirty, changed, leave,
+    saveFailed: result === 'failed', showSave, canSubmit, save, changed, leave,
     refresh: error === 'configuration-changed' ? home.refresh : () => setAttempt(i => i + 1),
   } as const;
 }
@@ -134,7 +136,7 @@ export function useHomeDraft(panel: HomeSettingsPanel, editor: SourceHomeEditor,
     else void save({ action: 'move', id: blocks[from]!.id, index: to });
   }
   function submit() {
-    if (!controller.dirty) return;
+    if (!controller.canSubmit) return;
     void save(panel === 'sections' ? { action: 'replace', values: blocks.map(row => row.value) }
       : panel === 'display' ? { settings } : viewChanges(editor.views, views));
   }
