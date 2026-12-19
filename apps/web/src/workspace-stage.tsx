@@ -8,7 +8,7 @@ import { Confirmation, Modal } from './modal';
 import { CertificatePrompt } from './certificate-prompt';
 import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import { useHostAirspace } from './host-airspace';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { WorkspaceAction, WorkspaceControls, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import type { ScriptPrompt, ScriptServices } from '@mediamanager/host-core/web-scripts';
 import type { ActiveWorkspace, WorkspaceCatalog } from './native-workspace';
@@ -368,6 +368,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     finally { lifetime.current?.abort(); onLeave(); }
   }
   const chrome = ui?.chrome;
+  const clearError = useCallback(() => setError(''), []);
   const starting = !snapshot && catalog.list().find(entry => entry.id === pluginId);
   useBackAction('workspace', !suspended && !leaving ? async () => {
     const active = owner.current;
@@ -435,7 +436,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     </div> : snapshot && chrome ? <WorkspaceToolbar snapshot={snapshot} chrome={chrome} run={run} leave={leave}
       panelHeader={records && panel && <RecordTools key={records + ':' + snapshot.activeProfileId} panel={panel}
         actions={records === 'downloads' && !panel.rows.length ? [] : panelActions ?? []} run={run} />}
-      panelBody={panelBody} error={error} suspended={suspended} viewport={viewport}
+      panelBody={panelBody} error={error} clearError={clearError} suspended={suspended} viewport={viewport}
       pageTools={owner.current?.pageTools} invokeTool={owner.current?.pageTool} privateWindow={catalog.privateWindow}
       openShader={() => openShaders(tabId)} videoSettings={preferences ? videoSettings : undefined} /> :
       <>
@@ -449,7 +450,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
         {panel ? <section><h2>{panel.title}</h2>{panelBody}</section> :
           <div className="workspace-surface" aria-label={tab?.title || tab?.url} aria-busy={!!tab?.loading} ref={viewport} />}
       </>}
-    {error && <p role="alert">{error}</p>}
+    {error && !chrome && <p role="alert">{error}</p>}
     {airspace.failed && <p role="alert">{localText('workspace:restoreFailed')} <button onClick={airspace.retry}>{localText('common:retry')}</button></p>}
     {tabId && activePage?.blocked && !panel && <button onClick={() => {
       void owner.current?.pageState?.(tabId, true).then(value => { if (value) setPage(value); });

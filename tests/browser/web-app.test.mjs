@@ -3683,9 +3683,59 @@ test('history and address suggestions restore the deleted visit without obscurin
   assert.deepEqual(errors, []);
 });
 
+test('new tabs and settings share the navigation toolbar with web pages', async t => {
+  const { page, button, address, errors } = await openNativeWorkspace(t, 3);
+  const toolbar = page.getByRole('toolbar', { name: 'Browser' });
+  const field = toolbar.locator('.address-field');
+  for (const width of [250, 274, 320, 390]) {
+    await page.setViewportSize({ width, height: 568 });
+    await address.fill('film.example/clip/2');
+    await page.waitForFunction(() => {
+      const input = document.querySelector('.space-bar input');
+      return input?.offsetWidth >= 64 && input.offsetHeight >= 44;
+    });
+    assert.ok(await toolbar.evaluate(bar => bar.scrollWidth <= bar.clientWidth));
+    await toolbar.getByRole('button', { name: 'Clear' }).click();
+    assert.equal(await address.inputValue(), '');
+    await button('More').waitFor();
+  }
+  await page.setViewportSize({ width: 1180, height: 740 });
+  await page.getByRole('tab', { name: 'New tab', selected: true }).waitFor();
+  assert.equal(await page.getByRole('textbox').count(), 1);
+  assert.equal(await page.locator('.space-start input').count(), 0);
+  await toolbar.locator('[data-symbol=reload]:disabled').waitFor();
+  const origin = async node => {
+    const { x, y, height } = await node.boundingBox();
+    return { x, y, height };
+  };
+  const initial = await origin(field);
+  await address.fill('https://user@film.example');
+  await address.press('Enter');
+  await page.getByRole('alert').waitFor();
+  assert.equal(await page.getByRole('alert').count(), 1);
+  assert.ok(await address.evaluate(input => document.activeElement === input));
+  await address.fill('clip');
+  await page.getByRole('alert').waitFor({ state: 'detached' });
+  await address.press('ArrowDown');
+  await toolbar.getByRole('option', { selected: true, name: /Clip 1/ }).waitFor();
+  await address.press('Enter');
+  await button('Edit address').waitFor();
+  assert.deepEqual(await origin(button('Edit address')), initial);
+  await page.keyboard.press('Control+,');
+  await page.getByRole('navigation', { name: 'Settings' }).waitFor();
+  await page.keyboard.press('Control+l');
+  assert.deepEqual(await origin(field), initial);
+  await address.press('Escape');
+  await page.keyboard.press('Control+t');
+  await address.and(page.locator(':focus')).waitFor();
+  assert.deepEqual(await origin(field), initial);
+  assert.equal(await address.inputValue(), '');
+  assert.deepEqual(errors, []);
+});
+
 test('native workspace covers a playing tab and restores its downloads after an exclusive handoff', { timeout: 60000 }, async t => {
   const { page, button, address, errors } = await openNativeWorkspace(t);
-  assert.equal(await page.locator('.space-start .workspace-submit').count(), 0);
+  assert.equal(await page.locator('.space-bar .workspace-submit').count(), 0);
   assert.equal(await page.locator('.space-start h1 svg, .address-options').count(), 0);
   const engine = name => button('Search engine ' + name);
   const newTabEngine = engine('DuckDuckGo');
@@ -3694,7 +3744,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   const transfer = page.locator('.bookmark-transfer');
   await transfer.waitFor();
   assert.deepEqual(await page.locator('.address-shortcuts').boundingBox(), shortcutPosition);
-  assert.equal(await page.locator('.space-start .address-back').count(), 0);
+  assert.equal(await page.locator('.space-bar .address-back').count(), 0);
   const upload = buffer => transfer.locator('input').setInputFiles({ name: 'browser.html', mimeType: 'text/html', buffer });
   await upload(Buffer.from(`<!DOCTYPE NETSCAPE-Bookmark-file-1>
     <H1>Bookmarks</H1><DL><p>
@@ -3812,7 +3862,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await page.waitForFunction(() => document.activeElement?.matches('.address-field input'));
   assert.deepEqual(await address.evaluate(input => [input.value, input.selectionStart, input.selectionEnd]), ['live concert', 2, 4]);
   assert.equal(await page.evaluate(() => window.operations.some(call => call.operation === 'open')), false);
-  assert.equal(await page.locator('.space-start .workspace-submit').evaluate(button =>
+  assert.equal(await page.locator('.space-bar .workspace-submit').evaluate(button =>
     getComputedStyle(button).backgroundColor), 'rgb(255, 255, 255)');
   assert.equal(await button('Edit address').count(), 0);
   assert.equal(await button('Tabs (1)').count(), 1);

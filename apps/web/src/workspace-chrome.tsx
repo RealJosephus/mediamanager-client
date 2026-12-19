@@ -4,6 +4,7 @@ import { isIconName } from '@mediamanager/design-tokens';
 import { workspaceIconIds, type WorkspaceAction, type WorkspaceChrome, type WorkspaceForm,
   type WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { ChoiceMenu } from './selection-controls';
@@ -127,9 +128,10 @@ function rememberDraft(drafts: TabDrafts | undefined, id: string | undefined, no
   else drafts.delete(id);
 }
 
-function AddressEditor({ chrome, snapshot, form, run, done, inline, error, drafts, privateNotice }: {
+function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clearError, drafts, privateNotice, startPage, mobile }: {
   chrome: WorkspaceChrome; snapshot: WorkspaceSnapshot; form: WorkspaceForm; run: Execute; done(): void; inline?: boolean; error?: string;
-  drafts?: TabDrafts; privateNotice?: boolean;
+  clearError(): void;
+  drafts?: TabDrafts; privateNotice?: boolean; startPage?: HTMLElement | null; mobile: boolean;
 }) {
   const field = form.fields[0]!, meta = chrome.omnibox;
   const input = useRef<HTMLInputElement>(null), list = useId();
@@ -162,6 +164,8 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, draft
   const records = useRecordFocus(results.map(row => row.id), index => document.getElementById(list + '-' + index),
     () => input.current, !chrome.activeSheet || chrome.activeSheet === 'new' ? chrome.historyUndo : undefined, run);
   const showResults = !!(shortcuts?.length || privateNotice || error || folders.length || results.length || records.notice);
+  // Keep the input in the toolbar. On phones the list needs the full page width even while typing.
+  const destination = start || mobile ? startPage : undefined;
   useLayoutEffect(() => {
     const node = input.current!;
     // Arrow keys belong to the tab strip even when a new tab page mounts.
@@ -182,13 +186,16 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, draft
     }
     reveal();
     return observePanelSize(reveal, node);
-  }, [active, list, showResults]);
+  }, [active, list, showResults, destination]);
+  const update = (node: HTMLInputElement) => {
+    if (error) clearError();
+    rememberDraft(drafts, tabId, node);
+    set(node.value); setHighlight(undefined);
+  };
   const replace = (text: string) => {
-    if (input.current) {
-      input.current.value = text;
-      rememberDraft(drafts, tabId, input.current);
-    }
-    set(text); setHighlight(undefined);
+    if (!input.current) return;
+    input.current.value = text;
+    update(input.current);
   };
   function chooseEngine(name: string) {
     const item = meta?.engines.find(action => action.label === name);
@@ -210,8 +217,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, draft
       else input.current?.focus();
     } finally { setBusy(false); }
   }
-  return <div className={'address-editor' + (inline ? ' inline' : '')} data-occludes-page={inline || undefined}
-    onKeyDown={records.shortcut}>
+  const editor = <>
     <form onSubmit={event => {
       event.preventDefault();
       void submit(results[active]?.url ?? String(new FormData(event.currentTarget).get(field.name) ?? ''));
@@ -225,7 +231,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, draft
         onChange={chooseEngine} /> : <Icon name="search" size={18} />}
       <input ref={input} name={field.name} inputMode={matchMedia('(pointer: coarse)').matches ? meta ? 'url' : 'search' : undefined} type="text" enterKeyHint={meta ? 'go' : 'search'}
         dir={!value ? undefined : value === meta?.fullUrl ? 'ltr' : 'auto'}
-        defaultValue={draft?.value ?? meta?.fullUrl ?? field.value ?? ''} aria-label={label} placeholder={localText(meta ? 'workspace:addressHint' : 'workspace:siteSearch')} disabled={busy} data-address={!!meta}
+        defaultValue={draft?.value ?? meta?.fullUrl ?? field.value ?? ''} aria-label={label} placeholder={localText(meta ? 'workspace:addressHint' : 'workspace:siteSearch')} readOnly={busy} data-address={!!meta}
         autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} required
         aria-controls={results.length ? list : undefined} aria-autocomplete="list"
         aria-activedescendant={active >= 0 ? list + '-' + active : undefined}
@@ -253,7 +259,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, draft
           const next = event.key === 'ArrowDown' ? active + 1 : active < 0 ? results.length - 1 : active - 1;
           setHighlight(results[next]?.id);
         }}
-        onInput={event => { rememberDraft(drafts, tabId, event.currentTarget); set(event.currentTarget.value); setHighlight(undefined); }} />
+        onInput={event => update(event.currentTarget)} />
       {value && <button className="address-clear" type="button" disabled={busy} aria-label={localText('catalog:clear')}
         onClick={() => { replace(''); input.current?.focus(); }}><Icon name="close" size={18} /></button>}
       {!!value.trim() && (!meta || value !== meta.fullUrl || active >= 0) && <button className="workspace-submit" aria-label={form.submit.label} title={form.submit.label} type="submit" disabled={busy}>
@@ -261,7 +267,8 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, draft
       </div>
     </form>
     {meta && <span className="sr-only" role="status">{localText('workspace:searchWith', { engine: meta.searchEngine })}</span>}
-    {showResults && <div className="address-suggestions">
+  </>;
+  const matchesPanel = showResults && <div className="address-suggestions">
     <div className="address-scroll" ref={suggestions}>
     {!!shortcuts?.length && <div className="address-shortcuts">
       {shortcuts.map(item => <Action key={item.icon} item={item} run={run} text />)}
@@ -298,7 +305,11 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, draft
     {privateNotice && <p className="private-notice">{localText('workspace:privateNotice')}</p>}
     </div>
     {records.notice}
-    </div>}
+  </div>;
+  return <div className={'address-editor' + (inline ? ' inline' : '')} data-occludes-page={inline && !drafts || undefined}
+    onKeyDown={records.shortcut}>
+    {editor}
+    {destination ? createPortal(matchesPanel, destination) : matchesPanel}
   </div>;
 }
 
@@ -367,11 +378,12 @@ export function WorkspaceHome({ title, mobile, leave, privateWindow, children }:
   </div>;
 }
 
-export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, panelHeader, error, suspended, openShader, viewport, videoSettings,
+export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, panelHeader, error, clearError, suspended, openShader, viewport, videoSettings,
   pageTools, invokeTool, privateWindow }: {
   pageTools?: ActiveWorkspace['pageTools']; invokeTool?: ActiveWorkspace['pageTool']; privateWindow?: boolean;
   snapshot: WorkspaceSnapshot; chrome: WorkspaceChrome; run: Execute; leave(): Promise<void>; panelBody?: ReactNode; error?: string;
   panelHeader?: ReactNode;
+  clearError(): void;
   suspended: boolean; openShader(): void; viewport: RefObject<HTMLDivElement | null>; videoSettings?: ReactNode;
 }) {
   const ui = snapshot.controls!, meta = chrome.omnibox;
@@ -434,6 +446,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const [section, selectSection] = useState(0);
   useLayoutEffect(() => { selectSection(0); }, [prefs?.settingsId, snapshot.activeProfileId]);
   const start = isBrowser && !settings && page?.url === 'about:blank';
+  const [startPage, setStartPage] = useState<HTMLDivElement | null>(null);
   // Never send unfinished searches to a provider, session storage or recently closed tabs.
   const drafts = useMemo<TabDrafts>(() => new Map(), [snapshot.activeProfileId]);
   useLayoutEffect(() => {
@@ -452,17 +465,20 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     if (start || overlay === 'address' || inline) {
       const field = document.querySelector<HTMLInputElement>('.address-editor input');
       field?.focus(); field?.select();
-    } else if (!mobile && meta && !settings) setInline(true);
+    } else if (!mobile && meta) setInline(true);
     else show('address');
   };
-  const stopEditing = () => { setInline(false); show(undefined); };
+  const stopEditing = () => {
+    if (inline || overlay === 'address') clearError();
+    setInline(false); show(undefined);
+  };
   useBackAction('drawer', inline && !suspended ? () => { stopEditing(); requestAnimationFrame(() => editButton.current?.focus()); } : undefined);
   useEffect(() => {
     if (!inline) return;
     const outside = (event: PointerEvent) => { if (!(event.target as Element).closest('.address-editor.inline')) stopEditing(); };
     document.addEventListener('pointerdown', outside, true);
     return () => document.removeEventListener('pointerdown', outside, true);
-  }, [inline]);
+  }, [inline, clearError]);
   useLayoutEffect(() => {
     setInline(false);
     if (!scriptOpen || !switchingScripts.current || switchingScripts.current !== chrome.scriptMenu?.title) show(undefined);
@@ -629,7 +645,9 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   useBackAction('drawer', !suspended && overlay === undefined && chrome.findBar?.open ? () => { void run(chrome.findBar!.close); } : undefined);
   const editor = ui.primary?.fields[0] && <AddressEditor key={ui.primary.key} chrome={chrome} snapshot={snapshot}
     form={ui.primary} run={run} done={stopEditing} drafts={start ? drafts : undefined}
-    inline={inline && !start} error={inline ? error : undefined} privateNotice={start && profile?.ephemeral} />;
+    inline={inline || start} error={!manage && (!overlay || overlay === 'address') ? error : undefined} clearError={clearError}
+    privateNotice={start && profile?.ephemeral}
+    startPage={start ? startPage : undefined} mobile={mobile} />;
   return <>
     {capture && !suspended && <PageScreenshot png={capture} close={() => setCapture(undefined)} />}
     {toolFailure && !suspended && <Modal alert title={localText('workspace:actionFailed')} onCancel={() => setToolFailure(false)}>
@@ -638,7 +656,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     {tabs && <div className="browser-tab-bar" onKeyDown={event => {
       if (event.key !== 'Escape' || !start || suspended || manage || overlay || chrome.findBar?.open ||
           event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      const field = document.querySelector<HTMLInputElement>('.space-start .address-editor input');
+      const field = bar.current?.querySelector<HTMLInputElement>('.address-field input');
       if (!field) return;
       event.preventDefault(); event.stopPropagation();
       field.focus({ preventScroll: true });
@@ -669,16 +687,13 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       </div>
     </div>}
     <div ref={bar} className="space-bar" role="toolbar" aria-label={chrome.title} data-mode={chrome.mode}
-      data-start={internal || undefined} aria-hidden={internal && !!tabs || undefined} data-loading={!!page?.loading}>
-      {!mobile && !tabs && openHome}
-      {internal && !tabs && mobile && openHome}
-      {start && !tabs && <span className="space-new-title">{
-        chrome.tabs?.find(item => item.tabId === snapshot.activeTabId)?.label ?? ui.panel?.title}</span>}
-      {!internal && primary.filter(item => item !== tabButton && item.icon !== 'shader').map((item, index) =>
+      data-start={start || undefined} data-loading={!!page?.loading}>
+      {!tabs && (!mobile || internal) && openHome}
+      {primary.filter(item => item !== tabButton && item.icon !== 'shader' && !(internal && mobile && item.disabled)).map((item, index) =>
         mobile && item.icon === 'back' && item.disabled && !chrome.back ? <span key={index}>{openHome}</span> :
-          <Action key={index} item={item.icon === 'back' && item.disabled && chrome.back ?
+          <Action key={index} item={!internal && item.icon === 'back' && item.disabled && chrome.back ?
             { ...chrome.back, label: item.label, icon: 'back' } : item} run={action} />)}
-      {(!internal || settings && !tabs) && (inline ? editor : ui.primary && <button ref={editButton} className="address-capsule" type="button" title={settings ? prefs?.title : meta?.fullUrl || chrome.title}
+      {start || inline ? editor : ui.primary && <button ref={editButton} className="address-capsule" type="button" title={settings ? prefs?.title : meta?.fullUrl || chrome.title}
         aria-label={settings ? prefs?.title : meta ? localText('workspace:editAddress') : ui.primary.fields[0]?.label}
         onPointerDown={event => {
           swiped.current = false;
@@ -704,7 +719,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         </span> : <Icon size={16} name={meta?.security === 'https' ? 'lock' : meta?.security === 'http' ? 'warning' : 'search'} />}
         <bdi dir={!settings && meta ? 'ltr' : 'auto'}>{settings ? prefs?.title : meta ? (prefs?.address === 'full' || desktop && prefs?.address !== 'host'
           ? meta.fullUrl : meta.displayHost) || localText('workspace:address') : chrome.title}</bdi>
-      </button>)}
+      </button>}
       {secondary && chrome.bookmark && <Action item={{ ...chrome.bookmark, pressed: undefined }} run={action}
         trigger={bookmarkTrigger} expanded={chrome.activeSheet === 'bookmark-editor'} />}
       {secondary && chrome.siteActions?.map(item => item === shield ?
@@ -731,11 +746,12 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     }} videoSettings={videoSettings} detail={child && ui.panel ? {
       key: child, title: ui.panel.title, controls: panelHeader, body: panelBody, back: closePanel,
     } : undefined} /> :
-      start ? <div className="space-start"><h1 className="sr-only">{chrome.startPage?.title}</h1>{editor}</div> :
+      start ? <div ref={setStartPage} className="space-start"><h1 className="sr-only">{chrome.startPage?.title}</h1></div> :
       recovery ? <div className="space-start recovery"><h2>{ui.panel?.title}</h2>{panelBody}</div> :
         <div className="workspace-surface" aria-label={page?.title || page?.url} aria-busy={!!page?.loading} ref={viewport} />}
-    {overlay === 'address' && !start && <Sheet hideHeader title={meta ? localText('workspace:addressSearch') : chrome.title} close={() => show(undefined)}
-      suspended={suspended} error={error}>{editor}</Sheet>}
+    {error && !overlay && !inline && !start && (!manage || child) && <p role="alert">{error}</p>}
+    {overlay === 'address' && !start && <Sheet hideHeader title={meta ? localText('workspace:addressSearch') : chrome.title} close={stopEditing}
+      suspended={suspended}>{editor}</Sheet>}
     {overlay === 'shield' && shield && <Sheet title={meta?.displayHost || chrome.title} suspended={suspended}
       anchor={mobile ? undefined : shieldTrigger} close={() => show(undefined)} error={error}
       footer={shieldSettings && <Action item={shieldSettings} run={action} text />}>
