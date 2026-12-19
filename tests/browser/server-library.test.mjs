@@ -2763,12 +2763,29 @@ test('retrying a catalog page retains focus until new results arrive or the user
   const input = page.getByRole('searchbox'), grid = page.locator('.catalog-view .catalog-grid');
   const retry = page.locator('.catalog-view .catalog-notice button');
   for (const [index, term] of ['Journey', 'Clouds'].entries()) {
+    // On a rapid End jump Chromium can deliver the initial offscreen record together
+    // with the visible one. Exercise both delivery patterns without changing scroll timing.
+    if (index) await page.evaluate(() => {
+      window.IntersectionObserver = class extends IntersectionObserver {
+        constructor(report, options) {
+          super((records, observer) => {
+            const first = records[0];
+            if (first?.isIntersecting && first.target.matches('.catalog-view .mm-load-button')) {
+              records.unshift({ target: first.target, isIntersecting: false });
+            }
+            report(records, observer);
+          }, options);
+        }
+      };
+    });
     await input.fill(term);
     await input.press('Enter');
     await grid.locator('.card-link:focus').filter({ hasText: term + ' 1' }).waitFor();
     await page.keyboard.press('End');
     await retry.and(button('Retry')).waitFor();
     await retry.focus();
+    assert.ok(await retry.evaluate(node => node.closest('.catalog-notice').getBoundingClientRect().bottom <=
+      document.querySelector('.home-bar nav').getBoundingClientRect().top), 'The entire notice clears the bottom navigation');
     const bounds = await retry.boundingBox();
     try {
       await page.keyboard.press('Enter');

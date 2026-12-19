@@ -25,7 +25,7 @@ import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls
 import { LibraryHeading } from './library-heading';
 import { LibrarySearchFields, usePageAction, useSearchResultFocus } from './library-search';
 import { EmptyState, LoadButton, RetryNotice } from './empty-state';
-import { compactHeight, observeViewport, visibleHeight } from './window-appearance';
+import { compactHeight, observeIntersection, observeViewport, visibleHeight } from './window-appearance';
 import { SourceNotices } from './library-source-notices';
 export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
 
@@ -327,11 +327,9 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   useEffect(() => {
     const end = next.current;
     if (!end || loading || pages.mixed || photo || !foreground) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting && end.getClientRects().length) pages.loadMore();
+    return observeIntersection(end, entry => {
+      if (entry.isIntersecting && end.getClientRects().length) pages.loadMore();
     }, { rootMargin: '0px 0px 300px' });
-    observer.observe(end);
-    return () => observer.disconnect();
   }, [pages.entries.length, pages.key, loading, pages.mixed, pages.more.length, photo, foreground]);
   function rememberAnchor() {
     const card = [...items.current?.querySelectorAll<HTMLElement>('[data-card]') ?? []].find(item => item.getBoundingClientRect().bottom > 80);

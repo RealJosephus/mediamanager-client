@@ -35,6 +35,10 @@ function scope() {
 
 export function focusAndReveal(node: HTMLElement) {
   node.focus({ preventScroll: true });
+  revealFocused(node);
+}
+
+export function revealFocused(node: HTMLElement) {
   if (document.activeElement === node) {
     const card = node.matches('.card-actions') && node.closest<HTMLElement>('.catalog-grid .media-card');
     const row = node.closest<HTMLElement>('.media-file-row, .catalog-notice');

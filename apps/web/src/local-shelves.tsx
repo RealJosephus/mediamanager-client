@@ -4,6 +4,7 @@ import { CatalogRail, HomeHeading } from './catalog-rail';
 import { Icon } from './icon';
 import { MediaFileRow } from './media-file-list';
 import { formatBytes } from './download-size';
+import { observeIntersection } from './window-appearance';
 import type { LocalSearchItem } from './search-sources';
 
 const shelves = ['videos', 'songs', 'books', 'photos'] as const;
@@ -41,9 +42,9 @@ function LocalStill({ file, photo }: { file: File; photo: boolean }) {
   useEffect(() => {
     const canvas = ref.current!;
     let release: (() => void) | undefined;
-    const observer = new IntersectionObserver(([entry]) => {
+    const stop = observeIntersection(canvas.parentElement!, entry => {
       release?.();
-      if (!entry?.isIntersecting) {
+      if (!entry.isIntersecting) {
         canvas.width = canvas.height = 0;
         canvas.hidden = true;
         return;
@@ -81,8 +82,7 @@ function LocalStill({ file, photo }: { file: File; photo: boolean }) {
       if (media instanceof HTMLVideoElement) { media.muted = true; media.playsInline = true; media.preload = 'auto'; }
       media.src = url;
     }, { rootMargin: '120px' });
-    observer.observe(canvas.parentElement!);
-    return () => { observer.disconnect(); release?.(); canvas.hidden = true; canvas.width = canvas.height = 0; };
+    return () => { stop(); release?.(); canvas.hidden = true; canvas.width = canvas.height = 0; };
   }, [file, photo]);
   return <canvas hidden ref={ref} aria-hidden="true" />;
 }

@@ -21,6 +21,16 @@ export function dialogHeight(dialog: HTMLElement) {
   return height;
 }
 
+/** A fast scroll can deliver both the old and new visibility of one element together. */
+export function observeIntersection(target: Element, update: (entry: IntersectionObserverEntry) => void, options?: IntersectionObserverInit) {
+  const observer = new IntersectionObserver(records => {
+    const latest = records.at(-1);
+    if (latest) update(latest);
+  }, options);
+  observer.observe(target);
+  return () => { observer.disconnect(); observer.takeRecords(); };
+}
+
 export function observeViewport(win: Window, resize: () => void) {
   const viewport = win.visualViewport;
   resize();

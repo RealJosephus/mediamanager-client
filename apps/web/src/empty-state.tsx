@@ -1,6 +1,7 @@
 import type { IconName } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useId, type ReactNode, type Ref } from 'react';
+import { revealFocused } from './gamepad-navigation';
 import { Icon } from './icon';
 
 export function InlineError({ id, children, role = 'alert' }: { id: string; children: ReactNode; role?: 'alert' | 'status' }) {
@@ -10,7 +11,11 @@ export function InlineError({ id, children, role = 'alert' }: { id: string; chil
 export function CatalogNotice({ message, messageId, pending, className, children, role = 'status' }: {
   message: ReactNode; messageId?: string; pending?: boolean; className?: string; children: ReactNode; role?: 'status' | 'alert';
 }) {
-  return <div role={role} className={className ? 'catalog-notice ' + className : 'catalog-notice'} aria-busy={pending}>
+  return <div role={role} className={className ? 'catalog-notice ' + className : 'catalog-notice'} aria-busy={pending}
+    onFocus={event => {
+      // Tab reveals just the button. Keep its description above the fixed navigation too.
+      if (event.target.matches(':focus-visible') && !event.target.closest('dialog')) revealFocused(event.target);
+    }}>
     <span id={messageId}>{message}</span>
     {children}
   </div>;

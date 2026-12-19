@@ -11,6 +11,7 @@ import type { SourceHomeView, SourceLibrarySort, SourceLibraryTab } from '@media
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CardButton, shapeOf, SkeletonCard, type CatalogActions } from './catalog-card';
 import { selectLibraryQuery } from './library-search';
+import { observeIntersection } from './window-appearance';
 import { RetryNotice } from './empty-state';
 import { SourceNotices } from './library-source-notices';
 import { CatalogRail, HomeHeading, moveAlongRow } from './catalog-rail';
@@ -302,11 +303,9 @@ export function LibraryHomeScreen(props: Props) {
   useEffect(() => {
     const media = matchMedia('(min-width: 1280px)');
     const change = () => setWide(media.matches);
-    const sentinel = root.current!;
-    const observer = new IntersectionObserver(([entry]) => setScrolled(!!entry && entry.boundingClientRect.top < 0));
-    observer.observe(sentinel);
+    const stop = observeIntersection(root.current!, entry => setScrolled(entry.boundingClientRect.top < 0));
     media.addEventListener('change', change);
-    return () => { observer.disconnect(); media.removeEventListener('change', change); };
+    return () => { stop(); media.removeEventListener('change', change); };
   }, []);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
