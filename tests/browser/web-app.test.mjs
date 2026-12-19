@@ -1147,6 +1147,8 @@ test('native direct playback switches only confirmed manifest tracks and retains
   await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
   await openPanel(page, 'quality');
   const group = page.getByRole('group', { name: 'Quality' });
+  await page.getByRole('heading', { name: 'Quality', exact: true }).waitFor();
+  assert.equal(await group.locator('legend:visible').count(), 0);
   await chooseTrack(group, '360p · 500 kbps');
   await page.getByRole('alert').filter({ hasText: 'The selected track could not be updated.' }).waitFor();
   await group.getByRole('button', { name: /Auto \(ABR\)/ }).waitFor();
@@ -2036,7 +2038,7 @@ test('switches native tracks by kind and discards late results after reopening t
   await page.getByRole('button', { name: 'Subtitle track Replacement' }).waitFor();
   await page.evaluate(() => window.releaseTracks());
   assert.equal(await page.getByRole('button', { name: /Audio track/ }).count(), 0);
-  assert.equal(await page.locator('.single-audio-track bdi').innerText(), 'Original · English');
+  assert.equal(await page.locator('.static-track bdi').innerText(), 'Original · English');
   assert.equal(await slider.getAttribute('aria-valuetext'), '0:04 of 0:12, New chapter');
   await closePanel(page);
   await page.evaluate(() => { window.trackRevision = 3; });
@@ -2678,6 +2680,21 @@ test('positions bitmap and styled subtitles inside an anamorphic software pictur
       t.diagnostic(JSON.stringify(geometry));
     }
   }
+  await closePanel(page);
+  await page.getByRole('button', { name: 'Stop playback' }).click();
+
+  // The same PGS stream embedded in Matroska has no renderer in this engine.
+  const embedded = join(directory, 'Embedded.mkv');
+  execFileSync('ffmpeg', ['-v', 'error', '-i', join(directory, 'Film.mp4'), '-i', join(directory, 'Film.en.sup'),
+    '-map', '0:v:0', '-map', '1:s:0', '-c', 'copy', embedded]);
+  await page.getByLabel('Media files').setInputFiles(embedded);
+  await page.locator('.osd-title').getByRole('heading', { name: 'Embedded.mkv', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Start playback' }).click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await openPanel(page, 'tracks');
+  const tracks = page.locator('.player-drawer [data-group=tracks]');
+  await tracks.getByText('Subtitle unavailable', { exact: true }).waitFor();
+  assert.equal(await tracks.locator('.choice-trigger, .track-delay').count(), 0);
   await closePanel(page);
   await page.getByRole('button', { name: 'Stop playback' }).click();
 });

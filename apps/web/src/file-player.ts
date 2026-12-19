@@ -193,11 +193,14 @@ function engineCaptions(player: EnginePlayer, host: HTMLElement): FilePlayback['
   if (!subtitles.length) return;
   const layout = (id: number) => host.toggleAttribute('data-plain-captions',
     subtitles.some(stream => stream.id === id && !stream.styledSubtitle));
-  layout(player.getSelectedSubtitleStreamId());
+  // The demuxer can enumerate tracks without a subtitle renderer. Turning captions
+  // off keeps the selected stream ID, whereas a missing renderer starts at -1.
+  const initial = player.getSelectedSubtitleStreamId();
+  layout(initial);
   let enabled = true;
   let desiredDelay = player.getSubtitleDelay();
   return {
-    tracks: subtitles.map(s => ({ id: s.id, index: s.index, styled: s.styledSubtitle,
+    tracks: initial === -1 ? [] : subtitles.map(s => ({ id: s.id, index: s.index, styled: s.styledSubtitle,
       language: typeof s.metadata.language === 'string' ? s.metadata.language : undefined, get label() {
       return String(s.metadata.title || mediaLanguageName(s.metadata.language) || t('player:numberedTrack', { number: s.id + 1 }));
     } })),
@@ -216,7 +219,10 @@ function engineCaptions(player: EnginePlayer, host: HTMLElement): FilePlayback['
     },
     async select(id) {
       if (enabled && id !== -1 && player.getSelectedSubtitleStreamId() === id) return;
-      if (id !== -1 && player.getSelectedSubtitleStreamId() !== id) await player.selectSubtitle(id);
+      if (id !== -1 && player.getSelectedSubtitleStreamId() !== id) {
+        await player.selectSubtitle(id);
+        if (player.getSelectedSubtitleStreamId() !== id) throw Error(t('player:subtitleUnavailable'));
+      }
       enabled = id !== -1;
       if (enabled && desiredDelay !== player.getSubtitleDelay()) player.setSubtitleDelay(desiredDelay);
       await player.setSubtitleEnable(enabled);
@@ -491,12 +497,11 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   async function playHybrid(Engine: EngineConstructor, audio: AssociatedAudioFile<EngineInput>,
     prepared?: { host: HTMLDivElement; player: EnginePlayer; audioIndex?: number }): Promise<FilePlayback> {
     adoptPreparedAudioContext(Engine);
-    const choices = prepared && engineCaptions(prepared.player, prepared.host);
     const volumes = new Map<EnginePlayer, number>();
     let opening = true;
     const hybrid = await openHybridPlayback({ container: surface, presentationContainer: stage, video: input, audio, libraryAudio: media.libraryAudio, loadOptions, signal,
       groupTransport: media.groupTransport, startAtMs,
-      preparedVideo: prepared && { ...prepared, subtitles: Boolean(choices) },
+      preparedVideo: prepared && { ...prepared, subtitles: prepared.player.getStreams().some(s => s.mediaType === 'Subtitle') },
       metadata: { title }, createPlayer: options => {
         const player = new Engine({ ...options, ...software, wasmBaseUrl: engineBase.href.replace(/\/$/, '') });
         if ((media.groupTransport || media.startPaused) && opening) { volumes.set(player, player.getVolume()); player.setVolume(0); }
@@ -527,7 +532,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         const lifetime = AbortSignal.any([filterLife.signal, visual.signal]);
         return { video, shaderTarget: webShaderTarget(video, lifetime), maskSource: browserMaskSource(video, lifetime) };
       };
-      if (!choices) releaseText = attachVideoTextTracks(video, textTracks);
+      const choices = prepared && engineCaptions(prepared.player, prepared.host);
+      if (!choices?.tracks.length) releaseText = attachVideoTextTracks(video, textTracks);
       const audioTracks = { tracks: hybrid.tracks, selected: () => selected,
         async select(id: number) { await hybrid.selectAudio(id); selected = id; }, delay: hybrid.setAudioDelay };
       const filterTarget = browserPlaybackFilters({ video, pcm: hybrid.getPcmOutput, lifetime: filterLife.signal });
@@ -546,7 +552,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         loadSubtitleFonts: fontLoader(() => hybrid.getVideoStreams()), statistics() {
         return { ...surfaceStatistics(video, t('player:companionAudio')), ...hybrid.getPlaybackPaths(), syncErrorMs: hybrid.getSyncErrorMs(),
           audioTrack: selectedAudioLabel(audioTracks) };
-      }, captions: choices ?? videoCaptions(video, signal), audio: audioTracks,
+      }, captions: choices?.tracks.length ? choices : videoCaptions(video, signal) ?? choices, audio: audioTracks,
         play: () => hybrid.play(selected), pause: hybrid.pause, seek: hybrid.seek, setImmersive: hybrid.setImmersive,
         state: () => ({ time: video.currentTime, duration: hybrid.duration(), paused: video.paused, ended: video.ended }) };
     } catch (error) { await destroy(); throw error; }

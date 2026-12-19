@@ -20,8 +20,7 @@ export function PlaybackQuality({ options, selected, renditions, audioOnly, disa
   const choices = menu.options.map(entry => ({ value: entry.id, label: qualityLabel(entry, t) }));
   if (!choices.length) return null;
   const label = t((audioOnly ? audioPanels : playerPanels).quality.label);
-  return <fieldset className={audioOnly ? undefined : 'audio-options'} disabled={disabled} aria-label={audioOnly ? label : undefined}>
-    {!audioOnly && <legend>{label}</legend>}
+  return <fieldset className={audioOnly ? undefined : 'audio-options'} disabled={disabled} aria-label={label}>
     {choices.length === 1 ? <span className="quality-static">
       {audioOnly && <span>{label}</span>}{choices[0]!.label}<Icon name="check" size={16} />
     </span> :

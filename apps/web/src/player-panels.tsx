@@ -147,7 +147,7 @@ export function PlayerPanels(props: Props) {
     if (active !== 'settings') return;
     const root = drawer.current!;
     const refresh = () => {
-      const tracks = [...root.querySelectorAll('[data-group=tracks] .track-group :is(.choice-trigger span[dir], .single-audio-track bdi)')];
+      const tracks = [...root.querySelectorAll('[data-group=tracks] .track-group :is(.choice-trigger span[dir], .static-track bdi)')];
       const toggle = root.querySelector('[data-group=comments] [role=switch]');
       const quality = root.querySelector('[data-group=quality] :is(.choice-trigger span[dir],fieldset > span)');
       setValues({

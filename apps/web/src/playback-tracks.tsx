@@ -37,13 +37,17 @@ export function PlaybackTrackMenu({ kind, tracks, value, disabled, off = -1, onC
     choices={audio ? choices : [{ value: off, label: t('common:off') }, ...choices]} />;
 }
 
+function StaticTrack({ icon, label, value }: { icon: 'volume' | 'subtitles'; label?: string; value: string }) {
+  return <div className="static-track">
+    <Icon name={icon} size={18} />{label && <span>{label}</span>}
+    <bdi dir="auto">{value}</bdi>
+  </div>;
+}
+
 export function SingleAudioTrack({ track }: { track: { title?: string | null; language?: string | null } }) {
   const t = useMessages();
   const language = !track.title?.trim() && mediaLanguageName(track.language);
-  return <div className="single-audio-track">
-    <Icon name="volume" size={18} /><span>{t('player:audioTrack')}</span>
-    <bdi dir="auto">{language || mediaTrackLabel(track, 1)}</bdi>
-  </div>;
+  return <StaticTrack icon="volume" label={t('player:audioTrack')} value={language || mediaTrackLabel(track, 1)} />;
 }
 
 export function AudioTracks({ audio, single, labels, select, delay, onDelay, more, disabled }: {
@@ -81,6 +85,9 @@ export function SubtitleTracks({ captions, labels, select, delay, onDelay, tempo
   onDelay(value: number): void;
 }) {
   const t = useMessages();
+  if (!captions.tracks.length) return <div className="track-group">
+    <StaticTrack icon="subtitles" value={t('player:subtitleUnavailable')} />
+  </div>;
   return <fieldset className="audio-options track-group" aria-label={t('player:subtitles')}>
     <PlaybackTrackMenu kind="subtitle" value={captions.selected()}
       tracks={captions.tracks.map(track => {
