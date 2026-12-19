@@ -574,7 +574,8 @@ dialog.modal.home-settings[open] { display: flex; flex-direction: column; }
 .card-actions[aria-expanded=true]::before { background: var(--mm-surface-3); }
 dialog.anchored-popover.card-menu { padding: 0; }
 .anchored-popover.card-menu[open] .anchored-popover-head {
-  position: relative; justify-content: start; min-height: 72px; padding: 0; gap: var(--mm-space-md);
+  --thumb-height: 72px;
+  position: relative; justify-content: start; min-height: var(--thumb-height); padding: 0; gap: var(--mm-space-md);
   margin-block-end: calc(2 * var(--mm-space-sm) + 1px);
 }
 .card-menu .anchored-popover-head::after {
@@ -591,7 +592,7 @@ dialog.anchored-popover.card-menu { padding: 0; }
   position: relative;
   display: grid;
   place-items: center;
-  width: 48px;
+  width: calc(var(--thumb-height) * 2 / 3);
   align-self: stretch;
   border-end-end-radius: var(--mm-radius-md);
   flex: none;
@@ -600,10 +601,10 @@ dialog.anchored-popover.card-menu { padding: 0; }
   color: var(--mm-ink-secondary);
 }
 .card-menu-thumb[data-thumb-shape="landscape"] {
-  width: 35%;
+  width: min(35%, calc(var(--thumb-height) * 16 / 9));
 }
 .card-menu-thumb[data-thumb-shape="square"] {
-  width: 72px;
+  width: var(--thumb-height);
 }
 .card-menu-thumb img {
   position: absolute;
@@ -621,11 +622,10 @@ dialog.anchored-popover.card-menu { padding: 0; }
   color: var(--mm-ink-secondary); font-size: 13px; font-weight: 400; line-height: 1.32;
 }
 .anchored-popover.card-menu[data-short] .anchored-popover-head {
-  min-height: 48px; margin-block-end: calc(2 * var(--mm-space-xs) + 1px);
+  --thumb-height: 48px;
+  margin-block-end: calc(2 * var(--mm-space-xs) + 1px);
 }
 .card-menu[data-short] .anchored-popover-head::after { inset-block-start: calc(100% + var(--mm-space-xs)); }
-.card-menu[data-short] .card-menu-thumb[data-thumb-shape=poster] { width: 32px; }
-.card-menu[data-short] .card-menu-thumb[data-thumb-shape=square] { width: 48px; }
 .card-menu[data-short] .anchored-popover-head > span:last-child { padding-block: var(--mm-space-xs); }
 .card-menu[data-short] .anchored-popover-head :is(bdi, small) { -webkit-line-clamp: 1; }
 .card-shortcuts { display: none; }

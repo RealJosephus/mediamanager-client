@@ -1,7 +1,7 @@
 import { canAddToList, type AddToPlaylist } from '@mediamanager/app-state/playlists';
 import { cardOpenLabel, catalogEmpty, folderItemCount } from '@mediamanager/app-state/catalog';
 import { accountChoices, type SourceName, type SourceBadge as Badge } from '@mediamanager/app-state/accounts';
-import { artwork, cardBadge, cardIcon, cardKey, libraryKindIcon, musicSource, type CatalogCard } from '@mediamanager/app-state/home';
+import { artwork, cardBadge, cardIcon, cardKey, libraryKindIcon, musicSource, thumbnailShape, type CatalogCard } from '@mediamanager/app-state/home';
 import { mediaHeading, remainingTime } from '@mediamanager/app-state/video';
 import { sourceBadgeCells, type IconName } from '@mediamanager/design-tokens';
 import { isPersonalMediaSlot } from '@mediamanager/host-core';
@@ -339,7 +339,7 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
       <AnchoredPopover
         title={title}
         header={<>
-          <span className="card-menu-thumb" data-thumb-shape={lib || artworkShape === 'banner' ? 'landscape' : artworkShape} aria-hidden="true">
+          <span className="card-menu-thumb" data-thumb-shape={lib ? 'landscape' : thumbnailShape(artworkShape)} aria-hidden="true">
             <MediaImage variant="micro" decoding="sync" src={broken === url ? undefined : url} onError={() => setBroken(url)}
               fallback={<Icon size={18} name={icon} />} />
           </span>

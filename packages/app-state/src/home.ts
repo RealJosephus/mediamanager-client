@@ -27,8 +27,13 @@ export const cardIcon: Record<SourceCardKind, IconName> = {
   recording: 'tv', genre: 'grid', tag: 'bookmark', studio: 'building', person: 'user', author: 'user',
 };
 
+/** Banners and list rows use the same wide artwork as landscape cards. */
+export function thumbnailShape(shape: SourceCardShape) {
+  return shape === 'poster' || shape === 'square' ? shape : 'landscape';
+}
+
 export function artwork(card: SourceMediaCard, shape: SourceCardShape) {
-  return shape === 'poster' || shape === 'square' ? card.posterUrl ?? card.thumbUrl : card.thumbUrl ?? card.backdropUrl ?? card.posterUrl;
+  return thumbnailShape(shape) === 'landscape' ? card.thumbUrl ?? card.backdropUrl ?? card.posterUrl : card.posterUrl ?? card.thumbUrl;
 }
 
 export type HomeClient = Pick<Hub, 'photo' | 'presentation' | 'fetchPage' | 'homeStructure' | 'searchCatalog' | 'recordSearch' | 'libraryPage' | 'homeEditor'

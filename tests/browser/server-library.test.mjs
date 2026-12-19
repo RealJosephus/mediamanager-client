@@ -3046,6 +3046,8 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   await posters.nth(19).locator('.card-actions').click();
   const actions = page.locator('.card-menu[open] [data-scroll]');
   await actions.locator('button:focus').waitFor();
+  const menuThumb = page.locator('.card-menu[open] .card-menu-thumb');
+  assert.ok(await menuThumb.evaluate(node => node.offsetWidth < node.offsetHeight), 'A compact poster retains its portrait cover');
   assert.ok(await actions.evaluate(list => list.scrollHeight <= list.clientHeight + 1));
   await page.keyboard.press('End');
   await actions.getByRole('button', { name: 'Add to playlist' }).and(page.locator(':focus')).waitFor();
@@ -3102,6 +3104,9 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   await button('Card size Medium').click();
   await page.getByRole('option', { name: 'Small', exact: true }).click();
   await checkListHeight();
+  await page.keyboard.press('Escape');
+  await posters.first().locator('.card-actions').click();
+  assert.ok(await menuThumb.evaluate(node => node.offsetWidth > node.offsetHeight), 'A list row retains its wide thumbnail');
   await page.keyboard.press('Escape');
   await tabs.getByRole('button', { name: 'Upcoming', exact: true }).click();
   await page.locator('.catalog-grid [data-shape=landscape] .episode-caption').waitFor();
