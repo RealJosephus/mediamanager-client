@@ -282,6 +282,7 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 .address-bookmarks { display: flex; align-items: center; gap: var(--mm-space-sm); }
 .address-bookmarks + [role=listbox] .address-matches:first-child { margin-block-start: var(--mm-space-xs); }
 .address-matches small { font-size: 13px; margin-block-start: 4px; color: var(--mm-ink-secondary); font-weight: 400; }
+.workspace .space-sheet:focus { outline: none; }
 .workspace .space-sheet {
   position: fixed; width: min(100%, 440px); inset-inline-end: 0; inset-inline-start: auto; max-width: none; height: var(--visible-height);
   max-height: var(--visible-height); overflow: hidden; overscroll-behavior: contain; margin: 0; border: 0;
@@ -494,7 +495,7 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
   .workspace .space-bar { padding: 0 4px; }
   .workspace .space-bar button:not(.address-capsule, :where(.address-editor *)) { width: 44px; height: 44px; }
   /* Let the draft use the leading slots. Keep the tab switcher available while editing. */
-  .workspace .space-bar[data-start]:has(input:not(:placeholder-shown)) > :is(.space-home, [data-symbol=home]) { display: none; }
+  .workspace .space-bar[data-start]:has(.address-clear) > :is(.space-home, [data-symbol=home]) { display: none; }
   .workspace .space-bar button.address-capsule::after { content: ''; position: absolute; inset: -6px 0; }
   .workspace .space-bar[data-mode=site-workspace] { height: 48px; }
   .space-bar[data-loading=true]::after { inset-block: 0 auto; }
@@ -502,7 +503,7 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
   .workspace .space-sheet input, .workspace .space-find input { font-size: 16px; }
 }
 @media (max-width: 339px) {
-  .workspace .space-bar[data-start]:has(input:not(:placeholder-shown)) > [data-symbol=tabs] ~ .space-more { display: none; }
+  .workspace .space-bar[data-start]:has(.address-clear) > [data-symbol=tabs] ~ .space-more { display: none; }
 }
 @media (max-width: 360px) {
   .workspace .space-bar[data-mode=browser], .workspace .space-find { gap: 0; }

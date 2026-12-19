@@ -83,11 +83,21 @@ export function useCenteredCurrentFocus(open: boolean, listRef: RefObject<HTMLEl
   }, [open, listRef, depKey, filtering]);
 }
 
-const menuRows = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab,.library-drawer button,.panel-chapters button,.media-list .member):enabled, .library-drawer summary';
+const menuRows = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab,.library-drawer button,.panel-chapters button,' +
+  '.media-list .member,.space-grid > button,.recent-split button,.recent-restore):enabled, .library-drawer summary';
+
+function menuItems(menu: HTMLElement) {
+  return [...menu.querySelectorAll<HTMLElement>(menuRows)].filter(item => item.getClientRects().length);
+}
+
+export function focusMenuEdge(menu: HTMLElement, edge: 'first' | 'last') {
+  const item = menuItems(menu).at(edge === 'first' ? 0 : -1);
+  if (item) focusAndReveal(item);
+}
 
 // Keep Enter on the row the mouse actually moved to. A stationary pointer
 // must not take focus back when the keyboard scrolls a menu underneath it.
-function followMenuPointer(event: PointerEvent<HTMLElement>) {
+export function followMenuPointer(event: PointerEvent<HTMLElement>) {
   if (event.pointerType !== 'mouse' || event.buttons || isStationaryPointer(event.nativeEvent)) return;
   const selector = menuRows + ', button:is([role=option],.scope-filter-actions button,.search-filter-options button,.alphabet-grid button):enabled';
   const item = (event.target as Element).closest<HTMLElement>(selector);
@@ -100,12 +110,13 @@ function followMenuPointer(event: PointerEvent<HTMLElement>) {
 export function moveMenuFocus(event: KeyboardEvent<HTMLElement>) {
   if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
       !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) ||
-      !(event.target instanceof HTMLElement) || !event.target.matches(menuRows)) return;
-  const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>(menuRows)].filter(item => item.getClientRects().length);
-  const index = buttons.findIndex(button => button === event.target);
-  if (index < 0) return;
+      !(event.target instanceof HTMLElement) || event.target !== event.currentTarget && !event.target.matches(menuRows)) return;
+  const buttons = menuItems(event.currentTarget);
+  if (!buttons.length) return;
+  const index = buttons.indexOf(event.target);
+  if (index < 0 && event.target !== event.currentTarget) return;
   event.preventDefault(); event.stopPropagation();
-  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
+  const next = event.key === 'Home' ? 0 : event.key === 'End' || index < 0 && event.key === 'ArrowUp' ? buttons.length - 1 :
     (index + (event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length;
   focusAndReveal(buttons[next]!);
 }

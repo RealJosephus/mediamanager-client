@@ -7,7 +7,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Reac
 import { createPortal } from 'react-dom';
 import { FolioSymbol } from './brand';
 import { Icon } from './icon';
-import { ChoiceMenu } from './selection-controls';
+import { ChoiceMenu, focusMenuEdge, followMenuPointer, moveMenuFocus } from './selection-controls';
 import { anchorPanel, observePanelSize, observeScrollEdges } from './anchored-panel';
 import { BrowserSettings } from './browser-settings';
 import { BrowserTabs } from './browser-tabs';
@@ -43,7 +43,10 @@ function Action({ item, run, text, label, trigger, expanded }: {
     aria-haspopup={trigger ? 'dialog' : undefined} aria-expanded={expanded}
     data-emphasis={item.emphasis || undefined} data-danger={item.danger || undefined} aria-description={item.disabledReason} data-symbol={icon}
     role={toggle ? item.input : undefined} aria-checked={toggle ? item.pressed : undefined}
-    aria-pressed={!toggle ? item.pressed : undefined} disabled={item.disabled} onClick={() => void run(item)}>
+    aria-pressed={!toggle ? item.pressed : undefined} disabled={item.disabled} onClick={event => {
+      if (trigger) event.currentTarget.focus({ preventScroll: true });
+      void run(item);
+    }}>
     {icon && (icon !== 'tabs' || item.badge === undefined) && <Icon name={icon} />}
     {item.badge !== undefined && <span className="space-badge" aria-hidden="true">{item.badge}</span>}
     {(text || !icon) && <span>{name}</span>}
@@ -54,18 +57,22 @@ function Action({ item, run, text, label, trigger, expanded }: {
   </button>;
 }
 
-export function Sheet({ title, children, close, suspended, error, guard, anchor, hideHeader, headerAction, footer, back }: {
+type MenuFocus = 'panel' | 'first' | 'last';
+
+export function Sheet({ title, children, close, suspended, error, guard, anchor, hideHeader, headerAction, footer, back, menuFocus, placement }: {
   title: string; children: ReactNode; close(): void; suspended: boolean; error?: string; guard?: boolean;
   anchor?: RefObject<HTMLElement | null>;
   hideHeader?: boolean;
   headerAction?: ReactNode;
   footer?: ReactNode;
   back?: boolean;
+  menuFocus?: MenuFocus;
+  placement?: 'compact' | 'tabs' | 'toolbar';
 }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId();
   const dirty = useRef(false), [discard, ask] = useState(false);
   const dismiss = () => (guard && dirty.current) || ref.current?.querySelector('.filter-settings[data-edited]') ? ask(true) : close();
-  useModal(ref, undefined, !suspended, 'drawer');
+  useModal(ref, anchor, !suspended, 'drawer');
   // Only soften the edge of a long menu when more actions lie beyond it.
   const hasFooter = !!footer;
   useLayoutEffect(() => {
@@ -78,11 +85,18 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
     const node = ref.current!;
     if (!suspended) {
       const field = node.querySelector<HTMLInputElement | HTMLTextAreaElement>('input[autofocus], textarea[autofocus], .address-editor input, .bookmark-editor input, .browser-filter input');
-      if (!field?.closest('.browser-filter') || !matchMedia('(pointer: coarse)').matches) {
-        field?.focus(); field?.select();
+      const touch = matchMedia('(pointer: coarse)').matches && !document.documentElement.hasAttribute('data-gamepad');
+      if (field && (!field.closest('.browser-filter') || !touch)) {
+        field.focus(); field.select();
+      } else if (touch && node.querySelector(':scope > header > button:focus')) {
+        node.focus({ preventScroll: true });
       }
     }
-    if (anchor?.current && !suspended) {
+  }, [suspended]);
+  // The tabs and navigation rows reuse the same refs, but mount different buttons.
+  useLayoutEffect(() => {
+    const node = ref.current!;
+    if (anchor?.current && placement !== 'compact' && !suspended) {
       node.dataset.anchored = 'true';
       node.dataset.sheet = 'false';
       const release = anchorPanel(node, anchor.current, {
@@ -91,9 +105,16 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
       return () => { release(); delete node.dataset.anchored; };
     }
     return fitDialog(node, 640);
-  }, [suspended, anchor]);
+  }, [suspended, anchor, placement]);
+  useLayoutEffect(() => {
+    if (suspended || !menuFocus) return;
+    // WebKit can paint the first command as selected after a tap.
+    if (menuFocus === 'panel') ref.current?.focus({ preventScroll: true });
+    else focusMenuEdge(ref.current!, menuFocus);
+  }, [menuFocus, suspended]);
   return <dialog ref={ref} aria-labelledby={hideHeader ? undefined : id} aria-label={hideHeader ? title : undefined}
     aria-modal="true" className="space-sheet"
+    onKeyDown={moveMenuFocus} onPointerMove={followMenuPointer}
     data-address-editor={hideHeader || undefined} onClickCapture={event => {
       if (guard && dirty.current && (event.target as Element).closest('[data-dismiss]')) {
         event.preventDefault(); event.stopPropagation(); ask(true);
@@ -170,6 +191,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
   const showResults = !!(shortcuts?.length || privateNotice && landing || error || folders.length || results.length || records.notice);
   // Keep the input in the toolbar. On phones the list needs the full page width even while typing.
   const destination = landing || mobile ? startPage : undefined;
+  const showActions = !mobile || !dismissed;
   useLayoutEffect(() => {
     const node = input.current!;
     // Arrow keys belong to the tab strip even when a new tab page mounts.
@@ -182,20 +204,24 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
   }, [drafts, draft, tabId]);
   useEffect(() => {
     if (!inline || drafts && (start || busy)) return;
+    // Wait until a tap lands before bringing back the buttons next to a narrow address field.
+    const pointer = mobile && drafts ? 'click' : 'pointerdown';
     const outside = (event: Event) => {
-      if (!(event.target instanceof Element) || event.target.closest('.address-editor.inline, .space-start .address-suggestions')) return;
+      if (!(event.target instanceof Element) || event.target.closest('.address-editor.inline')) return;
+      if (event.target.closest('.space-start .address-suggestions') && !event.target.matches('.address-scroll, .address-suggestions')) return;
+      if (mobile && event.type === 'focusin' && event.target.closest('.space-bar')) return;
       if (!drafts) return done();
       setHighlight(undefined);
       dismiss(true);
       if (error) clearError();
     };
-    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener(pointer, outside, true);
     document.addEventListener('focusin', outside, true);
     return () => {
-      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener(pointer, outside, true);
       document.removeEventListener('focusin', outside, true);
     };
-  }, [inline, drafts, start, busy, error, clearError, done]);
+  }, [inline, drafts, start, mobile, busy, error, clearError, done]);
   useLayoutEffect(() => {
     const panel = suggestions.current?.parentElement;
     const trigger = input.current?.closest<HTMLElement>('.address-field');
@@ -287,9 +313,9 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
           setHighlight(results[next]?.id);
         }}
         onInput={event => update(event.currentTarget)} />
-      {value && <button className="address-clear" type="button" disabled={busy} aria-label={localText('catalog:clear')}
+      {showActions && value && <button className="address-clear" type="button" disabled={busy} aria-label={localText('catalog:clear')}
         onClick={() => { replace(''); input.current?.focus(); }}><Icon name="close" size={18} /></button>}
-      {!!value.trim() && (!meta || value !== meta.fullUrl || active >= 0) && <button className="workspace-submit" aria-label={form.submit.label} title={form.submit.label} type="submit" disabled={busy}>
+      {showActions && !!value.trim() && (!meta || value !== meta.fullUrl || active >= 0) && <button className="workspace-submit" aria-label={form.submit.label} title={form.submit.label} type="submit" disabled={busy}>
         <Icon name="forward" size={19} /></button>}
       </div>
     </form>
@@ -412,6 +438,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const ui = snapshot.controls!, meta = chrome.omnibox;
   const shell = useShellActions();
   const [overlay, show] = useState<'more' | 'address' | 'recent' | 'recentMore' | 'scripts' | 'scriptsMore' | 'shield'>();
+  const [moreFocus, setMoreFocus] = useState<MenuFocus>('first');
   const scriptTrigger = useRef<HTMLButtonElement>(null);
   const shieldTrigger = useRef<HTMLButtonElement>(null);
   const bookmarkTrigger = useRef<HTMLButtonElement>(null);
@@ -439,6 +466,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const windowed = useWindowCaption() && chrome.mode === 'browser';
   const desktop = available >= 1024 || windowed, mobile = !windowed && available < 640;
   const tabs = desktop && chrome.tabs;
+  const sheet = { suspended, placement: mobile ? 'compact' : tabs ? 'tabs' : 'toolbar' } as const;
   const more = useRef<HTMLButtonElement>(null);
   const tabMenu = useRef<HTMLButtonElement>(null), profileMenu = useRef<HTMLButtonElement>(null);
   const editButton = useRef<HTMLButtonElement>(null), [inline, setInline] = useState(false);
@@ -556,6 +584,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const tabButton = primary.find(item => item.icon === 'tabs');
   const secondary = desktop && available >= 640;
   const switchingTabs = chrome.activeSheet === 'tabs' && chrome.tabs;
+  const tabSwitcher = tabButton && <Action item={tabButton} trigger={tabMenu} expanded={!!switchingTabs} run={action} />;
   const settingsAction = chrome.overflowSections.flatMap(group => group.actions).find(item => item.id === 'settings');
   const anchor = switchingTabs && tabButton ? tabMenu :
     chrome.activeSheet === 'bookmark-editor' && !mobile ? bookmarkOrigin :
@@ -573,7 +602,14 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       : null}
   </WorkspaceHome>;
   const overflow = <button ref={more} type="button" aria-label={localText('workspace:more')} aria-haspopup="dialog"
-    aria-expanded={overlay === 'more'} className="space-more" onClick={() => show('more')}>
+    aria-expanded={overlay === 'more'} className="space-more" onClick={event => {
+      event.currentTarget.focus({ preventScroll: true });
+      setMoreFocus(event.detail ? 'panel' : 'first'); show('more');
+    }} onKeyDown={event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      setMoreFocus(event.key === 'ArrowUp' ? 'last' : 'first'); show('more');
+    }}>
     <Icon name="more" />{!tabButton && !!snapshot.tabs.length && isBrowser && <span className="space-badge">{snapshot.tabs.length}</span>}
   </button>;
   useEffect(() => {
@@ -691,7 +727,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       <BrowserTabs chrome={chrome} snapshot={snapshot} run={action} />
       {chrome.newTab && <Action item={chrome.newTab} run={action} />}
       <div className="browser-tab-end">
-      {tabButton && <Action item={tabButton} trigger={tabMenu} expanded={!!switchingTabs} run={action} />}
+      {tabSwitcher}
       {privateWindow && <span className="browser-private"><Icon name="incognito" size={17} /><bdi>{localText('workspace:privateMode')}</bdi></span>}
       {chrome.reopenTab && !chrome.reopenTab.disabled && <button className="browser-reopen" type="button" ref={reopenButton}
         aria-label={chrome.reopenTab.label} aria-haspopup={recent ? 'dialog' : undefined} aria-expanded={recent ? overlay === 'recent' : undefined}
@@ -755,7 +791,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         trigger={item.id === 'pageScripts' ? scriptTrigger : undefined} expanded={item.id === 'pageScripts' ? overlay === 'scripts' : undefined} />)}
       {profile?.ephemeral && !tabs && <span className="browser-private" title={localText('workspace:privateMode')}>
         <Icon name="incognito" size={18} /><span className="sr-only">{localText('workspace:privateMode')}</span></span>}
-      {tabButton && !tabs && <Action item={tabButton} trigger={tabMenu} expanded={chrome.activeSheet === 'tabs'} run={action} />}
+      {!tabs && tabSwitcher}
       {!tabs && overflow}
     </div>
     {prefs?.bar.pressed && ui.primary && <nav className="bookmark-bar" aria-label={prefs.bar.label}>
@@ -782,14 +818,14 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         <div className="workspace-surface" aria-label={page?.title || page?.url} aria-busy={!!page?.loading} ref={viewport} />}
     {error && !overlay && !inline && !start && (!manage || child) && <p role="alert">{error}</p>}
     {overlay === 'address' && !start && <Sheet hideHeader title={meta ? localText('workspace:addressSearch') : chrome.title} close={stopEditing}
-      suspended={suspended}>{editor}</Sheet>}
-    {overlay === 'shield' && shield && <Sheet title={meta?.displayHost || chrome.title} suspended={suspended}
-      anchor={mobile ? undefined : shieldTrigger} close={() => show(undefined)} error={error}
+      {...sheet}>{editor}</Sheet>}
+    {overlay === 'shield' && shield && <Sheet title={meta?.displayHost || chrome.title} {...sheet}
+      anchor={shieldTrigger} close={() => show(undefined)} error={error}
       footer={shieldSettings && <Action item={shieldSettings} run={action} text />}>
       <div className="space-grid"><Action item={shield} text run={run} /></div>
     </Sheet>}
-    {scriptOpen && chrome.scriptMenu && <Sheet title={chrome.scriptMenu.title} suspended={suspended} back={overlay === 'scriptsMore'}
-      anchor={mobile ? undefined : overlay === 'scriptsMore' ? more : scriptTrigger} error={error}
+    {scriptOpen && chrome.scriptMenu && <Sheet title={chrome.scriptMenu.title} {...sheet} back={overlay === 'scriptsMore'}
+      anchor={overlay === 'scriptsMore' ? more : scriptTrigger} error={error}
       close={() => show(overlay === 'scriptsMore' ? 'more' : undefined)}
       footer={<Action item={chrome.scriptMenu.manage} text run={action} />}>
       <div className="space-grid"><Action item={chrome.scriptMenu.master} text run={toggleScript} /></div>
@@ -797,7 +833,8 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         {chrome.scriptMenu.items.map(item => <Action key={String(item.payload?.id)} item={item} text run={toggleScript} />)}
       </section>
     </Sheet>}
-    {overlay === 'more' && <Sheet title={meta?.displayHost || chrome.title} anchor={mobile ? undefined : more} close={() => show(undefined)} suspended={suspended}
+    {overlay === 'more' && <Sheet title={meta?.displayHost || chrome.title} anchor={more} close={() => show(undefined)} {...sheet}
+      menuFocus={moreFocus}
       footer={settingsAction && <Action item={settingsAction} run={action} text />}>
       {chrome.siteActions?.length ? <div className="space-grid space-site-actions">
         {chrome.siteActions.map(item => <Action key={item.id} item={item} run={action} text />)}
@@ -820,19 +857,11 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         <button onClick={leave}><Icon name="home" />{homeLabel}</button>
       </div>}
     </Sheet>}
-    {recentOpen && recent && <Sheet title={recent.title} suspended={suspended} back={overlay === 'recentMore'}
-      anchor={mobile ? undefined : overlay === 'recent' && tabs ? reopenButton : more}
+    {recentOpen && recent && <Sheet title={recent.title} {...sheet} back={overlay === 'recentMore'}
+      anchor={overlay === 'recent' && tabs ? reopenButton : more}
       close={() => show(overlay === 'recentMore' ? 'more' : undefined)}
       footer={recent.restoreAll && <Action item={recent.restoreAll} text run={action} />}>
-      <div className="space-grid recent-tabs" onKeyDown={event => {
-        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-        if ((event.target as Element).closest('.record-actions')) return;
-        const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('.recent-restore')];
-        const index = rows.indexOf(event.target as HTMLButtonElement);
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 :
-          (index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
-        event.preventDefault(); rows[next]?.focus();
-      }}>
+      <div className="space-grid recent-tabs">
         {recent.items.map(({ key, restore, site, remove }) => <RecordMenu key={key} className="recent-item"
           name={restore.label} actions={remove ? [{ ...restore, label: chrome.reopenTab!.label, icon: 'reopen' }, remove] : []}
           run={item => item === remove ? run(item) : action(item)}>
@@ -843,7 +872,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         </button></RecordMenu>)}
       </div>
     </Sheet>}
-    {manage && !child && ui.panel && <Sheet key={chrome.activeSheet} title={ui.panel.title} suspended={suspended} error={error} anchor={mobile ? undefined : anchor} back={!anchor || mobile}
+    {manage && !child && ui.panel && <Sheet key={chrome.activeSheet} title={ui.panel.title} {...sheet} error={error} anchor={anchor} back={!anchor || mobile}
       headerAction={switchingTabs && chrome.newTab ? <Action item={chrome.newTab} run={action} /> : panelHeader}
       guard={chrome.activeSheet === 'script-editor' || chrome.activeSheet === 'bookmark-editor'} close={closePanel}>
       {switchingTabs ? <BrowserTabs chrome={chrome} snapshot={snapshot} run={action} vertical drafts={drafts} /> : panelBody}

@@ -27,7 +27,7 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
     const doc = dialog.ownerDocument;
     const win = doc.defaultView!, width = win.innerWidth, height = visibleHeight(win);
     const byPad = doc.documentElement.hasAttribute('data-gamepad');
-    const opener = byPad && doc.activeElement !== doc.body ? doc.activeElement : trigger?.current ?? doc.activeElement;
+    const origin = byPad && doc.activeElement !== doc.body ? doc.activeElement : trigger?.current ?? doc.activeElement;
     // Measure before the first dialog locks scrolling. Nested menus share its gutter.
     if (!doc.querySelector('dialog[open]')) {
       doc.documentElement.toggleAttribute('data-preserve-gutter', (doc.defaultView?.innerWidth ?? 0) > doc.documentElement.clientWidth);
@@ -48,6 +48,8 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
       dialog.removeEventListener('keydown', tab);
       dialog.close();
       if (!doc.querySelector('dialog[open]')) doc.documentElement.removeAttribute('data-preserve-gutter');
+      // The toolbar may have moved the same action into another row while the dialog was open.
+      const opener = origin?.isConnected ? origin : trigger?.current;
       if (!(opener instanceof HTMLElement) || !opener.isConnected) return;
       // On a pointer press WebKit may restore the parent dialog itself instead of its trigger.
       const parent = opener.closest('dialog');

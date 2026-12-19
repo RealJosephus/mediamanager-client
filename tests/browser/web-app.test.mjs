@@ -3759,6 +3759,55 @@ test('browser links open in the background without losing filters, folders or ad
   assert.deepEqual(errors, []);
 });
 
+test('browser menus distinguish pointer opening from keyboard selection and restore the address draft', async t => {
+  const { page, button, address, errors } = await openNativeWorkspace(t, 3);
+  await page.setViewportSize({ width: 320, height: 568 });
+  const more = button('More'), tabs = button('Tabs (1)'), focused = page.locator(':focus');
+  await address.fill('clip');
+  await tabs.click();
+  await page.locator('.space-tab-list button[aria-current=true]').filter({ hasText: 'clip' }).waitFor();
+  await page.keyboard.press('Escape');
+  await more.waitFor();
+  assert.equal(await address.inputValue(), 'clip');
+  await address.click();
+  await page.getByRole('option', { name: 'Clip 1', exact: true }).waitFor();
+  await page.mouse.click(6, 140);
+  await more.click();
+  const menu = page.locator('dialog.space-sheet[open]');
+  await menu.and(focused).waitFor();
+  for (const width of [820, 1180]) {
+    await page.setViewportSize({ width, height: 660 });
+    await page.waitForFunction(desktop => {
+      const trigger = document.querySelector('.space-more');
+      const button = trigger.getBoundingClientRect();
+      const dialog = document.querySelector('.space-sheet[open]').getBoundingClientRect();
+      return !!trigger.closest('.browser-tab-bar') === desktop &&
+        Math.abs(button.right - dialog.right) < 2 && dialog.top >= button.bottom && dialog.bottom <= innerHeight;
+    }, width >= 1024);
+  }
+  await page.keyboard.press('Escape');
+  await more.and(focused).waitFor();
+  const current = name => menu.getByRole('button', { name, exact: true }).and(focused).waitFor();
+  await more.press('ArrowDown');
+  await current('New tab');
+  await page.keyboard.press('ArrowDown');
+  await current('Bookmarks');
+  await page.keyboard.press('End');
+  await current('Settings');
+  await page.keyboard.press('ArrowDown');
+  await current('New tab');
+  await page.keyboard.press('Escape');
+  await more.and(focused).waitFor();
+  await page.keyboard.press('ArrowUp');
+  await current('Settings');
+  await page.keyboard.press('Home');
+  await current('New tab');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+l');
+  assert.deepEqual(await address.evaluate(field => [field.value, field.selectionStart, field.selectionEnd]), ['clip', 0, 4]);
+  assert.deepEqual(errors, []);
+});
+
 test('new tabs and settings share the navigation toolbar with web pages', async t => {
   const { page, button, address, errors } = await openNativeWorkspace(t, 3);
   const toolbar = page.getByRole('toolbar', { name: 'Browser' });
