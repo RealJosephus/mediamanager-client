@@ -26,6 +26,35 @@ export function chapterTitleAt(chapters: readonly Chapter[] | undefined, seconds
   return chapters?.[chapterIndexAt(chapters, seconds)]?.title.trim() || undefined;
 }
 
+// Server-generated labels follow the server's locale, independent of the UI.
+// Unicode decimal digits occur in consecutive sets of ten, starting at zero.
+function decimalDigit(digit: string) {
+  const code = digit.codePointAt(0)!;
+  let first = code;
+  while (/\p{Nd}/u.test(String.fromCodePoint(first - 1))) first--;
+  return String((code - first) % 10);
+}
+
+/** Leave regular, numbered seek points in the chapter menu, off the scrubber. */
+export function timelineChapters(chapters: readonly Chapter[] | undefined) {
+  if (!chapters || chapters.length < 2 || chapters[0]!.start !== 0) return chapters;
+  const step = chapters[1]!.start;
+  // Two points alone supply no evidence of repetition. Require a whole minute.
+  if (!Number.isInteger(step) || step <= 0 || (chapters.length === 2 && step % 60 !== 0)) return chapters;
+  let template: string | undefined;
+  for (const [index, chapter] of chapters.entries()) {
+    if (chapter.start !== step * index) return chapters;
+    const title = chapter.title.trim();
+    if (!title) continue;
+    const match = /^(\D*)(\d+)(\D*)$/.exec(title.replace(/\p{Nd}/gu, decimalDigit));
+    if (!match || Number(match[2]) !== index + 1) return chapters;
+    const pattern = match[1] + '#' + match[3];
+    if (template !== undefined && pattern !== template) return chapters;
+    template = pattern;
+  }
+  return undefined;
+}
+
 export function resumeChapterIndex({ chapters, position, duration }: { chapters: readonly Chapter[]; position: number; duration: number }) {
   return position > 0 && position < duration ? chapterIndexAt(chapters, position) : -1;
 }

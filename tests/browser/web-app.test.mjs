@@ -1176,7 +1176,8 @@ test('navigates chapters and unchaptered recordings from the native seek bar', a
       const { trackRevision } = window.clockState;
       if (name === 'playback_status') return { title: 'Book.mka', paused: true, ended: false, ...window.clockState };
       if (name === 'playback_tracks') return { revision: trackRevision, tracks: [], chapters: trackRevision === 2
-        ? [{ start: 0, title: 'Introduction' }, { start: 30.125, title: 'Part One' }, { start: 66.25, title: 'Part Two' }] : [] };
+        ? [{ start: 0, title: 'Introduction' }, { start: 30.125, title: 'Part One' }, { start: 66.25, title: 'Part Two' }]
+        : trackRevision === 3 ? [0, 300, 600].map((start, i) => ({ start, title: 'Kapitel ' + (i + 1) })) : [] };
       // The decoder retains its previous time while consecutive seek commands are in flight.
       if (name === 'seek') { window.seeks.push(args.seconds); return; }
       throw Error('Unexpected native command ' + name);
@@ -1216,6 +1217,8 @@ test('navigates chapters and unchaptered recordings from the native seek bar', a
   await page.waitForFunction(() => document.querySelector('input[type=range]')?.getAttribute('aria-valuetext')?.endsWith('Part One'));
   await slider.press('PageUp');
   await page.locator('.seek-preview .chapter').filter({ hasText: 'Part Two' }).waitFor();
+  const rail = page.locator('.timeline-rail');
+  assert.match(await rail.evaluate(node => getComputedStyle(node).maskImage), /linear-gradient/);
   await slider.press('PageDown');
   await slider.press('PageDown');
   assert.deepEqual(await page.evaluate(() => window.seeks.slice(-3)), [66.25, 30.125, 0]);
@@ -1276,6 +1279,14 @@ test('navigates chapters and unchaptered recordings from the native seek bar', a
   await page.waitForFunction(count => window.seeks.length > count + 1, before);
   assert.equal(await page.evaluate(() => window.seeks.length), before + 2);
   assert.ok(Math.abs((await page.evaluate(() => window.seeks.at(-1))) - 48) < .2);
+
+  await page.evaluate(() => { window.clockState = { time: 40, duration: 875, trackRevision: 3 }; });
+  await page.waitForFunction(() => document.querySelector('.timeline-scrubber input')?.getAttribute('aria-valuetext') === '0:40 of 14:35');
+  await slider.press('PageUp');
+  await page.locator('.seek-preview .time').filter({ hasText: '5:00' }).waitFor();
+  assert.equal(await page.locator('.seek-preview .chapter').count(), 0);
+  assert.equal(await rail.evaluate(node => getComputedStyle(node).maskImage), 'none');
+  assert.equal(await page.evaluate(() => window.seeks.at(-1)), 300);
 });
 
 test('desktop transport keys respect editing, focus, delayed clocks, live media and command ownership', async t => {

@@ -1,6 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chapterIndexAt, chapterTitleAt, resumeChapterIndex, segmentAt } from '../../packages/app-state/src/timeline.ts';
+import { chapterIndexAt, chapterTitleAt, resumeChapterIndex, segmentAt, timelineChapters } from '../../packages/app-state/src/timeline.ts';
+
+test('the scrubber omits regular server numbering regardless of language without removing navigation points', () => {
+  for (const label of ['章节 N', '第 N 章', 'Chapter 0N', 'Kapitel N', 'N. Bölüm', 'الفصل N', 'チャプターN', 'N', '']) {
+    const chapters = Array.from({ length: 19 }, (_, i) => ({
+      start: i * 300, title: label.replace('N', String(i + 1)),
+    }));
+    assert.equal(timelineChapters(chapters), undefined);
+    assert.equal(chapterIndexAt(chapters, 901), 3);
+  }
+  const points = (titles: string[]) => titles.map((title, i) => ({ title, start: 300 * i }));
+  assert.equal(timelineChapters(points(['الفصل ١', 'الفصل ٢', 'الفصل ٣'])), undefined);
+  assert.equal(timelineChapters(points(['第１章', '第２章'])), undefined);
+  const numbered = points(['Chapter 1', 'Chapter 2', 'Chapter 3']);
+  for (const chapters of [
+    points(['Intro', 'Break', 'Credits']), points(['Chapter 1', 'Part 2', 'Chapter 3']),
+    points(['Chapter 1', 'Chapter 2', 'Chapter 4']), points(['Chapter 1', 'Chapter 2', 'Finale']),
+    numbered.map((chapter, i) => ({ ...chapter, start: [0, 300, 599.9][i]! })),
+    numbered.map(chapter => ({ ...chapter, start: chapter.start + 1 })),
+    [{ start: 0, title: '' }, { start: 19, title: '' }],
+  ]) assert.equal(timelineChapters(chapters), chapters);
+});
 
 test('chapter selection follows nested ends, gaps and the saved edition clock', () => {
   const chapters = [{ title: 'Outer', start: 2, end: 9 }, { title: '', start: 4, end: 7 }, { title: 'Next', start: 10 }];

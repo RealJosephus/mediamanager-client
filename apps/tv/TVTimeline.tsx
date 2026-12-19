@@ -1,9 +1,9 @@
-import { chapterTitleAt, timelineFrame, type TimelineFrame } from '@mediamanager/app-state/timeline';
+import { chapterTitleAt, timelineChapters, timelineFrame, type TimelineFrame } from '@mediamanager/app-state/timeline';
 import { tvDesignTokens as tv } from '@mediamanager/design-tokens';
 import { formatPlaybackTime, inlineStep } from '@mediamanager/i18n';
 import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
 import type { SourceChapter, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, findNodeHandle, Image, Pressable, type PressableInstance, StyleSheet, TVFocusGuideView, useTVEventHandler, View } from 'react-native';
 import { TVControlsActive } from './Action';
@@ -135,7 +135,8 @@ export function TVTimeline({ time, duration, seekable, peek, chapters, preview, 
   const progress = (current / duration * 100 + '%') as `${number}%`;
   const target = draft ?? peek;
   const tile = target !== undefined ? timelineFrame(preview, target) : undefined;
-  const title = chapterTitleAt(chapters, target ?? current);
+  const markers = useMemo(() => timelineChapters(chapters), [chapters]);
+  const title = chapterTitleAt(markers, target ?? current);
   const values = { position: formatPlaybackTime(current), duration: formatPlaybackTime(duration) };
   const description = title && (focused || peek === undefined)
     ? t('player:seekChapterPosition', { ...values, chapter: title }) : t('player:seekPosition', values);

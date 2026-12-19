@@ -1,4 +1,4 @@
-import { chapterTitleAt, timelineFrame, type TimelineFrame } from '@mediamanager/app-state/timeline';
+import { chapterTitleAt, timelineChapters, timelineFrame, type TimelineFrame } from '@mediamanager/app-state/timeline';
 import type { PadAction } from '@mediamanager/app-state/gamepad';
 import { formatPlaybackTime } from '@mediamanager/host-core/player-osd';
 import type { useMessages } from '@mediamanager/i18n/react';
@@ -148,15 +148,16 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
   const [total, setTotal] = useState<'hover' | 'pinned'>();
   const duration = Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
   const canSeek = duration > 0 && state.seekable !== false;
+  const markers = useMemo(() => hidePreviews ? undefined : timelineChapters(chapters), [chapters, hidePreviews]);
   const chapterMask = useMemo(() => {
-    if (!canSeek || hidePreviews || !chapters || chapters.length > 100) return;
-    const stops = chapters.filter(c => c.start > 0 && c.start < duration).map(c => {
+    if (!canSeek || !markers || markers.length > 100) return;
+    const stops = markers.filter(c => c.start > 0 && c.start < duration).map(c => {
       const position = (c.start / duration * 100).toFixed(3) + '%';
       return '#000 calc(' + position + ' - 2px),transparent calc(' + position + ' - 2px) calc(' + position +
         ' + 2px),#000 calc(' + position + ' + 2px)';
     });
     if (stops.length) return 'linear-gradient(var(--timeline-direction, to right), #000, ' + stops.join(',') + ', #000)';
-  }, [canSeek, chapters, duration, hidePreviews]);
+  }, [canSeek, markers, duration]);
   const current = Number.isFinite(state.time) ? Math.min(duration, Math.max(0, state.time)) : 0;
   const keyboard = useSeekKeyboard(current, duration, chapters, t, source, settings);
   useLayoutEffect(() => setTotal(undefined), [source]);
@@ -258,8 +259,8 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
     return () => input.removeEventListener('gamepad-action', gamepad);
   });
   const display = swipeTime ?? (visible?.dragging ? visible.seconds : current);
-  const currentChapter = !hidePreviews && chapterTitleAt(chapters, display);
-  const previewChapter = !hidePreviews && visible && chapterTitleAt(chapters, visible.seconds);
+  const currentChapter = chapterTitleAt(markers, display);
+  const previewChapter = visible && chapterTitleAt(markers, visible.seconds);
   const tile = !hidePreviews && visible && timelineFrame(timelinePreview, visible.seconds);
   const times = { position: formatPlaybackTime(display), duration: formatPlaybackTime(duration) };
   const valueText = currentChapter ? t('player:seekChapterPosition', { ...times, chapter: currentChapter }) : t('player:seekPosition', times);
