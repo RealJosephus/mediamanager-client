@@ -1328,6 +1328,14 @@ test('desktop transport keys respect editing, focus, delayed clocks, live media 
   const [triggerBox, panelBox] = await Promise.all([settings.boundingBox(), panel.boundingBox()]);
   assert.equal(await panel.getAttribute('data-side'), 'above');
   assert.ok(Math.abs(triggerBox.y - panelBox.y - panelBox.height - 8) <= 1);
+  const focusedChapter = panel.locator('.panel-chapters button:focus bdi');
+  assert.equal(await focusedChapter.innerText(), 'Intro');
+  await press('ArrowDown');
+  assert.equal(await focusedChapter.innerText(), 'First');
+  await press('End');
+  assert.equal(await focusedChapter.innerText(), 'Second');
+  await press('Home');
+  assert.equal(await focusedChapter.innerText(), 'Intro');
   await press('Escape');
   await page.locator('[data-go=chapterList]').waitFor();
   await press('Escape');

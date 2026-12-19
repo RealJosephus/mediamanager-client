@@ -83,7 +83,7 @@ export function useCenteredCurrentFocus(open: boolean, listRef: RefObject<HTMLEl
   }, [open, listRef, depKey, filtering]);
 }
 
-const menuRows = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab,.library-drawer button):enabled, .library-drawer summary';
+const menuRows = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab,.library-drawer button,.panel-chapters button):enabled, .library-drawer summary';
 
 // Keep Enter on the row the mouse actually moved to. A stationary pointer
 // must not take focus back when the keyboard scrolls a menu underneath it.

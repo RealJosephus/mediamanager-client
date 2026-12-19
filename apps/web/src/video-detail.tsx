@@ -927,6 +927,25 @@ export function TechnicalInfo({ movie }: { movie: LibraryMovie }) {
       {dialog && <Modal navigation={{ icon: 'close' }} dismissOnBackdrop title={t('library:mediaInfo')} onCancel={() => show(false)}>{content}</Modal>}</>;
 }
 
+function ChapterRail({ movie, disabled, jump }: { movie: LibraryMovie; disabled: boolean; jump(time: number): void }) {
+  const t = useMessages(), label = t('library:showChapters');
+  const current = resumeChapterIndex(movie);
+  const [focused, focus] = useState<number>();
+  return <section className="extra-row chapter-row">
+    <CatalogRail count={movie.chapters.length} toolbar={{ label, current }}>
+      {movie.chapters.map((chapter, i) => {
+        const title = chapterName(chapter, i, t), time = formatPlaybackTime(chapter.start);
+        return <button key={i} disabled={disabled} aria-current={current === i || undefined}
+          tabIndex={i === (focused ?? Math.max(0, current)) ? 0 : -1} onFocus={() => focus(i)} onBlur={() => focus(undefined)}
+          aria-label={title + ' · ' + t('library:jumpTo', { time })} onClick={() => jump(chapter.start)}>
+          <span dir="auto" title={title}>{title}</span>
+          <time>{current === i && <Icon name="play" size={14} />}<bdi dir="ltr">{time}</bdi></time>
+        </button>;
+      })}
+    </CatalogRail>
+  </section>;
+}
+
 type Sequence = { playing: LibraryMovie; steps: VideoStep[]; index: number; serial: number };
 export function EditionPlayer({ movie, settings, source, release, disabled, playback, autoplay, selection, stopped, active,
   versionRecovery, children, onNext, renderEpisodes, receiverServer, seriesLogo, onSyncPlay }: {
@@ -944,7 +963,6 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
   const [problem, setProblem] = useState<{ stage: string; retry(): void; position: number }>();
   const t = useMessages(), request = useRef(0), once = useRef(false);
   const position = resumeAt(movie, settings);
-  const currentChapter = resumeChapterIndex(movie);
   const pending = useRef<((continueEpisode?: boolean) => Promise<boolean>) | null>(null);
   const screen = useContext(EpisodeScreen);
   const setScreenActive = screen?.setActive;
@@ -1034,18 +1052,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
       action={{ label: t('common:retry'), run: problem.retry }}
       alternative={problem.stage === 'parts' ? { label: t('library:playHere'), run: () => void begin(problem.position, 'main') }
         : problem.stage === 'intros' ? { label: t('library:noIntro'), run: () => void begin(problem.position, 'skip') } : undefined} />}
-    {!movie.spoilerHidden && movie.chapters.length > 0 && <section className="extra-row chapter-row">
-      <h2>{t('library:showChapters')}</h2>
-      <CatalogRail count={movie.chapters.length}>
-        {movie.chapters.map((chapter, i) => {
-          const title = chapterName(chapter, i, t), time = formatPlaybackTime(chapter.start);
-          return <button key={i} disabled={busy || disabled} aria-current={currentChapter === i || undefined}
-            aria-label={title + ' · ' + t('library:jumpTo', { time })} onClick={() => void begin(chapter.start, 'skip')}>
-            <span dir="auto" title={title}>{title}</span>
-            <time dir="ltr">{time}</time>
-          </button>;
-        })}
-      </CatalogRail>
-    </section>}
+    {!movie.spoilerHidden && movie.chapters.length > 0 && <ChapterRail movie={movie} disabled={busy || disabled}
+      jump={time => void begin(time, 'skip')} />}
   </>;
 }

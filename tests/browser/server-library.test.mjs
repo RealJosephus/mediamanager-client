@@ -763,7 +763,9 @@ test('switches between movie versions with independent resume positions and chap
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + extendedId) {
       json(200, {
         Id: extendedId, Type: 'Movie', Name: 'Dual Cut', RunTimeTicks: 350000000,
-        Chapters: [{ StartPositionTicks: 0, Name: 'Overture' }, { StartPositionTicks: 250000000, Name: 'Epilogue' }],
+        Chapters: [{ StartPositionTicks: 0, Name: 'Arrival' }, { StartPositionTicks: 30000000, Name: 'Daybreak' },
+          { StartPositionTicks: 70000000, Name: 'Overlook' }, { StartPositionTicks: 100000000, Name: 'Departure' },
+          { StartPositionTicks: 150000000, Name: 'Overture' }, { StartPositionTicks: 250000000, Name: 'Epilogue' }],
         UserData: { PlaybackPositionTicks: saved.get(extendedId) ?? 0 },
       });
     } else if (url.pathname === '/media/Items/' + primaryId + '/PlaybackInfo') {
@@ -814,6 +816,24 @@ test('switches between movie versions with independent resume positions and chap
   assert.equal(await page.locator('.detail-start .start').innerText(), 'Resume at 0:15');
   assert.equal(await page.locator('.chapter-row [aria-current=true] span').innerText(), 'Overture');
 
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 568 });
+  const chapters = page.locator('.chapter-row [role=toolbar]');
+  const savedChapter = chapters.getByRole('button', { name: 'Overture · Start from 0:15' });
+  await page.waitForFunction(() => {
+    const rail = document.querySelector('.chapter-row .rail-track');
+    const box = rail.getBoundingClientRect(), current = rail.querySelector('[aria-current=true]').getBoundingClientRect();
+    return Math.abs(current.left + current.right - box.left - box.right) < 3;
+  });
+  assert.equal(await chapters.locator('button[tabindex="0"]').count(), 1);
+  await savedChapter.press('ArrowLeft');
+  assert.equal(await chapters.locator('button:focus span').innerText(), 'Departure');
+  await page.keyboard.press('Tab');
+  assert.equal(await chapters.locator('button:focus').count(), 0);
+  await page.keyboard.press('Shift+Tab');
+  assert.ok(await savedChapter.evaluate(button => button === document.activeElement));
+  await page.setViewportSize(viewport);
+
   await page.getByRole('button', { name: 'Play on another device' }).click();
   const receiver = page.getByRole('dialog', { name: 'Play on another device' });
   await receiver.getByText('No receivers available.').waitFor();
@@ -828,7 +848,6 @@ test('switches between movie versions with independent resume positions and chap
   assert.equal(scan.reads, 1);
   scan = undefined;
 
-  const viewport = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 460 });
   receivers = [livingRoom, ...['Upstairs', 'Study'].map(name =>
     ({ ...livingRoom, Id: name, DeviceId: name, DeviceName: name }))];

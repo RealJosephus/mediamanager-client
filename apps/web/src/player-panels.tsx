@@ -10,7 +10,7 @@ import { PlayerIcon as Icon } from './icon';
 import { HoverTitle } from './hover-title';
 import { MediaImage } from './media-image';
 import { useDevicePreferences } from './device-preferences';
-import { ChoiceMenu, revealPlayerSection } from './selection-controls';
+import { ChoiceMenu, moveMenuFocus, revealPlayerSection, useCenteredCurrentFocus } from './selection-controls';
 import { OsdPanelButton, osdControls, playerHeader, useOsdLayout } from './core-player';
 import { Transport, type TransportProps } from './transport';
 import { anchorPanel, observePanelSize, playerPanelButton } from './anchored-panel';
@@ -54,10 +54,10 @@ function ChapterList({ chapters, time, jump }: {
   chapters: readonly PlaybackChapter[]; time: number; jump(seconds: number): void;
 }) {
   const t = useMessages(), index = chapterIndexAt(chapters, time);
-  return <section className="panel-chapters">
+  return <section className="panel-chapters" onKeyDown={moveMenuFocus}>
     {chapters.map((chapter, i) => <button key={i} aria-current={index === i ? 'true' : undefined}
-      onClick={() => jump(chapter.start)}><time>{formatPlaybackTime(chapter.start)}</time>
-      <bdi>{chapterName(chapter, i, t)}</bdi></button>)}</section>;
+      onClick={() => jump(chapter.start)}><time dir="ltr">{formatPlaybackTime(chapter.start)}</time>
+      <bdi>{chapterName(chapter, i, t)}</bdi>{index === i && <Icon name="check" size={16} />}</button>)}</section>;
 }
 
 /** Panels stay mounted while hidden. Closing a drawer must not tear down the shader,
@@ -171,8 +171,10 @@ export function PlayerPanels(props: Props) {
     const width = active === 'quality' ? 248 : active === 'settings' || active === 'queue' ? 288 : 328;
     return anchorPanel(node, trigger, { player: host, width, height: active === 'comments' ? 432 : 368 });
   }, [active, expanded, stage, transport, available, layout]);
+  const chapterList = useRef<HTMLDivElement>(null);
+  useCenteredCurrentFocus(active === 'chapterList', chapterList, String(chapters?.length));
   useLayoutEffect(() => {
-    if (!active) return;
+    if (!active || active === 'chapterList') return;
     const panel = drawer.current!;
     const section = panel.querySelector<HTMLElement>('[data-group="' + active + '"]')!;
     const restored = returnTo.current && panel.querySelector<HTMLElement>('[data-go="' + returnTo.current + '"]');
@@ -266,7 +268,8 @@ export function PlayerPanels(props: Props) {
         <button className="panel-button close-panel" aria-label={t('common:close')} onClick={close}><Icon name="close" /></button>
       </div>
       {active && props.notices?.[active]}
-      {order.map(group => <div data-group={group} key={group} hidden={active !== group}>
+      {order.map(group => <div data-group={group} key={group} hidden={active !== group}
+        ref={group === 'chapterList' ? chapterList : undefined} data-scroll={group === 'chapterList' || undefined}>
         {group === 'settings' && active === 'settings' && directory.length > 0 && <div className="player-directory">{directory.map(item =>
           <button key={item} data-go={item} onClick={() => open(item, true)}><Icon name={playerPanels[item].icon} size={20} /><span>{label(item)}</span>
             {values[item] && <bdi title={values[item]} aria-hidden="true">{values[item]}</bdi>}

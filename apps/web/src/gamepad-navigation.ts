@@ -15,7 +15,7 @@ function visible(node: HTMLElement) {
 
 function enabled(node: HTMLElement) {
   return !node.matches(':disabled, [aria-disabled=true]') &&
-    (node.tabIndex >= 0 || node.matches('[role=option], [role=menuitem]')) && visible(node);
+    (node.tabIndex >= 0 || node.matches('[role=option], [role=menuitem], .rail-track[role=toolbar] > button')) && visible(node);
 }
 
 function scope() {

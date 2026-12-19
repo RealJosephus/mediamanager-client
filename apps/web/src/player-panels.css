@@ -90,7 +90,7 @@
 .player-drawer[data-over-bars]:not([data-menu=episodes]) > [data-group] { padding-block: 6px; scroll-padding-block: 6px; }
 .player-drawer[data-resizable] .resize-panel { display: grid; }
 .player-drawer > [data-group] { flex: 0 1 auto; min-height: 0; padding: var(--menu-padding) var(--menu-inset); font-size: 14px; line-height: 1.4; overflow: auto; overscroll-behavior: contain; }
-.player-drawer > [data-group] { padding-block-start: 8px; scrollbar-width: thin; scrollbar-color: var(--mm-scrollbar-thumb) transparent; }
+.player-drawer > [data-group] { padding-block-start: 8px; scroll-padding-block: var(--mm-space-sm); scrollbar-width: thin; scrollbar-color: var(--mm-scrollbar-thumb) transparent; }
 .player-drawer > [hidden] { display: none; }
 .player-drawer fieldset { border: none; padding: 0; min-width: 0; }
 .player-drawer .audio-options, .player-drawer .native-tracks fieldset { flex-direction: column; align-items: stretch; gap: var(--mm-space-sm); margin: 0 0 var(--mm-space-sm); }
@@ -160,7 +160,7 @@
   display: flex; align-items: center; justify-content: flex-start; gap: var(--menu-icon-gap); font: inherit; text-align: start;
   width: 100%; min-height: var(--control-height); padding: var(--mm-space-xs) var(--menu-item-padding); border-radius: 8px; color: inherit; overflow-wrap: anywhere;
 }
-.player-directory button:hover, .panel-chapters button:hover, .player-drawer [aria-current=true] { background: var(--mm-surface-3); }
+.player-directory button:hover, .panel-chapters:not(:has(:focus-visible)) button:hover, .player-drawer [aria-current=true] { background: var(--mm-surface-3); }
 @container player-menu (width < 340px) {
   .player-drawer .native-tracks fieldset { gap: var(--mm-space-md); }
   .player-drawer .track-group { gap: var(--mm-space-xs); }
@@ -177,7 +177,8 @@
   .player-drawer .track-group .choice-trigger .choice-kind { max-width: 100%; white-space: normal; }
   .player-directory button bdi, .player-drawer .track-group .choice-trigger span[dir] { max-width: 100%; text-align: start; font-size: 13px; }
 }
-.panel-chapters time { font-variant-numeric: tabular-nums; min-width: 7ch; color: var(--mm-ink-secondary); }
+.panel-chapters time { flex: none; font-variant-numeric: tabular-nums; min-width: 7ch; color: var(--mm-ink-secondary); }
+.panel-chapters button > svg { flex: none; margin-inline-start: auto; }
 .player-drawer [data-group=queue] :is(ul,ol) { list-style: none; padding: 0; margin: 0; }
 .player-drawer [data-group=queue] ol { display: grid; gap: var(--mm-space-xs); }
 .player-drawer [data-group=queue] button[aria-current] { background: var(--mm-surface-2); }

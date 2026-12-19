@@ -2,6 +2,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { Children, useCallback, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import type { SourceCardShape } from '@mediamanager/plugin-sdk';
 import { Icon } from './icon';
+import { IconButton } from './library-heading';
 import { MediaFileList } from './media-file-list';
 
 export function HomeHeading({ title, edit, onOpen, children, busy }: { title: string; edit?: () => void; onOpen?: () => void; children?: ReactNode; busy?: boolean }) {
@@ -141,7 +142,7 @@ function revealTab(element: HTMLElement, keepFocus = false) {
   if (tab) revealRailItem(element, tab);
 }
 
-export function revealRailItem(element: HTMLElement, tab: Element) {
+export function revealRailItem(element: HTMLElement, tab: Element, center = false) {
   // Only pan the rail. A resize or a changing queue count must not scroll the page.
   const bounds = element.getBoundingClientRect(), item = tab.getBoundingClientRect();
   const style = getComputedStyle(element);
@@ -152,7 +153,8 @@ export function revealRailItem(element: HTMLElement, tab: Element) {
   const padding = parseFloat(vertical ? style.scrollPaddingBlockStart : style.scrollPaddingInlineStart) || 0;
   const inset = Math.min(padding, Math.max(0, (start + end) / 2));
   const axis = vertical ? 'scrollTop' : 'scrollLeft';
-  if (start < inset) element[axis] += start - inset;
+  if (center) element[axis] += (start - end) / 2;
+  else if (start < inset) element[axis] += start - inset;
   else if (end < inset) element[axis] += inset - end;
 }
 
@@ -214,8 +216,12 @@ export function CatalogTabs({ children, selected, label, className }: { children
   return <nav ref={nav} aria-label={label} className={['catalog-tabs rail-track', className].filter(Boolean).join(' ')} onKeyDown={moveAlongRow}>{children}</nav>;
 }
 
-export function CatalogRail({ shape, children, count, files }: { shape?: SourceCardShape; children: ReactNode; count: number; files?: boolean }) {
+export function CatalogRail({ shape, children, count, files, toolbar }: {
+  shape?: SourceCardShape; children: ReactNode; count: number; files?: boolean;
+  toolbar?: { label: string; current: number };
+}) {
   const t = useMessages(), track = useRef<HTMLElement>(null);
+  const current = toolbar?.current;
   const attach = useCallback((element: HTMLElement | null) => { track.current = element; }, []);
   const previous = useRef<HTMLButtonElement>(null), next = useRef<HTMLButtonElement>(null);
   const drag = useRef<ReturnType<typeof bindRailDrag>>(undefined);
@@ -223,11 +229,18 @@ export function CatalogRail({ shape, children, count, files }: { shape?: SourceC
     const element = track.current!;
     function updateEdges() {
       const { hasPrev, hasNext } = feather(element);
-      previous.current!.hidden = !hasPrev;
-      next.current!.hidden = !hasNext;
+      const state = current === undefined ? 'hidden' : 'disabled';
+      previous.current![state] = !hasPrev;
+      next.current![state] = !hasNext;
     }
     function measure() {
+      if (current !== undefined) {
+        const item = element.querySelector(':scope > button:is(:focus-visible, [data-gamepad] :focus)') ??
+          element.children[Math.max(0, current)];
+        if (item) revealRailItem(element, item, true);
+      }
       updateEdges();
+      if (current !== undefined) return;
       const first = files ? element : element.firstElementChild?.querySelector('.card-art, .cast-avatar, .extra-thumb, img, .icon') ?? element.firstElementChild;
       if (first) {
         const box = first.getBoundingClientRect();
@@ -241,7 +254,7 @@ export function CatalogRail({ shape, children, count, files }: { shape?: SourceC
     element.addEventListener('scroll', updateEdges, { passive: true });
     drag.current = bindRailDrag(element);
     return () => { observer.disconnect(); element.removeEventListener('scroll', updateEdges); drag.current?.release(); };
-  }, [shape, count, files]);
+  }, [shape, count, files, current]);
   function page(direction: number) {
     const element = track.current!, width = element.firstElementChild?.getBoundingClientRect().width ?? 0;
     if (!width) return;
@@ -255,10 +268,19 @@ export function CatalogRail({ shape, children, count, files }: { shape?: SourceC
     element.scrollTo({ left: (start + direction * perPage) * stride * (style.direction === 'rtl' ? -1 : 1),
       behavior: document.documentElement.hasAttribute('data-reduced-motion') ? 'instant' : 'smooth' });
   }
+  function paddle(direction: -1 | 1) {
+    const ref = direction < 0 ? previous : next;
+    const label = t(direction < 0 ? 'home:previous' : 'home:next');
+    const icon = direction < 0 ? 'chevron-left' : 'chevron-right';
+    const onClick = () => page(direction);
+    return toolbar ? <IconButton ref={ref} icon={icon} label={label} tabIndex={-1} onClick={onClick} /> :
+      <button hidden ref={ref} className="rail-paddle" aria-label={label} onClick={onClick}><Icon name={icon} /></button>;
+  }
   return <div className="catalog-rail">
-    <button hidden ref={previous} className="rail-paddle" aria-label={t('home:previous')} onClick={() => page(-1)}><Icon name="chevron-left" /></button>
+    {toolbar ? <div className="rail-heading"><h2>{toolbar.label}</h2>{paddle(-1)}{paddle(1)}</div> : paddle(-1)}
     {files ? <MediaFileList ref={attach} className="rail-track">{children}</MediaFileList> :
-      <div ref={attach} className={shape ? 'rail-track home-strip' : 'rail-track'} data-shape={shape} onKeyDown={moveAlongRow}>{children}</div>}
-    <button hidden ref={next} className="rail-paddle" aria-label={t('home:next')} onClick={() => page(1)}><Icon name="chevron-right" /></button>
+      <div ref={attach} className={shape ? 'rail-track home-strip' : 'rail-track'} data-shape={shape}
+        role={toolbar ? 'toolbar' : undefined} aria-label={toolbar?.label} onKeyDown={moveAlongRow}>{children}</div>}
+    {!toolbar && paddle(1)}
   </div>;
 }

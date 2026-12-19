@@ -630,12 +630,28 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mm-ink) 22%, transparent);
 }
 .trailer-links svg { flex: none; color: var(--mm-ink-secondary); }
+.chapter-row { container: chapters / inline-size; }
+.rail-heading { display: flex; align-items: center; gap: var(--mm-space-xs); }
+.extra-row .rail-heading h2 { flex: 1; margin: 0; }
+.rail-heading .mm-icon-button:disabled { opacity: .35; }
+.rail-heading:not(:has(button:enabled)) button, [data-gamepad] .rail-heading button { display: none; }
 .chapter-row .rail-track > button {
-  padding: 10px 12px; gap: 2px; align-content: center; background: var(--mm-surface-2); font-size: 14px;
+  --columns: 3;
+  flex-basis: calc((100% + var(--panel-gap)) / var(--columns) - var(--panel-gap));
+  padding: 10px 8px; gap: 2px; align-content: center; text-align: center; background: var(--mm-surface-2);
+  font-size: 14px; scroll-snap-align: center;
+}
+@container chapters (min-width: 40rem) {
+  .chapter-row .rail-track > button { --columns: 5; padding-inline: 12px; }
 }
 .chapter-row .rail-track > button[aria-current] { background: var(--mm-surface-3); box-shadow: inset 0 0 0 1px var(--mm-outline-subtle); }
 .chapter-row .rail-track > button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.chapter-row time { font-variant-numeric: tabular-nums; }
+.chapter-row time { display: flex; align-items: center; justify-content: center; gap: var(--mm-space-xs); font-variant-numeric: tabular-nums; }
+.chapter-row [aria-current] time { color: inherit; }
+@container chapters (width < 17rem) {
+  .chapter-row .rail-track > button { padding-inline: 4px; }
+  .chapter-row .rail-track :is(span, time) { font-size: .8125rem; }
+}
 @media (hover: hover) {
   .chapter-row .rail-track button:hover { background-color: var(--mm-surface-3); }
   .extra-row .rail-track button:hover :is(img, .icon) { filter: brightness(1.1); }
@@ -748,7 +764,6 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
   .episode-body { font-size: 14px; }
   .episode-link .clamped { font-size: 13px; margin-block-start: 4px; -webkit-line-clamp: 2; }
   .extra-row h2, .playing-synopsis-heading { font-size: 16px; }
-  .chapter-row .rail-track > button { flex-basis: min(37vw, 172px); }
   .detail-episode .episode-link { gap: var(--mm-space-md); }
   .detail-body > .detail-controls .choice-field { width: 100%; }
 }
