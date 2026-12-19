@@ -4619,6 +4619,11 @@ test('native workspace covers a playing tab and restores its downloads after an 
       row.querySelector('.swipe-delete').getBoundingClientRect().width) < 1));
   await page.mouse.up();
   await swipe.locator('.swipe-delete:enabled').waitFor();
+  assert.ok(await swipe.evaluate(row => {
+    const title = row.querySelector('[role=option] bdi').getBoundingClientRect();
+    const remove = row.querySelector('.swipe-delete').getBoundingClientRect();
+    return title.left >= row.getBoundingClientRect().left && title.right <= remove.left;
+  }), 'The title stays visible while confirming which link to remove');
   await page.keyboard.press('Escape');
   await swipe.locator('.swipe-delete:disabled').waitFor({ state: 'attached' });
   await page.keyboard.press('Escape');

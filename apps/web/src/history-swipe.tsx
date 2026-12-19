@@ -1,16 +1,15 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './icon';
 
-const reveal = 76;
-
 export function HistorySwipe({ children, label, remove }: { children: ReactNode; label: string; remove(): void }) {
   const host = useRef<HTMLDivElement>(null);
-  const start = useRef<{ id: number; x: number; y: number; direction: number; dragging: boolean }>(undefined);
+  const action = useRef<HTMLButtonElement>(null);
+  const start = useRef<{ id: number; x: number; y: number; direction: number; width: number; dragging: boolean }>(undefined);
   const suppress = useRef(false);
   const [open, setOpen] = useState(false);
   const close = () => {
     start.current = undefined;
-    host.current?.style.removeProperty('--swipe-x');
+    host.current?.style.removeProperty('--swipe-offset');
     host.current?.removeAttribute('data-dragging');
     setOpen(false);
   };
@@ -34,13 +33,13 @@ export function HistorySwipe({ children, label, remove }: { children: ReactNode;
   }, [open]);
   function distance(x: number) {
     const press = start.current!;
-    return Math.min(reveal, Math.max(0, (open ? reveal : 0) + (press.x - x) * press.direction));
+    return Math.min(press.width, Math.max(0, (open ? press.width : 0) + (press.x - x) * press.direction));
   }
   return <div ref={host} className="history-swipe" data-open={open || undefined}
     onPointerDown={event => {
       suppress.current = false;
       if (event.button || !event.isPrimary || (event.target as Element).closest('.record-more,.record-actions,.swipe-delete')) return;
-      start.current = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false,
+      start.current = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false, width: action.current!.offsetWidth,
         direction: getComputedStyle(event.currentTarget).direction === 'rtl' ? -1 : 1 };
     }}
     onPointerMove={event => {
@@ -60,7 +59,7 @@ export function HistorySwipe({ children, label, remove }: { children: ReactNode;
         node.setAttribute('data-dragging', '');
       }
       const offset = distance(event.clientX);
-      node.style.setProperty('--swipe-x', -offset * press.direction + 'px');
+      node.style.setProperty('--swipe-offset', offset + 'px');
     }}
     onPointerCancel={close}
     onLostPointerCapture={event => { if (event.target === event.currentTarget && start.current?.id === event.pointerId) close(); }}
@@ -71,16 +70,17 @@ export function HistorySwipe({ children, label, remove }: { children: ReactNode;
       start.current = undefined;
       if (!press.dragging) return;
       close();
-      if (offset >= reveal / 2) setOpen(true);
+      if (offset >= press.width / 2) setOpen(true);
     }}
     onClickCapture={event => {
+      if (open && !suppress.current && (event.target as Element).closest('.record-more')) { close(); return; }
       if (event.detail && (suppress.current || open && !(event.target as Element).closest('.swipe-delete'))) {
         event.preventDefault(); event.stopPropagation();
         if (!suppress.current) close();
         suppress.current = false;
       }
     }}>
-    <button className="swipe-delete" type="button" disabled={!open} aria-hidden={!open} aria-label={label}
+    <button ref={action} className="swipe-delete" type="button" disabled={!open} aria-hidden={!open} aria-label={label}
       onClick={() => { close(); remove(); }}><Icon name="trash" size={18} />{label}</button>
     {children}
   </div>;

@@ -91,18 +91,22 @@
 .record-folder { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1 0 34%; }
 .record-folder svg { flex: none; }
 .record-folder bdi { overflow: hidden; text-overflow: ellipsis; }
-.history-swipe { position: relative; overflow: clip; border-radius: var(--control-radius); touch-action: pan-y pinch-zoom; user-select: none; }
-.history-swipe:dir(rtl) { --reveal-x: 76px; }
+.history-swipe {
+  position: relative; overflow: clip; border-radius: var(--control-radius); touch-action: pan-y pinch-zoom; user-select: none;
+  --swipe-width: 76px; --swipe-side: -1;
+}
+.history-swipe:dir(rtl) { --swipe-side: 1; }
 .history-swipe > :is(.address-result,.browser-record) { position: relative; background: var(--mm-canvas); }
 :is(.address-editor.inline, .space-sheet) .history-swipe > .address-result { background: var(--mm-surface-modal); }
 .browser-records .history-swipe > .browser-record { background: var(--mm-surface-modal); }
 .history-swipe:is([data-open],[data-dragging]) > :is(.address-result,.browser-record) {
-  transform: translateX(var(--swipe-x, var(--reveal-x, -76px)));
+  /* Keep the item identifiable while making room for the destructive action. */
+  padding-inline-start: var(--swipe-offset, var(--swipe-width));
+  transform: translateX(calc(var(--swipe-offset, var(--swipe-width)) * var(--swipe-side)));
 }
-.history-swipe:is([data-open],[data-dragging]) { background: #b32632; }
 .workspace .history-swipe > button.swipe-delete {
-  position: absolute; inset-block: 0; inset-inline-end: 0; width: 76px; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: 2px; background: transparent; color: white; padding: 0 2px;
+  position: absolute; inset-block: 0; inset-inline-end: 0; width: var(--swipe-width); display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 2px; background: #b32632; color: white; padding: 0 2px;
   font-size: 12px; line-height: 16px; opacity: 1; visibility: hidden; border-radius: inherit;
 }
 .workspace .history-swipe:is([data-open],[data-dragging]) > button.swipe-delete { visibility: visible; }
@@ -120,7 +124,9 @@
 .workspace .history-undo button:is(:focus-visible,[data-gamepad] :focus) { outline: 2px solid currentColor; outline-offset: -4px; }
 .workspace .history-undo button:hover:enabled { background: color-mix(in srgb, currentColor 12%, transparent); }
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduced-motion]) .history-swipe[data-open]:not([data-dragging]) > :last-child { transition: transform 140ms ease-out; }
+  html:not([data-reduced-motion]) .history-swipe[data-open]:not([data-dragging]) > :last-child {
+    transition: transform 140ms ease-out, padding-inline-start 140ms ease-out;
+  }
 }
 .workspace .anchored-popover.record-actions button.anchored-popover-item {
   display: flex; align-items: center; justify-content: flex-start; text-align: start; background-color: transparent;
