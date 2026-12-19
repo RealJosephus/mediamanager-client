@@ -1165,7 +1165,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   await waitWidth(dash ? 96 : 128);
   const stats = page.locator('.playback-stats');
   await toggleStats(page);
-  await stats.getByText(`Tier 4 · Server ${protocol} transcode`, { exact: true }).waitFor();
+  await stats.getByText(`Server transcode (${protocol})`, { exact: true }).waitFor();
   await stats.getByText(itemId, { exact: true }).waitFor();
   await toggleStats(page);
 
@@ -2566,6 +2566,7 @@ async function playFromLibrary(t, engine, format) {
     const stats = page.locator('.playback-stats');
     await toggleStats(page);
     await stats.getByText('Media library', { exact: true }).waitFor();
+    await stats.getByText('Browser playback (MSE)', { exact: true }).waitFor();
     await stats.getByText('Commentary · French', { exact: true }).waitFor();
     await stats.getByText('128 × 72', { exact: true }).waitFor();
     assert.ok(!(await stats.innerText()).includes(token));

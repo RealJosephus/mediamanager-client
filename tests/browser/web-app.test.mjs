@@ -2634,7 +2634,7 @@ test('probes real Main 10, VP9 and AV1 files and plays 10-bit HDR MP4 through th
     });
     assert.deepEqual([color.primaries, color.transfer, color.matrix, color.fullRange], ['bt2020', 'pq', 'bt2020-ncl', false]);
     await toggleStats(page);
-    await page.getByText('Tier 1 · Browser media element', { exact: true }).waitFor();
+    await page.getByText('Direct browser playback', { exact: true }).waitFor();
     await page.getByText(probe.contentType, { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Stop playback' }).click();
     assert.equal(await page.locator('video').count(), 0);
@@ -3193,7 +3193,7 @@ test('opens local media online and offline and loads the prepared engine only fo
     await page.getByRole('button', { name: 'Playback settings' }).focus();
     await page.keyboard.press('i');
     await panel.getByText(pipeline, { exact: true }).waitFor();
-    if (pipeline === 'Tier 3 · libmedia decoder') {
+    if (pipeline === 'libmedia decoder') {
       await panel.locator('dt').filter({ hasText: 'Video decoder' }).locator('+ dd').filter({ hasText: /^(WebCodecs|WASM)$/ }).waitFor();
       await panel.locator('dt').filter({ hasText: 'Video renderer' }).locator('+ dd').filter({ hasText: /^(WebGPU|WebGL|Canvas2D)$/ }).waitFor();
     }
@@ -3203,7 +3203,7 @@ test('opens local media online and offline and loads the prepared engine only fo
     if (audioTrack) {
       await panel.getByText(audioTrack, { exact: true }).waitFor();
       const syncError = panel.locator('dd').filter({ hasText: /^[+-]?\d+\.\d{2} ms$/ });
-      if (pipeline === 'Tier 2 · Media source and AudioWorklet') await syncError.waitFor();
+      if (pipeline === 'MSE video + separate audio') await syncError.waitFor();
       else assert.equal(await syncError.count(), 0);
     }
     await page.keyboard.press('i');
@@ -3212,7 +3212,7 @@ test('opens local media online and offline and loads the prepared engine only fo
   async function checkDirect() {
     await start();
     await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0.1);
-    await checkStats('Tier 1 · Browser media element');
+    await checkStats('Direct browser playback');
     await page.evaluate(() => document.activeElement.blur());
     await page.keyboard.press(']');
     await page.waitForFunction(() => document.querySelector('video').playbackRate === 1.5);
@@ -3313,7 +3313,7 @@ test('opens local media online and offline and loads the prepared engine only fo
   });
   await start();
   await page.waitForFunction(() => window.AVPlayer?.Instances.some(p => Number(p.getStats().videoFrameRenderCount) > 0));
-  await checkStats('Tier 3 · libmedia decoder');
+  await checkStats('libmedia decoder');
   const statistics = page.locator('.playback-stats');
   await toggleStats(page);
   await statistics.getByText('The browser did not display the first video frame in time.').waitFor();
@@ -3324,7 +3324,7 @@ test('opens local media online and offline and loads the prepared engine only fo
   await openPanel(page, 'queue');
   await page.getByRole('button', { name: 'Closing.mkv' }).click();
   await page.waitForFunction(() => window.AVPlayer?.Instances.some(p => Number(p.getStats().videoFrameRenderCount) > 0), null, { timeout: 24000 });
-  await checkStats('Tier 3 · libmedia decoder');
+  await checkStats('libmedia decoder');
   await stop();
   await page.waitForFunction(() => !window.AVPlayer.Instances.length);
   assert.ok(engineAssets.some(asset => asset.endsWith('/avplayer/avplayer.js')));
@@ -3498,7 +3498,7 @@ test('opens local media online and offline and loads the prepared engine only fo
   assert.equal(embeddedVideo.preferredIndex, 2);
   assert.equal(embeddedVideo.selectedIndex, embeddedVideo.preferredIndex);
   const embeddedCommentary = await outputTone(page, 960);
-  await checkStats('Tier 2 · Media source and AudioWorklet', 'Commentary · Japanese');
+  await checkStats('MSE video + separate audio', 'Commentary · Japanese');
   await openPanel(page, 'tracks');
   await chooseTrack(embeddedTracks, 'Main · English');
   const embeddedMain = await outputTone(page, 480);
@@ -3527,7 +3527,7 @@ test('opens local media online and offline and loads the prepared engine only fo
   await embeddedTracks.getByRole('button', { name: 'Audio track Main · English', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await outputTone(page, 480);
-  await checkStats('Tier 3 · libmedia decoder', 'Main · English');
+  await checkStats('libmedia decoder', 'Main · English');
   assert.equal(await page.evaluate(() => AVPlayer.Instances.length), 1);
   await stop(); await page.waitForFunction(() => !window.AVPlayer.Instances.length);
   assert.deepEqual(errors, []);
