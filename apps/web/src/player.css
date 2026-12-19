@@ -395,10 +395,6 @@ html[data-gamepad] .playback-flash, .playback-flash[hidden] { visibility: hidden
 }
 :is(.stage,.native-stage):has(> .skip-media-segment) .controls > .osd-title { inset-inline-end: max(18%, var(--skip-width) + var(--skip-edge)); }
 :is(.stage,.native-stage):not(.inactive) .osd-title .hover-title { pointer-events: auto; }
-:is(.stage,.native-stage):has(.timeline-scrubber[data-dragging=true]) > .skip-media-segment { visibility: hidden; }
-@media (any-hover: hover) {
-  :is(.stage,.native-stage):has(.timeline-scrubber:hover .seek-preview) > .skip-media-segment { visibility: hidden; }
-}
 .level-error { position: absolute; inset-block-end: 100%; inset-inline: 4px; background: var(--mm-status-err-bg); color: var(--mm-status-err-fg); padding: 6px; border-radius: 6px; }
 :where(html:not([data-reduced-motion])) :is(.stage,.native-stage).inactive .controls,
 :where(html:not([data-reduced-motion])) .book-reader.inactive > :is(.library-page-head, .reader-controls) { transition: opacity var(--overlay-fade, 500ms) ease-in-out; }

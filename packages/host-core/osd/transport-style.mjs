@@ -2,6 +2,9 @@ import { osdControl, osdScrims } from './controls.mjs';
 
 const scrim = stops => stops.map(({ offset, opacity }) => `rgba(0,0,0,${opacity}) ${offset * 100}%`).join(', ');
 
+const seeking = '.seek-preview, .timeline-scrubber[data-dragging=true]';
+const adjusting = `:is(.stage,.native-stage):has(${seeking}, .mm-vol-group[data-volume-open], .mm-vol-group :focus-visible, .level-volume:active)`;
+
 // One stylesheet for the app transport and the isolated video surface.
 export const transportStyles = `
 .player-strip.native-header {
@@ -130,12 +133,10 @@ export const transportStyles = `
 :is([data-short-picture], [data-compact]) .osd-title h1 { font-size: 15px; }
 :is([data-short-picture], [data-compact]) .osd-title bdi { font-size: 13px; }
 [data-minimal-picture] .controls .osd-title,
-.controls:has(.timeline-scrubber[data-dragging=true], .mm-vol-group :focus-visible, .mm-vol-group[data-volume-open]) .osd-title {
-  visibility: hidden;
-}
-@media (any-hover: hover) {
-  .controls:has(.mm-vol-group:hover, .timeline-scrubber:hover .seek-preview) .osd-title { visibility: hidden; }
-}
+:is(.stage,.native-stage):has(${seeking}) > .skip-media-segment,
+${adjusting} .controls > .osd-title { visibility: hidden; }
+/* Keep the active slider and preview above the readout without moving its scroll position. */
+${adjusting} > .player-diagnostics:not([data-docked]) { z-index: 0; }
 @container transport (width < 380px) {
   .timeline-row { gap: 8px; }
 }
@@ -200,9 +201,6 @@ export const transportStyles = `
 /* Bridge the gap over the timeline so moving up from the speaker never starts a seek. */
 .mm-vol-wrap::after { content: ''; position: absolute; inset: 100% 0 -8px; }
 .mm-vol-group:is([data-volume-open], :has(:focus-visible, .level-volume:active)) .mm-vol-wrap { opacity: 1; visibility: visible; pointer-events: auto; }
-@media (any-hover: hover) {
-  .mm-vol-group:hover .mm-vol-wrap { opacity: 1; visibility: visible; pointer-events: auto; }
-}
 :where(html:not([data-reduced-motion]),:host) .mm-vol-wrap { transition: opacity 120ms ease-out; }
 .mm-vol-pct {
   flex: none; min-width: 3ch; width: max-content; white-space: nowrap; text-align: center;

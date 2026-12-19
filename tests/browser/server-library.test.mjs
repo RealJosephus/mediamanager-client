@@ -1967,6 +1967,13 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await pause.tap();
   const timeLabel = page.locator('.timeline-row > .time');
   const pausedTime = await timeLabel.innerText();
+  const lowerTitle = page.locator('.controls > .osd-title');
+  await lowerTitle.waitFor();
+  await page.locator('.timeline-scrubber input').hover();
+  await page.locator('.seek-preview').waitFor();
+  await lowerTitle.waitFor({ state: 'hidden' });
+  await page.mouse.move(0, 0);
+  await lowerTitle.waitFor();
   assert.equal(await toolbar.locator('[aria-keyshortcuts=MediaStop]').count(), 1);
   for (const selector of ['.osd-brand img', '.osd-title h1', '.osd-title bdi']) {
     const target = page.locator(selector);
@@ -2562,6 +2569,14 @@ async function playFromLibrary(t, engine, format) {
     await stats.getByText('Commentary · French', { exact: true }).waitFor();
     await stats.getByText('128 × 72', { exact: true }).waitFor();
     assert.ok(!(await stats.innerText()).includes(token));
+    await page.locator('.mm-vol-group button').hover();
+    const level = page.locator('.level-volume');
+    await level.waitFor();
+    assert.ok(await level.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return [0.1, 0.5, 0.9].every(y => document.elementFromPoint(box.x + box.width / 2, box.y + box.height * y) === node);
+    }), 'The entire volume slider remains usable with statistics open');
+    await page.mouse.move(0, 0);
     await page.setViewportSize({ width: 320, height: 568 });
     await stats.and(page.locator('[data-docked]')).waitFor();
     const readings = stats.locator('.stats-body[tabindex="0"]');
