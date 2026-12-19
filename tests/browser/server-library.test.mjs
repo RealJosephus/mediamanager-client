@@ -2567,6 +2567,8 @@ async function playFromLibrary(t, engine, format) {
     await toggleStats(page);
     await stats.getByText('Media library', { exact: true }).waitFor();
     await stats.getByText('Browser playback (MSE)', { exact: true }).waitFor();
+    assert.match(await stats.getByText('Video codec', { exact: true }).locator('+ dd').innerText(), /^avc[13]/i);
+    assert.match(await stats.getByText('Audio codec', { exact: true }).locator('+ dd').innerText(), /^mp4a/i);
     await stats.getByText('Commentary · French', { exact: true }).waitFor();
     await stats.getByText('128 × 72', { exact: true }).waitFor();
     assert.ok(!(await stats.innerText()).includes(token));

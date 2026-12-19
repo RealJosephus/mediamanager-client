@@ -3,7 +3,7 @@ import { maximumPlaybackRate } from '@mediamanager/host-core/player-osd';
 import { installPlayer as attach } from '@mediamanager/host-core/viewport-adapter';
 import { useLayoutEffect } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { PlaybackInfo } from './playback-info';
+import { PlaybackInfo, playbackRows } from './playback-info';
 import type { PlaybackStatistics } from './playback-statistics';
 import { createRoot } from 'react-dom/client';
 import { CorePlayer, OsdPanelButton, playerHeader, useOsdLayout, type CorePlayerProps } from './core-player';
@@ -47,7 +47,7 @@ function mountTransport(container: HTMLElement, video: HTMLVideoElement, adapter
   const releasePointer = trackPointerActivity(container);
   const { tr, theater } = adapter;
   const stage = { current: adapter.stage };
-  const digits = new Intl.NumberFormat();
+  const digits = new Intl.NumberFormat(undefined, { useGrouping: false });
   const metric = (n: number) => digits.format(n);
   const statistics = (): PlaybackStatistics => {
     const native = adapter.metrics();
@@ -58,13 +58,8 @@ function mountTransport(container: HTMLElement, video: HTMLVideoElement, adapter
       fallback: tr(native?.reason ?? 'siteNoStream') };
   };
   const info = createPortal(<PlaybackInfo stage={stage} read={statistics} preference={adapter.statistics}
-    label={tr('statistics')} closeLabel={tr('closePanel')} unavailable={tr('stateUnavailable')} metric={metric} rows={stats => [
-      [tr('source'), location.hostname], [tr('pipeline'), stats.pipeline],
-      [tr('fallbackReason'), stats.fallback], [tr('videoCodec'), stats.videoCodec],
-      [tr('hardwareDecoder'), stats.hardwareDecoder], [tr('codec'), stats.audioCodec],
-      [tr('dimensions'), stats.width && stats.height ? metric(stats.width) + ' × ' + metric(stats.height) : undefined],
-      [tr('renderedFrames'), stats.frames], [tr('droppedFrames'), stats.dropped],
-    ]} />, adapter.info);
+    label={tr('statistics')} closeLabel={tr('closePanel')} unavailable={tr('stateUnavailable')} metric={metric}
+    rows={stats => playbackRows(stats, location.hostname, tr, metric)} />, adapter.info);
   const read = () => ({ volume: Math.round(video.volume * 100), muted: video.muted, rate: video.playbackRate });
   const levels = playbackLevels(read(), maximumPlaybackRate, (key, value) => {
     if (key === 'rate') video.playbackRate = value;

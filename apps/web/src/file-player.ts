@@ -729,12 +729,11 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
             destroy, loadSubtitleFonts: fontLoader(() => player.getStreams()), statistics() {
             const audioTrack = selectedAudioLabel(audio);
             const video = host.querySelector('video');
-            const paths = player.getPlaybackPaths?.();
-            if (player.isMSE() && video) return { ...surfaceStatistics(video, serverPipeline ?? t('player:mediaSource')), ...paths, audioTrack };
             const stats = player.getStats();
+            const paths = { ...player.getPlaybackPaths?.(), videoCodec: stats.videocodec, audioCodec: stats.audiocodec, audioTrack };
+            if (player.isMSE() && video) return { ...surfaceStatistics(video, serverPipeline ?? t('player:mediaSource')), ...paths };
             const fallback = failure === 'first-frame-timeout' ? t('player:firstFrameTimeout') : failure;
-            return { pipeline: serverPipeline ?? t('player:softwareDecoder'), fallback, audioTrack, width: stats.width, height: stats.height,
-              ...paths, videoCodec: stats.videocodec, audioCodec: stats.audiocodec,
+            return { pipeline: serverPipeline ?? t('player:softwareDecoder'), fallback, ...paths, width: stats.width, height: stats.height,
               frames: Number(stats.videoFrameRenderCount), dropped: stats.videoFrameDropCount };
           }, audio: audio.tracks.length > 1 && audio.selected() !== -1 ? audioControls : undefined,
             captions: engineCaptions(player, host), play: () => player.play(), pause: () => player.pause(), setImmersive: presentation.setImmersive,

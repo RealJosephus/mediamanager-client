@@ -5,7 +5,21 @@ import { OsdIcon } from './osd-icon';
 import { SettingSwitch } from './setting-switch';
 import type { PlaybackStatistics } from './playback-statistics';
 
-type Rows = [string, string | number | undefined][];
+type Rows = [string, string | number | undefined, 'ltr'?][];
+type Field = 'dimensions' | 'pipeline' | 'renderedFrames' | 'droppedFrames' | 'source' |
+  'fallbackReason' | 'videoCodec' | 'codec' | 'hardwareDecoder';
+
+export function playbackRows(stats: PlaybackStatistics, source: string, label: (key: Field) => string, metric: Props['metric']): Rows {
+  return [
+    [label('dimensions'), stats.width && stats.height ? `${metric(stats.width)} × ${metric(stats.height)}` : undefined, 'ltr'],
+    [label('pipeline'), stats.pipeline],
+    [label('renderedFrames'), stats.frames], [label('droppedFrames'), stats.dropped],
+    [label('source'), source], [label('fallbackReason'), stats.fallback],
+    [label('videoCodec'), stats.videoCodec], [label('codec'), stats.audioCodec],
+    [label('hardwareDecoder'), stats.hardwareDecoder],
+  ];
+}
+
 interface Props {
   stage: RefObject<HTMLElement | null> | null;
   label: string;
@@ -71,11 +85,12 @@ function placeMetrics(panel: HTMLElement, dockable: boolean) {
     panel.toggleAttribute('data-inset', !dock && !!inset);
     panel.style.setProperty('--stats-top', top + 'px');
     panel.style.setProperty('--stats-room', Math.max(44, room) + 'px');
+    const firstSample = reveal && !panel.querySelector('[aria-busy=true]');
     if (dock) {
       stage.style.setProperty('--stats-space', panel.offsetHeight + 8 + 'px');
-      if (reveal && !panel.querySelector('[aria-busy=true]')) panel.scrollIntoView({ block: 'nearest' });
+      if (firstSample) panel.scrollIntoView({ block: 'nearest' });
     } else stage.style.removeProperty('--stats-space');
-    if (!panel.querySelector('[aria-busy=true]')) reveal = false;
+    if (firstSample) reveal = false;
   }
   place();
   const stop = observePanelSize(place, panel, stage, header, controls, header?.querySelector<HTMLElement>('.osd-brand img'),
@@ -127,8 +142,8 @@ function PlaybackMetrics({ read, rows, metric, label, closeLabel, closeSettings,
       </button>
     </div>
     <div ref={body} className="stats-body" aria-busy={!stats && !error}>
-      {error ? <p role="status">{unavailable}</p> : <dl>{values.filter(([, value]) => value != null && value !== '').map(([name, value]) =>
-        <div key={name}><dt>{name}</dt><dd><bdi>{typeof value === 'number' ? metric(value) : value}</bdi></dd></div>)}</dl>}
+      {error ? <p role="status">{unavailable}</p> : <dl>{values.filter(([, value]) => value != null && value !== '').map(([name, value, dir]) =>
+        <div key={name}><dt>{name}</dt><dd><bdi dir={dir}>{typeof value === 'number' ? metric(value) : value}</bdi></dd></div>)}</dl>}
     </div>
   </div>;
 }

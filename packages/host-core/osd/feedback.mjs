@@ -50,6 +50,7 @@ export const feedbackStyles = transportStyles + `
 .player-diagnostics dl div { display: flex; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
 .player-diagnostics dt { flex: none; max-width: 52%; color: var(--mm-ink-secondary); }
 .player-diagnostics dd { margin: 0; text-align: end; font-weight: 500; }
+.player-diagnostics dd bdi[dir=ltr] { unicode-bidi: isolate-override; }
 .player-diagnostics[data-compact] { flex-direction: row-reverse; }
 .player-diagnostics[data-compact] .stats-heading { padding: 0; align-self: flex-start; border: none; }
 .player-diagnostics[data-compact] strong { display: none; }
