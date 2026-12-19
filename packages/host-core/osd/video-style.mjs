@@ -70,11 +70,7 @@ aside[data-menu=quality] { --width: 248px; }
 .stage { --mm-ink-secondary: #acacb0; --mm-radius-full: 999px; --mm-surface-3: #242426; --mm-canvas: #0a0a0a;
   --mm-motion-press: 110ms; --mm-focus-ring: white; }
 .items .setting-switch { display: flex; padding: 0 12px; min-height: 44px; border-radius: 10px; justify-content: space-between; }
-.stage .player-diagnostics { max-height: calc(100% - 132px); pointer-events: auto; cursor: auto; }
 .stage[data-controls-locked] .player-diagnostics { display: none; }
-@container player (height < 280px) {
-  .stage > .player-diagnostics { top: 6px; max-height: calc(100% - 62px); font-size: 11px; padding: 6px 10px; }
-}
 .items > button { border-radius: 10px; width: 100%; text-align: start; justify-content: space-between; padding-inline: 12px; overflow-wrap: anywhere; }
 .items > button svg { width: 17px; height: 17px; }
 .items button[aria-pressed=true] { font-weight: 650; color: white; background: #ffffff14; }

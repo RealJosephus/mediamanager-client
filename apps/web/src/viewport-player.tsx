@@ -58,7 +58,7 @@ function mountTransport(container: HTMLElement, video: HTMLVideoElement, adapter
       fallback: tr(native?.reason ?? 'siteNoStream') };
   };
   const info = createPortal(<PlaybackInfo stage={stage} read={statistics} preference={adapter.statistics}
-    label={tr('statistics')} unavailable={tr('stateUnavailable')} metric={metric} rows={stats => [
+    label={tr('statistics')} closeLabel={tr('closePanel')} unavailable={tr('stateUnavailable')} metric={metric} rows={stats => [
       [tr('source'), location.hostname], [tr('pipeline'), stats.pipeline],
       [tr('fallbackReason'), stats.fallback], [tr('videoCodec'), stats.videoCodec],
       [tr('hardwareDecoder'), stats.hardwareDecoder], [tr('codec'), stats.audioCodec],

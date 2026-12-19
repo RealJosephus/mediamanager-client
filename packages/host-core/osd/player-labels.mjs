@@ -63,6 +63,7 @@ const keys = {
   queue: 'siteQueue',
   options: 'siteOptions',
   statistics: 'statistics',
+  closePanel: 'closePanel',
   source: 'source',
   stateUnavailable: 'stateUnavailable',
   pipeline: 'pipeline',

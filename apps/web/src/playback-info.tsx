@@ -1,5 +1,7 @@
-import { useEffect, useLayoutEffect, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { observePanelSize, observeScrollEdges } from './element-observers';
+import { OsdIcon } from './osd-icon';
 import { SettingSwitch } from './setting-switch';
 import type { PlaybackStatistics } from './playback-statistics';
 
@@ -7,6 +9,8 @@ type Rows = [string, string | number | undefined][];
 interface Props {
   stage: RefObject<HTMLElement | null> | null;
   label: string;
+  closeLabel: string;
+  closeSettings?(): void;
   unavailable: string;
   read(): PlaybackStatistics | Promise<PlaybackStatistics>;
   rows(value: PlaybackStatistics): Rows;
@@ -31,31 +35,100 @@ export function PlaybackInfo(props: Props) {
     return () => node.removeEventListener('player-action', pressed);
   }, [stage]);
   useLayoutEffect(() => { if (preference) preference.visible = open; }, [open, preference]);
+  function dismiss() {
+    setOpen(false);
+    stage?.current?.querySelector<HTMLElement>('[data-panel=settings]')?.focus({ preventScroll: true });
+  }
   return <>
     <SettingSwitch label={props.label} checked={open} onChange={setOpen} />
-    {open && stage?.current && createPortal(<PlaybackMetrics {...props} />, stage.current)}
+    {open && stage?.current && createPortal(<PlaybackMetrics {...props} dismiss={dismiss} />, stage.current)}
   </>;
 }
 
-function PlaybackMetrics({ read, rows, metric, label, unavailable }: Props) {
+// Measure the same bars on the inline, native and isolated players. A short
+// in-page video can put the readout below the picture without moving the video.
+function placeMetrics(panel: HTMLElement, dockable: boolean) {
+  const stage = panel.parentElement!;
+  const header = stage.querySelector<HTMLElement>('.player-strip');
+  const controls = stage.querySelector<HTMLElement>('.controls');
+  let reveal = true;
+  function place() {
+    const box = stage.getBoundingClientRect();
+    if (!box.height || stage.hasAttribute('data-controls-locked')) return;
+    const logo = header?.querySelector('.osd-brand img')?.getBoundingClientRect();
+    const title = controls?.querySelector(':scope > .osd-title')?.getBoundingClientRect();
+    const lock = controls?.querySelector('.transport-lock:not([hidden])')?.getBoundingClientRect();
+    const top = Math.ceil(Math.max(header?.getBoundingClientRect().bottom ?? box.top, logo?.bottom ?? box.top) - box.top) + 6;
+    const bar = controls?.getBoundingClientRect().top ?? box.bottom;
+    const floating = lock && lock.width > 0 && lock.top < bar;
+    const inset = floating && (box.width >= 560 || lock.top - box.top - top < 96);
+    const bottom = Math.min(bar, title?.height ? title.top : bar, floating && !inset ? lock.top : bar);
+    const room = Math.floor(bottom - box.top - top) - 6;
+    const dock = dockable && stage.matches('.stage:not([data-immersive])') && room < 160 &&
+      (room < 64 || innerHeight - box.height > 170);
+    panel.toggleAttribute('data-docked', dock);
+    panel.toggleAttribute('data-compact', !dock && room < 140);
+    panel.toggleAttribute('data-inset', !dock && !!inset);
+    panel.style.setProperty('--stats-top', top + 'px');
+    panel.style.setProperty('--stats-room', Math.max(44, room) + 'px');
+    if (dock) {
+      stage.style.setProperty('--stats-space', panel.offsetHeight + 8 + 'px');
+      if (reveal && !panel.querySelector('[aria-busy=true]')) panel.scrollIntoView({ block: 'nearest' });
+    } else stage.style.removeProperty('--stats-space');
+    if (!panel.querySelector('[aria-busy=true]')) reveal = false;
+  }
+  place();
+  const stop = observePanelSize(place, panel, stage, header, controls, header?.querySelector<HTMLElement>('.osd-brand img'),
+    controls?.querySelector<HTMLElement>(':scope > .osd-title'));
+  window.addEventListener('resize', place);
+  return () => {
+    stop();
+    window.removeEventListener('resize', place);
+    stage.style.removeProperty('--stats-space');
+  };
+}
+
+function PlaybackMetrics({ read, rows, metric, label, closeLabel, closeSettings, unavailable, dismiss }: Props & { dismiss(): void }) {
+  const panel = useRef<HTMLDivElement>(null), body = useRef<HTMLDivElement>(null);
   const [stats, setStats] = useState<PlaybackStatistics>();
-  const [error, setError] = useState('');
+  const [error, setError] = useState(false);
+  useLayoutEffect(() => {
+    const node = panel.current!;
+    const stop = placeMetrics(node, !!closeSettings);
+    if (node.hasAttribute('data-docked')) closeSettings?.();
+    return stop;
+  }, [closeSettings]);
+  useLayoutEffect(() => observeScrollEdges(body.current!, true), [error]);
   useEffect(() => {
     let active = true;
     let timer: number;
     async function update() {
       try {
         const next = await read();
-        if (active) { setStats(next); setError(''); }
-      } catch (reason) { if (active) setError(String(reason)); }
+        if (active) { setStats(next); setError(false); }
+      } catch { if (active) setError(true); }
       if (active) timer = window.setTimeout(update, 500);
     }
     void update();
     return () => { active = false; clearTimeout(timer); };
   }, [read]);
   const values = stats ? rows(stats) : [];
-  return <div className="player-diagnostics playback-stats" aria-label={label}>
-    {error ? <p role="status">{unavailable}</p> : <dl>{values.filter(([, value]) => value != null && value !== '').map(([name, value]) =>
-      <div key={name}><dt>{name}</dt><dd>{typeof value === 'number' ? metric(value) : value}</dd></div>)}</dl>}
+  return <div ref={panel} className="player-diagnostics playback-stats" role="region" aria-label={label}
+    onKeyDown={event => {
+      if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+        event.key !== 'Escape' && event.key.toLowerCase() !== 'i') return;
+      event.preventDefault(); event.stopPropagation();
+      if (!event.repeat) dismiss();
+    }}>
+    <div className="stats-heading">
+      <strong>{label}</strong>
+      <button type="button" className="panel-button" aria-label={closeLabel} title={closeLabel} onClick={dismiss}>
+        <OsdIcon name="close" size={18} />
+      </button>
+    </div>
+    <div ref={body} className="stats-body" aria-busy={!stats && !error}>
+      {error ? <p role="status">{unavailable}</p> : <dl>{values.filter(([, value]) => value != null && value !== '').map(([name, value]) =>
+        <div key={name}><dt>{name}</dt><dd><bdi>{typeof value === 'number' ? metric(value) : value}</bdi></dd></div>)}</dl>}
+    </div>
   </div>;
 }

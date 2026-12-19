@@ -159,6 +159,8 @@ function useTransportKeys({ embedded, state, settings, levels, mediaId, video, c
     if (!controls || !stage || stage.closest('[inert], [hidden]') || document.hidden ||
       event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
     if (stage.querySelector('.player-rate[open], .playback-context')) return;
+    const target = event.composedPath()[0];
+    if (target instanceof Element && target.closest('.player-diagnostics')) return;
     if (embedded && event.key === 'Escape' && embedded.back()) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -167,7 +169,6 @@ function useTransportKeys({ embedded, state, settings, levels, mediaId, video, c
     if (stage.hasAttribute('data-controls-locked') || embedded?.busy() ||
       (!embedded && [...document.querySelectorAll('dialog[open], [aria-modal="true"], [role="listbox"], [data-player-drawer="open"]')]
         .some(layer => !layer.contains(stage)))) return;
-    const target = event.composedPath()[0];
     if (target instanceof Element && target !== document.body && target !== document.documentElement) {
       if (!stage.contains(target) || target.closest('input, textarea, select, [contenteditable], [role="textbox"], [role="slider"], summary, a')) return;
       if (target.closest('button, [role="button"], [role="switch"]') && (event.key === ' ' ||

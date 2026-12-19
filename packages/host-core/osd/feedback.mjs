@@ -17,25 +17,44 @@ export const feedbackStyles = transportStyles + `
 .playback-context hr { border: 0; height: 1px; background: #ffffff1a; margin: 4px 6px; }
 .playback-context button:enabled:is(:hover, :focus-visible) { background: #ffffff17; color: white; outline: none; }
 .stage > .player-diagnostics, .native-stage > .player-diagnostics {
-  position: absolute; z-index: 5; top: max(66px,calc(var(--safe-top,0px) + 60px));
-  inset-inline-start: max(12px,var(--safe-left)); padding: 10px 14px; font: 12px/1.4 system-ui;
-  font-variant-numeric: tabular-nums; color: var(--mm-ink); background: color-mix(in srgb, var(--mm-surface-modal) 92%, transparent);
-  border: 1px solid var(--mm-hairline); border-radius: 12px;
+  --stats-edge: max(12px, var(--safe-left), var(--safe-right));
+  position: absolute; z-index: 5; top: var(--stats-top); inset-inline-start: var(--stats-start, var(--stats-edge));
+  max-width: calc(100% - var(--stats-edge) - var(--stats-start, var(--stats-edge))); width: 364px;
+  max-height: var(--stats-room); display: flex; flex-direction: column; overflow: hidden;
+  font: 13px/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums; color: var(--mm-ink);
+  background: color-mix(in srgb, var(--mm-surface-modal) 94%, transparent);
+  border: 1px solid var(--mm-hairline); border-radius: 16px; pointer-events: auto; cursor: auto;
   backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-  max-width: min(95%,30rem); max-height: calc(100% - 72px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
 }
-:is(.stage, .native-stage):not([data-short-picture]):has(.osd-brand img[data-logo-shape="square"]) > .player-diagnostics {
-  top: max(98px, calc(var(--safe-top, 0px) + 92px));
-  max-height: calc(100% - 104px);
+.player-diagnostics[data-inset] { --stats-start: calc(max(var(--float-edge), var(--stats-edge)) + 52px); }
+.stage:has(> .player-diagnostics[data-docked]):not([data-controls-locked]) { margin-block-end: var(--stats-space); }
+.stage > .player-diagnostics[data-docked] {
+  top: calc(100% + 8px); width: 100%; max-height: clamp(160px, 38dvh, 320px);
+  background: var(--mm-surface-2); backdrop-filter: none; -webkit-backdrop-filter: none;
 }
-:is(.stage, .native-stage):not([data-short-picture]):has(.osd-brand img[data-logo-shape="tall"]) > .player-diagnostics {
-  top: max(138px, calc(var(--safe-top, 0px) + 132px));
-  max-height: calc(100% - 144px);
+.player-diagnostics .stats-heading { display: flex; align-items: center; flex: none; gap: 6px; padding-inline: 14px 2px;
+  border-block-end: 1px solid var(--mm-hairline); }
+.stats-heading strong { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.stats-heading .panel-button {
+  display: grid; place-items: center; width: 44px; height: 44px; flex: none; border: 0; padding: 0; border-radius: 50%;
+  color: inherit; background: transparent;
 }
-.player-diagnostics dl { display: grid; gap: 3px; margin: 0; }
-.player-diagnostics dl div { display: flex; justify-content: space-between; gap: 14px; overflow-wrap: anywhere; }
-.player-diagnostics dt { color: var(--mm-ink-secondary); }
-.player-diagnostics dd { margin: 0; text-align: end; }
+.stats-heading .panel-button:enabled:is(:hover, :focus-visible) { background: var(--mm-surface-3); }
+.stats-body { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; touch-action: pan-y;
+  mask-image: linear-gradient(transparent, black var(--fade-top, 0px), black calc(100% - var(--fade-bottom, 0px)), transparent); }
+.stats-body[data-above] { --fade-top: 12px; }
+.stats-body[data-below] { --fade-bottom: 12px; }
+.stats-body:focus-visible { outline: 2px solid var(--mm-focus-ring); outline-offset: -2px; }
+.player-diagnostics :is(dl,p) { padding: 10px 14px; margin: 0; }
+.player-diagnostics dl { display: grid; gap: 5px; }
+.player-diagnostics dl div { display: flex; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
+.player-diagnostics dt { flex: none; max-width: 52%; color: var(--mm-ink-secondary); }
+.player-diagnostics dd { margin: 0; text-align: end; font-weight: 500; }
+.player-diagnostics[data-compact] { flex-direction: row-reverse; }
+.player-diagnostics[data-compact] .stats-heading { padding: 0; align-self: flex-start; border: none; }
+.player-diagnostics[data-compact] strong { display: none; }
+.player-diagnostics[data-compact] .stats-body { flex: 1; }
+.player-diagnostics[data-compact] :is(dl,p) { padding-block: 6px; padding-inline: 12px 0; }
 .setting-switch { width: 100%; min-height: var(--control-height); padding: 0; text-align: start; }
 .setting-switch small { display: block; color: var(--mm-ink-secondary); }
 /* The whole label is clickable. Keyboard and controller focus belongs to the switch. */

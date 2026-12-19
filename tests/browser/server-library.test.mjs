@@ -2562,7 +2562,24 @@ async function playFromLibrary(t, engine, format) {
     await stats.getByText('Commentary · French', { exact: true }).waitFor();
     await stats.getByText('128 × 72', { exact: true }).waitFor();
     assert.ok(!(await stats.innerText()).includes(token));
+    await page.setViewportSize({ width: 320, height: 568 });
+    await stats.and(page.locator('[data-docked]')).waitFor();
+    const readings = stats.locator('.stats-body[tabindex="0"]');
+    const at = await slider.getAttribute('aria-valuetext');
+    await readings.press('End');
+    await page.waitForFunction(() => {
+      const body = document.querySelector('.stats-body');
+      return body?.scrollTop > 0 && body.scrollTop + body.clientHeight >= body.scrollHeight - 1;
+    });
+    assert.equal(await slider.getAttribute('aria-valuetext'), at);
+    assert.ok(await stats.evaluate(node => node.getBoundingClientRect().top >= node.closest('.stage').getBoundingClientRect().bottom));
+    await readings.press('Escape');
+    await stats.waitFor({ state: 'detached' });
+    await page.locator('[data-panel="settings"]:focus').waitFor();
     await toggleStats(page);
+    await stats.getByRole('button', { name: 'Close playback panel' }).click();
+    await stats.waitFor({ state: 'detached' });
+    await page.setViewportSize(viewport);
     await slider.press('Home');
     await slider.press('PageUp');
     await page.waitForFunction(() => AVPlayer.Instances.some(player => Math.abs(Number(player.currentTime) - 20000) < 300));

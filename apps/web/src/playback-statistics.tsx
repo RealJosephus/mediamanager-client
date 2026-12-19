@@ -1,7 +1,7 @@
 import { diagnosticValue, formatMeasurement, message as localText } from '@mediamanager/i18n';
 import { diagnosticId, streamMetrics } from '@mediamanager/app-state/video';
 import { PlaybackInfo } from './playback-info';
-import { usePanelStage } from './player-panels';
+import { useClosePlayerPanel, usePanelStage } from './player-panels';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import type { SourceStreamStripStats } from '@mediamanager/plugin-sdk';
 
@@ -48,10 +48,11 @@ interface StatisticsProps {
 
 export function StatisticsPanel({ read, source, stream }: StatisticsProps) {
   const t = useMessages();
-  const stage = usePanelStage();
+  const stage = usePanelStage(), closePanel = useClosePlayerPanel();
   const { formatLocale } = useDeviceFormats();
   const metric = (value: number, precision?: number) => formatMeasurement(value, formatLocale, precision);
   return <PlaybackInfo stage={stage} read={read} metric={metric} label={t('player:statistics')}
+    closeLabel={t('player:closePanel')} closeSettings={closePanel}
     unavailable={t('player:stateUnavailable')} rows={stats => [
       [t('player:source'), source ?? t('player:localFile')], [t('player:pipeline'), stats.pipeline],
       [t('player:videoDecoder'), stats.videoDecoder], [t('player:audioDecoder'), stats.audioDecoder],
