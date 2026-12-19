@@ -2654,9 +2654,10 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('button', { name: 'Choose files' }).waitFor();
 }
 
-async function openSearchCatalog(t, readSearch) {
+async function openSearchCatalog(t, { readSearch, emby = false } = {}) {
   const player = await listen(t, await createPlayerServer());
   const [user, library, series, episode, season] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
+  const viewId = emby ? '7' : library;
   const film = { Id: '7'.repeat(32), Type: 'Movie', Name: 'Harbor', RunTimeTicks: 900000000 };
   const person = { Id: '8'.repeat(32), Name: 'Avery Day', Type: 'Person' };
   const studio = { Id: 'b'.repeat(32), Name: 'North Studios', Type: 'Studio' };
@@ -2665,16 +2666,20 @@ async function openSearchCatalog(t, readSearch) {
   let favorite = false, played = false;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
-    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, x-emby-authorization, x-emby-token, content-type');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
-    const url = new URL(req.url, 'http://localhost'), path = url.pathname;
+    const url = new URL(req.url, 'http://localhost'), path = url.pathname.replace(/^\/emby\//, '/');
     const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (emby && path === '/System/Ping') return res.end('Emby Server');
+    if (emby && path === '/System/Info/Public') return json({ Version: '4.8.1.0', Id: 'tv' });
     if (path === '/System/Info/Public') return res.end(JSON.stringify({ ProductName: 'MediaManager' }));
     if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava' }, ServerId: 'tv', AccessToken: 'login' });
     if (path === '/Users/' + user) return json({ Id: user, Configuration: {} });
-    if (path === '/UserViews' && holdViews) await holdViews.promise;
-    if (path === '/UserViews') return json({ Items: [{ Id: library, Name: 'Drama', CollectionType: 'tvshows' }] });
+    if (path === (emby ? '/Users/' + user + '/Views' : '/UserViews')) {
+      if (holdViews) await holdViews.promise;
+      return json({ Items: [{ Id: viewId, Guid: library, Name: 'Drama', CollectionType: 'tvshows' }] });
+    }
     if (path === '/DisplayPreferences/usersettings') return json({ CustomPrefs: { homesection0: 'smalllibrarytiles', homesection1: 'latestmedia' } });
     if (path === '/UserFavoriteItems/' + episode || path === '/Users/' + user + '/PlayedItems/' + episode) {
       mutations.push([req.method, path]);
@@ -2717,9 +2722,15 @@ async function openSearchCatalog(t, readSearch) {
           SeriesName: 'Northbound', ParentIndexNumber: 2, IndexNumber: 22 }].filter(item => !include || include === item.Type);
       return json({ Items: items, TotalRecordCount: items.length });
     }
-    if (path.endsWith('/Items') && url.searchParams.get('SortBy') === 'SortName' && url.searchParams.get('ParentId') === library) {
+    if (path.endsWith('/Items') && url.searchParams.get('SortBy') === 'SortName' && url.searchParams.get('ParentId') === viewId) {
       // Saving the order also refreshes the 12-card home rail.
       if (url.searchParams.get('Limit') === '48') titlePages.push(url.searchParams);
+      if (emby) {
+        const start = Number(url.searchParams.get('StartIndex')), limit = Number(url.searchParams.get('Limit'));
+        const items = Array.from({ length: 59 }, (_, i) => ({ Id: String(i + 100), Guid: String(i + 100).padStart(32, '0'),
+          Type: 'Series', Name: (i < 11 ? 'Archive ' : 'Drama ') + i }));
+        return json({ Items: items.slice(start, start + limit), TotalRecordCount: url.searchParams.has('NameStartsWithOrGreater') ? 48 : items.length });
+      }
       const items = Array.from({ length: 36 }, (_, i) => ({ Id: String(i + 100).padStart(32, '0'), Type: 'Series',
         Name: i === 1 ? 'Drama 1: Across the mountains' : 'Drama ' + i, ProductionYear: 2025, UserData: { IsFavorite: false } }));
       return json({ Items: items, TotalRecordCount: items.length });
@@ -2738,10 +2749,21 @@ async function openSearchCatalog(t, readSearch) {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(player);
   await button('Media library').click();
+  if (emby) {
+    await page.getByRole('button', { name: /^Source plugin/ }).click();
+    await page.getByRole('option', { name: 'Emby Server', exact: true }).click();
+  }
   await page.getByLabel('Server URL').fill(api);
   await page.getByLabel('Username').fill('Ava');
   await button('Sign in').click();
-  return { page, button, mutations, searches, titlePages, film, user, episode, delayViews() {
+  async function browseByLetter(letter) {
+    await button('Drama').click();
+    await button('Sort by Air date').click();
+    await page.getByRole('option', { name: 'Title', exact: true }).click();
+    await button('A–Z').click();
+    await page.locator('.alphabet-grid').getByRole('button', { name: letter, exact: true }).click();
+  }
+  return { page, button, mutations, searches, titlePages, browseByLetter, film, user, episode, delayViews() {
     holdViews = Promise.withResolvers();
     return holdViews;
   } };
@@ -2749,7 +2771,7 @@ async function openSearchCatalog(t, readSearch) {
 
 test('retrying a catalog page retains focus until new results arrive or the user moves on', async t => {
   const reads = [], gates = [Promise.withResolvers(), Promise.withResolvers()];
-  const { page, button } = await openSearchCatalog(t, async (term, offset) => {
+  const { page, button } = await openSearchCatalog(t, { async readSearch(term, offset) {
     const index = term === 'Journey' ? 0 : 1;
     reads.push([term, offset]);
     if (offset) {
@@ -2760,7 +2782,7 @@ test('retrying a catalog page retains focus until new results arrive or the user
       Id: String(i + 100).padStart(32, '0'), Type: 'Movie', Name: term + ' ' + (i + 1), ProductionYear: 2020,
     }));
     return { Items: entries.slice(offset, offset + 36), TotalRecordCount: entries.length };
-  });
+  } });
   await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
   const input = page.getByRole('searchbox'), grid = page.locator('.catalog-view .catalog-grid');
   const retry = page.locator('.catalog-view .catalog-notice button');
@@ -2921,16 +2943,12 @@ test('search opens credits across libraries and returns to the selected work and
 });
 
 test('a letter filter survives other filter changes and reversing title order', async t => {
-  const { page, button, titlePages } = await openSearchCatalog(t);
+  const { page, button, titlePages, browseByLetter } = await openSearchCatalog(t);
   await page.setViewportSize({ width: 320, height: 568 });
-  await button('Drama').click();
-  await button('Sort by Air date').click();
-  await page.getByRole('option', { name: 'Title', exact: true }).click();
+  await browseByLetter('D');
   const grid = page.locator('.catalog-grid[aria-busy=false] .card-link').first();
   const chips = page.locator('.catalog-applied');
   const letter = chips.locator('[data-condition=letter]');
-  await button('A–Z').click();
-  await page.locator('.alphabet-grid').getByRole('button', { name: 'D', exact: true }).click();
   await grid.waitFor();
   assert.equal(await letter.innerText(), 'D');
   assert.ok(await page.locator('.catalog-summary span').evaluate(node => node.scrollWidth <= node.clientWidth));
@@ -2955,6 +2973,29 @@ test('a letter filter survives other filter changes and reversing title order', 
   await grid.waitFor();
   assert.equal(titlePages.at(-1).has('NameStartsWith'), false);
   assert.equal(await chips.count(), 0);
+});
+
+test('retrying a previous page stays above the same cards after an alphabet jump', async t => {
+  const { page, button, browseByLetter } = await openSearchCatalog(t, { emby: true });
+  await browseByLetter('D');
+  const catalog = page.locator('.catalog-view'), grid = catalog.locator('.catalog-grid');
+  await grid.getByText('Drama 11', { exact: true }).waitFor();
+  const previous = button('Previous page');
+  await previous.waitFor();
+  const top = node => node.getBoundingClientRect().top;
+  assert.ok(await grid.evaluate(top) - await previous.evaluate(node => node.getBoundingClientRect().bottom) >= 8);
+  await page.route(url => url.pathname.endsWith('/Items') && url.searchParams.get('Limit') === '11',
+    route => route.fulfill({ status: 503, headers: { 'Access-Control-Allow-Origin': '*' } }), { times: 1 });
+  await previous.press('Enter');
+  const retry = catalog.locator('.catalog-notice button:focus');
+  await retry.waitFor();
+  assert.ok(await retry.evaluate(top) < await grid.evaluate(top));
+  assert.ok(await grid.evaluate(top) < page.viewportSize().height / 2);
+  await retry.press('Enter');
+  await grid.locator('.card-link:focus').getByText('Archive 0', { exact: true }).waitFor();
+  assert.equal(await grid.locator('.card-link').count(), 59);
+  assert.equal(await previous.count(), 0);
+  assert.equal(await catalog.locator('.catalog-notice').count(), 0);
 });
 
 test('narrow episode cards preserve titles, actions and mixed search filters across sizes', async t => {

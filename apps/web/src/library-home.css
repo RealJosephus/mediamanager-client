@@ -187,6 +187,7 @@ dialog.modal.home-settings[open] { display: flex; flex-direction: column; }
 }
 :is(.discovery-view, .catalog-view, .music-stage, .media-list) .catalog-notice > span { min-width: min(100%, 7rem); text-wrap: balance; }
 :is(.discovery-view, .catalog-view) > .catalog-notice + .mm-load-button,
+.catalog-view > :is(.mm-load-button, .catalog-notice) + .catalog-grid:not(:empty),
 .catalog-view > :is(.catalog-grid:not(:empty), .catalog-notice) + :is(.catalog-notice, .mm-load-button) { margin-block-start: var(--mm-space-md); }
 .home-title, .home-row header, .catalog-heading, .catalog-search, .catalog-tools {
   display: flex; align-items: center; gap: 8px; justify-content: space-between;

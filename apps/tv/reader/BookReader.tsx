@@ -216,8 +216,8 @@ export function BookReader({ book, insets, save, close, preferences, rememberDir
       {Platform.OS === 'ios' && book.format === 'epub' && <Text className="text-secondary text-lg">{t('reader:simplified')}</Text>}
       <View className="flex-row flex-wrap gap-3 items-center">
         <NavigationAction ref={footerRef} label={t('library:backToBooks')} press={() => void back()} />
-        <Action label={t('library:readerPrevious')} disabled={!previous || locked} press={() => turn(-1)} />
-        <Action label={t('library:readerNext')} disabled={!next || locked} press={() => turn(1)} />
+        <Action label={t('library:previousPage')} disabled={!previous || locked} press={() => turn(-1)} />
+        <Action label={t('library:nextPage')} disabled={!next || locked} press={() => turn(1)} />
         <Action label={t('library:readerContents')} disabled={!location || locked} press={() => setDrawer(true)} />
       </View>
       <View className="flex-row flex-wrap gap-3 items-center">

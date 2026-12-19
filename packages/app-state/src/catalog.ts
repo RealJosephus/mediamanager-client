@@ -468,6 +468,8 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   }, [foreground, key, only, mixed, sources, visitFolder]);
   const total = only && (only.next !== null || only.previous) ? only.total : undefined;
   return { ...result, key, targets, mixed, single: only, total, parents, entries: mixed ? random.entries : result.entries,
+    showPrevious: !mixed && (result.previous.length > 0 || result.loadingPrevious),
+    showMore: !mixed && (result.more.length > 0 || result.loadingMore),
     shuffle: () => shuffle(mixed ? undefined : { key, original: result.entries, entries: shuffled(result.entries) }),
     retry(target: Target) { request(target, pages.get(target.id)?.retryPrevious); },
     loadMore() { if (!mixed) result.more.forEach(item => request(item)); },

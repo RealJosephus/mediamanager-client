@@ -404,7 +404,7 @@ export default function BookReader({ book, source, release, back }: {
   function pageButton(forward: boolean) {
     const available = forward ? next : previous;
     return <IconButton icon={forward ? 'chevron-right' : 'chevron-left'}
-      label={t(forward ? 'library:readerNext' : 'library:readerPrevious')}
+      label={t(forward ? 'library:nextPage' : 'library:previousPage')}
       aria-disabled={busy || exiting || !available} tabIndex={available ? undefined : -1}
       onClick={event => {
         // WebKit leaves focus on the document after a click. Keep paging shortcuts

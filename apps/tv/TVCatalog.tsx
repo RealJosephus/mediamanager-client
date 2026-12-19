@@ -170,9 +170,9 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
           initialScrollIndex={pages.entries.length ? index : undefined} drawDistance={480} keyExtractor={cardKey}
           onViewableItemsChanged={({ viewableItems }) => { visible.current = viewableItems[0]?.key; }}
           onEndReached={() => { if (!pages.mixed && !pages.pending.length) pages.loadMore(); }}
-          ListHeaderComponent={pages.previous.length || pages.loadingPrevious ? <Action label={t('home:previous')}
+          ListHeaderComponent={pages.showPrevious ? <Action label={t('library:previousPage')}
             pending={pages.loadingPrevious} press={pages.loadPrevious} /> : null}
-          ListFooterComponent={!pages.mixed && (pages.more.length || pages.loadingMore) ? <Action label={t('home:more')}
+          ListFooterComponent={pages.showMore ? <Action label={t('home:more')}
             pending={pages.loadingMore} press={pages.loadMore} /> : null}
           ListEmptyComponent={failed || pages.pending.length || matches.length || home.pending.length ? null : <Text className="text-secondary text-xl">
             {t(identifiers && !pages.targets.length ? 'catalog:unsupportedLink' : search && !scope.selected.length ? 'catalog:selectSources' : search && !groups.length && !local ? 'catalog:noSource' :

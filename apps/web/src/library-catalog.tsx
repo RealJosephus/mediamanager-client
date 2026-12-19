@@ -413,6 +413,17 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const summary = !search && <div className="catalog-summary">
     {count && <span title={count}>{count}</span>}
   </div>;
+  // Only a single alphabet jump can prepend cards. Keep its retry at the same end of the grid.
+  const retryPrevious = pages.single?.retryPrevious;
+  const notices = pages.failed.map((target, index) => {
+    const pending = pages.pending.includes(target);
+    return <RetryNotice key={target.id} message={t('library:sourceUnavailable', { names: home.sourceName(target.slot) })}
+      pending={pending} disabled={loading && !pending} ref={button => {
+        if (button) retries.current.set(target.id, button); else retries.current.delete(target.id);
+        if (!index) recovery.current = button;
+      }}
+      retry={() => request(() => pages.retry(target), retries.current.get(target.id))} />;
+  });
   return <section className="catalog-view" aria-busy={waitingForDownloads || undefined} style={viewport}
     data-short={dimensions.height < compactHeight || undefined}>
     {photo && <PhotoLightbox feed={catalogPhotos(actions.source.home, pages)} first={photo} close={(key, index) => {
@@ -513,7 +524,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       {indexRail && <nav ref={bindIndex} className="catalog-alphabet" aria-label={t('catalog:alphabet')}
         data-choice-grid="" onKeyDown={moveInGrid}>{letters}</nav>}
     </>}
-    {(pages.previous.length > 0 || pages.loadingPrevious) && <LoadButton ref={previous} label={t('home:previous')}
+    {retryPrevious && notices}
+    {pages.showPrevious && <LoadButton ref={previous} label={t('library:previousPage')}
       pending={pages.loadingPrevious} disabled={loading && !pages.loadingPrevious} load={() => request(pages.loadPrevious, previous.current)} />}
     {invalidLink ? <p role="alert">{t('catalog:unsupportedLink')}</p> : <div className="catalog-grid" onKeyDown={moveInGrid}
       onFocusCapture={event => {
@@ -558,16 +570,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
           selectTab(browseTab);
         }}>{t('catalog:browseTab', { name: t(`catalog:${browseTab}` as const) })}</button>}
       </CatalogEmptyState>)}
-    {pages.failed.map((target, index) => {
-      const pending = pages.pending.includes(target);
-      return <RetryNotice key={target.id} message={t('library:sourceUnavailable', { names: home.sourceName(target.slot) })}
-        pending={pending} disabled={loading && !pending} ref={button => {
-          if (button) retries.current.set(target.id, button); else retries.current.delete(target.id);
-          if (!index) recovery.current = button;
-        }}
-        retry={() => request(() => pages.retry(target), retries.current.get(target.id))} />;
-    })}
-    {!pages.mixed && (pages.more.length > 0 || pages.loadingMore) && <LoadButton ref={next} label={t('home:more')}
+    {!retryPrevious && notices}
+    {pages.showMore && <LoadButton ref={next} label={t('home:more')}
       pending={pages.loadingMore} disabled={loading && !pages.loadingMore} load={() => request(pages.loadMore)} />}
     {popup === 'alphabet' && <AnchoredPopover trigger={indexControl} choiceGrid align="end" title={t('catalog:alphabet')} onClose={() => open(undefined)}>
       <div className="alphabet-grid">{letters}</div>
