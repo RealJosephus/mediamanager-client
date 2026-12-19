@@ -329,7 +329,11 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
           pending.current = undefined;
           if (!pointer.current) hide();
         }}
-        onFocus={event => { if (event.currentTarget.matches(':focus-visible')) show(event.currentTarget, current); }}
+        onFocus={event => {
+          // A dismissed skip prompt returns focus here. Opening a preview would hide the next prompt.
+          if (event.relatedTarget instanceof Element && event.relatedTarget.closest('.skip-media-segment')) return;
+          if (event.currentTarget.matches(':focus-visible')) show(event.currentTarget, current);
+        }}
         onChange={event => {
           // Native accessibility actions can change a range without any pointer or key event.
           if (pointer.current || !canSeek) return;

@@ -914,6 +914,7 @@ test('switches between movie versions with independent resume positions and chap
   await page.getByRole('button', { name: 'Skip credits' }).waitFor();
   await page.getByRole('button', { name: 'Dismiss skip prompt' }).press('Enter');
   assert.equal(await slider.evaluate(input => input === document.activeElement), true);
+  assert.equal(await page.locator('.seek-preview').count(), 0);
   await page.getByRole('button', { name: 'Skip intro' }).press('Enter');
   assert.equal(await slider.evaluate(input => input === document.activeElement), true);
   await page.waitForFunction(() => Number(document.querySelector('input[type=range]')?.value) >= 21);
