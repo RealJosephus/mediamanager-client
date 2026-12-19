@@ -9,7 +9,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Confirmation, DiscardChanges, Modal } from './modal';
 import { Icon } from './icon';
 import { CatalogTabs } from './catalog-rail';
-import { IconButton, LibraryHeading } from './library-heading';
+import { IconButton } from './library-heading';
 import { MediaImage } from './media-image';
 import { ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
 import type { openLibrarySource } from './library-source';
@@ -60,10 +60,9 @@ export function HomeSettings(props: Props) {
       <button className="secondary" onClick={() => change(error === 'configuration-changed' ? home.refresh : controller.retry)}>{t('catalog:refresh')}</button>
     </div>}
   </>;
-  return <Modal title={t('home:customize')} hideTitle className="home-settings" onCancel={() => change(close)}>
-    <LibraryHeading dialog title={t('home:customize')} action={{ disabled: saving, run: () => change(close) }}>
-      {saved && <span role="status"><Icon name="check" size={16} />{t('home:saved')}</span>}
-    </LibraryHeading>
+  return <Modal title={t('home:customize')} className="home-settings" onCancel={() => change(close)}
+    navigation={{ icon: 'back', disabled: saving,
+      actions: saved && <span role="status"><Icon name="check" size={16} />{t('home:saved')}</span> }}>
     <CatalogTabs selected={panel} label={t('home:customize')}>
       {(['sections', 'libraries', 'display'] as const).map(key => <button key={key} aria-pressed={key === panel} disabled={saving}
         onClick={() => { if (key !== panel) change(() => { controller.dirty(); setPanel(key); }); }}>

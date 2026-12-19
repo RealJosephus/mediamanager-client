@@ -168,7 +168,10 @@
 .library-drawer button svg { flex: none; }
 .library-drawer button:not([aria-current=page], :focus-visible, [data-gamepad] :focus) svg { color: var(--mm-ink-secondary); }
 .anchored-popover[data-sheet=true] .library-nav { grid-template-columns: repeat(auto-fit, minmax(min(136px, 100%), 1fr)); }
-dialog.modal.home-settings { width: min(720px, 96vw); height: min(736px, 94dvh); padding: 0; }
+dialog.modal.home-settings {
+  --modal-edge: 0px; --modal-inset: var(--menu-inset);
+  width: min(720px, 96vw); height: min(736px, 94dvh); padding: 0; scroll-padding: 0;
+}
 dialog.modal.home-settings[open] { display: flex; flex-direction: column; }
 :is(.discovery-view, .catalog-view, .live-guide, .music-stage) .catalog-notice {
   padding: var(--mm-space-md); border: 1px solid var(--color-line); border-radius: var(--mm-radius-lg);
@@ -778,7 +781,7 @@ dialog.catalog-filter-modal[open] {
 .search-group-row svg { flex: none; }
 .search-group-row button:hover { background-color: var(--mm-surface-3); }
 .search-group-row button:last-child:hover { color: var(--mm-status-err-fg); }
-.home-settings > .library-page-head { flex: none; margin: 0; padding: 4px var(--menu-inset); }
+.home-settings[data-navigation] > .library-page-head { flex: none; margin: 0; padding: var(--mm-space-xs) var(--menu-inset); }
 .home-settings .library-page-head [role=status] { display: flex; align-items: center; gap: 6px; color: var(--mm-ink-secondary); font-size: 14px; }
 .home-settings .catalog-tabs {
   flex: none; margin: 0 var(--menu-inset) var(--mm-space-sm); padding-inline: var(--mm-space-xs);
@@ -786,7 +789,7 @@ dialog.catalog-filter-modal[open] {
 }
 .home-settings .catalog-tabs button { white-space: normal; flex: 1 1 auto; min-width: min-content; overflow-wrap: break-word; padding-inline: var(--mm-space-sm); }
 .home-settings-body {
-  flex: 1; min-height: min(96px, 32dvh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
   padding: 0 var(--menu-inset) var(--mm-space-sm); scroll-padding-block: var(--mm-space-sm);
 }
 .home-general, .home-local-settings {
@@ -845,6 +848,24 @@ dialog.catalog-filter-modal[open] {
   padding: var(--menu-padding) var(--menu-inset);
   border-top: 1px solid var(--mm-hairline);
 }
+/* The visual viewport can shrink without triggering a height media query. */
+dialog.modal.home-settings[open][data-short] {
+  --modal-clearance: var(--mm-space-xs);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(0, 1fr);
+}
+.home-settings[data-short] > .library-page-head { min-height: var(--tap-target); padding-block: 0; }
+.home-settings[data-short] .library-page-title > h2 { white-space: nowrap; }
+.home-settings[data-short] > footer {
+  grid-area: 1 / 2; align-items: center; padding: 0; padding-inline-end: var(--menu-inset); border: 0;
+}
+.home-settings[data-short] :is(.catalog-tabs, .home-settings-body) { grid-column: 1 / -1; min-width: 0; }
+.home-settings[data-short] .catalog-tabs { margin-block-end: var(--mm-space-xs); }
+.home-settings[data-short] .catalog-tabs button { white-space: nowrap; flex-shrink: 0; }
+.home-settings[data-short] .home-editor label:has(> input) {
+  display: grid; grid-template-columns: minmax(0, 1fr) min(48%, 240px); align-items: center;
+  gap: var(--mm-space-sm); overflow-wrap: anywhere;
+}
+.home-settings[data-short] .home-editor label > input { min-width: 0; }
 .catalog-heading { justify-content: start; margin-block: var(--mm-space-xs); }
 .catalog-heading > .mm-icon-button { margin-inline-start: calc(-1 * var(--mm-space-md)); }
 :is(.catalog-heading, .library-page-head) > button.mm-icon-button {

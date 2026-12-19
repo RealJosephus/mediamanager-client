@@ -2942,6 +2942,34 @@ test('search opens credits across libraries and returns to the selected work and
   await movie.waitFor();
 });
 
+test('home settings keep the focused language and both actions above the keyboard', async t => {
+  const { page, button } = await openSearchCatalog(t);
+  await button('Customize home').click();
+  const dialog = page.locator('.home-settings');
+  await dialog.getByRole('button', { name: 'Display and playback' }).click();
+  const language = dialog.getByLabel('Audio language code');
+  await language.fill('en');
+  const save = dialog.getByRole('button', { name: 'Save', exact: true });
+  assert.ok(await save.isEnabled());
+  for (const [width, height] of [[568, 320], [274, 168], [354, 780]]) {
+    await page.setViewportSize({ width, height });
+    const inset = height === 320 ? 152 : 0;
+    await keyboardInset(page, inset);
+    await page.waitForFunction(limit => {
+      const dialog = document.querySelector('.home-settings');
+      const field = dialog.querySelector('input');
+      return field === document.activeElement && dialog.scrollHeight <= dialog.clientHeight + 1 &&
+        dialog.scrollWidth <= dialog.clientWidth + 1 &&
+        [field, dialog.querySelector('.navigate'), dialog.querySelector('footer button')].every(node => {
+          const box = node.getBoundingClientRect();
+          return box.top >= 0 && box.bottom <= limit && [box.top + 2, box.bottom - 2].every(y =>
+            node.contains(document.elementFromPoint(box.x + box.width / 2, y)));
+        });
+    }, height - inset);
+    assert.equal(await language.inputValue(), 'en');
+  }
+});
+
 test('a letter filter survives other filter changes and reversing title order', async t => {
   const { page, button, titlePages, browseByLetter } = await openSearchCatalog(t);
   await page.setViewportSize({ width: 320, height: 568 });
