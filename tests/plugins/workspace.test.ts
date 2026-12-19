@@ -506,7 +506,7 @@ test('recently closed tabs support selective and lazy bulk restore including the
   const settings = await session.executeAction('settings');
   await session.executeAction('close', { tabId: settings.activeTabId });
   await session.executeAction('close', { tabId: b.tabs[1]!.tabId });
-  const closed = await session.executeAction('close', { tabId: c.tabs[1]!.tabId });
+  const closed = await session.executeAction('close', { tabId: c.tabs[2]!.tabId });
   const recent = closed.controls!.chrome!.recentlyClosed!;
   assert.deepEqual(recent.items.map(row => row.restore.label), ['cinema.example', 'library.example', 'Settings']);
   const choose = recent.items[1]!.restore;
@@ -525,16 +525,16 @@ test('recently closed tabs support selective and lazy bulk restore including the
   await session.dispose();
 });
 
-test('tabs open beside their opener and a closed tab restores its position and history only in its profile', async () => {
+test('background links stay in click order and a new tab restores its position and history only in its profile', async () => {
   const { transport, pages } = environment();
   const { session } = await packaged(transport);
   const first = await session.executeAction('go', { address: 'example.org/home' }), opener = first.activeTabId!;
   await session.executeAction('background', { url: 'https://example.org/older' });
   const second = await session.executeAction('background', { url: 'https://example.org/newer' });
   assert.equal(second.activeTabId, opener);
-  assert.deepEqual(second.tabs.map(tab => new URL(tab.url).pathname), ['/home', '/newer', '/older']);
+  assert.deepEqual(second.tabs.map(tab => new URL(tab.url).pathname), ['/home', '/older', '/newer']);
   const start = await session.executeAction('panel', { name: 'new' });
-  assert.equal(start.tabs[1]!.tabId, start.activeTabId);
+  assert.equal(start.tabs[3]!.tabId, start.activeTabId);
   assert.equal(start.controls?.chrome?.activeSheet, 'new');
   assert.equal(pages.size, 3);
   const opened = await session.executeAction('go', { address: 'example.org/one' });
@@ -542,17 +542,64 @@ test('tabs open beside their opener and a closed tab restores its position and h
   await session.getSnapshot();
   pages.get(opened.activeTabId!)!.url = 'https://example.org/two';
   await session.getSnapshot();
-  await session.executeAction('close', { tabId: opened.activeTabId });
+  const closed = await session.executeAction('close', { tabId: opened.activeTabId });
+  assert.equal(closed.activeTabId, opener);
   const other = await session.executeAction('createProfile', { label: 'Guest' });
   assert.equal(other.controls?.chrome?.reopenTab?.disabled, true);
   await session.executeAction('profile', { id: 'default' });
   const restored = await session.executeAction('reopen');
-  assert.equal(restored.tabs[1]!.tabId, restored.activeTabId);
-  assert.equal(restored.tabs[1]!.url, 'https://example.org/two');
+  assert.equal(restored.tabs[3]!.tabId, restored.activeTabId);
+  assert.equal(restored.tabs[3]!.url, 'https://example.org/two');
   assert.equal(restored.controls?.chrome?.reopenTab?.disabled, true);
   const previous = await session.executeAction('back');
-  assert.equal(previous.tabs[1]!.url, 'https://example.org/one');
+  assert.equal(previous.tabs[3]!.url, 'https://example.org/one');
   await session.dispose();
+});
+
+test('duplicating a tab forks its back and forward history without replaying the other pages', async () => {
+  const { transport, pages, commands } = environment();
+  const { session, registry } = await packaged(transport);
+  try {
+    const urls = ['one', 'two', 'three'].map(path => 'https://example.org/' + path);
+    for (const address of urls) {
+      await session.executeAction('go', { address });
+      await session.getSnapshot();
+    }
+    const first = await session.executeAction('back');
+    const original = first.activeTabId!;
+    const count = commands.length;
+    const copy = await session.executeAction('duplicateTab', { tabId: original });
+    assert.deepEqual(commands.slice(count).filter(c => c.operation === 'open').map(c => c.url), [urls[1]]);
+    assert.equal(copy.tabs[1]?.canGoBack, true);
+    assert.equal(copy.tabs[1]?.canGoForward, true);
+    assert.equal((await session.executeAction('forward')).tabs[1]?.url, urls[2]);
+    await session.executeAction('back');
+    await session.executeAction('go', { address: 'example.org/different' });
+    await session.getSnapshot();
+    assert.equal(pages.get(original)?.url, urls[1]);
+    await session.executeAction('select', { tabId: original });
+    assert.equal((await session.executeAction('forward')).tabs[0]?.url, urls[2]);
+  } finally { await registry.disposeAll(); }
+});
+
+test('the tab switcher survives a close and a background link leaves Find in place', async () => {
+  const { session, registry } = await packaged(environment().transport);
+  try {
+    const first = await session.executeAction('go', { address: 'example.org/home' });
+    await session.getSnapshot();
+    await session.executeAction('find');
+    await session.executeAction('match', { text: 'track' });
+    const linked = await session.executeAction('background', { url: 'https://example.org/album' });
+    assert.equal(linked.controls?.chrome?.findBar?.query, 'track');
+    const cleared = await session.executeAction('close', { tabId: linked.tabs[1]!.tabId });
+    assert.equal(cleared.controls?.chrome?.findBar?.open, true);
+    const child = await session.executeAction('go', { address: 'movie trailer', newTab: true });
+    assert.equal(child.tabs[1]?.url, 'https://duckduckgo.com/?q=movie%20trailer');
+    await session.executeAction('panel', { name: 'tabs' });
+    const remaining = await session.executeAction('close', { tabId: child.activeTabId });
+    assert.equal(remaining.activeTabId, first.activeTabId);
+    assert.equal(remaining.controls?.chrome?.activeSheet, 'tabs');
+  } finally { await registry.disposeAll(); }
 });
 
 test('moving a tab preserves its live view, opener, selection and position across sessions', async () => {

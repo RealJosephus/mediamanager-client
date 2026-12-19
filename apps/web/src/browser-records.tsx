@@ -107,15 +107,19 @@ export function useRecordFocus(keys: readonly string[], entry: (index: number) =
 export function browserLink(actions: Actions, run: Execute, open: (event: MouseEvent<HTMLButtonElement>) => void) {
   const background = actions.find(item => item.id === 'background');
   if (!background) return { onClick: open };
+  const openTab = (event: MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    void run(event.shiftKey ? { ...background, id: 'open' } : background);
+  };
   return {
     onMouseDown(event: MouseEvent<HTMLButtonElement>) {
       if (event.button === 1 || event.button === 0 && (event.ctrlKey || event.metaKey)) event.preventDefault();
     },
     onAuxClick(event: MouseEvent<HTMLButtonElement>) {
-      if (event.button === 1) { event.preventDefault(); void run(background); }
+      if (event.button === 1) openTab(event);
     },
     onClick(event: MouseEvent<HTMLButtonElement>) {
-      if (event.ctrlKey || event.metaKey) void run(background);
+      if (event.ctrlKey || event.metaKey) openTab(event);
       else open(event);
     },
   };
@@ -336,7 +340,7 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
         lastDay = date;
         const url = visit?.url ?? bookmark?.url;
         const fileActions = row.actions.filter(action => action.download && action.download.operation !== 'delete');
-        const open = fileActions[0] ?? row.actions.find(action => action.id === 'open');
+        const open = fileActions[0] ?? row.actions.find(action => action.id === 'go' || action.id === 'open');
         const media = open?.download?.operation;
         const mediaLabel = open?.download && recordAction(open).label;
         const other = row.actions.filter(action => action !== open && !fileActions.includes(action));

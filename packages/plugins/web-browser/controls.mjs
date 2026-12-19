@@ -14,7 +14,7 @@ function downloadSite(url) {
 
 export function controls(state, ui) {
   const tr = ui.tr;
-  const open = url => button('open', tr('open'), { url });
+  const open = url => button('go', tr('open'), { address: url });
   const profileName = item => item.builtInDefault ? tr('default') : item.ephemeral ? tr('private') : item.label;
   const { activeTabId, tabs, profiles, bookmarks, history, downloads, activeProfileId } = state;
   const selected = tabs.find(item => item.tabId === activeTabId);

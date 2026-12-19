@@ -3881,6 +3881,70 @@ test('new tabs and settings share the navigation toolbar with web pages', async 
   assert.deepEqual(errors, []);
 });
 
+test('reopening a page leaves an unfinished address in memory and Alt+Enter follows the selected suggestion', async t => {
+  const { page, button, address, errors } = await openNativeWorkspace(t, 3);
+  await page.setViewportSize({ width: 1240, height: 680 });
+  const primary = 'https://radio.example/today';
+  const location = url => page.locator('.address-capsule').getByText(url, { exact: true });
+  await address.fill(primary);
+  await address.press('Enter');
+  await location(primary).waitFor();
+  await page.keyboard.press('Control+w');
+  await address.fill('unsubmitted concert');
+  await address.evaluate(field => field.setSelectionRange(3, 9));
+  await page.keyboard.press('Control+Shift+t');
+  await location(primary).waitFor();
+  await button('Tabs (2)').waitFor();
+  assert.ok(await page.evaluate(() => !JSON.stringify([...window.saved.values()]).includes('unsubmitted concert')));
+  await page.keyboard.press('Control+Tab');
+  await address.and(page.locator(':focus')).waitFor();
+  assert.equal(await address.inputValue(), 'unsubmitted concert');
+  assert.ok(await address.evaluate(field => field.selectionStart === 3 && field.selectionEnd === 9));
+  await address.fill('clip');
+  await address.press('ArrowDown');
+  await address.press('Alt+Enter');
+  await location('https://film.example/clip/1').waitFor();
+  await button('Tabs (3)').waitFor();
+  await page.keyboard.press('Control+w');
+  await address.waitFor();
+  assert.equal(await address.inputValue(), 'clip');
+  await address.fill('https://user@film.example');
+  await address.press('Alt+Enter');
+  await page.getByRole('alert').waitFor();
+  await button('Tabs (2)').waitFor();
+  assert.equal(await address.inputValue(), 'https://user@film.example');
+  assert.deepEqual(errors, []);
+});
+
+test('opening links follows click modifiers and tab commands respect the opener', async t => {
+  const { page, button, address, errors } = await openNativeWorkspace(t, 4);
+  await page.setViewportSize({ width: 1260, height: 700 });
+  const clip = n => page.getByRole('option', { name: 'Clip ' + n, exact: true });
+  const tabs = page.locator('.browser-tabs [role=tab]');
+  const active = page.locator('.browser-tabs [role=tab][aria-selected=true]');
+  for (let i = 1; i <= 3; i++) {
+    await clip(i).click({ button: 'middle' });
+    await tabs.nth(i).filter({ hasText: 'film.example/clip/' + i }).waitFor();
+  }
+  await page.keyboard.press('Control+t');
+  await tabs.nth(4).and(active).waitFor();
+  await page.keyboard.press('Control+w');
+  await tabs.first().and(active).waitFor();
+  await tabs.nth(1).click({ button: 'right' });
+  await page.locator('.tab-actions').getByRole('button', { name: 'New tab', exact: true }).click();
+  await tabs.nth(2).and(active).waitFor();
+  await address.and(page.locator(':focus')).waitFor();
+  await clip(4).click({ modifiers: ['Control', 'Shift'] });
+  const current = page.locator('.address-capsule');
+  await current.getByText('https://film.example/clip/4', { exact: true }).waitFor();
+  await button('Tabs (6)').waitFor();
+  await page.keyboard.press('Control+h');
+  await page.locator('.browser-records .record-open').filter({ hasText: 'Clip 2' }).click();
+  await current.getByText('https://film.example/clip/2', { exact: true }).waitFor();
+  await button('Tabs (6)').waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('browser history shortcuts stay within the tab and Find takes focus back from suggestions', async t => {
   const { page, button, address, errors } = await openNativeWorkspace(t);
   await page.setViewportSize({ width: 1160, height: 660 });

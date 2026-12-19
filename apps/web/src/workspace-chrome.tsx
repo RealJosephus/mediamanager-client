@@ -261,11 +261,12 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
       if (start != null && end != null) field.setSelectionRange(start, end);
     });
   }
-  async function submit(text: string) {
+  async function submit(text: string, newTab = false) {
     if (busy || !text.trim()) return;
     setBusy(true);
     try {
-      if (await run(form.submit, { [field.name]: text })) done();
+      const action = newTab ? { ...form.submit, payload: { ...form.submit.payload, newTab } } : form.submit;
+      if (await run(action, { [field.name]: text })) done();
       else input.current?.focus();
     } finally { setBusy(false); }
   }
@@ -289,7 +290,14 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
         aria-activedescendant={active >= 0 ? list + '-' + active : undefined}
         onFocus={() => dismiss(false)}
         onKeyDown={event => {
-          if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
+          if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey) return;
+          if (event.altKey) {
+            if (event.key === 'Enter' && !event.shiftKey && chrome.mode === 'browser') {
+              event.preventDefault(); event.stopPropagation();
+              if (!event.repeat) void submit(results[active]?.url ?? event.currentTarget.value, true);
+            }
+            return;
+          }
           if (event.shiftKey) {
             const visit = history[active - bookmarks.length];
             if (event.key === 'Delete' && visit) {
@@ -563,6 +571,10 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       return;
     }
     if (item.id === chrome.mediaAccessory?.action.id) { openShader(); return; }
+    if ((item.id === 'reopen' || item.id === 'reopenAll') && page && drafts.has(page.tabId)) {
+      // Protect the live tab without passing its unsent search text to the plugin.
+      return run(item, { ...data, keepTabId: page.tabId });
+    }
     return run(item, data);
   };
   const buttons = [...chrome.primaryActions];

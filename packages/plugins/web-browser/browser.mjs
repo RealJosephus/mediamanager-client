@@ -123,13 +123,13 @@ export async function openWorkspace(_values, context) {
     activeTabId = tab.tabId;
   }
 
-  async function activate(tab) {
+  async function activate(tab, nextPanel) {
     if (!tab) throw workspaceMessage(tr('tabClosed'));
     if (tab.url !== 'about:blank' && (!live.has(tab.tabId) || tab.crashed || tab.contentMode !== contentMode(tab.url) ||
         tab.agentOverride !== agent(tab.contentMode) || tab.hardwareAcceleration !== hardware())) await attach(tab);
     delete tab.idleSince;
     activeTabId = tab.tabId;
-    show();
+    show(nextPanel);
     await save();
   }
 
@@ -186,18 +186,26 @@ export async function openWorkspace(_values, context) {
     }
   }
 
-  async function open(url, parentTabId, background = false) {
+  async function open(url, parentTabId, { background = false, duplicate } = {}) {
     const opened = await openView(url);
     live.add(opened.tabId);
     const index = tabs.findIndex(tab => tab.tabId === parentTabId);
-    tabs.splice(index === -1 ? tabs.length : index + 1, 0, { ...opened, parentTabId, stack: [opened.url], cursor: 0, initial: true });
+    let position = index === -1 ? tabs.length : index + 1;
+    // Keep consecutive background links in click order without moving unrelated tabs.
+    while (background && parentTabId && tabs[position]?.parentTabId === parentTabId && tabs[position].url !== 'about:blank') position++;
+    // Copy only the URL history. The new view loads a single document, just like reopening a closed tab.
+    const stack = duplicate ? duplicate.stack.slice() : [opened.url];
+    let cursor = duplicate?.cursor ?? 0;
+    if (stack[cursor] !== opened.url) stack.splice(++cursor, Infinity, opened.url);
+    tabs.splice(position, 0, { ...opened, parentTabId, stack, cursor, initial: true });
     if (!background || !activeTabId) { activeTabId = opened.tabId; show(); }
     await save();
   }
 
-  function insertBlank(after = activeTabId) {
+  function insertBlank(after) {
     const index = tabs.findIndex(tab => tab.tabId === after);
-    const parentTabId = tabs[index]?.settings ? tabs[index].parentTabId : after;
+    // The toolbar and Ctrl+T append. Only a tab's context menu specifies a neighbour.
+    const parentTabId = after === undefined ? pageId() : tabs[index]?.settings ? tabs[index].parentTabId : after;
     const blank = { tabId: id(), parentTabId, profileId: activeProfileId, url: 'about:blank', title: '', stack: [], cursor: 0 };
     tabs.splice(index === -1 ? tabs.length : index + 1, 0, blank);
     activeTabId = blank.tabId;
@@ -210,7 +218,7 @@ export async function openWorkspace(_values, context) {
     await save();
   }
 
-  async function reopen({ profileId, tabId, closedAt }, all = false) {
+  async function reopen({ profileId, tabId, closedAt, keepTabId }, all = false) {
     if (profileId !== undefined && profileId !== activeProfileId) throw workspaceMessage(tr('profileChanged'));
     const saved = tabId === undefined ? closedTabs[0] :
       closedTabs.find(item => item.tabId === tabId && item.closedAt === closedAt);
@@ -223,7 +231,8 @@ export async function openWorkspace(_values, context) {
       loading: false, adblockPaused: false, scriptsPaused: false }));
     const selected = restored[0];
     if (selected.url !== 'about:blank') await attach(selected);
-    if (tabs.length === 1 && !tabs[0].settings && tabs[0].url === 'about:blank' && !tabs[0].parentTabId) tabs.pop();
+    if (tabs.length === 1 && !tabs[0].settings && tabs[0].url === 'about:blank' &&
+        !tabs[0].parentTabId && tabs[0].tabId !== keepTabId) tabs.pop();
     for (let i = 0; i < restored.length; i++) {
       const tab = restored[i];
       if (tab.parentTabId === saved.tabId) tab.parentTabId = selected.tabId;
@@ -266,9 +275,12 @@ export async function openWorkspace(_values, context) {
     for (const tab of tabs) if (tab.parentTabId === tabId) tab.parentTabId = removed.parentTabId;
     if (tabId === activeTabId) {
       activeTabId = undefined;
-      const next = (removed.settings && tabs.find(t => t.tabId === removed.parentTabId)) || tabs[index] || tabs[index - 1];
-      if (next) await activate(next);
-      else { insertBlank(); show(); }
+      const opener = tabs.find(t => t.tabId === removed.parentTabId);
+      const sibling = opener && !removed.settings && tabs[index]?.parentTabId === opener.tabId && tabs[index];
+      const next = sibling || opener || tabs[index] || tabs[index - 1];
+      if (next) return activate(next, panel === 'tabs' ? 'tabs' : undefined);
+      insertBlank();
+      show();
     }
     await save();
   }
@@ -402,13 +414,14 @@ export async function openWorkspace(_values, context) {
 
   async function act(action, data) {
     const tab = current();
-    if (finding && !['find', 'match', 'videoShaders', 'moveTab'].includes(action)) await clearFind(tab);
+    const staysOnPage = action === 'background' || action === 'close' && data.tabId !== activeTabId;
+    if (finding && !staysOnPage && !['find', 'match', 'videoShaders', 'moveTab'].includes(action)) await clearFind(tab);
     switch (action) {
       case 'settings': {
         const existing = tabs.find(item => item.settings);
         if (!existing) {
           closedTabs = closedTabs.filter(item => !item.settings);
-          insertBlank();
+          insertBlank(activeTabId);
           current().settings = true;
         } else if (existing !== tab) {
           existing.parentTabId = activeTabId;
@@ -607,7 +620,7 @@ export async function openWorkspace(_values, context) {
       case 'go': {
         const url = address(data.address, search, tr);
         if (offerScript(url)) break;
-        if (!tab) return open(url, pageId());
+        if (!tab || data.newTab === true) return open(url, pageId());
         if (tab.url === 'about:blank') {
           await attach(tab, url);
           delete tab.settings;
@@ -634,7 +647,7 @@ export async function openWorkspace(_values, context) {
         return open(data.url, pageId());
       case 'background':
         if (offerScript(data.url)) break;
-        await open(data.url, pageId(), true);
+        await open(data.url, pageId(), { background: true });
         if (panel === 'context') show();
         break;
       case 'private': {
@@ -660,7 +673,7 @@ export async function openWorkspace(_values, context) {
       case 'duplicateTab': {
         const original = tabs.find(item => item.tabId === data.tabId);
         if (!original || original.url === 'about:blank') throw workspaceMessage(tr('tabClosed'));
-        return open(original.url, original.tabId);
+        return open(original.url, original.tabId, { duplicate: original });
       }
       case 'close': return close(data.tabId);
       case 'reopen': return reopen(data);
