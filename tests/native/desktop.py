@@ -205,20 +205,19 @@ class Page(BaseHTTPRequestHandler):
 
 
 def workspace_ready(typed=False):
-    x, y, w, h = geometry()
+    x, y, w, _ = geometry()
     screen = ImageGrab.grab()
-    # The empty omnibox has no submit icon. Match its full-height input first,
-    # then require the inset arrow that appears only after entering a URL.
-    right = x + w // 2 + min(340, w // 2 - (16 if w < 640 or h <= 500 else 20))
-    run = 0
-    for row in range(y + 64, y + min(h, 300)):
-        field = all(16 <= channel <= 48 for fraction in (0.50, 0.75)
-                    for channel in screen.getpixel((x + int(w * fraction), row))[:3])
-        bright = min(screen.getpixel((right - 13, row))[:3]) > 200
-        run = run + 1 if field and bright == typed else 0
-        if run >= (22 if typed else 38):
-            return True
-    return False
+    # The 34px address field is centered in the second toolbar row. Sample
+    # beyond the local URL and either side of the Go arrow's dark shaft.
+    def pixel(dx, dy):
+        return screen.getpixel((x + w - dx, y + 72 + dy))[:3]
+
+    field = all(16 <= channel <= 48 for dx in (100, 146) for dy in (-13, 0, 13)
+                for channel in pixel(dx, dy))
+    rounded_end = all(max(pixel(16, dy)) < 16 for dy in (-16, 16))
+    button = all((min(pixel(29, dy)) > 200 if typed else max(pixel(29, dy)) < 48)
+                 for dy in (-8, 8))
+    return field and rounded_end and button
 
 
 def exercise_workspace():
