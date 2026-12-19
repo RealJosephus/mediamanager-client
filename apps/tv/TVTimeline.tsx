@@ -1,4 +1,4 @@
-import { timelineFrame, type TimelineFrame } from '@mediamanager/app-state/timeline';
+import { chapterTitleAt, timelineFrame, type TimelineFrame } from '@mediamanager/app-state/timeline';
 import { tvDesignTokens as tv } from '@mediamanager/design-tokens';
 import { formatPlaybackTime, inlineStep } from '@mediamanager/i18n';
 import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
@@ -135,7 +135,7 @@ export function TVTimeline({ time, duration, seekable, peek, chapters, preview, 
   const progress = (current / duration * 100 + '%') as `${number}%`;
   const target = draft ?? peek;
   const tile = target !== undefined ? timelineFrame(preview, target) : undefined;
-  const title = chapters?.findLast(chapter => chapter.start <= (target ?? current))?.title;
+  const title = chapterTitleAt(chapters, target ?? current);
   const values = { position: formatPlaybackTime(current), duration: formatPlaybackTime(duration) };
   const description = title && (focused || peek === undefined)
     ? t('player:seekChapterPosition', { ...values, chapter: title }) : t('player:seekPosition', values);

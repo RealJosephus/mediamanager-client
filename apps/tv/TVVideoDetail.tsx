@@ -7,6 +7,7 @@ import { FlashList } from '@shopify/flash-list';
 import { formatMeasurement, formatNumber, formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
 import { syncItemAction } from '@mediamanager/app-state/sync-play-view';
+import { chapterOption, resumeChapterIndex } from '@mediamanager/app-state/timeline';
 import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resumeAt, useExtra,
   seasonHeading, useCredits, useWatchHistory, videoActions, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoActions, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, MergedSourceRef } from '@mediamanager/app-state/library';
@@ -270,6 +271,7 @@ function DetailActions({ item, actions, busy }: { item: Item; actions: VideoActi
 function Controls({ props, inline }: { props: Common & MovieProps; inline: boolean }) {
   const { movie, busy, formatLocale } = props, t = useMessages();
   const version = editionFor(movie), info = mediaFacts(version, formatLocale).join(' · ');
+  const currentChapter = resumeChapterIndex(movie);
   const groups = mediaTrackGroups(version?.tracks, deviceTrackPreferences());
   const [manual, choose] = useState<Preselection>({}), [technical, explain] = useState(false);
   const values = { ...preferredTracks(version?.tracks, props.trackPreferences, manual.audio), ...manual };
@@ -335,8 +337,8 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
     {!movie.spoilerHidden && !movie.missing && !!movie.chapters.length && <View className="gap-2">
       <Text accessibilityRole="header" className="text-ink text-2xl font-semibold">{t('library:showChapters')}</Text>
       <ScrollView horizontal contentContainerStyle={styles.row}>
-        {movie.chapters.map((chapter, i) => <Action rail key={i} label={[chapter.title, formatPlaybackTime(chapter.start)].filter(Boolean).join(' · ')}
-          disabled={busy} press={() => play(chapter.start)} />)}
+        {movie.chapters.map((chapter, i) => <Action rail tabularNums key={i} label={chapterOption(chapter, i)}
+          icon={currentChapter === i ? 'play' : undefined} disabled={busy} press={() => play(chapter.start)} />)}
       </ScrollView>
     </View>}
     {(!!info || !!groups.length) && (inline ? details : <View className="items-start">

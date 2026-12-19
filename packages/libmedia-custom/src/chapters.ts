@@ -24,19 +24,3 @@ export function engineChapters(chapters: readonly EngineChapter[] = []): Playbac
   }
   return result.sort((a, b) => a.start - b.start);
 }
-
-/** The most recently started active chapter supplies the title. */
-export function chapterTitleAt(chapters: readonly PlaybackChapter[] | undefined, seconds: number) {
-  if (!chapters?.length || !Number.isFinite(seconds)) return;
-  let low = 0, high = chapters.length;
-  while (low < high) {
-    const mid = Math.floor((low + high) / 2);
-    if (chapters[mid]!.start <= seconds) low = mid + 1;
-    else high = mid;
-  }
-  for (let i = low - 1; i >= 0; i--) {
-    const chapter = chapters[i]!;
-    // An implicit end is the next start. Explicit ranges can outlast a nested chapter.
-    if (chapter.end === undefined ? i === low - 1 : seconds < chapter.end) return chapter.title || undefined;
-  }
-}

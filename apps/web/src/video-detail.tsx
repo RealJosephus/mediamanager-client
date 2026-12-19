@@ -5,6 +5,7 @@ import { preparePlaybackAudio } from './browser-levels';
 import { loadPlaybackDecoder } from './file-player';
 import { browserDecoderAvailable } from './playback-probe';
 import { cardIcon, type LibraryHome } from '@mediamanager/app-state/home';
+import { chapterName, resumeChapterIndex } from '@mediamanager/app-state/timeline';
 import { deviceTrackPreferences, useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { formatMeasurement, formatNumber, formatPlaybackTime } from '@mediamanager/i18n';
 import { displayTrack, editionFor, episodeLabels, episodeSeasons, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, remainingTime, resolveVideoStep, resumeAt, seasonFacts, seasonHeading, useExtra,
@@ -943,6 +944,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
   const [problem, setProblem] = useState<{ stage: string; retry(): void; position: number }>();
   const t = useMessages(), request = useRef(0), once = useRef(false);
   const position = resumeAt(movie, settings);
+  const currentChapter = resumeChapterIndex(movie);
   const pending = useRef<((continueEpisode?: boolean) => Promise<boolean>) | null>(null);
   const screen = useContext(EpisodeScreen);
   const setScreenActive = screen?.setActive;
@@ -1035,13 +1037,14 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
     {!movie.spoilerHidden && movie.chapters.length > 0 && <section className="extra-row chapter-row">
       <h2>{t('library:showChapters')}</h2>
       <CatalogRail count={movie.chapters.length}>
-        {movie.chapters.map((chapter, i) => <button key={i} disabled={busy || disabled}
-          aria-current={movie.position > 0 && movie.position < movie.duration && movie.position >= chapter.start &&
-            movie.position < (movie.chapters[i + 1]?.start ?? movie.duration) || undefined}
-          aria-label={t('library:jumpTo', { time: formatPlaybackTime(chapter.start) })} onClick={() => void begin(chapter.start, 'skip')}>
-          <span dir="auto" title={chapter.title}>{chapter.title || String(i + 1)}</span>
-          <time>{formatPlaybackTime(chapter.start)}</time>
-        </button>)}
+        {movie.chapters.map((chapter, i) => {
+          const title = chapterName(chapter, i), time = formatPlaybackTime(chapter.start);
+          return <button key={i} disabled={busy || disabled} aria-current={currentChapter === i || undefined}
+            aria-label={title + ' · ' + t('library:jumpTo', { time })} onClick={() => void begin(chapter.start, 'skip')}>
+            <span dir="auto" title={title}>{title}</span>
+            <time dir="ltr">{time}</time>
+          </button>;
+        })}
       </CatalogRail>
     </section>}
   </>;

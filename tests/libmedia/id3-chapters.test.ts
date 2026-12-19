@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chapterTitleAt } from '../../packages/libmedia-custom/src/chapters.ts';
+import { chapterTitleAt } from '../../packages/app-state/src/timeline.ts';
 import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-media.ts';
 
 function sizeBytes(value: number, version: number) {

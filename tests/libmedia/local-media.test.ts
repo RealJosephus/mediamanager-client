@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-media.ts';
-import { chapterTitleAt, engineChapters } from '../../packages/libmedia-custom/src/chapters.ts';
+import { engineChapters } from '../../packages/libmedia-custom/src/chapters.ts';
+import { chapterTitleAt } from '../../packages/app-state/src/timeline.ts';
 
 function box(type: string, ...parts: Buffer[]) {
   const body = Buffer.concat(parts), head = Buffer.alloc(8);

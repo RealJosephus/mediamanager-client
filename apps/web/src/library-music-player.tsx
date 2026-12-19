@@ -1,6 +1,7 @@
 import { sleepLabel, sleepPresets, type SleepPreset, type QueuedTrack, type useMusicLibrary } from '@mediamanager/app-state/music';
 import { musicGainDb, musicTrackClock, type MusicClock, type useMusicListening } from '@mediamanager/app-state/music-playback';
-import { formatPlaybackTime, formatWallClockTime } from '@mediamanager/i18n';
+import { formatWallClockTime } from '@mediamanager/i18n';
+import { chapterIndexAt, chapterName, chapterOption } from '@mediamanager/app-state/timeline';
 import { useMessages } from '@mediamanager/i18n/react';
 import { boundedBody } from '@mediamanager/libmedia-custom/media-range';
 import { inspectBookChapters } from '@mediamanager/libmedia-custom/local-media';
@@ -346,7 +347,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
     else command(player => player.seek(target));
   }
   const chapters = entry.track.chapters?.length ? entry.track.chapters : book && book.stream === output?.stream.id ? book.chapters : [];
-  const chapter = chapters.reduce((chosen, item, index) => item.start <= time ? index : chosen, -1);
+  const chapter = chapterIndexAt(chapters, time);
   const skips = entry.track.isAudiobook && canSeek && duration > 0;
   const stopButton = <IconButton icon="stop" label={t('player:stop')} onClick={stopAtClock} />;
   const hasOptions = library.attached || chapters.length > 0 || !!filterTarget;
@@ -359,7 +360,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
       <div className="mm-listening-meta">
         <strong dir="auto" title={entry.track.title}>{entry.track.title}</strong>
         {entry.track.isAudiobook && chapter >= 0 ? <span className="mm-listening-sub" dir="auto">
-          {chapters[chapter]!.title || t('player:numberedChapter', { number: chapter + 1 })}
+          {chapterName(chapters[chapter]!, chapter)}
         </span> : (entry.track.artist || entry.track.albumTitle) && (
           <span className="mm-listening-sub" dir="auto">{[entry.track.artist, entry.track.albumTitle].filter(Boolean).join(' · ')}</span>
         )}
@@ -393,8 +394,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
           disabled={!ready} select={quality => output.selectQuality(quality.id)} />}
         {chapters.length > 0 && <fieldset aria-label={t('player:chapters')}>
           <ChoiceMenu<number> label={t('player:chapters')} disabled={!canSeek} value={chapter < 0 ? undefined : chapter}
-            choices={chapters.map(({ start, title }, index) => ({ value: index,
-              label: formatPlaybackTime(start) + ' · ' + (title || t('player:numberedChapter', { number: index + 1 })) }))}
+            choices={chapters.map((item, index) => ({ value: index, label: chapterOption(item, index) }))}
             onChange={index => seek(chapters[index]!.start)} />
         </fieldset>}
         {library.attached && <fieldset aria-label={t(audioPanels.sleep.label)}>

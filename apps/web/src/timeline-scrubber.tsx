@@ -1,8 +1,8 @@
-import { timelineFrame, type TimelineFrame } from '@mediamanager/app-state/timeline';
+import { chapterTitleAt, timelineFrame, type TimelineFrame } from '@mediamanager/app-state/timeline';
 import type { PadAction } from '@mediamanager/app-state/gamepad';
 import { formatPlaybackTime } from '@mediamanager/host-core/player-osd';
 import type { useMessages } from '@mediamanager/i18n/react';
-import { chapterTitleAt, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
+import type { PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import type { watchMatroskaPreviews, MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { SourcePlaybackSettings, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from 'react';

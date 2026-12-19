@@ -3,7 +3,8 @@ import { audioPanels, OsdMenuButtons, playerPanels, type OsdActions } from '@med
 import { qualityLabel } from '@mediamanager/app-state/renditions';
 import { audioTrackLabels, displayTrack, type TrackLabel } from '@mediamanager/app-state/video';
 import { delayLimitMs, useTrackDelay, type TrackDelays } from '@mediamanager/app-state/track-delay';
-import { formatPlaybackTime, i18n, mediaLanguageName, mediaTrackLabel, orderMediaTracks } from '@mediamanager/i18n';
+import { i18n, mediaLanguageName, mediaTrackLabel, orderMediaTracks } from '@mediamanager/i18n';
+import { chapterIndexAt, chapterOption } from '@mediamanager/app-state/timeline';
 import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -223,8 +224,7 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
     };
   }
   if (!children && !Object.values(visible).some(Boolean) && !open) return null;
-  const next = open === 'chapters' && chapterTime !== undefined ? chapters.findIndex(c => c.start > chapterTime) : -1;
-  const active = (next < 0 ? chapters.length : next) - 1;
+  const active = open === 'chapters' && chapterTime !== undefined ? chapterIndexAt(chapters, chapterTime) : -1;
   const menuTitle = open ? t(panels[open].label) : '';
   const option = (track: PlaybackTrack & { label: string }) => <Action key={track.kind + track.id} overlay
     label={temporary && track.kind === 'subtitle' && track.selected ? t('player:rewoundSubtitle', { track: track.label }) : track.label} checked={track.selected} press={() => { onInteract?.(); void load(track); }} />;
@@ -298,7 +298,7 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
           {open === 'chapters' && current && showChapters && <FlatList data={chapters} extraData={active}
             contentContainerStyle={actionListContent} keyExtractor={(_, index) => String(index)}
             renderItem={({ item, index }) => <Action overlay tabularNums checked={index === active}
-              label={formatPlaybackTime(item.start) + ' · ' + (item.title.trim() || t('player:numberedChapter', { number: index + 1 }))}
+              label={chapterOption(item, index)}
               press={() => { seek(item.start); setOpen(null); }} />} />}
           {open === 'tracks' && <ScrollView contentContainerStyle={actionListContent}>
             {error ? <View style={styles.errorBox} className="gap-2">

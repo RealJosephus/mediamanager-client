@@ -1,5 +1,41 @@
-import type { SegmentSettings, SourceMediaSegment, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
+import type { SegmentSettings, SourceChapter, SourceMediaSegment, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
+import { formatPlaybackTime, message } from '@mediamanager/i18n';
 import { useEffect, useMemo, useReducer } from 'react';
+
+type Chapter = SourceChapter & { end?: number };
+
+/** Match the most recently started active chapter, even when it has no title. */
+export function chapterIndexAt(chapters: readonly Chapter[] | undefined, seconds: number) {
+  if (!chapters?.length || !Number.isFinite(seconds)) return -1;
+  let low = 0, high = chapters.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (chapters[mid]!.start <= seconds) low = mid + 1;
+    else high = mid;
+  }
+  for (let i = low - 1; i >= 0; i--) {
+    const chapter = chapters[i]!;
+    // Implicit ranges end at the next start. An explicit range can outlast a nested chapter.
+    if (chapter.end === undefined ? i === low - 1 : seconds < chapter.end) return i;
+  }
+  return -1;
+}
+
+export function chapterTitleAt(chapters: readonly Chapter[] | undefined, seconds: number) {
+  return chapters?.[chapterIndexAt(chapters, seconds)]?.title.trim() || undefined;
+}
+
+export function resumeChapterIndex({ chapters, position, duration }: { chapters: readonly Chapter[]; position: number; duration: number }) {
+  return position > 0 && position < duration ? chapterIndexAt(chapters, position) : -1;
+}
+
+export function chapterName(chapter: SourceChapter, index: number) {
+  return chapter.title.trim() || message('player:numberedChapter', { number: index + 1 });
+}
+
+export function chapterOption(chapter: SourceChapter, index: number) {
+  return formatPlaybackTime(chapter.start) + ' · ' + chapterName(chapter, index);
+}
 
 interface SegmentCandidate {
   key: string;

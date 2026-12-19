@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { segmentAt } from '../../packages/app-state/src/timeline.ts';
+import { chapterIndexAt, chapterTitleAt, resumeChapterIndex, segmentAt } from '../../packages/app-state/src/timeline.ts';
+
+test('chapter selection follows nested ends, gaps and the saved edition clock', () => {
+  const chapters = [{ title: 'Outer', start: 2, end: 9 }, { title: '', start: 4, end: 7 }, { title: 'Next', start: 10 }];
+  const resume = (position: number) => resumeChapterIndex({ chapters, position, duration: 12 });
+  assert.deepEqual([NaN, 0, 2, 4, 6.99, 7, 9, 10, 12].map(resume), [-1, -1, 0, 1, 1, 0, -1, 2, -1]);
+  assert.equal(chapterTitleAt(chapters, 5), undefined);
+  assert.equal(chapterTitleAt(chapters, 7), 'Outer');
+  const opening = [{ title: 'Start', start: 0 }, { title: 'Act one', start: 2, end: 5 }];
+  assert.equal(chapterIndexAt(opening, 0), 0);
+  assert.equal(resumeChapterIndex({ chapters: opening, position: 0, duration: 8 }), -1);
+  assert.equal(chapterIndexAt(opening, 5), -1);
+});
 
 test('skip actions respect kind, source order, inferred boundaries and the active edition clock', () => {
   const opening = { kind: 'intro', start: 5, end: 15 } as const;

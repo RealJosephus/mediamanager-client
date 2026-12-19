@@ -2,7 +2,8 @@ import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { PlayerOsd, playerPanels, panelOrder as order, type OsdActions, type PlayerPanel as Group } from '@mediamanager/app-state/player-controls';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { chapterTitleAt, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
+import { chapterIndexAt, chapterName, chapterTitleAt } from '@mediamanager/app-state/timeline';
+import type { PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type ReactNode, type RefObject } from 'react';
 import { PlayerIcon as Icon } from './icon';
@@ -52,13 +53,11 @@ type Props = Partial<Record<Group, ReactNode>> & {
 function ChapterList({ chapters, time, jump }: {
   chapters: readonly PlaybackChapter[]; time: number; jump(seconds: number): void;
 }) {
-  const t = useMessages();
-  const next = chapters.findIndex(chapter => chapter.start > time);
-  const index = (next < 0 ? chapters.length : next) - 1;
+  const index = chapterIndexAt(chapters, time);
   return <section className="panel-chapters">
     {chapters.map((chapter, i) => <button key={i} aria-current={index === i ? 'true' : undefined}
       onClick={() => jump(chapter.start)}><time>{formatPlaybackTime(chapter.start)}</time>
-      <bdi>{chapter.title || t('player:numberedChapter', { number: i + 1 })}</bdi></button>)}</section>;
+      <bdi>{chapterName(chapter, i)}</bdi></button>)}</section>;
 }
 
 /** Panels stay mounted while hidden. Closing a drawer must not tear down the shader,
