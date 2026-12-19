@@ -279,6 +279,34 @@ test('queue edits wait for matching occurrences, keep the decoder and time out w
   assert.ok(!decoder?.active);
 });
 
+test('a paused group can finish waiting silently and a late roster cannot rewind playback status', async t => {
+  const delayed = Promise.withResolvers<SourceSyncGroup>();
+  const paused: SourceSyncGroup = { ...group, state: 'paused' };
+  let reads = 0;
+  const { room, frame } = fixture({ async getSyncGroup() {
+    if (++reads === 1) return { ...group, state: 'waiting' as const };
+    return reads === 2 ? paused : delayed.promise;
+  } });
+  t.after(() => room.close());
+  await room.join(group.groupId);
+  await frame({ type: 'joined', group: paused });
+  await frame({ type: 'participants', groupId: group.groupId });
+  assert.equal(room.snapshot().group?.state, 'paused');
+  await frame(queue);
+  const playback = room.snapshot().playback;
+  assert.equal(room.snapshot().group?.state, 'waiting');
+  await room.request({ type: 'ignoreWait', enabled: true });
+  await flush();
+  assert.equal(room.snapshot().group?.state, 'paused');
+  await frame({ type: 'participants', groupId: group.groupId });
+  await frame({ type: 'state', groupId: group.groupId, state: 'playing' });
+  delayed.resolve({ ...paused, participants: ['Alice', 'Bob'] });
+  await flush();
+  assert.equal(room.snapshot().group?.state, 'playing');
+  assert.deepEqual(room.snapshot().group?.participants, ['Alice', 'Bob']);
+  assert.equal(room.snapshot().playback, playback);
+});
+
 test('only reapply an opted-out wait on a confirmed refresh and show a rejected change', async t => {
   const sent: boolean[] = [];
   const { room, frame } = fixture({ async sendSyncAction(_slot, action) {

@@ -104,6 +104,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
             return json({ RequestReceptionTime: now, ResponseTransmissionTime: now });
           }
           if (route === '/SyncPlay/List') return listOffline ? json({}, 503) : json(created ? [group, ...extraGroups] : []);
+          if (route === '/SyncPlay/' + groupId) return json({ ...group, State: 'Paused' });
           if (route === '/SyncPlay/New') {
             if (body.GroupName === 'Restricted') return json({}, 403);
             if (body.GroupName === 'Interrupted') return json({}, 503);
@@ -432,6 +433,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await recovery.getByRole('button', { name: 'Retry' }).press('Enter');
   await until(() => count('SetIgnoreWait') === waits + 2 && count('Ready') > ready);
   await recovery.waitFor({ state: 'detached' });
+  await reader.locator('.room-roster').getByRole('status').filter({ hasText: 'Paused' }).waitFor();
   assert.equal(await waitSwitch.getAttribute('aria-checked'), 'false');
   assert.ok(await reader.locator('.room-drawer .stage').evaluate(reachable));
   await reader.getByRole('button', { name: 'Leave group' }).click();

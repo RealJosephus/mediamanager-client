@@ -92,7 +92,7 @@ export class SyncPlayRoom {
   #clockTimer?: ReturnType<typeof setInterval>;
   #stopTimer?: ReturnType<typeof setTimeout>;
   #lastCommand = -Infinity;
-  #rosterRevision = 0;
+  #groupRevision = 0;
   #directoryRevision = 0;
   #confirmation?: { action: SyncAction; before: SyncRoomState; timer: ReturnType<typeof setTimeout> };
 
@@ -234,6 +234,20 @@ export class SyncPlayRoom {
     }
   }
 
+  #readGroup() {
+    const group = this.#state.group;
+    if (!group) return;
+    const epoch = this.#epoch, revision = ++this.#groupRevision;
+    void this.#api.getSyncGroup(this.slotId, group.groupId).then(updated => {
+      const current = this.#state.group;
+      if (!this.#current(epoch) || revision !== this.#groupRevision || !current || updated.groupId !== current.groupId) return;
+      // Joining a paused room briefly sets the server to waiting without a matching resume event.
+      // A roster read must not undo an explicit pause or a newer socket update.
+      const keep = current !== group || current.state === 'paused' && updated.state === 'waiting';
+      this.#set({ group: { ...current, participants: updated.participants, state: keep ? current.state : updated.state } });
+    }).catch(() => {});
+  }
+
   request(action: SyncAction, playback?: GroupPlayback) {
     const epoch = this.#epoch;
     return this.#enqueue(async () => {
@@ -252,6 +266,9 @@ export class SyncPlayRoom {
           this.#clearConfirmation();
           this.#set({ ignoreWait: action.enabled });
         }
+        // A paused room can finish waiting without broadcasting another state update.
+        if (this.#current(epoch) && this.#state.group?.state === 'waiting' && this.#state.ignoreWait &&
+          (action.type === 'ignoreWait' || action.type === 'ready')) this.#readGroup();
       }
       catch (reason) {
         if (this.#current(epoch)) {
@@ -316,15 +333,7 @@ export class SyncPlayRoom {
     };
     switch (event.type) {
       case 'left': void this.#reset(false); break;
-      case 'participants': {
-        const revision = ++this.#rosterRevision, epoch = this.#epoch;
-        // Two sessions may have the same display name. Read the server's deduplicated roster.
-        void this.#api.getSyncGroup(this.slotId, group.groupId).then(updated => {
-          if (this.#current(epoch) && revision === this.#rosterRevision && this.#state.group)
-            this.#set({ group: { ...this.#state.group, participants: updated.participants } });
-        }).catch(() => {});
-        break;
-      }
+      case 'participants': this.#readGroup(); break;
       case 'state': confirm(); this.#set({ group: { ...group, state: event.state } }); break;
       case 'queue': {
         confirm();
