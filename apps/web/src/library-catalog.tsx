@@ -390,8 +390,16 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       else actions.openCard(entry, action, trigger);
     } };
   const pickLetter = (value: string) => {
-    jump(value, index); open(undefined);
-    if (indexRail) items.current?.scrollIntoView({ block: 'start' });
+    const position = jump(value, pages.single, index);
+    open(undefined);
+    // At the start of the list keep the previous-page action and the picker in view.
+    const card = position ? items.current?.children[position]?.querySelector<HTMLElement>('.media-card') : undefined;
+    if (indexRail) (card ?? items.current)?.scrollIntoView({ block: 'start' });
+    else if (card) requestAnimationFrame(() => {
+      if (!card.isConnected || document.activeElement !== indexControl.current) return;
+      card.querySelector<HTMLElement>('.card-link')?.focus({ preventScroll: true });
+      card.scrollIntoView({ block: 'start' });
+    });
   };
   const letters = (indexRail || popup === 'alphabet') && alphabet.map(value =>
     <button type="button" key={value} aria-pressed={letter === value} onClick={() => pickLetter(value)}>{value}</button>);

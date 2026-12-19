@@ -265,7 +265,14 @@ export function useCatalogControls(route: CatalogRoute, views: readonly CatalogV
   const letter = sort === 'title' ? index?.value : undefined;
   const prefix = index?.mode === 'filter' ? letter : undefined;
   const applied = catalogFilters(filters, t, prefix);
-  function jump(value: string, mode: SourceCardPage['alphabet']) { setIndex({ value, mode }); }
+  function jump(value: string, page: Cursor | undefined, mode = page?.alphabet) {
+    // A previous page may have moved the original destination down several rows.
+    if (value === letter && mode === 'jump' && page?.jumpKey) {
+      return Math.max(0, page.entries.findIndex(entry => cardVersionKey(entry) === page.jumpKey));
+    }
+    setIndex({ value, mode });
+    return undefined;
+  }
   function filter(next: Filters) {
     setFilters(next);
     if (!prefix) setIndex(undefined);
@@ -296,6 +303,7 @@ interface Cursor extends SourceCardPage {
   stalled?: number;
   previous?: number;
   retryPrevious?: boolean;
+  jumpKey?: string;
 }
 interface Target extends AccountHome {
   id: string;
@@ -389,7 +397,9 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const cancelled = () => current.current !== active || !live.current || pending.get(id) !== model.revision;
     function put(value: Cursor) {
       if (cancelled()) return;
-      active.set(id, { ...value, revision: model.revision });
+      const jumpKey = old?.jumpKey ?? (options.letter && value.alphabet === 'jump' && value.entries[0]
+        ? cardVersionKey(value.entries[0]) : undefined);
+      active.set(id, { ...value, jumpKey, revision: model.revision });
       setState({ key, pages: new Map(active) });
     }
     const before = old ?? { entries: [], next: 0 };

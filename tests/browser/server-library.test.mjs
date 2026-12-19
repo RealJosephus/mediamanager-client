@@ -2996,6 +2996,22 @@ test('retrying a previous page stays above the same cards after an alphabet jump
   assert.equal(await grid.locator('.card-link').count(), 59);
   assert.equal(await previous.count(), 0);
   assert.equal(await catalog.locator('.catalog-notice').count(), 0);
+  // Repeat the jump after prepending the eleven earlier series. Keep both pages.
+  await button('A–Z').press('Enter');
+  await page.locator('.alphabet-grid button:focus').filter({ hasText: /^D$/ }).press('Enter');
+  const destination = grid.locator('.card-link').filter({ hasText: 'Drama 11' });
+  await destination.and(page.locator(':focus')).waitFor();
+  const atTop = node => {
+    const y = node.getBoundingClientRect().top;
+    return y >= document.querySelector('.home-bar').getBoundingClientRect().bottom && y < innerHeight / 3;
+  };
+  assert.ok(await destination.evaluate(atTop));
+  await page.setViewportSize({ width: 1200, height: 820 });
+  await destination.press('Home');
+  await grid.locator('.card-link:focus').getByText('Archive 0', { exact: true }).waitFor();
+  await page.locator('.catalog-alphabet').getByRole('button', { name: 'D', exact: true }).click();
+  assert.ok(await destination.evaluate(atTop));
+  assert.equal(await grid.locator('.card-link').count(), 59);
 });
 
 test('narrow episode cards preserve titles, actions and mixed search filters across sizes', async t => {

@@ -2,7 +2,7 @@ import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { catalogAlphabet as alphabet, catalogCount, catalogEmpty, catalogIdentifiers, catalogShapes, catalogSizes,
   routeViews, searchLayout, useCatalogControls, useCatalogLayout, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
-import { cardKey, catalogPageSize, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
+import { cardKey, catalogPageSize, type CatalogCard, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, type SearchGroupStore, type SearchScopeSelection } from '@mediamanager/app-state/search-scope';
 import { TVSearchSources } from './TVSearchSources';
 import { listMedia } from './media-cache';
@@ -10,7 +10,7 @@ import type { CachedMedia, MediaKind } from './media-files';
 import { VideoPlayer } from './VideoPlayer';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
-import { FlashList } from '@shopify/flash-list';
+import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Text } from './LocalizedText';
 import { ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
@@ -70,6 +70,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
   const width = actions.width - (indexVisible ? 88 : 0), layout = televisionGrid(shape, width, size);
   const [photo, view] = useState<string>();
   const [anchor, remember] = useState(actions.selection);
+  const list = useRef<FlashListRef<CatalogCard>>(null);
   const visible = useRef<string | undefined>(undefined);
   const index = Math.max(0, pages.entries.findIndex(entry => cardKey(entry) === anchor));
   const history = accounts.filter(row => row.model.search?.empty === 'recent');
@@ -166,7 +167,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
     {pages.initial && <Text className="text-secondary text-xl">{t('library:loading')}</Text>}
     <View className="flex-1 flex-row gap-3">
       <View className="flex-1">
-        <FlashList key={JSON.stringify([layout.count, shape, pages.key])} data={pages.entries} numColumns={layout.count}
+        <FlashList ref={list} key={JSON.stringify([layout.count, shape, pages.key])} data={pages.entries} numColumns={layout.count}
           initialScrollIndex={pages.entries.length ? index : undefined} drawDistance={480} keyExtractor={cardKey}
           onViewableItemsChanged={({ viewableItems }) => { visible.current = viewableItems[0]?.key; }}
           onEndReached={() => { if (!pages.mixed && !pages.pending.length) pages.loadMore(); }}
@@ -184,8 +185,15 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
       </View>
       {indexVisible && <ScrollView style={{ maxWidth: 76 }} contentContainerStyle={{ gap: 10, padding: 8 }}>
         {alphabet.map(value => <Action key={value} checked={value === letter} label={value}
-          onFocus={() => { clearTimeout(timer.current); timer.current = setTimeout(() => jump(value, singular?.alphabet), 600); }}
-          onBlur={() => clearTimeout(timer.current)} press={() => { clearTimeout(timer.current); jump(value, singular?.alphabet); }} />)}
+          onFocus={() => {
+            clearTimeout(timer.current);
+            if (value !== letter) timer.current = setTimeout(() => jump(value, singular), 600);
+          }}
+          onBlur={() => clearTimeout(timer.current)} press={() => {
+            clearTimeout(timer.current);
+            const position = jump(value, singular);
+            if (position !== undefined) void list.current?.scrollToIndex({ index: position, animated: false });
+          }} />)}
       </ScrollView>}
     </View>
     {draft && <Modal transparent onRequestClose={() => edit(undefined)}>
