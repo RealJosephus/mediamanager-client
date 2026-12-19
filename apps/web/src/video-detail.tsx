@@ -7,7 +7,7 @@ import { browserDecoderAvailable } from './playback-probe';
 import { cardIcon } from '@mediamanager/app-state/home';
 import { deviceTrackPreferences, useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { formatMeasurement, formatNumber, formatPlaybackTime } from '@mediamanager/i18n';
-import { detailSeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, remainingTime, resolveVideoStep, resumeAt, useExtra,
+import { displayTrack, editionFor, episodeLabels, episodeSeasons, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, remainingTime, resolveVideoStep, resumeAt, seasonFacts, seasonHeading, useExtra,
   useCredits, useVideoPreferences, videoPlan, workTerms, type VideoItem, type EpisodeContext, type Preselection, type VideoStep, type WorkSelection } from '@mediamanager/app-state/video';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceSeasonEntry, SourceVideoArtwork, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
@@ -263,34 +263,6 @@ function Synopsis({ text, language, expansion }: { text: string; language?: stri
   </div> : null;
 }
 
-export function seasonLabel(t: ReturnType<typeof useMessages>, number?: number, fallback?: string) {
-  return number === 0 ? t('library:special') : number !== undefined ?
-    t('library:seasonNumber', { number }) : fallback || t('library:episodes');
-}
-
-function seasonName(t: ReturnType<typeof useMessages>, season: SourceSeasonEntry, series: string) {
-  const title = season.name.trim();
-  const number = season.number;
-  const label = seasonLabel(t, number, title);
-  const seriesTrimmed = series.trim();
-  let rest = seriesTrimmed && title.startsWith(seriesTrimmed) ? title.slice(seriesTrimmed.length).trim() : title;
-  rest = rest.replace(/^[-–—:：·]\s*/, '');
-  const compactLabel = label.replace(/\s/g, '');
-  if (compactLabel) {
-    const escaped = [...compactLabel].map(ch => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
-    rest = rest.replace(new RegExp('^' + escaped, 'i'), '').trim();
-  }
-  rest = rest.replace(/^(?:season\s*\d+|第\s*\d+\s*季|specials?|特别篇)\s*/i, '');
-  rest = rest.match(/^[（(【\[](.+)[）)】\]]$/)?.[1]?.trim() ?? rest.replace(/^[-–—:：·]\s*/, '').trim();
-  const generic = !rest || rest === seriesTrimmed || rest === season.id || rest.replace(/\s/g, '') === compactLabel ||
-    /^(?:season\s*\d+|第\s*\d+\s*季|specials?|特别篇)$/i.test(rest);
-  return { label, caption: generic ? '' : rest };
-}
-
-function seasonFacts(t: ReturnType<typeof useMessages>, season: SourceSeasonEntry) {
-  return [season.year, season.episodeCount !== undefined && t('library:episodeCount', { count: season.episodeCount })].filter(Boolean).join(' · ');
-}
-
 export function Seasons({ title, seasons, poster, busy, select }: {
   title: string; seasons: readonly SourceSeasonEntry[]; poster?: string; busy?: boolean; select(id: string): void;
 }) {
@@ -299,8 +271,8 @@ export function Seasons({ title, seasons, poster, busy, select }: {
   return <section className="extra-row season-grid">
     <h2>{t('catalog:seasons')}</h2>
     <div className="season-cards" onKeyDown={moveInGrid}>{seasons.map(season => {
-      const { label, caption } = seasonName(t, season, title);
-      const facts = seasonFacts(t, season);
+      const { text } = seasonHeading(season, title);
+      const facts = seasonFacts(season);
       return <button key={season.id} className="season-card" type="button" disabled={busy}
         data-detail-entry={season.id} onClick={() => select(season.id)}>
         <span className="season-art">
@@ -308,7 +280,7 @@ export function Seasons({ title, seasons, poster, busy, select }: {
           <CardFlag played={season.played} unplayedCount={season.unplayedCount} />
         </span>
         <span className="season-label">
-          <HoverTitle>{[label, caption].filter(Boolean).join(' · ')}</HoverTitle>
+          <HoverTitle>{text}</HoverTitle>
           {facts && <small>{facts}</small>}
           {season.overview && <span aria-hidden="true" className="clamped" dir="auto">{season.overview}</span>}
         </span>
@@ -321,8 +293,8 @@ export function Seasons({ title, seasons, poster, busy, select }: {
 export function SeasonHeading({ series, season, count, heading, children }: {
   series: LibrarySeries | SourceCatalogDetail; season: SourceSeasonEntry; count?: number; heading: RefObject<HTMLHeadingElement | null>; children?: ReactNode;
 }) {
-  const t = useMessages(), { label, caption } = seasonName(t, season, series.title);
-  const facts = seasonFacts(t, { ...season, episodeCount: count ?? season.episodeCount });
+  const { label, caption } = seasonHeading(season, series.title);
+  const facts = seasonFacts(season, count);
   return <header className="detail-summary season-heading">
     <span className="season-art">
       <Artwork url={season.posterUrl ?? series.posterUrl ?? season.thumbUrl} fallback={<Icon name="tv" size={28} />} />
@@ -514,10 +486,10 @@ type PickerOption = {
   id: string; code?: string; title: string; current: boolean; played?: boolean; missing?: boolean; choose(): void;
 };
 
-function seasonOptions<T extends SourceSeasonEntry>(t: ReturnType<typeof useMessages>, title: string,
+function seasonOptions<T extends SourceSeasonEntry>(title: string,
   seasons: readonly T[], currentId: string | undefined, select: (season: T) => void): PickerOption[] {
   return seasons.map(entry => {
-    const { label, caption } = seasonName(t, entry, title);
+    const { label, caption } = seasonHeading(entry, title);
     return { id: entry.id, code: caption ? label : undefined, title: caption || label, current: entry.id === currentId,
       played: entry.played, choose: () => select(entry) };
   });
@@ -580,7 +552,7 @@ export function SeriesSeasonSplitNav<T extends SourceSeasonEntry>({ seriesTitle,
       <Icon name="back" /><span className="sr-only">{seriesTitle}</span>
     </button>
     <DetailPicker kind="season" label={seriesTitle} busy={busy} disabled={!seasons.length}
-      options={() => seasonOptions(t, seriesTitle, seasons, currentSeasonId, season => {
+      options={() => seasonOptions(seriesTitle, seasons, currentSeasonId, season => {
         if (season.id !== currentSeasonId) selectSeason(season);
       })} />
   </div>;
@@ -610,11 +582,8 @@ export function MovieBackNav({ label, hasParent, playing, backToWork, current, c
     <DetailPicker kind="season" label={label} busy={busy} page={page} options={() => {
       const context = page.value;
       if (!context) return [];
-      const seasons = detailSeasons(context.detail, context.episodes);
-      const selected = context.seasonId ?? seasons.find(row => row.rows?.some(ep => ep.id === current.id))?.id ??
-        seasons.find(row => row.number !== undefined && row.number === current.seasonNumber)?.id ??
-        (seasons.length === 1 ? seasons[0]?.id : undefined);
-      return seasonOptions(t, context.detail.title, seasons, selected, season => selectSeason(context, season));
+      const { seasons, current: selected } = episodeSeasons(context, current);
+      return seasonOptions(context.detail.title, seasons, selected?.id, season => selectSeason(context, season));
     }} />
   </div>;
 }
@@ -637,7 +606,8 @@ export function EpisodeSplitNextNav({ label, current, page, busy, selectEpisode,
     <DetailPicker kind="episode" label={label} busy={busy} page={page} options={() => {
       const context = page.value;
       if (!context) return [];
-      return context.episodes.map(entry => {
+      const rows = episodeSeasons(context, current).current?.rows ?? context.episodes;
+      return rows.map(entry => {
         const { number: code, title } = episodeLabels(entry);
         const selected = entry.id === current.id;
         return { id: entry.id, code, title: title || (!code && !entry.spoilerHidden ? entry.title : ''),

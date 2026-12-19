@@ -6,7 +6,7 @@ import { applyLocaleEnvironment, diagnosticValue, i18n, message } from '../../pa
 import { listMemberCaption } from '../../packages/app-state/src/playlists.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
 import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTrackLabels } from '../../packages/app-state/src/video.ts';
-import { discoveryVideo, discoveryWork, episodeHeading, episodeLabels, mediaHeading, videoActions, workTerms } from '../../packages/app-state/src/video.ts';
+import { discoveryVideo, discoveryWork, episodeHeading, episodeLabels, episodeSeasons, mediaHeading, playbackEpisodes, seasonHeading, videoActions, workTerms } from '../../packages/app-state/src/video.ts';
 
 test('detail actions keep the same order and toggle state across media and playback surfaces', () => {
   const item = { id: 'x', slotId: 's', title: 'Title', overview: '', seasons: [], played: false, favorite: true };
@@ -324,6 +324,35 @@ test('playback source choices distinguish accounts, separate records and the par
   }, 'en-US');
   assert.deepEqual(duplicates.choices.map(option => option.label), ['Home · Ava · Original · 1', 'Home · Ava · Original · 2']);
   assert.equal(duplicates.selected, duplicates.choices[0]!.value);
+});
+
+test('season labels are localized once and a flat queue keeps its order beyond the current season', async t => {
+  const original = i18n.language;
+  t.after(async () => { await i18n.changeLanguage(original); });
+  await applyLocaleEnvironment({ uiLocale: 'en-US' });
+  const seasons = [{ id: 'one', name: '第 1 季', number: 1 }, { id: 'two', name: 'Horizon · 第 2 季（Winter）', number: 2 }];
+  const detail = { id: 'show', title: 'Horizon', overview: '', seasons, display: 'episodes' as const };
+  assert.equal(seasonHeading(seasons[0]!, detail.title).text, 'Season 1');
+  assert.deepEqual(seasonHeading(seasons[1]!, detail.title), {
+    label: 'Season 2', caption: 'Winter', text: 'Season 2 · Winter',
+  });
+  assert.equal(seasonHeading({ id: 'arc', name: 'Horizon · Origin' }, detail.title).text, 'Origin');
+  const movie: LibraryMovie = { ...feature, id: 'a', type: 'episode', seriesId: detail.id, seasonId: 'one', episodeNumber: 1 };
+  const first = { ...movie, seriesName: detail.title };
+  const second = { ...first, id: 'b', seasonId: 'two' };
+  const episodes = [first, second];
+  const reads: (string | undefined)[] = [];
+  const client = {
+    seriesSeasons: async () => detail,
+    seasonEpisodes: async (_: string, season?: string) => { reads.push(season); return episodes; },
+  };
+  const context = await playbackEpisodes(client, movie);
+  assert.ok(context);
+  assert.deepEqual(episodeSeasons(context, movie).current?.rows, [first]);
+  assert.deepEqual(episodeSeasons(context, second).current?.rows, [second]);
+  assert.equal((await followingEpisode(client, movie, context))?.next.id, second.id);
+  await playbackEpisodes({ ...client, seriesSeasons: async () => ({ ...detail, display: 'seasons' as const }) }, movie);
+  assert.deepEqual(reads, [undefined, 'one']);
 });
 
 test('episode transitions skip unavailable files and resolve the target season before changing provider', async () => {

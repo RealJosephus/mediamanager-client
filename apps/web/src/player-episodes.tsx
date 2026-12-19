@@ -1,4 +1,4 @@
-import { episodeLabels, formatEpisodeTag, type EpisodeContext } from '@mediamanager/app-state/video';
+import { episodeLabels, episodeSeasons, formatEpisodeTag, seasonFacts, seasonHeading, type EpisodeContext } from '@mediamanager/app-state/video';
 import type { SourceSeasonEntry } from '@mediamanager/plugin-sdk';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { formatPlaybackTime } from '@mediamanager/i18n';
@@ -37,10 +37,9 @@ function EpisodePlay({ item, name, busy, play, showTime = true }: {
   </button>;
 }
 
-function seasonChoice(t: ReturnType<typeof useMessages>, value: string, label: string,
-  season?: SourceSeasonEntry, count = season?.episodeCount) {
-  const total = count === undefined ? undefined : t('library:episodeCount', { count });
-  return { value, label, season, subtitle: [season?.year, total].filter(Boolean).join(' · ') };
+function seasonChoice(season: SourceSeasonEntry, series: string, count?: number) {
+  const { text, label } = seasonHeading(season, series);
+  return { value: season.id, label: text, short: label, season, subtitle: seasonFacts(season, count) };
 }
 
 // The drawer gets its final dimensions after mount. Rows scale with its height.
@@ -83,7 +82,7 @@ function EpisodeRow({ item, playing, busy, spoilerBlur, play, details }: {
 }) {
   const t = useMessages();
   const { number: code, title } = episodeLabels(item);
-  const name = [code, title].filter(Boolean).join(' · ') || item.title;
+  const name = [code, title].filter(Boolean).join(' · ') || (item.spoilerHidden ? t('home:details') : item.title);
   const overview = item.spoilerHidden ? '' : item.overview?.trim();
   const split = code && title;
   return <li aria-current={playing || undefined} aria-description={playing ? t('library:nowPlaying') : undefined}>
@@ -174,26 +173,13 @@ export function PlayerEpisodes({ current, initial, source, busy, spoilerBlur, se
   const other = useEpisodePage(readSeason);
   const { value: page, failed, retry, pending } = readSeason ? other : initial;
 
-  // Some libraries return all seasons in one ordered list. Filter for display
-  // only, keeping that original order for Next and autoplay.
-  const flat = origin?.seasonId === undefined;
-  const numberOf = (item: LibraryEpisode) => String(item.seasonNumber ?? '');
-  const counts = new Map<string, number>();
-  if (flat) for (const item of origin?.episodes ?? []) {
-    const key = numberOf(item);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const seasons = flat ? [...counts].map(([value, count]) => {
-    const season = value === '' ? undefined : origin?.detail.seasons.find(item => item.number === Number(value));
-    const label = season?.name || (value === '' ? t('library:episodes') : value === '0' ? t('library:special') :
-      t('library:seasonNumber', { number: Number(value) }));
-    return seasonChoice(t, value, label, season, count);
-  }) : origin.detail.seasons.map(item => seasonChoice(t, item.id, item.name, item, item.episodeCount ??
-    (item.id === origin.seasonId ? origin.episodes.length : item.id === page?.seasonId ? page.episodes.length : undefined)));
-  const currentEntry = origin?.episodes.find(item => item.id === current.id);
-  const selected = season ?? origin?.seasonId ?? (currentEntry && numberOf(currentEntry)) ?? seasons[0]?.value;
-  const rows = flat && seasons.length > 1 ? page?.episodes.filter(item => numberOf(item) === selected) : page?.episodes;
+  const group = useMemo(() => origin && episodeSeasons(origin, current), [origin, current]);
+  const selected = season ?? group?.current?.id ?? group?.seasons[0]?.id;
+  const rows = group?.seasons.find(item => item.id === selected)?.rows ?? page?.episodes;
+  const seasons = group && origin ? group.seasons.map(item => seasonChoice(item, origin.detail.title, item.episodeCount ??
+    (item.id === origin.seasonId ? origin.episodes.length : item.id === page?.seasonId ? page.episodes.length : undefined))) : [];
   const selectedSeason = seasons.find(item => item.value === selected);
+  const title = (atSeasons ? origin?.detail.title : selectedSeason?.short) || t('player:selectEpisode');
   const multiple = seasons.length > 1;
   function toSeasons() {
     const node = list.current;
@@ -245,7 +231,7 @@ export function PlayerEpisodes({ current, initial, source, busy, spoilerBlur, se
         aria-label={t('library:guideBack')} aria-description={t('catalog:seasons')} onClick={toSeasons}>
         <PlayerIcon name="back" size={21} />
       </button>}
-      <h2 dir="auto">{(atSeasons ? origin?.detail.title : selectedSeason?.label) || t('player:selectEpisode')}</h2>
+      <h2 dir="auto" title={atSeasons ? title : selectedSeason?.label}>{title}</h2>
       {atSeasons ? <span>{t('library:seasonCount', { count: seasons.length })}</span> :
         rows && <span>{t('library:episodeCount', { count: rows.length })}</span>}
     </div>}

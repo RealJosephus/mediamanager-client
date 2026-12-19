@@ -1,4 +1,4 @@
-import type { QualityOption, SourceAudioTrack, SourceCatalogDetail, SourceVideoFilter, SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
+import type { QualityOption, SourceAudioTrack, SourceCatalogDetail, SourceVideoFilter, SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceSeasonEntry, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, mediaLanguageName, mediaLanguageTitle, message, orderMediaTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { mergeCatalogEntries, normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
@@ -307,6 +307,36 @@ export function mediaBadges(edition?: SourceMediaVersion) {
   const sound = /atmos/i.test(audio?.title ?? '') ? 'Atmos' : audio?.codec?.toUpperCase();
   return [definition, edition.dynamicRange, sound].filter((value): value is string => !!value);
 }
+export function seasonLabel(number?: number, fallback?: string) {
+  return number === 0 ? message('library:special') : number !== undefined ?
+    message('library:seasonNumber', { number }) : fallback || message('library:episodes');
+}
+
+export function seasonHeading(season: SourceSeasonEntry, series: string) {
+  const title = season.name.trim();
+  const number = season.number;
+  const seriesTrimmed = series.trim();
+  let rest = seriesTrimmed && title.startsWith(seriesTrimmed) ? title.slice(seriesTrimmed.length).trim() : title;
+  rest = rest.replace(/^[-–—:：·]\s*/, '');
+  const label = seasonLabel(number, rest === season.id ? '' : rest);
+  if (number === undefined) return { label, caption: '', text: label };
+  const compactLabel = label.replace(/\s/g, '');
+  if (compactLabel) {
+    const escaped = [...compactLabel].map(ch => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
+    rest = rest.replace(new RegExp('^' + escaped, 'i'), '').trim();
+  }
+  rest = rest.replace(/^(?:season\s*\d+|第\s*\d+\s*季|specials?|特别篇)\s*/i, '');
+  rest = rest.match(/^[（(【\[](.+)[）)】\]]$/)?.[1]?.trim() ?? rest.replace(/^[-–—:：·]\s*/, '').trim();
+  const generic = !rest || rest === seriesTrimmed || rest === season.id || rest.replace(/\s/g, '') === compactLabel ||
+    /^(?:season\s*\d+|第\s*\d+\s*季|specials?|特别篇)$/i.test(rest);
+  const caption = generic ? '' : rest;
+  return { label, caption, text: caption ? label + ' · ' + caption : label };
+}
+
+export function seasonFacts(season: SourceSeasonEntry, count = season.episodeCount) {
+  return [season.year, count !== undefined && message('library:episodeCount', { count })].filter(Boolean).join(' · ');
+}
+
 export function firstSeasonId(show: LibrarySeries) {
   return show.display === 'episodes' ? undefined : (show.seasons.find(season => season.number !== 0) ?? show.seasons[0])?.id;
 }
@@ -316,9 +346,9 @@ export function flatSeries(show: LibrarySeries) {
 }
 
 // Some servers send one ordered queue. Group it for browsing only, preserving the queue for playback.
-export function detailSeasons(show: LibrarySeries, episodes: readonly LibraryEpisode[] = []) {
+export function detailSeasons(show: LibrarySeries, episodes: readonly LibraryEpisode[] = [], flat = flatSeries(show)) {
   type Season = LibrarySeries['seasons'][number] & { rows?: LibraryEpisode[] };
-  if (!flatSeries(show)) return show.seasons as readonly Season[];
+  if (!flat) return show.seasons as readonly Season[];
   const byId = new Map(show.seasons.map(item => [item.id, item]));
   const byNumber = new Map(show.seasons.map(item => [item.number, item]));
   const pages = new Map<string, Season>(show.seasons.map(item => [item.id, { ...item, rows: [] }]));
@@ -365,13 +395,7 @@ export function useDiscoverySeasons(entry: MergedCatalogEntry, read: ReturnType<
       rows => { if (active) show(rows); }, () => { if (active) fail(true); });
     return () => { active = false; };
   }, [read, entry.targetSlotId, entry.targetItemId, season, attempt]);
-  const choices = seasons.map(row => {
-    const name = row.name.trim();
-    const prefix = row.number ? message('library:seasonNumber', { number: row.number }) : '';
-    const named = name === entry.title || name === row.id ? '' : name;
-    return { value: row.id, label: prefix && !name.includes(String(row.number))
-      ? [prefix, named].filter(Boolean).join(' · ') : named || prefix || name };
-  });
+  const choices = seasons.map(row => ({ value: row.id, label: seasonHeading(row, entry.title).text }));
   return { choices, season, episodes, error, retry: () => retry(value => value + 1),
     select(id: string) { if (id !== season) { show(undefined); select(id); } } };
 }
@@ -560,6 +584,18 @@ export interface EpisodeContext {
   episodes: readonly LibraryEpisode[];
   seasonId?: string;
 }
+
+/** Scope the menu to the active season without changing the order used by autoplay. */
+export function episodeSeasons(context: EpisodeContext, item: Pick<LibraryMovie, 'id' | 'seasonId' | 'seasonNumber'>) {
+  const seasons = detailSeasons(context.detail, context.episodes, context.seasonId === undefined);
+  const current = seasons.find(row => row.id === context.seasonId) ??
+    seasons.find(row => row.rows?.some(ep => ep.id === item.id)) ??
+    seasons.find(row => row.id === item.seasonId) ??
+    seasons.find(row => row.number !== undefined && row.number === item.seasonNumber) ??
+    (seasons.length === 1 ? seasons[0] : undefined);
+  return { seasons, current };
+}
+
 function correspondingEpisode(movie: LibraryMovie, entries: readonly LibraryEpisode[], sameOrder: boolean) {
   const ids = normalizeProviderIds(movie.providerIds);
   const available = entries.filter(entry => !entry.missing);
@@ -622,8 +658,8 @@ export async function playbackEpisodes(client: EpisodeSource, current: LibraryMo
   if (current.type !== 'episode' || !current.slotId || !current.seriesId && !context) return;
   if (context) return context;
   const detail = await client.seriesSeasons(current.seriesId!, current.slotId);
-  const seasonId = detail.display === 'episodes' ? undefined :
-    detail.seasons.find(season => season.number === current.seasonNumber)?.id;
+  const seasonId = flatSeries(detail) ? undefined : detail.seasons.find(season => season.id === current.seasonId)?.id ??
+    detail.seasons.find(season => current.seasonNumber !== undefined && season.number === current.seasonNumber)?.id;
   const episodes = await client.seasonEpisodes(detail.id, seasonId, current.slotId);
   return { detail, episodes, seasonId };
 }

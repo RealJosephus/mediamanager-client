@@ -42,11 +42,11 @@ import type { DownloadTarget } from './download-entries';
 import { OfflinePlayback, openOfflineFile } from './offline-playback';
 import type { DownloadItem } from './offline-media';
 import type { LibraryPlaybackBackend } from './library-movie-player';
-import { detailSeasons, flatSeries, editionFor, hasWatchHistory, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, followingEpisode as nextPlayable, useVideoPreferences, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
+import { detailSeasons, flatSeries, editionFor, episodeSeasons, hasWatchHistory, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, seasonLabel, followingEpisode as nextPlayable, useVideoPreferences, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
 import { PlayerEpisodes } from './player-episodes';
 import { useEpisodePage } from './episode-page';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
-import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, NextEpisodeButton, SeasonHeading, seasonLabel, Seasons, MovieBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav, WorksDialog, type WorkVisit } from './video-detail';
+import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, NextEpisodeButton, SeasonHeading, Seasons, MovieBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav, WorksDialog, type WorkVisit } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu } from './selection-controls';
 import { BrowseSearch, selectLibraryQuery } from './library-search';
@@ -978,8 +978,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
               await release.current?.();
               return next;
             }, result => {
-              setSeries(result.detail); setSeasonId(result.seasonId ??
-                detailSeasons(result.detail, result.episodes).find(row => row.rows?.some(ep => ep.id === result.movie?.id))?.id);
+              setSeries(result.detail);
+              setSeasonId(result.movie ? episodeSeasons(result, result.movie).current?.id : result.seasonId);
               setEpisodes(result.episodes);
               setAutoplay(false); setMovie(result.movie);
             });
@@ -1096,7 +1096,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       if (next) {
         setSeries(next.detail);
         setEpisodes(next.episodes);
-        setSeasonId(next.seasonId ?? detailSeasons(next.detail, next.episodes).find(row => row.rows?.some(ep => ep.id === detail.id))?.id);
+        setSeasonId(episodeSeasons(next, detail).current?.id);
       }
       setAutoplay(play && !!next); setMovie(detail);
       if (!next) home.refresh();
@@ -1280,7 +1280,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const hasParent = movie?.type === 'episode' && !!(movie.seriesId || series);
   const rootLabel = t(trail.length || section === 'home' ? 'library:musicBack' : section === 'nextUp' ? 'library:backToNextUp'
     : section === 'resume' ? 'library:continueWatching' : section === 'shows' ? 'library:backToShows' : 'library:back');
-  const movieParent = hasParent ? seasonLabel(t, season?.number ?? movie.seasonNumber, season?.name) : rootLabel;
+  const movieParent = hasParent ? seasonLabel(season?.number ?? movie.seasonNumber, season?.name) : rootLabel;
   const seriesParent = season && series ? series.title : rootLabel;
   const seriesName = hasParent ? series?.title ?? movie.seriesName : undefined;
   const episodeContext = movie?.type === 'episode' ? formatEpisodeTag(movie, !hasParent) : '';

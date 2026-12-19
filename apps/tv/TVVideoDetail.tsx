@@ -8,7 +8,7 @@ import { formatMeasurement, formatNumber, formatPlaybackTime, i18n, preferredTra
 import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
 import { syncItemAction } from '@mediamanager/app-state/sync-play-view';
 import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resumeAt, useExtra, useVideoPreferences,
-  useCredits, useWatchHistory, videoActions, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoActions, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
+  seasonHeading, useCredits, useWatchHistory, videoActions, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoActions, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, MergedSourceRef } from '@mediamanager/app-state/library';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { Action, NavigationAction, PanelHeading, focusBounds } from './Action';
@@ -446,7 +446,7 @@ export function TVVideoDetail(props: Common & (MovieProps | ShowProps | Discover
         <Sources item={show.show.detail} props={show} />
         {show.show.detail.display !== 'episodes' && show.show.detail.seasons.length > 1 && <TVChoices
           label={t('library:season')} selected={[show.show.seasonId ?? '']} disabled={busy}
-          choices={show.show.detail.seasons.map(row => ({ label: row.name, value: row.id }))} choose={show.season} />}
+          choices={show.show.detail.seasons.map(row => ({ label: seasonHeading(row, show.show.detail.title).text, value: row.id }))} choose={show.season} />}
       </View>
       {!show.show.episodes.length && <Text className="text-secondary text-lg">{t('library:noEpisodes')}</Text>}
     </>}
