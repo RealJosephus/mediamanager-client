@@ -1,9 +1,8 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
-import { useVideoPreferences, deviceVideoOptions } from '@mediamanager/app-state/video';
 import type { AccountHome, HomeClient, LibraryHome } from '@mediamanager/app-state/home';
-import { segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
+import { deviceDisplayOptions, segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
   useHomeDraft, useHomeEditor, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
-import type { useLocalePreferences, usePreference } from '@mediamanager/app-state/preferences';
+import type { useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceHomeBlock, SourceHomeEditor, SourceLibraryView } from '@mediamanager/plugin-sdk';
 import { useEffect, useState } from 'react';
@@ -17,14 +16,24 @@ type Panel = HomeSettingsPanel | 'language';
 type Editor = ReturnType<typeof useHomeEditor>;
 type Confirmation = { text: string; label: string; confirm(): void };
 
-export function TVHomeSettings({ hub, home, hero, localePrefs, close }: {
+export function TVDeviceDisplaySwitches({ home, failed }: { home: LibraryHome; failed?: boolean }) {
+  const t = useMessages(), options = deviceDisplayOptions(home);
+  return <>
+    {options.map(({ label, setting }) => <Action key={label} toggle label={t(label)} checked={setting.value === 'true'}
+      description={label === 'home:spoilerBlur' ? t('home:spoilerBlurHint') : undefined}
+      press={() => setting.update(setting.value === 'true' ? 'false' : 'true')} />)}
+    {(failed || options.some(({ setting }) => setting.failed)) &&
+      <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('common:preferenceError')}</Text>}
+  </>;
+}
+
+export function TVHomeSettings({ hub, home, localePrefs, close }: {
   localePrefs: ReturnType<typeof useLocalePreferences>;
-  hub: HomeClient & import('@mediamanager/app-state/preferences').PreferenceStore; home: LibraryHome; hero: ReturnType<typeof usePreference<'hero_enabled'>>; close(): void;
+  hub: HomeClient & import('@mediamanager/app-state/preferences').PreferenceStore; home: LibraryHome; close(): void;
 }) {
   const t = useMessages(), [selected, select] = useState(home.template!.slot.slotId);
   const account = home.accounts.find(row => row.slot.slotId === selected) ?? home.template!;
   const [panel, setPanel] = useState<Panel>('sections');
-  const local = useVideoPreferences(hub, true);
   const [confirmation, ask] = useState<Confirmation>();
   const controller = useHomeEditor(hub, home, account);
   const { editor, error, saving, saved } = controller;
@@ -37,18 +46,8 @@ export function TVHomeSettings({ hub, home, hero, localePrefs, close }: {
   });
   return <View className="flex-1 gap-4">
     <LibraryHeading title={t('home:customize')} preferred disabled={saving} back={() => change(close)} />
-    <View className="flex-row flex-wrap gap-3">
-      <TVChoices label={t('home:server')} selected={[account.slot.slotId]} disabled={saving}
-        choices={accountChoices(home.accounts.map(row => row.slot))}
-        choose={id => change(() => select(id))} />
-      <Action toggle label={t('home:hero')} checked={hero.value === 'true'} press={() => hero.update(hero.value === 'true' ? 'false' : 'true')} />
-      {deviceVideoOptions.map(name => <Action key={name} toggle label={t(`library:${name}` as const)} checked={local[name].value === 'true'}
-        press={() => local[name].update(local[name].value === 'true' ? 'false' : 'true')} />)}
-      <Action toggle label={t('home:spoilerBlur')} checked={local.spoilerBlur.value === 'true'}
-        press={() => local.spoilerBlur.update(local.spoilerBlur.value === 'true' ? 'false' : 'true')} />
-    </View>
-    {(hero.failed || home.sourceBadges.failed || home.orders.movies.failed || home.orders.series.failed || local.spoilerBlur.failed ||
-      deviceVideoOptions.some(name => local[name].failed)) && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('common:preferenceError')}</Text>}
+    {home.accounts.length > 1 && <TVChoices label={t('home:server')} selected={[account.slot.slotId]} disabled={saving}
+      choices={accountChoices(home.accounts.map(row => row.slot))} choose={id => change(() => select(id))} />}
     <View className="flex-row flex-wrap gap-3">
       {(['sections', 'libraries', 'display', 'language'] as const).map(key => <Action key={key} checked={panel === key} disabled={saving}
         label={t(key === 'sections' ? 'catalog:sections' : key === 'libraries' ? 'home:libraries' : key === 'display' ? 'home:display' : 'home:languageAndRegion')}
@@ -78,8 +77,7 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
   const { saving, dirty, save } = controller;
   if (block) return <BlockEditor editor={editor} block={block} change={editBlock}
     cancel={cancelBlock} busy={saving} submit={() => void save({ action: 'save', block })} />;
-  return <>
-    <TVControlsActive.Provider value={!saving}>
+  const content = (
     <ScrollView className="flex-1" contentContainerStyle={{ gap: 18, padding: 8 }} keyboardShouldPersistTaps="handled">
       {panel === 'libraries' ? views.map((view, index) => <View key={view.id} className="gap-3 bg-stage p-4 rounded-lg">
         <Text className="text-ink text-xl">{view.name}</Text>
@@ -94,14 +92,15 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
             press={() => changeView({ ...view, excludeFromHome: !view.excludeFromHome })} />
         </View>
       </View>) : panel === 'display' ? <>
+        <Text className="text-ink text-xl">{t('home:deviceAutosave')}</Text>
+        <TVDeviceDisplaySwitches home={home} failed={home.orders.movies.failed || home.orders.series.failed} />
         {(['movies', 'series'] as const).map(category => home.views.some(({ view }) => view.kind === category) &&
           <TVChoices key={category} label={t(category === 'movies' ? 'home:movieOrder' : 'home:episodeOrder')}
             selected={[home.orders[category].value]} disabled={saving}
             choices={[{ value: 'release', label: t(category === 'movies' ? 'catalog:movieDate' : 'catalog:airDate') },
               { value: 'date-added', label: t('catalog:date-added') }]}
             choose={value => home.orders[category].update(value === 'release' ? value : 'date-added')} />)}
-        <Action toggle label={t('home:focusedSourceBadges')} checked={home.sourceBadges.value === 'true'}
-          press={() => home.sourceBadges.update(home.sourceBadges.value === 'true' ? 'false' : 'true')} />
+        <Text className="text-ink text-xl">{t('home:profile')}</Text>
         {displayToggles.map(name => typeof values[name] === 'boolean' && <Action key={name} label={t(`catalog:${name}` as const)}
           toggle checked={!!values[name]} press={() => display({ [name]: !values[name] })} />)}
         {(['audioLanguage', 'subtitleLanguage'] as const).map(name => values[name] !== undefined && <View key={name}>
@@ -109,10 +108,6 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
           <TextInput className="text-ink bg-stage rounded-lg p-3 text-xl border-2 border-transparent focus:border-white"
             accessibilityLabel={t(`catalog:${name}` as const)} value={values[name]} editable={!saving} onChangeText={value => display({ [name]: value })} />
         </View>)}
-        {values.segmentStorage && <Text className="text-ink text-xl">{t(values.segmentStorage === 'account' ? 'catalog:accountSegments' : 'catalog:deviceSegments')}</Text>}
-        {segmentFields.map(name => values[name] && <TVChoices key={name} label={t(`catalog:${name}` as const)}
-          disabled={saving} selected={[String(values[name])]} choices={segmentActions.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
-          choose={value => display({ [name]: value })} />)}
         {durationFields.map(name => values[name] !== undefined && <TVChoices key={name} label={t(`catalog:${name}` as const)} disabled={saving}
           selected={[String(values[name])]} choices={durationOptions(name, values[name]!).map(n => ({ value: String(n), label: String(n) }))}
           choose={value => display({ [name]: Number(value) })} />)}
@@ -121,6 +116,11 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
             choices={displayMenus[name].map(value => ({ value, label: t(value === 'image' ? 'catalog:logo' :
               value === 'name' ? 'catalog:channelName' : `catalog:${value}` as const) }))}
             choose={value => display({ [name]: value })} />)}
+        {values.segmentStorage && segmentFields.some(name => values[name]) &&
+          <Text className="text-ink text-xl">{t(values.segmentStorage === 'account' ? 'catalog:accountSegments' : 'catalog:deviceSegments')}</Text>}
+        {segmentFields.map(name => values[name] && <TVChoices key={name} label={t(`catalog:${name}` as const)}
+          disabled={saving} selected={[String(values[name])]} choices={segmentActions.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
+          choose={value => display({ [name]: value })} />)}
       </> : editor.readOnly ? <Text className="text-secondary text-lg">{t('catalog:readonly')}</Text> : <>
         {blocks.map((row, i) => <View key={row.id} className="flex-row flex-wrap items-center gap-3 bg-stage rounded-lg p-4">
           {fixed ? <TVChoices label={String(i + 1)} selected={[row.value]} disabled={saving}
@@ -139,7 +139,9 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
         {!fixed && <Action label={t('catalog:newSection')} disabled={saving} press={() => configure({ id: '', value: 'libraries' })} />}
       </>}
     </ScrollView>
-    </TVControlsActive.Provider>
+  );
+  return <>
+    <TVControlsActive.Provider value={!saving}>{content}</TVControlsActive.Provider>
     {(panel !== 'sections' || fixed) && (controller.saveFailed
       ? <RetryNotice preferred error={t('home:saveFailed')} loading={saving} retry={submit} />
       : <Action primary label={t('home:save')} disabled={!dirty} pending={saving} press={submit} />)}

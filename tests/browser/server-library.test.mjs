@@ -3016,6 +3016,42 @@ test('home settings only warn when leaving real changes behind', async t => {
   await button('Customize home').and(page.locator(':focus')).waitFor();
 });
 
+test('home settings and app settings share live device switches without a server draft', async t => {
+  const { page, button } = await openSearchCatalog(t);
+  await page.setViewportSize({ width: 1100, height: 780 });
+  const settings = page.locator('.mm-settings-modal');
+  const application = async () => {
+    await page.locator('.home-bar .app-settings').click();
+    await settings.getByRole('button', { name: 'Display and playback' }).click();
+  };
+  const spotlight = page.getByRole('switch', { name: 'Show a spotlight on Home' });
+  const blur = page.getByRole('switch', { name: 'Blur unplayed episode synopses' });
+  await application();
+  await spotlight.click();
+  assert.equal(await spotlight.getAttribute('aria-checked'), 'true');
+  await page.keyboard.press('Escape');
+  await settings.waitFor({ state: 'hidden' });
+  await button('Customize home').click();
+  const editor = page.locator('.home-settings');
+  await editor.getByRole('button', { name: 'Display and playback' }).click();
+  await editor.getByRole('heading', { name: 'This device · Saves automatically' }).waitFor();
+  assert.equal(await spotlight.getAttribute('aria-checked'), 'true');
+  await blur.click();
+  assert.ok(await editor.locator('footer button').isDisabled());
+  const switches = await editor.locator('.home-local-settings [role=switch]').allInnerTexts();
+  await page.keyboard.press('Escape');
+  await editor.waitFor({ state: 'hidden' });
+  await application();
+  assert.equal(await blur.getAttribute('aria-checked'), 'true');
+  const appSwitches = await settings.locator('[role=switch]').allInnerTexts();
+  assert.deepEqual(appSwitches.slice(0, switches.length), switches);
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await application();
+  assert.equal(await spotlight.getAttribute('aria-checked'), 'true');
+  assert.equal(await blur.getAttribute('aria-checked'), 'true');
+});
+
 test('home settings retry failed saves in place and preserve the reading position', async t => {
   const writes = [], first = Promise.withResolvers();
   const { page, button } = await openSearchCatalog(t, { saveConfiguration(value) {
@@ -5199,6 +5235,20 @@ test('restores a filtered home, browses the selected library and renews an expir
       return start.left > poster.right && synopsis.top >= poster.bottom && Math.abs(synopsis.left - poster.left) <= 1 &&
         icons.length > 0 && icons.every(box => box.top === icons[0].top && box.right <= synopsis.right + 1);
     }), 'Poster, actions and full-width synopsis at ' + width);
+  }
+  for (const visible of [false, true]) {
+    await sheet.locator('.app-settings').click();
+    const settings = page.locator('.mm-settings-modal');
+    await settings.getByRole('button', { name: 'Display and playback' }).click();
+    for (const name of ['Show posters in details', 'Show the estimated end time', 'Show media information in details']) {
+      await settings.getByRole('switch', { name }).click();
+    }
+    await page.keyboard.press('Escape');
+    await settings.waitFor({ state: 'hidden' });
+    for (const selector of ['.detail-poster-frame', '.detail-end-time', '.media-info']) {
+      assert.equal(await sheet.locator(selector).count(), visible ? 1 : 0, selector + ' reflects the new preference without reopening the movie');
+    }
+    assert.match(await playback.first().innerText(), /0:40/);
   }
   await page.setViewportSize({ width: 360, height: 760 });
   assert.equal(await sheet.getByRole('button', { name: /Preferred audio|Preferred subtitle/ }).count(), 0);

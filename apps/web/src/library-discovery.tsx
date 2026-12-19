@@ -176,7 +176,7 @@ export function DiscoveryDetails({ entry, source, locale, heading, seasonId, sel
       <SeasonHeading series={item} season={season} heading={heading} />
       <DiscoveryEpisodes key={season.id} entry={entry} source={source} spoilerBlur={spoilerBlur} seasonId={season.id} />
     </> : <>
-      <Summary item={item} source={source} locale={locale} heading={heading} />
+      <Summary item={item} locale={locale} heading={heading} />
       {entry.domain === 'series' && !!item.seasons?.length &&
         <Seasons title={item.title} seasons={item.seasons} poster={item.posterUrl} select={select} />}
       <Related source={source} item={item} enabled={false} open={(card, trigger, signal) => {

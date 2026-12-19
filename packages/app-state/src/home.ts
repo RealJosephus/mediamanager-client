@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { createLibraryHub, MergedCatalogEntry } from './library.ts';
 import { mergeCatalogCards, orderCatalogCards } from './catalog-merge.ts';
 import { orderKey, selectedOrder, type LibraryOrder, type LibraryOrders, type OrderedPresentation } from './library-orders.ts';
-import { usePreference, type PreferenceStore } from './preferences.ts';
+import { usePreference, useVideoPreferences, type PreferenceStore } from './preferences.ts';
 import { sourceBadge, sourceNames, type SourceName } from './accounts.ts';
 
 type Hub = ReturnType<typeof createLibraryHub>;
@@ -273,6 +273,8 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   const movies = usePreference(store, 'video_shelf_order', 'release');
   const series = usePreference(store, 'episode_shelf_order', 'release');
   const sourceBadges = usePreference(store, 'show_source_badges', 'true');
+  const hero = usePreference(store, 'hero_enabled', 'false');
+  const videoPrefs = useVideoPreferences(store, options.television);
   const [sortFailed, setSortFailed] = useState(false);
   const [changes, setChanges] = useState(new Map<string, LibraryOrders>());
   const saving = useRef(Promise.resolve());
@@ -444,7 +446,8 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   const rows = useMemo(() => populateRows(layout.plans, current.pages, scope.merged), [layout.plans, current.pages, scope.merged]);
   const sourceName = sourceNames(scope.slots, undefined, plugins);
   return { ...layout, rows, request, refresh, refreshCards, replace, key, revision: JSON.stringify([revision, cardVersion]),
-    scope, options, presentationRevision: revision, sourceName, sourceBadges, orders: { movies, series, saveOrder, failed: sortFailed } };
+    scope, options, presentationRevision: revision, sourceName, sourceBadges, hero, videoPrefs,
+    orders: { movies, series, saveOrder, failed: sortFailed } };
 }
 export type LibraryHome = ReturnType<typeof useLibraryHome>;
 

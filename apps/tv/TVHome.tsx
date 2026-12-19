@@ -6,7 +6,6 @@ import { mediaHeading } from '@mediamanager/app-state/video';
 import { cardOpenLabel, catalogTarget, folderPath, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, homeSectionTitle, homeSlots, mediaCategories, musicSource, useSearchLibrary, type CatalogCard, type LibraryHome } from '@mediamanager/app-state/home';
 import { TVChoices } from './PluginFields';
-import { usePreference } from '@mediamanager/app-state/preferences';
 import { styles, televisionGrid, TVCard, type TVCardActions } from './TVCard';
 import { tileColumns, type IconName } from '@mediamanager/design-tokens';
 import type { ConnectionSlot } from '@mediamanager/host-core';
@@ -148,7 +147,7 @@ function Skeleton({ type, width }: { type: SourceHomeView; width: number }) {
 
 export function TVHome(props: Props) {
   const { hub, home, location, navigate, merged, insets, live, music, photos, books } = props;
-  const t = useMessages(), hero = usePreference(hub, 'hero_enabled', 'false');
+  const t = useMessages();
   const page = location.path.at(-1), width = useWindowDimensions().width - 2 * insets.paddingHorizontal - 72 - 20;
   const search = useRef<SearchVisit>(undefined);
   const catalog = useSearchLibrary(home, hub, location.path.some(route => typeof route === 'object' && route.type === 'search'));
@@ -197,7 +196,7 @@ export function TVHome(props: Props) {
   if (home.template) nav.push({ label: t('home:customize'), icon: 'settings', press: () => navigate({ path: ['settings'] }) });
   const visible = home.rows.filter(row => row.section.kind !== 'downloads');
   const spotlight = visible[0]?.section.viewType === 'spotlight' ? visible[0] : undefined;
-  const candidates = spotlight?.entries ?? (hero.value === 'true' ? visible.flatMap(row => row.entries).filter(({ card }) =>
+  const candidates = spotlight?.entries ?? (home.hero.value === 'true' ? visible.flatMap(row => row.entries).filter(({ card }) =>
     !card.spoilerHidden && !!(card.backdropUrl || card.thumbUrl) && ['movie', 'series', 'episode', 'video'].includes(card.kind)) : []);
   const first = visible.find(item => item.entries.length && item.section.viewType !== 'spotlight');
   if (photo) return <TVPhotoLightbox first={cardKey(photo)} feed={homePhotos(hub, home, photo)} close={key => {
@@ -216,7 +215,7 @@ export function TVHome(props: Props) {
         <Action label={t('home:retry')} press={props.retry} />
         <Action label={t('home:reconnect')} press={() => props.reconnect(slot)} />
       </View>)}
-      {page === 'settings' ? home.template && <TVHomeSettings hub={hub} home={home} hero={hero} localePrefs={props.localePrefs} close={() => navigate({ path: [] })} />
+      {page === 'settings' ? home.template && <TVHomeSettings hub={hub} home={home} localePrefs={props.localePrefs} close={() => navigate({ path: [] })} />
         : page === 'libraries' ? <ScrollView contentContainerStyle={{ gap: 16, padding: 8 }}>
           <Text accessibilityRole="header" className="text-ink text-4xl">{t('home:library')}</Text>
           {merged && <View className="flex-row flex-wrap gap-3">

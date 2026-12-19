@@ -4,11 +4,11 @@ import { EpisodeScreen, useEpisodeScreen } from './video-fullscreen';
 import { preparePlaybackAudio } from './browser-levels';
 import { loadPlaybackDecoder } from './file-player';
 import { browserDecoderAvailable } from './playback-probe';
-import { cardIcon } from '@mediamanager/app-state/home';
+import { cardIcon, type LibraryHome } from '@mediamanager/app-state/home';
 import { deviceTrackPreferences, useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { formatMeasurement, formatNumber, formatPlaybackTime } from '@mediamanager/i18n';
 import { displayTrack, editionFor, episodeLabels, episodeSeasons, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, remainingTime, resolveVideoStep, resumeAt, seasonFacts, seasonHeading, useExtra,
-  useCredits, useVideoPreferences, videoPlan, workTerms, type VideoItem, type EpisodeContext, type Preselection, type VideoStep, type WorkSelection } from '@mediamanager/app-state/video';
+  useCredits, videoPlan, workTerms, type VideoItem, type EpisodeContext, type Preselection, type VideoStep, type WorkSelection } from '@mediamanager/app-state/video';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceSeasonEntry, SourceVideoArtwork, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
 import { CatalogRail, revealRailItem } from './catalog-rail';
@@ -41,6 +41,7 @@ type WorkActions = {
   select(visit?: WorkVisit): void; remember(visit: WorkVisit): void;
 };
 const WorkNavigation = createContext<(WorkActions & { rows: DetailRows; visit?: WorkVisit }) | null>(null);
+export const VideoPreferences = createContext<LibraryHome['videoPrefs'] | null>(null);
 
 function detailRails(scroll: HTMLElement) {
   return Array.from(scroll.querySelectorAll<HTMLElement>('[data-detail-row] .rail-track'),
@@ -183,13 +184,13 @@ function DetailBackdrop({ item, season, series }: {
     <Artwork key={url} url={url} variant="backdrop" className="detail-backdrop" fallback={fallback} />, null);
 }
 
-export function Summary({ item, locale, hourCycle = 'auto', heading, settings, source, context, children, playing, playback }: {
+export function Summary({ item, locale, hourCycle = 'auto', heading, settings, context, children, playing, playback }: {
   playback?: { action: ReactNode; options: ReactNode; icons: ReactNode };
   playing?: boolean;
   item: VideoItem; locale: string; hourCycle?: 'auto' | 'h23' | 'h12';
-  heading: RefObject<HTMLHeadingElement | null>; source: Source; settings?: SourceDisplaySettings; context?: ReactNode; children?: ReactNode;
+  heading: RefObject<HTMLHeadingElement | null>; settings?: SourceDisplaySettings; context?: ReactNode; children?: ReactNode;
 }) {
-  const prefs = useVideoPreferences(source, false), t = useMessages();
+  const prefs = useContext(VideoPreferences)!, t = useMessages();
   const [now, refresh] = useState(Date.now);
   useEffect(() => { const timer = setInterval(() => refresh(Date.now()), 30000); return () => clearInterval(timer); }, []);
   const movie = 'versions' in item ? item : undefined;
@@ -755,7 +756,7 @@ export function WorksDialog({ source, slotId, itemId, visit, open, discovery, na
   const header = useRef<HTMLElement>(null);
   const positions = useRef(new Map(visit.positions));
   const depth = Number(!!category) + Number(!!show);
-  const blur = useVideoPreferences(source, false).spoilerBlur.value === 'true';
+  const blur = useContext(VideoPreferences)!.spoilerBlur.value === 'true';
   const rows = episodes.entries.filter(entry => entry.kind === 'episode');
   const count = episodes.more || episodes.busy ? episodes.total : rows.length;
   useLayoutEffect(() => {
@@ -897,10 +898,10 @@ export function Related({ source, item, open, enabled }: {
   </>;
 }
 
-export function TechnicalInfo({ movie, source }: { movie: LibraryMovie; source: Source }) {
+export function TechnicalInfo({ movie }: { movie: LibraryMovie }) {
   const t = useMessages(), [dialog, show] = useState(false);
   const { formatLocale } = useDeviceFormats();
-  const preference = useVideoPreferences(source, false).showMedia;
+  const preference = useContext(VideoPreferences)!.showMedia;
   const edition = editionFor(movie);
   if (!edition) return null;
   const info = mediaFacts(edition, formatLocale);
@@ -936,7 +937,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
   onNext?(): void; onSyncPlay?(): void; receiverServer?: string; seriesLogo?: string;
   renderEpisodes?(close: (resumeCurrent: boolean) => void): ReactNode;
 }) {
-  const cinema = useVideoPreferences(source, false).cinema;
+  const cinema = useContext(VideoPreferences)!.cinema;
   const { automatic } = useDevicePreferences();
   const [sequence, play] = useState<Sequence>(), [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{ stage: string; retry(): void; position: number }>();

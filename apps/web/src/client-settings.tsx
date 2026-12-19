@@ -1,11 +1,11 @@
 import { accountChoices, sourceAlias, sourceLabels } from '@mediamanager/app-state/accounts';
 import { displayMenus } from '@mediamanager/app-state/home-editor';
 import type { LibraryHome } from '@mediamanager/app-state/home';
-import { usePreference, type useLocalePreferences } from '@mediamanager/app-state/preferences';
+import type { usePreference, useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
 import { useSearchScope, type SearchGroup } from '@mediamanager/app-state/search-scope';
 import { newSearchGroup, searchChoices, SearchGroupEditor, SearchGroupList } from './search-sources';
-import { useVideoPreferences } from '@mediamanager/app-state/video';
+import { DeviceDisplaySwitches } from './home-settings';
 import { useDevicePreferences } from './device-preferences';
 import type { IconName } from '@mediamanager/design-tokens';
 import {
@@ -160,9 +160,7 @@ export function ClientSettingsModal({
     narrow.addEventListener('change', resize);
     return () => narrow.removeEventListener('change', resize);
   }, []);
-  const hero = usePreference(source, 'hero_enabled', 'false');
   const danmaku = useDanmakuPreference(source);
-  const videoPrefs = useVideoPreferences(source, false);
   const { automatic, motion } = useDevicePreferences();
   const searchScope = useSearchScope(source, slots, true, tab === 'sources', shell.workspaces);
   const [groupDraft, setGroupDraft] = useState<SearchGroup>();
@@ -436,56 +434,19 @@ export function ClientSettingsModal({
                 {(theme.failed || motion.failed) && <p role="alert">{t('common:preferenceError')}</p>}
               </section>
               <section className="mm-settings-card" aria-label={t('home:display')}>
-                <SettingSwitch
-                  label={t('home:hero')}
-                  checked={hero.value === 'true'}
-                  onChange={next => hero.update(next ? 'true' : 'false')}
-                />
-                <SettingSwitch
-                  label={t(matchMedia('(any-hover: hover)').matches ? 'home:sourceBadges' : 'home:focusedSourceBadges')}
-                  checked={home.sourceBadges.value === 'true'}
-                  onChange={next => home.sourceBadges.update(next ? 'true' : 'false')}
-                />
-                <SettingSwitch
-                  label={t('library:poster')}
-                  checked={videoPrefs.poster.value === 'true'}
-                  onChange={next => videoPrefs.poster.update(next ? 'true' : 'false')}
-                />
-                <SettingSwitch
-                  label={t('library:showFinish')}
-                  checked={videoPrefs.showFinish.value === 'true'}
-                  onChange={next => videoPrefs.showFinish.update(next ? 'true' : 'false')}
-                />
-                <SettingSwitch
-                  label={t('library:showMedia')}
-                  checked={videoPrefs.showMedia.value === 'true'}
-                  onChange={next => videoPrefs.showMedia.update(next ? 'true' : 'false')}
-                />
-                <SettingSwitch
-                  label={t('home:spoilerBlur')}
-                  checked={videoPrefs.spoilerBlur.value === 'true'}
-                  onChange={next => videoPrefs.spoilerBlur.update(next ? 'true' : 'false')}
-                />
-                <SettingSwitch
-                  label={t('danmaku:enable')}
-                  description={t('danmaku:autoMatchHint')}
-                  checked={danmaku.value === 'true'}
-                  onChange={next => danmaku.update(next ? 'true' : 'false')}
-                />
-                <SettingSwitch
-                  label={t('player:autoFullscreen')}
-                  checked={automatic.value === 'true'}
-                  onChange={next => automatic.update(next ? 'true' : 'false')}
-                />
-                <SettingSwitch
-                  label={t('library:cinema')}
-                  checked={videoPrefs.cinema.value === 'true'}
-                  onChange={next => videoPrefs.cinema.update(next ? 'true' : 'false')}
-                />
-                {(hero.failed || home.sourceBadges.failed || automatic.failed || videoPrefs.poster.failed || videoPrefs.showFinish.failed
-                  || videoPrefs.showMedia.failed || videoPrefs.spoilerBlur.failed || videoPrefs.cinema.failed || danmaku.failed) && (
-                  <p role="alert">{t('common:preferenceError')}</p>
-                )}
+                <DeviceDisplaySwitches home={home} failed={automatic.failed || danmaku.failed}>
+                  <SettingSwitch
+                    label={t('danmaku:enable')}
+                    description={t('danmaku:autoMatchHint')}
+                    checked={danmaku.value === 'true'}
+                    onChange={next => danmaku.update(next ? 'true' : 'false')}
+                  />
+                  <SettingSwitch
+                    label={t('player:autoFullscreen')}
+                    checked={automatic.value === 'true'}
+                    onChange={next => automatic.update(next ? 'true' : 'false')}
+                  />
+                </DeviceDisplaySwitches>
               </section>
             </>}
 

@@ -37,6 +37,15 @@ export function usePreference<K extends PreferenceName>(store: PreferenceStore |
   return { value: value ?? fallback, update, loaded, failed, configured: value !== undefined };
 }
 
+export function useVideoPreferences(store: PreferenceStore | null | undefined, television: boolean) {
+  const cinema = usePreference(store, 'cinema_mode', 'false');
+  const poster = usePreference(store, television ? 'detail_poster_tv' : 'detail_poster', television ? 'false' : 'true');
+  const showFinish = usePreference(store, 'detail_end_time', 'true');
+  const showMedia = usePreference(store, 'detail_media_info', 'true');
+  const spoilerBlur = usePreference(store, 'spoiler_blur_synopsis', 'false');
+  return { cinema, poster, showFinish, showMedia, spoilerBlur };
+}
+
 /** Bind all 5 decoupled language, formatting, discovery, track, and collation/CJK dimensions to SQLite. */
 export function useLocalePreferences(store: PreferenceStore | null | undefined) {
   const uiLocale = usePreference(store, 'ui_locale', 'system');

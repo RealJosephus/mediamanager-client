@@ -69,6 +69,7 @@
   "fromSource": "De {name}",
   "saved": "Guardado",
   "saveFailed": "No se pudo guardar",
+  "deviceAutosave": "Este dispositivo · Guardado automático",
   "display": "Pantalla y reproducción",
   "noResults": "Sin coincidencias",
   "admin": "Administrador",

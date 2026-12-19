@@ -1,9 +1,7 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
-import { useVideoPreferences, deviceVideoOptions } from '@mediamanager/app-state/video';
 import type { AccountHome, LibraryHome } from '@mediamanager/app-state/home';
-import { segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
+import { deviceDisplayOptions, segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
   useHomeDraft, useHomeEditor, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
-import type { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor } from '@mediamanager/plugin-sdk';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -19,13 +17,22 @@ import type { openLibrarySource } from './library-source';
 
 export type { HomeSettingsPanel };
 type Props = { home: LibraryHome; source: ReturnType<typeof openLibrarySource>;
-  hero: ReturnType<typeof usePreference<'hero_enabled'>>; initialSlotId?: string; initialPanel?: HomeSettingsPanel; close(): void };
+  initialSlotId?: string; initialPanel?: HomeSettingsPanel; close(): void };
 type Editor = ReturnType<typeof useHomeEditor>;
 type Panel = HomeSettingsPanel;
 
+export function DeviceDisplaySwitches({ home, failed, children }: { home: LibraryHome; failed?: boolean; children?: ReactNode }) {
+  const t = useMessages(), options = deviceDisplayOptions(home, matchMedia('(any-hover: hover)').matches);
+  return <>
+    {options.map(({ label, setting }) => <SettingSwitch key={label} label={t(label)} checked={setting.value === 'true'}
+      onChange={next => setting.update(next ? 'true' : 'false')} />)}
+    {children}
+    {(failed || options.some(({ setting }) => setting.failed)) && <p role="alert">{t('common:preferenceError')}</p>}
+  </>;
+}
+
 export function HomeSettings(props: Props) {
-  const { home, source, hero, close } = props, t = useMessages();
-  const local = useVideoPreferences(source, false);
+  const { home, source, close } = props, t = useMessages();
   const [selected, select] = useState(() => props.initialSlotId && home.accounts.some(item => item.slot.slotId === props.initialSlotId)
     ? props.initialSlotId : home.template!.slot.slotId);
   const account = home.accounts.find(item => item.slot.slotId === selected) ?? home.template!;
@@ -62,25 +69,20 @@ export function HomeSettings(props: Props) {
     controller.leave(action, proceed => setDiscard(() => proceed));
   }
   const preferences = <>
-    <div className="home-general">
-      {home.accounts.length > 1 && <ChoiceMenu<string> label={t('home:server')} value={account.slot.slotId} disabled={saving}
+    {home.accounts.length > 1 && <div className="home-general">
+      <ChoiceMenu<string> label={t('home:server')} value={account.slot.slotId} disabled={saving}
         choices={accountChoices(home.accounts.map(row => row.slot))}
-        onChange={id => change(() => select(id))} />}
-      <SettingSwitch label={t('home:hero')} checked={hero.value === 'true'} onChange={value => hero.update(value ? 'true' : 'false')} />
-    </div>
-    {(hero.failed || home.sourceBadges.failed || home.orders.movies.failed || home.orders.series.failed ||
-      deviceVideoOptions.some(name => local[name].failed)) && <p role="alert">{t('common:preferenceError')}</p>}
-    {panel === 'display' && <div className="home-local-settings">
+        onChange={id => change(() => select(id))} />
+    </div>}
+    {panel === 'display' && <section className="mm-settings-card home-local-settings">
+      <h3>{t('home:deviceAutosave')}</h3>
+      <DeviceDisplaySwitches home={home} failed={home.orders.movies.failed || home.orders.series.failed} />
       {(['movies', 'series'] as const).map(category => home.views.some(({ view }) => view.kind === category) &&
         <ChoiceMenu<'release' | 'date-added'> key={category} label={t(category === 'movies' ? 'home:movieOrder' : 'home:episodeOrder')}
           value={home.orders[category].value} onChange={home.orders[category].update}
           choices={[{ value: 'release', label: t(category === 'movies' ? 'catalog:movieDate' : 'catalog:airDate') },
             { value: 'date-added', label: t('catalog:date-added') }]} />)}
-      <SettingSwitch label={t(matchMedia('(any-hover: hover)').matches ? 'home:sourceBadges' : 'home:focusedSourceBadges')} checked={home.sourceBadges.value === 'true'}
-        onChange={value => home.sourceBadges.update(value ? 'true' : 'false')} />
-      {deviceVideoOptions.map(name => <SettingSwitch key={name} label={t(`library:${name}` as const)}
-        checked={local[name].value === 'true'} onChange={value => local[name].update(value ? 'true' : 'false')} />)}
-    </div>}
+    </section>}
     {error && <RetryNotice ref={recovery} message={t(error)} retry={() => change(controller.refresh)}
       actionLabel={t('catalog:refresh')} />}
   </>;
@@ -235,20 +237,25 @@ function BlockSettings({ editor, block, change, cancel, submit }: { editor: Sour
 export function DisplaySettings({ values, change }: { values: SourceDisplaySettings; change(value: Partial<SourceDisplaySettings>): void }) {
   const t = useMessages();
   return <>
-    {displayToggles.map(name => typeof values[name] === 'boolean' &&
+    <section className="mm-settings-card">
+      <h3>{t('home:profile')}</h3>
+      {displayToggles.map(name => typeof values[name] === 'boolean' &&
         <SettingSwitch key={name} label={t(`catalog:${name}` as const)} checked={!!values[name]} onChange={value => change({ [name]: value })} />)}
-    {(['audioLanguage', 'subtitleLanguage'] as const).map(name => values[name] !== undefined && <label key={name}>{t(`catalog:${name}` as const)}
-      <input value={values[name]} onChange={event => change({ [name]: event.target.value })} /></label>)}
-    {values.segmentStorage && <h3>{t(values.segmentStorage === 'account' ? 'catalog:accountSegments' : 'catalog:deviceSegments')}</h3>}
-    {segmentFields.map(name => values[name] && <ChoiceMenu<string> key={name} label={t(`catalog:${name}` as const)} value={values[name]}
-      choices={segmentActions.map(value => ({ value, label: t(`catalog:${value}` as const) }))} onChange={value => change({ [name]: value })} />)}
-    {durationFields.map(name => values[name] !== undefined &&
-      <ChoiceMenu<number> key={name} label={t(`catalog:${name}` as const)} value={values[name]}
-        choices={durationOptions(name, values[name]!).map(value => ({ value, label: String(value) }))} onChange={value => change({ [name]: value })} />)}
-    {(['seriesDisplay', 'guideChannelStyle', 'guideOrder', 'subtitleMode'] as const).map(name => {
-      return values[name] !== undefined && <ChoiceMenu<string> key={name} label={t(`catalog:${name}` as const)}
-        value={values[name]} choices={displayMenus[name].map(value => ({ value, label: t(value === 'image' ? 'catalog:logo' :
-          value === 'name' ? 'catalog:channelName' : `catalog:${value}` as const) }))} onChange={value => change({ [name]: value })} />;
-    })}
+      {(['audioLanguage', 'subtitleLanguage'] as const).map(name => values[name] !== undefined && <label key={name}>{t(`catalog:${name}` as const)}
+        <input value={values[name]} onChange={event => change({ [name]: event.target.value })} /></label>)}
+      {durationFields.map(name => values[name] !== undefined &&
+        <ChoiceMenu<number> key={name} label={t(`catalog:${name}` as const)} value={values[name]}
+          choices={durationOptions(name, values[name]!).map(value => ({ value, label: String(value) }))} onChange={value => change({ [name]: value })} />)}
+      {(['seriesDisplay', 'guideChannelStyle', 'guideOrder', 'subtitleMode'] as const).map(name => {
+        return values[name] !== undefined && <ChoiceMenu<string> key={name} label={t(`catalog:${name}` as const)}
+          value={values[name]} choices={displayMenus[name].map(value => ({ value, label: t(value === 'image' ? 'catalog:logo' :
+            value === 'name' ? 'catalog:channelName' : `catalog:${value}` as const) }))} onChange={value => change({ [name]: value })} />;
+      })}
+    </section>
+    {segmentFields.some(name => values[name]) && <section className="mm-settings-card">
+      {values.segmentStorage && <h3>{t(values.segmentStorage === 'account' ? 'catalog:accountSegments' : 'catalog:deviceSegments')}</h3>}
+      {segmentFields.map(name => values[name] && <ChoiceMenu<string> key={name} label={t(`catalog:${name}` as const)} value={values[name]}
+        choices={segmentActions.map(value => ({ value, label: t(`catalog:${value}` as const) }))} onChange={value => change({ [name]: value })} />)}
+    </section>}
   </>;
 }

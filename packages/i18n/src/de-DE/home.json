@@ -69,6 +69,7 @@
   "fromSource": "Von {name}",
   "saved": "Gespeichert",
   "saveFailed": "Speichern fehlgeschlagen",
+  "deviceAutosave": "Dieses Gerät · Automatisch gespeichert",
   "display": "Anzeige und Wiedergabe",
   "noResults": "Keine Treffer",
   "admin": "Administrator",

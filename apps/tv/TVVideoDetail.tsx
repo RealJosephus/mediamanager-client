@@ -7,7 +7,7 @@ import { FlashList } from '@shopify/flash-list';
 import { formatMeasurement, formatNumber, formatPlaybackTime, i18n, preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
 import { syncItemAction } from '@mediamanager/app-state/sync-play-view';
-import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resumeAt, useExtra, useVideoPreferences,
+import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resumeAt, useExtra,
   seasonHeading, useCredits, useWatchHistory, videoActions, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoActions, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, MergedSourceRef } from '@mediamanager/app-state/library';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
@@ -31,6 +31,7 @@ type Common = {
   work?: TVWork; selectWork(visit?: TVWork): void;
   alternatives?: MergedSourceRef[]; switchSource(source: MergedSourceRef): void;
   sourceName: import('@mediamanager/app-state/accounts').SourceName;
+  prefs: import('@mediamanager/app-state/home').LibraryHome['videoPrefs'];
   formatLocale?: string; hourCycle?: 'auto' | 'h23' | 'h12';
 };
 type MovieProps = VideoActions & {
@@ -428,7 +429,7 @@ function DiscoverySeasons({ seasons, busy }: { seasons: DiscoveryProps['seasons'
 export function TVVideoDetail(props: Common & (MovieProps | ShowProps | DiscoveryProps)) {
   const { hub, busy, context, insets, work, selectWork } = props, t = useMessages();
   const item = 'movie' in props ? props.movie : 'show' in props ? props.show.detail : props.discovery;
-  const prefs = useVideoPreferences(hub, true), art = item.backdropUrl ?? item.thumbUrl;
+  const { prefs } = props, art = item.backdropUrl ?? item.thumbUrl;
   const height = useWindowDimensions().height;
   const show = 'show' in props ? props : undefined;
   const episodes = show?.show.episodes ?? ('seasons' in props && props.seasons.season ? props.seasons.episodes ?? [] : undefined);

@@ -69,6 +69,7 @@
   "fromSource": "提供元 {name}",
   "saved": "保存済み",
   "saveFailed": "保存できませんでした",
+  "deviceAutosave": "このデバイス · 自動保存",
   "display": "表示と再生",
   "noResults": "一致なし",
   "admin": "管理者",

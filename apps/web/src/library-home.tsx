@@ -283,7 +283,8 @@ export function LibraryHomeScreen(props: Props) {
     if (trail.scope !== home.key || !foreground && pages.length > path.length) setPath(current => current);
   }, [home.key, foreground, trail.scope, trail.index, trail.pages]);
   const [wide, setWide] = useState(() => innerWidth >= 1280);
-  const pin = usePreference(source, 'drawer_pinned', 'false'), hero = usePreference(source, 'hero_enabled', 'false');
+  const pin = usePreference(source, 'drawer_pinned', 'false');
+  const { hero } = home;
   const canBrowse = home.accounts.length + home.pending.length + home.failed.length > 0;
   const docked = canBrowse && wide && pin.value === 'true' && !props.capsule?.inStartHub;
   const root = useRef<HTMLDivElement>(null);
@@ -571,7 +572,7 @@ export function LibraryHomeScreen(props: Props) {
             if (foreground && i === path.length - 1) setPath(previous => previous.at(-1) === route ? folderPath(previous, next) : previous);
           }} />
       </RetainedPage>)}
-      {settings && home.template && <HomeSettings hero={hero} home={home} source={source}
+      {settings && home.template && <HomeSettings home={home} source={source}
         initialSlotId={settings.slotId} initialPanel={settings.panel} close={closeSettings} />}
     </div>
   </div>;

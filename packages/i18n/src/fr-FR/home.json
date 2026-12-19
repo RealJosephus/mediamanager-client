@@ -69,6 +69,7 @@
   "fromSource": "De {name}",
   "saved": "Enregistré",
   "saveFailed": "Échec de l’enregistrement",
+  "deviceAutosave": "Cet appareil · Enregistrement automatique",
   "display": "Affichage et lecture",
   "noResults": "Aucun résultat",
   "admin": "Administrateur",

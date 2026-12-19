@@ -69,6 +69,7 @@
   "fromSource": "מאת {name}",
   "saved": "נשמר",
   "saveFailed": "השמירה נכשלה",
+  "deviceAutosave": "במכשיר זה · שמירה אוטומטית",
   "display": "תצוגה והפעלה",
   "noResults": "אין התאמות",
   "admin": "מנהל",

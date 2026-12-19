@@ -93,6 +93,19 @@ export function displayChanges(initial: SourceDisplaySettings, values: Partial<S
 
 export type HomeSettingsPanel = 'sections' | 'libraries' | 'display';
 
+/** Both settings entry points edit the same live device preferences, outside the server draft. */
+export function deviceDisplayOptions({ hero, sourceBadges, videoPrefs }: LibraryHome, hover = false) {
+  return [
+    { label: 'home:hero', setting: hero },
+    { label: hover ? 'home:sourceBadges' : 'home:focusedSourceBadges', setting: sourceBadges },
+    { label: 'library:poster', setting: videoPrefs.poster },
+    { label: 'library:showFinish', setting: videoPrefs.showFinish },
+    { label: 'library:showMedia', setting: videoPrefs.showMedia },
+    { label: 'home:spoilerBlur', setting: videoPrefs.spoilerBlur },
+    { label: 'library:cinema', setting: videoPrefs.cinema },
+  ] as const;
+}
+
 function blockValues(row: SourceHomeBlock) {
   return JSON.stringify([row.value, row.title ?? '', row.parentId ?? '', row.viewType ?? 'poster-cards',
     row.imagePreference ?? 'auto', row.direction ?? 'auto', row.display ?? 'always',

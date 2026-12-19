@@ -69,6 +69,7 @@
   "fromSource": "من {name}",
   "saved": "تم الحفظ",
   "saveFailed": "تعذّر الحفظ",
+  "deviceAutosave": "هذا الجهاز · حفظ تلقائي",
   "display": "العرض والتشغيل",
   "noResults": "لا نتائج مطابقة",
   "admin": "المسؤول",

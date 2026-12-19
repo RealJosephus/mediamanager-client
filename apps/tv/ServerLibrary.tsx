@@ -9,8 +9,8 @@ import type { DeviceTransport, MergedBrowseCursor } from '@mediamanager/app-stat
 import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { TVPlaylists } from './TVPlaylists';
-import { deviceVideoOptions, discoveryWork, firstSeasonId, followingEpisode, hasWatchHistory, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
-  episodeHeading, mediaHeading, subtitleTrackLabels, useVideoPreferences, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
+import { discoveryWork, firstSeasonId, followingEpisode, hasWatchHistory, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
+  episodeHeading, mediaHeading, subtitleTrackLabels, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, WorkPanel, type TVWork, type VideoIssue } from './TVVideoDetail';
 import { catalogWork } from '@mediamanager/app-state/catalog';
 import { appendEntries, cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
@@ -18,6 +18,7 @@ import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/pro
 import { playbackSlotLabels } from '@mediamanager/app-state/playback-plugins';
 import { usePlaybackPlugins } from './playback-plugins';
 import { TVHome, type HomeLocation } from './TVHome';
+import { TVDeviceDisplaySwitches } from './TVHomeSettings';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
 import { discoveryOrders, useLocalePreferences, usePreference } from '@mediamanager/app-state/preferences';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
@@ -122,8 +123,6 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [hub, setHub] = useState<Hub>();
   const localePrefs = useLocalePreferences(hub);
   const locales = useAppliedLocales(localePrefs.values);
-  const videoPrefs = useVideoPreferences(hub, true);
-  const heroPref = usePreference(hub, 'hero_enabled', 'false');
   const movieOrder = usePreference(hub, 'discovery_order', 'popular');
   const seriesOrder = usePreference(hub, 'discovery_series_order', 'popular');
   const period = usePreference(hub, 'trending_window', 'day');
@@ -904,7 +903,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     initialBook={targetCard?.card.id} currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setBooksOpen(false); setTargetCard(undefined); }} />);
 
   if (hub && !sources && !login && (movie || series || discovery)) {
-    const navigation = { hub, busy, error, insets, work, selectWork, sourceName: home.sourceName, switchSource, related, close: closeDetail,
+    const navigation = { hub, busy, error, insets, work, selectWork, prefs: home.videoPrefs, sourceName: home.sourceName, switchSource, related, close: closeDetail,
       formatLocale: locales.formatLocale, hourCycle: locales.hourCycle };
     if (discovery) return withMusic(<TVDiscoveryDetail key={discovery.key} entry={discovery} {...navigation} />);
     const item = movie ?? series!.detail;
@@ -1110,17 +1109,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         </View>)}
         <InstalledPlaybackPlugins />
       </> : settingsTab === 'display' ? <View className="gap-3 rounded-xl bg-stage p-4 border border-[#262628]">
-        <Action toggle label={t('home:hero')} checked={heroPref.value === 'true'}
-          press={() => heroPref.update(heroPref.value === 'true' ? 'false' : 'true')} />
-        <Action toggle label={t('home:focusedSourceBadges')} checked={home.sourceBadges.value === 'true'}
-          press={() => home.sourceBadges.update(home.sourceBadges.value === 'true' ? 'false' : 'true')} />
-        {deviceVideoOptions.map(name => <Action key={name} toggle label={t(`library:${name}` as const)} checked={videoPrefs[name].value === 'true'}
-          press={() => videoPrefs[name].update(videoPrefs[name].value === 'true' ? 'false' : 'true')} />)}
-        <Action toggle label={t('home:spoilerBlur')} description={t('home:spoilerBlurHint')} checked={videoPrefs.spoilerBlur.value === 'true'}
-          press={() => videoPrefs.spoilerBlur.update(videoPrefs.spoilerBlur.value === 'true' ? 'false' : 'true')} />
-        {(heroPref.failed || home.sourceBadges.failed || videoPrefs.spoilerBlur.failed || deviceVideoOptions.some(name => videoPrefs[name].failed)) && (
-          <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('common:preferenceError')}</Text>
-        )}
+        <TVDeviceDisplaySwitches home={home} />
       </View> : settingsTab === 'language' ? (
         <TVLocaleSettings
           localePrefs={localePrefs}

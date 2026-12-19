@@ -69,6 +69,7 @@
   "fromSource": "来自 {name}",
   "saved": "已保存",
   "saveFailed": "保存失败",
+  "deviceAutosave": "本机设置 · 自动保存",
   "display": "显示与播放",
   "noResults": "没有匹配项",
   "admin": "管理员",

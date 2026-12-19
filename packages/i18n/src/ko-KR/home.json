@@ -69,6 +69,7 @@
   "fromSource": "제공처 {name}",
   "saved": "저장됨",
   "saveFailed": "저장 실패",
+  "deviceAutosave": "이 기기 · 자동 저장",
   "display": "표시 및 재생",
   "noResults": "일치 항목 없음",
   "admin": "관리자",

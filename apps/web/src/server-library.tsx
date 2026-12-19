@@ -42,11 +42,11 @@ import type { DownloadTarget } from './download-entries';
 import { OfflinePlayback, openOfflineFile } from './offline-playback';
 import type { DownloadItem } from './offline-media';
 import type { LibraryPlaybackBackend } from './library-movie-player';
-import { detailSeasons, flatSeries, editionFor, episodeSeasons, hasWatchHistory, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, seasonLabel, followingEpisode as nextPlayable, useVideoPreferences, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
+import { detailSeasons, flatSeries, editionFor, episodeSeasons, hasWatchHistory, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, seasonLabel, followingEpisode as nextPlayable, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
 import { PlayerEpisodes } from './player-episodes';
 import { useEpisodePage } from './episode-page';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
-import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, NextEpisodeButton, SeasonHeading, Seasons, MovieBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav, WorksDialog, type WorkVisit } from './video-detail';
+import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, NextEpisodeButton, SeasonHeading, Seasons, MovieBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav, VideoPreferences, WorksDialog, type WorkVisit } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu } from './selection-controls';
 import { BrowseSearch, selectLibraryQuery } from './library-search';
@@ -122,7 +122,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const discoveryOrder = usePreference(source.current, 'discovery_order', 'popular');
   const seriesOrder = usePreference(source.current, 'discovery_series_order', 'popular');
   const locales = useAppliedLocales(localePrefs.values);
-  const videoPrefs = useVideoPreferences(source.current, false);
   const locale = locales.uiLocale;
   const release = useRef<((continueEpisode?: boolean) => Promise<boolean>) | null>(null);
   const deviceSignIn = useDeviceSignIn();
@@ -278,6 +277,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const hasMultipleSlots = mediaSlots.length > 1;
   const home = useLibraryHome(source.current?.home, { slots, activeSlotId, preferredSlotId, merged: mergedMode, unavailable, locked: locks.locked },
     { locale, television: false }, String(revision), source.current, plugins);
+  const { videoPrefs } = home;
   const lists = useListNavigation(home);
   const profile = useProfileLock(locks, (id, pin, unlock) => unlock ? source.current!.call('unlockProfile', id, pin!)
     : source.current!.call('setProfileLock', id, pin), async id => {
@@ -1199,7 +1199,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   function withMusic(page: ReactNode) {
     return <><BackScope active={foreground}>
       <ForegroundPlayback.Provider value={musicPriority.claim}>
-        <div hidden={covered} inert={covered} style={covered ? undefined : { display: 'contents' }}>{page}</div>
+        <div hidden={covered} inert={covered} style={covered ? undefined : { display: 'contents' }}>
+          <VideoPreferences.Provider value={videoPrefs}>{page}</VideoPreferences.Provider>
+        </div>
         <div hidden={!panel || expanded} inert={expanded} className={subpage ? 'home-body' : undefined}
           style={panel && !expanded && !subpage ? { display: 'contents' } : undefined}>{panel}</div>
         {syncApi && origin && groupSlot && sync.room && <Suspense fallback={sync.visible ? <p role="status">{t('library:loading')}</p> : null}>
@@ -1624,7 +1626,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
             </button>}
           </SeasonHeading>
           {playbackSource(series)}
-        </> : <Summary item={series} source={source.current} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={seriesTitle} settings={display}>
+        </> : <Summary item={series} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={seriesTitle} settings={display}>
           <div className="detail-controls">
             {detailActions(series)}
             <div className="detail-options">{playbackSource(series)}</div>
@@ -1685,7 +1687,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
             });
           }}>
           {(action, activeSource) => (
-            <Summary item={movie} source={activeSource} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={title} settings={display}
+            <Summary item={movie} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={title} settings={display}
               context={hasParent ? compactEpisodeNav && formatEpisodeTag(movie) : episodeContext} playing={playing && !group}
               playback={{
                 action,
@@ -1717,7 +1719,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           )}
         </EditionPlayer>
         <Related source={source.current} item={movie} open={related} enabled={!!display && !movie.spoilerHidden} />
-        <TechnicalInfo movie={movie} source={source.current} />
+        <TechnicalInfo movie={movie} />
         {hasWatchHistory(movie, slots, watchDestinations)
           && <LibraryWatchHistory key={(movie.slotId ?? '') + ':' + movie.id + ':' + movie.versionId} movie={movie} source={source.current} />}
       </article>}

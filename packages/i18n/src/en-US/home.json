@@ -69,6 +69,7 @@
   "fromSource": "From {name}",
   "saved": "Saved",
   "saveFailed": "Save failed",
+  "deviceAutosave": "This device · Saves automatically",
   "display": "Display and playback",
   "noResults": "No matches",
   "admin": "Administrator",
