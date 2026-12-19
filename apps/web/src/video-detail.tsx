@@ -938,7 +938,7 @@ function ChapterRail({ movie, disabled, jump }: { movie: LibraryMovie; disabled:
         return <button key={i} disabled={disabled} aria-current={current === i || undefined}
           tabIndex={i === (focused ?? Math.max(0, current)) ? 0 : -1} onFocus={() => focus(i)} onBlur={() => focus(undefined)}
           aria-label={title + ' · ' + t('library:jumpTo', { time })} onClick={() => jump(chapter.start)}>
-          <span dir="auto" title={title}>{title}</span>
+          <HoverTitle>{title}</HoverTitle>
           <time>{current === i && <Icon name="play" size={14} />}<bdi dir="ltr">{time}</bdi></time>
         </button>;
       })}

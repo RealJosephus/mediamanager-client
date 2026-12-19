@@ -638,19 +638,24 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
 .chapter-row .rail-track > button {
   --columns: 3;
   flex-basis: calc((100% + var(--panel-gap)) / var(--columns) - var(--panel-gap));
-  padding: 10px 8px; gap: 2px; align-content: center; text-align: center; background: var(--mm-surface-2);
+  grid-template: 1fr auto / minmax(0, 1fr); align-items: center;
+  padding: 10px 8px; gap: 2px; text-align: center; background: var(--mm-surface-2);
   font-size: 14px; scroll-snap-align: center;
 }
 @container chapters (min-width: 40rem) {
   .chapter-row .rail-track > button { --columns: 5; padding-inline: 12px; }
 }
 .chapter-row .rail-track > button[aria-current] { background: var(--mm-surface-3); box-shadow: inset 0 0 0 1px var(--mm-outline-subtle); }
-.chapter-row .rail-track > button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chapter-row .hover-title {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.4;
+  white-space: normal; text-wrap: balance; overflow-wrap: anywhere;
+}
 .chapter-row time { display: flex; align-items: center; justify-content: center; gap: var(--mm-space-xs); font-variant-numeric: tabular-nums; }
 .chapter-row [aria-current] time { color: inherit; }
 @container chapters (width < 17rem) {
-  .chapter-row .rail-track > button { padding-inline: 4px; }
-  .chapter-row .rail-track :is(span, time) { font-size: .8125rem; }
+  .chapter-row .rail-track > button { padding-inline: 3px; }
+  .chapter-row .rail-track :is(.hover-title, time) { font-size: .8125rem; }
+  .chapter-row time { gap: 2px; }
 }
 @media (hover: hover) {
   .chapter-row .rail-track button:hover { background-color: var(--mm-surface-3); }
