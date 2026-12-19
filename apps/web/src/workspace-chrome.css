@@ -467,13 +467,16 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 .space-tab-list bdi { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .space-tab-list small { display: block; margin-top: 3px; font-size: 12.5px; font-weight: 400; color: var(--mm-ink-secondary); }
 .workspace :is(.space-grid, .space-tab-list, .browser-tab-bar, .space-bar, .space-find) button.space-action:focus-visible:enabled,
-.workspace :is(.browser-tab-bar, .space-bar, .space-find) > button:focus-visible:enabled,
-.workspace .browser-tab-end .browser-reopen:focus-visible:enabled,
+.workspace :is(.browser-tab-bar, .browser-tab-end, .space-bar, .space-find) > button:focus-visible:enabled,
 .workspace .space-grid button:focus-visible:enabled {
   background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); box-shadow: none;
 }
 .workspace :is(.space-tab-list, .browser-tabs) [data-selected=true] button.space-action:focus-visible:enabled {
   background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg);
+}
+/* WebKit can keep :focus-visible on the opener after a touch dismissal. */
+:where(html:not([data-gamepad])) .workspace[data-touch] :is(.space-bar, .browser-tab-bar) button[aria-haspopup=dialog][aria-expanded=false]:focus-visible {
+  color: var(--mm-ink); background: transparent; box-shadow: none;
 }
 .workspace .space-grid button:focus-visible :is(small, kbd) { color: inherit; opacity: .8; }
 .workspace .space-grid button[role=switch]:focus-visible:enabled {

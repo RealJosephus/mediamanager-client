@@ -432,6 +432,8 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     key={tab.profileId} tab={tab} suspended={suspended || leaving} open={preferences || shaderDrawer === tabId}
     embedded={preferences} close={() => openShaders(undefined)} />;
   return <main ref={workspace} className="workspace" data-page-fullscreen={fullscreen || undefined} hidden={suspended} inert={suspended} style={suspended ? { display: 'none' } : style}
+    onPointerDownCapture={event => event.currentTarget.toggleAttribute('data-touch', event.pointerType === 'touch')}
+    onKeyDownCapture={event => event.currentTarget.removeAttribute('data-touch')}
     onContextMenu={event => {
       if (chrome?.mode !== 'browser' || (event.target as Element).closest('input, textarea, [contenteditable=true]')) return;
       const selection = window.getSelection();

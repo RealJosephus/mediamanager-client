@@ -3537,13 +3537,13 @@ test('opens local media online and offline and loads the prepared engine only fo
     embeddedVideo, embeddedCommentary, embeddedMain, cached: receipt.cached, offlineDecoder: pinned, engineRequests: engineAssets.length }));
 });
 
-async function openNativeWorkspace(t, visits = 0) {
+async function openNativeWorkspace(t, visits = 0, { hasTouch = false } = {}) {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 390, height: 800 }, deviceScaleFactor: 1.5 });
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 390, height: 800 }, deviceScaleFactor: 1.5, hasTouch });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const protectedPdf = await readFile(new URL('./fixtures/password-protected.pdf', import.meta.url));
@@ -3760,19 +3760,22 @@ test('browser links open in the background without losing filters, folders or ad
 });
 
 test('browser menus distinguish pointer opening from keyboard selection and restore the address draft', async t => {
-  const { page, button, address, errors } = await openNativeWorkspace(t, 3);
+  const { page, button, address, errors } = await openNativeWorkspace(t, 3, { hasTouch: true });
   await page.setViewportSize({ width: 320, height: 568 });
   const more = button('More'), tabs = button('Tabs (1)'), focused = page.locator(':focus');
   await address.fill('clip');
-  await tabs.click();
+  await tabs.tap();
   await page.locator('.space-tab-list button[aria-current=true]').filter({ hasText: 'clip' }).waitFor();
-  await page.keyboard.press('Escape');
+  await page.locator('dialog.space-sheet[open] header button').first().tap();
+  await tabs.and(focused).waitFor();
   await more.waitFor();
+  const fill = button => button.evaluate(node => getComputedStyle(node).backgroundColor);
+  assert.equal(await fill(tabs), await fill(more));
   assert.equal(await address.inputValue(), 'clip');
-  await address.click();
+  await address.tap();
   await page.getByRole('option', { name: 'Clip 1', exact: true }).waitFor();
-  await page.mouse.click(6, 140);
-  await more.click();
+  await page.touchscreen.tap(6, 140);
+  await more.tap();
   const menu = page.locator('dialog.space-sheet[open]');
   await menu.and(focused).waitFor();
   for (const width of [820, 1180]) {
@@ -3787,6 +3790,7 @@ test('browser menus distinguish pointer opening from keyboard selection and rest
   }
   await page.keyboard.press('Escape');
   await more.and(focused).waitFor();
+  assert.notEqual(await fill(more), await fill(tabs));
   const current = name => menu.getByRole('button', { name, exact: true }).and(focused).waitFor();
   await more.press('ArrowDown');
   await current('New tab');
