@@ -68,6 +68,7 @@
   "preferredChanged": "Your preferred server is now {name}.",
   "fromSource": "From {name}",
   "saved": "Saved",
+  "saveFailed": "Save failed",
   "display": "Display and playback",
   "noResults": "No matches",
   "admin": "Administrator",

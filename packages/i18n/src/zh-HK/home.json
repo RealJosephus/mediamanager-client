@@ -68,6 +68,7 @@
   "preferredChanged": "首選伺服器已設為 {name}。",
   "fromSource": "來自 {name}",
   "saved": "已儲存",
+  "saveFailed": "儲存失敗",
   "display": "顯示與播放",
   "noResults": "沒有匹配項",
   "admin": "管理員",

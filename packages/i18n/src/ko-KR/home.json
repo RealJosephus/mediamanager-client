@@ -68,6 +68,7 @@
   "preferredChanged": "선호 서버가 {name}(으)로 설정되었습니다.",
   "fromSource": "제공처 {name}",
   "saved": "저장됨",
+  "saveFailed": "저장 실패",
   "display": "표시 및 재생",
   "noResults": "일치 항목 없음",
   "admin": "관리자",

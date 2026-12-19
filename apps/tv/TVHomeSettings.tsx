@@ -9,7 +9,7 @@ import type { SourceHomeBlock, SourceHomeEditor, SourceLibraryView } from '@medi
 import { useEffect, useState } from 'react';
 import { Text } from './LocalizedText';
 import { BackHandler, ScrollView, TextInput, View } from 'react-native';
-import { Action, ConfirmationDialog, LibraryHeading, Reorder } from './Action';
+import { Action, ConfirmationDialog, LibraryHeading, Reorder, RetryNotice, TVControlsActive } from './Action';
 import { TVChoices } from './PluginFields';
 import { TVLocaleSettings } from './TVLocaleSettings';
 
@@ -54,11 +54,8 @@ export function TVHomeSettings({ hub, home, hero, localePrefs, close }: {
         label={t(key === 'sections' ? 'catalog:sections' : key === 'libraries' ? 'home:libraries' : key === 'display' ? 'home:display' : 'home:languageAndRegion')}
         press={() => { if (panel !== key) change(() => setPanel(key)); }} />)}
     </View>
-    {error && <View className="flex-row items-center gap-4">
-      <Text className="flex-1 text-red-200 text-lg" accessibilityRole="alert">{t(error === 'configuration-changed' ? 'home:changed' :
-        error === 'unauthorized' ? 'library:expired' : error === 'forbidden' ? 'catalog:noPermission' : 'library:requestError')}</Text>
-      <Action label={t('catalog:refresh')} press={() => change(error === 'configuration-changed' ? home.refresh : controller.retry)} />
-    </View>}
+    {error && <RetryNotice preferred loading={saving} retryLabel={t('catalog:refresh')}
+      error={t(error)} retry={() => change(controller.refresh)} />}
     {saved && <Text className="text-ink text-lg">{t('home:saved')}</Text>}
     {panel === 'language' ? (
       <ScrollView className="flex-1" contentContainerStyle={{ gap: 16, padding: 8 }}>
@@ -82,6 +79,7 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
   if (block) return <BlockEditor editor={editor} block={block} change={editBlock}
     cancel={cancelBlock} busy={saving} submit={() => void save({ action: 'save', block })} />;
   return <>
+    <TVControlsActive.Provider value={!saving}>
     <ScrollView className="flex-1" contentContainerStyle={{ gap: 18, padding: 8 }} keyboardShouldPersistTaps="handled">
       {panel === 'libraries' ? views.map((view, index) => <View key={view.id} className="gap-3 bg-stage p-4 rounded-lg">
         <Text className="text-ink text-xl">{view.name}</Text>
@@ -109,7 +107,7 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
         {(['audioLanguage', 'subtitleLanguage'] as const).map(name => values[name] !== undefined && <View key={name}>
           <Text className="text-ink text-lg">{t(`catalog:${name}` as const)}</Text>
           <TextInput className="text-ink bg-stage rounded-lg p-3 text-xl border-2 border-transparent focus:border-white"
-            accessibilityLabel={t(`catalog:${name}` as const)} value={values[name]} onChangeText={value => display({ [name]: value })} />
+            accessibilityLabel={t(`catalog:${name}` as const)} value={values[name]} editable={!saving} onChangeText={value => display({ [name]: value })} />
         </View>)}
         {values.segmentStorage && <Text className="text-ink text-xl">{t(values.segmentStorage === 'account' ? 'catalog:accountSegments' : 'catalog:deviceSegments')}</Text>}
         {segmentFields.map(name => values[name] && <TVChoices key={name} label={t(`catalog:${name}` as const)}
@@ -141,7 +139,10 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
         {!fixed && <Action label={t('catalog:newSection')} disabled={saving} press={() => configure({ id: '', value: 'libraries' })} />}
       </>}
     </ScrollView>
-    {(panel !== 'sections' || fixed) && <Action primary label={t('home:save')} disabled={saving || !dirty} press={submit} />}
+    </TVControlsActive.Provider>
+    {(panel !== 'sections' || fixed) && (controller.saveFailed
+      ? <RetryNotice preferred error={t('home:saveFailed')} loading={saving} retry={submit} />
+      : <Action primary label={t('home:save')} disabled={!dirty} pending={saving} press={submit} />)}
   </>;
 }
 
@@ -156,9 +157,9 @@ function BlockEditor({ editor, block, change, busy, cancel, submit }: { editor: 
     <TVChoices disabled={busy} label={t('catalog:kind')} selected={[block.value]}
       choices={editor.choices.map(value => ({ value, label: t(`home:${value}` as const) }))}
       choose={value => change({ ...block, value: value as SourceHomeBlock['value'], parentId: undefined })} />
-    <TextInput accessibilityLabel={t('catalog:name')} value={block.title ?? ''} placeholder={t('catalog:name')}
+    <TextInput editable={!busy} accessibilityLabel={t('catalog:name')} value={block.title ?? ''} placeholder={t('catalog:name')}
       className="text-ink bg-stage rounded-lg p-3 text-xl" onChangeText={title => change({ ...block, title })} />
-    {parent ? <TextInput accessibilityLabel={t('catalog:parentId')} value={block.parentId ?? ''} placeholder={t('catalog:parentId')}
+    {parent ? <TextInput editable={!busy} accessibilityLabel={t('catalog:parentId')} value={block.parentId ?? ''} placeholder={t('catalog:parentId')}
       className="text-ink bg-stage rounded-lg p-3 text-xl" onChangeText={parentId => change({ ...block, parentId })} /> :
       <TVChoices disabled={busy} label={t('catalog:parent')} choices={[{ label: t('catalog:all'), value: '' }, ...views]}
         selected={[block.parentId ?? '']} choose={value => change({ ...block, parentId: value || undefined })} />}
@@ -168,11 +169,11 @@ function BlockEditor({ editor, block, change, busy, cancel, submit }: { editor: 
       choose={value => change({ ...block, [key]: value })} />)}
     {!!views.length && <TVChoices label={t('catalog:exclude')} multiple disabled={busy} choices={views} selected={block.excludedLibraries ?? []}
       choose={excludedLibraries => change({ ...block, excludedLibraries })} />}
-    {block.value === 'resume-video' && <Action label={t('catalog:includeNextUp')} toggle checked={block.includeNextUp ?? true}
+    {block.value === 'resume-video' && <Action label={t('catalog:includeNextUp')} disabled={busy} toggle checked={block.includeNextUp ?? true}
       press={() => change({ ...block, includeNextUp: !(block.includeNextUp ?? true) })} />}
     <View className="flex-row gap-3">
       <Action label={t('common:cancel')} disabled={busy} press={cancel} />
-      <Action primary label={t('home:save')} disabled={busy || parent && !block.parentId?.trim()} press={submit} />
+      <Action primary label={t('home:save')} pending={busy} disabled={parent && !block.parentId?.trim()} press={submit} />
     </View>
   </ScrollView>;
 }

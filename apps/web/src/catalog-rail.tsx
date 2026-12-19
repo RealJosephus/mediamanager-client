@@ -13,7 +13,8 @@ export function HomeHeading({ title, edit, onOpen, children, busy }: { title: st
     </Heading>
     {edit ? <div className="home-title-actions">
       {children}
-      <button type="button" className="home-customize" onClick={edit} aria-haspopup="dialog"
+      <button type="button" className="home-customize" aria-haspopup="dialog"
+        onClick={event => { event.currentTarget.focus({ preventScroll: true }); edit(); }}
         title={t('home:customize')} aria-label={t('home:customize')}>
         <Icon name="sliders" size={18} /><span>{t('home:customize')}</span>
       </button>

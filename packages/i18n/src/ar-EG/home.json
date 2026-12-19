@@ -68,6 +68,7 @@
   "preferredChanged": "خادمك المفضّل الآن هو {name}.",
   "fromSource": "من {name}",
   "saved": "تم الحفظ",
+  "saveFailed": "تعذّر الحفظ",
   "display": "العرض والتشغيل",
   "noResults": "لا نتائج مطابقة",
   "admin": "المسؤول",

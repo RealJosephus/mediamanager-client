@@ -68,6 +68,7 @@
   "preferredChanged": "השרת המועדף כעת הוא {name}.",
   "fromSource": "מאת {name}",
   "saved": "נשמר",
+  "saveFailed": "השמירה נכשלה",
   "display": "תצוגה והפעלה",
   "noResults": "אין התאמות",
   "admin": "מנהל",

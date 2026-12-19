@@ -34,12 +34,14 @@ export function useHomeEditor(client: HomeClient, home: LibraryHome, account: Ac
   const { slot: { slotId }, model } = account;
   const [editor, setEditor] = useState<SourceHomeEditor>();
   const [dirty, setDirty] = useState(false);
-  const [error, setError] = useState<string>(), [saved, setSaved] = useState(false), [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>(), [saving, setSaving] = useState(false);
+  const [result, setResult] = useState<'saved' | 'failed'>();
   const [attempt, setAttempt] = useState(0);
   const serial = useRef(0);
   useEffect(() => {
     const id = ++serial.current;
     setEditor(undefined); setError(undefined); setDirty(false);
+    setResult(previous => previous === 'saved' ? previous : undefined);
     void client.homeEditor(slotId, model.revision).then(result => {
       if (id === serial.current && result.revision === model.revision) setEditor(result);
     }, reason => { if (id === serial.current) setError(reason instanceof Error ? reason.message : 'unavailable'); });
@@ -48,28 +50,37 @@ export function useHomeEditor(client: HomeClient, home: LibraryHome, account: Ac
   async function save(change: SourceHomeEdit | SourcePresentationPatch) {
     if (saving || editor?.revision !== model.revision) return false;
     const id = serial.current;
-    setSaving(true); setError(undefined); setSaved(false);
+    setSaving(true); setError(undefined); setResult(undefined);
     try {
       const result = 'action' in change ? await client.editHome(slotId, model.revision, change)
         : await client.updatePresentation(slotId, model.revision, change);
       if (id !== serial.current) return false;
       home.replace(slotId, result);
-      setDirty(false); setSaved(true);
+      setDirty(false); setResult('saved');
       return true;
     } catch (reason) {
-      if (id === serial.current) setError(reason instanceof Error ? reason.message : 'unavailable');
+      if (id !== serial.current) return false;
+      const code = reason instanceof Error ? reason.message : 'unavailable';
+      // Only a draft can be resubmitted in place. Never replay a move, creation or deletion.
+      if ((!('action' in change) || change.action === 'replace') && !['configuration-changed', 'unauthorized', 'forbidden'].includes(code)) {
+        setResult('failed');
+      } else setError(code);
       return false;
     } finally { setSaving(false); }
   }
-  function changed(value: boolean) { setDirty(value); setSaved(false); }
+  function changed(value: boolean) { setDirty(value); setResult(undefined); }
   function leave(action: () => void, confirm: (discard: () => void) => void) {
     if (saving) return;
     const proceed = () => { changed(false); action(); };
     if (dirty) confirm(proceed);
     else proceed();
   }
-  return { editor: editor?.revision === model.revision ? editor : undefined, error, saving, saved, save, dirty, changed, leave,
-    retry() { setAttempt(i => i + 1); } };
+  const message = error === 'configuration-changed' ? 'home:changed' : error === 'unauthorized' ? 'library:expired'
+    : error === 'forbidden' ? 'catalog:noPermission' : error ? 'library:requestError' : undefined;
+  return { editor: editor?.revision === model.revision ? editor : undefined, error: message, saving, saved: result === 'saved',
+    saveFailed: result === 'failed', save, dirty, changed, leave,
+    refresh: error === 'configuration-changed' ? home.refresh : () => setAttempt(i => i + 1),
+  } as const;
 }
 
 export function displayChanges(initial: SourceDisplaySettings, values: Partial<SourceDisplaySettings>) {

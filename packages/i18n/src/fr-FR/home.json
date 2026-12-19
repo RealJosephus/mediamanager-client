@@ -68,6 +68,7 @@
   "preferredChanged": "Votre serveur préféré est désormais {name}.",
   "fromSource": "De {name}",
   "saved": "Enregistré",
+  "saveFailed": "Échec de l’enregistrement",
   "display": "Affichage et lecture",
   "noResults": "Aucun résultat",
   "admin": "Administrateur",

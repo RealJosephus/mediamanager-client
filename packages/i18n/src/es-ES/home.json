@@ -68,6 +68,7 @@
   "preferredChanged": "Tu servidor preferido ahora es {name}.",
   "fromSource": "De {name}",
   "saved": "Guardado",
+  "saveFailed": "No se pudo guardar",
   "display": "Pantalla y reproducción",
   "noResults": "Sin coincidencias",
   "admin": "Administrador",

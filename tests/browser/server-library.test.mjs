@@ -2654,7 +2654,7 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('button', { name: 'Choose files' }).waitFor();
 }
 
-async function openSearchCatalog(t, { readSearch, emby = false } = {}) {
+async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = false } = {}) {
   const player = await listen(t, await createPlayerServer());
   const [user, library, series, episode, season] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
   const viewId = emby ? '7' : library;
@@ -2662,7 +2662,7 @@ async function openSearchCatalog(t, { readSearch, emby = false } = {}) {
   const person = { Id: '8'.repeat(32), Name: 'Avery Day', Type: 'Person' };
   const studio = { Id: 'b'.repeat(32), Name: 'North Studios', Type: 'Studio' };
   const mutations = [], searches = [], titlePages = [];
-  let holdViews;
+  let holdViews, configuration = {};
   let favorite = false, played = false;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -2675,7 +2675,15 @@ async function openSearchCatalog(t, { readSearch, emby = false } = {}) {
     if (emby && path === '/System/Info/Public') return json({ Version: '4.8.1.0', Id: 'tv' });
     if (path === '/System/Info/Public') return res.end(JSON.stringify({ ProductName: 'MediaManager' }));
     if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava' }, ServerId: 'tv', AccessToken: 'login' });
-    if (path === '/Users/' + user) return json({ Id: user, Configuration: {} });
+    if (path === '/Users/' + user) return json({ Id: user, Configuration: configuration });
+    if (saveConfiguration && req.method === 'POST' && path === '/Users/' + user + '/Configuration') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const patch = JSON.parse(body);
+      const status = await saveConfiguration(patch);
+      if (status === 204) configuration = patch;
+      return res.writeHead(status).end();
+    }
     if (path === (emby ? '/Users/' + user + '/Views' : '/UserViews')) {
       if (holdViews) await holdViews.promise;
       return json({ Items: [{ Id: viewId, Guid: library, Name: 'Drama', CollectionType: 'tvshows' }] });
@@ -3005,6 +3013,59 @@ test('home settings only warn when leaving real changes behind', async t => {
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await page.getByRole('alertdialog').count(), 0);
+  await button('Customize home').and(page.locator(':focus')).waitFor();
+});
+
+test('home settings retry failed saves in place and preserve the reading position', async t => {
+  const writes = [], first = Promise.withResolvers();
+  const { page, button } = await openSearchCatalog(t, { saveConfiguration(value) {
+    writes.push(value);
+    return writes.length === 1 ? first.promise : 204;
+  } });
+  await page.setViewportSize({ width: 354, height: 566 });
+  await button('Customize home').click();
+  const dialog = page.locator('.home-settings');
+  const display = dialog.getByRole('button', { name: 'Display and playback' });
+  await display.click();
+  const language = dialog.getByLabel('Audio language code');
+  await language.fill('de');
+  const body = dialog.locator('.home-settings-body');
+  const position = await body.evaluate(node => { node.scrollTop = node.scrollHeight; return node.scrollTop; });
+  assert.ok(position > 0);
+  const save = dialog.locator('footer button');
+  try {
+    await save.press('Enter');
+    await dialog.locator('footer button[aria-busy=true]:focus').waitFor();
+    await page.keyboard.press('Enter');
+  } finally { first.resolve(503); }
+  const retry = dialog.getByRole('button', { name: 'Retry' });
+  await retry.and(page.locator(':focus')).waitFor();
+  assert.equal(await language.inputValue(), 'de');
+  assert.equal(await body.evaluate(node => node.scrollTop), position);
+  assert.equal(await retry.getAttribute('aria-describedby'), await dialog.getByRole('alert').getAttribute('id'));
+  for (const [width, height] of [[274, 168], [354, 566]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(() => {
+      const dialog = document.querySelector('.home-settings');
+      return dialog.scrollWidth <= dialog.clientWidth + 1 && dialog.scrollHeight <= dialog.clientHeight + 1 &&
+        ['footer button', 'footer [role=alert]', '.navigate'].every(selector => {
+          const node = dialog.querySelector(selector), box = node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        });
+    });
+  }
+  const beforeRetry = await body.evaluate(node => node.scrollTop);
+  await page.keyboard.press('Enter');
+  await dialog.getByText('Saved', { exact: true }).waitFor();
+  await display.and(page.locator(':focus')).waitFor();
+  assert.equal(await language.inputValue(), 'de');
+  assert.equal(await body.evaluate(node => node.scrollTop), beforeRetry);
+  assert.ok(await save.isDisabled());
+  assert.equal(await dialog.getByRole('alert').count(), 0);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[1], writes[0]);
+  await page.keyboard.press('Escape');
+  await button('Customize home').and(page.locator(':focus')).waitFor();
 });
 
 test('a letter filter survives other filter changes and reversing title order', async t => {

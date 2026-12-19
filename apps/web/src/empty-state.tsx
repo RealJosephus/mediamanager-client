@@ -21,11 +21,12 @@ export function CatalogNotice({ message, messageId, pending, className, children
   </div>;
 }
 
-export function LoadButton({ label, pending, disabled, load, ref, compactIcon, describedBy }: {
+export function LoadButton({ label, pending, disabled, load, ref, compactIcon, describedBy, primary }: {
   label: string; pending?: boolean; disabled?: boolean; load(): void; ref?: Ref<HTMLButtonElement>; compactIcon?: IconName; describedBy?: string;
+  primary?: boolean;
 }) {
   const t = useMessages();
-  return <button ref={ref} type="button" className="secondary mm-load-button" disabled={disabled}
+  return <button ref={ref} type="button" className={(primary ? 'primary' : 'secondary') + ' mm-load-button'} disabled={disabled}
     aria-disabled={pending || undefined} aria-busy={pending || undefined} aria-describedby={describedBy}
     aria-label={pending ? t('library:loading') : compactIcon ? label : undefined} title={compactIcon ? label : undefined}
     onClick={() => { if (!pending) load(); }}>

@@ -6,8 +6,10 @@ import { segmentActions, segmentFields, displayMenus, displayToggles, durationFi
 import type { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor } from '@mediamanager/plugin-sdk';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Confirmation, DiscardChanges, Modal } from './modal';
+import { InlineError, LoadButton, RetryNotice } from './empty-state';
+import { focusAndReveal } from './gamepad-navigation';
 import { Icon } from './icon';
 import { CatalogTabs } from './catalog-rail';
 import { IconButton } from './library-heading';
@@ -31,6 +33,31 @@ export function HomeSettings(props: Props) {
   const [discard, setDiscard] = useState<() => void>();
   const controller = useHomeEditor(source.home, home, account);
   const { error, editor, saving, saved } = controller;
+  const activeTab = useRef<HTMLButtonElement>(null), recovery = useRef<HTMLButtonElement>(null);
+  const position = useRef<{ top: number; expanded: Set<string> } | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (error && recovery.current) focusAndReveal(recovery.current);
+  }, [error]);
+  // A successful write replaces the editor with a new revision, including the scroll container.
+  useLayoutEffect(() => {
+    const tab = activeTab.current, dialog = tab?.closest('dialog');
+    const body = dialog?.querySelector<HTMLElement>('.home-settings-body');
+    if (!tab || !dialog || !body || !editor) return;
+    if (saving) {
+      const open = body.querySelectorAll<HTMLDetailsElement>('details[open][data-library]');
+      position.current = { top: body.scrollTop, expanded: new Set([...open].map(row => row.dataset.library!)) };
+      return;
+    }
+    const previous = position.current;
+    position.current = undefined;
+    if (!saved || !previous) return;
+    for (const row of body.querySelectorAll<HTMLDetailsElement>('details[data-library]')) {
+      if (previous.expanded.has(row.dataset.library!)) row.open = true;
+    }
+    body.scrollTop = previous.top;
+    const doc = dialog.ownerDocument;
+    if (doc.activeElement === doc.body || doc.activeElement === dialog) tab.focus({ preventScroll: true });
+  }, [editor, saved, saving]);
   function change(action: () => void) {
     controller.leave(action, proceed => setDiscard(() => proceed));
   }
@@ -54,16 +81,15 @@ export function HomeSettings(props: Props) {
       {deviceVideoOptions.map(name => <SettingSwitch key={name} label={t(`library:${name}` as const)}
         checked={local[name].value === 'true'} onChange={value => local[name].update(value ? 'true' : 'false')} />)}
     </div>}
-    {error && <div role="alert">{t(error === 'configuration-changed' ? 'home:changed' : error === 'unauthorized' ? 'library:expired'
-      : error === 'forbidden' ? 'catalog:noPermission' : 'library:requestError')}
-      <button className="secondary" onClick={() => change(error === 'configuration-changed' ? home.refresh : controller.retry)}>{t('catalog:refresh')}</button>
-    </div>}
+    {error && <RetryNotice ref={recovery} message={t(error)} retry={() => change(controller.refresh)}
+      actionLabel={t('catalog:refresh')} />}
   </>;
   return <Modal title={t('home:customize')} className="home-settings" onCancel={() => change(close)}
     navigation={{ icon: 'back', disabled: saving,
       actions: saved && <span role="status"><Icon name="check" size={16} />{t('home:saved')}</span> }}>
     <CatalogTabs selected={panel} label={t('home:customize')}>
-      {(['sections', 'libraries', 'display'] as const).map(key => <button key={key} aria-pressed={key === panel} disabled={saving}
+      {(['sections', 'libraries', 'display'] as const).map(key => <button key={key} ref={key === panel ? activeTab : undefined}
+        aria-pressed={key === panel} disabled={saving}
         onClick={() => { if (key !== panel) change(() => setPanel(key)); }}>
         {t(key === 'sections' ? 'catalog:sections' : key === 'libraries' ? 'home:libraries' : 'home:display')}</button>)}
     </CatalogTabs>
@@ -93,7 +119,8 @@ function EditorPanel({ editor, panel, controller, account, children }: {
   const t = useMessages();
   const { fixed, blocks, block, views, values, display, configure, reorder, submit, changeView, chooseSection, editBlock, cancelBlock }
     = useHomeDraft(panel, editor, account, controller);
-  const { dirty, save } = controller;
+  const { dirty, save, saveFailed, saving } = controller;
+  const failureId = useId();
   const [remove, confirm] = useState<SourceHomeBlock>();
   const list = useRef<HTMLFieldSetElement>(null);
   const follow = useRef<{ index: number; direction: number } | undefined>(undefined);
@@ -116,7 +143,7 @@ function EditorPanel({ editor, panel, controller, account, children }: {
   const fields = <fieldset className="home-editor" ref={list} disabled={controller.saving}>
     {panel === 'libraries' ? <>
       {views.map((view, index) => <div key={view.id} className="home-library-row">
-        <details>
+        <details data-library={view.id}>
           <summary className="home-library-summary">
             <span className="home-library-cover"><MediaImage variant="micro" lazy src={view.thumbUrl ?? view.posterUrl}
               fallback={<Icon name="library" size={20} />} /></span>
@@ -165,8 +192,10 @@ function EditorPanel({ editor, panel, controller, account, children }: {
   return <>
     <div className="home-settings-body">{children}{fields}</div>
     {(panel !== 'sections' || fixed) && <footer>
-      <button className="primary" disabled={!dirty || controller.saving || (panel === 'sections' && editor.readOnly)}
-        onClick={submit}>{t('home:save')}</button>
+      {saveFailed && <InlineError id={failureId}>{t('home:saveFailed')}</InlineError>}
+      <LoadButton primary disabled={!dirty || (panel === 'sections' && editor.readOnly)} pending={saving}
+        compactIcon={saveFailed ? 'reload' : undefined} describedBy={saveFailed ? failureId : undefined}
+        label={t(saveFailed ? 'common:retry' : 'home:save')} load={submit} />
     </footer>}
   </>;
 }

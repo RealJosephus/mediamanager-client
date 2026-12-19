@@ -68,6 +68,7 @@
   "preferredChanged": "首选服务器已设为 {name}。",
   "fromSource": "来自 {name}",
   "saved": "已保存",
+  "saveFailed": "保存失败",
   "display": "显示与播放",
   "noResults": "没有匹配项",
   "admin": "管理员",

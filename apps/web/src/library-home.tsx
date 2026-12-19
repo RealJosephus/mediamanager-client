@@ -13,6 +13,7 @@ import { CardButton, shapeOf, SkeletonCard, type CatalogActions } from './catalo
 import { selectLibraryQuery } from './library-search';
 import { observeIntersection } from './window-appearance';
 import { RetryNotice } from './empty-state';
+import { focusAndReveal } from './gamepad-navigation';
 import { SourceNotices } from './library-source-notices';
 import { CatalogRail, HomeHeading, moveAlongRow } from './catalog-rail';
 import { CatalogScreen, CatalogSheet, catalogTarget, type CatalogRoute } from './library-catalog';
@@ -248,6 +249,15 @@ export function LibraryHomeScreen(props: Props) {
   const t = useMessages();
   const [drawer, showDrawer] = useState(false);
   const [settings, edit] = useState<{ slotId?: string; panel?: HomeSettingsPanel }>();
+  const body = useRef<HTMLDivElement>(null);
+  function closeSettings() {
+    edit(undefined);
+    // Saving can replace the whole first row, including the original dialog trigger.
+    requestAnimationFrame(() => {
+      const opener = body.current?.querySelector<HTMLButtonElement>('.home-customize');
+      if (opener && document.activeElement === document.body && opener.getClientRects().length) focusAndReveal(opener);
+    });
+  }
   const [photo, viewPhoto] = useState<{ entry: CatalogCard; row: Element | null }>();
   // Keep the forward pages in memory only for the current access scope. Browser
   // history never receives a route, a search term or a connection identifier.
@@ -545,7 +555,7 @@ export function LibraryHomeScreen(props: Props) {
     {!props.subpage && !props.capsule?.inStartHub && current?.type !== 'search' &&
       <SourceNotices home={home} actions={actions} failures={home.failed}
         standalone={active && !path.length && !home.accounts.length && !home.pending.length && home.failed.length === 1} />}
-    <div className="home-body" hidden={!active}>
+    <div className="home-body" ref={body} hidden={!active}>
       <RetainedPage active={foreground && (!path.length || sheet)} covered={props.detailOpen && !browsing}>
         <HomeContent key={home.key} home={home} actions={actions} hero={hero.value === 'true'} edit={() => edit({})}
           open={libraryButton} manage={props.manage} browse={browse} resolveRowAction={resolveRowAction} />
@@ -562,7 +572,7 @@ export function LibraryHomeScreen(props: Props) {
           }} />
       </RetainedPage>)}
       {settings && home.template && <HomeSettings hero={hero} home={home} source={source}
-        initialSlotId={settings.slotId} initialPanel={settings.panel} close={() => edit(undefined)} />}
+        initialSlotId={settings.slotId} initialPanel={settings.panel} close={closeSettings} />}
     </div>
   </div>;
 }
