@@ -7,9 +7,6 @@
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   background: transparent; padding: 0; width: 38px; height: 38px; min-height: 0; border-radius: 9999px; color: var(--color-ink);
 }
-.workspace .space-bar button:hover:enabled:not(:where(.address-editor *)), .workspace .browser-tab-bar button:hover:enabled, .workspace .space-find button:hover:enabled {
-  background: var(--mm-surface-3);
-}
 .workspace .space-home--capsule { width: 171px; flex: none; margin-inline-end: 2px; }
 .workspace .space-home--capsule .space-home {
   position: relative; width: 32px; height: 28px; min-height: 0; padding: 0;
@@ -33,7 +30,10 @@
   padding-inline: 12px; background: var(--mm-surface-2);
   border: 1px solid var(--mm-hairline); font-weight: 450; font-size: 13px;
 }
-.workspace .space-bar button.address-capsule:hover:enabled { background: var(--mm-surface-3); }
+@media (hover: hover) {
+  .workspace .space-bar button:hover:enabled:not(:where(.address-editor *)), .workspace .browser-tab-bar button:hover:enabled,
+  .workspace .space-find button:hover:enabled, .workspace .space-bar button.address-capsule:hover:enabled { background: var(--mm-surface-3); }
+}
 @media (max-width: 639px) {
   .space-bar[data-mode=browser] .address-capsule { touch-action: pan-y pinch-zoom; }
 }
@@ -79,7 +79,9 @@
   scroll-snap-align: start;
   color: var(--mm-ink-secondary); padding-inline: 1px 3px;
 }
-.workspace .browser-tabs > div:hover { background: var(--mm-surface-2); color: var(--mm-ink); }
+@media (hover: hover) {
+  .workspace .browser-tabs > div:hover { background: var(--mm-surface-2); color: var(--mm-ink); }
+}
 .browser-tabs [data-state=crashed][data-selected=false] [role=tab] svg { color: var(--mm-status-err-fg); }
 :is(.browser-tabs, .space-tab-list) .tab-loading, .workspace-loading {
   width: 14px; height: 14px; flex: none; margin-inline-end: 8px; border-radius: 50%;
@@ -442,28 +444,23 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 .workspace .space-tab-list button:not(:first-child) {
   display: grid; place-items: center; width: 36px; height: 36px; min-height: 0; color: var(--mm-ink-secondary);
 }
-.workspace .space-tab-list button:not(:first-child):is(:hover, [aria-expanded=true]) {
+.workspace .space-tab-list button:not(:first-child):is(:active, [aria-expanded=true]) {
   background: color-mix(in srgb, currentColor 9%, transparent); color: var(--mm-ink);
 }
-.workspace .tab-actions button.anchored-popover-item {
-  display: flex; justify-content: flex-start; gap: 12px; width: 100%; height: auto; min-height: 36px;
-  padding: 8px 10px; font-size: 14px; line-height: 20px; border-radius: var(--control-radius);
-  white-space: normal; overflow-wrap: anywhere; background: transparent;
+@media (hover: hover) {
+  .workspace .space-tab-list button:not(:first-child):hover {
+    background: color-mix(in srgb, currentColor 9%, transparent); color: var(--mm-ink);
+  }
 }
-.workspace .tab-actions button svg { flex: none; }
-.workspace .tab-actions .anchored-popover-head { padding-inline: calc(var(--menu-padding) + 10px); }
 .workspace .space-tab-list button:first-child > svg { color: var(--mm-ink-secondary); }
 .workspace .space-tab-list li[data-selected=true] button:first-child > svg { color: inherit; }
 .workspace .space-tab-list li[data-selected=true] .record-label > bdi { font-weight: 600; }
 .workspace .space-tab-list .tab-loading { margin: 0; color: var(--mm-ink-secondary); }
 .workspace .tab-actions hr { flex: none; height: 1px; border: 0; margin: 5px 10px; background: var(--mm-hairline); }
-.workspace .tab-actions button.anchored-popover-item:hover:enabled { background: var(--mm-surface-3); }
-.workspace .tab-actions button.anchored-popover-item:focus-visible,
 .workspace .space-tab-list button.tab-more:focus-visible {
   background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); box-shadow: none;
 }
 @media (max-width: 639px), (pointer: coarse) {
-  .workspace .tab-actions button.anchored-popover-item { min-height: 44px; }
   .workspace .space-tab-list button:not(:first-child) { width: 44px; height: 44px; }
 }
 .space-tab-list .record-label > bdi { display: block; white-space: nowrap; font-weight: 450; }
@@ -478,8 +475,11 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
   background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg);
 }
 /* WebKit can keep :focus-visible on the opener after a touch dismissal. */
-:where(html:not([data-gamepad])) .workspace[data-touch] :is(.space-bar, .browser-tab-bar) button[aria-haspopup=dialog][aria-expanded=false]:focus-visible {
-  color: var(--mm-ink); background: transparent; box-shadow: none;
+:where(html:not([data-gamepad])) .workspace[data-touch] :is(.space-bar button, .browser-tab-bar button, button.tab-more, button.record-more)[aria-haspopup=dialog][aria-expanded=false]:focus-visible {
+  color: var(--mm-ink); background: transparent; box-shadow: none; outline: none;
+}
+:where(html:not([data-gamepad])) .workspace[data-touch] button:is(.tab-more, .record-more)[aria-haspopup=dialog][aria-expanded=false]:focus-visible {
+  color: var(--mm-ink-secondary);
 }
 .workspace .space-grid button:focus-visible :is(small, kbd) { color: inherit; opacity: .8; }
 .workspace .space-grid button[role=switch]:focus-visible:enabled {

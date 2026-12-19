@@ -7,7 +7,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Reac
 import { createPortal } from 'react-dom';
 import { FolioSymbol } from './brand';
 import { Icon } from './icon';
-import { ChoiceMenu, focusMenuEdge, followMenuPointer, moveMenuFocus } from './selection-controls';
+import { ChoiceMenu, followMenuPointer, menuButton, moveMenuFocus, useMenuFocus, type MenuFocus } from './selection-controls';
 import { anchorPanel, observePanelSize, observeScrollEdges } from './anchored-panel';
 import { BrowserSettings } from './browser-settings';
 import { BrowserTabs } from './browser-tabs';
@@ -57,8 +57,6 @@ function Action({ item, run, text, label, trigger, expanded }: {
   </button>;
 }
 
-type MenuFocus = 'panel' | 'first' | 'last';
-
 export function Sheet({ title, children, close, suspended, error, guard, anchor, hideHeader, headerAction, footer, back, menuFocus, placement }: {
   title: string; children: ReactNode; close(): void; suspended: boolean; error?: string; guard?: boolean;
   anchor?: RefObject<HTMLElement | null>;
@@ -106,12 +104,7 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
     }
     return fitDialog(node, 640);
   }, [suspended, anchor, placement]);
-  useLayoutEffect(() => {
-    if (suspended || !menuFocus) return;
-    // WebKit can paint the first command as selected after a tap.
-    if (menuFocus === 'panel') ref.current?.focus({ preventScroll: true });
-    else focusMenuEdge(ref.current!, menuFocus);
-  }, [menuFocus, suspended]);
+  useMenuFocus(ref, suspended ? undefined : menuFocus);
   return <dialog ref={ref} aria-labelledby={hideHeader ? undefined : id} aria-label={hideHeader ? title : undefined}
     aria-modal="true" className="space-sheet"
     onKeyDown={moveMenuFocus} onPointerMove={followMenuPointer}
@@ -613,15 +606,9 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       <bdi>{chrome.title}</bdi><Icon name="down" size={14} /></button>
       : null}
   </WorkspaceHome>;
-  const overflow = <button ref={more} type="button" aria-label={localText('workspace:more')} aria-haspopup="dialog"
-    aria-expanded={overlay === 'more'} className="space-more" onClick={event => {
-      event.currentTarget.focus({ preventScroll: true });
-      setMoreFocus(event.detail ? 'panel' : 'first'); show('more');
-    }} onKeyDown={event => {
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
-      event.preventDefault();
-      setMoreFocus(event.key === 'ArrowUp' ? 'last' : 'first'); show('more');
-    }}>
+  const overflow = <button ref={more} type="button" aria-label={localText('workspace:more')}
+    aria-expanded={overlay === 'more'} className="space-more"
+    {...menuButton((_, focus) => { setMoreFocus(focus); show('more'); })}>
     <Icon name="more" />{!tabButton && !!snapshot.tabs.length && isBrowser && <span className="space-badge">{snapshot.tabs.length}</span>}
   </button>;
   useEffect(() => {

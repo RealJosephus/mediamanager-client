@@ -3,7 +3,7 @@ import { breakpoints, type IconName } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
 import {
   Fragment, useId, useLayoutEffect, useRef, useState,
-  type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
+  type ComponentProps, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
 } from 'react';
 import { anchorPanel, centerOnResize, observePanelSize, observeScrollEdges } from './anchored-panel';
 import { focusAndReveal, moveInGrid } from './gamepad-navigation';
@@ -90,9 +90,36 @@ function menuItems(menu: HTMLElement) {
   return [...menu.querySelectorAll<HTMLElement>(menuRows)].filter(item => item.getClientRects().length);
 }
 
-export function focusMenuEdge(menu: HTMLElement, edge: 'first' | 'last') {
-  const item = menuItems(menu).at(edge === 'first' ? 0 : -1);
-  if (item) focusAndReveal(item);
+export type MenuFocus = 'panel' | 'first' | 'last';
+
+export function menuButton(open: (button: HTMLButtonElement, focus: MenuFocus) => void) {
+  const activate = (button: HTMLButtonElement, focus: MenuFocus) => {
+    button.focus({ preventScroll: true });
+    open(button, focus);
+  };
+  return {
+    'aria-haspopup': 'dialog' as const,
+    onClick(event: MouseEvent<HTMLButtonElement>) {
+      activate(event.currentTarget, event.detail ? 'panel' : 'first');
+    },
+    onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing ||
+          !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      event.preventDefault(); event.stopPropagation();
+      activate(event.currentTarget, event.key === 'ArrowUp' ? 'last' : 'first');
+    },
+  };
+}
+
+export function useMenuFocus(ref: RefObject<HTMLDialogElement | null>, focus?: MenuFocus) {
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    if (!focus || !menu?.open) return;
+    // WebKit can paint the first command as selected after a tap.
+    if (focus === 'panel') { menu.focus({ preventScroll: true }); return; }
+    const item = menuItems(menu).at(focus === 'first' ? 0 : -1);
+    if (item) focusAndReveal(item);
+  }, [ref, focus]);
 }
 
 // Keep Enter on the row the mouse actually moved to. A stationary pointer
@@ -446,7 +473,7 @@ export function MoreActions({ title, actions, className, disabled }: {
   </>;
 }
 
-export function AnchoredPopover({ title, subtitle, header, headerAction, footer, hideHeader, trigger, anchor, point, align = 'start', width = 320, maxHeight = 440, sheetOnCompact = true, centerCompact, choiceGrid, className = '', visible = true, onClose, children }: {
+export function AnchoredPopover({ title, subtitle, header, headerAction, footer, hideHeader, trigger, anchor, point, align = 'start', width = 320, maxHeight = 440, sheetOnCompact = true, centerCompact, choiceGrid, className = '', visible = true, menuFocus, onClose, children }: {
   title: string;
   subtitle?: string;
   header?: ReactNode;
@@ -455,6 +482,7 @@ export function AnchoredPopover({ title, subtitle, header, headerAction, footer,
   point?: { x: number; y: number };
   /** Keep stateful controls mounted while their dialog is closed. */
   visible?: boolean;
+  menuFocus?: MenuFocus;
   hideHeader?: boolean;
   trigger: RefObject<HTMLElement | null>;
   anchor?: RefObject<HTMLElement | null>;
@@ -538,6 +566,7 @@ export function AnchoredPopover({ title, subtitle, header, headerAction, footer,
       observer.disconnect();
     };
   }, [trigger, anchor, point, align, width, maxHeight, sheetOnCompact, centerCompact, visible]);
+  useMenuFocus(dialog, visible ? menuFocus : undefined);
 
   return <dialog onToggle={event => event.stopPropagation()} ref={dialog} aria-modal="true"
     aria-labelledby={hideHeader ? undefined : id} aria-label={hideHeader ? title : undefined}

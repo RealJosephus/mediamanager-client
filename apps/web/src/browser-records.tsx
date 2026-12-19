@@ -9,7 +9,7 @@ import { SearchField } from './search-field';
 import { Icon } from './icon';
 import { EmptyState } from './empty-state';
 import { HistorySwipe } from './history-swipe';
-import { AnchoredPopover, ChoiceMenu } from './selection-controls';
+import { AnchoredPopover, ChoiceMenu, menuButton, type MenuFocus } from './selection-controls';
 import type { Execute } from './workspace-chrome';
 import './browser-records.css';
 
@@ -141,14 +141,14 @@ export function RecordMenu({ name, actions, run, children, className, onFocus, s
   swipe?: string; contextTrigger?: RefObject<HTMLButtonElement | null>;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
-  const [open, show] = useState<{ point?: { x: number; y: number } }>();
+  const [open, show] = useState<{ point?: { x: number; y: number }; focus: MenuFocus }>();
   const removeRow = actions.find(item => ['removeVisit', 'forgetClosed', 'removeBookmark'].includes(item.id));
   if (!actions.length && !children) return null;
   const title = t('home:moreActions', { name });
   function openMenu(row: HTMLElement, point?: { x: number; y: number }) {
     if (contextTrigger) trigger.current = row.querySelector('button');
     trigger.current?.focus({ preventScroll: true });
-    show({ point });
+    show({ point, focus: point ? 'panel' : 'first' });
   }
   const row = <div className={className ?? 'record-menu'} onFocusCapture={onFocus} onContextMenu={event => {
     if (!actions.length || (event.target as Element).closest('.record-actions')) return;
@@ -165,9 +165,9 @@ export function RecordMenu({ name, actions, run, children, className, onFocus, s
   }}>
     {children}
     {!!actions.length && !contextTrigger && <button className="record-more" ref={trigger} type="button" aria-label={title} title={title}
-      aria-haspopup="dialog" aria-expanded={!!open} onClick={() => show({})}><Icon name="more" size={18} /></button>}
+      aria-expanded={!!open} {...menuButton((_, focus) => show({ focus }))}><Icon name="more" size={18} /></button>}
     {open && <AnchoredPopover trigger={trigger} title={name} point={open.point} align="end" width={264} className="record-actions"
-      hideHeader={!children} onClose={() => show(undefined)}>
+      hideHeader={!children} centerCompact="short" menuFocus={open.focus} onClose={() => show(undefined)}>
       {actions.map((action, index) => {
         const { label, danger } = recordAction(action);
         const clear = action.id === 'clearVisits';

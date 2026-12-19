@@ -7,11 +7,11 @@ import { BrowserLocation } from './browser-address';
 import { Icon } from './icon';
 import { BrowserFilter, useRemovalFocus } from './browser-records';
 import { EmptyState } from './empty-state';
-import { AnchoredPopover } from './selection-controls';
+import { AnchoredPopover, menuButton, type MenuFocus } from './selection-controls';
 import type { Execute } from './workspace-chrome';
 
 type Tab = NonNullable<WorkspaceChrome['tabs']>[number];
-type Menu = { id: string; point?: { x: number; y: number } };
+type Menu = { id: string; point?: { x: number; y: number }; focus: MenuFocus };
 type Move = { id: string; target: string; pointer: number; x: number; scroll: number; moved: boolean };
 
 export function BrowserTabs({ chrome, snapshot, run, sheet, drafts }: {
@@ -102,7 +102,7 @@ export function BrowserTabs({ chrome, snapshot, run, sheet, drafts }: {
   function openMenu(tab: Tab, button: HTMLButtonElement, point?: Menu['point']) {
     trigger.current = button;
     button.focus({ preventScroll: true });
-    show({ id: tab.tabId, point });
+    show({ id: tab.tabId, point, focus: point ? 'panel' : 'first' });
   }
   function move(tab: Tab, targetId: string, button: HTMLButtonElement | null) {
     if (!labels || targetId === tab.tabId) return;
@@ -259,15 +259,17 @@ export function BrowserTabs({ chrome, snapshot, run, sheet, drafts }: {
             </span>
           </button>
           {vertical && labels && <button className="tab-more" type="button" aria-label={more} title={more}
-            aria-haspopup="dialog" aria-expanded={menu?.id === tab.tabId}
-            onClick={event => openMenu(tab, event.currentTarget)}><Icon name="more" size={18} /></button>}
+            aria-expanded={menu?.id === tab.tabId}
+            {...menuButton((button, focus) => { trigger.current = button; show({ id: tab.tabId, focus }); })}>
+            <Icon name="more" size={18} /></button>}
           {!tab.close.disabled && <button type="button" className="space-action" data-symbol="close" title={closeLabel}
             aria-label={closeLabel} onClick={() => close(tab)}><Icon name="close" size={18} /></button>}
         </Row>;
       })}
     </List>
-    {menu && labels && item && <AnchoredPopover trigger={trigger} title={drafts?.get(item.tabId)?.value.trim() || item.label} point={menu.point} width={252}
-      sheetOnCompact={vertical} className="tab-actions" hideHeader={!vertical} onClose={() => show(undefined)}>
+    {menu && labels && item && <AnchoredPopover trigger={trigger} title={drafts?.get(item.tabId)?.value.trim() || item.label} point={menu.point} width={264}
+      sheetOnCompact={vertical} centerCompact="short" menuFocus={menu.focus}
+      className="record-actions tab-actions" hideHeader={!vertical} onClose={() => show(undefined)}>
       {chrome.newTab && perform(chrome.newTab, 'plus', { after: item.tabId })}
       {url && perform({ id: 'duplicateTab', label: labels.duplicate, payload: { tabId: item.tabId } }, 'tabs')}
       {url && chrome.linkMenu && perform({ id: 'copy', label: chrome.linkMenu.copy, copyAddress: url }, 'copy')}

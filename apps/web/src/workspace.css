@@ -9,9 +9,11 @@
   font-weight: 500; background-color: var(--mm-surface-2); flex: none; white-space: nowrap;
 }
 .workspace :is(button.primary, button.secondary) { max-width: 100%; overflow-wrap: anywhere; }
-.workspace button:not(:where(.primary, .catalog-tabs button)):hover:enabled { background-color: var(--mm-surface-3); }
+@media (hover: hover) {
+  .workspace button:not(:where(.primary, .catalog-tabs button)):hover:enabled { background-color: var(--mm-surface-3); }
+  .workspace button[aria-pressed=true]:hover, .workspace .workspace-submit:hover:enabled { background-color: var(--mm-ink); }
+}
 .workspace button[aria-pressed=true], .workspace .workspace-submit { color: var(--mm-canvas); background-color: var(--mm-ink); }
-.workspace button[aria-pressed=true]:hover, .workspace .workspace-submit:hover:enabled { background-color: var(--mm-ink); }
 .workspace .workspace-exit { background: transparent; padding-inline: 8px; color: var(--mm-ink-secondary); }
 .workspace header form, .workspace input { flex: 1 1 12rem; min-width: 0; }
 .workspace input { border-radius: 10px; height: 38px; padding: 0 15px; background: var(--mm-surface-2); border: 1px solid var(--mm-hairline); }

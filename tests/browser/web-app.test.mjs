@@ -3994,6 +3994,53 @@ test('the tab switcher reveals the current page and keeps keyboard focus and the
   assert.deepEqual(errors, []);
 });
 
+test('record and tab menus distinguish touch dismissal from keyboard navigation', async t => {
+  const { page, button, errors } = await openNativeWorkspace(t, 3, { hasTouch: true });
+  await page.setViewportSize({ width: 375, height: 740 });
+  const rows = page.locator('.address-result');
+  const menu = page.locator('dialog.record-actions[open]');
+  const focused = page.locator(':focus');
+  for (const index of [0, 1]) {
+    const trigger = rows.nth(index).locator('.record-more');
+    await trigger.tap();
+    await menu.and(focused).waitFor();
+    await menu.getByRole('button').first().tap();
+    await button('Tabs (' + (index + 2) + ')').waitFor();
+    await trigger.and(focused).waitFor();
+  }
+  assert.equal(await rows.evaluateAll(items => new Set(items.map(item => getComputedStyle(item).backgroundColor)).size), 1);
+  const checkKeys = async trigger => {
+    await trigger.press('ArrowUp');
+    const choices = menu.getByRole('button', { disabled: false });
+    await choices.last().and(focused).waitFor();
+    await page.keyboard.press('ArrowDown');
+    await choices.first().and(focused).waitFor();
+    await page.keyboard.press('Escape');
+    await trigger.and(focused).waitFor();
+  };
+  await checkKeys(rows.nth(1).locator('.record-more'));
+  await button('Tabs (3)').tap();
+  const tabs = page.locator('.space-tab-list');
+  const more = tabs.locator('.tab-more').nth(1);
+  await more.tap();
+  await menu.and(focused).waitFor();
+  await page.setViewportSize({ width: 568, height: 168 });
+  await page.waitForFunction(() => {
+    const buttons = document.querySelectorAll('.tab-actions .anchored-popover-item');
+    const second = buttons[1].getBoundingClientRect();
+    const box = buttons[1].closest('[data-scroll]').getBoundingClientRect();
+    return second.height >= 44 && second.top >= box.top && second.bottom <= box.bottom && box.bottom <= innerHeight;
+  });
+  await page.touchscreen.tap(24, 16);
+  await more.and(focused).waitFor();
+  assert.equal(await more.evaluate(node => getComputedStyle(node).backgroundColor),
+    await tabs.locator('.tab-more').first().evaluate(node => getComputedStyle(node).backgroundColor));
+  await checkKeys(more);
+  await page.keyboard.press('Escape');
+  await tabs.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+});
+
 test('browser history shortcuts stay within the tab and Find takes focus back from suggestions', async t => {
   const { page, button, address, errors } = await openNativeWorkspace(t);
   await page.setViewportSize({ width: 1160, height: 660 });
