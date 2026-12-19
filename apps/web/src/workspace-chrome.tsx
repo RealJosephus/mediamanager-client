@@ -475,9 +475,13 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   useBackAction('drawer', inline && !suspended ? () => { stopEditing(); requestAnimationFrame(() => editButton.current?.focus()); } : undefined);
   useEffect(() => {
     if (!inline) return;
-    const outside = (event: PointerEvent) => { if (!(event.target as Element).closest('.address-editor.inline')) stopEditing(); };
+    const outside = (event: Event) => { if (!(event.target as Element).closest('.address-editor.inline')) stopEditing(); };
     document.addEventListener('pointerdown', outside, true);
-    return () => document.removeEventListener('pointerdown', outside, true);
+    document.addEventListener('focusin', outside, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('focusin', outside, true);
+    };
   }, [inline, clearError]);
   useLayoutEffect(() => {
     setInline(false);
@@ -519,7 +523,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   if (prefs && prefs.homeButton !== 'hidden') {
     buttons.splice(prefs.homeButton === 'before' ? 0 : buttons.length - 1, 0, { ...prefs.home, icon: 'home' });
   }
-  const forward = buttons.find(item => item.icon === 'forward');
+  const back = buttons.find(item => item.icon === 'back'), forward = buttons.find(item => item.icon === 'forward');
   // Reserve the address, both gutters and the back and overflow targets before adding tools.
   const toolBudget = available - 120 - 8 - 2 * 48;
   const collapsed = buttons.filter(item => {
@@ -530,7 +534,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     return false;
   });
   const primary = buttons.filter(item => !collapsed.includes(item));
-  const homeInBar = !mobile || internal || primary.some(item => item.icon === 'back' && item.disabled && !chrome.back);
+  const homeInBar = !mobile || internal || back?.disabled && (isBrowser || !chrome.back);
   const tabButton = primary.find(item => item.icon === 'tabs');
   const secondary = desktop && available >= 640;
   const switchingTabs = chrome.activeSheet === 'tabs' && chrome.tabs;
@@ -582,11 +586,9 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         const chord = (mod ? 'ctrl+' : 'alt+') + (event.shiftKey ? 'shift+' : '') + key;
         const command = [prefs.home, ...chrome.overflowSections.flatMap(group => group.actions)]
           .find(item => item.shortcut?.toLowerCase() === chord);
-        if (command) {
+        if (command && command.id !== chrome.find?.id) {
           event.preventDefault();
-          if (command.id === chrome.find?.id && chrome.findBar?.open) {
-            document.querySelector<HTMLInputElement>('.space-find input')?.select();
-          } else if (!command.disabled) void action(command);
+          if (!command.disabled) void action(command);
           return;
         }
       }
@@ -619,13 +621,19 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         if (command) { event.preventDefault(); if (!command.disabled) void action(command); }
       } else if (meta && !manage && !event.altKey && (key === 'f6' || mod && key === 'l')) {
         event.preventDefault(); address();
-      } else if (mod && !event.altKey && key === 'f' && chrome.find && !overlay && !manage) {
+      } else if (mod && !event.altKey && key === 'f' && chrome.find && !manage) {
         event.preventDefault();
-        if (chrome.findBar?.open) document.querySelector<HTMLInputElement>('.space-find input')?.select();
-        else void run(chrome.find);
+        if (chrome.findBar?.open) {
+          stopEditing();
+          requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.space-find input')?.select());
+        } else void action(chrome.find);
       } else if (event.altKey && !mod && !editing && !overlay && !manage) {
-        if (key === 'arrowleft') { event.preventDefault(); closePanel(); }
-        if (key === 'arrowright' && forward && !forward.disabled) { event.preventDefault(); void run(forward); }
+        if (key === 'arrowleft' && !isBrowser) { event.preventDefault(); closePanel(); }
+        else if (key === 'arrowleft' || key === 'arrowright') {
+          event.preventDefault();
+          const command = key === 'arrowleft' ? back : forward;
+          if (command && !command.disabled) void action(command);
+        }
       }
     };
     // The document in a native child view cannot bubble key events into this window.
@@ -642,7 +650,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       window.removeEventListener('host-web-shortcut', shortcut);
     };
   });
-  useBackAction('drawer', !suspended && overlay === undefined && chrome.findBar?.open ? () => { void run(chrome.findBar!.close); } : undefined);
+  useBackAction('drawer', !suspended && !inline && overlay === undefined && chrome.findBar?.open ? () => { void run(chrome.findBar!.close); } : undefined);
   const editor = ui.primary?.fields[0] && <AddressEditor key={ui.primary.key} chrome={chrome} snapshot={snapshot}
     form={ui.primary} run={run} done={stopEditing} drafts={start ? drafts : undefined}
     inline={inline || start} error={!manage && (!overlay || overlay === 'address') ? error : undefined} clearError={clearError}
@@ -690,8 +698,8 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       data-start={start || undefined} data-loading={!!page?.loading}>
       {!tabs && (!mobile || internal) && openHome}
       {primary.filter(item => item !== tabButton && item.icon !== 'shader' && !(internal && mobile && item.disabled)).map((item, index) =>
-        mobile && item.icon === 'back' && item.disabled && !chrome.back ? <span key={index}>{openHome}</span> :
-          <Action key={index} item={!internal && item.icon === 'back' && item.disabled && chrome.back ?
+        mobile && item === back && homeInBar ? <span key={index}>{openHome}</span> :
+          <Action key={index} item={!isBrowser && item === back && item.disabled && chrome.back ?
             { ...chrome.back, label: item.label, icon: 'back' } : item} run={action} />)}
       {start || inline ? editor : ui.primary && <button ref={editButton} className="address-capsule" type="button" title={settings ? prefs?.title : meta?.fullUrl || chrome.title}
         aria-label={settings ? prefs?.title : meta ? localText('workspace:editAddress') : ui.primary.fields[0]?.label}

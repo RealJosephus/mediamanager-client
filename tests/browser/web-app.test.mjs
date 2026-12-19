@@ -3600,12 +3600,21 @@ async function openNativeWorkspace(t, visits = 0) {
           }
           return { message: JSON.stringify(shader) };
         }
-        case 'open': pages.set(r.tabId, r.url); return;
+        case 'open': pages.set(r.tabId, { urls: [r.url], index: 0 }); return;
+        case 'navigate': {
+          const tab = pages.get(r.tabId);
+          tab.urls.splice(++tab.index, Infinity, r.url);
+          return;
+        }
+        case 'back': pages.get(r.tabId).index--; return;
+        case 'forward': pages.get(r.tabId).index++; return;
         case 'find': matches = r.backwards ? { query: r.text, found: true } : { query: r.text, total: 3, current: 1 }; return;
         case 'clearMatches': matches = undefined; return;
-        case 'read': return { url: pages.get(r.tabId), title: 'The current page', loading: false, matches,
-          contextMenu: window.menu?.shift(),
-          canGoBack: false, canGoForward: false, popups: [] };
+        case 'read': {
+          const { urls, index } = pages.get(r.tabId);
+          return { url: urls[index], title: 'The current page', loading: false, matches,
+            contextMenu: window.menu?.shift(), canGoBack: index > 0, canGoForward: index + 1 < urls.length, popups: [] };
+        }
         case 'close': pages.delete(r.tabId); return;
         case 'playDownload': title = 'Sample.mp4'; return;
         case 'downloads': return [{ id: '1'.repeat(32), profileId: 'default', fileName: 'Sample.mp4', receivedBytes: 1200,
@@ -3730,6 +3739,53 @@ test('new tabs and settings share the navigation toolbar with web pages', async 
   await address.and(page.locator(':focus')).waitFor();
   assert.deepEqual(await origin(field), initial);
   assert.equal(await address.inputValue(), '');
+  assert.deepEqual(errors, []);
+});
+
+test('browser history shortcuts stay within the tab and Find takes focus back from suggestions', async t => {
+  const { page, button, address, errors } = await openNativeWorkspace(t);
+  await page.setViewportSize({ width: 1160, height: 660 });
+  const toolbar = page.getByRole('toolbar', { name: 'Browser' });
+  const navigate = async url => {
+    await page.keyboard.press('Control+l');
+    await address.fill(url);
+    await address.press('Enter');
+    await toolbar.getByText(url, { exact: true }).waitFor();
+    await toolbar.locator('[data-symbol=reload]:enabled').waitFor();
+  };
+  await navigate('https://film.example/first');
+  await page.keyboard.press('Alt+ArrowLeft');
+  await page.keyboard.press('Control+t');
+  await address.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Escape');
+  await button('Tabs (2)').waitFor();
+  const first = 'https://radio.example/listen', next = 'https://radio.example/next';
+  await navigate(first);
+  const back = toolbar.locator('[data-symbol=back]');
+  assert.ok(await back.isDisabled());
+  await page.keyboard.press('Alt+ArrowLeft');
+  await page.keyboard.press('Escape');
+  await navigate(next);
+  await toolbar.locator('[data-symbol=back]:enabled').waitFor();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await toolbar.getByText(first, { exact: true }).waitFor();
+  await page.keyboard.press('Alt+ArrowRight');
+  await toolbar.getByText(next, { exact: true }).waitFor();
+  await page.keyboard.press('Control+f');
+  const find = page.getByRole('textbox', { name: 'Find in page' });
+  await find.fill('concert');
+  await page.locator('.space-find').getByText('1 / 3').waitFor();
+  await page.keyboard.press('Control+l');
+  await address.fill('radio');
+  await toolbar.getByRole('option').first().waitFor();
+  await page.keyboard.press('Control+f');
+  await find.and(page.locator(':focus')).waitFor();
+  assert.deepEqual(await find.evaluate(field => [field.value, field.selectionStart, field.selectionEnd]), ['concert', 0, 7]);
+  assert.equal(await page.locator('.address-suggestions').count(), 0);
+  await page.keyboard.press('Escape');
+  await find.waitFor({ state: 'detached' });
+  await button('Tabs (2)').waitFor();
+  assert.equal(await page.evaluate(() => window.operations.some(r => r.operation === 'close' || r.operation === 'shutdown')), false);
   assert.deepEqual(errors, []);
 });
 
@@ -4498,7 +4554,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   const lifecycle = () => page.evaluate(() => window.operations.map(call => call.operation)
     .filter(name => ['begin', 'open', 'playDownload', 'stop', 'shutdown'].includes(name)));
   assert.deepEqual(await lifecycle(), ['begin', 'open', 'playDownload', 'stop']);
-  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
   await button('Switch source or view').waitFor();
   assert.deepEqual(await lifecycle(), ['begin', 'open', 'playDownload', 'stop', 'shutdown']);
   await page.setViewportSize({ width: 660, height: 425 });

@@ -370,7 +370,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
   const chrome = ui?.chrome;
   const clearError = useCallback(() => setError(''), []);
   const starting = !snapshot && catalog.list().find(entry => entry.id === pluginId);
-  useBackAction('workspace', !suspended && !leaving ? async () => {
+  useBackAction('workspace', !suspended && !leaving ? async input => {
     const active = owner.current;
     const state = !panel && tabId && active?.pageState && (await active.pageState(tabId) ?? activePage);
     if (active !== owner.current || paused.current) return;
@@ -378,6 +378,14 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
       try { await active?.pageBack(state); }
       catch { setError(localText('workspace:actionFailed')); }
       refresh.current();
+      return;
+    }
+    // Esc cancels loading and mouse Back follows page history. Neither should
+    // close a tab or leave the workspace when there is no history.
+    if (chrome?.mode === 'browser' && (!panel || chrome.activeSheet === 'new' || chrome.activeSheet === 'settings') &&
+        (input === 'keyboard' || input === 'pointer')) {
+      const command = chrome.primaryActions.find(item => item.icon === (input === 'keyboard' ? 'stop' : 'back'));
+      if (command && !command.disabled) await run(command);
       return;
     }
     if (chrome?.back) await run(chrome.back);
