@@ -298,14 +298,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     loading || refreshing || waitingForDownloads || draft.trim() !== term);
   const results = search ? searchLayout(pages.entries, activeGroup) : undefined;
   const shape = results?.shape ?? layout, resultShapes = results?.mixed ?? [];
-  // Keep the index mounted while its own request replaces the current page.
-  const [lastIndex, rememberIndex] = useState<{ tab: typeof tab; mode: 'filter' | 'jump' }>();
-  const mode = (pages.single?.total ?? 0) > 30 || letter ? pages.single?.alphabet : undefined;
-  const index = loading && lastIndex?.tab === tab ? lastIndex?.mode : mode;
-  const indexVisible = !search && !actions.merged && !pages.mixed && sort === 'title' && !!index;
-  useLayoutEffect(() => {
-    if (!loading) rememberIndex(mode ? { tab, mode } : undefined);
-  }, [loading, tab, mode]);
+  const indexVisible = !actions.merged && !!pages.alphabet;
   // Only the desktop gutter has room for a rail outside the cards and toolbar.
   const indexRail = indexVisible && !sheet && dimensions.width >= breakpoints.expanded &&
     dimensions.height > alphabet.length * 24 + 120 && popup !== 'alphabet';
@@ -390,7 +383,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       else actions.openCard(entry, action, trigger);
     } };
   const pickLetter = (value: string) => {
-    const position = jump(value, pages.single, index);
+    const position = jump(value, pages);
     open(undefined);
     // At the start of the list keep the previous-page action and the picker in view.
     const card = position ? items.current?.children[position]?.querySelector<HTMLElement>('.media-card') : undefined;

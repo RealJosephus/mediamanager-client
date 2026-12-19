@@ -2729,7 +2729,7 @@ async function openSearchCatalog(t, { readSearch, emby = false } = {}) {
         const start = Number(url.searchParams.get('StartIndex')), limit = Number(url.searchParams.get('Limit'));
         const items = Array.from({ length: 59 }, (_, i) => ({ Id: String(i + 100), Guid: String(i + 100).padStart(32, '0'),
           Type: 'Series', Name: (i < 11 ? 'Archive ' : 'Drama ') + i }));
-        return json({ Items: items.slice(start, start + limit), TotalRecordCount: url.searchParams.has('NameStartsWithOrGreater') ? 48 : items.length });
+        return json({ Items: items.slice(start, start + limit), TotalRecordCount: url.searchParams.get('NameStartsWithOrGreater') === 'D' ? 48 : items.length });
       }
       const items = Array.from({ length: 36 }, (_, i) => ({ Id: String(i + 100).padStart(32, '0'), Type: 'Series',
         Name: i === 1 ? 'Drama 1: Across the mountains' : 'Drama ' + i, ProductionYear: 2025, UserData: { IsFavorite: false } }));
@@ -2975,7 +2975,7 @@ test('a letter filter survives other filter changes and reversing title order', 
   assert.equal(await chips.count(), 0);
 });
 
-test('retrying a previous page stays above the same cards after an alphabet jump', async t => {
+test('alphabet jumps and previous pages can be retried without losing the current position', async t => {
   const { page, button, browseByLetter } = await openSearchCatalog(t, { emby: true });
   await browseByLetter('D');
   const catalog = page.locator('.catalog-view'), grid = catalog.locator('.catalog-grid');
@@ -2984,8 +2984,9 @@ test('retrying a previous page stays above the same cards after an alphabet jump
   await previous.waitFor();
   const top = node => node.getBoundingClientRect().top;
   assert.ok(await grid.evaluate(top) - await previous.evaluate(node => node.getBoundingClientRect().bottom) >= 8);
-  await page.route(url => url.pathname.endsWith('/Items') && url.searchParams.get('Limit') === '11',
+  const failOnce = match => page.route(url => url.pathname.endsWith('/Items') && match(url.searchParams),
     route => route.fulfill({ status: 503, headers: { 'Access-Control-Allow-Origin': '*' } }), { times: 1 });
+  await failOnce(query => query.get('Limit') === '11');
   await previous.press('Enter');
   const retry = catalog.locator('.catalog-notice button:focus');
   await retry.waitFor();
@@ -3009,9 +3010,18 @@ test('retrying a previous page stays above the same cards after an alphabet jump
   await page.setViewportSize({ width: 1200, height: 820 });
   await destination.press('Home');
   await grid.locator('.card-link:focus').getByText('Archive 0', { exact: true }).waitFor();
-  await page.locator('.catalog-alphabet').getByRole('button', { name: 'D', exact: true }).click();
+  const jump = name => page.locator('.catalog-alphabet').getByRole('button', { name, exact: true });
+  await jump('D').click();
   assert.ok(await destination.evaluate(atTop));
   assert.equal(await grid.locator('.card-link').count(), 59);
+  await failOnce(query => query.get('NameStartsWithOrGreater') === 'A');
+  await jump('A').press('Enter');
+  await catalog.locator('.catalog-notice').waitFor();
+  await jump('A').and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  await grid.getByText('Archive 0', { exact: true }).waitFor();
+  assert.equal(await catalog.locator('.catalog-notice').count(), 0);
+  assert.equal(await jump('A').and(page.locator(':focus')).count(), 1);
 });
 
 test('narrow episode cards preserve titles, actions and mixed search filters across sizes', async t => {

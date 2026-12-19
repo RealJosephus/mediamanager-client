@@ -62,9 +62,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
   const pages = useCatalogPages(hub, home, route, { tab, sort, descending, filters, group: identifiers ? 'videos' : currentGroup,
     text: identifiers ? undefined : term, identifiers, limit: catalogPageSize, letter,
     sourceIds: search ? scope.selected : undefined }, true, visitFolder);
-  const singular = pages.single;
-  const indexVisible = !search && !actions.merged && !pages.mixed && sort === 'title' && !!singular?.alphabet &&
-    ((singular.total ?? 0) > 30 || !!letter);
+  const indexVisible = !actions.merged && !!pages.alphabet;
   const results = search && searchLayout(pages.entries, currentGroup);
   const shape = results && !results.mixed.length ? results.shape : libraryShape;
   const width = actions.width - (indexVisible ? 88 : 0), layout = televisionGrid(shape, width, size);
@@ -187,11 +185,11 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
         {alphabet.map(value => <Action key={value} checked={value === letter} label={value}
           onFocus={() => {
             clearTimeout(timer.current);
-            if (value !== letter) timer.current = setTimeout(() => jump(value, singular), 600);
+            if (value !== letter) timer.current = setTimeout(() => jump(value, pages), 600);
           }}
           onBlur={() => clearTimeout(timer.current)} press={() => {
             clearTimeout(timer.current);
-            const position = jump(value, singular);
+            const position = jump(value, pages);
             if (position !== undefined) void list.current?.scrollToIndex({ index: position, animated: false });
           }} />)}
       </ScrollView>}

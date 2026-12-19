@@ -1,5 +1,5 @@
 import { isMediaAddress, matchMediaLink, type MediaLinkRule, type SourceCardPage, type SourceCardShape, type SourceLibraryRequest, type SourceLibraryKind, type SourceLibrarySort, type SourceLibraryTab, type SourceSearchGroup } from '@mediamanager/plugin-sdk';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { message } from '@mediamanager/i18n';
 import { appendCards, artwork, cardKey, cardVersionKey, type AccountHome, type CatalogCard, type CatalogView, type HomeClient, type LibraryHome } from './home.ts';
 import type { WorkSelection } from './video.ts';
@@ -265,7 +265,12 @@ export function useCatalogControls(route: CatalogRoute, views: readonly CatalogV
   const letter = sort === 'title' ? index?.value : undefined;
   const prefix = index?.mode === 'filter' ? letter : undefined;
   const applied = catalogFilters(filters, t, prefix);
-  function jump(value: string, page: Cursor | undefined, mode = page?.alphabet) {
+  function jump(value: string, pages: Pick<ReturnType<typeof useCatalogPages>, 'alphabet' | 'single' | 'reload'>) {
+    const { single: page, alphabet: mode } = pages;
+    if (value === letter && page?.failed && !page.entries.length) {
+      if (!page.loading) pages.reload();
+      return undefined;
+    }
     // A previous page may have moved the original destination down several rows.
     if (value === letter && mode === 'jump' && page?.jumpKey) {
       return Math.max(0, page.entries.findIndex(entry => cardVersionKey(entry) === page.jumpKey));
@@ -471,13 +476,23 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   const mixed = random?.key === key && random.original === result.entries;
   const first = targets[0];
   const parents = folderAncestors(route, first?.view);
+  // Keep the focused index mounted until the same library tab returns a new result.
+  const [lastIndex, rememberIndex] = useState<{ id: string; tab?: SourceLibraryTab; mode: NonNullable<SourceCardPage['alphabet']> }>();
+  const indexSource = route.type !== 'search' && targets.length === 1 && options.sort === 'title' ? first?.id : undefined;
+  const mode = (only?.total ?? 0) > 30 || options.letter ? only?.alphabet : undefined;
+  const waiting = !!result.pending.length || !!only?.failed;
+  const retained = waiting && lastIndex?.id === indexSource && lastIndex?.tab === options.tab ? lastIndex?.mode : undefined;
+  const alphabet = indexSource && !mixed ? retained ?? mode : undefined;
+  useLayoutEffect(() => {
+    if (!waiting) rememberIndex(indexSource && mode ? { id: indexSource, tab: options.tab, mode } : undefined);
+  }, [waiting, indexSource, options.tab, mode]);
   useEffect(() => {
     if (!foreground || !visitFolder || !only || mixed || !first?.view) return;
     const target = singleFolderDestination(route, { ...first, view: first.view }, only, options);
     if (target) visitFolder(target);
   }, [foreground, key, only, mixed, sources, visitFolder]);
   const total = only && (only.next !== null || only.previous) ? only.total : undefined;
-  return { ...result, key, targets, mixed, single: only, total, parents, entries: mixed ? random.entries : result.entries,
+  return { ...result, key, targets, mixed, single: only, alphabet, total, parents, entries: mixed ? random.entries : result.entries,
     showPrevious: !mixed && (result.previous.length > 0 || result.loadingPrevious),
     showMore: !mixed && (result.more.length > 0 || result.loadingMore),
     shuffle: () => shuffle(mixed ? undefined : { key, original: result.entries, entries: shuffled(result.entries) }),
