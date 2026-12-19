@@ -15,6 +15,7 @@ import { browserLink, linkActions, RecordMenu, useRecordFocus } from './browser-
 import { BookmarkFolders, bookmarkFolderNames, BrowserLocation } from './browser-address';
 import { PageScreenshot } from './page-screenshot';
 import { useWindowCaption } from './window-caption';
+import { compactHeight, observeViewport, visibleHeight } from './window-appearance';
 import { useShellActions } from './shell-bar';
 import type { ActiveWorkspace } from './native-workspace';
 import { DiscardChanges, fitDialog, Modal, useModal } from './modal';
@@ -69,6 +70,7 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
 }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId();
   const dirty = useRef(false), [discard, ask] = useState(false);
+  const [centerEditor, setCenterEditor] = useState(false);
   const dismiss = () => (guard && dirty.current) || ref.current?.querySelector('.filter-settings[data-edited]') ? ask(true) : close();
   useModal(ref, anchor, !suspended, 'drawer');
   // Only soften the edge of a long menu when more actions lie beyond it.
@@ -91,19 +93,25 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
       }
     }
   }, [suspended]);
+  // An editor needs room for a field, its feedback and the actions, even above a software keyboard.
+  useLayoutEffect(() => {
+    if (guard && anchor) return observeViewport(window, () => setCenterEditor(visibleHeight(window) < compactHeight));
+  }, [guard, anchor]);
   // The tabs and navigation rows reuse the same refs, but mount different buttons.
   useLayoutEffect(() => {
     const node = ref.current!;
-    if (anchor?.current && placement !== 'compact' && !suspended) {
+    if (anchor?.current?.isConnected && placement !== 'compact' && !centerEditor && !suspended) {
       node.dataset.anchored = 'true';
       node.dataset.sheet = 'false';
+      node.style.removeProperty('bottom');
+      node.removeAttribute('data-short');
       const release = anchorPanel(node, anchor.current, {
         width: 368, align: anchor.current.closest('.mm-brand-capsule') ? 'start' : 'end', height: 684,
       });
       return () => { release(); delete node.dataset.anchored; };
     }
     return fitDialog(node, 640);
-  }, [suspended, anchor, placement]);
+  }, [suspended, anchor, placement, centerEditor]);
   useMenuFocus(ref, suspended ? undefined : menuFocus);
   return <dialog ref={ref} aria-labelledby={hideHeader ? undefined : id} aria-label={hideHeader ? title : undefined}
     aria-modal="true" className="space-sheet"

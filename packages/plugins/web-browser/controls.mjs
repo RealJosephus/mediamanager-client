@@ -276,7 +276,7 @@ export function controls(state, ui) {
       const name = row?.title || ui.bookmarkTarget?.title || (url === tab?.url && tab?.title) || url;
       title = row ? tr('editBookmark') : tr('saveBookmark');
       const editor = form('bookmark-' + (row?.id ?? tab?.tabId), [
-        { ...field('title', tr('title'), name, true, true), invalid: tr('invalidBookmark') },
+        field('title', tr('title'), name, true, true),
         { ...field('url', tr('webAddress'), url), invalid: tr('invalidAddress') },
         field('folder', tr('folder'), row?.folder, false),
       ], button('bookmark', tr('save')));

@@ -46,6 +46,7 @@
 .bookmark-value:has(.bookmark-folder-picker) { grid-template-columns: minmax(0, 1fr) auto; }
 .bookmark-value [role=alert] { grid-column: 1 / -1; }
 .workspace .bookmark-editor input { width: 100%; color: var(--mm-ink); height: 44px; font-size: 15px; font-weight: 400; }
+.bookmark-editor input:not(:focus) { text-overflow: ellipsis; }
 .workspace .space-sheet .bookmark-folder-picker .choice-trigger { gap: 5px; min-height: 44px; padding-inline: 10px; }
 .bookmark-editor .dialog-actions { flex: none; flex-wrap: nowrap; padding-inline: 2px; }
 .bookmark-editor .dialog-actions [data-danger] { margin-inline-end: auto; }
@@ -62,3 +63,7 @@
 .workspace[data-short] .bookmark-field {
   grid-template-columns: min(23%, 96px) minmax(0, 1fr); align-items: center; scroll-snap-align: start;
 }
+.workspace[data-short] .bookmark-value:has([role=alert]) {
+  grid-template-columns: minmax(0, 1fr) min(54%, 240px); align-items: center;
+}
+.workspace[data-short] .bookmark-value [role=alert] { grid-column: auto; line-height: 1.25; }

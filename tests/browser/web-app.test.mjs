@@ -4153,6 +4153,26 @@ test('browser bookmark removal keeps undo reachable from the list, page and book
     await editor.waitFor({ state: 'detached' });
   }
   await page.keyboard.press('Control+d');
+  const url = editor.locator('input[name=url]');
+  const saved = await url.inputValue();
+  await page.setViewportSize({ width: 1160, height: 168 });
+  await url.fill('file:///movie');
+  await url.press('Enter');
+  await editor.getByRole('alert').waitFor();
+  await page.waitForFunction(() => {
+    const form = document.querySelector('.bookmark-editor');
+    const controls = form.querySelectorAll('input[aria-invalid=true], [role=alert], .dialog-actions > button');
+    return controls.length === 4 && [...controls].every(node => {
+      const box = node.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight &&
+        node.contains(document.elementFromPoint(box.x + box.width / 2, box.bottom - 3));
+    });
+  });
+  await page.setViewportSize({ width: 844, height: 320 });
+  await page.locator('.space-sheet:not([data-anchored])').waitFor();
+  assert.equal(await url.inputValue(), 'file:///movie');
+  await url.fill(saved);
+  await page.setViewportSize({ width: 1160, height: 660 });
   await editor.getByRole('button', { name: 'Remove', exact: true }).click();
   await undo.waitFor();
   await page.keyboard.press('Control+z');

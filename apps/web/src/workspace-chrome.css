@@ -375,7 +375,7 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 }
 .workspace .space-sheet:is([data-anchored],[data-sheet=true]) > header h2 { font-size: 15px; }
 .workspace .space-sheet[data-sheet=true] > header { min-height: 0; padding-bottom: var(--mm-space-sm); }
-.workspace .space-sheet:is([data-anchored],[data-sheet=true]:has(.space-grid)) > [data-scroll] { padding: var(--menu-padding); }
+.workspace .space-sheet:is([data-anchored],[data-sheet=true]:has(.space-grid)):not(:has(.bookmark-editor)) > [data-scroll] { padding: var(--menu-padding); }
 .workspace .space-sheet:is([data-anchored], [data-sheet=true]) > header + [data-scroll] { padding-block-start: 0; }
 .workspace .space-sheet section:has(.space-grid) { padding: 0; }
 .workspace .space-sheet :is(section,.space-grid) + :is(section,.space-grid) {

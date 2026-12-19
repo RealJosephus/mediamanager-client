@@ -93,7 +93,7 @@ export function BookmarkEditor({ form, run, snapshot }: { form: WorkspaceForm; r
           <div className="bookmark-value">
             <BrowserField id={id + field.name} name={field.name} type={field.name === 'url' ? 'url' : 'text'}
               required={field.required} defaultValue={field.value} autoFocus={field.focus} readOnly={busy}
-              error={problem === field.name ? field.invalid ?? t('workspace:invalidAddress') : undefined}
+              error={problem === field.name ? field.invalid ?? t('fields:required') : undefined}
               ref={choose ? folderInput : undefined} onInput={event => {
                 if (choose) setFolder(event.currentTarget.value);
                 if (problem === field.name) setProblem(undefined);
