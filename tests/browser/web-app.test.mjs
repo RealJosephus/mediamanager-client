@@ -2039,6 +2039,11 @@ test('switches native tracks by kind and discards late results after reopening t
   await page.evaluate(() => window.releaseTracks());
   assert.equal(await page.getByRole('button', { name: /Audio track/ }).count(), 0);
   assert.equal(await page.locator('.static-track bdi').innerText(), 'Original · English');
+  const starts = await page.locator('.native-tracks').evaluate(panel =>
+    [...panel.querySelectorAll('.static-track span, .static-track bdi, .choice-kind, .choice-trigger span[dir]')]
+      .map(label => label.getBoundingClientRect().left));
+  assert.equal(starts.length, 4);
+  assert.ok(Math.max(...starts) - Math.min(...starts) < 1, 'Fixed and selectable tracks share a text column on narrow screens');
   assert.equal(await slider.getAttribute('aria-valuetext'), '0:04 of 0:12, New chapter');
   await closePanel(page);
   await page.evaluate(() => { window.trackRevision = 3; });

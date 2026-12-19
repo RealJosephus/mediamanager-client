@@ -3,7 +3,7 @@ import type { TrackLabel } from '@mediamanager/app-state/video';
 import { mediaLanguageName, mediaLanguageTitle, mediaTrackLabel, orderMediaTracks } from '@mediamanager/i18n';
 import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
 import { audioTrackLabel, type FilePlayback } from './file-player';
-import { Icon } from './icon';
+import { PlayerIcon } from './icon';
 import { ChoiceMenu, PlaybackDelay, type ChoiceOption } from './selection-controls';
 
 export function TrackDelayField({ subtitle, value, write, changed }: {
@@ -39,7 +39,7 @@ export function PlaybackTrackMenu({ kind, tracks, value, disabled, off = -1, onC
 
 function StaticTrack({ icon, label, value }: { icon: 'volume' | 'subtitles'; label?: string; value: string }) {
   return <div className="static-track">
-    <Icon name={icon} size={18} />{label && <span>{label}</span>}
+    <PlayerIcon name={icon} size={18} />{label && <span>{label}</span>}
     <bdi dir="auto">{value}</bdi>
   </div>;
 }

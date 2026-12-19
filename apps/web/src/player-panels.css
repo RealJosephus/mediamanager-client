@@ -137,7 +137,7 @@
 .track-group .choice-trigger svg:first-child { width: 18px; height: 18px; }
 .track-group .choice-trigger svg:last-child, .player-drawer .track-delay label { color: var(--mm-ink-secondary); }
 .player-drawer .native-tracks fieldset { gap: var(--mm-space-lg); margin-block-end: 0; }
-.player-drawer fieldset.track-group { margin-block-end: var(--mm-space-lg); }
+.player-drawer fieldset.track-group { margin-block-end: 6px; gap: var(--mm-space-xs); }
 .player-drawer fieldset.audio-options:last-child { margin-block-end: 0; }
 .player-drawer[data-menu=tracks] > [data-group=tracks] { padding-block-start: var(--mm-space-xs); }
 .player-drawer:is([data-menu=tracks], [data-menu=settings], [data-menu=comments]) { container: player-menu / inline-size; }
@@ -147,7 +147,6 @@
 @container player-menu (min-width: 320px) {
   .player-drawer .track-delay { grid-template-columns: minmax(0, 1fr) 210px; align-items: center; gap: 6px; }
   .player-drawer .track-delay .error { grid-column: 1 / -1; }
-  .player-drawer fieldset.track-group { margin-block-end: 6px; gap: 4px; }
 }
 .player-drawer .native-tracks .choice-trigger { flex: 1; }
 .player-directory { margin: 0 calc(-1 * var(--menu-item-padding)) var(--mm-space-xs); }
@@ -166,17 +165,20 @@
   .player-drawer .native-tracks fieldset { gap: var(--mm-space-md); }
   .player-drawer .track-group { gap: var(--mm-space-xs); }
   .player-drawer > [data-group=tracks] { padding-block-end: var(--mm-space-xs); }
-  .player-drawer :is(.player-directory button:has(bdi), .track-group .choice-trigger:has(.choice-kind)):not(:where(.danmaku-panel *)) {
+  .player-drawer :is(.player-directory button:has(bdi), .track-group .choice-trigger:where(:has(.choice-kind)), .static-track:has(span)):not(:where(.danmaku-panel *)) {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; place-items: center start;
     row-gap: 1px; padding-block: 6px; line-height: 1.3;
   }
   .player-drawer :is(.player-directory button:has(bdi), .track-group .choice-trigger:has(svg + .choice-kind)) {
     grid-template-columns: auto minmax(0, 1fr) auto;
   }
-  :is(.player-directory button:has(bdi), .track-group .choice-trigger:has(.choice-kind)) > svg { grid-row: 1 / 3; }
+  .player-drawer .track-group .static-track:has(span) { grid-template-columns: auto minmax(0, 1fr); }
+  :is(.player-directory button:has(bdi), .track-group .choice-trigger:has(.choice-kind), .static-track:has(span)) > svg { grid-row: 1 / 3; }
   :is(.player-directory button:has(bdi), .track-group .choice-trigger:has(.choice-kind)) > svg:last-child { grid-column: -2; }
   .player-drawer .track-group .choice-trigger .choice-kind { max-width: 100%; white-space: normal; }
-  .player-directory button bdi, .player-drawer .track-group .choice-trigger span[dir] { max-width: 100%; text-align: start; font-size: 13px; }
+  .player-directory button bdi, .player-drawer .track-group :is(.choice-trigger span[dir], .static-track span + bdi) {
+    max-width: 100%; text-align: start; font-size: 13px;
+  }
 }
 .panel-chapters time { flex: none; font-variant-numeric: tabular-nums; min-width: 7ch; color: var(--mm-ink-secondary); }
 .panel-chapters button > svg { flex: none; margin-inline-start: auto; }
