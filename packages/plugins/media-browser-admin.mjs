@@ -18,6 +18,11 @@ import { backupAdmin } from './media-browser-backups.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} AdminState */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} AdminField */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} AdminSection */
+/** @typedef {Map<string, Pick<AdminField, 'kind' | 'options' | 'description' | 'statusKey'>>} PolicyControls */
+/** @typedef {{
+ * read(id: string): Promise<{record: Record<string, unknown>, controls: PolicyControls}>,
+ * save(id: string, part: 'Policy' | 'Configuration', record: Record<string, unknown>, values: Record<string, unknown>): Promise<void>
+ * }} AccountEditor */
 /** @typedef {(path: string, options?: import('../plugin-sdk/src/index.ts').SourceRequestInit) => Promise<Response>} AdminRequest */
 /**
  * @typedef {{
@@ -90,8 +95,8 @@ function settingsRecord(value) {
 
 const clearPrefix = 'clearSecret:';
 /** @param {string} name @param {Record<string, unknown>} record @param {string} prefix @param {Record<string, unknown>} values
- * @param {string} [page] @param {Translate} [tr] */
-function settingsSection(name, record, prefix, values, page, tr) {
+ * @param {string} [page] @param {Translate} [tr] @param {PolicyControls} [controls] */
+function settingsSection(name, record, prefix, values, page, tr, controls) {
   /** @type {AdminField[]} */
   const fields = [];
   for (const [key, value] of Object.entries(record)) {
@@ -100,7 +105,11 @@ function settingsSection(name, record, prefix, values, page, tr) {
     const id = prefix + key, label = settingLabel(key);
     const labelKey = page || prefix ? 'server:setting_' + key : undefined;
     if (tr && key.startsWith(clearPrefix)) throw new Error('response');
-    if (tr && (value == null || typeof value === 'string') && /(?:password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key)$/i.test(key)) {
+    const control = controls?.get(key);
+    if (control) {
+      fields.push({ id, label, labelKey, ...control });
+      values[id] = control.kind === 'status-card' ? 'No entries available.' : value;
+    } else if (tr && (value == null || typeof value === 'string') && /(?:password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key)$/i.test(key)) {
       const clear = clearPrefix + id;
       fields.push({ id, label, labelKey, kind: 'secret', description: tr('Leave blank to keep the stored value.') });
       values[id] = '';
@@ -151,7 +160,7 @@ function settingsSection(name, record, prefix, values, page, tr) {
 
 /** @param {AdminField} field @param {unknown} value @param {unknown} before */
 function settingValue(field, value, before) {
-  if (field.id === 'policy.EnableLyricManagement') {
+  if (field.id === 'policy.EnableLyricManagement' && field.kind === 'select') {
     if (value !== 'allow' && value !== 'deny') throw new Error('lyric-permission-required');
     return value === 'allow';
   }
@@ -234,7 +243,7 @@ function taskLabel(key) {
 }
 
 /** @param {AdminRequest} request @param {string} root
- * @param {{ extension?: AdminExtension, packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean,
+ * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean,
  *   encodingFields?: readonly AdminField[] }
  *   & Parameters<typeof backupAdmin>[2] & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
  *   & Parameters<typeof logAdmin>[2] & Parameters<typeof taskSchedule>[2] & Parameters<typeof liveSourceAdmin>[2]} [options] */
@@ -278,6 +287,7 @@ export function adminOperations(request, root, options = {}) {
   const forms = new Map();
   /** @param {string} page */
   const slot = page => configurationPages.has(page) || page === packages?.local?.link.value ? page
+    : options.accountEditor && page.startsWith('user:') ? 'account'
     : page.startsWith('plugin:') || page.startsWith('html:') ? 'plugin' : undefined;
   /** @param {AdminState} state @returns {AdminState} */
   function publish(state) {
@@ -425,10 +435,11 @@ export function adminOperations(request, root, options = {}) {
         sections.push({ id: 'settings', title, titleKey, fields });
       } else sections.push({ ...settingsSection(title, record, '', values, page, tr), titleKey });
     } else if (page.startsWith('user:') && adminGuid.test(page.slice(5))) {
-      record = await get('Users/' + page.slice(5));
+      const editor = await options.accountEditor?.read(page.slice(5));
+      record = editor ? editor.record : await get('Users/' + page.slice(5));
       if (!record?.Configuration || !record.Policy) throw new Error('response');
       sections.push({ ...settingsSection('Account settings', record.Configuration, 'preferences.', values), titleKey: 'server:account' },
-        { ...settingsSection('Account permissions', record.Policy, 'policy.', values), titleKey: 'server:permissions' });
+        { ...settingsSection('Account permissions', record.Policy, 'policy.', values, undefined, undefined, editor?.controls), titleKey: 'server:permissions' });
     } else if (page.startsWith('task:') && adminGuid.test(page.slice(5))) {
       record = await get('ScheduledTasks/' + page.slice(5));
       if (!Array.isArray(record?.Triggers)) throw new Error('response');
@@ -518,6 +529,7 @@ export function adminOperations(request, root, options = {}) {
       return loadPage(page);
     }
     const user = page.startsWith('user:');
+    if (user && original.Name !== record.Name) throw new Error('configuration-changed');
     const policy = user && section.id === 'policy.';
     const part = policy ? 'Policy' : 'Configuration';
     // Keep source credentials inside the adapter. A full live TV settings write
@@ -525,7 +537,8 @@ export function adminOperations(request, root, options = {}) {
     const target = user ? settingsRecord(record[part]) : page === 'LiveTv'
       ? settingsRecord(await get(configurationPath(page))) : record;
     const before = user ? settingsRecord(original[part]) : original;
-    if (policy && Object.prototype.hasOwnProperty.call(target, 'EnableLyricManagement') && !Object.prototype.hasOwnProperty.call(changes, 'policy.EnableLyricManagement')) {
+    if (policy && section.fields.some(field => field.id === 'policy.EnableLyricManagement' && field.kind === 'select')
+      && !Object.prototype.hasOwnProperty.call(changes, 'policy.EnableLyricManagement')) {
       throw new Error('lyric-permission-required');
     }
     for (const field of section.fields) {
@@ -542,7 +555,8 @@ export function adminOperations(request, root, options = {}) {
         target[key] = settingValue(field, changes[field.id], before[key]);
       }
     }
-    if (user) await post('Users/' + page.slice(5) + '/' + part, target);
+    if (user && options.accountEditor) await options.accountEditor.save(page.slice(5), part, record, target);
+    else if (user) await post('Users/' + page.slice(5) + '/' + part, target);
     else if (libraries.owns(page)) await libraries.save(baseline, latest.baselineSnapshot, target);
     else if (page.startsWith('plugin:') || page.startsWith('html:')) await post('Plugins/' + page.split(':')[1] + '/Configuration', target);
     else await post(configurationPath(page), target);
@@ -615,7 +629,7 @@ export function adminOperations(request, root, options = {}) {
       if (typeof baseline?.page === 'string' && manager.owns(baseline.page)) return manager.act(action, values, resolveForm(baseline));
       if (typeof baseline?.page === 'string' && libraries.owns(baseline.page)) return libraries.act(action, values, baseline);
       if (typeof baseline?.page === 'string' && (baseline.page === 'users' || baseline.page.startsWith('user:'))) {
-        return accounts.act(action, values, baseline);
+        return accounts.act(action, values, resolveForm(baseline));
       }
       if (baseline?.page === 'sessions' || baseline?.page === 'devices') return clients.act(action, values, baseline);
       if (baseline?.page === 'keys') return keys.act(action, values, baseline);

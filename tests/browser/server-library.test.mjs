@@ -595,9 +595,14 @@ test('administrator API keys create backups through the native route and surface
         return res.writeHead(204).end();
       }
       case '/Users': return json(200, [{ Name: 'Library viewer', Id: accountId }]);
-      case '/Users/' + accountId: return json(200, { Name: 'Library viewer', Configuration: configuration,
-        Policy: { EnableMediaPlayback: true, EnableLyricManagement: false, BlockedChannels: [] } });
-      case '/Users/' + accountId + '/Configuration': {
+      case '/Channels': return json(200, { Items: [] });
+      case '/Library/SelectableMediaFolders': return json(200, [{ Id: 'e'.repeat(32), Name: 'Western movies' }]);
+      case '/Users/' + accountId + '/Administration': return json(200, {
+        Id: accountId, Name: 'Library viewer', Configuration: configuration,
+        Revisions: { Policy: 'a'.repeat(64), Configuration: 'b'.repeat(64) },
+        Policy: { EnableMediaPlayback: true, EnableLyricManagement: false, BlockedChannels: [],
+          EnabledChannels: [], BlockedMediaFolders: [], EnabledFolders: [] } });
+      case '/Users/' + accountId + '/Configuration?administrationRevision=' + 'b'.repeat(64): {
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         configuration = JSON.parse(Buffer.concat(chunks).toString());

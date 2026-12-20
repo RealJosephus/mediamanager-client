@@ -2,6 +2,7 @@
 import { adminOperations, connectAdminKey } from '../media-browser-admin.mjs';
 import { storageAdmin } from './storage-admin.mjs';
 import { nodePackages } from './node-admin.mjs';
+import { accountEditor } from './account-admin.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { subtitleTracks, videoLibrary } from '../video-library.mjs';
@@ -15,6 +16,7 @@ const pageSize = 40;
 function adminCapabilities(request) {
   return /** @type {const} */ ({
     backups: 'required', backupRevisions: true, linePages: true, listingCatalog: true, extension: storageAdmin(request),
+    accountEditor: accountEditor(request),
     packages: { localRepositories: true, bundledRepository: 'mediamanager://plugins/bundled', pinRepository: true, local: nodePackages(request) },
   });
 }

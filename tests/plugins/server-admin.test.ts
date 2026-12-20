@@ -6,6 +6,7 @@ import { embyAdmin } from '../../packages/plugins/source-emby/admin.mjs';
 import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
 import { storageAdmin } from '../../packages/plugins/source-mediamanager/storage-admin.mjs';
 import { nodePackages } from '../../packages/plugins/source-mediamanager/node-admin.mjs';
+import { accountEditor } from '../../packages/plugins/source-mediamanager/account-admin.mjs';
 
 const address = 'https://library.example/subpath';
 const id = 'a'.repeat(32);
@@ -650,6 +651,57 @@ test('key administration keeps bearer tokens inside the session until confirmed 
   await session.loadAdminState('keys');
   await assert.rejects(act('revokeKey:1'), /configuration-changed/);
   assert.deepEqual(writes, ['POST Auth/Keys?App=Movies+%26+Music', 'DELETE Auth/Keys/player-secret']);
+});
+
+test('only a stored policy editor exposes saved lyric rights and named folder and channel restrictions', async () => {
+  const page = 'user:' + id, path = 'Users/' + id, folder = 'b'.repeat(32), channel = 'c'.repeat(32), missing = 'd'.repeat(32);
+  const policy = { EnableLyricManagement: true, BlockedMediaFolders: [missing], EnabledFolders: [],
+    EnabledChannels: [], BlockedChannels: [], MaxActiveSessions: 1, Other: 'unchanged' };
+  const record = { Id: id, Name: 'Reader', Policy: policy, Configuration: { PlayDefaultAudioTrack: true },
+    Revisions: { Policy: 'a'.repeat(64), Configuration: 'b'.repeat(64) } };
+  const writes: unknown[] = [];
+  let conflict = false;
+  const request = async (url: string, init?: RequestInit) => {
+    if (url === path) return Response.json({ ...record, Policy: { ...policy, EnableLyricManagement: false } });
+    if (url === path + '/Administration') return Response.json(record);
+    if (url === 'Library/SelectableMediaFolders') return Response.json([{ Id: folder, Name: 'News' }]);
+    if (url === 'Channels') return Response.json({ Items: [{ Id: channel, Name: 'Radio' }] });
+    assert.equal(url, path + '/Policy?administrationRevision=' + record.Revisions.Policy);
+    assert.equal(init?.method, 'POST');
+    if (conflict) throw Object.assign(new Error('request'), { status: 409 });
+    const body = JSON.parse(String(init?.body));
+    writes.push(body);
+    Object.assign(policy, body);
+    record.Revisions.Policy = 'c'.repeat(64);
+    return new Response(null, { status: 204 });
+  };
+  const plain = adminOperations(request, address);
+  const legacy = await plain.loadAdminState(page);
+  assert.equal(legacy.values['policy.EnableLyricManagement'], 'choose');
+  assert.ok(!legacy.editableFields?.includes('policy.BlockedMediaFolders'));
+  await assert.rejects(plain.saveAdminState({ 'policy.MaxActiveSessions': 2 }, legacy.baselineSnapshot), /lyric-permission-required/);
+  const admin = adminOperations(request, address, { accountEditor: accountEditor(request) });
+  const first = await admin.loadAdminState(page);
+  assert.ok(validateUiSchema(first.schema).valid);
+  assert.equal(first.values['policy.EnableLyricManagement'], true);
+  assert.deepEqual(Object.keys(first.baselineSnapshot).sort(), ['page', 'revision']);
+  const blocked = first.schema.sections.flatMap(section => section.fields).find(field => field.id === 'policy.BlockedMediaFolders');
+  assert.deepEqual(blocked?.options?.map(option => option.value), [folder, missing]);
+  const save = (ids: string[]) => admin.saveAdminState({ 'policy.BlockedMediaFolders': ids, 'policy.EnabledChannels': [channel] }, first.baselineSnapshot);
+  await assert.rejects(save([channel]), /invalid-setting/);
+  policy.Other = 'concurrent';
+  record.Revisions.Policy = 'e'.repeat(64);
+  conflict = true;
+  await assert.rejects(save([folder]), /configuration-changed/);
+  assert.equal(writes.length, 0);
+  conflict = false;
+  const changed = await save([folder, missing]);
+  assert.deepEqual(changed.values['policy.BlockedMediaFolders'], [folder, missing]);
+  assert.deepEqual(changed.values['policy.EnabledChannels'], [channel]);
+  assert.equal(policy.Other, 'concurrent');
+  assert.equal(policy.EnableLyricManagement, true);
+  await assert.rejects(save([]), /configuration-changed/);
+  assert.deepEqual(writes, [policy]);
 });
 
 test('upstream restore submits only the selected filename after checking the latest manifest', async () => {
