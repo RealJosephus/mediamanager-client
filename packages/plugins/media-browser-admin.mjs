@@ -3,6 +3,7 @@ import { adminGuid } from './media-browser-controls.mjs';
 import { accountAdmin } from './media-browser-accounts.mjs';
 import { connectedClients } from './media-browser-clients.mjs';
 import { accessKeys } from './media-browser-keys.mjs';
+import { logAdmin } from './media-browser-logs.mjs';
 import { systemAdmin, systemPage } from './media-browser-system.mjs';
 import { libraryAdmin } from './media-browser-libraries.mjs';
 import { packageAdmin } from './media-browser-packages.mjs';
@@ -48,6 +49,7 @@ export function settingsPages() {
   return [
     { value: 'system', label: 'Server information' },
     { value: 'activity', label: 'Activity' },
+    { value: 'logs', label: 'Server logs' },
     { value: 'users', label: 'User accounts', labelKey: 'server:users' },
     { value: 'libraries', label: 'Media libraries' },
     { value: 'sessions', label: 'Sessions' },
@@ -204,12 +206,14 @@ function taskLabel(key) {
 
 /** @param {AdminRequest} request @param {string} root
  * @param {{ extension?: AdminExtension, backups?: 'required' | 'optional' | 'none', packages?: Parameters<typeof packageAdmin>[1], storageInfo?: boolean }
- *   & Parameters<typeof accountAdmin>[1] & Parameters<typeof connectedClients>[1] & Parameters<typeof accessKeys>[1]} [options] */
+ *   & Parameters<typeof accountAdmin>[1] & Parameters<typeof connectedClients>[1] & Parameters<typeof accessKeys>[1]
+ *   & Parameters<typeof logAdmin>[1]} [options] */
 export function adminOperations(request, root, options = {}) {
   const { extension, backups: backupSupport = 'optional', packages, postDeletes = false } = options;
   const accounts = accountAdmin(request, options);
   const clients = connectedClients(request, options);
   const keys = accessKeys(request, options);
+  const logs = logAdmin(request, options);
   const system = systemAdmin(request, options);
   const manager = packageAdmin(request, packages);
   const libraries = libraryAdmin(request, settingsSection, postDeletes);
@@ -226,6 +230,7 @@ export function adminOperations(request, root, options = {}) {
   async function loadPage(page, presentation) {
     const configuration = configurationPages.get(page);
     if (systemPage(page)) return system.load(page);
+    if (page === 'logs' || page.startsWith('log:')) return logs.load(page);
     if (manager.owns(page)) return manager.load(page);
     if (libraries.owns(page)) return libraries.load(page);
     if (page === 'users') return accounts.index();

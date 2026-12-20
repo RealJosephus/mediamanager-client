@@ -1,5 +1,6 @@
 // @ts-check
 import { action } from './media-browser-controls.mjs';
+import { privateLogText } from './media-browser-logs.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
@@ -60,7 +61,7 @@ export function systemAdmin(request, { storageInfo = true } = {}) {
       if (!event || typeof event.Name !== 'string') throw Error('response');
       const id = 'event:' + i;
       fields.push({ id, label: line([event.Date, event.Severity]) || event.Type || 'Activity', kind: 'status-card' });
-      values[id] = [...new Set([event.Name, event.ShortOverview, event.Overview].filter(item => typeof item === 'string' && item))].join('\n');
+      values[id] = privateLogText([...new Set([event.Name, event.ShortOverview, event.Overview].filter(item => typeof item === 'string' && item))].join('\n'));
     }
     if (!fields.length) {
       fields.push({ id: 'empty', label: 'Activity', kind: 'status-card', statusKey: 'server:noEntries' });

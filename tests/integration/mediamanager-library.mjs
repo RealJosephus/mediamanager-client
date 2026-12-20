@@ -605,6 +605,18 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal(adminSession.realtime, undefined);
     const reopenedAdmin = await restoreSource(adminContext);
     assert.equal(reopenedAdmin.serverId, adminSession.serverId);
+    await t.test('stream an approved log through the shared administration pages', async () => {
+      const name = 'Integration & viewer.log';
+      await writeFile(join(root, 'log', name), Array.from({ length: 100 }, (_, i) => 'Event ' + i + '\n').join('') +
+        'https://internal.example.test?api_key=private\nLast event');
+      const list = await reopenedAdmin.loadAdminState('logs');
+      const first = await reopenedAdmin.loadAdminState(list.pages.find(page => page.label === name).value);
+      assert.match(first.values.content, /^Event 0\n/);
+      assert.match(first.values.content, /\nEvent 99$/);
+      const last = await reopenedAdmin.loadAdminState(first.pages[0].value);
+      assert.doesNotMatch(last.values.content, /private|internal\.example\.test/);
+      assert.match(last.values.content, /\nLast event$/);
+    });
     await t.test('manage a third-party plugin and its independent dashboard page through the restored connection', async () => {
       const directory = join(root, 'plugin repository');
       const source = join(directory, 'fixture');

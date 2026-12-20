@@ -226,6 +226,13 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.ok(index.pages.some(entry => entry.value === 'tasks'));
     const tasks = await account.loadAdminState('tasks');
     assert.ok(tasks.pages.length > 0);
+    const logs = await account.loadAdminState('logs');
+    assert.ok(validateUiSchema(logs.schema).valid);
+    if (logs.pages.length) {
+      const log = await account.loadAdminState(logs.pages[0].value);
+      assert.ok(validateUiSchema(log.schema).valid);
+      assert.equal(typeof log.values.content, 'string');
+    }
     const shelves = await account.loadAdminState('libraries');
     assert.ok(validateUiSchema(shelves.schema).valid);
     const movies = await account.loadAdminState(shelves.pages.find(entry => entry.label === 'Movies').value);

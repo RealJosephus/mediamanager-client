@@ -378,6 +378,42 @@ test('system controls recheck elevation and identity, skip refresh after a stop 
   await assert.rejects(session.loadAdminState('system'), /request/);
 });
 
+test('log pages select advertised files, mask credentials, handle split UTF-8 and cancel an unread file tail', async () => {
+  const reads: string[] = [];
+  let removed = false, cancelled = 0;
+  const session = adminOperations(async path => {
+    if (path === 'System/Logs') return Response.json(removed ? [] : [
+      { Name: 'Example & log.txt' }, { Name: '../nested.log' }, { Name: 'unsafe.xml' }, { Name: 'duplicate.log' }, { Name: 'Duplicate.LOG' },
+    ]);
+    reads.push(path);
+    const raw = new TextEncoder().encode('abc\r\n測試\n\nhttps://user:private@example.test/?api_key=private\nX-Emby-Token: private\n' +
+      Array.from({ length: 95 }, (_, i) => String(i) + '\n').join('') + 'last\n/Auth/Keys/private/Delete');
+    let start = 0;
+    return new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (start >= raw.length) controller.close();
+        else { controller.enqueue(raw.slice(start, start + 2)); start += 2; }
+      },
+      cancel() { cancelled++; },
+    }));
+  }, address);
+  const index = await session.loadAdminState('logs');
+  assert.deepEqual(index.pages?.map(page => page.label), ['Example & log.txt']);
+  await assert.rejects(session.loadAdminState('log:0:other.txt'), /forbidden/);
+  const first = await session.loadAdminState(index.pages![0]!.value);
+  assert.ok(validateUiSchema(first.schema).valid);
+  assert.equal(cancelled, 1);
+  assert.doesNotMatch(JSON.stringify(first), /private/);
+  assert.match(String(first.values.content), /^abc\n測試\n\n/);
+  assert.match(String(first.values.content), /\n94$/);
+  const last = await session.loadAdminState(first.pages![0]!.value);
+  assert.equal(last.values.content, 'last\n/Auth/Keys/[redacted]/Delete');
+  assert.equal(last.pages?.length, 0);
+  removed = true;
+  await assert.rejects(session.loadAdminState(index.pages![0]!.value), /forbidden/);
+  assert.deepEqual(reads, Array(2).fill('System/Logs/Log?name=Example+%26+log.txt'));
+});
+
 test('device administration scopes revocation to one exact device and preserves the current connection', async () => {
   const receiver = { Id: 'desk & office', Name: 'Office', LastUserId: id };
   const writes: string[] = [];
