@@ -119,11 +119,16 @@ for (const [engine, secure, backend] of [
     }));
     await observeStep(t, 'concurrent sign-in', forms, async () => {
       await Promise.all(pages.map(page => page.getByRole('button', { name: 'Sign in', exact: true }).click()));
-      await Promise.all(pages.map(page => librarySettings(page).waitFor()));
+      // Another tab can publish the first account while this tab's request is
+      // still in flight. Observe both local completions and the shared result.
+      await Promise.all(pages.map(async page => {
+        await page.locator('.server-login.connection-form').waitFor({ state: 'detached' });
+        await librarySettings(page, 2).waitFor();
+      }));
+      assert.equal(authRequests, 2);
+      assert.deepEqual(signIns.map(item => item.name).sort(), ['Alice', 'Bob']);
+      assert.equal(new Set(signIns.map(item => item.deviceId)).size, 2);
     }, () => ({ engine: engine.name(), backend, probes, authRequests, signIns: signIns.length, programsChecked, escaped }));
-    assert.equal(authRequests, 2);
-    assert.equal(signIns.length, 2);
-    assert.equal(new Set(signIns.map(item => item.deviceId)).size, 2);
     if (draft) {
       await draft.bringToFront();
       await draft.locator('[aria-description="Sources (2)"]').waitFor({ state: 'attached' });
