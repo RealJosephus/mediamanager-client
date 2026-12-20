@@ -204,6 +204,18 @@ const feature: LibraryMovie = { id: 'film', slotId: 'owner', versionId: 'edition
   overview: '', position: 0, duration: 300, chapters: [], versions: [{ id: 'edition', name: 'Festival', position: 0, duration: 300,
     chapters: [], partCount: 3, width: 3840, height: 2160, dynamicRange: 'HDR10' }] };
 const part = (id: string) => ({ id, kind: 'video' as const, playable: true, title: id, overview: '', position: 0, duration: 30 });
+test('sound badges follow the chosen audio stream and fall back to the edition default', () => {
+  const edition = { ...feature.versions[0]!, tracks: [
+    { kind: 'audio', index: 0, codec: 'aac' },
+    { kind: 'subtitle', index: 1, codec: 'srt' },
+    { kind: 'audio', index: 4, title: 'Dolby Atmos', codec: 'truehd', default: true },
+    { kind: 'audio', index: 9, language: 'eng' },
+  ] as const };
+  assert.deepEqual(mediaBadges(edition, 0), ['4K', 'HDR10', 'AAC']);
+  assert.deepEqual(mediaBadges(edition, 9), ['4K', 'HDR10']);
+  for (const index of [undefined, 1, 23]) assert.deepEqual(mediaBadges(edition, index), ['4K', 'HDR10', 'Atmos']);
+});
+
 test('subtitle titles follow the edition and the exact available stream indices', () => {
   const movie: LibraryMovie = { ...feature, versions: [{ ...feature.versions[0]!, tracks: [
     { kind: 'subtitle', index: 4, title: 'Team A' }, { kind: 'subtitle', index: 5, title: 'Team B', hearingImpaired: true, codec: 'subrip' },

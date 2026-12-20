@@ -72,7 +72,8 @@ export function VideoFailure({ issue, close }: { issue: VideoIssue; close(): voi
   </Panel>;
 }
 
-function Summary({ item, context, poster, end, formatLocale, hourCycle = 'auto' }: {
+function Summary({ item, context, poster, end, formatLocale, hourCycle = 'auto', audioIndex }: {
+  audioIndex?: number;
   item: Item | SourceCatalogDetail; context?: SourceDisplaySettings; poster: boolean; end: boolean; formatLocale?: string; hourCycle?: 'auto' | 'h23' | 'h12';
 }) {
   const t = useMessages(), [broken, fail] = useState(false), [now, update] = useState(Date.now);
@@ -84,7 +85,7 @@ function Summary({ item, context, poster, end, formatLocale, hourCycle = 'auto' 
     'episodeCount' in item && item.episodeCount ? t('library:episodeCount', { count: item.episodeCount }) : '',
     item.contentRating, item.communityRating ? '★ ' + formatMeasurement(item.communityRating, formatLocale, 1) : '',
     'duration' in item && item.duration > 0 && formatPlaybackTime(item.duration), finish && t('library:endsAt', { time: finish })];
-  const badges = movie ? mediaBadges(editionFor(movie)) : [];
+  const badges = movie ? mediaBadges(editionFor(movie), audioIndex) : [];
   return <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 28 }}>
     {poster && item.posterUrl && <Image source={{ uri: item.posterUrl }} style={{ height: 210, width: 140, borderRadius: 12 }} />}
     <View className="flex-1 gap-3">
@@ -268,13 +269,14 @@ function DetailActions({ item, actions, busy }: { item: Item; actions: VideoActi
     label={action.label} multiple checked={action.pressed} primary={action.pressed} press={action.press} />);
 }
 
-function Controls({ props, inline }: { props: Common & MovieProps; inline: boolean }) {
+function Controls({ props, inline, values, choose }: {
+  props: Common & MovieProps; inline: boolean; values: Preselection; choose(patch: Preselection): void;
+}) {
   const { movie, busy, formatLocale } = props, t = useMessages();
   const version = editionFor(movie), info = mediaFacts(version, formatLocale).join(' · ');
   const currentChapter = resumeChapterIndex(movie);
   const groups = mediaTrackGroups(version?.tracks, deviceTrackPreferences());
-  const [manual, choose] = useState<Preselection>({}), [technical, explain] = useState(false);
-  const values = { ...preferredTracks(version?.tracks, props.trackPreferences, manual.audio), ...manual };
+  const [technical, explain] = useState(false);
   const play = (position: number) => props.play(position, values);
   const primary = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
   const entered = useRef(false);
@@ -327,7 +329,7 @@ function Controls({ props, inline }: { props: Common & MovieProps; inline: boole
         return <TVChoices key={kind} label={t(kind === 'audio' ? 'player:audioTrack' : 'player:subtitles')}
           disabled={busy} selected={[String(values[kind] ?? -2)]}
           choices={choices.map(row => ({ value: String(row.value), label: displayTrack(row) }))}
-          choose={id => choose({ ...manual, [kind]: id === '-2' ? undefined : Number(id) })} />;
+          choose={id => choose({ [kind]: id === '-2' ? undefined : Number(id) })} />;
       })}
       {!movie.missing && movie.positionKnown === false && <Text className="text-secondary text-lg">{t('library:progressUnknown')}</Text>}
     </View>
@@ -434,13 +436,17 @@ export function TVVideoDetail(props: Common & (MovieProps | ShowProps | Discover
   const { prefs } = props, art = item.backdropUrl ?? item.thumbUrl;
   const height = useWindowDimensions().height;
   const show = 'show' in props ? props : undefined;
+  const [manual, choose] = useState<Preselection>({});
+  const tracks: Preselection = 'movie' in props
+    ? { ...preferredTracks(editionFor(props.movie)?.tracks, props.trackPreferences, manual.audio), ...manual } : {};
   const episodes = show?.show.episodes ?? ('seasons' in props && props.seasons.season ? props.seasons.episodes ?? [] : undefined);
   const preferred = show?.show.episodes.find(row => !row.missing && row.id === show.selected)
     ?? show?.show.episodes.find(row => !row.missing);
   const header = <View className="gap-5" style={{ padding: 10, paddingTop: art ? Math.min(148, height * 0.15) : 10 }}>
     <Summary item={item} context={context} poster={prefs.poster.value === 'true' || !art} end={prefs.showFinish.value === 'true'}
-      formatLocale={props.formatLocale} hourCycle={props.hourCycle} />
-    {'movie' in props ? <Controls props={props} inline={prefs.showMedia.value === 'true'} /> : <Synopsis text={item.overview} />}
+      formatLocale={props.formatLocale} hourCycle={props.hourCycle} audioIndex={tracks.audio} />
+    {'movie' in props ? <Controls props={props} inline={prefs.showMedia.value === 'true'} values={tracks}
+      choose={patch => choose(current => ({ ...current, ...patch }))} /> : <Synopsis text={item.overview} />}
     <Terms item={item} select={selectWork} />
     {'seasons' in props && <DiscoverySeasons seasons={props.seasons} busy={busy} />}
     {show && <>

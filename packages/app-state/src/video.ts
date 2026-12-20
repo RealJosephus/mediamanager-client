@@ -289,11 +289,12 @@ export function audioTrackLabels(tracks: readonly SourceAudioTrack[], edition?: 
   return labels;
 }
 
-export function mediaBadges(edition?: SourceMediaVersion) {
+export function mediaBadges(edition?: SourceMediaVersion, audioIndex?: number) {
   if (!edition) return [];
   const definition = edition.width && edition.width >= 7600 ? '8K' : edition.width && edition.width >= 3800 ? '4K'
     : edition.height ? edition.height + 'p' : undefined;
-  const audio = edition.tracks?.find(track => track.kind === 'audio' && track.default) ?? edition.tracks?.find(track => track.kind === 'audio');
+  const tracks = edition.tracks?.filter(track => track.kind === 'audio');
+  const audio = tracks?.find(track => track.index === audioIndex) ?? tracks?.find(track => track.default) ?? tracks?.[0];
   const sound = /atmos/i.test(audio?.title ?? '') ? 'Atmos' : audio?.codec?.toUpperCase();
   return [definition, edition.dynamicRange, sound].filter((value): value is string => !!value);
 }

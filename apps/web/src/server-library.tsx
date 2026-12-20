@@ -1691,6 +1691,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
               context={hasParent ? compactEpisodeNav && formatEpisodeTag(movie) : episodeContext} playing={playing && !group}
               playback={{
                 action,
+                audioIndex: tracks.audio,
                 icons: <div className="detail-icons">
                   {!playing && openSyncPlay && <IconButton className="secondary detail-action" icon="people"
                     label={group ? syncItemAction(movie).label : t('library:syncPlay')}

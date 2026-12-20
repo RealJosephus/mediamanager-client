@@ -186,7 +186,7 @@ function DetailBackdrop({ item, season, series }: {
 }
 
 export function Summary({ item, locale, hourCycle = 'auto', heading, settings, context, children, playing, playback }: {
-  playback?: { action: ReactNode; options: ReactNode; icons: ReactNode };
+  playback?: { action: ReactNode; options: ReactNode; icons: ReactNode; audioIndex?: number };
   playing?: boolean;
   item: VideoItem; locale: string; hourCycle?: 'auto' | 'h23' | 'h12';
   heading: RefObject<HTMLHeadingElement | null>; settings?: SourceDisplaySettings; context?: ReactNode; children?: ReactNode;
@@ -205,7 +205,7 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, c
     'episodeCount' in item && item.episodeCount ? t('library:episodeCount', { count: item.episodeCount }) : undefined,
     duration, item.contentRating].filter(Boolean);
   const rating = item.communityRating ? formatMeasurement(item.communityRating, locale, 1) : undefined;
-  const badges = movie ? mediaBadges(editionFor(movie)) : [];
+  const badges = movie ? mediaBadges(editionFor(movie), playback?.audioIndex) : [];
   const episode = 'type' in item && item.type === 'episode';
   const poster = prefs.poster.value === 'true' ? item.posterUrl : undefined;
   const groups = workTerms(item);

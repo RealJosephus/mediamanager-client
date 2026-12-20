@@ -4913,7 +4913,8 @@ test('restores a filtered home, browses the selected library and renews an expir
     if (holdDetail && path === '/Users/' + user + '/Items/' + movie) await holdDetail;
     if (path === '/Users/' + user + '/Items/' + movie) return json(200, { ...item, PartCount: 2,
       ImageTags: { Primary: 'c'.repeat(32) }, Overview: 'The cinema on the hill overlooks the town. '.repeat(11),
-      MediaStreams: [{ Type: 'Audio', Index: 3, DisplayTitle: 'French' }, { Type: 'Audio', Index: 6, DisplayTitle: 'English' }] });
+      MediaStreams: [{ Type: 'Audio', Index: 3, DisplayTitle: 'French', Codec: 'aac', IsDefault: true },
+        { Type: 'Audio', Index: 6, DisplayTitle: 'English', Codec: 'ac3' }] });
     if (path.endsWith('/AdditionalParts')) return json(200, { Items: [] });
     if (path.endsWith('/Items/Resume')) return json(200, { Items: resumeItems, TotalRecordCount: resumeItems.length });
     if (path.endsWith('/Items') && url.searchParams.get('Years') === '1901') return json(200, { Items: [], TotalRecordCount: 0 });
@@ -5397,9 +5398,12 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.ok(await sheet.locator('.edition-label').evaluateAll(nodes => nodes.length > 0 &&
     nodes.every(node => getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)' && !node.closest('button'))));
   assert.ok(await sheet.locator('.detail-back').evaluate(node => node.title && node.offsetWidth >= 44 && node.offsetWidth < 52));
+  const audioFormat = sheet.locator('.technical-badges .mm-spec-tag').last();
+  assert.equal(await audioFormat.innerText(), 'AAC');
   await sheet.getByRole('button', { name: /^Audio track/ }).click();
   await page.getByRole('option', { name: 'English' }).click();
   await button('Audio track English').waitFor();
+  assert.equal(await audioFormat.innerText(), 'AC3');
   await button('Read more').click();
   await button('Show less').click();
   await button('Resume playback').click();
