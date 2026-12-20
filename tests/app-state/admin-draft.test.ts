@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SourceAdminState } from '../../packages/plugin-sdk/src/index.ts';
-import { refreshDraft } from '../../packages/app-state/src/admin-draft.ts';
+import { checkedActionDraftKeys, refreshDraft } from '../../packages/app-state/src/admin-draft.ts';
 
 function baseline(values: Record<string, unknown>, editableFields = Object.keys(values)): SourceAdminState {
   return { schema: { version: 1, sections: [{ id: 'group', title: 'Settings',
@@ -29,4 +29,32 @@ test('rebases sandbox submissions by key without rolling back unrelated server c
   const result = refreshDraft(before, draft, latest);
   assert.deepEqual(JSON.parse(String(result.values.config)), { title: 'mine', other: 2, additional: 1 });
   assert.deepEqual(result.pending, ['config']);
+});
+
+test('action drafts follow their owner across reordering and retire after submission or permission loss', () => {
+  const before = baseline({ a: 'first', b: 'second', c: 'third', d: 'fourth' }, []);
+  before.actionDraftKeys = { a: 'row1', b: 'row2', c: 'row3', d: 'row4' };
+  const latest = baseline({ a: 'latest second', b: 'latest first', c: 'another', d: 'locked' }, []);
+  latest.actionDraftKeys = { a: 'row2', b: 'row1', c: 'replacement' };
+  latest.asymmetricProtectedFields = ['d'];
+  const draft = { a: 'mine', b: 'submitted', c: 'deleted', d: 'revoked' };
+  const result = refreshDraft(before, draft, latest, { b: 'submitted' });
+  assert.deepEqual(result.values, { a: 'latest second', b: 'mine', c: 'another', d: 'locked' });
+  assert.deepEqual(result.pending, ['b']);
+  assert.deepEqual(result.locked, ['c', 'd']);
+});
+
+test('only unambiguous non-secret command inputs can opt in to action drafts', () => {
+  const view: SourceAdminState = { schema: { version: 1, sections: [{ id: 'command', title: 'Command', fields: [
+    { id: 'first', label: 'First', kind: 'text' }, { id: 'second', label: 'Second', kind: 'number' },
+    { id: 'password', label: 'Password', kind: 'secret' }, { id: 'path', label: 'Path', kind: 'directory-picker' },
+    { id: 'run', label: 'Apply', kind: 'danger-action', confirmMessage: 'Apply?' },
+  ] }] }, values: {}, baselineSnapshot: {}, actionDraftKeys: { first: 'first-key' } };
+  assert.deepEqual(checkedActionDraftKeys(view, true), view.actionDraftKeys);
+  assert.throws(() => checkedActionDraftKeys(view, false), /response/);
+  assert.throws(() => checkedActionDraftKeys({ ...view, editableFields: ['first'] }, true), /response/);
+  assert.throws(() => checkedActionDraftKeys({ ...view, asymmetricProtectedFields: ['first'] }, true), /response/);
+  for (const id of ['password', 'path', 'run', 'missing', 'second']) {
+    assert.throws(() => checkedActionDraftKeys({ ...view, actionDraftKeys: { first: 'one', [id]: 'one' } }, true), /response/);
+  }
 });

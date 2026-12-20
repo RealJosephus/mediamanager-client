@@ -202,7 +202,8 @@ test('directory grants and confirmed action inputs belong to one field, slot and
       { kind: 'danger-action', id: 'run', label: 'Run', confirmMessage: 'Run task?' },
       { kind: 'danger-action', id: 'slow', label: 'Download', confirmMessage: 'Download?', cancellable: true },
     ] },
-  ] }, values: { info: 'ok' }, editableFields: ['one', 'two', 'info', 'undeclared'], baselineSnapshot: { preserved: true } };
+  ] }, values: { info: 'ok' }, editableFields: ['one', 'two', 'info', 'undeclared'],
+    actionDraftKeys: { argument: 'argument-1' }, baselineSnapshot: { preserved: true } };
   const reads: string[] = [], actions: unknown[] = [];
   const plugin: SourcePlugin = { manifest: { id: 'test-source', version: '1.0.0', slot: 'source', name: 'Test',
     sourceCapabilities: ['declarativeAdmin', 'vfs'] }, async connect() {
@@ -234,6 +235,8 @@ test('directory grants and confirmed action inputs belong to one field, slot and
   const first = await connect(), second = await connect();
   const a = await hub.loadAdminView(first), b = await hub.loadAdminView(second);
   assert.deepEqual(a.editableFields, ['one', 'two']);
+  assert.deepEqual(a.actionDraftKeys, { argument: 'argument-1' });
+  await assert.rejects(hub.saveAdminView(first, a.revision, { argument: 'unconfirmed' }), /forbidden/);
   assert.equal(a.values.notify, true);
   await assert.rejects(hub.browseAdminDirectory(first, a.revision, 'one', '/other'), /forbidden/);
   assert.deepEqual(await hub.browseAdminDirectory(first, a.revision, 'one'), [{ value: '/dir', label: 'Directory' }]);

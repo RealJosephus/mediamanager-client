@@ -10,6 +10,7 @@ type AdminView = Awaited<ReturnType<AdminHost['loadAdminView']>>;
 
 export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 'form', revision = 0) {
   const [view, setView] = useState<AdminView>();
+  const [selection, setSelection] = useState<{ id: string; key?: string }>();
   const [draft, setDraft] = useState<Readonly<Record<string, unknown>>>({});
   const [busy, setBusy] = useState(true);
   const [cancellation, setCancellation] = useState<{ revision: string; actionId: string; requested: boolean }>();
@@ -178,11 +179,16 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       setResult(outcome);
       if (outcome.outcome === 'blocked' && outcome.refresh) await reconcile(snapshot, retained);
       else if (outcome.outcome === 'completed' && outcome.refresh !== false) {
+        // A successful action consumes its own inputs even when reloading the
+        // page fails. Never transfer those edits to a newly inserted row.
+        const completed = Object.fromEntries(section.fields.filter(field => Object.hasOwn(snapshot.actionDraftKeys ?? {}, field.id))
+          .map(field => [field.id, snapshot.values[field.id]]));
         try {
           const next = await load();
-          if (token === lifetime.current) refresh(snapshot, retained, next, false);
+          if (token === lifetime.current) refresh(snapshot, retained, next, false, completed);
         } catch {
           if (token !== lifetime.current) return;
+          setDraft({ ...retained, ...completed });
           setError('refresh-failed');
           setConflict({ locked: [], unavailable: true });
         }
@@ -190,8 +196,17 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     }, retained);
   }
 
+  const actionInput = (id: string) => Object.hasOwn(view?.actionDraftKeys ?? {}, id);
+  const selectedSection = selection?.key ? view?.schema.sections.find(group =>
+    group.fields.some(field => view.actionDraftKeys?.[field.id] === selection.key))?.id : selection?.id;
+  function selectSection(id?: string) {
+    const group = view?.schema.sections.find(group => group.id === id);
+    const anchor = group?.fields.find(field => actionInput(field.id));
+    setSelection(group && { id: group.id, key: anchor ? view?.actionDraftKeys?.[anchor.id] : undefined });
+  }
   const modified = (section: UiSchemaSection) => section.fields.filter(({ id }) =>
-    view?.editableFields?.includes(id) && different(view.values[id], draft[id]));
+    view && (view.editableFields?.includes(id) || actionInput(id)) && different(view.values[id], draft[id]));
+  const activeInput = (field: UiSchemaSection['fields'][number]) => isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft);
   const dirty = !!conflict || (view?.schema.sections.some(section => modified(section).length > 0) ?? false);
   function saveDocument(value: string) {
     if (!view?.document) return Promise.resolve(false);
@@ -242,7 +257,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   }
   return { view, draft, busy, cancellation, cancelAction, error, result: disclosure ? undefined : result, disclosure, dismiss,
     setValue, changes, save, saveDocument, fieldActions, dirty, trail, pages,
-    discard, modified, retryLoad, conflict,
+    discard, modified, activeInput, actionInput, retryLoad, conflict, selectedSection, selectSection,
     confirmDraft: () => { if (!busy && !conflict?.unavailable) { setConflict(undefined); setError(undefined); } },
     openPage: (option: UiSchemaOption) => navigate([...trail, option]),
     parentPage: () => navigate(trail.slice(0, -1)) };

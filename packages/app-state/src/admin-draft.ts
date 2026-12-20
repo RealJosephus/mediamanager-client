@@ -1,7 +1,26 @@
 import type { SourceAdminState } from '@mediamanager/plugin-sdk';
 
-type Baseline = Pick<SourceAdminState, 'schema' | 'editableFields' | 'values' | 'document' | 'asymmetricProtectedFields'>;
+type Baseline = Pick<SourceAdminState, 'schema' | 'editableFields' | 'values' | 'document' | 'asymmetricProtectedFields' | 'actionDraftKeys'>;
 type Values = Readonly<Record<string, unknown>>;
+
+export function checkedActionDraftKeys(state: Baseline, canPerformActions: boolean) {
+  const keys = state.actionDraftKeys;
+  if (keys === undefined) return;
+  if (!canPerformActions || !keys || typeof keys !== 'object' || Array.isArray(keys)) throw new Error('response');
+  const allowed = new Set(state.schema.sections.flatMap(section =>
+    section.fields.some(field => field.kind === 'danger-action')
+      ? section.fields.filter(field => ['switch', 'number', 'text', 'select', 'multiselect'].includes(field.kind)
+        && !state.editableFields?.includes(field.id) && !state.asymmetricProtectedFields?.includes(field.id)).map(field => field.id)
+      : []));
+  const unique = new Set<string>();
+  for (const [id, key] of Object.entries(keys)) {
+    if (!allowed.has(id) || typeof key !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(key) || unique.has(key)) {
+      throw new Error('response');
+    }
+    unique.add(key);
+  }
+  return Object.fromEntries(Object.entries(keys));
+}
 
 export function different(left: unknown, right: unknown) {
   return JSON.stringify(left) !== JSON.stringify(right);
@@ -26,6 +45,19 @@ export function refreshDraft(before: Baseline, draft: Values, latest: Baseline, 
   const pending: string[] = [], locked: string[] = [];
   const previous = new Map(before.schema.sections.flatMap(section => section.fields.map(field => [field.id, field.kind] as const)));
   const fields = new Map(latest.schema.sections.flatMap(section => section.fields.map(field => [field.id, field.kind] as const)));
+  const actions = new Map(Object.entries(latest.actionDraftKeys ?? {}).map(([id, key]) => [key, id]));
+  for (const [id, key] of Object.entries(before.actionDraftKeys ?? {})) {
+    if (Object.hasOwn(saved, id) || !different(before.values[id], draft[id])) continue;
+    const target = actions.get(key);
+    if (!target || !previous.has(id) || previous.get(id) !== fields.get(target) || latest.asymmetricProtectedFields?.includes(target)) {
+      locked.push(id);
+      continue;
+    }
+    if (different(draft[id], latest.values[target])) {
+      values[target] = draft[id];
+      pending.push(target);
+    }
+  }
   for (const id of before.editableFields ?? []) {
     if (Object.hasOwn(saved, id) || !different(before.values[id], draft[id])) continue;
     if (!latest.editableFields?.includes(id) || latest.asymmetricProtectedFields?.includes(id) ||

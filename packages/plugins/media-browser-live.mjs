@@ -52,6 +52,9 @@ function text(value) {
  * @param {{postDeletes?: boolean, listingCatalog?: boolean, mapChannels?: boolean, reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration}} options */
 export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatalog = false, mapChannels = true, reviewConfiguration }) {
   let revision = 0;
+  let nextDraft = 0;
+  /** @type {Map<string, string>} */
+  let identities = new Map();
   /** @type {Map<string, Editor>} */
   let editors = new Map();
   /** @type {Entry[]} */
@@ -92,6 +95,10 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
   /** @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminState>} */
   async function load() {
     const [{ sources: record }, supported, listings] = await Promise.all([read(), types(tuner), types(guide)]);
+    /** @type {Record<string, string>} */
+    const actionDraftKeys = {};
+    /** @type {Map<string, string>} */
+    const currentIdentities = new Map();
     /** @type {Record<string, unknown>} */
     const values = {};
     /** @type {Map<string, Editor>} */
@@ -113,6 +120,14 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
         const id = prefix + field.id;
         fields.push({ ...field, id });
         values[id] = value;
+        if (field.kind !== 'secret' && field.id !== 'clearAgent') {
+          // Display ordinals are not identities. Keep the actual source and
+          // option IDs in the plugin even when several rows share a name.
+          const identity = JSON.stringify([group, type, row?.Id ?? null, field.id, field.options?.map(option => option.value).sort()]);
+          const token = identities.get(identity) ?? 'source-' + ++nextDraft;
+          currentIdentities.set(identity, token);
+          actionDraftKeys[id] = token;
+        }
       }
       const editable = group === guide ? type === 'xmltv' && listings.has(type)
         : supported.has(type) && (type === 'm3u' || type === 'hdhomerun');
@@ -173,9 +188,10 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
       { id: 'empty', kind: 'status-card', label: tr('Live TV sources'), statusKey: 'server:noEntries' },
     ] });
     editors = next;
+    identities = currentIdentities;
     tuners = record.TunerHosts;
     const guides = mapChannels ? record.ListingProviders.filter(row => listings.has(row.Type.toLowerCase())) : [];
-    return { schema: { version: 1, sections }, values, editableFields: [], pages: mappings.links(guides, title),
+    return { schema: { version: 1, sections }, values, editableFields: [], actionDraftKeys, pages: mappings.links(guides, title),
       baselineSnapshot: { page: 'live-sources', revision: ++revision } };
   }
 

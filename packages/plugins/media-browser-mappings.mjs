@@ -32,6 +32,7 @@ function display(value) {
  * @param {(target: Target) => Promise<{source: string, write: import('./media-browser-admin.mjs').AdminRequest}>} validate */
 export function channelMappings(tr, request, validate) {
   let revision = 0;
+  let lastIdentity = '', draftKey = '';
   /** @param {Channel} item @param {number} index */
   const label = (item, index) => display(item.Name) || '#' + tr.number(index + 1);
   /** @type {Map<string, Target>} */
@@ -45,6 +46,7 @@ export function channelMappings(tr, request, validate) {
   function links(entries, title) {
     guides.clear();
     pages.clear();
+    lastIdentity = '';
     active = undefined;
     return entries.map(row => {
       const value = 'live-map:' + ++revision, name = title(row);
@@ -107,13 +109,18 @@ export function channelMappings(tr, request, validate) {
     if (pair && selected < 0) options.push({ value: 'previous', label: tr('Unavailable guide channel') });
     options.unshift({ value: 'auto', label: tr('Automatic matching') });
     const value = !pair ? 'auto' : selected < 0 ? 'previous' : String(selected);
+    // The form uses positional options. Changing their order must revoke an
+    // outstanding draft instead of assigning the entry now at that position.
+    const identity = JSON.stringify([page, channel.Id, choices.map(item => item.Id), selected < 0 ? pair?.Value : undefined]);
+    if (identity !== lastIdentity) draftKey = 'mapping-' + grant;
+    lastIdentity = identity;
     active = { page, revision: grant, selection };
     return { schema: { version: 1, sections: [{ id: 'mapping', title: name, fields: [
       { id: 'current', kind: 'status-card', label: tr('Current guide channel'), ...!current && { statusKey: 'server:noEntries' } },
       { id: 'guideChannel', kind: 'select', label: tr('Guide channel'), options, required: true },
       action('mapChannel', tr('Save channel mapping'), tr('Update the guide for {name}?', { name })),
     ] }] }, values: { current, guideChannel: value }, editableFields: [],
-      baselineSnapshot: { page, revision: grant } };
+      actionDraftKeys: { guideChannel: draftKey }, baselineSnapshot: { page, revision: grant } };
   }
 
   /** @param {string} id @param {Snapshot} inputs @param {Snapshot} baseline

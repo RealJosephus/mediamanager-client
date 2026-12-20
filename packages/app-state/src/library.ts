@@ -1,4 +1,5 @@
 import { bookPreferences, type BookState, type ReadingDirection } from './reading.ts';
+import { checkedActionDraftKeys } from './admin-draft.ts';
 import { connectionAddress } from '@mediamanager/host-core/source-runtime';
 import { connectionName, detectServer, serverDisplayName } from './server-probe.ts';
 import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
@@ -181,7 +182,7 @@ interface SlotRuntime {
   session: SourceSession;
 }
 
-export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'asymmetricProtectedFields' | 'pages' | 'document'> & {
+export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'actionDraftKeys' | 'asymmetricProtectedFields' | 'pages' | 'document'> & {
   revision: string; canBrowseDirectories: boolean; canPerformActions: boolean;
 };
 
@@ -713,8 +714,9 @@ export function createLibraryHub(
     const editableFields = session.saveAdminState ? fields.filter(field => isInputField(field) &&
       state.editableFields?.includes(field.id) && !state.asymmetricProtectedFields?.includes(field.id)).map(field => field.id) : [];
     const document = presentation === 'form' ? undefined : state.document;
+    const actionDraftKeys = checkedActionDraftKeys(state, !!session.performAdminAction);
     adminSnapshots.set(slotId, { revision, presentation, state: { ...state, values, editableFields, document }, directories: new Map() });
-    return { schema: state.schema, values, editableFields, asymmetricProtectedFields: state.asymmetricProtectedFields, pages: state.pages, document, revision,
+    return { schema: state.schema, values, editableFields, actionDraftKeys, asymmetricProtectedFields: state.asymmetricProtectedFields, pages: state.pages, document, revision,
       canBrowseDirectories: !!directoryProvider(slotId, session), canPerformActions: !!session.performAdminAction };
   }
 

@@ -703,6 +703,9 @@ export interface SourceAdminState {
   values: Readonly<Record<string, unknown>>;
   baselineSnapshot: Readonly<Record<string, unknown>>;
   editableFields?: readonly string[];
+  /** Field ID to opaque, session-stable key for non-secret action inputs.
+   * Never reuse a key for another record or a different option identity. */
+  actionDraftKeys?: Readonly<Record<string, string>>;
   asymmetricProtectedFields?: readonly string[];
 }
 

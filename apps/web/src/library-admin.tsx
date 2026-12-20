@@ -6,7 +6,7 @@ import { schemaText } from '@mediamanager/app-state/schema-fields';
 import type { SourceAdminFormats, UiSchemaField } from '@mediamanager/plugin-sdk';
 import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage } from '@mediamanager/i18n';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
 import { PluginFields } from './plugin-fields';
@@ -33,7 +33,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
   const admin = useLibraryAdmin(host, slot.slotId, undefined, revision);
   const t = useMessages();
   useWindowAppearance('canvas');
-  const [selectedSection, setSelectedSection] = useState<string>();
+  const { selectedSection, selectSection: setSelectedSection } = admin;
   const exit = useAdminExit(admin, close, () => setSelectedSection(undefined));
   useBackAction('administration', exit.back, admin.trail.length + 1);
   useEffect(() => {
@@ -127,8 +127,10 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
           {!!admin.conflict?.locked.length && <p>{t('admin:locked')}</p>}
           <ul>{review.map(({ group, field }) => <li key={field.id}>
             {group.id === section.id ? <b>{text(field)}</b> :
-              <button type="button" onClick={() => setSelectedSection(group.id)}>{text(field)}</button>}
-            {!Object.hasOwn(admin.changes(group), field.id) && <p>{t('admin:hidden')}</p>}
+              <button type="button" onClick={() => setSelectedSection(group.id)}>
+                {admin.actionInput(field.id) && <>{schemaText(schema, group.titleKey, group.title, locale)} · </>}{text(field)}
+              </button>}
+            {!admin.activeInput(field) && <p>{t('admin:hidden')}</p>}
             {field.kind === 'secret' && <span> · {t('admin:changed')}</span>}
             {admin.conflict && !admin.conflict.unavailable && field.kind !== 'secret' && <div className="admin-compare">
               <div>{t('admin:server')}<bdi>{summary(field, admin.view!.values[field.id])}</bdi></div>
@@ -138,7 +140,8 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
           <div className="library-detail-actions">
             {admin.conflict && !admin.conflict.unavailable && <button type="button" className="primary" disabled={admin.busy}
               onClick={admin.confirmDraft}>{t('admin:confirmDraft')}</button>}
-            {!admin.conflict && <button type="button" className="primary" disabled={admin.busy || !Object.keys(changes).length}
+            {!admin.conflict && section.fields.some(field => admin.view?.editableFields?.includes(field.id)) &&
+              <button type="button" className="primary" disabled={admin.busy || !Object.keys(changes).length}
               onClick={() => void admin.save(section)}>{t('admin:apply')}</button>}
             <button type="button" className="secondary" disabled={admin.busy} onClick={admin.discard}>{t('admin:discard')}</button>
           </div>

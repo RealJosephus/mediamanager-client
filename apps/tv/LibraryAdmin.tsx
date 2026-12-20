@@ -42,7 +42,7 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
     const sub = AppState.addEventListener('change', state => { if (state !== 'active') admin.dismiss(); });
     return () => sub.remove();
   }, [admin.disclosure, admin.dismiss]);
-  const [selectedSection, selectSection] = useState<string>();
+  const { selectedSection, selectSection } = admin;
   const locale = i18n.resolvedLanguage ?? 'en-US';
   const schema = admin.view?.schema;
   const pageTitle = (index: number) => {
@@ -99,9 +99,11 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
         <ScrollView style={{ flexShrink: 1 }}>
           {review.map(({ field, group }) => <View key={field.id}>
             {section.id !== group.id
-              ? <Action light={light} label={label(field)} press={() => selectSection(group.id)} />
+              ? <Action light={light} label={admin.actionInput(field.id)
+                ? schemaText(schema, group.titleKey, group.title, locale) + ' · ' + label(field)
+                : label(field)} press={() => selectSection(group.id)} />
               : <Text className="text-admin-ink text-lg">{label(field)}</Text>}
-            {!Object.hasOwn(admin.changes(group), field.id) && <Text className="text-admin-secondary text-lg">{t('admin:hidden')}</Text>}
+            {!admin.activeInput(field) && <Text className="text-admin-secondary text-lg">{t('admin:hidden')}</Text>}
             {admin.conflict && !admin.conflict.unavailable && <View className="flex-row gap-3">
               <Text className="flex-1 text-admin-ink text-xl">{t('admin:server')}{' · '}{privateValue(field, admin.view!.values[field.id])}</Text>
               <Text className="flex-1 text-admin-ink text-xl">{t('admin:draft')}{' · '}{privateValue(field, admin.draft[field.id])}</Text>
@@ -111,7 +113,8 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
         <View className="flex-row gap-3">
           {admin.conflict && !admin.conflict.unavailable && <Action light={light} primary disabled={admin.busy}
             label={t('admin:confirmDraft')} press={admin.confirmDraft} />}
-          {!admin.conflict && <Action light={light} primary disabled={admin.busy || !changed.length} label={t('admin:apply')}
+          {!admin.conflict && section.fields.some(field => admin.view?.editableFields?.includes(field.id)) &&
+            <Action light={light} primary disabled={admin.busy || !changed.length} label={t('admin:apply')}
             press={() => void admin.save(section)} />}
           <Action light={light} disabled={admin.busy} label={t('admin:discard')} press={admin.discard} />
         </View>

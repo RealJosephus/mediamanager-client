@@ -367,6 +367,11 @@ async function editAdminSchema(t, engine) {
   const player = await listen(t, await createPlayerServer());
   const token = 'schema-admin';
   let conflictReads = 0;
+  const liveWrites = [];
+  const tuners = ['First', 'Second'].map((FriendlyName, index) => ({
+    Id: String(index + 1).repeat(32), Type: 'm3u', FriendlyName, TunerCount: 2,
+    Url: 'https://private.example.test/' + index + '?token=private-value',
+  }));
   let encoding = { HardwareDecodingCodecs: ['h264'], TranscodingTempPath: '', Aliases: { name: 'first' },
     Filters: [{ enabled: true }], Concurrent: 1 };
   const storage = { revision: 'first', mounts: [{ path: '/media', instanceId: 'movies', available: true,
@@ -407,6 +412,23 @@ async function editAdminSchema(t, engine) {
         storage.mounts[0].streamDelivery = body.mounts[0].streamDelivery;
         storage.revision = 'second';
         return json(200, storage);
+      case '/LiveTv/TunerHosts/Types': return json(200, [{ Id: 'm3u' }]);
+      case '/LiveTv/ListingProviders/Available': return json(200, []);
+      case '/System/Configuration/livetv':
+        res.setHeader('ETag', '"' + String(liveWrites.length + 1).repeat(64) + '"');
+        return json(200, { TunerHosts: tuners, ListingProviders: [], GuideDays: 3 });
+      case '/LiveTv/TunerHosts': {
+        assert.equal(req.method, 'POST');
+        assert.equal(req.headers['if-match'], '"' + String(liveWrites.length + 1).repeat(64) + '"');
+        liveWrites.push([body.Id, body.TunerCount]);
+        if (liveWrites.length === 1) {
+          tuners[0].TunerCount = 7;
+          tuners.reverse();
+          return json(412, {});
+        }
+        Object.assign(tuners.find(row => row.Id === body.Id), body);
+        return json(200, body);
+      }
       case '/System/Configuration/encoding': {
         const tag = '"' + String(encoding.Concurrent).repeat(64) + '"';
         if (body) {
@@ -529,6 +551,34 @@ async function editAdminSchema(t, engine) {
   await button('Apply changes').click();
   await page.getByText('Changes saved.', { exact: true }).waitFor();
   assert.equal(encoding.Concurrent, 4);
+
+  await button('Back to server administration').click();
+  await button('Live TV settings').click();
+  await button('Live TV sources').click();
+  await button('M3U · First').click();
+  const streams = page.locator('.admin-fields').getByRole('spinbutton');
+  await streams.fill('4');
+  const updateTuner = async () => {
+    await button('Update source').click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Update source' }).click();
+  };
+  await updateTuner();
+  await button('Keep my edits').waitFor();
+  assert.deepEqual(await diff.allTextContents(), ['7', '4']);
+  assert.deepEqual(liveWrites, [['1'.repeat(32), 4]]);
+  await button('Keep my edits').click();
+  assert.equal(await streams.inputValue(), '4');
+  await button('M3U · Second').click();
+  assert.equal(await streams.inputValue(), '2');
+  await button('M3U · First').click();
+  assert.equal(await streams.inputValue(), '4');
+  assert.equal(await button('Apply changes').count(), 0);
+  assert.doesNotMatch(await page.locator('.admin-panel').textContent(), /private-value/);
+  await updateTuner();
+  await page.getByText('Source saved.', { exact: true }).waitFor();
+  await page.locator('.admin-save-bar').waitFor({ state: 'detached' });
+  assert.deepEqual(liveWrites, [['1'.repeat(32), 4], ['1'.repeat(32), 4]]);
+  assert.deepEqual(tuners.map(row => [row.FriendlyName, row.TunerCount]), [['Second', 2], ['First', 4]]);
 }
 
 test('administrator API keys create backups through the native route and surface rejected volumes', async t => {
