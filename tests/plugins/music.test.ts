@@ -104,6 +104,7 @@ for (const { name, connect } of sources) {
     const queries: URL[] = [], reports: { path: string; body: Record<string, unknown> }[] = [];
     let response: 'direct' | 'transcode' | 'foreign' = 'direct';
     let expectedEncoderStart = 33125678;
+    let expectedRate = 128000;
     const client = await connect({ address: 'https://music.example/base', username: 'Listener', password: '' }, {
       locale: 'en-US', deviceId: 'music-device', appVersion: '1', storage: createScopedStorage(createMemoryBackend(), 'music', 'slot'),
       fetch: async (input, init) => {
@@ -152,7 +153,7 @@ for (const { name, connect } of sources) {
           const rate = profile.MusicStreamingTranscodingBitrate;
           if (rate !== undefined) {
             const plan = name === 'Emby' ? Object.fromEntries(params) : body;
-            assert.equal(rate, 128000);
+            assert.equal(rate, expectedRate);
             assert.equal(Number(plan.MaxStreamingBitrate), rate);
             assert.equal(Number(plan.StartTimeTicks), expectedEncoderStart);
             assert.equal(plan.MediaSourceId, alternate);
@@ -249,10 +250,16 @@ for (const { name, connect } of sources) {
     assert.equal(locked.timelineStartMs, 3312.5678);
     assert.equal(locked.qualities[0]?.id, 'original');
     await client.update!(locked.id, 'stop', 3.3125678, true);
-    for (const [duration, start] of [[16000, name === 'Emby' ? 6000 : 11000], [4750, 0]] as const) {
+    for (const [duration, rate, start] of [
+      [16000, 128000, name === 'Emby' ? 6000 : 11000],
+      [16000, 96000, name === 'Emby' ? 1000 : 11000],
+      [16000, 64000, name === 'Emby' ? 1000 : 11000],
+      [4750, 128000, 0], [4750, 96000, 0],
+    ] as const) {
       expectedEncoderStart = start * 10000;
+      expectedRate = rate;
       const at = duration - 1500;
-      const tail = await client.selectQuality!('mp3:128000', at, { ...selection, trackDurationMs: duration });
+      const tail = await client.selectQuality!('mp3:' + rate, at, { ...selection, trackDurationMs: duration });
       assert.equal(tail.timelineStartMs, start);
       await client.update!(tail.id, 'start', at / 1000, true);
       assert.equal(reports.at(-1)?.body.PositionTicks, at * 10000);

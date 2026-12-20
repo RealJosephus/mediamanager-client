@@ -133,7 +133,7 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
         if (pcm.readInt16LE(i) <= 0 && pcm.readInt16LE(i + 2) > 0) cycles++;
       t.diagnostic(JSON.stringify({ positionMs, start, rate, negotiated: Number(bitrate?.[1]), bytes: data.length, duration, cycles }));
       assert.equal(Number(bitrate?.[1]), rate);
-      const latestStart = kind === 'emby' ? rate <= 64000 ? 1000 : 6000 : 11000;
+      const latestStart = kind === 'emby' ? rate <= 96000 ? 1000 : 6000 : 11000;
       assert.equal(start, Math.min(latestStart, positionMs));
       assert.ok(start >= 0 && start <= positionMs);
       assert.ok(Math.abs(duration + start / 1000 - 16) < 0.15, 'MP3 duration ' + duration + ' at origin ' + start);
