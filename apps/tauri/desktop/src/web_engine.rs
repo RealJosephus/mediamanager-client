@@ -233,6 +233,10 @@ pub(super) enum Request {
         profile_id: String,
         id: String,
     },
+    OpenDownloadFolder {
+        profile_id: String,
+        id: String,
+    },
     DeleteDownload {
         profile_id: String,
         id: String,
@@ -1095,7 +1099,7 @@ impl SystemWebViewBackend {
                 let extensions = false;
                 return Ok(
                     json!({"downloadTargets": downloads::target_support(), "privateProfiles": true, "namedProfiles": named_stores(), "documentScripts": true, "dataRemoval": named_stores().then(data::capabilities), "webExtensions": extensions,
-                        "hardwareAcceleration": cfg!(target_os = "linux"), "inlineVideo": inline, "menuClip": true,
+                        "hardwareAcceleration": cfg!(target_os = "linux"), "inlineVideo": inline, "menuClip": true, "downloadFolder": true,
                         "pageTools": ["print", "screenshot", "devtools"], "privateWindows": true, "privateWindow": tools::private_window()}),
                 );
             }
@@ -1484,6 +1488,10 @@ impl SystemWebViewBackend {
                 if let Some(items) = self.transfers.get(&profile_id) {
                     items.forget(&id)?;
                 }
+            }
+            OpenDownloadFolder { profile_id, id } => {
+                let root = downloads::directory(window, &self.key(&profile_id)?)?;
+                tools::open_folder(&downloads::folder(&root, &id)?)?;
             }
             PlayDownload { profile_id, id } => {
                 let root = downloads::directory(window, &self.key(&profile_id)?)?;

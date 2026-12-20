@@ -306,8 +306,9 @@ export function useRecordReturn(snapshot: WorkspaceSnapshot | undefined, panel: 
   return { results, remember };
 }
 
-export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
+export function BrowserRecords({ kind, snapshot, panel, run, navigation, openFolder }: {
   kind: 'history' | 'bookmarks' | 'downloads'; snapshot: WorkspaceSnapshot; panel: Panel; run: Execute;
+  openFolder?(profileId: string, id: string): void;
   navigation: ReturnType<typeof useRecordReturn>;
 }) {
   const { formatLocale, hourCycle } = useDeviceFormats();
@@ -344,13 +345,21 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
         lastDay = date;
         const url = visit?.url ?? bookmark?.url;
         const fileActions = row.actions.filter(action => action.download && action.download.operation !== 'delete');
-        const open = fileActions[0] ?? row.actions.find(action => action.id === 'go' || action.id === 'open');
+        const reveal: WorkspaceAction | undefined = openFolder && file?.status === 'completed' && file.profileId === snapshot.activeProfileId
+          ? { id: 'openDownloadFolder', label: t('player:openFolder'), icon: 'folder' } : undefined;
+        const open = fileActions[0] ?? row.actions.find(action => action.id === 'go' || action.id === 'open') ?? reveal;
         const media = open?.download?.operation;
-        const mediaLabel = open?.download && recordAction(open).label;
+        const mediaLabel = file && open ? recordAction(open).label : undefined;
         const other = row.actions.filter(action => action !== open && !fileActions.includes(action));
+        if (reveal) other.unshift(reveal);
         const actions = url ? [...linkActions(snapshot, url, bookmark?.id, visit?.id).slice(0, bookmark ? 2 : 3), ...other] : other;
+        const execute: Execute = action => {
+          if (file && action === reveal) return openFolder?.(file.profileId, file.id);
+          if (action.id === 'edit') navigation.remember(row.key, index);
+          return records.execute(action);
+        };
         const labelId = file ? listId + '-' + index : undefined;
-        const fileIcon = media === 'read' ? 'book-open' : downloading ? 'download' : problem ? 'warning' : 'file';
+        const fileIcon = media === 'read' ? 'book-open' : downloading ? 'download' : problem ? 'warning' : reveal ? 'folder' : 'file';
         const rowClass = file ? 'record-open media-file-open' : 'record-open';
         const folderName = !folder && bookmark?.folder;
         const text = file ? <>
@@ -372,14 +381,11 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
         return <Fragment key={row.key}>
           {heading && <h3>{heading}</h3>}
           <RecordMenu className="browser-record" name={row.title} swipe={url ? snapshot.controls?.chrome?.linkMenu?.delete : undefined}
-            actions={actions} run={action => {
-              if (action.id === 'edit') navigation.remember(row.key, index);
-              return records.execute(action);
-            }}
+            actions={actions} run={execute}
             onFocus={() => records.remember(row.key, index)}>
             {open ? <button className={rowClass} type="button" disabled={open.disabled}
               aria-label={mediaLabel} aria-description={url} aria-describedby={labelId}
-              title={[mediaLabel, row.title, row.detail].filter(Boolean).join('\n')} {...browserLink(actions, run, recordClick(open, run))}>
+              title={[mediaLabel, row.title, row.detail].filter(Boolean).join('\n')} {...browserLink(actions, run, recordClick(open, execute))}>
               {text}
             </button> : <div className={rowClass} data-error={problem || undefined} title={[row.title, row.detail].filter(Boolean).join('\n')}>{text}</div>}
             {fileActions.slice(1).map(action => {

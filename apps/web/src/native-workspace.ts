@@ -108,7 +108,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
   if (!entries.length) return;
   const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean; privateWindow?: boolean; privateWindows?: boolean;
     pageTools?: PageTool[]; downloadTargets?: 'same-origin' | 'http'; dataRemoval?: WebDataRemoval; documentScripts?: boolean; webExtensions?: boolean; webHeadset?: boolean; webDepth?: boolean;
-    hardwareAcceleration?: boolean; inlineVideo?: boolean; menuClip?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
+    hardwareAcceleration?: boolean; inlineVideo?: boolean; menuClip?: boolean; downloadFolder?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
     .catch(() => undefined);
   const options = { availableHostCapabilities: new Set<'webEngine'>(capabilities ? ['webEngine'] : []),
     fetchSource: (base: string, pluginId: string): SourceFetch => async input => {
@@ -237,6 +237,11 @@ export async function nativeWorkspaces(host: LibraryHost) {
         signal.throwIfAborted();
         let visible: string | undefined;
         let clipped: string | undefined;
+        const downloadOwner = (profileId: string, id: string) => {
+          signal.throwIfAborted();
+          if (!stage || !engine?.ownsProfile(profileId) || !/^[0-9a-f]{32}$/.test(id)) throw Error('Invalid download');
+          return { stage, engine };
+        };
         return {
           session,
           liveMenus: !!stage && pluginId === browser() && capabilities?.menuClip === true,
@@ -331,8 +336,12 @@ export async function nativeWorkspaces(host: LibraryHost) {
               if (video.target(tabId) === target) video.frames.close(tabId);
             } };
           },
+          openDownloadFolder: capabilities?.downloadFolder && pluginId === browser() ? async (profileId: string, id: string) => {
+            const { stage } = downloadOwner(profileId, id);
+            await stage.request<void>({ operation: 'openDownloadFolder', profileId, id });
+          } : undefined,
           async download(profileId: string, id: string, operation: 'play' | 'read' | 'delete') {
-            if (!stage || !engine?.ownsProfile(profileId) || !/^[0-9a-f]{32}$/.test(id)) throw Error('Invalid download');
+            const { stage, engine } = downloadOwner(profileId, id);
             if (operation === 'read') {
               const files = await engine.controller.downloadFiles?.(profileId, [id]);
               const file = files?.find(row => row.id === id);

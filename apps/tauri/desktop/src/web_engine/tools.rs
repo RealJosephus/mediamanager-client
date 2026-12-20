@@ -1,6 +1,7 @@
 //! Actions initiated by the trusted browser chrome on the visible child view.
 use super::{Reply, WebView, data::Sender, error, json};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use std::process::Command;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,7 +20,7 @@ pub(super) fn private_window() -> bool {
 pub(super) fn open_private_window() -> Result<(), String> {
     // Each process owns one player and one native web stage. An independent
     // window therefore never hibernates the opener or takes over its tabs.
-    let mut command = std::process::Command::new(std::env::current_exe().map_err(error)?);
+    let mut command = Command::new(std::env::current_exe().map_err(error)?);
     command.arg("--private-browser");
     if std::env::args_os()
         .skip(1)
@@ -27,6 +28,24 @@ pub(super) fn open_private_window() -> Result<(), String> {
     {
         command.arg("--software-gpu");
     }
+    launch(&mut command)
+}
+
+pub(super) fn open_folder(folder: &std::path::Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let manager = std::env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .filter(|root| root.is_absolute())
+        .ok_or("File manager unavailable")?
+        .join("explorer.exe");
+    #[cfg(target_os = "macos")]
+    let manager = "/usr/bin/open";
+    #[cfg(target_os = "linux")]
+    let manager = "xdg-open";
+    launch(Command::new(manager).arg(folder))
+}
+
+fn launch(command: &mut Command) -> Result<(), String> {
     let mut child = command.spawn().map_err(error)?;
     std::thread::spawn(move || {
         let _ = child.wait();

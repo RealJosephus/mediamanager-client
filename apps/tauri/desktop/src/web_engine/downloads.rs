@@ -447,6 +447,16 @@ impl Transfers {
     }
 }
 
+// The file manager receives only the parent of a verified, finished transfer.
+pub(super) fn folder(root: &Path, id: &str) -> Result<PathBuf, String> {
+    let file = resolve(root, id, false)?;
+    let parent = file.parent().ok_or("Invalid download directory")?;
+    if !parent.is_absolute() {
+        return Err("Invalid download directory".into());
+    }
+    Ok(parent.to_owned())
+}
+
 pub(super) fn resolve(root: &Path, id: &str, media_only: bool) -> Result<PathBuf, String> {
     if !key_valid(id) {
         return Err("Invalid download handle".into());
@@ -455,7 +465,10 @@ pub(super) fn resolve(root: &Path, id: &str, media_only: bool) -> Result<PathBuf
     if !dir.symlink_metadata().map_err(error)?.is_dir() {
         return Err("Invalid download directory".into());
     }
-    let mut entries = fs::read_dir(&dir).map_err(error)?;
+    // Finder may leave view metadata behind after the folder is opened.
+    let mut entries = fs::read_dir(&dir)
+        .map_err(error)?
+        .filter(|entry| !entry.as_ref().is_ok_and(|e| e.file_name() == ".DS_Store"));
     let file = entries.next().ok_or("Download missing")?.map_err(error)?;
     let path = file.path();
     if entries.next().is_some()
@@ -471,6 +484,24 @@ pub(super) fn resolve(root: &Path, id: &str, media_only: bool) -> Result<PathBuf
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_requires_a_finished_transfer_in_the_original_profile() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let id = Uuid::new_v4().simple().to_string();
+        let dir = root.join(&id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("incoming.part"), [1]).unwrap();
+        assert!(folder(&root, &id).is_err());
+        fs::rename(dir.join("incoming.part"), dir.join("archive.zip")).unwrap();
+        fs::write(dir.join(".DS_Store"), []).unwrap();
+        assert_eq!(folder(&root, &id).unwrap(), dir);
+        assert!(folder(&root.join("other"), &id).is_err());
+        assert!(folder(&root, "../other").is_err());
+        fs::write(dir.join("unexpected.txt"), []).unwrap();
+        assert!(folder(&root, &id).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn reads_only_bounded_slices_from_completed_books_in_the_original_profile() {

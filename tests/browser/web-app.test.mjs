@@ -3543,7 +3543,7 @@ function childShortcut(page, tabId, key, modifiers = {}) {
   }, { tabId, key, ...modifiers });
 }
 
-async function openNativeWorkspace(t, visits = 0, { hasTouch = false, transfers } = {}) {
+async function openNativeWorkspace(t, visits = 0, { hasTouch = false, transfers, downloadFolder = false } = {}) {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
@@ -3553,7 +3553,7 @@ async function openNativeWorkspace(t, visits = 0, { hasTouch = false, transfers 
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const protectedPdf = await readFile(new URL('./fixtures/password-protected.pdf', import.meta.url));
-  await page.addInitScript(({ encoded, visits, transfers }) => {
+  await page.addInitScript(({ encoded, visits, transfers, downloadFolder }) => {
     window.transfers = transfers;
     const pdf = atob(encoded);
     const book = { id: '2'.repeat(32), profileId: 'default', fileName: 'Sample.pdf', receivedBytes: pdf.length,
@@ -3581,7 +3581,7 @@ async function openNativeWorkspace(t, visits = 0, { hasTouch = false, transfers 
       entries.push(r);
       switch (r.operation) {
         case 'capabilities': return { namedProfiles: true, privateProfiles: false, documentScripts: true, downloadTargets: 'http', webHeadset: true, menuClip: true,
-          pageTools: ['print', 'screenshot', 'devtools'] };
+          downloadFolder, pageTools: ['print', 'screenshot', 'devtools'] };
         case 'menuClip':
           if (!window.liveMenus) throw Error('Clipping unavailable');
           return;
@@ -3626,12 +3626,15 @@ async function openNativeWorkspace(t, visits = 0, { hasTouch = false, transfers 
         }
         case 'close': pages.delete(r.tabId); return;
         case 'playDownload': title = 'Sample.mp4'; return;
+        case 'openDownloadFolder':
+          if (!downloadFolder || window.folderUnavailable) throw Error('Folder unavailable');
+          return;
         case 'downloads': return window.transfers ?? [{ id: '1'.repeat(32), profileId: 'default', fileName: 'Sample.mp4', receivedBytes: 1200,
           status: 'completed', playableInClient: true, url: 'https://downloads.test/Sample.mp4' }, book];
         case 'shutdown': pages.clear(); return;
       }
     } };
-  }, { encoded: protectedPdf.toString('base64'), visits, transfers });
+  }, { encoded: protectedPdf.toString('base64'), visits, transfers, downloadFolder });
   // Tauri adds a nonce to the static styles before the native WebView loads the app.
   await page.route(/\/\?native$/, async route => {
     const response = await route.fetch();
@@ -4241,6 +4244,45 @@ test('browser surfaces live downloads and keeps the selected record as progress 
   await toolbar.waitFor({ state: 'detached' });
   await button('More').click();
   await button('Downloads (3)').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('desktop browser opens only completed download folders by profile and handle', async t => {
+  const file = { profileId: 'default', status: 'completed', receivedBytes: 1200, playableInClient: false, url: 'https://media.test/files' };
+  const transfers = [
+    { ...file, id: 'a'.repeat(32), fileName: 'Archive.zip' },
+    { ...file, id: 'b'.repeat(32), fileName: 'Movie.mp4', playableInClient: true },
+    { ...file, id: 'c'.repeat(32), fileName: 'Gone.zip', status: 'missing' },
+  ];
+  const { page, button, errors } = await openNativeWorkspace(t, 0, { transfers, downloadFolder: true });
+  await page.setViewportSize({ width: 1200, height: 720 });
+  await page.keyboard.press('Control+j');
+  const folder = button('Open folder');
+  await folder.waitFor();
+  assert.ok((await folder.textContent()).includes('Archive.zip'));
+  await folder.press('Enter');
+  await page.waitForFunction(() => window.operations.some(op => op.operation === 'openDownloadFolder'));
+  const play = button('Play in player');
+  await play.press('Shift+F10');
+  const movie = page.getByRole('dialog', { name: 'Movie.mp4', exact: true });
+  await movie.getByRole('button', { name: 'Open folder' }).click();
+  await page.waitForFunction(() => window.operations.filter(op => op.operation === 'openDownloadFolder').length === 2);
+  const requests = await page.evaluate(() => window.operations.filter(op =>
+    ['openDownloadFolder', 'playDownload', 'deleteDownload', 'forgetDownload'].includes(op.operation)));
+  assert.deepEqual(requests, transfers.slice(0, 2).map(({ id, profileId }) => ({ operation: 'openDownloadFolder', id, profileId })));
+  await page.locator('.browser-record').filter({ hasText: 'Gone.zip' }).getByRole('button').click();
+  const missing = page.getByRole('dialog', { name: 'Gone.zip', exact: true });
+  await missing.getByRole('button', { name: 'Remove from list' }).waitFor();
+  assert.equal(await missing.getByRole('button').count(), 1);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => { window.folderUnavailable = true; });
+  await folder.click();
+  await page.getByRole('alert').getByText('The download could not be opened or updated.').waitFor();
+  await play.click();
+  await page.getByRole('alertdialog').getByText('Movie.mp4', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await play.and(page.locator(':focus')).waitFor();
+  assert.equal(await page.getByRole('alert').count(), 0);
   assert.deepEqual(errors, []);
 });
 
@@ -4995,6 +5037,7 @@ test('native workspace covers a playing tab and restores its downloads after an 
   await fileActions.click();
   const fileMenu = page.getByRole('dialog', { name: 'Sample.mp4', exact: true });
   await fileMenu.locator('.anchored-popover-head').getByText('Sample.mp4', { exact: true }).waitFor();
+  assert.equal(await fileMenu.getByRole('button', { name: 'Open folder' }).count(), 0);
   await fileMenu.locator('button[data-danger]').waitFor();
   await page.keyboard.press('Escape');
   assert.ok(await fileActions.evaluate(node => node.matches(':focus')));

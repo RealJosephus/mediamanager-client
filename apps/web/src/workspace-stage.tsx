@@ -313,6 +313,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
       setConfirm({ action: { id: action.id, payload: action.payload, pageDownload: transfer,
         label: localText('workspace:download'), confirmation: localText('workspace:downloadQuestion') }, data });
     } else if (action.download) {
+      setError('');
       if (action.download.operation !== 'delete') opener.current = document.activeElement as HTMLElement | null;
       setConfirm({ action: { id: action.id, payload: action.payload, download: action.download, ...recordAction(action) }, data });
     } else if (action.confirmation) {
@@ -396,12 +397,21 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
   const records = chrome?.mode === 'browser' &&
     (chrome.activeSheet === 'history' || chrome.activeSheet === 'bookmarks' || chrome.activeSheet === 'downloads') ? chrome.activeSheet : undefined;
   const recordNavigation = useRecordReturn(snapshot, panel);
+  const active = owner.current;
+  const openFolder = active?.openDownloadFolder;
   const commands = panel?.scriptImport && tabId && snapshot && !tab?.sleeping && !suspended
     ? owner.current?.scriptCommands?.(snapshot.activeProfileId, tabId) : undefined;
   const panelBody = panel && (chrome?.activeSheet === 'privacy' && panel.removal ?
     <ClearBrowsingData panel={panel} key={snapshot?.activeProfileId} run={run} /> : chrome?.activeSheet === 'shields' && panel.filterLists ?
     <WorkspaceFilters panel={panel} run={run} /> : records && snapshot ?
     <BrowserRecords key={records + ':' + snapshot.activeProfileId} kind={records} snapshot={snapshot} panel={panel} run={run}
+      openFolder={openFolder && ((profileId, id) => {
+        if (profileId !== snapshot.activeProfileId) return;
+        setError('');
+        void openFolder(profileId, id).catch(() => {
+          if (owner.current === active) setError(localText('library:downloadError'));
+        });
+      })}
       navigation={recordNavigation} /> : <>
     {!!commands?.length && <section className="script-commands">
       <h3>{localText('workspace:scriptCommands')}</h3>
