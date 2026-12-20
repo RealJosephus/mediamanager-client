@@ -68,9 +68,10 @@ const LibrarySyncPlay = lazy(() => import('./library-sync-play'));
 
 const rowId = (entry: { id: string }) => entry.id;
 
-function browseResult<T extends { entries: readonly { id: string }[]; slotId?: string }>(current: T | undefined, result: T, offset: number) {
-  if (!offset || !current || current.slotId !== result.slotId) return result;
-  return { ...result, entries: appendEntries(current.entries, result.entries, rowId) };
+type Loaded<T> = T & { pageCount?: number };
+function browseResult<T extends { entries: readonly { id: string }[]; slotId?: string }>(current: Loaded<T> | undefined, result: T, offset: number) {
+  if (!offset || !current || current.slotId !== result.slotId) return { ...result, pageCount: 1 };
+  return { ...result, entries: appendEntries(current.entries, result.entries, rowId), pageCount: (current.pageCount ?? 1) + 1 };
 }
 
 async function readSeries(worker: Source, id: string, slot?: string, requested?: { id?: string; number?: number }) {
@@ -171,7 +172,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const [draft, setDraft] = useState(''), [search, setSearch] = useState('');
   const [seriesDraft, setSeriesDraft] = useState(''), [seriesSearch, setSeriesSearch] = useState('');
   const [bookDraft, setBookDraft] = useState(''), [bookSearch, setBookSearch] = useState('');
-  const [bookPage, setBookPage] = useState<LibraryPage & { slotId: string }>();
+  const [bookPage, setBookPage] = useState<Loaded<LibraryPage & { slotId: string }>>();
   const [book, setBook] = useState<LibraryBook>();
   const [photosOpen, setPhotosOpen] = useState(false);
   const [canStoreDownloads, setCanStoreDownloads] = useState(false);
@@ -184,9 +185,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const [liveTarget, setLiveTarget] = useState<CatalogCard>();
   const [musicOpen, setMusicOpen] = useState(false);
   const musicPriority = usePlaybackPriority();
-  const [page, setPage] = useState<LibraryPage>();
-  const [seriesPage, setSeriesPage] = useState<LibrarySeriesPage>();
-  const [nextUpPage, setNextUpPage] = useState<LibraryNextUpPage>();
+  const [page, setPage] = useState<Loaded<LibraryPage>>();
+  const [seriesPage, setSeriesPage] = useState<Loaded<LibrarySeriesPage>>();
+  const [nextUpPage, setNextUpPage] = useState<Loaded<LibraryNextUpPage>>();
   const [mergedPage, setMergedPage] = useState<MergedBrowseResult>();
   const [activeMergedEntry, setActiveMergedEntry] = useState<MergedCatalogEntry>();
   const [metadataOnlyItem, setMetadataOnlyItem] = useState<MergedCatalogEntry>();
@@ -349,8 +350,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const mergedView = (mergedMode || discovery) && (section === 'movies' || section === 'shows');
   const scopedSlotId = (section === 'books' ? bookPage?.slotId : section === 'shows' ? series?.slotId : undefined) ?? activeSlotId;
   const showId = series?.id;
-  const visibleRows = (mergedView ? mergedPage : section === 'shows' ? seriesPage : section === 'books' ? bookPage
-    : section === 'nextUp' ? nextUpPage : page)?.entries.length ?? 0;
+  const visiblePages = (section === 'shows' ? seriesPage : section === 'books' ? bookPage
+    : section === 'nextUp' ? nextUpPage : page)?.pageCount ?? 1;
+  const loadedSources = mergedPage?.loaded;
 
   useEffect(() => {
     let active = true;
@@ -475,24 +477,25 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         const domain = section === 'shows' ? 'series' : 'movie';
         const term = domain === 'series' ? seriesSearch : search;
         const order = discovery ? (domain === 'movie' ? discoveryOrder : seriesOrder).value : undefined;
-        let result = await worker.call('browseMerged', domain, term, { discoverySlotId, discoveryOrder: order });
-        while (active && result.cursor && result.entries.length < visibleRows) {
-          result = await worker.call('browseMerged', domain, term, { discoverySlotId, discoveryOrder: order, cursor: result.cursor });
+        const options = { discoverySlotId, discoveryOrder: order, refresh: loadedSources };
+        let result = await worker.call('browseMerged', domain, term, options);
+        while (active && result.cursor && result.refreshing) {
+          result = await worker.call('browseMerged', domain, term, { ...options, cursor: result.cursor });
         }
         if (active) setMergedPage(result);
       } else if (section === 'books') {
         if (!scopedSlotId) return;
-        const result = await refreshVisiblePages(offset => worker.call('browseBooks', bookSearch, offset, scopedSlotId), rowId, visibleRows, cancelled);
+        const result = await refreshVisiblePages(offset => worker.call('browseBooks', bookSearch, offset, scopedSlotId), rowId, visiblePages, cancelled);
         if (active) setBookPage({ ...result, slotId: scopedSlotId });
       } else if (section === 'nextUp') {
-        const result = await refreshVisiblePages(offset => worker.call('nextUp', offset, scopedSlotId), rowId, visibleRows, cancelled);
+        const result = await refreshVisiblePages(offset => worker.call('nextUp', offset, scopedSlotId), rowId, visiblePages, cancelled);
         if (active) setNextUpPage(result);
       } else if (section === 'shows') {
-        const result = await refreshVisiblePages(offset => worker.call('browseSeries', seriesSearch, offset, scopedSlotId), rowId, visibleRows, cancelled);
+        const result = await refreshVisiblePages(offset => worker.call('browseSeries', seriesSearch, offset, scopedSlotId), rowId, visiblePages, cancelled);
         if (active) setSeriesPage(result);
       } else {
         const query = section === 'resume' ? '' : search;
-        const result = await refreshVisiblePages(offset => worker.call('browse', query, offset, section === 'resume', scopedSlotId), rowId, visibleRows, cancelled);
+        const result = await refreshVisiblePages(offset => worker.call('browse', query, offset, section === 'resume', scopedSlotId), rowId, visiblePages, cancelled);
         if (active) setPage(result);
       }
     }
@@ -511,7 +514,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     }, 350);
     return () => { active = false; clearTimeout(timer); };
   }, [foreground, visible, busy, movie, book, photosOpen, liveOpen, musicOpen, groupSlotId, downloadSlotId, metadataOnlyItem, invalidated, mergedView, scopedSlotId, showId, section, seasonId,
-    search, seriesSearch, bookSearch, visibleRows, mergedMode, activeSlotId, discoverySlotId]);
+    search, seriesSearch, bookSearch, visiblePages, loadedSources, mergedMode, activeSlotId, discoverySlotId]);
 
 
   useEffect(() => {
@@ -1032,8 +1035,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   function dismissDetail() {
     return run(async active => {
       await release.current?.();
-      if (section === 'resume') return { resume: await active.call('browse', '', 0, true, activeSlotId).catch(() => undefined) };
-      if (section === 'nextUp') return { next: await active.call('nextUp', 0, activeSlotId).catch(() => undefined) };
+      if (section === 'resume') return { resume: await refreshVisiblePages(offset =>
+        active.call('browse', '', offset, true, activeSlotId), rowId, visiblePages, () => active !== source.current).catch(() => undefined) };
+      if (section === 'nextUp') return { next: await refreshVisiblePages(offset =>
+        active.call('nextUp', offset, activeSlotId), rowId, visiblePages, () => active !== source.current).catch(() => undefined) };
     }, refreshed => {
       clearDetail();
       if (refreshed?.resume) setPage(refreshed.resume);

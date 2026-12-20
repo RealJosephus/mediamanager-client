@@ -83,6 +83,7 @@ export function mediaCategories(entries: readonly CatalogCard[], views: readonly
 export interface HomePage {
   entries: readonly SourceMediaCard[];
   next: number | null;
+  pageCount?: number;
   pending?: boolean;
   failed?: string;
 }
@@ -256,6 +257,30 @@ export function appendCards(existing: readonly SourceMediaCard[], incoming: Sour
   return { ...incoming, entries: appendEntries(existing, incoming.entries, cardVersionKey) };
 }
 
+/** Revisit exactly the pages the user opened. A page may be empty after
+ * filtering, or contain only editions returned on the previous page. */
+export async function refreshVisiblePages<T>(
+  read: (offset: number, remaining: number) => Promise<{
+    entries: readonly T[]; next: number | null; total?: number; start?: number; alphabet?: SourceCardPage['alphabet'];
+  }>,
+  key: (entry: T) => string, pages: number, cancelled: () => boolean, offset = 0, until?: number,
+) {
+  const entries = new Map<string, T>();
+  let start = offset;
+  for (let pageCount = 1; ; pageCount++) {
+    const page = await read(offset, pages - pageCount + 1);
+    if (pageCount === 1) start = page.start ?? offset;
+    const before = entries.size;
+    for (const entry of page.entries) entries.set(key(entry), entry);
+    checkNextPage(page.next, page.start ?? offset);
+    if (cancelled() || page.next === null || pageCount >= pages || until !== undefined && page.next >= until) {
+      return { entries: [...entries.values()], next: page.next, total: page.total, start, alphabet: page.alphabet,
+        pageCount, manualMore: page.next !== null && before === entries.size };
+    }
+    offset = page.next;
+  }
+}
+
 type Load = { model?: OrderedPresentation; error?: { code: string; revision: string }; structure?: SourceHomeView[] };
 type HomeState = { scope: string; accounts: Map<string, Load>; pages: Map<string, HomePage> };
 
@@ -380,7 +405,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
 
   function fetchSource(source: HomeSectionSource, revalidate = false) {
     if (!client || refreshing.current.has(source.slot.slotId) || requests.current.has(source.key)) return;
-    const previous = current.pages.get(source.key);
+    const previous = currentRef.current.pages.get(source.key);
     if (!revalidate && (previous?.pending || previous && previous.next === null && !previous.failed)) return;
     const offset = revalidate ? 0 : (previous?.next ?? 0);
     const id = epoch.current, active = requests.current;
@@ -397,16 +422,19 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
       });
     }
     const entries = previous?.entries ?? [];
-    if (!revalidate || !entries.length) publish({ entries, next: offset, pending: true });
-    void client.fetchPage(source.slot.slotId, source.model.revision, source.section.id, offset, source.order, source.descending)
-      .then(page => publish(revalidate ? page : appendCards(entries, page)),
+    const count = previous?.pageCount ?? 0;
+    if (!revalidate || !entries.length) publish({ entries, next: offset, pending: true, pageCount: count });
+    const cancelled = () => epoch.current !== id || currentRef.current.accounts.get(source.slot.slotId)?.model?.revision !== source.model.revision;
+    const read = (start: number) => client.fetchPage(source.slot.slotId, source.model.revision, source.section.id, start, source.order, source.descending);
+    void refreshVisiblePages(read, cardVersionKey, revalidate ? Math.max(1, count) : 1, cancelled, offset)
+      .then(page => publish(revalidate ? page : { ...appendCards(entries, page), pageCount: count + 1 }),
         error => {
           if (revalidate && entries.length) {
             const err = reason(error);
             if (err === 'unauthorized' || err === 'forbidden' || err === 'configuration-changed') publish({ entries, next: offset, failed: err });
             return;
           }
-          publish({ entries, next: offset, failed: reason(error) });
+          publish({ entries, next: offset, failed: reason(error), pageCount: count });
         })
       .finally(() => {
         active.delete(source.key);

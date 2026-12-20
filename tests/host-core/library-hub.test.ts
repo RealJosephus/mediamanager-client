@@ -1128,6 +1128,26 @@ test('merged windows page each plugin independently and reassess provider confli
   const changed = await hub.browseMerged('movie', 'another query', { cursor: first.cursor });
   assert.deepEqual(changed.entries, first.entries);
   assert.deepEqual(reads, { discovery: [0, 20, 0], home: [0, 100, 200, 200, 0], guest: [0, 7, 7, 7, 14, 0] });
+
+  // The guest failed after one page in the original window. A background
+  // refresh must not visit its newly available second page without a user action.
+  const refresh = structuredClone(last.loaded);
+  const reopened = await hub.browseMerged('movie', '', { refresh });
+  assert.ok(reopened.refreshing);
+  const middle = await hub.browseMerged('movie', '', { refresh, cursor: reopened.cursor });
+  assert.ok(middle.refreshing);
+  const restored = await hub.browseMerged('movie', '', { refresh, cursor: middle.cursor });
+  assert.equal(restored.refreshing, false);
+  assert.deepEqual(restored.entries, last.entries);
+  assert.equal(restored.nextOffset, 7);
+  assert.deepEqual(reads.guest!.slice(6), [0]);
+  assert.deepEqual(reads.home!.slice(5), [0, 100, 200]);
+  const more = await hub.browseMerged('movie', '', { cursor: restored.cursor });
+  assert.ok(more.entries.some(row => row.title === 'recovered'));
+  assert.deepEqual(reads.guest!.slice(6), [0, 7]);
+  const different = await hub.browseMerged('movie', 'another query', { refresh });
+  assert.equal(different.refreshing, undefined);
+  assert.deepEqual(different.entries, first.entries);
   await hub.signOut();
 });
 

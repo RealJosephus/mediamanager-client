@@ -1,7 +1,8 @@
 import { isMediaAddress, matchMediaLink, type MediaLinkRule, type SourceCardPage, type SourceCardShape, type SourceLibraryRequest, type SourceLibraryKind, type SourceLibrarySort, type SourceLibraryTab, type SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { message } from '@mediamanager/i18n';
-import { appendCards, artwork, cardKey, cardVersionKey, type AccountHome, type CatalogCard, type CatalogView, type HomeClient, type LibraryHome } from './home.ts';
+import { appendCards, artwork, cardKey, cardVersionKey, refreshVisiblePages, type AccountHome, type CatalogCard, type CatalogView, type HomeClient, type LibraryHome } from './home.ts';
+export { refreshVisiblePages } from './home.ts';
 import type { WorkSelection } from './video.ts';
 import { mergeCatalogCards, orderCatalogCards } from './catalog-merge.ts';
 import { orderKey, selectedOrder } from './library-orders.ts';
@@ -305,6 +306,8 @@ export function useCatalogControls(route: CatalogRoute, views: readonly CatalogV
 
 interface Cursor extends SourceCardPage {
   revision?: string;
+  pageCount?: number;
+  manualMore?: boolean;
   loading?: boolean;
   direction?: 'previous' | 'more';
   failed?: string;
@@ -320,30 +323,15 @@ interface Target extends AccountHome {
   tab?: SourceLibraryTab;
 }
 
-/** Providers may cap the page size. Replace the visible range together so later cards retain focus. */
-export async function refreshVisiblePages<T>(
-  read: (offset: number, remaining: number) => Promise<{ entries: readonly T[]; next: number | null; total?: number }>,
-  key: (entry: T) => string, rows: number, cancelled: () => boolean,
-) {
-  const entries = new Map<string, T>();
-  let offset = 0;
-  for (;;) {
-    const page = await read(offset, rows - entries.size);
-    for (const entry of page.entries) entries.set(key(entry), entry);
-    if (cancelled() || page.next === null || page.next <= offset || entries.size >= rows) {
-      return { entries: [...entries.values()], next: page.next, total: page.total };
-    }
-    offset = page.next;
-  }
-}
-
-export function acceptPage(cursor: Cursor | undefined, page: SourceCardPage, offset: number, previous: boolean): Cursor {
+export function acceptPage(cursor: Cursor | undefined, page: SourceCardPage & Pick<Cursor, 'pageCount' | 'manualMore'>, offset: number, previous: boolean): Cursor {
   const existing = cursor?.entries ?? [];
   const entries = previous ? appendCards(page.entries, { entries: existing, next: null }).entries : appendCards(existing, page).entries;
   const next = previous && cursor ? cursor.next : page.next;
   const start = previous || !cursor ? page.start ?? offset : cursor.start ?? 0;
   const stalled = !previous && next !== null && next <= offset && existing.length === entries.length ? (cursor?.stalled ?? 0) + 1 : 0;
   return { entries, start, next: next === null ? null : Math.max(next, offset), total: page.total,
+    pageCount: (cursor?.pageCount ?? 0) + (page.pageCount ?? 1),
+    manualMore: previous ? cursor?.manualMore : page.manualMore || next !== null && existing.length === entries.length,
     alphabet: page.alphabet, previous: page.alphabet === 'jump' && start > 0 ? start : undefined, stalled,
     failed: stalled >= 2 ? 'stalled' : undefined };
 }
@@ -397,11 +385,9 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     // scope and query. Only the new revision can replace them or finish a read.
     const changed = !!old && old.revision !== model.revision;
     const revalidate = refresh || changed;
-    const offset = revalidate ? (old?.previous ?? 0) : previous ? Math.max(0, (old?.previous ?? 0) - options.limit) : old ? old.next : 0;
+    const offset = revalidate ? (old?.start ?? 0) : previous ? Math.max(0, (old?.previous ?? 0) - options.limit) : old ? old.next : 0;
     const pending = inFlight.current;
     if (pending.get(id) === model.revision || offset === null || previous && !old?.previous) return;
-    const size = revalidate ? Math.max(options.limit, old?.entries.length ?? options.limit)
-      : previous ? old!.previous! - offset : options.limit;
     const cancelled = () => current.current !== active || !live.current || pending.get(id) !== model.revision;
     function put(value: Cursor) {
       if (cancelled()) return;
@@ -417,20 +403,23 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       // Keep the initiating control in place while its request is pending.
       put({ ...before, loading: true, direction: !old || old.failed ? undefined : previous ? 'previous' : 'more' });
     }
-    const search = (start: number, remaining: number) => client.searchCatalog(slotId, model.revision, {
+    const fetch = (start: number) => route.type === 'search' ? client.searchCatalog(slotId, model.revision, {
       group: options.group, excludeGroups: options.excludeGroups, text: target.identifier ?? options.text ?? '',
-      offset: start, limit: Math.min(800, Math.max(options.limit, remaining)),
-    });
-    const read = route.type === 'search'
-      ? revalidate && before.entries.length ? refreshVisiblePages(search, cardVersionKey, before.entries.length, cancelled) : search(offset, size)
-      : client.libraryPage(slotId, model.revision, { viewId: target.view!.id, tab: target.tab!, offset, limit: size,
+      offset: start, limit: options.limit,
+    }) : client.libraryPage(slotId, model.revision, { viewId: target.view!.id, tab: target.tab!, offset: start,
+        limit: previous ? old!.previous! - start : options.limit,
         parentId: route.type === 'library' ? route.parentId : undefined, sort: options.sort, descending: options.descending,
         filters: { ...options.filters, ...route.type === 'library' && route.filters },
-        letter: !old?.entries.length || old.alphabet === 'filter' ? options.letter : undefined });
+        letter: !old?.pageCount || old.alphabet === 'filter' ? options.letter : undefined });
+    const read = revalidate || previous
+      ? refreshVisiblePages(fetch, cardVersionKey, previous ? old!.previous! - offset : old?.pageCount ?? 1, cancelled,
+          offset, previous ? old?.previous : undefined)
+      : fetch(offset);
     void read.then(page => put(revalidate ? acceptPage(undefined, page, offset, false) : acceptPage(old, page, offset, previous)), error => {
-      if (revalidate && !changed && before.entries.length) return;
       const failed = error instanceof Error ? error.message : 'unavailable';
-      put(changed ? { entries: [], next: 0, failed } : { ...before, failed, retryPrevious: previous, loading: false });
+      const discard = changed || ['unauthorized', 'forbidden', 'configuration-changed'].includes(failed);
+      if (revalidate && !discard && before.entries.length) return;
+      put(discard ? { entries: [], next: 0, failed } : { ...before, failed, retryPrevious: previous, loading: false });
     }).finally(() => { if (pending.get(id) === model.revision) pending.delete(id); });
   }
   const sources = JSON.stringify(targets.map(item => [item.id, item.model.revision]));
@@ -501,6 +490,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     shuffle: () => shuffle(mixed ? undefined : { key, original: result.entries, entries: shuffled(result.entries) }),
     retry(target: Target) { request(target, pages.get(target.id)?.retryPrevious); },
     loadMore() { if (!mixed) result.more.forEach(item => request(item)); },
+    autoLoadMore() { if (!mixed) result.more.forEach(item => { if (!pages.get(item.id)?.manualMore) request(item); }); },
     loadPrevious() { result.previous.forEach(item => request(item, true)); },
     reload() { retry(value => value + 1); } };
 }

@@ -168,7 +168,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
         <FlashList ref={list} key={JSON.stringify([layout.count, shape, pages.key])} data={pages.entries} numColumns={layout.count}
           initialScrollIndex={pages.entries.length ? index : undefined} drawDistance={480} keyExtractor={cardKey}
           onViewableItemsChanged={({ viewableItems }) => { visible.current = viewableItems[0]?.key; }}
-          onEndReached={() => { if (!pages.mixed && !pages.pending.length) pages.loadMore(); }}
+          onEndReached={() => { if (!pages.mixed && !pages.pending.length) pages.autoLoadMore(); }}
           ListHeaderComponent={pages.showPrevious ? <Action label={t('library:previousPage')}
             pending={pages.loadingPrevious} press={pages.loadPrevious} /> : null}
           ListFooterComponent={pages.showMore ? <Action label={t('home:more')}

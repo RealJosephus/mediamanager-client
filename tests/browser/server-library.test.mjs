@@ -2968,6 +2968,34 @@ test('retrying a catalog page retains focus until new results arrive or the user
   }
 });
 
+test('a filtered search page keeps the next cursor available without crawling for a visible match', async t => {
+  const reads = [];
+  const { page } = await openSearchCatalog(t, { async readSearch(term, offset) {
+    reads.push([term, offset]);
+    return { Items: [{ Id: String(offset + 2).repeat(32), Name: term + ' feature',
+      Type: offset ? 'Movie' : 'Episode' }], TotalRecordCount: 2 };
+  } });
+  await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
+  await page.getByRole('searchbox').fill('Orbit');
+  const more = page.locator('.catalog-view .mm-load-button');
+  await more.waitFor();
+  await more.scrollIntoViewIfNeeded();
+  // Wait for delivery of a real intersection, then let React commit the resulting state.
+  await more.evaluate(button => new Promise(resolve => {
+    const observer = new IntersectionObserver(records => {
+      if (!records.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
+    observer.observe(button);
+  }));
+  assert.deepEqual(reads, [['Orbit', 0]]);
+  await more.click();
+  await page.locator('.catalog-view .card-link').filter({ hasText: 'Orbit feature' }).waitFor();
+  assert.deepEqual(reads, [['Orbit', 0], ['Orbit', 1]]);
+  assert.equal(await more.count(), 0);
+});
+
 test('search distinguishes folders and collections from films with the same title', async t => {
   const { page } = await openSearchCatalog(t, { async readSearch(term) {
     const items = ['Folder', 'Movie', 'BoxSet'].map((Type, index) => ({

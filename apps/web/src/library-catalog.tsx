@@ -346,7 +346,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     const end = next.current;
     if (!end || loading || pages.mixed || photo || !foreground) return;
     return observeIntersection(end, entry => {
-      if (entry.isIntersecting && end.getClientRects().length) pages.loadMore();
+      if (entry.isIntersecting && end.getClientRects().length) pages.autoLoadMore();
     }, { rootMargin: '0px 0px 300px' });
   }, [pages.entries.length, pages.key, loading, pages.mixed, pages.more.length, photo, foreground]);
   function rememberAnchor() {

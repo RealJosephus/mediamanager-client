@@ -161,12 +161,14 @@ export interface MergedCatalogEntry {
 // a later conflicting match can repartition an earlier group without data loss.
 export interface MergedBrowseCursor {
   scope: string;
-  sources: { entries: CatalogCandidate[]; next: number | null; failed: boolean; retryAt?: number }[];
+  sources: { entries: CatalogCandidate[]; next: number | null; failed: boolean; retryAt?: number; pageCount: number }[];
   retryOnly?: boolean;
 }
 
 export interface MergedBrowseResult {
   entries: MergedCatalogEntry[];
+  loaded: { scope: string; pages: number[] };
+  refreshing?: boolean;
   totalCountKnown: boolean;
   warnings: string[];
   nextOffset: number | null;
@@ -1993,6 +1995,7 @@ export function createLibraryHub(
       domain: 'movie' | 'series' | 'trending',
       search = '',
       browseOptions: { excludeUnreleased?: boolean; nowMs?: number; offset?: number; discoverySlotId?: string; cursor?: MergedBrowseCursor;
+        refresh?: MergedBrowseResult['loaded'];
         discoveryOrder?: import('@mediamanager/plugin-sdk').SourceDiscoveryOrder } = {},
     ): Promise<MergedBrowseResult> {
       const enabledRuntimes = priorityOrder
@@ -2011,37 +2014,42 @@ export function createLibraryHub(
       const scope = JSON.stringify([domain, search, discoverySlotId, discoveryOrder, metadataLocale, lockRevision,
         activeRuntimes.map(runtime => runtime.slot.slotId)]);
       const previous = browseOptions.cursor?.scope === scope ? browseOptions.cursor.sources : undefined;
+      const refresh = browseOptions.refresh?.scope === scope ? browseOptions.refresh.pages : undefined;
       const start = !browseOptions.cursor && typeof browseOptions.offset === 'number' && Number.isFinite(browseOptions.offset) && browseOptions.offset >= 0
         ? Math.floor(browseOptions.offset) : 0;
       const settled = await Promise.allSettled(activeRuntimes.map(async (runtime, index) => {
         const prior = previous?.[index];
+        // A shorter source can gain a new page since it was last visited. Leave
+        // it for explicit pagination even if another source needs more refreshes.
+        if (prior && refresh && prior.pageCount >= (refresh[index] ?? 1)) return prior;
         // Only an explicit retry can revisit a failed request. Successful sources keep
         // both their existing cards and the cursor for their next normal page.
         if (prior && (browseOptions.cursor?.retryOnly ? prior.retryAt === undefined : prior.next === null)) return prior;
         const offset = prior?.retryAt ?? prior?.next ?? start;
         const entries = new Map<string, CatalogCandidate>();
         if (domain === 'movie' && !runtime.session.browseMovies || domain === 'series' && !runtime.session.browseSeries) {
-          return { entries: [], next: null, failed: false };
+          return { entries: [], next: null, failed: false, pageCount: 0 };
         }
         const append = (entry: CatalogCandidate) => entries.set(entry.domain + '/' + entry.itemId, entry);
         prior?.entries.forEach(append);
         const page = domain === 'trending'
           ? await runtime.session.browseTrending?.(discoveryOrder === 'week' ? 'week' : 'day', offset, metadataLocale)
           : await catalogPage(runtime, domain, search, offset, false, discoveryOrder);
-        if (!page) return { entries: [], next: null, failed: false };
+        if (!page) return { entries: [], next: null, failed: false, pageCount: 0 };
         for (const entry of page.entries) {
           const type = domain === 'trending' ? 'domain' in entry && entry.domain : domain;
           if (type === 'movie' || type === 'series') append(videoCandidate(entry, type, runtime.slot));
         }
         const invalid = page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= offset);
-        return { entries: [...entries.values()], next: invalid ? null : page.next, failed: invalid };
+        return { entries: [...entries.values()], next: invalid ? null : page.next, failed: invalid, pageCount: (prior?.pageCount ?? 0) + 1 };
       }));
 
       if (activeRuntimes.some(runtime => runtimes.get(runtime.slot.slotId) !== runtime)) throw new Error('unavailable');
       const sources: MergedBrowseCursor['sources'] = settled.map((outcome, index) => {
         if (outcome.status === 'fulfilled') return outcome.value;
         const prior = previous?.[index];
-        return { entries: prior?.entries ?? [], next: null, failed: true, retryAt: prior?.retryAt ?? prior?.next ?? start };
+        return { entries: prior?.entries ?? [], next: null, failed: true, retryAt: prior?.retryAt ?? prior?.next ?? start,
+          pageCount: prior?.pageCount ?? 0 };
       });
       const warnings = sources.flatMap((source, i) => source.failed ? [activeRuntimes[i]!.slot.serverName] : []);
       const offsets = sources.flatMap(source => source.next === null ? [] : [source.next]);
@@ -2059,7 +2067,9 @@ export function createLibraryHub(
         nowMs: browseOptions.nowMs,
         locale: collatorLocale,
       });
-      return { entries: sorted, totalCountKnown: merged.totalCountKnown, warnings, nextOffset,
+      const loaded = { scope, pages: sources.map(source => source.pageCount) };
+      const refreshing = refresh?.some((count, i) => sources[i] && sources[i]!.next !== null && sources[i]!.pageCount < count);
+      return { entries: sorted, totalCountKnown: merged.totalCountKnown, warnings, nextOffset, loaded, refreshing,
         ...sources.some(source => source.retryAt !== undefined) && { retryCursor: { scope, sources, retryOnly: true } },
         ...nextOffset !== null && { cursor: { scope, sources } } };
     },
