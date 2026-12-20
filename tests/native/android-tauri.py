@@ -4,6 +4,7 @@ import shlex
 import subprocess
 import sys
 import time
+import traceback
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from pathlib import Path
@@ -512,6 +513,9 @@ try:
             verify_reader_playback(stage, record)
     print("The system screen reader stopped playback on both fresh and restored WebViews", flush=True)
 except Exception:
+    # Keep the triggering operation even if the device is no longer reachable
+    # for post-failure dumps or the final force-stop.
+    (output / "first-failure.txt").write_text(traceback.format_exc(), encoding="utf-8")
     (output / "memory-after-failure.txt").write_bytes(adb("shell", "cat", "/proc/meminfo"))
     (output / "storage.txt").write_bytes(adb("shell", "df", "-h", "/data", "/data/local/tmp"))
     (output / "failure.png").write_bytes(adb("exec-out", "screencap", "-p"))

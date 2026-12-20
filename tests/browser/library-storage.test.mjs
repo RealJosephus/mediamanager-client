@@ -1,4 +1,5 @@
 import { librarySettings, signOut } from './library-controls.mjs';
+import { observeStep } from './observe-step.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
@@ -106,8 +107,10 @@ for (const [engine, secure, backend] of [
       await page.getByLabel('Username').fill(['Alice', 'Bob', 'Draft'][index]);
       await page.getByLabel('Password').fill('library-fixture-password');
     }));
-    await Promise.all(pages.map(page => page.getByRole('button', { name: 'Sign in', exact: true }).click()));
-    await Promise.all(pages.map(page => librarySettings(page).waitFor()));
+    await observeStep(t, 'concurrent sign-in', forms, async () => {
+      await Promise.all(pages.map(page => page.getByRole('button', { name: 'Sign in', exact: true }).click()));
+      await Promise.all(pages.map(page => librarySettings(page).waitFor()));
+    }, () => ({ engine: engine.name(), backend, signIns: signIns.length, programsChecked, escaped }));
     assert.equal(signIns.length, 2);
     assert.equal(new Set(signIns.map(item => item.deviceId)).size, 2);
     if (draft) {

@@ -1,0 +1,45 @@
+// Capture progress without recording request URLs, headers, form inputs or user text.
+// Never retry navigation or UI actions here. In particular, a sign-in may have committed.
+function observe(page) {
+  const events = {};
+  const pending = new Set();
+  const handlers = new Map();
+  function count(key) { events[key] = (events[key] ?? 0) + 1; }
+  function listen(name, handler) {
+    handlers.set(name, handler);
+    page.on(name, handler);
+  }
+  for (const name of ['domcontentloaded', 'load', 'crash', 'close', 'pageerror', 'worker']) listen(name, () => count(name));
+  listen('request', request => pending.add(request));
+  listen('response', response => count(response.request().resourceType() + ':' + response.status()));
+  listen('requestfinished', request => pending.delete(request));
+  listen('requestfailed', request => { pending.delete(request); count(request.resourceType() + ':failed'); });
+  return {
+    async report() {
+      const stalled = [...pending].map(request => request.resourceType());
+      const documentState = await page.locator('body').evaluate(body => ({
+        ready: body.ownerDocument.readyState,
+        alerts: body.querySelectorAll('[role=alert]').length,
+        busy: body.querySelectorAll('[aria-busy=true]').length,
+        comments: body.querySelector('.danmaku-panel [role=switch]')?.getAttribute('aria-checked'),
+        commentStatus: !!body.querySelector('.danmaku-status [role=status]'),
+        canvas: !!body.querySelector('.danmaku-overlay canvas'),
+      }), undefined, { timeout: 1500 }).catch(() => null);
+      return { events, stalled, documentState };
+    },
+    close() { for (const [name, handler] of handlers) page.off(name, handler); },
+  };
+}
+
+export async function observeStep(t, stage, pages, operation, details = () => ({})) {
+  const observers = pages.map(observe);
+  try {
+    return await operation();
+  } catch (error) {
+    const reports = await Promise.all(observers.map(observer => observer.report()));
+    t.diagnostic(JSON.stringify({ stage, reports, ...details() }));
+    throw error;
+  } finally {
+    for (const observer of observers) observer.close();
+  }
+}

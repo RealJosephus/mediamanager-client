@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright';
+import { observeStep } from './observe-step.mjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 
 async function listen(t, server) {
@@ -100,7 +101,7 @@ test('WebKit displays cross-origin artwork even when the image variant has stale
   t.after(() => browser.close());
   const page = await browser.newPage({ locale: 'en-US' });
   const button = name => page.getByRole('button', { name, exact: true });
-  await page.goto(app);
+  await observeStep(t, 'open artwork library', [page], () => page.goto(app));
   await button('Media library').click();
   await page.getByLabel('Server URL').fill(media);
   await page.getByLabel('Username').fill('Viewer');

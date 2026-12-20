@@ -213,6 +213,16 @@ jobs:
             sed 's/^/- /' .test-output/tauri-android/reader-playback.txt >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$status"
+      - name: Collect host emulator diagnostics when phone playback fails
+        if: ${{ !cancelled() && steps.phone.outcome == 'failure' }}
+        run: |
+          mkdir -p .test-output
+          if [[ -f "$RUNNER_TEMP/emulator.log" ]]; then
+            # The guest log stream ends when QEMU exits. Keep host messages
+            # without publishing ADB or gRPC authentication material.
+            awk 'tolower($0) !~ /auth|key|token|password|credential|secret|jwt|bearer/' \
+              "$RUNNER_TEMP/emulator.log" > .test-output/android-emulator.log
+          fi
       - name: Upload phone playback diagnostics
         if: ${{ !cancelled() && steps.phone.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -228,6 +238,7 @@ jobs:
             .test-output/surface-apk/assets/spatial-captions.mkv
             .test-output/android-vulkan.json
             .test-output/android-codec-crash.log
+            .test-output/android-emulator.log
             .test-output/tauri-android/
           if-no-files-found: ignore
       - name: Switch a low-memory television between GPU and direct MediaCodec output

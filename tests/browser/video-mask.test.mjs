@@ -1,4 +1,5 @@
 import { openPanel, closePanel } from './playback-controls.mjs';
+import { observeStep } from './observe-step.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
@@ -138,8 +139,10 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
   const stage = page.locator('.stage'), panel = stage.locator('.danmaku-panel');
   const toggle = panel.getByRole('switch', { name: 'Keep comments off people' });
   await openPanel(page, 'comments');
-  await panel.getByRole('switch', { name: 'Show danmaku' }).click();
-  await stage.locator('.danmaku-overlay canvas').waitFor();
+  await observeStep(t, 'load local comments', [page], async () => {
+    await panel.getByRole('switch', { name: 'Show danmaku' }).click();
+    await stage.locator('.danmaku-overlay canvas').waitFor();
+  }, () => ({ engine: engine.name(), pageErrors: errors.length }));
   const assets = await readdir(join(dir, 'dist/assets'));
   const workerAsset = name => origin + '/assets/' + assets.find(file => file.startsWith(name + '-') && file.endsWith('.js'));
   if (engine !== chromium) {
