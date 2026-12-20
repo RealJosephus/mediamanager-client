@@ -26,7 +26,7 @@ import { backupAdmin } from './media-browser-backups.mjs';
  * save(id: string, part: 'Policy' | 'Configuration', record: Record<string, unknown>, values: Record<string, unknown>): Promise<void>
  * }} AccountEditor */
 /** @typedef {(path: string, options?: import('../plugin-sdk/src/index.ts').SourceRequestInit) => Promise<Response>} AdminRequest */
-/** @typedef {{document: unknown, commit(value: unknown): Promise<void>}} ConfigurationReview */
+/** @typedef {{document: unknown, commit(value: unknown): Promise<void>, write?: AdminRequest}} ConfigurationReview */
 /** @typedef {(path: string) => Promise<ConfigurationReview>} ReviewConfiguration */
 /**
  * @typedef {{

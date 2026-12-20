@@ -534,6 +534,32 @@ test('directory reviews and cache actions bind the inspected bytes and the insta
   assert.deepEqual(mutations, ['Plugins/example/Update']);
 });
 
+test('conditional live source writes bind the last read and cannot replay a stale action', async () => {
+  const tuner = { Id: id, Type: 'm3u', Url: 'https://secret.test/stream?token=hidden', TunerCount: 2 };
+  let version = 1;
+  const mutations: string[] = [];
+  const request = async (path: string, init?: RequestInit) => {
+    if (path === 'LiveTv/TunerHosts/Types') return Response.json([{ Id: 'm3u' }]);
+    const tag = '"' + String(version).repeat(64) + '"';
+    if (path === 'System/Configuration/livetv') return Response.json({ TunerHosts: [tuner], ListingProviders: [],
+      GuideDays: version }, { headers: { ETag: tag } });
+    assert.equal(new Headers(init?.headers).get('if-match'), tag);
+    mutations.push(init?.method + ' ' + path);
+    throw Object.assign(new Error('request'), { status: 412 });
+  };
+  const session = adminOperations(request, address, { reviewConfiguration: configurationEditor(request) });
+  for (const action of ['save', 'remove']) {
+    const view = await session.loadAdminState('live-sources');
+    assert.doesNotMatch(JSON.stringify(view), /secret\.test|hidden|[12]{64}/);
+    version++;
+    const perform = () => session.performAdminAction(action + ':TunerHosts:0',
+      action === 'save' ? { 'TunerHosts:0:TunerCount': 3 } : {}, view.baselineSnapshot);
+    await assert.rejects(perform(), /configuration-changed/);
+    await assert.rejects(perform(), /configuration-changed/);
+  }
+  assert.deepEqual(mutations, ['POST LiveTv/TunerHosts', 'DELETE LiveTv/TunerHosts?Id=' + id]);
+});
+
 test('a live settings write includes the latest private sources and cannot commit after another edit', async () => {
   const path = 'System/Configuration/livetv';
   const stored = { TunerHosts: [{ Url: 'https://guide.test/?key=private-value' }], ListingProviders: [], GuideDays: 5 };

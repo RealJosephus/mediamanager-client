@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createMemoryBackend, createScopedStorage, isInputField, isUiFieldVisible, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 
-export async function verifyLiveSources(owner, read, directory, serverDirectory, kind = 'mediamanager') {
+export async function verifyLiveSources(owner, read, directory, serverDirectory, kind = 'mediamanager', competingMapping = false) {
   const playlist = 'controlled-source.m3u', guide = 'controlled-guide.xml';
   const file = name => serverDirectory.replace(/\/$/, '') + '/' + name;
   const initial = await read();
@@ -58,7 +58,11 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
     assert.equal(mapping.values.guideChannel, 'auto');
     const field = mapping.schema.sections[0].fields.find(field => field.id === 'guideChannel');
     const target = field.options.find(choice => choice.label.includes('Alternative guide')).value;
-    await select(mapping, target);
+    if (competingMapping) {
+      await assert.rejects(select(mapping, target), /configuration-changed/);
+      assert.deepEqual((await read()).ListingProviders[0].ChannelMappings.map(pair => pair.Value), ['c2']);
+      await assert.rejects(select(mapping, target), /configuration-changed/);
+    } else await select(mapping, target);
     const changed = await open();
     assert.equal(changed.values.guideChannel, target);
     assert.match(changed.values.current, /Alternative guide/);

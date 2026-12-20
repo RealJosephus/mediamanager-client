@@ -49,23 +49,25 @@ function text(value) {
 
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{postDeletes?: boolean, listingCatalog?: boolean, mapChannels?: boolean}} options */
-export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatalog = false, mapChannels = true }) {
+ * @param {{postDeletes?: boolean, listingCatalog?: boolean, mapChannels?: boolean, reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration}} options */
+export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatalog = false, mapChannels = true, reviewConfiguration }) {
   let revision = 0;
   /** @type {Map<string, Editor>} */
   let editors = new Map();
   /** @type {Entry[]} */
   let tuners = [];
   const mappings = channelMappings(tr, request, async target => {
-    const [current, available] = await Promise.all([read(), types(guide)]);
+    const [{ sources: current, write }, available] = await Promise.all([read(), types(guide)]);
     const provider = current.ListingProviders.find(row => row.Id === target.id && row.Type === target.type);
     if (!provider || !available.has(target.type.toLowerCase())) throw Error('configuration-changed');
-    return JSON.stringify([provider, current.TunerHosts]);
+    return { source: JSON.stringify([provider, current.TunerHosts]), write };
   });
 
-  /** @returns {Promise<Sources>} */
+  /** @returns {Promise<{sources: Sources, write: import('./media-browser-admin.mjs').AdminRequest}>} */
   async function read() {
-    const record = await (await request(configurationPath('LiveTv'))).json();
+    const path = configurationPath('LiveTv');
+    const review = await reviewConfiguration?.(path);
+    const record = review ? review.document : await (await request(path)).json();
     /** @param {Group} key @returns {Entry[]} */
     function list(key) {
       const values = record?.[key] ?? [];
@@ -75,7 +77,7 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
       return values;
     }
     if (!Array.isArray(record?.TunerHosts) && !Array.isArray(record?.ListingProviders)) throw Error('response');
-    return { TunerHosts: list(tuner), ListingProviders: list(guide) };
+    return { sources: { TunerHosts: list(tuner), ListingProviders: list(guide) }, write: review?.write ?? request };
   }
 
   /** @param {Group} group */
@@ -89,7 +91,7 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
 
   /** @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminState>} */
   async function load() {
-    const [record, supported, listings] = await Promise.all([read(), types(tuner), types(guide)]);
+    const [{ sources: record }, supported, listings] = await Promise.all([read(), types(tuner), types(guide)]);
     /** @type {Record<string, unknown>} */
     const values = {};
     /** @type {Map<string, Editor>} */
@@ -215,7 +217,7 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
     const deleting = id.startsWith('remove:');
     const body = deleting ? undefined : payload(entry, inputs);
     if (!deleting && !(await types(group)).has(type)) throw Error('configuration-changed');
-    const latest = await read();
+    const { sources: latest, write } = await read();
     const previous = latest[group].find(item => item.Id === row?.Id);
     if (baseline.revision !== revision || JSON.stringify(previous) !== JSON.stringify(row)
       || (group === guide && !deleting && JSON.stringify(latest.TunerHosts) !== JSON.stringify(tuners))) {
@@ -227,17 +229,17 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
     editors.clear();
     const path = 'LiveTv/' + group;
     if (deleting && row) {
-      await request(path + (postDeletes ? '/Delete' : '') + '?' + new URLSearchParams({ Id: row.Id }),
+      await write(path + (postDeletes ? '/Delete' : '') + '?' + new URLSearchParams({ Id: row.Id }),
         { method: postDeletes ? 'POST' : 'DELETE' });
-      if ((await read())[group].some(item => item.Id === row.Id)) throw Error('configuration-changed');
+      if ((await read()).sources[group].some(item => item.Id === row.Id)) throw Error('configuration-changed');
       return { outcome: 'completed', message: tr('Source removed.') };
     }
     if (!body) throw Error('forbidden');
-    const result = await (await request(path + (group === guide ? '?ValidateListings=true' : ''),
+    const result = await (await write(path + (group === guide ? '?ValidateListings=true' : ''),
       { method: 'POST', body: JSON.stringify(body), timeoutMs: 120000 })).json();
     if (typeof result?.Id !== 'string' || !result.Id || (row && row.Id !== result.Id)
       || (!row && latest[group].some(item => item.Id === result.Id))) throw Error('response');
-    const saved = (await read())[group].find(item => item.Id === result.Id);
+    const saved = (await read()).sources[group].find(item => item.Id === result.Id);
     const location = group === tuner ? 'Url' : 'Path';
     if (!saved || saved.Type.toLowerCase() !== type || saved[location] !== result[location]) throw Error('configuration-changed');
     return { outcome: 'completed', message: tr('Source saved.') };

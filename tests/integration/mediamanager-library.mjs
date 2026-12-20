@@ -612,9 +612,25 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal(adminSession.realtime, undefined);
     const reopenedAdmin = await restoreSource(adminContext);
     assert.equal(reopenedAdmin.serverId, adminSession.serverId);
-    await t.test('manage an M3U tuner and scoped XMLTV guide with a restored key', async () => {
+    await t.test('manage M3U and XMLTV sources and reject a late duplicate mapping with a restored key', async () => {
       const directory = join(root, 'program');
-      await verifyLiveSources(reopenedAdmin, () => readConfiguration('/LiveTv'), directory, directory);
+      const writes = [];
+      const editor = await restoreSource({ ...adminContext, async fetch(input, init) {
+        const path = new URL(String(input)).pathname;
+        if (path.startsWith('/LiveTv/') && ['POST', 'DELETE'].includes(init?.method)) {
+          assert.match(new Headers(init.headers).get('if-match'), /^"[a-f0-9]{64}"$/);
+          if (path === '/LiveTv/ChannelMappings' && !writes.includes(path)) {
+            await provision(path, JSON.parse(init.body));
+          }
+          writes.push(path);
+        }
+        return fetch(input, init);
+      } });
+      try {
+        await verifyLiveSources(editor, () => readConfiguration('/LiveTv'), directory, directory, 'mediamanager', true);
+        assert.deepEqual(writes, ['TunerHosts', 'TunerHosts', 'ListingProviders', 'ListingProviders',
+          'ChannelMappings', 'ChannelMappings', 'ListingProviders', 'TunerHosts'].map(name => '/LiveTv/' + name));
+      } finally { editor.dispose?.(); }
     });
     await t.test('replace and clear the certificate password without returning it to the settings view', async () => {
       const original = await readConfiguration('/network');

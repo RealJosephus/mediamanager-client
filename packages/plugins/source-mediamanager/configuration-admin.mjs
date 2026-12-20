@@ -9,15 +9,20 @@ export function configurationEditor(request) {
     const tag = response.headers.get('etag');
     const document = await readConfiguration(path, response);
     if (!tag || !/^"[0-9a-f]{64}"$/.test(tag) || !document || typeof document !== 'object') throw new Error('response');
+    /** @type {import('../media-browser-admin.mjs').AdminRequest} */
+    const write = async (target, options) => {
+      const headers = new Headers(options?.headers);
+      headers.set('If-Match', tag);
+      try { return await request(target, { ...options, headers }); }
+      catch (error) {
+        if (/** @type {{status?: number}} */ (error)?.status === 412) throw new Error('configuration-changed');
+        throw error;
+      }
+    };
     return {
-      document,
+      document, write,
       async commit(value) {
-        try {
-          await request(path, { method: 'POST', headers: { 'If-Match': tag }, body: writeConfiguration(path, value) });
-        } catch (error) {
-          if (/** @type {{status?: number}} */ (error)?.status === 412) throw new Error('configuration-changed');
-          throw error;
-        }
+        await write(path, { method: 'POST', body: writeConfiguration(path, value) });
       },
     };
   };

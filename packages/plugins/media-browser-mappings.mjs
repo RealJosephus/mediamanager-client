@@ -29,7 +29,7 @@ function display(value) {
 
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {(target: Target) => Promise<string>} validate */
+ * @param {(target: Target) => Promise<{source: string, write: import('./media-browser-admin.mjs').AdminRequest}>} validate */
 export function channelMappings(tr, request, validate) {
   let revision = 0;
   /** @param {Channel} item @param {number} index */
@@ -38,7 +38,7 @@ export function channelMappings(tr, request, validate) {
   const guides = new Map();
   /** @type {Map<string, { guide: Target, tuner: string }>} */
   const pages = new Map();
-  /** @type {{ page: string, selection: Awaited<ReturnType<typeof select>>, revision: number } | undefined} */
+  /** @type {{ page: string, selection: Awaited<ReturnType<typeof select>>['selection'], revision: number } | undefined} */
   let active;
 
   /** @param {Guide[]} entries @param {(guide: Guide) => string} title */
@@ -55,14 +55,14 @@ export function channelMappings(tr, request, validate) {
 
   /** @param {Target} guide */
   async function readMappings(guide) {
-    const source = await validate(guide);
+    const { source, write } = await validate(guide);
     const query = new URLSearchParams({ ProviderId: guide.id });
     const data = await (await request('LiveTv/ChannelMappingOptions?' + query, { timeoutMs: 120000 })).json();
     /** @type {Pair[]} */
     const pairs = data?.Mappings ?? [];
     if (!Array.isArray(pairs) || pairs.some(pair => typeof pair?.Name !== 'string' || typeof pair.Value !== 'string')
       || new Set(pairs.map(pair => pair.Name.toLowerCase())).size !== pairs.length) throw Error('response');
-    return { source, pairs, tuners: channels(data?.TunerChannels), providers: channels(data?.ProviderChannels) };
+    return { source, write, pairs, tuners: channels(data?.TunerChannels), providers: channels(data?.ProviderChannels) };
   }
 
   /** @param {string} page */
@@ -70,14 +70,14 @@ export function channelMappings(tr, request, validate) {
     const link = pages.get(page);
     if (!link) throw Error('configuration-changed');
     const { guide, tuner } = link;
-    const { source, pairs, tuners, providers } = await readMappings(guide);
+    const { source, write, pairs, tuners, providers } = await readMappings(guide);
     const index = tuners.findIndex(item => item.Id === tuner);
     const channel = tuners[index];
     if (!channel || pages.get(page) !== link) throw Error('configuration-changed');
     const pair = pairs.find(item => item.Name.toLowerCase() === tuner.toLowerCase());
     // Sending the tuner's own ID always removes the override in Jellyfin.
     const choices = providers.filter(item => item.Id.toLowerCase() !== tuner.toLowerCase());
-    return { source, guide, channel, name: label(channel, index), pair, choices };
+    return { selection: { source, guide, channel, name: label(channel, index), pair, choices }, write };
   }
 
   /** @param {string} page @returns {Promise<State>} */
@@ -98,7 +98,7 @@ export function channelMappings(tr, request, validate) {
         { id: 'empty', kind: 'status-card', label: tr('Map channels'), statusKey: 'server:noEntries' },
       ] }] }, pages: links, values: {}, baselineSnapshot: { page } };
     }
-    const selection = await select(page);
+    const { selection } = await select(page);
     if (grant !== revision) throw Error('configuration-changed');
     const { channel, choices, pair, name } = selection;
     const options = choices.map((item, index) => ({ value: String(index), label: label(item, index) }));
@@ -127,16 +127,16 @@ export function channelMappings(tr, request, validate) {
     const target = choices.find((_, index) => String(index) === value);
     const unchanged = value === 'previous' && pair && !choices.some(item => item.Id.toLowerCase() === pair.Value.toLowerCase());
     if (!target && value !== 'auto' && !unchanged) throw Error('forbidden');
-    const latest = await select(editor.page);
+    const { selection: latest, write } = await select(editor.page);
     if (active !== editor || JSON.stringify(latest) !== JSON.stringify(editor.selection)) throw Error('configuration-changed');
     active = undefined;
     // Repeating a saved pair toggles it off. Never retry a write, even on a lost response.
     if (!unchanged && target?.Id.toLowerCase() !== pair?.Value.toLowerCase()) {
       const body = { ProviderId: guide.id, TunerChannelId: channel.Id, ProviderChannelId: target?.Id ?? channel.Id };
-      const result = await (await request('LiveTv/ChannelMappings', {
+      const result = await (await write('LiveTv/ChannelMappings', {
         method: 'POST', body: JSON.stringify(body), timeoutMs: 120000,
       })).json();
-      const after = await select(editor.page);
+      const { selection: after } = await select(editor.page);
       if (result?.Id !== channel.Id || after.pair?.Value !== target?.Id
         || (target && after.channel.ProviderChannelId !== target.Id)) throw Error('configuration-changed');
     }
