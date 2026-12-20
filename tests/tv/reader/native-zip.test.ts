@@ -72,6 +72,7 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
   const text = 'A numbered paragraph on the reading page. '.repeat(40);
   await writer.add('chapter.xhtml', new zip.Uint8ArrayReader(new TextEncoder().encode(text)));
   await writer.add('padding', new zip.Uint8ArrayReader(new Uint8Array(100_000)), { level: 0 });
+  await writer.add('last.xhtml', new zip.Uint8ArrayReader(new TextEncoder().encode(text)));
   const bytes: Uint8Array<ArrayBuffer> = await writer.close();
 
   // Match Metro's tvOS resolution for the shared EPUB/CBZ range loader.
@@ -82,7 +83,8 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
   const { openBookZip } = await import('../../../apps/web/src/book-reader-io.ts');
   const book = { id: 'book', title: 'Book', url: 'https://reader.invalid/book', format: 'epub', durationKnown: true } as const;
   const requests: string[] = [];
-  let mode: 'range' | 'ignored' | 'missing-header' = 'range';
+  const invalidRanges = ['ignored', 'missing-header', 'wrong-end', 'wrong-size', 'wrong-length'] as const;
+  let mode: 'range' | typeof invalidRanges[number] = 'range';
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
     const header = new Headers(init.headers).get('Range') ?? '';
     requests.push(header);
@@ -91,17 +93,32 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
     const start = Number(match[1]), end = Number(match[2]);
     assert.ok(start >= 0 && end < bytes.length && end - start + 1 < bytes.length);
     const headers = new Headers();
-    if (mode === 'range') headers.set('Content-Range', `bytes ${start}-${end}/${bytes.length}`);
+    if (mode !== 'missing-header') {
+      headers.set('Content-Range', `bytes ${start}-${mode === 'wrong-end' ? end + 1 : end}/${mode === 'wrong-size' ? end : bytes.length}`);
+    }
+    if (mode === 'wrong-length') headers.set('Content-Length', String(end - start + 2));
     return new Response(bytes.slice(start, end + 1), { status: mode === 'ignored' ? 200 : 206, headers });
   });
   const signal = new AbortController().signal;
-  const archive = await openBookZip(book, signal);
-  try {
-    const entry = archive.entries.get('chapter.xhtml')!;
-    assert.equal(entry.compressionMethod, 8);
-    assert.equal(new TextDecoder().decode(await entry.getData(new zip.Uint8ArrayWriter(), { signal, checkSignature: true })), text);
-  } finally { await archive.close(); }
-  for (const invalid of ['ignored', 'missing-header'] as const) {
+  for (let open = 0; open < 2; open++) {
+    requests.length = 0;
+    const archive = await openBookZip(book, signal);
+    try {
+      const read = async (name: string) => {
+        const entry = archive.entries.get(name)!;
+        assert.equal(entry.compressionMethod, 8);
+        assert.equal(new TextDecoder().decode(await entry.getData(new zip.Uint8ArrayWriter(), { signal, checkSignature: true })), text);
+      };
+      await read('last.xhtml');
+      assert.deepEqual(requests, ['bytes=0-0', `bytes=${bytes.length - 65557}-${bytes.length - 1}`]);
+      await read('chapter.xhtml');
+      assert.ok(requests.length > 2);
+      const before = requests.length;
+      await read('last.xhtml');
+      assert.equal(requests.length, before);
+    } finally { await archive.close(); }
+  }
+  for (const invalid of invalidRanges) {
     mode = invalid;
     requests.length = 0;
     await assert.rejects(openBookZip(book, signal), /range/);
