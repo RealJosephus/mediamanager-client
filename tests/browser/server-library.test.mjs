@@ -1845,13 +1845,17 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       const image = summary.querySelector('.detail-poster');
       const art = image.getBoundingClientRect();
       const play = summary.querySelector('.detail-start').getBoundingClientRect();
+      const title = summary.querySelector('.detail-title').getBoundingClientRect();
+      const facts = summary.querySelector('.detail-facts').getBoundingClientRect();
+      const badges = summary.querySelector('.technical-badges').getBoundingClientRect();
       const controls = summary.querySelector('.detail-controls').getBoundingClientRect();
       const synopsis = summary.querySelector('.detail-synopsis').getBoundingClientRect();
       return Math.abs(art.width / art.height - image.naturalWidth / image.naturalHeight) < 0.02 &&
-        play.top > art.bottom && Math.abs(play.left - art.left) <= 2 && Math.abs(play.right - art.right) <= 2 &&
-        controls.left > art.right && Math.abs(play.bottom - controls.bottom) <= 1 && synopsis.top >= play.bottom &&
+        play.top > art.bottom && Math.abs(play.left - art.left) <= 2 && play.right <= art.right + 2 &&
+        Math.abs(title.top - art.top) <= 2 && badges.top >= facts.bottom &&
+        controls.left > art.right && controls.top >= title.bottom && synopsis.top >= Math.max(controls.bottom, play.bottom) &&
         Math.abs(synopsis.left - art.left) <= 2 && summary.scrollWidth <= summary.clientWidth;
-    }), 'Playback stays under the episode still and the synopsis clears both columns at ' + width);
+    }), 'Episode playback stays under the still while track controls follow the title and separate format row at ' + width);
   }
   const episodeNav = page.locator('.library-detail-actions[data-episode]');
   await episodeNav.locator('.detail-next').waitFor();

@@ -787,6 +787,9 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
   .detail-controls { justify-content: center; gap: var(--mm-space-xs) var(--mm-space-sm); }
   .episode-info :is(.detail-options, .detail-tracks), .episode-info + .detail-start { justify-content: center; }
   .episode-info + .detail-start { margin-inline: auto; }
+  .episode-info + .detail-start > button { flex: 1 1 auto; }
+  .episode-info + .detail-start > .primary:not(:only-of-type) { gap: var(--mm-space-xs); }
+  .episode-info + .detail-start > .primary:only-of-type { min-width: min(100%, 10rem); }
   .detail-controls > .detail-start { flex-basis: 100%; }
   .detail-synopsis { font-size: 14px; }
   .detail-episode { align-items: stretch; flex-direction: column; }
@@ -812,21 +815,18 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
 .episode-info { min-width: 0; }
 .episode-info .detail-controls { margin: 0; }
 .episode-info + .detail-start { width: fit-content; margin-block-start: var(--panel-gap); }
-.episode-info + .detail-start > button { flex: 1 1 auto; min-width: 0; padding-inline: var(--mm-space-sm); overflow-wrap: anywhere; }
-.episode-info + .detail-start > .primary:not(:only-of-type) { gap: var(--mm-space-xs); }
-.episode-info + .detail-start > .primary:only-of-type { min-width: min(100%, 10rem); }
+.episode-info + .detail-start > button { min-width: 0; padding-inline: var(--mm-space-sm); overflow-wrap: anywhere; }
 @media (min-width: 640px) {
+  .episode-info .detail-title { gap: var(--mm-space-sm); }
+  .episode-info .detail-meta { display: contents; }
   .detail-summary:has(> .episode-artwork):has(.episode-info) {
     display: grid; grid-template-columns: clamp(248px, 32%, 272px) minmax(0, 1fr);
     grid-template-rows: auto 1fr; row-gap: 0;
   }
   .detail-summary > .episode-artwork { width: 100%; }
   .episode-artwork + .detail-body:has(.episode-info) { display: contents; }
-  .episode-artwork + .detail-body > .episode-info {
-    grid-area: 1 / 2 / 3 / 3; align-self: stretch; display: flex; flex-direction: column;
-  }
-  .episode-artwork + .detail-body .detail-title { flex: 1; align-content: center; }
-  .episode-artwork + .detail-body > .detail-start { grid-area: 2 / 1; align-self: end; width: 100%; }
+  .episode-artwork + .detail-body > .episode-info { grid-area: 1 / 2 / 3 / 3; }
+  .episode-artwork + .detail-body > .detail-start { grid-area: 2 / 1; align-self: end; }
   .episode-info ~ :not(.detail-start) { grid-column: 1 / -1; }
 }
 @media (max-height: 480px) {
