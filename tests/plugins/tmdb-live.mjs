@@ -39,6 +39,11 @@ test('the installed TMDB credential serves real discovery, search and details ac
     assert.ok(detail.providerIds.imdb || detail.providerIds.tvdb);
   }
   assert.equal(requests.length, 6);
-  assert.deepEqual([...entries.keys()], ['settings']);
+  const cached = [...entries].filter(([key]) => key !== 'settings');
+  assert.ok(cached.length > 0);
+  for (const [key, value] of cached) {
+    assert.match(key, /^catalog\.v1\.\d+$/);
+    assert.doesNotMatch(JSON.parse(value).key, /Blade Runner|Breaking Bad|api_key|Authorization/i);
+  }
   await restored.signOut();
 });

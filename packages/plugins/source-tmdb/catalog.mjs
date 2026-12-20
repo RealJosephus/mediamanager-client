@@ -1,5 +1,6 @@
 // @ts-check
 import { label, videoTerms } from '../video-metadata.mjs';
+import { discoveryCache } from './discovery-cache.mjs';
 
 const DEFAULT_API_BASE = 'https://api.themoviedb.org/3/';
 const DEFAULT_API_KEY = '4219e299c89411838049ab0dab19ebd5';
@@ -130,7 +131,8 @@ function normalizeEntry(raw, domain, imageBase, locale) {
 }
 
 /**
- * @param {{ apiToken?: string, locale?: string, baseUrl?: string, imageBaseUrl?: string, now?: () => number }} config
+ * @param {{ apiToken?: string, locale?: string, baseUrl?: string, imageBaseUrl?: string, now?: () => number,
+ *   transport?: import('../../plugin-sdk/src/index.ts').SourceFetch }} config
  */
 export function createTmdbSource(config) {
   const base = normalizeApiBase(config.baseUrl ?? DEFAULT_API_BASE);
@@ -165,7 +167,7 @@ export function createTmdbSource(config) {
   /** @param {URL} url */
   async function read(url) {
     const signal = AbortSignal.timeout(15000);
-    const send = () => fetch(url, {
+    const send = () => (config.transport ?? fetch)(url, {
       headers: key ? { Accept: 'application/json' } : { Authorization: 'Bearer ' + token, Accept: 'application/json' },
       credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal,
     });
@@ -177,7 +179,8 @@ export function createTmdbSource(config) {
       if (signal.aborted) throw new Error('request');
       try { response = await send(); } catch { throw new Error('request'); }
     }
-    if (!response.ok) throw new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request');
+    if (!response.ok) throw Object.assign(new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request'),
+      { status: response.status });
     try {
       return await response.json();
     } catch {
@@ -188,7 +191,7 @@ export function createTmdbSource(config) {
   /** @param {'movie' | 'series'} domain @param {string} endpoint @param {Record<string, string>} params */
   async function listing(domain, endpoint, params) {
     const payload = await fetchJson(endpoint, params);
-    if (!Array.isArray(payload.results)) throw new Error('response');
+    if (!Array.isArray(payload?.results)) throw new Error('response');
     return { data: {
       entries: payload.results.map(/** @param {Record<string, unknown>} item */ item => normalizeEntry(item, domain, imageBase, locale)),
       totalPages: Number.isInteger(payload.total_pages) && payload.total_pages > 0 ? Math.min(payload.total_pages, 500) : 1,
@@ -202,6 +205,7 @@ export function createTmdbSource(config) {
     async trending(window, page) {
       const endpoint = 'trending/all/' + (window === 'week' ? 'week' : 'day');
       const payload = await fetchJson(endpoint, { page: String(page) });
+      if (!Array.isArray(payload?.results)) throw new Error('response');
       const entries = rows(payload.results).flatMap(item =>
         item.media_type === 'movie' || item.media_type === 'tv'
           ? [normalizeEntry(item, item.media_type === 'movie' ? 'movie' : 'series', imageBase, locale)] : []);
@@ -289,7 +293,8 @@ export function createTmdbSource(config) {
 /**
  * Uniform plugin entry matching the protocol-neutral SourcePlugin contract (metadata-only, non-playable).
  * @param {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} values
- * @param {{ deviceId: string, appVersion: string, locale: string, storage: { get(k: string): Promise<string | null>, set(k: string, v: string): Promise<void> } }} context
+ * @param {Pick<import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext, 'deviceId' | 'appVersion' | 'locale' | 'fetch' | 'signal'>
+ *   & { storage: import('./discovery-cache.mjs').Storage }} context
  */
 export async function connectSource(values, context) {
   if (!String(values.apiToken ?? '').trim()) {
@@ -321,13 +326,16 @@ async function openSource(values, context, restoring) {
   const apiToken = String(values.apiToken ?? '').trim();
   const baseUrl = typeof values.baseUrl === 'string' && values.baseUrl.trim() ? values.baseUrl.trim() : undefined;
   const override = typeof values.locale === 'string' ? values.locale.trim() : '';
+  const generation = restoring ? String(values.cacheGeneration || 'legacy') :
+    (globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36));
+  const cache = discoveryCache(context.storage, generation, apiToken || DEFAULT_API_KEY, context.signal);
   let current = override || context.locale;
-  let client = createTmdbSource({ apiToken, baseUrl, locale: current });
+  let client = createTmdbSource({ apiToken, baseUrl, locale: current, transport: context.fetch });
   /** @param {string} [language] */
   function localized(language) {
     const next = override || language || context.locale;
     if (next !== current) {
-      client = createTmdbSource({ apiToken, baseUrl, locale: next });
+      client = createTmdbSource({ apiToken, baseUrl, locale: next, transport: context.fetch });
       current = next;
     }
     return client;
@@ -335,7 +343,24 @@ async function openSource(values, context, restoring) {
   if (!restoring) {
     // The built-in catalog has nothing to authenticate. Fetch the visible rows directly.
     if (apiToken || baseUrl) await client.discover('movie', 1);
-    await context.storage.set('settings', JSON.stringify({ apiToken, baseUrl, locale: values.locale }));
+    await context.storage.set('settings', JSON.stringify({ apiToken, baseUrl, locale: values.locale, cacheGeneration: generation }));
+  }
+
+  /** @param {any} entry */
+  function validEntry(entry) {
+    return typeof entry?.id === 'string' && /^\d+$/.test(entry.id) && entry.providerIds?.tmdb === entry.id
+      && typeof entry.title === 'string' && entry.playable === false && ['movie', 'series'].includes(entry.domain);
+  }
+  /** @param {any} result */
+  function validPage(result) {
+    return Array.isArray(result?.data?.entries) && result.data.entries.every(validEntry)
+      && Number.isSafeInteger(result.data.totalPages) && result.data.totalPages > 0;
+  }
+  /** @param {'movie' | 'series'} domain @param {string} id @param {string} [language] */
+  function detail(domain, id, language) {
+    const source = localized(language ?? current);
+    return cache.load([current, 'details', domain, id], () => source.details(domain, id),
+      result => validEntry(result?.data) && result.data.domain === domain && result.data.id === id);
   }
   /** @param {TmdbEntry} entry */
   function catalogEntry(entry) {
@@ -357,7 +382,8 @@ async function openSource(values, context, restoring) {
     const page = Math.floor(safeOffset / TMDB_PAGE_SIZE) + 1;
     const result = search.trim()
       ? await source.search(domain, search.trim(), page)
-      : await source.discover(domain, page, order, term);
+      : await cache.load([current, 'discover', domain, page, order ?? '', term?.kind ?? '', term?.id ?? ''],
+        () => source.discover(domain, page, order, term), validPage);
     const hasNext = result.data.entries.length > 0 && page < result.data.totalPages;
     return {
       entries: result.data.entries.map(catalogEntry),
@@ -368,7 +394,7 @@ async function openSource(values, context, restoring) {
 
   /** @param {string} itemId */
   async function details(itemId) {
-    const { data: entry } = await client.details('movie', itemId.replace(/^movie:/, ''));
+    const { data: entry } = await detail('movie', itemId.replace(/^movie:/, ''));
     return {
       ...catalogEntry(entry),
       type: /** @type {'movie'} */ ('movie'),
@@ -393,22 +419,30 @@ async function openSource(values, context, restoring) {
     /** @param {'day' | 'week'} window @param {number} offset @param {string} [language] */
     async browseTrending(window, offset, language) {
       const page = Math.floor(Math.max(0, offset) / TMDB_PAGE_SIZE) + 1;
-      const { data } = await localized(language).trending(window, page);
+      const source = localized(language);
+      const { data } = await cache.load([current, 'trending', window, page], () => source.trending(window, page), validPage);
       return { entries: data.entries.map((/** @type {TmdbEntry} */ entry) => ({ ...catalogEntry(entry), domain: entry.domain })),
         next: page < data.totalPages ? page * TMDB_PAGE_SIZE : null };
     },
     /** @param {'movie' | 'series'} domain @param {string} itemId @param {string} [language] */
     async catalogDetails(domain, itemId, language) {
-      return catalogEntry((await localized(language).details(domain, itemId)).data);
+      return catalogEntry((await detail(domain, itemId, language ?? context.locale)).data);
     },
     /** @param {string} itemId @param {string} [seasonId] @param {string} [language] */
     async seasonEpisodes(itemId, seasonId, language) {
       if (!seasonId) throw new Error('response');
-      return (await localized(language).episodes(itemId, seasonId)).data;
+      const source = localized(language);
+      return (await cache.load([current, 'episodes', itemId, seasonId], () => source.episodes(itemId, seasonId),
+        result => Array.isArray(result?.data) && result.data.every((/** @type {any} */ episode) =>
+          episode?.seriesId === itemId && episode.seasonId === seasonId && typeof episode.title === 'string'))).data;
     },
     /** @param {string} id @param {string} kind @param {number} [offset] @param {import('../../plugin-sdk/src/index.ts').SourceVideoFilter} [filter] */
     async videoExtras(id, kind, offset = 0, filter) {
-      if (kind === 'filmography' && !offset && (filter === 'movie' || filter === 'series')) return client.filmography(id, filter);
+      if (kind === 'filmography' && !offset && (filter === 'movie' || filter === 'series')) {
+        const source = client;
+        return cache.load([current, 'filmography', filter, id], () => source.filmography(id, filter),
+          result => Array.isArray(result?.entries) && result.entries.every(validEntry));
+      }
       if ((kind !== 'genre' && kind !== 'studio') || !filter || typeof filter !== 'object' || !('domain' in filter) ||
         (filter.domain !== 'movie' && filter.domain !== 'series') || !filter.id || !/^[1-9]\d*$/.test(filter.id)) throw new Error('unsupported');
       const { domain } = filter;
@@ -416,6 +450,6 @@ async function openSource(values, context, restoring) {
       return { ...page, entries: page.entries.map(/** @param {ReturnType<typeof catalogEntry>} entry */ entry => ({ ...entry, kind: domain, playable: false })) };
     },
     details,
-    async signOut() {},
+    async signOut() { cache.close(); },
   };
 }

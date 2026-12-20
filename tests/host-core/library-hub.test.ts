@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
@@ -10,7 +9,8 @@ import { playbackPluginPolicy } from '../../packages/app-state/src/playback-plug
 import { HOST_PLAYBACK_MIME_TYPES } from '../../apps/web/src/playback-probe.ts';
 import { accessibleMediaSlots, buildDiscoveredSourcePlugins, type RawDiscoveredPlugin } from '../../packages/host-core/src/index.ts';
 import { createMemoryBackend, type CrossSourceWatchEvent, type QualityOption, type SourcePreparedStream, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
-import { ClientMediaStore, initializeSchema, type SqlRow, type SqlValue } from '../../packages/sqlite-engine/src/index.ts';
+import { ClientMediaStore } from '../../packages/sqlite-engine/src/index.ts';
+import { libraryDatabase } from '../sqlite/library-database.ts';
 
 async function readJson(req: IncomingMessage) {
   const chunks: Buffer[] = [];
@@ -290,18 +290,6 @@ test('device sign-in keeps the challenge in the hub and commits an approved slot
   assert.deepEqual((await hub.listSlots()).slots, [slot]);
   assert.equal(polls, 3);
 });
-
-async function libraryDatabase(t: import('node:test').TestContext) {
-  const raw = new DatabaseSync(':memory:');
-  t.after(() => raw.close());
-  const sqlite = {
-    exec: (sql: string) => raw.exec(sql),
-    query: (sql: string, values: readonly SqlValue[] = []) => raw.prepare(sql).all(...values) as SqlRow[],
-    run(sql: string, values: readonly SqlValue[] = []) { raw.prepare(sql).run(...values); },
-  };
-  await initializeSchema(sqlite, await readFile(new URL('../../packages/sqlite-engine/schema/schema.sql', import.meta.url), 'utf8'));
-  return sqlite;
-}
 
 test('a profile PIN protects only its signed-in account across restores, switches and password recovery', async t => {
   const sources = (await discoverPluginsFromDisk()).filter(source => source.manifest.id === 'source-emby');

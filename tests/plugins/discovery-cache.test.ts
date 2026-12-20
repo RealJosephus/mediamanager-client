@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { ClientMediaStore } from '../../packages/sqlite-engine/src/index.ts';
+import { connectSource, restoreSource } from '../../packages/plugins/source-tmdb/catalog.mjs';
+import { discoveryCache } from '../../packages/plugins/source-tmdb/discovery-cache.mjs';
+import { libraryDatabase } from '../sqlite/library-database.ts';
+
+test('discovery revalidates SQLite entries per connection, generation, request and language without storing searches', async t => {
+  const store = new ClientMediaStore(await libraryDatabase(t));
+  const storage = store.scopedPluginStorage('source-tmdb', 'one');
+  const otherStore = store.scopedPluginStorage('source-tmdb', 'two');
+  let status = 200, version = 1, reads = 0;
+  let stall: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+  const context = {
+    deviceId: 'desk', appVersion: '1', locale: 'en-US', storage,
+    async fetch(input: Parameters<typeof fetch>[0]) {
+      const url = new URL(String(input));
+      reads++;
+      if (stall) await stall.promise;
+      if (status !== 200) return new Response(null, { status });
+      const row = { id: 8, media_type: 'movie', title: 'Release ' + version, external_ids: { imdb_id: 'tt0000008' } };
+      if (url.pathname.endsWith('/movie/8')) return Response.json(row);
+      return Response.json({ results: [row], total_pages: 2 });
+    },
+  };
+  const initial = await connectSource({}, context);
+  assert.equal(reads, 0);
+  assert.equal((await initial.browseMovies('')).entries[0]?.title, 'Release 1');
+  version++;
+  assert.equal((await initial.browseMovies('')).entries[0]?.title, 'Release 2');
+  assert.equal(reads, 2);
+  await initial.signOut();
+  const restored = await restoreSource(context);
+  status = 503;
+  assert.equal((await restored.browseMovies('')).entries[0]?.title, 'Release 2');
+  await assert.rejects(restored.browseMovies('', 20), /request/);
+  await assert.rejects(restored.browseMovies('', 0, false, 'fr-FR'), /request/);
+  await assert.rejects(restored.browseMovies('', 0, false, 'en-US', 'popular'), /request/);
+  const other = await connectSource({}, { ...context, storage: otherStore });
+  await assert.rejects(other.browseMovies(''), /request/);
+  const before = reads;
+  version++;
+  status = 200;
+  stall = Promise.withResolvers<void>();
+  const cached = await Promise.all([restored.browseMovies(''), restored.browseMovies('')]);
+  assert.equal(reads, before + 1);
+  assert.deepEqual(cached.map(page => page.entries[0]?.title), ['Release 2', 'Release 2']);
+  stall.resolve();
+  stall = undefined;
+  await new Promise(resolve => setImmediate(resolve));
+  status = 503;
+  assert.equal((await restored.browseMovies('')).entries[0]?.title, 'Release 3');
+  status = 200;
+  const token = 'private-test-credential';
+  const changed = await connectSource({ apiToken: token }, context);
+  status = 503;
+  await assert.rejects(changed.browseMovies(''), /request/);
+  status = 200;
+  await changed.browseMovies('private query: do not persist');
+  await changed.catalogDetails('movie', '8');
+  status = 429;
+  assert.equal((await changed.details('8')).providerIds.imdb, 'tt0000008');
+  status = 401;
+  await assert.rejects(changed.details('8'), /unauthorized/);
+  status = 503;
+  await assert.rejects(changed.details('8'), /request/);
+  status = 200;
+  await changed.browseTrending('day', 0);
+  status = 503;
+  assert.equal((await changed.browseTrending('day', 0)).entries[0]?.title, 'Release 3');
+  await assert.rejects(changed.browseTrending('week', 0), /request/);
+  for (const key of await storage.listKeys()) {
+    if (key === 'settings') continue;
+    assert.match(key, /^catalog\.v1\.\d+$/);
+    assert.doesNotMatch((await storage.get(key))!, /private query|private-test-credential|api_key|Authorization/i);
+  }
+  await changed.signOut();
+});
+
+test('expired, corrupt, invalidated and oversized discovery entries never mask errors or escape their bounded storage', async t => {
+  const store = new ClientMediaStore(await libraryDatabase(t));
+  const storage = store.scopedPluginStorage('source-tmdb', 'cache');
+  const controller = new AbortController();
+  const cache = discoveryCache(storage, 'generation', 'secret', controller.signal);
+  const load = (read: () => Promise<string>, id = 1) =>
+    cache.load(['en-US', 'details', id], read, value => typeof value === 'string');
+  const offline = async () => { throw Error('request'); };
+  const prime = () => load(async () => 'Value');
+  await prime();
+  const [slot] = await storage.listKeys();
+  const row = JSON.parse((await storage.get(slot!))!);
+  for (const raw of ['{', JSON.stringify({ ...row, time: 1 }), JSON.stringify({ ...row, data: {} }),
+    JSON.stringify({ ...row, key: 'different query' })]) {
+    await storage.set(slot!, raw);
+    await assert.rejects(load(offline), /request/);
+  }
+  await prime();
+  await assert.rejects(load(async () => { throw Error('response'); }), /response/);
+  await assert.rejects(load(offline), /request/);
+  await prime();
+  await assert.rejects(load(async () => { throw Object.assign(Error('request'), { status: 404 }); }), /request/);
+  await assert.rejects(load(offline), /request/);
+  await prime();
+  assert.equal((await load(async () => 'x'.repeat(100_000))).length, 100_000);
+  await assert.rejects(load(offline), /request/);
+  for (let id = 1; id <= 256; id++) await load(async () => 'entry ' + id, id);
+  assert.ok((await storage.listKeys()).length <= 128);
+  await prime();
+  const delayed = Promise.withResolvers<string>();
+  const pending = load(() => delayed.promise);
+  controller.abort();
+  delayed.resolve('must not be saved');
+  await assert.rejects(pending, /closed/);
+  assert.equal(JSON.parse((await storage.get(slot!))!).data, 'Value');
+});
