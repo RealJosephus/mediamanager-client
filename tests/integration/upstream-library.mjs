@@ -267,13 +267,17 @@ test('upstream source plays real media and persists per-account sessions', { tim
       assert.ok(validateUiSchema(installed.schema).valid);
       const repositories = await account.loadAdminState('repositories');
       const original = await (await admin('Repositories')).json();
-      assert.deepEqual(repositories.baselineSnapshot.rows, original);
+      assert.deepEqual(Object.keys(repositories.baselineSnapshot).sort(), ['page', 'revision']);
+      assert.equal(repositories.schema.sections.length, original.length + 1);
       const inputs = { newName: 'Disabled test repository', newUrl: 'https://disabled.invalid/index.json', newEnabled: false };
       try {
         await account.performAdminAction('repository:add', inputs, repositories.baselineSnapshot);
         const updated = await account.loadAdminState('repositories');
-        const last = updated.baselineSnapshot.rows.length - 1;
-        assert.deepEqual(updated.baselineSnapshot.rows[last], { Name: inputs.newName, Url: inputs.newUrl, Enabled: false });
+        const last = original.length;
+        assert.equal(updated.values['name:' + last], inputs.newName);
+        assert.equal(updated.values['url:' + last], inputs.newUrl);
+        assert.equal(updated.values['enabled:' + last], false);
+        assert.deepEqual((await (await admin('Repositories')).json())[last], { Name: inputs.newName, Url: inputs.newUrl, Enabled: false });
         await account.performAdminAction('repository:remove:' + last, {}, updated.baselineSnapshot);
         assert.deepEqual(await (await admin('Repositories')).json(), original);
       } finally {

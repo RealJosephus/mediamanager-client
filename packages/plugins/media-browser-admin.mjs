@@ -25,6 +25,8 @@ import { backupAdmin } from './media-browser-backups.mjs';
  * save(id: string, part: 'Policy' | 'Configuration', record: Record<string, unknown>, values: Record<string, unknown>): Promise<void>
  * }} AccountEditor */
 /** @typedef {(path: string, options?: import('../plugin-sdk/src/index.ts').SourceRequestInit) => Promise<Response>} AdminRequest */
+/** @typedef {{document: unknown, commit(value: unknown): Promise<void>}} ConfigurationReview */
+/** @typedef {(path: string) => Promise<ConfigurationReview>} ReviewConfiguration */
 /**
  * @typedef {{
  *   load(): Promise<{ section: AdminSection, values: Record<string, unknown>, editableFields: string[], baseline: unknown }>,
@@ -244,7 +246,8 @@ function taskLabel(key) {
 }
 
 /** @param {AdminRequest} request @param {string} root
- * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean,
+ * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, reviewConfiguration?: ReviewConfiguration,
+ *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean,
  *   encodingFields?: readonly AdminField[] }
  *   & Parameters<typeof backupAdmin>[2] & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
  *   & Parameters<typeof logAdmin>[2] & Parameters<typeof taskSchedule>[2] & Parameters<typeof liveSourceAdmin>[2]} [options] */
@@ -276,7 +279,7 @@ export function adminOperations(request, root, options = {}) {
   const logs = logAdmin(tr, request, options);
   const system = systemAdmin(tr, request, options);
   const schedule = taskSchedule(tr, request, options);
-  const manager = packageAdmin(tr, request, packages);
+  const manager = packageAdmin(tr, request, packages, options.reviewConfiguration);
   const backup = backupAdmin(tr, request, options);
   const libraries = libraryAdmin(tr, request, settingsSection, postDeletes);
   const live = liveSourceAdmin(tr, request, options);
@@ -287,7 +290,8 @@ export function adminOperations(request, root, options = {}) {
   /** @type {Map<string, { revision: string, snapshot: AdminState['baselineSnapshot'] }>} */
   const forms = new Map();
   /** @param {string} page */
-  const slot = page => configurationPages.has(page) || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
+  const slot = page => configurationPages.has(page) || page === 'repositories' || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
+    : page.startsWith('package:') ? 'catalog'
     : page.startsWith('user:') ? 'account'
     : page.startsWith('plugin:') || page.startsWith('html:') ? 'plugin' : undefined;
   /** @param {AdminState} state @returns {AdminState} */
@@ -334,8 +338,8 @@ export function adminOperations(request, root, options = {}) {
     return request(resource, { method: 'POST', body: JSON.stringify(body), timeoutMs });
   }
 
-  /** @param {string} page @param {'form'} [presentation] @returns {Promise<AdminState>} */
-  async function loadPage(page, presentation) {
+  /** @param {string} page @param {'form'} [presentation] @param {ConfigurationReview} [review] @returns {Promise<AdminState>} */
+  async function loadPage(page, presentation, review) {
     const configuration = configurationPages.get(page);
     if (systemPage(page)) return system.load(page);
     if (page === 'logs' || page.startsWith('log:')) return logs.load(page);
@@ -412,7 +416,7 @@ export function adminOperations(request, root, options = {}) {
     let record;
     let pages;
     if (configuration) {
-      record = settingsRecord(await get(configurationPath(page)));
+      record = review ? { ...settingsRecord(review.document) } : settingsRecord(await get(configurationPath(page)));
       if (page === 'LiveTv') {
         if (Array.isArray(record.TunerHosts) || Array.isArray(record.ListingProviders)) {
           pages = [{ value: 'live-sources', label: tr('Live TV sources') }];
@@ -512,7 +516,8 @@ export function adminOperations(request, root, options = {}) {
   /** @param {string} page @param {Readonly<Record<string, unknown>>} baseline @param {Readonly<Record<string, unknown>>} changes @param {'form'} [presentation] */
   async function savePage(page, baseline, changes, presentation) {
     const original = settingsRecord(baseline.record);
-    const latest = await loadPage(page, presentation);
+    const review = configurationPages.has(page) ? await options.reviewConfiguration?.(configurationPath(page)) : undefined;
+    const latest = await loadPage(page, presentation, review);
     const record = settingsRecord(latest.baselineSnapshot.record);
     const keys = Object.keys(changes);
     if (!keys.length) return latest;
@@ -549,7 +554,7 @@ export function adminOperations(request, root, options = {}) {
     // Keep source credentials inside the adapter. A full live TV settings write
     // must use the current lists even though they are absent from the draft.
     const target = user ? settingsRecord(record[part]) : page === 'LiveTv'
-      ? settingsRecord(await get(configurationPath(page))) : record;
+      ? settingsRecord(review ? review.document : await get(configurationPath(page))) : record;
     const before = user ? settingsRecord(original[part]) : original;
     if (policy && section.fields.some(field => field.id === 'policy.EnableLyricManagement' && field.kind === 'select')
       && !Object.prototype.hasOwnProperty.call(changes, 'policy.EnableLyricManagement')) {
@@ -573,6 +578,7 @@ export function adminOperations(request, root, options = {}) {
     else if (user) await post('Users/' + page.slice(5) + '/' + part, target);
     else if (libraries.owns(page)) await libraries.save(baseline, latest.baselineSnapshot, target);
     else if (page.startsWith('plugin:') || page.startsWith('html:')) await savePlugin(target);
+    else if (review) await review.commit(target);
     else await post(configurationPath(page), target);
     return loadPage(page, presentation);
   }
@@ -626,7 +632,8 @@ export function adminOperations(request, root, options = {}) {
         if (!keys.every(extension.accepts)) throw new Error('forbidden');
         await extension.save(changes, baseline.storage);
       } else {
-        const latest = await get('System/Configuration');
+        const review = await options.reviewConfiguration?.('System/Configuration');
+        const latest = settingsRecord(review ? review.document : await get('System/Configuration'));
         const original = /** @type {Readonly<Record<string, unknown>>} */ (baseline.configuration);
         for (const key of keys) {
           const field = serverFields.find(field => field.id === key);
@@ -636,7 +643,8 @@ export function adminOperations(request, root, options = {}) {
           if (field.kind === 'switch' ? typeof value !== 'boolean' : typeof value !== 'string' || !value.trim()) throw new Error('response');
           latest[key] = value;
         }
-        await post('System/Configuration', latest);
+        if (review) await review.commit(latest);
+        else await post('System/Configuration', latest);
       }
       return loadAdminState();
     },

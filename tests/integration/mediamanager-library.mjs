@@ -667,6 +667,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         assert.equal(result.outcome, 'completed');
       }
       const before = await view('repositories');
+      assert.deepEqual(Object.keys(before.baselineSnapshot).sort(), ['page', 'revision']);
       const url = pathToFileURL(directory).href;
       await act(before, 'repository:add', { newName: 'Fixture', newUrl: url, newEnabled: true });
       const catalog = await view('packages');
@@ -708,10 +709,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       for (const verb of ['Disable', 'Enable', 'Uninstall']) await manage(verb, '1.0.0');
       assert.equal((await view('plugins')).pages.some(entry => entry.value === page.value), false);
       const current = await view('repositories');
-      const index = current.baselineSnapshot.rows.findIndex(row => row.Url === url);
+      const index = current.schema.sections.findIndex((_, i) => current.values['url:' + i] === url);
       assert.ok(index >= 0);
       await act(current, 'repository:remove:' + index);
-      assert.deepEqual((await view('repositories')).baselineSnapshot.rows, before.baselineSnapshot.rows);
+      assert.deepEqual((await view('repositories')).values, before.values);
       const local = (await view('plugins')).pages.find(entry => entry.value === 'local-packages');
       assert.ok(local);
       const inspect = async () => {

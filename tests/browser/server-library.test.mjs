@@ -406,11 +406,17 @@ async function editAdminSchema(t, engine) {
         storage.mounts[0].streamDelivery = body.mounts[0].streamDelivery;
         storage.revision = 'second';
         return json(200, storage);
-      case '/System/Configuration/encoding':
-        if (body) encoding = body;
+      case '/System/Configuration/encoding': {
+        const Revision = String(encoding.Concurrent).repeat(64);
+        if (body) {
+          assert.equal(url.searchParams.get('configurationRevision'), Revision);
+          encoding = body;
+        }
         // Let the save observe the conflict, then fail the first refresh.
         if (!body && encoding.Concurrent === 7 && ++conflictReads === 2) return json(400, {});
+        if (url.searchParams.get('includeRevision') === 'true') return json(200, { Configuration: encoding, Revision });
         return json(200, encoding);
+      }
       case '/Environment/Drives': browsed.push('roots'); return json(200, [{ Type: 'Directory', Name: 'Media volume', Path: '/media' }]);
       case '/Environment/DirectoryContents':
         if (url.searchParams.get('includeFiles') !== 'false') return json(400, {});

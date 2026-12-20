@@ -7,6 +7,7 @@ import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs'
 import { storageAdmin } from '../../packages/plugins/source-mediamanager/storage-admin.mjs';
 import { nodePackages, packageGuard } from '../../packages/plugins/source-mediamanager/node-admin.mjs';
 import { accountEditor } from '../../packages/plugins/source-mediamanager/account-admin.mjs';
+import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
 
 const address = 'https://library.example/subpath';
 const id = 'a'.repeat(32);
@@ -407,6 +408,8 @@ test('a selected plugin release cannot change its checksum or silently cross rep
   const page = 'package:' + id;
   const view = await admin.loadAdminState(page);
   assert.ok(validateUiSchema(view.schema).valid);
+  assert.deepEqual(Object.keys(view.baselineSnapshot).sort(), ['page', 'revision']);
+  assert.doesNotMatch(JSON.stringify(view), /flavor=stable/);
   const apply = () => admin.performAdminAction('install:0', {}, view.baselineSnapshot);
   release.checksum = 'b'.repeat(64);
   await assert.rejects(apply(), /configuration-changed/);
@@ -529,6 +532,58 @@ test('directory reviews and cache actions bind the inspected bytes and the insta
   await admin.performAdminAction('cancelReview', {}, blocked.baselineSnapshot);
   assert.equal((await load()).values.packagePath, '');
   assert.deepEqual(mutations, ['Plugins/example/Update']);
+});
+
+test('a live settings write includes the latest private sources and cannot commit after another edit', async () => {
+  const path = 'System/Configuration/livetv';
+  const stored = { TunerHosts: [{ Url: 'https://guide.test/?key=private-value' }], ListingProviders: [], GuideDays: 5 };
+  let version = 1;
+  const request = async (resource: string, init?: RequestInit) => {
+    if (resource === path) return Response.json(stored);
+    if (resource === path + '?includeRevision=true') {
+      return Response.json({ Configuration: stored, Revision: String(version).repeat(64) });
+    }
+    assert.equal(resource, path + '?configurationRevision=' + String(version).repeat(64));
+    const data = JSON.parse(String(init?.body));
+    assert.deepEqual(data, { ...stored, GuideDays: 9 });
+    if (version++ === 1) throw Object.assign(new Error('request'), { status: 409 });
+    stored.GuideDays = data.GuideDays;
+    return new Response(null, { status: 204 });
+  };
+  const admin = adminOperations(request, address, { reviewConfiguration: configurationEditor(request) });
+  const view = await admin.loadAdminState('LiveTv');
+  const save = () => admin.saveAdminState({ GuideDays: 9 }, view.baselineSnapshot);
+  await assert.rejects(save(), /configuration-changed/);
+  assert.equal(stored.GuideDays, 5);
+  stored.TunerHosts.push({ Url: 'https://guide.test/?key=new-secret' });
+  const updated = await save();
+  assert.doesNotMatch(JSON.stringify(updated), /private-value|new-secret/);
+  assert.equal(updated.values.GuideDays, 9);
+});
+
+test('reviewed repository writes keep signed URLs private and surface changes during the final request', async () => {
+  const url = 'https://account:secret@repo.example/catalog.json?key=private-value';
+  const rows = [{ Name: url, Url: url, Enabled: true }];
+  const revision = 'e'.repeat(64);
+  let commits = 0;
+  const request = async (path: string, init?: RequestInit) => {
+    if (path === 'Repositories') return Response.json(rows);
+    if (path === 'Repositories?includeRevision=true') return Response.json({ Configuration: rows, Revision: revision });
+    assert.equal(path, 'Repositories?configurationRevision=' + revision);
+    assert.equal(init?.method, 'POST');
+    assert.deepEqual(JSON.parse(String(init?.body)), [{ ...rows[0], Enabled: false }]);
+    commits++;
+    throw Object.assign(new Error('request'), { status: 409 });
+  };
+  const admin = adminOperations(request, address, { reviewConfiguration: configurationEditor(request) });
+  const initial = await admin.loadAdminState('repositories');
+  assert.doesNotMatch(JSON.stringify(initial), /private-value|account:secret/);
+  assert.equal(initial.values['url:0'], 'https://repo.example/catalog.json…');
+  const other = adminOperations(request, address, { reviewConfiguration: configurationEditor(request) });
+  const updates = { 'name:0': '', 'enabled:0': false };
+  await assert.rejects(other.performAdminAction('repository:update:0', updates, initial.baselineSnapshot), /configuration-changed/);
+  await assert.rejects(admin.performAdminAction('repository:update:0', updates, initial.baselineSnapshot), /configuration-changed/);
+  assert.equal(commits, 1);
 });
 
 test('repository edits preserve server fields and never overwrite a newer list or post a local path to a remote-only host', async () => {
