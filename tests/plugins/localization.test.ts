@@ -18,19 +18,28 @@ test('shared administrator translations preserve placeholders, user data and ser
       assert.deepEqual(fields(label), fields(source), source);
     }
   }
-  for (const module of ['accounts', 'admin', 'clients', 'keys', 'libraries', 'logs', 'packages', 'schedules', 'system']) {
+  for (const module of ['accounts', 'admin', 'clients', 'keys', 'libraries', 'live', 'logs', 'packages', 'schedules', 'system']) {
     const code = await readFile(new URL('../../packages/plugins/media-browser-' + module + '.mjs', import.meta.url), 'utf8');
     for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(dictionary[match[1]!], module + ' ' + match[1]);
   }
   const id = 'a'.repeat(32);
   const source = adminOperations(async path => {
     if (path === 'Users') return Response.json([{ Id: id, Name: 'Create account' }]);
+    if (path === 'System/Configuration/LiveTv') return Response.json({
+      TunerHosts: [{ Type: 'm3u', Id: 'tuner', FriendlyName: 'Live TV sources', AllowStreamSharing: true }], ListingProviders: [],
+    });
+    if (path === 'LiveTv/TunerHosts/Types') return Response.json([{ Id: 'm3u' }]);
     if (path === 'Users/' + id) return Response.json({ Name: '{name}', Configuration: {}, Policy: {} });
     if (path === 'ScheduledTasks/' + id) return Response.json({ Name: 'Daily', State: 'Idle', Triggers: [] });
     throw Error('unexpected path');
   }, 'https://server.example/');
   for (const { value } of supportedLocaleCatalog) {
     const tr = localize(adminLabels, value);
+    const sources = await source.loadAdminState('live-sources', undefined, value);
+    const tuner = sources.schema.sections.find(section => section.id === 'TunerHosts:0');
+    assert.equal(tuner?.title, 'M3U · Live TV sources');
+    assert.equal(tuner?.fields.find(field => field.id.endsWith(':AllowStreamSharing'))?.label, tr('Share live streams'));
+    assert.equal(tuner?.fields.at(-1)?.confirmMessage, tr('Remove {name} from live TV?', { name: 'M3U · Live TV sources' }));
     const users = await source.loadAdminState('users', undefined, value);
     assert.equal(users.pages?.[0]?.label, 'Create account');
     assert.equal(users.schema.sections[0]?.title, tr('Create account'));
