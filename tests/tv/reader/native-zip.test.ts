@@ -144,6 +144,7 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
     const reopened = await openBookZip(book, signal);
     try {
       const data = await reopened.entries.get('last.xhtml')!.getData(new zip.Uint8ArrayWriter(), { signal, checkSignature: true });
+      assert.ok(data instanceof Uint8Array);
       assert.equal(new TextDecoder().decode(data), text);
     } finally { await reopened.close(); }
   }
