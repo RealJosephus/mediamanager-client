@@ -1,4 +1,5 @@
 // @ts-check
+import { fieldValueIssue } from '../plugin-sdk/src/ui-values.ts';
 import { localize, localTimestamp } from './localize.mjs';
 import adminLabels from './media-browser-labels.mjs';
 import { adminGuid } from './media-browser-controls.mjs';
@@ -157,7 +158,7 @@ function settingValue(field, value, before) {
   if (field.kind === 'directory-picker' && typeof value === 'string') return value;
   if (field.kind === 'select' && field.options?.some(option => option.value === value)
     || field.kind === 'switch' && typeof value === 'boolean'
-    || field.kind === 'number' && typeof value === 'number' && Number.isFinite(value)
+    || field.kind === 'number' && typeof value === 'number' && !fieldValueIssue(field, value)
     || (field.kind === 'text' || field.kind === 'secret') && typeof value === 'string') return value;
   throw new Error('invalid-setting');
 }
@@ -212,7 +213,8 @@ function taskLabel(key) {
 }
 
 /** @param {AdminRequest} request @param {string} root
- * @param {{ extension?: AdminExtension, backups?: 'required' | 'optional' | 'none', packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean }
+ * @param {{ extension?: AdminExtension, backups?: 'required' | 'optional' | 'none', packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean,
+ *   encodingFields?: readonly AdminField[] }
  *   & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
  *   & Parameters<typeof logAdmin>[2] & Parameters<typeof taskSchedule>[2]} [options] */
 export function adminOperations(request, root, options = {}) {
@@ -330,8 +332,24 @@ export function adminOperations(request, root, options = {}) {
     const sections = [];
     let record;
     if (configuration) {
-      record = await get('System/Configuration' + (page === 'server' ? '' : '/' + page));
-      sections.push({ ...settingsSection(configuration.label, settingsRecord(record), '', values, page), titleKey: configuration.labelKey });
+      record = settingsRecord(await get('System/Configuration' + (page === 'server' ? '' : '/' + page)));
+      const { label: title, labelKey: titleKey } = configuration;
+      if (page === 'encoding' && options.encodingFields) {
+        // Keep the entire wire document private for the next optimistic merge.
+        // Some servers omit a directory until an administrator selects one.
+        const fields = [];
+        for (const field of options.encodingFields) {
+          const key = field.id;
+          if (field.kind === 'directory-picker' && !Object.hasOwn(record, key)) record[key] = null;
+          if (!Object.hasOwn(record, key)) continue;
+          const value = field.kind === 'directory-picker' ? record[key] ?? '' : record[key];
+          if (field.kind === 'directory-picker' ? typeof value !== 'string'
+            : field.kind === 'number' ? typeof value !== 'number' : typeof value !== 'boolean') throw new Error('response');
+          fields.push({ labelKey: 'server:setting_' + key, ...field });
+          values[key] = value;
+        }
+        sections.push({ id: 'settings', title, titleKey, fields });
+      } else sections.push({ ...settingsSection(title, record, '', values, page), titleKey });
     } else if (page.startsWith('user:') && adminGuid.test(page.slice(5))) {
       record = await get('Users/' + page.slice(5));
       if (!record?.Configuration || !record.Policy) throw new Error('response');

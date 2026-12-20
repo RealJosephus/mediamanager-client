@@ -23,6 +23,7 @@ on:
       - 'packages/app-state/src/library.ts'
       - 'packages/app-state/src/realtime-sockets.ts'
       - 'packages/plugins/source-jellyfin/**'
+      - 'packages/plugins/source-emby/**'
       - 'packages/plugins/source-mediamanager/**'
       - 'packages/plugins/media-browser-*.mjs'
       - 'packages/libmedia-custom/src/cluster-window.ts'

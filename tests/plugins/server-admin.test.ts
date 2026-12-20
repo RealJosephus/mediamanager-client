@@ -93,6 +93,41 @@ test('Emby shared forms require a current administrator, the current revision an
   assert.equal(writes, 1);
 });
 
+test('Emby transcoding merges a granted directory and decimal gain without exporting encoder internals', async () => {
+  const stored = { DownMixAudioBoost: 2, EnableThrottling: true, EnableHevcEncoding: true, CodecConfigurations: [{ CodecId: 'original' }] };
+  let writes = 0;
+  const session = embyAdmin(async (path, options) => {
+    if (path === 'Users/' + id) return Response.json({ Id: id, ServerId: 'server', Policy: { IsAdministrator: true } });
+    if (path === 'Environment/Drives') return Response.json([{ Type: 'Directory', Path: '/tmp/transcode' }]);
+    assert.equal(path, 'System/Configuration/encoding');
+    if (options?.method === 'POST') {
+      Object.assign(stored, JSON.parse(String(options.body)));
+      writes++;
+    }
+    return Response.json(stored);
+  }, id, 'server', 'en-US', address + '/emby/');
+  const view = await session.loadAdminState('encoding');
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.equal(view.values.TranscodingTempPath, '');
+  assert.ok(!JSON.stringify(view).includes('CodecConfigurations'));
+  assert.equal(view.schema.sections[0]?.fields.find(field => field.id === 'EnableHevcEncoding')?.labelKey, 'server:setting_AllowHevcEncoding');
+  await assert.rejects(session.saveAdminState({ TranscodingTempPath: '/private' }, view.baselineSnapshot), /forbidden/);
+  await assert.rejects(session.saveAdminState({ CodecConfigurations: [] }, view.baselineSnapshot), /forbidden/);
+  for (const DownMixAudioBoost of [0.4, 3.1, 0.55]) {
+    await assert.rejects(session.saveAdminState({ DownMixAudioBoost }, view.baselineSnapshot), /invalid-setting/);
+  }
+  const [drive] = await session.browseAdminDirectory(view.baselineSnapshot, 'TranscodingTempPath');
+  stored.CodecConfigurations[0]!.CodecId = 'changed elsewhere';
+  stored.EnableThrottling = false;
+  await assert.rejects(session.saveAdminState({ EnableThrottling: false }, view.baselineSnapshot), /configuration-changed/);
+  const saved = await session.saveAdminState({ TranscodingTempPath: drive!.value, DownMixAudioBoost: 1.7 }, view.baselineSnapshot);
+  assert.equal(writes, 1);
+  assert.equal(saved.values.TranscodingTempPath, '/tmp/transcode');
+  assert.equal(saved.values.DownMixAudioBoost, 1.7);
+  assert.equal(saved.values.EnableThrottling, false);
+  assert.deepEqual(stored.CodecConfigurations, [{ CodecId: 'changed elsewhere' }]);
+});
+
 test('plugin actions bind to the installed version, its latest status and the uninstall grant', async () => {
   const rows = [
     { Id: id, Name: 'Extensions', Version: '2.0.0.0', CanUninstall: false, Status: 'Active' },

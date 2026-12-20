@@ -99,8 +99,17 @@ function options(pages) {
 /** @typedef {Required<Pick<SourceSession, 'loadAdminState' | 'saveAdminState' | 'performAdminAction' | 'browseAdminDirectory'>>} Admin */
 /** @param {Request} request @param {string} userId @param {string} serverId @param {string} locale @param {string} root @param {string} [deviceId] @returns {Admin} */
 export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
-  const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, storageInfo: false, linePages: true, queryLogs: true, wakeTrigger: true, backups: 'none', postDeletes: true, initialPassword: false });
-  const sharedPages = () => settingsPages(clientLocale).filter(page => ['system', 'activity', 'logs', 'users', 'libraries', 'sessions', 'devices', 'keys', 'tasks', 'server', 'network', 'LiveTv', 'Branding'].includes(page.value));
+  const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, storageInfo: false,
+    linePages: true, queryLogs: true, wakeTrigger: true, backups: 'none', postDeletes: true, initialPassword: false,
+    encodingFields: [
+      { id: 'TranscodingTempPath', label: 'Transcoding temp path', kind: 'directory-picker' },
+      { id: 'EnableThrottling', label: 'Enable throttling', kind: 'switch' },
+      { id: 'DownMixAudioBoost', label: 'Downmix audio boost', kind: 'number', required: true, min: 0.5, max: 3, step: 0.1 },
+      { id: 'EnableSubtitleExtraction', label: 'Enable subtitle extraction', kind: 'switch' },
+      { id: 'EnableHevcEncoding', label: 'Allow HEVC encoding', labelKey: 'server:setting_AllowHevcEncoding', kind: 'switch' },
+    ],
+  });
+  const sharedPages = () => settingsPages(clientLocale).filter(page => ['system', 'activity', 'logs', 'users', 'libraries', 'sessions', 'devices', 'keys', 'tasks', 'server', 'encoding', 'network', 'LiveTv', 'Branding'].includes(page.value));
   /** @type {SourceAdminState | undefined} */
   let settings;
   let clientLocale = /^[a-z\d-]{1,48}$/i.test(locale) ? locale : 'en-US';

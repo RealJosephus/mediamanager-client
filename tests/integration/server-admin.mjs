@@ -2,6 +2,34 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 
+export async function verifyEmbyEncoding(owner, read) {
+  const before = await read();
+  const view = await owner.loadAdminState('encoding');
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.deepEqual(Object.keys(view.baselineSnapshot), ['revision']);
+  const fields = view.schema.sections.flatMap(section => section.fields);
+  assert.equal(fields.find(field => field.id === 'TranscodingTempPath').kind, 'directory-picker');
+  assert.equal(fields.find(field => field.id === 'DownMixAudioBoost').step, 0.1);
+  assert.equal(view.values.EnableThrottling, before.EnableThrottling);
+  assert.equal(typeof view.values.EnableThrottling, 'boolean');
+  assert.ok(!Object.hasOwn(view.values, 'CodecConfigurations'));
+  await assert.rejects(owner.saveAdminState({ CodecConfigurations: [] }, view.baselineSnapshot), /forbidden/);
+  await assert.rejects(owner.saveAdminState({ DownMixAudioBoost: 1.05 }, view.baselineSnapshot), /invalid-setting/);
+  try {
+    const saved = await owner.saveAdminState({ EnableThrottling: !before.EnableThrottling }, view.baselineSnapshot);
+    assert.equal(saved.values.EnableThrottling, !before.EnableThrottling);
+    const updated = await read();
+    assert.equal(updated.EnableThrottling, !before.EnableThrottling);
+    assert.deepEqual(updated.CodecConfigurations, before.CodecConfigurations);
+    assert.equal(updated.HardwareAccelerationMode, before.HardwareAccelerationMode);
+    await assert.rejects(owner.saveAdminState({ EnableThrottling: before.EnableThrottling }, view.baselineSnapshot), /configuration-changed/);
+  } finally {
+    const current = await owner.loadAdminState('encoding');
+    await owner.saveAdminState({ EnableThrottling: before.EnableThrottling }, current.baselineSnapshot);
+    assert.equal((await read()).EnableThrottling, before.EnableThrottling);
+  }
+}
+
 export async function verifyAccountOperations(session, address, connect, kind) {
   const initialPassword = kind !== 'emby';
   const name = 'Test reader ' + randomUUID().slice(0, 8);

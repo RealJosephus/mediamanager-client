@@ -15,7 +15,7 @@ import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
-import { verifyAccountOperations } from './server-admin.mjs';
+import { verifyAccountOperations, verifyEmbyEncoding } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
 import { nativeDirectVideoProfiles } from '../../apps/tauri/playback/library-profiles.ts';
@@ -700,6 +700,39 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal(storedViewer.Permissions.find(row => row.Kind === permissionNames.indexOf('EnableLyricManagement')).Value, true);
     const encoder = await reopenedAdmin.loadAdminState('encoding');
     assert.equal(encoder.schema.sections[0].fields.find(field => field.id === 'HardwareAccelerationType').kind, 'select');
+    await t.test('Emby editors operate on the running MediaManager encoder and the same native configuration', async () => {
+      const username = 'Transcoding operator', password = randomUUID();
+      const user = await (await provision('/Users/New', { Name: username, Password: password })).json();
+      await provision('/Users/' + user.Id + '/Policy', { ...user.Policy, IsAdministrator: true });
+      const session = await connectEmby({ address, username, password, deviceId: randomUUID(), version: '1' });
+      const headers = { Authorization: 'MediaBrowser Token="' + admin + '"' };
+      try {
+        const owner = session.admin;
+        const index = await owner.loadAdminState();
+        assert.ok(index.pages.some(page => page.value === 'codec:V-E-libx264'));
+        assert.ok(index.pages.some(page => page.value === 'tone-mapping'));
+        await verifyEmbyEncoding(owner, async () => {
+          const response = await fetch(address + '/emby/System/Configuration/encoding', { headers });
+          assert.equal(response.status, 200);
+          return response.json();
+        });
+        const tone = await owner.loadAdminState('tone-mapping');
+        assert.ok(validateUiSchema(tone.schema).valid);
+        assert.ok(!tone.editableFields.includes('EnableSoftwareToneMapping'));
+        assert.equal(typeof tone.values.EnableSoftwareToneMapping, 'boolean');
+        const codec = await owner.loadAdminState('codec:V-E-libx264');
+        assert.ok(validateUiSchema(codec.schema).valid);
+        assert.equal(codec.values.ConstantRateFactor, encoder.values.H264Crf);
+        const next = codec.values.ConstantRateFactor === 22 ? 23 : 22;
+        const saved = await owner.saveAdminState({ ConstantRateFactor: next }, codec.baselineSnapshot);
+        assert.equal(saved.values.ConstantRateFactor, next);
+        assert.equal((await reopenedAdmin.loadAdminState('encoding')).values.H264Crf, next);
+      } finally {
+        await provision('/System/Configuration/encoding', encoder.baselineSnapshot.record);
+        // The isolated database owns this account until teardown. It may be the only administrator.
+        await session.signOut();
+      }
+    });
     const tasks = await reopenedAdmin.loadAdminState('tasks');
     for (const key of ['TaskExtractMediaSegments', 'TaskRefreshChannels']) {
       const page = tasks.pages.find(entry => entry.labelKey === 'server:' + key);

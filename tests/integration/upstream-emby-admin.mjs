@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createMemoryBackend, createScopedStorage, isUiFieldVisible, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource, restoreSource } from '../../packages/plugins/source-emby/catalog.mjs';
+import { verifyEmbyEncoding } from './server-admin.mjs';
 
 const codecPath = 'Encoding/CodecParameters?' + new URLSearchParams({ CodecId: 'V-E-libx264', ParameterContext: 'Playback' });
 const tonePath = 'Encoding/FullToneMapOptions';
@@ -39,6 +40,8 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
   const { restored: owner } = await connect('owner', username, password);
   const index = await owner.loadAdminState();
   assert.ok(validateUiSchema(index.schema).valid);
+  assert.ok(index.pages.some(page => page.value === 'encoding'));
+  await verifyEmbyEncoding(owner, async () => (await admin('System/Configuration/encoding')).json());
   const rawPages = await (await admin('web/ConfigurationPages?' + new URLSearchParams({
     PageType: 'PluginConfiguration', UserId: owner.userId, EnableInUserMenu: 'false',
   }))).json();
@@ -173,5 +176,5 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
     t.diagnostic('Verified a declared Settings command, dialog identity, and conditional Retention selector.');
   }
   assert.deepEqual(writes.filter(([slot]) => slot === 'reader'), [['reader', 'Users/AuthenticateByName']]);
-  assert.ok(writes.every(([, path]) => ['Users/AuthenticateByName', 'UI/Command', 'Encoding/CodecParameters'].includes(path)));
+  assert.ok(writes.every(([, path]) => ['Users/AuthenticateByName', 'UI/Command', 'Encoding/CodecParameters', 'System/Configuration/encoding'].includes(path)));
 }
