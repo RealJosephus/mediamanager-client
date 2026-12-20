@@ -13,7 +13,7 @@ import { anchorPanel, observeMenuScroll, observePanelSize } from './anchored-pan
 import { BrowserSettings } from './browser-settings';
 import { BrowserTabs, RecentlyClosedTabs } from './browser-tabs';
 import { browserLink, isRecordSheet, linkActions, RecordMenu, useRecordFocus } from './browser-records';
-import { BookmarkFolders, bookmarkFolderNames, BrowserRecordLabel } from './browser-address';
+import { BookmarkFolders, bookmarkFolderNames, BrowserLocation, BrowserRecordLabel } from './browser-address';
 import { PageScreenshot } from './page-screenshot';
 import { useWindowCaption } from './window-caption';
 import { compactHeight, observeViewport, visibleHeight } from './window-appearance';
@@ -154,6 +154,16 @@ function rememberDraft(drafts: TabDrafts | undefined, id: string | undefined, no
   else drafts.delete(id);
 }
 
+function selectAddress(input: HTMLInputElement) {
+  input.select();
+  // WebKit scrolls to the end of the selected URL after the first focused frame.
+  if (input.dir === 'ltr') requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (input === document.activeElement && input.selectionStart === 0 && input.selectionEnd === input.value.length) {
+      input.scrollLeft = 0;
+    }
+  }));
+}
+
 function addressShortcut(event: KeyboardEvent) {
   const mod = event.ctrlKey || event.metaKey;
   return !event.shiftKey && (event.altKey ? !mod && event.key.toLowerCase() === 'd'
@@ -211,7 +221,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
       node.focus({ preventScroll: true });
     }
     if (draft) node.setSelectionRange(draft.start, draft.end);
-    else if (node.value) node.select();
+    else if (node.value) selectAddress(node);
   }, [drafts, draft, tabId]);
   useEffect(() => {
     if (!inline || drafts && (start || busy)) return;
@@ -546,6 +556,8 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     for (const id of drafts.keys()) if (!blank.has(id)) drafts.delete(id);
   }, [drafts, snapshot.tabs]);
   const internal = start || settings;
+  const location = !settings && meta && (prefs?.address === 'full' || desktop && prefs?.address !== 'host'
+    ? meta.fullUrl : meta.displayHost);
   const recovery = chrome.activeSheet === 'recovery';
   const manage = ui.panel && chrome.activeSheet !== 'new' && !recovery && chrome.activeSheet !== 'settings';
   const barRecords = useRecordFocus(snapshot.bookmarks.map(row => row.id),
@@ -559,7 +571,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     if (!ui.primary || manage) return;
     if (start || overlay === 'address' || inline) {
       const field = document.querySelector<HTMLInputElement>('.address-editor input');
-      field?.focus(); field?.select();
+      if (field) { field.focus(); selectAddress(field); }
     } else if (!mobile && meta) setInline(true);
     else show('address');
   };
@@ -833,6 +845,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
             { ...chrome.back, label: item.label, icon: 'back' } : item} run={action} />)}
       {start || inline ? editor : ui.primary && <button ref={editButton} className="address-capsule" type="button" title={settings ? prefs?.title : meta?.fullUrl || chrome.title}
         aria-label={settings ? prefs?.title : meta ? localText('workspace:editAddress') : ui.primary.fields[0]?.label}
+        aria-description={location ? meta?.fullUrl : undefined}
         onPointerDown={event => {
           swiped.current = false;
           if (!isBrowser || !mobile || event.pointerType !== 'touch' || !event.isPrimary) return;
@@ -855,8 +868,8 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         {settings ? <Icon size={16} name="settings" /> : insecure ? <span className="certificate-warning" title={localText('workspace:certificateTitle')}>
           <Icon size={16} name="warning" /><span className="sr-only">{localText('workspace:certificateTitle')}</span>
         </span> : <Icon size={16} name={meta?.security === 'https' ? 'lock' : meta?.security === 'http' ? 'warning' : 'search'} />}
-        <bdi dir={!settings && meta ? 'ltr' : 'auto'}>{settings ? prefs?.title : meta ? (prefs?.address === 'full' || desktop && prefs?.address !== 'host'
-          ? meta.fullUrl : meta.displayHost) || localText('workspace:address') : chrome.title}</bdi>
+        {location ? <BrowserLocation url={location} keepRootSlash /> :
+          <bdi>{settings ? prefs?.title : meta ? localText('workspace:address') : chrome.title}</bdi>}
       </button>}
       {secondary && chrome.bookmark && <Action item={{ ...chrome.bookmark, pressed: undefined }} run={action}
         trigger={bookmarkTrigger} expanded={chrome.activeSheet === 'bookmark-editor'} />}

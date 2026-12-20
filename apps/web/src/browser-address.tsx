@@ -20,7 +20,7 @@ function webAddress(text: string) {
 }
 
 // The parent button announces the full URL. Narrow rows can omit HTTPS but keep explicit ports.
-export function BrowserLocation({ url }: { url: string }) {
+export function BrowserLocation({ url, keepRootSlash }: { url: string; keepRootSlash?: boolean }) {
   const scheme = url.startsWith('https://') ? 'https://' : '';
   const split = url.indexOf('/', url.indexOf('://') + 3);
   const host = url.slice(scheme.length, split < 0 ? undefined : split);
@@ -31,7 +31,7 @@ export function BrowserLocation({ url }: { url: string }) {
       <span className="address-host">{scheme && <span className="address-scheme">{scheme}</span>}{port ? host.slice(0, -port.length) : host}</span>
       {port && <span className="address-port">{port}</span>}
     </span>
-    {path && path !== '/' && <span className="address-path">{path}</span>}
+    {path && (keepRootSlash || path !== '/') && <span className="address-path">{path}</span>}
   </bdi>;
 }
 

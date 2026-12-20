@@ -3709,7 +3709,7 @@ test('browser paths support local script searches while copying the original URL
   const visits = [url, 'https://video.example:8443/other'].map((url, i) => ({
     id: String(i + 1).padStart(32, '0'), profileId: 'default', title: 'Ocean', url, visitedAt: Date.now() - i * 60000,
   }));
-  const { page, address, errors } = await openNativeWorkspace(t, visits);
+  const { page, address, errors } = await openNativeWorkspace(t, visits, { hasTouch: true });
   const path = '/海底世界/第03集?from=TV%2FHD%3F';
   const options = page.locator('.address-result');
   for (const term of ['第03集', url]) {
@@ -3728,6 +3728,26 @@ test('browser paths support local script searches while copying the original URL
   await menu.locator('.address-path').getByText(path, { exact: true }).waitFor();
   await menu.getByRole('button', { name: 'Copy address' }).click();
   await page.getByRole('alertdialog').getByText(url, { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await record.locator('.record-open').click();
+  const bar = page.locator('.address-capsule');
+  await page.setViewportSize({ width: 1160, height: 714 });
+  await bar.getByText('https://video.example:8443' + path, { exact: true }).waitFor();
+  assert.equal(await bar.getAttribute('aria-description'), url);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await bar.getByText('video.example:8443', { exact: true }).waitFor();
+  assert.ok(await bar.locator('.address-port').evaluate(port =>
+    port.getBoundingClientRect().right <= port.closest('button').getBoundingClientRect().right));
+  await page.keyboard.press('Control+h');
+  await page.locator('.browser-filter input').waitFor();
+  await page.keyboard.press('F6');
+  await address.and(page.locator(':focus')).waitFor();
+  assert.equal(await address.inputValue(), url);
+  assert.ok(await address.evaluate(async input => {
+    // Let the browser finish scrolling its newly focused selection into view.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return input.scrollLeft === 0 && input.selectionStart === 0 && input.selectionEnd === input.value.length;
+  }));
   assert.deepEqual(errors, []);
 });
 
