@@ -297,7 +297,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
   const admin = policy?.IsAdministrator === true ? adminOperations(async (path, options) => {
     if (!token) throw new Error('unauthorized');
     return request(path, options);
-  }, root, { currentUser: userId }) : undefined;
+  }, root, { currentUser: userId, deviceId }) : undefined;
   const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
   const liveTv = liveTelevision({ request, userId: login.User.Id, token: () => token,
     resolveUrl: path => resolveServerUrl(path, root),
@@ -1006,7 +1006,7 @@ function openAdminKey(address, token, context, serverId) {
   if (typeof token !== 'string' || !/^[\w.-]+$/.test(token)) throw new Error('unauthorized');
   const root = serverRoot(address);
   const request = createRequest(root, sourceAuthorization(context), context.fetch ?? fetch, () => token);
-  return connectAdminKey('Jellyfin', address, token, context.storage, request, adminOperations(request, root), serverId);
+  return connectAdminKey('Jellyfin', address, token, context.storage, request, adminOperations(request, root, { deviceId: context.deviceId }), serverId);
 }
 
 /** @param {Parameters<typeof connectSource>[1]} context */

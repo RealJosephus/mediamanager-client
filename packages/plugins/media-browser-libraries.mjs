@@ -71,7 +71,7 @@ export function libraryAdmin(request, fields, postDeletes) {
     for (const [i, folder] of rows.entries()) {
       values['locations:' + i] = paths(folder).join('\n') || 'No media folders';
       values['rename:' + i] = folder.Name;
-      sections.push({ id: 'library:' + i, title: folder.Name, fields: [
+      sections.push({ id: 'library:' + i, title: folder.Name + ' · Rename or remove', fields: [
         { id: 'locations:' + i, kind: 'status-card', label: folder.CollectionType || 'Media folders' },
         { id: 'rename:' + i, kind: 'text', label: 'Library name', required: true },
         action('renameLibrary:' + i, 'Rename library', 'Rename ' + folder.Name + ' on the server?'),

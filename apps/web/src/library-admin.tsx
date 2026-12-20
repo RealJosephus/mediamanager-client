@@ -69,6 +69,8 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
     <div className="admin-container">
     <div className="library-heading">
       <div><h1>{title}</h1><p dir="auto">{slot.serverName}</p></div>
+      {admin.view && !document && <button className="secondary" type="button" disabled={admin.busy || admin.dirty}
+        onClick={admin.retryLoad}>{t('catalog:refresh')}</button>}
     </div>
     {admin.error && <div role="alert" className="admin-error">
       <p>{t(adminErrorKey(admin.error))}</p>

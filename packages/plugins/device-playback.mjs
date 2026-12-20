@@ -36,6 +36,21 @@ function validTrack(index, minimum) {
   return Number.isSafeInteger(index) && index >= minimum && index <= 2147483647;
 }
 
+/** @param {(path: string) => Promise<Response>} request @param {string} userId @returns {Promise<Row[]>} */
+export async function controllableSessions(request, userId) {
+  const response = await request('Sessions?' + new URLSearchParams({ controllableByUserId: userId }));
+  const rows = await response.json();
+  if (!Array.isArray(rows)) throw Error('response');
+  return rows.filter(row => row?.SupportsRemoteControl === true && row.IsActive !== false && identifier(row.Id));
+}
+
+/** @param {string} id @param {'pause' | 'resume' | 'toggle' | 'stop'} command */
+export function playstatePath(id, command) {
+  const names = { pause: 'Pause', resume: 'Unpause', toggle: 'PlayPause', stop: 'Stop' };
+  if (!identifier(id) || !Object.hasOwn(names, command)) throw Error('command');
+  return 'Sessions/' + encodeURIComponent(id) + '/Playing/' + names[command];
+}
+
 /**
  * Remote sessions receive only catalog identities and playback preferences.
  * The receiver resolves media under its own slot, token and network policy.
@@ -48,15 +63,12 @@ export function devicePlayback(request, serverId, userId, deviceId) {
   if (!identifier(serverId) || !identifier(userId) || !deviceId || /^0{32}$/.test(identity(userId))) return;
   /** @returns {Promise<Device[]>} */
   async function listPlaybackDevices() {
-    const response = await request('Sessions?' + new URLSearchParams({ controllableByUserId: userId }));
-    const rows = await response.json();
-    if (!Array.isArray(rows)) throw Error('response');
+    const rows = await controllableSessions(request, userId);
     const seen = new Set();
     /** @type {Device[]} */
     const devices = [];
     for (const session of rows) {
-      if (!session || session.SupportsRemoteControl !== true || session.IsActive === false || !identifier(session.Id) ||
-          !matches(session.UserId, userId) || session.ServerId && !matches(session.ServerId, serverId) ||
+      if (!matches(session.UserId, userId) || session.ServerId && !matches(session.ServerId, serverId) ||
           typeof session.DeviceId !== 'string' || !session.DeviceId || session.DeviceId === deviceId ||
           !Array.isArray(session.PlayableMediaTypes) || !session.PlayableMediaTypes.includes('Video') ||
           typeof session.DeviceName !== 'string' || !session.DeviceName.trim() || seen.has(session.Id)) continue;
@@ -99,9 +111,7 @@ export function devicePlayback(request, serverId, userId, deviceId) {
       if (!target.playing?.canSeek || command.position > (target.playing.duration ?? 0)) throw Error('position');
       path += '/Seek?seekPositionTicks=' + ticks(command.position);
     } else {
-      const names = { pause: 'Pause', resume: 'Unpause', toggle: 'PlayPause', stop: 'Stop' };
-      if (!Object.hasOwn(names, command.type)) throw Error('command');
-      path += '/' + names[command.type];
+      path = playstatePath(id, command.type);
     }
     await request(path, { method: 'POST' });
   }

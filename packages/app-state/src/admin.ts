@@ -186,7 +186,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   function retryLoad() {
     if (busy) return;
     if (!view) { retry(current => current + 1); return; }
-    setBusy(true); setError(undefined);
+    setBusy(true); setError(undefined); setResult(undefined);
     void reconcile(view, draft).finally(() => setBusy(false));
   }
   function navigate(next: readonly UiSchemaOption[]) {

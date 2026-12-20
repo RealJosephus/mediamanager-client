@@ -19,6 +19,11 @@ export async function verifyAccountOperations(session, address, connect, kind) {
     assert.equal(result.outcome, 'completed', result.message);
   }
   const users = await view('users');
+  for (const page of ['sessions', 'devices']) {
+    const clients = await view(page);
+    assert.ok(clients.schema.sections.some(section => section.fields.some(field =>
+      field.kind === 'status-card' && field.id !== 'empty')), page);
+  }
   assert.equal(Object.hasOwn(users.values, 'initialPassword'), initialPassword);
   await perform(users, 'createUser', { newUsername: name, ...(initialPassword && { initialPassword: password }) });
   const added = (await view('users')).pages.find(entry => entry.label === name);

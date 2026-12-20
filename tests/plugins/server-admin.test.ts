@@ -251,3 +251,53 @@ test('account actions keep the current preferences, protect the active admin and
   await assert.rejects(remove(id, 'Reader'), /configuration-changed/);
   assert.deepEqual(writes, [{ Id: id, Name: 'Listener', Configuration: { AudioLanguagePreference: 'fra' } }]);
 });
+
+test('session commands follow current server grants and cannot affect a replacement playback', async () => {
+  const receiver = { DeviceId: 'desk', Id: 'receiver', UserId: id, DeviceName: 'Office', UserName: 'Owner',
+    SupportsRemoteControl: true, SupportedCommands: ['DisplayMessage'], AccessToken: 'hidden-token',
+    PlayState: { IsPaused: false, PlaySessionId: 'first' }, NowPlayingItem: { Id: 'track', Name: 'Piano', Path: '/private/audio.flac' } };
+  let allowed = true;
+  const writes: [string, unknown][] = [];
+  const session = adminOperations(async (path, init) => {
+    if (path === 'Sessions') return Response.json([receiver, { Id: 'local', DeviceId: 'this' }]);
+    if (path === 'Sessions?controllableByUserId=' + id) return Response.json(allowed ? [receiver] : []);
+    assert.equal(init?.method, 'POST');
+    writes.push([path, init?.body ? JSON.parse(String(init.body)) : null]);
+    return new Response(null, { status: 204 });
+  }, address, { currentUser: id, deviceId: 'this' });
+  const view = await session.loadAdminState('sessions');
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.doesNotMatch(JSON.stringify(view), /hidden-token|private\/audio/);
+  const act = (id: string, values = {}) => session.performAdminAction(id, values, view.baselineSnapshot);
+  allowed = false;
+  await assert.rejects(act('stop:0'), /forbidden/);
+  assert.ok(!(await session.loadAdminState('sessions')).schema.sections.some(section => section.fields.some(field => field.kind === 'danger-action')));
+  allowed = true;
+  await assert.rejects(act('resume:0'), /forbidden/);
+  await act('pause:0');
+  await act('notify:0', { 'message:0': 'Ready' });
+  receiver.PlayState.PlaySessionId = 'next';
+  await assert.rejects(act('stop:0'), /configuration-changed/);
+  assert.deepEqual(writes, [['Sessions/receiver/Playing/Pause', null], ['Sessions/receiver/Message', { Text: 'Ready' }]]);
+});
+
+test('device administration scopes revocation to one exact device and preserves the current connection', async () => {
+  const receiver = { Id: 'desk & office', Name: 'Office', LastUserId: id };
+  const writes: string[] = [];
+  const session = adminOperations(async (path, init) => {
+    if (path === 'Devices') return Response.json({ Items: [{ Id: 'this' }, receiver, { Id: 'first,second' }] });
+    writes.push(init?.method + ' ' + path);
+    if (init?.body) assert.deepEqual(JSON.parse(String(init.body)), { CustomName: 'Desk' });
+    return new Response(null, { status: 204 });
+  }, address, { deviceId: 'this' });
+  const view = await session.loadAdminState('devices');
+  assert.ok(validateUiSchema(view.schema).valid);
+  const remove = (index: number) => session.performAdminAction('removeDevice:' + index, {}, view.baselineSnapshot);
+  await assert.rejects(remove(0), /forbidden/);
+  await assert.rejects(remove(2), /forbidden/);
+  await session.performAdminAction('renameDevice:1', { 'name:1': 'Desk' }, view.baselineSnapshot);
+  await remove(1);
+  receiver.LastUserId = 'another';
+  await assert.rejects(remove(1), /configuration-changed/);
+  assert.deepEqual(writes, ['POST Devices/Options?id=desk+%26+office', 'DELETE Devices?id=desk+%26+office']);
+});
