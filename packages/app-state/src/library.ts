@@ -15,7 +15,7 @@ import {
 import {
   createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, schemaInputError,
   fieldValueError, isInputField, isUiFieldEnabled, isUiFieldVisible, validateUiSchema, type KeyValueBackend, type ProviderIds, type QualityOption, type CrossSourceWatchState,
-  isMediaAddress, type MediaLinkRule, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
+  isMediaAddress, type MediaLinkRule, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
   type SourceCatalogDetail, type SourceDirectAudioProfile,
   type SourceDownloadRequest,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
@@ -1319,9 +1319,9 @@ export function createLibraryHub(
       await session.approveDeviceSignIn(code.trim());
     },
 
-    async loadAdminView(slotId: string, page?: string, presentation?: 'form'): Promise<AdminView> {
+    async loadAdminView(slotId: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats): Promise<AdminView> {
       const session = requireAdmin(slotId);
-      const state = await session.loadAdminState!(page, presentation, locale);
+      const state = await session.loadAdminState!(page, presentation, locale, formats);
       return publishAdminView(slotId, state, session, presentation);
     },
 

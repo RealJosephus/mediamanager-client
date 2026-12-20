@@ -19,11 +19,11 @@ function line(parts) {
   return parts.filter(value => typeof value === 'string' && value.trim()).join(' · ');
 }
 
-/** @param {number} count */
-function bytes(count) {
+/** @param {import('./media-browser-admin.mjs').Translate} tr @param {number} count */
+function bytes(tr, count) {
   if (!Number.isFinite(count) || count < 0) return '—';
   const unit = Math.min(5, Math.floor(Math.log2(Math.max(count, 1)) / 10));
-  return Number((count / 1024 ** unit).toFixed(2)) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'][unit];
+  return tr.number(count / 1024 ** unit, { maximumFractionDigits: 2 }) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'][unit];
 }
 
 /** @param {string} page */
@@ -62,7 +62,7 @@ export function systemAdmin(tr, request, { storageInfo = true } = {}) {
       if (!event || typeof event.Name !== 'string') throw Error('response');
       const id = 'event:' + i;
       const severity = ['Information', 'Warning', 'Error', 'Critical'].includes(event.Severity) ? tr(event.Severity) : event.Severity;
-      fields.push({ id, label: line([event.Date, severity]) || event.Type || tr('Activity'), kind: 'status-card' });
+      fields.push({ id, label: line([tr.timestamp(event.Date), severity]) || event.Type || tr('Activity'), kind: 'status-card' });
       values[id] = privateLogText([...new Set([event.Name, event.ShortOverview, event.Overview].filter(item => typeof item === 'string' && item))].join('\n'));
     }
     if (!fields.length) {
@@ -117,7 +117,7 @@ export function systemAdmin(tr, request, { storageInfo = true } = {}) {
       const id = 'storage:' + folders.length;
       const known = folder && (folder.FreeSpace >= 0 || folder.UsedSpace >= 0);
       folders.push({ id, label, kind: 'status-card' });
-      values[id] = [location, folder?.StorageType, known ? tr('Free {free} · Used {used}', { free: bytes(folder.FreeSpace), used: bytes(folder.UsedSpace) }) : '']
+      values[id] = [location, folder?.StorageType, known ? tr('Free {free} · Used {used}', { free: bytes(tr, folder.FreeSpace), used: bytes(tr, folder.UsedSpace) }) : '']
         .filter(Boolean).join('\n');
     }
     for (const [key, title] of paths) add(tr(title), capacity?.[key + 'Folder'], server[key + 'Path']);

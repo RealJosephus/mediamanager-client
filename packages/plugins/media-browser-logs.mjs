@@ -103,7 +103,8 @@ export function logAdmin(tr, request, { linePages = false, queryLogs = false }) 
     const { lines, more } = await read(entry.Name, offset);
     const end = offset + lines.length;
     return { schema: { version: 1, sections: [{ id: 'log', title: entry.Name, fields: [
-      { id: 'content', kind: 'status-card', label: [entry.Name, entry.DateModified, lines.length && (offset + 1) + '–' + end].filter(Boolean).join(' · '),
+      { id: 'content', kind: 'status-card', label: [entry.Name, tr.timestamp(entry.DateModified),
+        lines.length && tr.number(offset + 1) + '–' + tr.number(end)].filter(Boolean).join(' · '),
         ...!lines.length && { statusKey: 'server:noEntries' } },
     ] }] }, pages: more ? [{ label: tr('Next lines'), value: link(entry.Name, end) }] : [],
       values: { content: lines.length ? lines.map(privateLogText).join('\n') : 'No entries available.' }, baselineSnapshot: { page } };

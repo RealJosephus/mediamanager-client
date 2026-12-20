@@ -162,6 +162,25 @@ test('form values retain structured defaults and submit visible declared inputs 
   assert.equal(Object.hasOwn(saved, 'ready'), false);
 });
 
+test('native and web administrator views forward independent formatting preferences to the same source', async () => {
+  const calls: unknown[] = [];
+  const plugin: SourcePlugin = { manifest: { id: 'test-source', version: '1.0.0', slot: 'source', name: 'Test',
+    sourceCapabilities: ['declarativeAdmin'] }, async connect() {
+    return { serverId: 'server', serverName: 'Server', playable: true, signOut: async () => {},
+      async loadAdminState(page, presentation, language, formats) {
+        calls.push([page, presentation, language, formats]);
+        return { schema: { version: 1, sections: [{ id: 'info', title: 'Details',
+          fields: [{ kind: 'status-card', id: 'status', label: 'Status' }] }] }, values: { status: 'ok' }, baselineSnapshot: {} };
+      },
+    };
+  } };
+  const hub = createLibraryHub([plugin], '1', { locale: 'zh-CN' });
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: {} });
+  const formats = { formatLocale: 'de-DE', hourCycle: 'h12' } as const;
+  for (const presentation of [undefined, 'form'] as const) await hub.loadAdminView(slotId, 'activity', presentation, formats);
+  assert.deepEqual(calls, [['activity', undefined, 'zh-CN', formats], ['activity', 'form', 'zh-CN', formats]]);
+});
+
 test('directory grants and confirmed action inputs belong to one field, slot and revision', async () => {
   const state: SourceAdminState = { schema: { version: 1, sections: [
     { id: 'edit', title: 'Settings', fields: [

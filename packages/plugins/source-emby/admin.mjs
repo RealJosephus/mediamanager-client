@@ -271,7 +271,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     return reply;
   }
   return {
-    loadAdminState: (page, _presentation, uiLocale) => serialized(async () => {
+    loadAdminState: (page, _presentation, uiLocale, formats) => serialized(async () => {
       await authorize();
       if (uiLocale && clientLocale !== uiLocale && /^[a-z\d-]{1,48}$/i.test(uiLocale)) {
         clientLocale = uiLocale;
@@ -279,7 +279,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       }
       if (page === undefined) return publish(await index());
       if (sharedPages().some(item => item.value === page) || page.startsWith('log:') || page.startsWith('activity:') || page.startsWith('user:') || page.startsWith('task:') || page.startsWith('library:')) {
-        return publish(await shared.loadAdminState(page, undefined, clientLocale), undefined, true);
+        return publish(await shared.loadAdminState(page, undefined, clientLocale, formats), undefined, true);
       }
       const target = pages.get(page);
       if (!target) throw new Error('forbidden');

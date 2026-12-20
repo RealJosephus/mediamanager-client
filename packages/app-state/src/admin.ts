@@ -1,4 +1,6 @@
 import { different, refreshDraft } from './admin-draft.ts';
+import { i18n } from '@mediamanager/i18n';
+import { useDeviceFormats } from '@mediamanager/i18n/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isInputField, isUiFieldEnabled, isUiFieldVisible, type SourceAdminActionResult, type UiSchemaOption, type UiSchemaSection } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
@@ -22,7 +24,10 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   const [trail, setTrail] = useState<readonly UiSchemaOption[]>([]);
   const currentPage = trail.at(-1)?.value;
   const operation = useRef(false);
-  const observed = useRef(revision);
+  const { formatLocale, hourCycle } = useDeviceFormats();
+  const viewRevision = JSON.stringify([revision, i18n.resolvedLanguage, formatLocale, hourCycle]);
+  const observed = useRef(viewRevision);
+  const load = () => host.loadAdminView(slotId, currentPage, presentation, { formatLocale, hourCycle });
   const [conflict, setConflict] = useState<{ locked: string[]; unavailable?: boolean }>();
   const [reload, retry] = useState(0);
   const lifetime = useRef(0);
@@ -55,7 +60,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     setError(undefined);
     setResult(undefined);
     setBusy(true);
-    void host.loadAdminView(slotId, currentPage, presentation).then(next => { if (active) apply(next); }, reason => {
+    void load().then(next => { if (active) apply(next); }, reason => {
       if (active) setError(reason instanceof Error ? reason.message : 'request');
     }).finally(() => { if (active) setBusy(false); });
     return () => { active = false; ++lifetime.current; };
@@ -64,7 +69,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   async function reconcile(previous: AdminView, values: typeof draft) {
     const token = lifetime.current;
     try {
-      const next = await host.loadAdminView(slotId, currentPage, presentation);
+      const next = await load();
       if (token === lifetime.current) refresh(previous, values, next, true);
     } catch {
       if (token !== lifetime.current) return;
@@ -75,15 +80,15 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   }
 
   useEffect(() => {
-    if (observed.current === revision || busy || operation.current || !view) return;
-    observed.current = revision;
+    if (observed.current === viewRevision || busy || operation.current || !view) return;
+    observed.current = viewRevision;
     const token = lifetime.current;
     operation.current = true;
     setBusy(true); setResult(undefined); setError(undefined);
     void reconcile(view, draft).finally(() => {
       if (token === lifetime.current) { operation.current = false; setBusy(false); }
     });
-  }, [revision, view, draft, busy]);
+  }, [viewRevision, view, draft, busy]);
 
   function setValue(id: string, value: unknown) {
     setDraft(current => ({ ...current, [id]: value }));
@@ -159,7 +164,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       if (outcome.outcome === 'blocked' && outcome.refresh) await reconcile(snapshot, retained);
       else if (outcome.outcome === 'completed' && outcome.refresh !== false) {
         try {
-          const next = await host.loadAdminView(slotId, currentPage, presentation);
+          const next = await load();
           if (token === lifetime.current) refresh(snapshot, retained, next, false);
         } catch {
           if (token !== lifetime.current) return;

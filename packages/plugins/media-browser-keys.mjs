@@ -43,13 +43,14 @@ export function accessKeys(tr, request, { adminToken, postDeletes = false }) {
       const title = row.AppName || tr('API key');
       const id = 'keyInfo:' + i;
       const active = row.AccessToken === adminToken;
-      values[id] = row.DateCreated || '—';
+      const created = tr.timestamp(row.DateCreated);
+      values[id] = created || '—';
       /** @type {Section} */
       const section = { id: 'key:' + i, title, fields: [
         { id, kind: 'status-card', label: active ? tr('Created · current connection') : tr('Created') },
         action('revealKey:' + i, tr('Show API key'), tr('Display the administrator key for {name} on this screen?', { name: title })),
         ...removable(row) ? [action('revokeKey:' + i, tr('Revoke API key'),
-          tr('Revoke server access for {name}?', { name: title + (row.DateCreated ? ' (' + row.DateCreated + ')' : '') }))] : [],
+          tr('Revoke server access for {name}?', { name: title + (created ? ' (' + created + ')' : '') }))] : [],
       ] };
       sections.push(section);
     }

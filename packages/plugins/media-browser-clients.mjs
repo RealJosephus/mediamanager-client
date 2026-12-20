@@ -61,7 +61,7 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
     const sections = rows.map((row, i) => {
       const title = row.CustomName || row.Name || row.Id;
       const id = 'info:' + i;
-      values[id] = [row.Id, line([row.AppName, row.AppVersion]), line([row.LastUserName, row.DateLastActivity])].filter(Boolean).join('\n');
+      values[id] = [row.Id, line([row.AppName, row.AppVersion]), line([row.LastUserName, tr.timestamp(row.DateLastActivity)])].filter(Boolean).join('\n');
       /** @type {Field[]} */
       const fields = [{ id, kind: 'status-card', label: tr('Device details') }];
       if (deviceNames) {
@@ -100,12 +100,12 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
       const target = sessionIdentity(row);
       const title = line([row.DeviceName, row.UserName]) || row.Client || row.Id;
       const ticks = row.PlayState?.PositionTicks;
-      const position = typeof ticks === 'number' && Number.isFinite(ticks) ? Math.floor(ticks / 10_000_000) + ' s' : '';
+      const position = typeof ticks === 'number' && Number.isFinite(ticks) ? tr.number(Math.floor(ticks / 10_000_000)) + ' s' : '';
       const id = 'session:' + i;
       const method = row.PlayState?.PlayMethod;
       const stream = method === 'DirectPlay' ? tr('Direct play') : method === 'DirectStream' ? tr('Direct stream')
         : method === 'Transcode' ? tr('Transcoding') : method;
-      values[id] = [line([row.Client, row.ApplicationVersion, row.LastActivityDate]),
+      values[id] = [line([row.Client, row.ApplicationVersion, tr.timestamp(row.LastActivityDate)]),
         line([row.NowPlayingItem?.Name, stream, position])].filter(Boolean).join('\n') || row.Id;
       /** @type {Field[]} */
       const fields = [{ id, kind: 'status-card', label: !target.item ? tr('Session') : target.paused ? tr('Paused') : tr('Playing') }];

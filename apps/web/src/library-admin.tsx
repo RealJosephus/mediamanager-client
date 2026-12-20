@@ -3,7 +3,7 @@ import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { Confirmation, Modal } from './modal';
 import { adminErrorKey, useLibraryAdmin, useAdminExit } from '@mediamanager/app-state/admin';
 import { schemaText } from '@mediamanager/app-state/schema-fields';
-import type { UiSchemaField } from '@mediamanager/plugin-sdk';
+import type { SourceAdminFormats, UiSchemaField } from '@mediamanager/plugin-sdk';
 import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage } from '@mediamanager/i18n';
 import { useEffect, useMemo, useState } from 'react';
@@ -20,7 +20,8 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
   source: Source; slot: ConnectionSlot; locale: string; revision?: number; close(): void;
 }) {
   const host = useMemo(() => ({
-    loadAdminView: (id: string, page?: string) => source.call('loadAdminView', id, page),
+    loadAdminView: (id: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats) =>
+      source.call('loadAdminView', id, page, presentation, formats),
     saveAdminView: (id: string, revision: string, changes: Readonly<Record<string, unknown>>) =>
       source.call('saveAdminView', id, revision, changes),
     browseAdminDirectory: (id: string, revision: string, field: string, parent?: string) =>

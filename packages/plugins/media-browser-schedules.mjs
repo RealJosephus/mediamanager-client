@@ -47,7 +47,7 @@ export function taskSchedule(tr, request, { postDeletes = false, wakeTrigger = f
       const prefix = 'trigger:' + index + ':';
       const type = row?.Type ?? 'DailyTrigger';
       const kind = prefix + 'type';
-      const title = row ? (i + 1) + ' · ' + (frequency.has(type) ? tr(frequency.get(type) ?? '') : type) : tr('Add trigger');
+      const title = row ? tr.number(i + 1) + ' · ' + (frequency.has(type) ? tr(frequency.get(type) ?? '') : type) : tr('Add trigger');
       /** @type {Field[]} */
       const fields = [];
       if (choices.some(option => option.value === type) && (type !== 'SystemEventTrigger' || row?.SystemEvent === 'WakeFromSleep')) {

@@ -47,6 +47,39 @@ test('shared administrator translations preserve placeholders, user data and ser
   assert.equal((await source.loadAdminState('users', undefined, 'es-AR')).schema.sections[0]?.title, 'Crear cuenta');
 });
 
+test('administrator display formats follow device preferences while server timestamps keep their identity', async () => {
+  const timestamp = '2025-03-26T14:35:22.7654321Z';
+  const keys = [{ AccessToken: 'hidden-value', AppName: 'Office', DateCreated: timestamp },
+    { AccessToken: 'other', AppName: 'Travel', DateCreated: '2025-03-26' }];
+  const source = adminOperations(async path => {
+    if (path === 'System/Info') return Response.json({ Id: 's1', ServerName: 'Library' });
+    if (path === 'System/Info/Storage') return Response.json({ Libraries: [],
+      CacheFolder: { Path: '/cache', FreeSpace: 1536, UsedSpace: 512 } });
+    if (path === 'Library/VirtualFolders') return Response.json([{ Name: 'Films', Locations: [], RefreshProgress: 22.5 }]);
+    if (path === 'Auth/Keys') return Response.json({ Items: keys });
+    throw Error('unexpected path');
+  }, 'https://server.example/');
+  for (const hourCycle of ['h23', 'h12'] as const) {
+    const formats = { formatLocale: 'de-DE', hourCycle };
+    const system = await source.loadAdminState('system', undefined, 'zh-CN', formats);
+    assert.equal(system.schema.sections[0]?.title, '服务器信息');
+    assert.ok(String(system.values['storage:0']).includes('1,5 KiB'));
+    const lib = await source.loadAdminState('library:Films', undefined, 'zh-CN', formats);
+    assert.ok(String(lib.values.scanStatus).includes((0.225).toLocaleString('de-DE', { style: 'percent', minimumFractionDigits: 1 })));
+    const view = await source.loadAdminState('keys', undefined, 'zh-CN', formats);
+    const rendered = new Date(timestamp).toLocaleString('de-DE', { hourCycle });
+    assert.equal(view.values['keyInfo:0'], rendered);
+    assert.ok(view.schema.sections[1]?.fields.at(-1)?.confirmMessage?.includes(rendered));
+    assert.equal(view.values['keyInfo:1'], '2025-03-26');
+    const reveal = () => source.performAdminAction('revealKey:0', {}, view.baselineSnapshot);
+    assert.equal((await reveal()).secret, 'hidden-value');
+    // Both timestamps have the same localized display value.
+    keys[0]!.DateCreated = timestamp.replace('7654321', '7654322');
+    await assert.rejects(reveal(), /configuration-changed/);
+    keys[0]!.DateCreated = timestamp;
+  }
+});
+
 test('browser translations cover all locales, keys and interpolation fields', async () => {
   const root = new URL('../../packages/plugins/web-browser/', import.meta.url);
   const read = async (tag: string) => JSON.parse(await readFile(new URL('locales/' + tag + '.json', root), 'utf8')) as Record<string, string>;

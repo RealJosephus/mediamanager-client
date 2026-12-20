@@ -91,7 +91,8 @@ export function libraryAdmin(tr, request, fields, postDeletes) {
     if (!folder) throw new Error('configuration-changed');
     const target = identity(folder);
     const locations = paths(folder);
-    const progress = typeof folder.RefreshProgress === 'number' ? ' ' + folder.RefreshProgress.toFixed(1) + '%' : '';
+    const progress = typeof folder.RefreshProgress === 'number' ? ' ' + tr.number(folder.RefreshProgress / 100,
+      { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '';
     /** @type {Record<string, unknown>} */
     const values = { scanStatus: (folder.RefreshStatus && ['Idle', 'Running', 'Completed', 'Failed', 'Cancelled', 'Stopping'].includes(folder.RefreshStatus)
       ? tr(folder.RefreshStatus) : folder.RefreshStatus || tr('Unknown')) + progress, libraryPath: '', scanAfterAdd: true };

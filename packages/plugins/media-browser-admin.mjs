@@ -1,7 +1,6 @@
 // @ts-check
-import { localize } from './localize.mjs';
+import { localize, localTimestamp } from './localize.mjs';
 import adminLabels from './media-browser-labels.mjs';
-/** @typedef {ReturnType<typeof localize>} Translate */
 import { adminGuid } from './media-browser-controls.mjs';
 import { accountAdmin } from './media-browser-accounts.mjs';
 import { connectedClients } from './media-browser-clients.mjs';
@@ -11,6 +10,8 @@ import { systemAdmin, systemPage } from './media-browser-system.mjs';
 import { taskSchedule } from './media-browser-schedules.mjs';
 import { libraryAdmin } from './media-browser-libraries.mjs';
 import { packageAdmin } from './media-browser-packages.mjs';
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminFormats} AdminFormats */
+/** @typedef {ReturnType<typeof localize> & {timestamp(value: unknown): string, number(value: number, options?: Intl.NumberFormatOptions): string}} Translate */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} AdminState */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} AdminField */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} AdminSection */
@@ -217,8 +218,25 @@ function taskLabel(key) {
 export function adminOperations(request, root, options = {}) {
   const { extension, backups: backupSupport = 'optional', packages, postDeletes = false } = options;
   let locale = 'en-US', translate = localize(adminLabels, locale);
+  /** @type {AdminFormats} */
+  let formats = {};
+  /** @type {ReturnType<typeof localize>} */
+  const message = (key, values) => translate(key, values);
   /** @type {Translate} */
-  const tr = (key, values) => translate(key, values);
+  const tr = Object.assign(message, {
+    /** @param {unknown} value */
+    timestamp(value) {
+      if (typeof value !== 'string') return '';
+      // Only convert instants. A date without a time zone must not move to a different day.
+      if (!/^\d{4}-\d\d-\d\dT.+(?:Z|[+-]\d\d:?\d\d)$/i.test(value) || !Number.isFinite(Date.parse(value))) return value;
+      try { return localTimestamp(value, { locale, ...formats }); } catch { return value; }
+    },
+    /** @param {number} value @param {Intl.NumberFormatOptions} [settings] */
+    number(value, settings) {
+      try { return value.toLocaleString(formats.formatLocale ?? locale, settings); }
+      catch { return value.toLocaleString('en-US', settings); }
+    },
+  });
   const accounts = accountAdmin(tr, request, options);
   const clients = connectedClients(tr, request, options);
   const keys = accessKeys(tr, request, options);
@@ -352,8 +370,10 @@ export function adminOperations(request, root, options = {}) {
     return { schema: { version: 1, sections }, values, editableFields, baselineSnapshot: { page, record } };
   }
 
-  /** @param {string} [page] @param {'form'} [presentation] @param {string} [uiLocale] @returns {Promise<AdminState>} */
-  async function loadAdminState(page, presentation, uiLocale) {
+  /** @param {string} [page] @param {'form'} [presentation] @param {string} [uiLocale]
+   * @param {AdminFormats} [display] @returns {Promise<AdminState>} */
+  async function loadAdminState(page, presentation, uiLocale, display) {
+    if (display || uiLocale) formats = display ?? {};
     if (uiLocale && locale !== uiLocale) {
       locale = uiLocale;
       translate = localize(adminLabels, locale);
