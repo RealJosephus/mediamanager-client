@@ -497,6 +497,34 @@ input[type="range"]:not(.timeline-scrubber > input, .level-volume)::-moz-range-t
   font-size: 15px;
 }
 .choice-heading span { font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Keep the search field stationary when the list shrinks to a single match. */
+.choice-panel[open][data-searchable] { container: choice-panel / size; height: 100%; }
+.choice-panel[data-searchable][data-sheet=true] { height: min(100%, 660px); }
+.choice-panel[data-searchable][data-sheet=false]:not([data-player]) .choice-heading {
+  display: flex; padding: 12px var(--menu-inset) 0; font-size: 14px;
+}
+.choice-panel .choice-search {
+  display: flex; align-items: center; flex: none; gap: var(--mm-space-sm);
+  margin: 8px var(--menu-padding) 0; padding-inline-start: var(--menu-item-padding);
+  border-radius: var(--control-radius); color: var(--mm-ink-secondary); background: var(--mm-surface-2);
+}
+.choice-panel[data-sheet=true] .choice-search { margin-block-start: 0; }
+.choice-search:has(input:focus) { outline: 2px solid color-mix(in srgb, var(--mm-focus-ring) 72%, transparent); outline-offset: -2px; }
+.choice-panel .choice-search input {
+  flex: 1; min-width: 0; height: var(--control-height); font-size: 16px;
+  padding: 0; background: transparent; border: 0; color: var(--mm-ink); outline: none;
+}
+.choice-search input::-webkit-search-cancel-button { display: none; }
+.choice-search input:placeholder-shown { direction: inherit; }
+.choice-panel .choice-search .search-clear {
+  display: grid; place-items: center; width: var(--tap-target); height: var(--control-height);
+  border-radius: inherit; outline-offset: -2px;
+}
+.choice-panel .choice-empty { padding: var(--mm-space-md); color: var(--mm-ink-secondary); text-align: center; font-size: 14px; }
+@container choice-panel (max-height: 172px) {
+  .choice-panel[open][data-searchable] :is(.choice-heading, .choice-handle) { display: none; }
+  .choice-panel[open][data-searchable] .choice-search { margin-block-start: 6px; }
+}
 .choice-list {
   overflow-y: auto;
   overscroll-behavior: contain;

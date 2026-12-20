@@ -4914,7 +4914,8 @@ test('restores a filtered home, browses the selected library and renews an expir
     if (path === '/Users/' + user + '/Items/' + movie) return json(200, { ...item, PartCount: 2,
       ImageTags: { Primary: 'c'.repeat(32) }, Overview: 'The cinema on the hill overlooks the town. '.repeat(11),
       MediaStreams: [{ Type: 'Audio', Index: 3, DisplayTitle: 'French', Codec: 'aac', IsDefault: true },
-        { Type: 'Audio', Index: 6, DisplayTitle: 'English', Codec: 'ac3' }] });
+        { Type: 'Audio', Index: 6, DisplayTitle: 'English', Codec: 'ac3', Language: 'eng' },
+        ...Array.from({ length: 8 }, (_, i) => ({ Type: 'Audio', Index: i + 10, DisplayTitle: 'Commentary ' + (i + 1), Codec: 'aac' }))] });
     if (path.endsWith('/AdditionalParts')) return json(200, { Items: [] });
     if (path.endsWith('/Items/Resume')) return json(200, { Items: resumeItems, TotalRecordCount: resumeItems.length });
     if (path.endsWith('/Items') && url.searchParams.get('Years') === '1901') return json(200, { Items: [], TotalRecordCount: 0 });
@@ -5407,7 +5408,11 @@ test('restores a filtered home, browses the selected library and renews an expir
   const audioFormat = sheet.locator('.technical-badges .mm-spec-tag').last();
   assert.equal(await audioFormat.innerText(), 'AAC');
   await sheet.getByRole('button', { name: /^Audio track/ }).click();
-  await page.getByRole('option', { name: 'English' }).click();
+  const trackSearch = sheet.getByRole('searchbox');
+  assert.equal(await trackSearch.evaluate(node => node === document.activeElement), false);
+  await trackSearch.fill('AC3 english');
+  assert.equal(await sheet.getByRole('option').count(), 1);
+  await trackSearch.press('Enter');
   await button('Audio track English').waitFor();
   assert.equal(await audioFormat.innerText(), 'AC3');
   await button('Read more').click();

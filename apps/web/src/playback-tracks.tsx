@@ -25,6 +25,12 @@ type SelectTrack = (change: () => Promise<void>) => void;
 
 type TrackChoice = ChoiceOption<number> & { language?: string | null; title?: string | null };
 
+/** Search the original track name and language tag even when the displayed name is localized. */
+export function trackFilter(count: number) {
+  if (count < 10) return;
+  return (track: TrackChoice) => [track.language, track.title, mediaLanguageName(track.language, 'en')].filter(Boolean).join(' ');
+}
+
 export function PlaybackTrackMenu({ kind, tracks, value, disabled, off = -1, onChange }: {
   kind: 'audio' | 'subtitle'; tracks: readonly TrackChoice[]; value?: number; disabled?: boolean;
   off?: number; onChange(value: number): void;
@@ -33,7 +39,7 @@ export function PlaybackTrackMenu({ kind, tracks, value, disabled, off = -1, onC
   const choices = orderMediaTracks(tracks, kind, deviceTrackPreferences());
   return <ChoiceMenu<number> className="track-menu" label={t(audio ? 'player:audioTrack' : 'player:subtitleTrack')}
     inlineLabel={t(audio ? 'player:audioTrack' : 'player:subtitles')} hideLabel triggerIcon={audio ? 'volume' : 'subtitles'}
-    value={value} disabled={disabled} onChange={onChange}
+    value={value} disabled={disabled} onChange={onChange} searchKeywords={trackFilter(tracks.length)}
     choices={audio ? choices : [{ value: off, label: t('common:off') }, ...choices]} />;
 }
 

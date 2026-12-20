@@ -96,8 +96,8 @@ function languageDisplayName(value: unknown, locale: string): string | undefined
   } catch { return tag; }
 }
 
-export function mediaLanguageName(value: unknown) {
-  return languageDisplayName(value, i18n.resolvedLanguage ?? i18n.language);
+export function mediaLanguageName(value: unknown, locale = i18n.resolvedLanguage ?? i18n.language) {
+  return languageDisplayName(value, locale);
 }
 
 // Some servers supply a generic ISO code and put the script or region in the title.

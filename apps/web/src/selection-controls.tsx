@@ -5,12 +5,13 @@ import {
   Fragment, useId, useLayoutEffect, useRef, useState,
   type ComponentProps, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
 } from 'react';
-import { anchorPanel, centerOnResize, observeMenuScroll, observePanelSize, observeScrollEdges } from './anchored-panel';
+import { anchorPanel, centerOnResize, centerScrollItem, observeMenuScroll, observePanelSize, observeScrollEdges } from './anchored-panel';
 import { focusAndReveal, moveInGrid } from './gamepad-navigation';
 import { isStationaryPointer } from './transport-gestures';
 import { Icon, PlayerIcon } from './icon';
 import { IconButton } from './library-heading';
 import { useModal } from './modal';
+import { SearchField } from './search-field';
 
 type Value = string | number;
 
@@ -175,6 +176,8 @@ interface MenuProps<T extends Value> {
   placeholder?: string;
   className?: string;
   choices: readonly ChoiceOption<T>[];
+  /** Opt in to filtering and supply aliases in addition to the visible text. */
+  searchKeywords?(choice: ChoiceOption<T>): string;
   disabled?: boolean;
 }
 type MultiSelection<T extends Value> = {
@@ -268,9 +271,9 @@ function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
   return <div className={'choice-menu' + (className ? ' ' + className : '')}>
     {props.shortLabel && !hideLabel && <span aria-hidden="true">{props.shortLabel}</span>}
     <span className={hideLabel || props.shortLabel ? 'sr-only' : undefined} id={id + '-label'}>{label}</span>
-    <button ref={trigger} type="button" className="choice-trigger" aria-haspopup={custom ? 'dialog' : 'listbox'} aria-expanded={!!opening}
+    <button ref={trigger} type="button" className="choice-trigger" aria-haspopup={custom || props.searchKeywords ? 'dialog' : 'listbox'} aria-expanded={!!opening}
       aria-description={props.description} title={hideLabel && (triggerIcon || props.iconOnly) ? [label, summary].filter(Boolean).join(' · ') : undefined}
-      aria-controls={opening && !custom ? id : undefined} aria-labelledby={id + '-label ' + id + '-value'}
+      aria-controls={opening && !custom ? props.searchKeywords ? id + '-dialog' : id : undefined} aria-labelledby={id + '-label ' + id + '-value'}
       aria-disabled={unavailable || undefined} tabIndex={unavailable ? -1 : 0} disabled={!choices.length}
       onPointerDown={event => { pointer.current = event.pointerType; }}
       onClick={event => show(event.detail > 0 && (pointer.current === 'touch' || pointer.current === 'pen'))}
@@ -294,7 +297,7 @@ function Menu<T extends Value>(props: MenuProps<T> & Selection<T>) {
   </div>;
 }
 
-function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger: RefObject<HTMLButtonElement | null>, touch: boolean) {
+function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger: RefObject<HTMLButtonElement | null>, touch: boolean, searchable: boolean) {
   useLayoutEffect(() => {
     const node = dialog.current!, button = trigger.current!;
     const win = button.ownerDocument.defaultView!, viewport = win.visualViewport;
@@ -303,7 +306,8 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
     if (stage && (drawer || button.closest('.controls'))) {
       node.dataset.player = drawer ? 'submenu' : 'speed';
       node.dataset.sheet = 'false';
-      return anchorPanel(node, button, { player: stage, width: drawer ? (drawer.dataset.menu === 'quality' ? 248 : 328) : 172, height: 368 });
+      return anchorPanel(node, button, { player: stage, width: drawer ? (drawer.dataset.menu === 'quality' ? 248 : 328) : 172,
+        height: 368, minAnchoredHeight: searchable ? 144 : undefined });
     }
     function place() {
       const rect = button.getBoundingClientRect();
@@ -311,13 +315,14 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
       const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
       const above = rect.top - y - 12, below = y + height - rect.bottom - 12;
       const inSettings = button.closest('.mm-connect-wizard, .mm-settings-modal');
-      const sheet = (!inSettings && (width < breakpoints.medium || touch && width < breakpoints.expanded)) || Math.max(above, below) < 144;
+      const sheet = (!inSettings && (width < breakpoints.medium || touch && width < breakpoints.expanded)) ||
+        Math.max(above, below) < 144 || searchable && (rect.top < y || rect.bottom > y + height);
       const centered = sheet && !!inSettings;
       node.dataset.sheet = String(sheet);
-      node.style.width = sheet ? width + 'px' : 'max-content';
+      node.style.width = sheet ? width + 'px' : searchable ? '328px' : 'max-content';
       node.style.maxWidth = (centered ? Math.min(width - 32, 400) : sheet ? width : Math.min(width - 16, Math.max(rect.width, 360))) + 'px';
       node.style.minWidth = sheet ? '0' : Math.min(width - 16, Math.max(rect.width, 192)) + 'px';
-      node.style.maxHeight = (sheet ? Math.floor(height * .8) : Math.min(348, Math.max(above, below))) + 'px';
+      node.style.maxHeight = (sheet ? Math.floor(height * (searchable && height < 300 ? .96 : .8)) : Math.min(348, Math.max(above, below))) + 'px';
       const left = getComputedStyle(button).direction === 'rtl' ? rect.right - node.offsetWidth : rect.left;
       const flip = !sheet && node.offsetHeight > below && above > below;
       node.dataset.side = centered ? 'center' : sheet ? 'sheet' : flip ? 'above' : 'below';
@@ -340,7 +345,11 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
       viewport?.removeEventListener('resize', place);
       viewport?.removeEventListener('scroll', place);
     };
-  }, [dialog, trigger, touch]);
+  }, [dialog, trigger, touch, searchable]);
+}
+
+function foldChoice(text: string) {
+  return text.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
 }
 
 function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }: {
@@ -348,27 +357,52 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
   opening: Opening; dismiss(): void;
 }) {
   const t = useMessages(), dialog = useRef<HTMLDialogElement>(null), list = useRef<HTMLDivElement>(null);
-  const { label, choices } = source;
+  const { label, choices, searchKeywords } = source;
+  const field = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState('');
+  const terms = foldChoice(query).trim().split(/\s+/).filter(Boolean);
+  const results = terms.length && searchKeywords ? choices.filter(item => {
+    const text = foldChoice([item.label, item.subtitle, searchKeywords(item)].join(' '));
+    return terms.every(term => text.includes(term));
+  }) : choices;
   const [draft, setDraft] = useState<readonly T[]>(() => source.multiple ? source.value : []);
   const search = useRef({ text: '', time: 0 });
-  const enabled = choices.filter(item => !item.disabled);
+  const enabled = results.filter(item => !item.disabled);
   const selected = (value: T) => source.multiple ? draft.includes(value) : source.value === value;
   const [active, focus] = useState(() => enabled.find(item => selected(item.value))?.value
     ?? (opening.fromEnd ? enabled.at(-1) : enabled[0])!.value);
-  const current = enabled.some(item => item.value === active) ? active : enabled[0]!.value;
+  const current = enabled.some(item => item.value === active) ? active : enabled[0]?.value;
+  // showModal would otherwise focus the filter and summon the keyboard on a tap.
+  useLayoutEffect(() => {
+    if (!searchKeywords) return;
+    const row = list.current?.querySelector('button[tabindex="0"]');
+    row?.setAttribute('autofocus', '');
+    return () => row?.removeAttribute('autofocus');
+  }, []);
   useModal(dialog, trigger, true, 'selection');
-  usePanelPlacement(dialog, trigger, opening.touch);
+  usePanelPlacement(dialog, trigger, opening.touch, !!searchKeywords);
   // Show the surrounding choices on entry and rotation. Arrow keys then move one row at a time.
   useLayoutEffect(() => {
     const pane = list.current!;
     return centerOnResize(pane, () => pane.querySelector('button[tabindex="0"]'));
   }, []);
   useLayoutEffect(() => {
-    const row = list.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]');
+    const pane = list.current;
+    const row = pane?.querySelector<HTMLButtonElement>('button[tabindex="0"]');
+    if (pane && field.current?.parentElement?.contains(document.activeElement)) {
+      if (!query && row) centerScrollItem(pane, row);
+      else pane.scrollTop = 0;
+      return;
+    }
     if (row?.matches(':focus:hover')) return;
     row?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [current]);
+  }, [current, query]);
+
+  function clearSearch() {
+    setQuery('');
+    field.current?.focus({ preventScroll: true });
+  }
 
   function choose(value: T) {
     if (!source.multiple) { dismiss(); source.onChange(value); return; }
@@ -376,7 +410,8 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
     setDraft(values => values.includes(value) ? values.filter(v => v !== value) : [...values, value]);
   }
   function move(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.nativeEvent.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!enabled.length || event.nativeEvent.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
+      searchKeywords && event.key === '/') return;
     const index = enabled.findIndex(item => item.value === current);
     let next: number | undefined;
     switch (event.key) {
@@ -402,10 +437,17 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
   let lastGroup: string | undefined;
 
   return <dialog onToggle={event => event.stopPropagation()} ref={dialog} className="choice-panel" aria-modal="true" aria-label={label}
+    id={id + '-dialog'} data-searchable={!!searchKeywords || undefined}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); dismiss(); }}
     onKeyDown={event => {
-      if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+      if (event.key === 'Escape') {
         event.preventDefault(); event.stopPropagation(); dismiss();
+      } else if (field.current && !event.altKey && !event.shiftKey && ((event.ctrlKey || event.metaKey)
+        ? event.key.toLowerCase() === 'k' : event.key === '/' && event.target !== field.current)) {
+        event.preventDefault(); event.stopPropagation();
+        field.current.focus({ preventScroll: true });
+        field.current.select();
       }
     }}
     onClick={event => {
@@ -415,10 +457,26 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
     }}>
     <div className="choice-handle" data-handle="" aria-hidden="true" />
     <div className="choice-heading" data-handle=""><span>{label}</span></div>
+    {searchKeywords && <div className="choice-search">
+      <Icon name="search" size={17} />
+      <SearchField ref={field} type="search" dir="auto" label={t('library:search')} aria-controls={id}
+        autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+        value={query} clear={clearSearch} onChange={event => setQuery(event.currentTarget.value)}
+        onKeyDown={event => {
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+            !['ArrowUp', 'ArrowDown', 'Enter'].includes(event.key)) return;
+          event.preventDefault(); event.stopPropagation();
+          const rows = list.current?.querySelectorAll<HTMLButtonElement>('button:enabled');
+          if (!rows?.length) return;
+          if (event.key === 'Enter' && terms.length && rows.length === 1) choose(enabled[0]!.value);
+          else rows[event.key === 'ArrowUp' ? rows.length - 1 : 0]?.focus();
+        }} />
+    </div>}
+    {!results.length && <p className="choice-empty" role="status">{t('home:noResults')}</p>}
     <div ref={list} id={id} role="listbox" aria-multiselectable={source.multiple || undefined} data-scroll=""
       aria-label={label} className="choice-list" onKeyDown={move} onPointerMove={followMenuPointer}
       onScroll={event => { event.currentTarget.dataset.scrolled = String(event.currentTarget.scrollTop > 0); }}>
-      {choices.map((item, idx) => {
+      {results.map((item, idx) => {
         const showGroup = item.group && item.group !== lastGroup;
         if (item.group) lastGroup = item.group;
         return <Fragment key={String(item.value)}>
