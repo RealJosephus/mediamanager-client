@@ -16,7 +16,7 @@ import { isPersonalMediaSlot } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { Children, Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import { BrowseAsList, CardButton, CatalogEmptyState, SkeletonCard, type CatalogActions } from './catalog-card';
+import { BrowseCardLayout, CardButton, CatalogEmptyState, SkeletonCard, type CatalogActions } from './catalog-card';
 import { CatalogTabs } from './catalog-rail';
 import { focusAndReveal, moveInGrid } from './gamepad-navigation';
 import { Icon } from './icon';
@@ -134,12 +134,14 @@ export function BrowseGrid({ landscape = false, children, empty, more, failure, 
   const { action, recovery, request } = usePageAction(list, busy, '.card-link', heading);
   const dimensions = useGridViewport(list, populated);
   const shape = landscape ? 'landscape' : 'poster';
-  const layout = browseLayout(dimensions, shape);
+  // The full Continue watching and Next up pages need room for two titles and a time.
+  const queue = landscape && dimensions.width < breakpoints.medium;
+  const layout = browseLayout(dimensions, queue ? 'list' : shape);
   useGridFocus(list, dimensions, action, recovery);
   return <>
     {populated ? <div ref={list} className="catalog-grid" onKeyDown={moveInGrid}
-      style={{ ...layout.style, ...layout.viewport }} data-shape={shape}>
-      <BrowseAsList value={layout.rows}>{children}</BrowseAsList>
+      style={{ ...layout.style, ...layout.viewport }} data-shape={shape} data-queue={queue || undefined}>
+      <BrowseCardLayout value={queue ? 'queue' : layout.rows ? 'list' : 'grid'}>{children}</BrowseCardLayout>
     </div> : empty}
     {failure && <RetryNotice ref={recovery} message={failure.message} pending={failure.pending} disabled={busy && !failure.pending}
       retry={() => request(failure.retry, recovery.current)} />}
@@ -535,7 +537,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
           key: pages.key, cell, index: Array.prototype.indexOf.call(event.currentTarget.children, cell),
         };
       }} aria-busy={loading || refreshing} ref={items} style={style}>
-      <BrowseAsList value={rows}>
+      <BrowseCardLayout value={rows ? 'list' : 'grid'}>
         {pages.entries.map((entry, i) => {
           const cardShape = resultShapes[i] ?? shape;
           const row = rowShapes[Math.floor(i / columns)];
@@ -548,7 +550,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         })}
         {pages.initial && Array.from({ length: pages.entries.length ? 1 : shape === 'list' ? 8 : columns * 2 }, (_, i) =>
           <SkeletonCard key={'loading-' + i} shape={rows ? 'list' : shape} tab={activeGroup === 'persons' ? activeGroup : tab} />)}
-      </BrowseAsList>
+      </BrowseCardLayout>
     </div>}
     {empty && (
       search && scope.selected.length && (groups.length || local) ? <EmptyState icon="search"

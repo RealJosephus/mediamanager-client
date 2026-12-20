@@ -2214,6 +2214,23 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   const nextCard = libraryCard(page, 'Drift');
   await nextCard.waitFor();
   assert.match(await nextCard.innerText(), /Starlight\s+S1E3\s*·\s*Drift/);
+  await nextCard.focus();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 720 });
+    await nextCard.locator('.queue-meta').waitFor();
+    assert.ok(await nextCard.evaluate(link => {
+      const card = link.closest('.media-card');
+      const box = selector => card.querySelector(selector).getBoundingClientRect();
+      const art = box('.card-art'), title = box('.card-caption > bdi'), episode = box('.queue-context');
+      const meta = box('.queue-meta'), menu = box('.card-actions');
+      return document.activeElement === link && art.right < title.left && title.bottom <= episode.top &&
+        episode.bottom <= meta.top && menu.width >= 44 && menu.height >= 44 && menu.right <= innerWidth &&
+        meta.right <= menu.left + 1 && card.scrollWidth <= innerWidth;
+    }), 'Next up preserves focus and separates the series, episode and time at ' + width);
+    assert.match(await nextCard.locator('.queue-meta').innerText(), /S1E3/);
+  }
+  await page.setViewportSize(desktop);
+  await nextCard.locator('.episode-caption').waitFor();
   await nextCard.locator('.card-art').click({ button: 'right', position: { x: 18, y: 22 } });
   await cardMenu.getByRole('button', { name: 'Play', exact: true }).waitFor();
   await page.keyboard.press('Escape');

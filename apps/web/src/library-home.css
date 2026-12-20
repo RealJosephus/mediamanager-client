@@ -927,6 +927,29 @@ dialog.modal.home-settings[open][data-short] {
 }
 :is(.catalog-tabs, .scope-chips).rail-track[data-feather] { --fade: 24px; }
 .discovery-view > .catalog-grid { margin-block: var(--panel-gap); }
+.discovery-view > .catalog-grid[data-queue] {
+  margin-block: var(--mm-space-md); gap: var(--mm-space-lg);
+}
+.catalog-grid[data-queue] .media-card[data-shape=list] .card-art { width: clamp(88px, 34%, 160px); }
+.catalog-grid[data-queue] .card-caption { gap: 3px; font-size: 15px; font-weight: 550; }
+.catalog-grid[data-queue] .media-card:has(.card-actions) .card-caption { padding-inline-end: 34px; }
+.catalog-grid[data-queue] .media-card > .card-actions {
+  inset-inline-end: -10px; min-width: 44px; min-height: 44px;
+}
+.catalog-grid[data-queue] .card-caption :is(.queue-context, .hover-title:first-child) {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  white-space: normal; text-wrap: pretty; overflow-wrap: anywhere;
+}
+.catalog-grid[data-queue] .card-caption .hover-title:first-child { letter-spacing: -.01em; }
+.catalog-grid[data-queue] .queue-context {
+  font-size: 13px; line-height: 18px; color: color-mix(in srgb, var(--mm-ink) 70%, var(--color-secondary-ink));
+}
+.catalog-grid[data-queue] .queue-meta {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--mm-space-sm); font-size: 12px;
+  white-space: normal; overflow-wrap: anywhere; line-height: 18px;
+}
+.catalog-grid[data-queue] .card-caption .resume-caption { align-items: center; }
+.catalog-grid[data-queue] .resume-caption > svg { flex: none; }
 .catalog-pending[data-card] {
   position: absolute; display: grid; place-items: center; padding: 0;
   width: 44px; height: 44px; color: white; background: #101013cc;

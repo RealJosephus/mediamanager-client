@@ -149,14 +149,14 @@ function CardCaption({ title, lang, children }: { title: string; lang?: string; 
 
 /** A catalog entry without server-side actions, e.g. a discovery result or a book. */
 // Automatic browse layouts can present the same artwork in a row without replacing the card.
-export const BrowseAsList = createContext(false);
+export const BrowseCardLayout = createContext<'grid' | 'list' | 'queue'>('grid');
 
 export function BrowseCard({ title, lang, subtitle, poster, fallback, progress, badge, busy, open, played }: {
   title: string; lang?: string; subtitle?: string | number; poster?: string; fallback: IconName;
   progress?: number; played?: boolean; badge?: Badge; busy: boolean; open(trigger: HTMLButtonElement): void;
 }) {
   const [broken, fail] = useState<string>();
-  const list = useContext(BrowseAsList);
+  const list = useContext(BrowseCardLayout) !== 'grid';
   return <article className="media-card" data-shape={list ? 'list' : undefined}>
     <button type="button" className="card-link" disabled={busy} aria-description={badge?.title}
       onClick={event => open(event.currentTarget)}>
@@ -181,7 +181,8 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
   const press = useRef<{ x: number; y: number; timer: number }>(undefined);
   const held = useRef(false);
   const [saving, setSaving] = useState(false), [error, setError] = useState(false);
-  const shape = useContext(BrowseAsList) ? 'list' : artworkShape;
+  const layout = useContext(BrowseCardLayout);
+  const shape = layout === 'grid' ? artworkShape : 'list';
   const url = artwork(card, artworkShape);
   const badge = merged && actions.showSourceBadges && cardBadge(entry, actions.sourceName);
   const [broken, setBroken] = useState<string>();
@@ -202,14 +203,17 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
   const seasonOf = search && card.kind === 'season' && card.seriesName;
   const title = seasonOf || heading;
   const year = card.year && card.endYear && card.endYear > card.year ? card.year + '–' + card.endYear : card.year;
-  const resumeTime = resume ? remainingTime(card) ??
+  const queue = layout === 'queue';
+  const resumeTime = resume || queue ? remainingTime(card) ??
     (!card.duration && card.position > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(card.position) }) : undefined) : undefined;
+  const rowTime = queue && (resumeTime || (card.duration > 0 && formatPlaybackTime(card.duration)));
+  const rowCode = code || year;
   const timeOnArt = !!resumeTime && !compact && shape === 'landscape';
   const containerLabel = search && (card.kind === 'folder' ? t('catalog:folder')
     : card.kind === 'collection' ? t('home:collection') : card.kind === 'playlist' ? t('home:playlist') : undefined);
   const context = seasonOf ? seasonCaption(card, t) : folderItemCount(card, t) || subtitle ||
     (containerLabel ? [containerLabel, year].filter(Boolean).join(' · ')
-      : year ?? (!resumeTime && card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined));
+      : year ?? (!resumeTime && !rowTime && card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined));
   const menuContext = lib ? [t(`catalog:${lib.view.kind}` as const), lib.sourceLabel].filter(Boolean).join(' · ') : context;
   const canShuffleLibrary = !!lib && !['live-tv', 'playlists', 'collections'].includes(lib.view.kind);
   const unplayed = card.kind === 'series' || card.kind === 'season' ? card.unplayedCount : undefined;
@@ -314,7 +318,13 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
         {badge && <SourceBadge badge={badge} compact />}
       </span>}
       <CardCaption title={title} lang={card.titleLanguage}>
-        {resumeTime && !timeOnArt ? <small className="resume-caption">
+        {queue ? <>
+          {name && <HoverTitle as="small" className="queue-context">{name}</HoverTitle>}
+          {(rowTime || rowCode) && <small className="queue-meta">
+            {rowCode && <bdi>{rowCode}</bdi>}
+            {rowTime && <span className="resume-caption"><Icon name="clock" size={13} />{rowTime}</span>}
+          </small>}
+        </> : resumeTime && !timeOnArt ? <small className="resume-caption">
           {context && <><HoverTitle>{String(context)}</HoverTitle>{' · '}</>}<span>{resumeTime}</span>
         </small> : code && name ? <small className="episode-caption">
           <bdi>{code}</bdi><span> · </span><HoverTitle>{name}</HoverTitle>
