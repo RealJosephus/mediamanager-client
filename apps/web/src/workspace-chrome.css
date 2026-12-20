@@ -206,6 +206,8 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 }
 @container find-bar (max-width: 250px) {
   .workspace .space-find [role=status] { margin-inline-start: 4px; font-size: 12px; }
+  /* Keep the slash with both counts even on systems with wide tabular digits. */
+  .space-find [role=status] bdi { letter-spacing: -.03em; word-spacing: -.1em; }
 }
 .workspace .space-start {
   min-height: 0; flex: 1; overflow-y: auto; padding: 0 20px 24px; background: var(--mm-canvas);
