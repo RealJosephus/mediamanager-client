@@ -7,6 +7,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Reac
 import { createPortal } from 'react-dom';
 import { FolioSymbol } from './brand';
 import { Icon } from './icon';
+import { useSearchPlaceholder } from './search-field';
 import { ChoiceMenu, followMenuPointer, menuButton, moveMenuFocus, useMenuFocus, type MenuFocus } from './selection-controls';
 import { anchorPanel, observeMenuScroll, observePanelSize } from './anchored-panel';
 import { BrowserSettings } from './browser-settings';
@@ -192,6 +193,8 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
   const results = [...bookmarks, ...history];
   const active = highlight === undefined ? -1 : results.findIndex(row => row.id === highlight);
   const label = meta ? localText('workspace:address') : field.label;
+  const hint = localText(meta ? 'workspace:addressHint' : 'workspace:siteSearch');
+  useSearchPlaceholder(input, hint);
   const undo = !chrome.activeSheet || chrome.activeSheet === 'new' ? chrome.bookmarkUndo ?? chrome.historyUndo : undefined;
   const landing = start || !!drafts && !results.length && !error && !undo;
   const shortcuts = landing ? chrome.startPage?.shortcuts : undefined;
@@ -293,7 +296,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
         onChange={chooseEngine} /> : <Icon name="search" size={18} />}
       <input ref={input} name={field.name} inputMode={matchMedia('(pointer: coarse)').matches ? meta ? 'url' : 'search' : undefined} type="text" enterKeyHint={meta ? 'go' : 'search'}
         dir={!value ? undefined : value === meta?.fullUrl ? 'ltr' : 'auto'}
-        defaultValue={draft?.value ?? meta?.fullUrl ?? field.value ?? ''} aria-label={label} placeholder={localText(meta ? 'workspace:addressHint' : 'workspace:siteSearch')} readOnly={busy} data-address={!!meta}
+        defaultValue={draft?.value ?? meta?.fullUrl ?? field.value ?? ''} aria-label={label} placeholder={hint} readOnly={busy} data-address={!!meta}
         autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} required
         aria-controls={results.length ? list : undefined} aria-autocomplete="list"
         aria-activedescendant={active >= 0 ? list + '-' + active : undefined}

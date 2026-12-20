@@ -1,14 +1,10 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { useImperativeHandle, useLayoutEffect, useRef, type ComponentProps } from 'react';
+import { useImperativeHandle, useLayoutEffect, useRef, type ComponentProps, type RefObject } from 'react';
 import { Icon } from './icon';
 
 /** Search fields also appear in narrow sheets on otherwise wide screens. */
-export function SearchField({ ref, label, clear, placeholder = label, onKeyDown, ...input }: ComponentProps<'input'> & {
-  label: string; clear(): void;
-}) {
+export function useSearchPlaceholder(field: RefObject<HTMLInputElement | null>, placeholder: string) {
   const t = useMessages(), short = t('library:search');
-  const field = useRef<HTMLInputElement>(null);
-  useImperativeHandle(ref, () => field.current!, []);
   useLayoutEffect(() => {
     const node = field.current!;
     if (placeholder === short) return;
@@ -27,7 +23,16 @@ export function SearchField({ ref, label, clear, placeholder = label, onKeyDown,
     document.fonts.addEventListener('loadingdone', fit);
     fit();
     return () => { observer.disconnect(); document.fonts.removeEventListener('loadingdone', fit); };
-  }, [placeholder, short]);
+  }, [field, placeholder, short]);
+}
+
+export function SearchField({ ref, label, clear, placeholder = label, onKeyDown, ...input }: ComponentProps<'input'> & {
+  label: string; clear(): void;
+}) {
+  const t = useMessages();
+  const field = useRef<HTMLInputElement>(null);
+  useImperativeHandle(ref, () => field.current!, []);
+  useSearchPlaceholder(field, placeholder);
   return <>
     <input ref={field} enterKeyHint="search" aria-label={label} placeholder={placeholder} {...input}
       onKeyDown={event => {

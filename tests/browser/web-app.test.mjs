@@ -3919,6 +3919,9 @@ test('new tabs and settings share the navigation toolbar with web pages', async 
     await toolbar.getByRole('button', { name: 'Clear' }).click();
     assert.equal(await address.inputValue(), '');
     await button('More').waitFor();
+    await page.waitForFunction(hint => document.querySelector('.space-bar input')?.placeholder === hint,
+      width === 390 ? 'Search or type URL' : 'Search');
+    assert.equal(await address.getAttribute('aria-label'), 'Search or enter an address');
   }
   await page.setViewportSize({ width: 654, height: 500 });
   await address.fill('film.example');
