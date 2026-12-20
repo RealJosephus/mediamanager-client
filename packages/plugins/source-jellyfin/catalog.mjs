@@ -1005,9 +1005,9 @@ export async function connectSource(values, context) {
 function openAdminKey(address, token, context, serverId) {
   if (typeof token !== 'string' || !/^[\w.-]+$/.test(token)) throw new Error('unauthorized');
   const root = serverRoot(address);
-  const request = createRequest(root, sourceAuthorization(context), context.fetch ?? fetch, () => token);
-  return connectAdminKey('Jellyfin', address, token, context.storage, request,
-    adminOperations(request, root, { deviceId: context.deviceId, adminToken: token }), serverId);
+  return connectAdminKey('Jellyfin', address, token, context.storage,
+    credential => createRequest(root, sourceAuthorization(context), context.fetch ?? fetch, credential),
+    request => adminOperations(request, root, { deviceId: context.deviceId, adminToken: token }), serverId);
 }
 
 /** @param {Parameters<typeof connectSource>[1]} context */

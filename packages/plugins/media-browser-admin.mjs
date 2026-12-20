@@ -527,21 +527,55 @@ export function adminOperations(request, root, options = {}) {
  * @param {string} address
  * @param {string} token
  * @param {import('../plugin-sdk/src/index.ts').ScopedStorage} storage
- * @param {AdminRequest} request
- * @param {ReturnType<typeof adminOperations>} admin
+ * @param {(credential: () => string) => AdminRequest} transport
+ * @param {(request: AdminRequest) => ReturnType<typeof adminOperations>} operations
  * @param {string} [storedServerId]
  * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceSession & { accountKind: 'admin-api-key', playable: false }>}
  */
-export async function connectAdminKey(name, address, token, storage, request, admin, storedServerId) {
-  let serverId = storedServerId;
-  if (!serverId) {
-    const permitted = await request('Auth/Keys');
+export async function connectAdminKey(name, address, token, storage, transport, operations, storedServerId) {
+  const lifetime = new AbortController();
+  const anonymous = transport(() => '');
+  const signed = transport(() => token);
+  const open = () => { if (lifetime.signal.aborted) throw Error('unauthorized'); };
+  /** @param {import('../plugin-sdk/src/index.ts').SourceRequestInit} [init] */
+  const options = init => ({ ...init, signal: AbortSignal.any([lifetime.signal, init?.signal ?? AbortSignal.timeout(init?.timeoutMs ?? 20_000)]) });
+  async function identify() {
+    const info = await (await anonymous('System/Info/Public', options())).json();
+    if (typeof info?.Id !== 'string' || !info.Id) throw Error('response');
+    return /** @type {string} */ (info.Id);
+  }
+  const serverId = storedServerId ?? await identify();
+  if (!serverId || typeof serverId !== 'string') throw Error('response');
+  let verified = false;
+  async function verify() {
+    // Restoring an offline slot does not contact the server. Check identity before
+    // sending a stored credential to an address that may have changed owners.
+    if (storedServerId && await identify() !== serverId) throw Error('identity-mismatch');
+    open();
+    const permitted = await signed('Auth/Keys', options());
     await permitted.body?.cancel();
-    const info = await (await request('System/Info/Public')).json();
-    if (typeof info?.Id !== 'string' || !info.Id) throw new Error('response');
-    serverId = info.Id;
+    open();
+    verified = true;
+  }
+  if (!storedServerId) {
+    await verify();
     await storage.set('admin-key', JSON.stringify({ address, token, serverId }));
   }
-  return { serverId: serverId ?? address, serverName: name + ' (' + new URL(address).host + ')', address,
-    accountKind: 'admin-api-key', playable: false, ...admin, async signOut() {} };
+  /** @type {Promise<void> | undefined} */
+  let verifying;
+  const admin = operations(async (path, init) => {
+    open();
+    if (!verified) await (verifying ??= verify().finally(() => { verifying = undefined; }));
+    open();
+    const response = await signed(path, options(init));
+    open();
+    return response;
+  });
+  function dispose() { lifetime.abort(); }
+  return { serverId, serverName: name + ' (' + new URL(address).host + ')', address,
+    accountKind: 'admin-api-key', playable: false, ...admin, dispose, async signOut() {
+      dispose();
+      // The key belongs to its owner. Disconnect only this local credential, never revoke it on the server.
+      if (await storage.get('admin-key') === JSON.stringify({ address, token, serverId })) await storage.delete('admin-key');
+    } };
 }

@@ -378,13 +378,16 @@ async function editAdminSchema(t, engine) {
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (req.url === '/System/Ping') return res.end('MediaManager');
+    if (req.url === '/System/Info/Public') {
+      assert.doesNotMatch(req.headers.authorization ?? '', /Token=/);
+      return json(200, { Id: 'schema-server' });
+    }
     if (!req.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
     const url = new URL(req.url, 'http://localhost');
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
     switch (url.pathname) {
-      case '/System/Info/Public': return json(200, { Id: 'schema-server' });
       case '/Auth/Keys': return json(200, { Items: [] });
       case '/Backup': return json(200, []);
       case '/System/Configuration': return json(200, { ServerName: 'Schema server' });
@@ -523,9 +526,12 @@ test('administrator API keys create backups through the native route and surface
     if (req.url === '/System/Ping') return res.end('MediaManager');
     requests.push(req.url);
     const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (req.url === '/System/Info/Public') {
+      assert.doesNotMatch(req.headers.authorization ?? '', /Token=/);
+      return json(200, { Id: 'admin-server' });
+    }
     if (!req.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
     switch (req.url) {
-      case '/System/Info/Public': return json(200, { Id: 'admin-server' });
       case '/Auth/Keys': return json(200, { Items: [{ AppName: 'Kitchen receiver', AccessToken: 'receiver-private-key' }] });
       case '/Plugins': return json(200, [{ Id: pluginId, Name: 'Example plugin' }]);
       case '/web/ConfigurationPages': return json(200, [

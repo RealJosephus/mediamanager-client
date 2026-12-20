@@ -1022,9 +1022,9 @@ export async function connectSource(values, context) {
 async function openAdminKey(address, token, context, storedServerId) {
   const root = serverRoot(address);
   if (typeof token !== 'string' || !/^[\w.-]+$/.test(token)) throw new Error('unauthorized');
-  const request = createRequest(root, authorizationHeader(context.deviceId, context.appVersion), context.fetch ?? fetch, () => token);
-  return connectAdminKey('MediaManager', address, token, context.storage, request,
-    adminOperations(request, root, { deviceId: context.deviceId, adminToken: token, extension: storageAdmin(request), backups: 'required', linePages: true, packages: packageOptions }), storedServerId);
+  return connectAdminKey('MediaManager', address, token, context.storage,
+    credential => createRequest(root, authorizationHeader(context.deviceId, context.appVersion), context.fetch ?? fetch, credential),
+    request => adminOperations(request, root, { deviceId: context.deviceId, adminToken: token, extension: storageAdmin(request), backups: 'required', linePages: true, packages: packageOptions }), storedServerId);
 }
 
 /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginDeviceSignIn']>} */

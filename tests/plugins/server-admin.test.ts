@@ -10,18 +10,21 @@ const id = 'a'.repeat(32);
 
 test('Jellyfin key login stays management-only and preserves unrelated changes without probing custom storage', async () => {
   const paths: string[] = [];
+  let identity = 'home';
   let configuration = { ServerName: 'Home', QuickConnectAvailable: true, Other: { version: 1 } };
   const context: SourcePluginConnectContext = {
     deviceId: 'desk', appVersion: '1.0.0', locale: 'en-US',
     storage: createScopedStorage(createMemoryBackend(), 'source-jellyfin', 'admin'),
     async fetch(input, init) {
-      assert.match(new Headers(init?.headers).get('Authorization') ?? '', /Token="admin-key"/);
       const url = new URL(String(input));
+      const auth = new Headers(init?.headers).get('Authorization') ?? '';
+      if (url.pathname === '/subpath/System/Info/Public') assert.doesNotMatch(auth, /Token=/);
+      else assert.match(auth, /Token="admin-key"/);
       assert.equal(url.origin, new URL(address).origin);
       paths.push(url.pathname);
       switch (url.pathname) {
         case '/subpath/Auth/Keys': return Response.json({ Items: [], TotalRecordCount: 0 });
-        case '/subpath/System/Info/Public': return Response.json({ Id: 'home' });
+        case '/subpath/System/Info/Public': return Response.json({ Id: identity });
         case '/subpath/System/Configuration':
           if (init?.method !== 'POST') return Response.json(configuration);
           configuration = JSON.parse(String(init.body));
@@ -36,8 +39,15 @@ test('Jellyfin key login stays management-only and preserves unrelated changes w
   const restored = await restoreSource(context);
   assert.equal(restored.accountKind, 'admin-api-key');
   assert.equal(restored.serverId, 'home');
-  assert.deepEqual(paths, ['/subpath/Auth/Keys', '/subpath/System/Info/Public']);
+  assert.deepEqual(paths, ['/subpath/System/Info/Public', '/subpath/Auth/Keys']);
+  first.dispose?.();
+  await assert.rejects(first.loadAdminState!(), /unauthorized/);
+  identity = 'other';
+  await assert.rejects(restored.loadAdminState!(), /identity-mismatch/);
+  assert.deepEqual(paths.slice(2), ['/subpath/System/Info/Public']);
+  identity = 'home';
   const view = await restored.loadAdminState!();
+  assert.deepEqual(paths.slice(3, 5), ['/subpath/System/Info/Public', '/subpath/Auth/Keys']);
   assert.ok(validateUiSchema(view.schema).valid);
   assert.deepEqual(view.schema.sections.map(section => section.id), ['configuration']);
   assert.ok(view.pages?.some(page => page.value === 'plugins'));
@@ -48,6 +58,10 @@ test('Jellyfin key login stays management-only and preserves unrelated changes w
   await assert.rejects(restored.saveAdminState!({ ServerName: 'Race' }, view.baselineSnapshot), /configuration-changed/);
   await assert.rejects(restored.saveAdminState!({ 'streamDelivery./': [] }, saved.baselineSnapshot), /forbidden/);
   assert.equal(paths.some(path => path.includes('/Storage/')), false);
+  await restored.signOut();
+  await assert.rejects(restored.loadAdminState!(), /unauthorized/);
+  await assert.rejects(restoreSource(context), /unauthorized/);
+  assert.equal(paths.filter(path => path.endsWith('Auth/Keys')).length, 2);
 });
 
 test('Emby shared forms require a current administrator, the current revision and a directory granted on that page', async () => {
