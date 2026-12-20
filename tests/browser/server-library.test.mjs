@@ -4915,7 +4915,9 @@ test('restores a filtered home, browses the selected library and renews an expir
       ImageTags: { Primary: 'c'.repeat(32) }, Overview: 'The cinema on the hill overlooks the town. '.repeat(11),
       MediaStreams: [{ Type: 'Audio', Index: 3, DisplayTitle: 'French', Codec: 'aac', IsDefault: true },
         { Type: 'Audio', Index: 6, DisplayTitle: 'English', Codec: 'ac3', Language: 'eng' },
-        ...Array.from({ length: 8 }, (_, i) => ({ Type: 'Audio', Index: i + 10, DisplayTitle: 'Commentary ' + (i + 1), Codec: 'aac' }))] });
+        ...Array.from({ length: 8 }, (_, i) => ({ Type: 'Audio', Index: i + 10, DisplayTitle: 'Commentary ' + (i + 1), Codec: 'aac' })),
+        ...Array.from({ length: 10 }, (_, i) => ({ Type: 'Subtitle', Index: i + 30, DisplayTitle: 'Translation ' + (i + 1),
+          Codec: 'subrip', IsDefault: i === 1 }))] });
     if (path.endsWith('/AdditionalParts')) return json(200, { Items: [] });
     if (path.endsWith('/Items/Resume')) return json(200, { Items: resumeItems, TotalRecordCount: resumeItems.length });
     if (path.endsWith('/Items') && url.searchParams.get('Years') === '1901') return json(200, { Items: [], TotalRecordCount: 0 });
@@ -5415,6 +5417,15 @@ test('restores a filtered home, browses the selected library and renews an expir
   await trackSearch.press('Enter');
   await button('Audio track English').waitFor();
   assert.equal(await audioFormat.innerText(), 'AC3');
+  await sheet.getByRole('button', { name: /^Subtitles / }).click();
+  const captions = sheet.getByRole('dialog', { name: 'Subtitles' });
+  assert.equal(await captions.locator('.choice-heading bdi').innerText(), 'SRT');
+  await captions.getByRole('searchbox').fill('SRT 2');
+  assert.equal(await captions.getByRole('option').count(), 1);
+  assert.equal(await captions.locator('.choice-option-sub').innerText(), 'Default');
+  await captions.getByRole('button', { name: 'Clear' }).click();
+  await page.keyboard.press('Escape');
+  await captions.waitFor({ state: 'detached' });
   await button('Read more').click();
   await button('Show less').click();
   await button('Resume playback').click();

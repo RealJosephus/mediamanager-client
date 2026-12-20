@@ -23,12 +23,19 @@ export function TrackDelayField({ subtitle, value, write, changed }: {
 
 type SelectTrack = (change: () => Promise<void>) => void;
 
-type TrackChoice = ChoiceOption<number> & { language?: string | null; title?: string | null };
+type TrackChoice = ChoiceOption<number> & Pick<TrackLabel, 'shared' | 'note'> & { language?: string | null; title?: string | null };
 
-/** Search the original track name and language tag even when the displayed name is localized. */
-export function trackFilter(count: number) {
-  if (count < 10) return;
-  return (track: TrackChoice) => [track.language, track.title, mediaLanguageName(track.language, 'en')].filter(Boolean).join(' ');
+/** Automatic and Off are commands, not tracks. Keep them out of the threshold and format comparison. */
+export function trackMenuOptions(choices: readonly TrackChoice[], tracks: readonly TrackChoice[]) {
+  if (tracks.length < 10) return { choices };
+  const common = tracks[0]?.shared;
+  const panelHint = common && tracks.every(row => row.shared === common) ? common : undefined;
+  return {
+    panelHint,
+    choices: panelHint ? choices.map(row => row.shared ? { ...row, subtitle: row.note } : row) : choices,
+    searchKeywords: (row: TrackChoice) =>
+      [row.language, row.title, row.shared, mediaLanguageName(row.language, 'en')].filter(Boolean).join(' '),
+  };
 }
 
 export function PlaybackTrackMenu({ kind, tracks, value, disabled, off = -1, onChange }: {
@@ -39,8 +46,8 @@ export function PlaybackTrackMenu({ kind, tracks, value, disabled, off = -1, onC
   const choices = orderMediaTracks(tracks, kind, deviceTrackPreferences());
   return <ChoiceMenu<number> className="track-menu" label={t(audio ? 'player:audioTrack' : 'player:subtitleTrack')}
     inlineLabel={t(audio ? 'player:audioTrack' : 'player:subtitles')} hideLabel triggerIcon={audio ? 'volume' : 'subtitles'}
-    value={value} disabled={disabled} onChange={onChange} searchKeywords={trackFilter(tracks.length)}
-    choices={audio ? choices : [{ value: off, label: t('common:off') }, ...choices]} />;
+    value={value} disabled={disabled} onChange={onChange}
+    {...trackMenuOptions(audio ? choices : [{ value: off, label: t('common:off') }, ...choices], tracks)} />;
 }
 
 function StaticTrack({ icon, label, value }: { icon: 'volume' | 'subtitles'; label?: string; value: string }) {
@@ -99,7 +106,7 @@ export function SubtitleTracks({ captions, labels, select, delay, onDelay, tempo
       tracks={captions.tracks.map(track => {
         const row = labels?.get(track.id), language = row?.language ?? track.language;
         const label = row?.label ?? mediaLanguageTitle(language, track.label) ?? track.label;
-        return { value: track.id, language, title: row?.title ?? track.label, subtitle: row?.subtitle,
+        return { ...row, value: track.id, language, title: row?.title ?? track.label,
           label: temporary && track.id === captions.selected() ? t('player:rewoundSubtitle', { track: label }) : label };
       })}
       onChange={next => select(() => captions.select(next))} />

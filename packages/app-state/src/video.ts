@@ -165,6 +165,9 @@ export function editionFor(movie: Pick<LibraryMovie, 'versions' | 'versionId'>) 
 export interface TrackLabel {
   label: string;
   subtitle?: string;
+  /** Present the common detail once and keep per-track flags in the row. */
+  shared?: string;
+  note?: string;
   language?: string;
   title?: string;
 }
@@ -186,8 +189,8 @@ export function subtitleTrackLabels(movie: Pick<LibraryMovie, 'versions' | 'vers
     }
   }
   const labels = new Map<number, TrackLabel>();
-  for (const { value, label, subtitle, title, language } of mediaTrackGroups([...tracks.values()])[0]?.rows ?? []) {
-    labels.set(value, { label, subtitle, language, title });
+  for (const { value, label, subtitle, title, language, shared, note } of mediaTrackGroups([...tracks.values()])[0]?.rows ?? []) {
+    labels.set(value, { label, subtitle, language, title, shared, note });
   }
   return labels;
 }
@@ -261,7 +264,7 @@ export function mediaTrackGroups(tracks: readonly SourceTrackSummary[] = [], pre
       const flags = [mixed && track.external && message('library:externalTrack'), track.default && message('home:default')]
         .filter(Boolean).join(' · ');
       const subtitle = [detail, flags].filter(Boolean).join(' · ');
-      return { value: track.index, label, subtitle, note: shared ? flags : subtitle, preferred: track.default,
+      return { value: track.index, label, subtitle, shared, note: shared ? flags : subtitle, preferred: track.default,
         language: track.language, title: track.title };
     });
     // A server's default subtitle is not necessarily enabled by the player.
@@ -279,12 +282,13 @@ export function mediaTrackGroups(tracks: readonly SourceTrackSummary[] = [], pre
 export function audioTrackLabels(tracks: readonly SourceAudioTrack[], edition?: SourceMediaVersion) {
   const details = new Map(edition?.tracks?.filter(track => track.kind === 'audio').map(track => [track.index, track]));
   const audio = tracks.map(track => ({ kind: 'audio' as const, ...track, ...details.get(track.index) }));
-  const labels = new Map<number, { label: string; subtitle?: string }>();
+  const labels = new Map<number, TrackLabel>();
   const rows = mediaTrackGroups(audio)[0]?.rows ?? [];
-  for (const [ordinal, { value, label, subtitle }] of rows.entries()) {
+  for (const [ordinal, { value, label, subtitle, shared, note }] of rows.entries()) {
     // Let the decoder supply its own title when the server only knows the codec.
     const track = audio[ordinal]!;
-    if (track.title || track.language) labels.set(value, { label, subtitle: track.language ? subtitle : undefined });
+    if (track.language) labels.set(value, { label, subtitle, shared, note });
+    else if (track.title) labels.set(value, { label });
   }
   return labels;
 }

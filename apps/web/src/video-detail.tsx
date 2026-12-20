@@ -27,7 +27,7 @@ import { CatalogNotice, RetryNotice } from './empty-state';
 import type { EpisodePage } from './episode-page';
 import { Icon } from './icon';
 import { PlaybackStart } from './playback-buttons';
-import { trackFilter } from './playback-tracks';
+import { trackMenuOptions } from './playback-tracks';
 import './video-detail.css';
 
 type Source = ReturnType<typeof openLibrarySource>;
@@ -468,8 +468,7 @@ export function TrackPicker({ movie, value, change, disabled }: {
         </span>;
       }
       return <ChoiceMenu<number> key={kind} className="track-menu" label={label} hideLabel triggerIcon={audio ? 'volume' : 'subtitles'}
-        searchKeywords={trackFilter(rows.length)}
-        value={value[kind] ?? -2} disabled={disabled} choices={choices}
+        {...trackMenuOptions(choices, rows)} value={value[kind] ?? -2} disabled={disabled}
         onChange={next => change({ [kind]: next === -2 ? undefined : next })} />;
     })}
   </div>;

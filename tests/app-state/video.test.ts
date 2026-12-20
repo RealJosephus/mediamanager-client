@@ -176,7 +176,7 @@ test('track labels localize server defaults without losing named editions', asyn
     ],
   });
   assert.deepEqual([...labels.keys()], [34, 33]);
-  assert.deepEqual(labels.get(34), { label: '德语 · 轨道 34', subtitle: 'EAC3 · 5.1 · 默认' });
+  assert.deepEqual(labels.get(34), { label: '德语 · 轨道 34', subtitle: 'EAC3 · 5.1 · 默认', shared: 'EAC3 · 5.1', note: '默认' });
   assert.equal(describeTrack({ ...audio, title: 'German Commentary' }).label, '德语 · German Commentary');
   assert.deepEqual(describeTrack({ kind: 'audio', index: 1, codec: 'aac', channelLayout: 'stereo' }),
     { label: 'AAC · 2 声道', detail: '' });

@@ -176,6 +176,7 @@ interface MenuProps<T extends Value> {
   placeholder?: string;
   className?: string;
   choices: readonly ChoiceOption<T>[];
+  panelHint?: string;
   /** Opt in to filtering and supply aliases in addition to the visible text. */
   searchKeywords?(choice: ChoiceOption<T>): string;
   disabled?: boolean;
@@ -357,13 +358,16 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
   opening: Opening; dismiss(): void;
 }) {
   const t = useMessages(), dialog = useRef<HTMLDialogElement>(null), list = useRef<HTMLDivElement>(null);
-  const { label, choices, searchKeywords } = source;
+  const { label, choices, searchKeywords, panelHint } = source;
+  const searchable = !!searchKeywords;
   const field = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const terms = foldChoice(query).trim().split(/\s+/).filter(Boolean);
   const results = terms.length && searchKeywords ? choices.filter(item => {
     const text = foldChoice([item.label, item.subtitle, searchKeywords(item)].join(' '));
-    return terms.every(term => text.includes(term));
+    // A track number starting with 2 should not match recording 12.
+    return terms.every(term => /^\d+$/.test(term)
+      ? text.match(/\d+/g)?.some(number => number.startsWith(term)) : text.includes(term));
   }) : choices;
   const [draft, setDraft] = useState<readonly T[]>(() => source.multiple ? source.value : []);
   const search = useRef({ text: '', time: 0 });
@@ -380,7 +384,10 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
     return () => row?.removeAttribute('autofocus');
   }, []);
   useModal(dialog, trigger, true, 'selection');
-  usePanelPlacement(dialog, trigger, opening.touch, !!searchKeywords);
+  usePanelPlacement(dialog, trigger, opening.touch, searchable);
+  useLayoutEffect(() => {
+    if (searchable) return observeScrollEdges(list.current!);
+  }, [searchable, query]);
   // Show the surrounding choices on entry and rotation. Arrow keys then move one row at a time.
   useLayoutEffect(() => {
     const pane = list.current!;
@@ -437,7 +444,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
   let lastGroup: string | undefined;
 
   return <dialog onToggle={event => event.stopPropagation()} ref={dialog} className="choice-panel" aria-modal="true" aria-label={label}
-    id={id + '-dialog'} data-searchable={!!searchKeywords || undefined}
+    id={id + '-dialog'} data-searchable={searchable || undefined} aria-description={panelHint}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); dismiss(); }}
     onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -456,7 +463,9 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
       if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dismiss();
     }}>
     <div className="choice-handle" data-handle="" aria-hidden="true" />
-    <div className="choice-heading" data-handle=""><span>{label}</span></div>
+    <div className="choice-heading" data-handle="">
+      <span>{label}</span>{panelHint && <bdi title={panelHint}>{panelHint}</bdi>}
+    </div>
     {searchKeywords && <div className="choice-search">
       <Icon name="search" size={17} />
       <SearchField ref={field} type="search" dir="auto" label={t('library:search')} aria-controls={id}
