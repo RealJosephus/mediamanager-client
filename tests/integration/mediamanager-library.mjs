@@ -15,7 +15,7 @@ import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
-import { verifyAccountOperations, verifyEmbyEncoding } from './server-admin.mjs';
+import { verifyAccountOperations, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
 import { nativeDirectVideoProfiles } from '../../apps/tauri/playback/library-profiles.ts';
@@ -605,6 +605,16 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal(adminSession.realtime, undefined);
     const reopenedAdmin = await restoreSource(adminContext);
     assert.equal(reopenedAdmin.serverId, adminSession.serverId);
+    await t.test('manage an M3U tuner and scoped XMLTV guide with a restored key', async () => {
+      const directory = join(root, 'program');
+      await verifyLiveSources(reopenedAdmin, async () => {
+        const response = await fetch(address + '/System/Configuration/LiveTv', {
+          headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
+        });
+        assert.ok(response.ok);
+        return response.json();
+      }, directory, directory);
+    });
     await t.test('stream an approved log through the shared administration pages', async () => {
       const name = 'Integration & viewer.log';
       await writeFile(join(root, 'log', name), Array.from({ length: 100 }, (_, i) => 'Event ' + i + '\n').join('') +

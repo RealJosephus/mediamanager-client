@@ -100,7 +100,7 @@ function options(pages) {
 /** @param {Request} request @param {string} userId @param {string} serverId @param {string} locale @param {string} root @param {string} [deviceId] @returns {Admin} */
 export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, storageInfo: false,
-    linePages: true, queryLogs: true, wakeTrigger: true, backups: 'none', postDeletes: true, initialPassword: false,
+    linePages: true, queryLogs: true, wakeTrigger: true, backups: 'none', postDeletes: true, initialPassword: false, xmltv: false,
     encodingFields: [
       { id: 'TranscodingTempPath', label: 'Transcoding temp path', kind: 'directory-picker' },
       { id: 'EnableThrottling', label: 'Enable throttling', kind: 'switch' },
@@ -287,7 +287,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         tr = localize(adminLabels, clientLocale);
       }
       if (page === undefined) return publish(await index());
-      if (sharedPages().some(item => item.value === page) || page.startsWith('log:') || page.startsWith('activity:') || page.startsWith('user:') || page.startsWith('task:') || page.startsWith('library:')) {
+      if (sharedPages().some(item => item.value === page) || page === 'live-sources' || page.startsWith('log:') || page.startsWith('activity:') || page.startsWith('user:') || page.startsWith('task:') || page.startsWith('library:')) {
         return publish(await shared.loadAdminState(page, undefined, clientLocale, formats), undefined, true);
       }
       const target = pages.get(page);

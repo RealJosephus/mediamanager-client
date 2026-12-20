@@ -10,6 +10,7 @@ import { logAdmin } from './media-browser-logs.mjs';
 import { systemAdmin, systemPage } from './media-browser-system.mjs';
 import { taskSchedule } from './media-browser-schedules.mjs';
 import { libraryAdmin } from './media-browser-libraries.mjs';
+import { liveSourceAdmin } from './media-browser-live.mjs';
 import { packageAdmin } from './media-browser-packages.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminFormats} AdminFormats */
 /** @typedef {ReturnType<typeof localize> & {timestamp(value: unknown): string, number(value: number, options?: Intl.NumberFormatOptions): string}} Translate */
@@ -228,7 +229,7 @@ function taskLabel(key) {
  * @param {{ extension?: AdminExtension, backups?: 'required' | 'optional' | 'none', packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean,
  *   encodingFields?: readonly AdminField[] }
  *   & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
- *   & Parameters<typeof logAdmin>[2] & Parameters<typeof taskSchedule>[2]} [options] */
+ *   & Parameters<typeof logAdmin>[2] & Parameters<typeof taskSchedule>[2] & Parameters<typeof liveSourceAdmin>[2]} [options] */
 export function adminOperations(request, root, options = {}) {
   const { extension, backups: backupSupport = 'optional', packages, postDeletes = false } = options;
   let locale = 'en-US', translate = localize(adminLabels, locale);
@@ -259,6 +260,7 @@ export function adminOperations(request, root, options = {}) {
   const schedule = taskSchedule(tr, request, options);
   const manager = packageAdmin(tr, request, packages);
   const libraries = libraryAdmin(tr, request, settingsSection, postDeletes);
+  const live = liveSourceAdmin(tr, request, options);
   /** @param {string} resource */
   async function get(resource) {
     return (await request(resource)).json();
@@ -292,6 +294,7 @@ export function adminOperations(request, root, options = {}) {
     if (page === 'logs' || page.startsWith('log:')) return logs.load(page);
     if (manager.owns(page)) return manager.load(page);
     if (libraries.owns(page)) return libraries.load(page);
+    if (page === 'live-sources') return live.load();
     if (page === 'users') return accounts.index();
     if (page === 'keys') return keys.load();
     if (page === 'devices') return clients.devicePage();
@@ -357,8 +360,16 @@ export function adminOperations(request, root, options = {}) {
     /** @type {AdminSection[]} */
     const sections = [];
     let record;
+    let pages;
     if (configuration) {
       record = settingsRecord(await get('System/Configuration' + (page === 'server' ? '' : '/' + page)));
+      if (page === 'LiveTv') {
+        if (Array.isArray(record.TunerHosts) || Array.isArray(record.ListingProviders)) {
+          pages = [{ value: 'live-sources', label: tr('Live TV sources') }];
+        }
+        delete record.TunerHosts;
+        delete record.ListingProviders;
+      }
       const { label: title, labelKey: titleKey } = configuration;
       if (page === 'encoding' && options.encodingFields) {
         // Keep the entire wire document private for the next optimistic merge.
@@ -411,7 +422,7 @@ export function adminOperations(request, root, options = {}) {
     if (page.startsWith('user:') && typeof record.Name === 'string') {
       sections.push(...accounts.controls(page.slice(5), record.Name, values));
     }
-    return { schema: { version: 1, sections }, values, editableFields, baselineSnapshot: { page, record } };
+    return { schema: { version: 1, sections }, values, editableFields, ...(pages && { pages }), baselineSnapshot: { page, record } };
   }
 
   /** @param {string} [page] @param {'form'} [presentation] @param {string} [uiLocale]
@@ -488,7 +499,11 @@ export function adminOperations(request, root, options = {}) {
     const user = page.startsWith('user:');
     const policy = user && section.id === 'policy.';
     const part = policy ? 'Policy' : 'Configuration';
-    const target = user ? settingsRecord(record[part]) : record, before = user ? settingsRecord(original[part]) : original;
+    // Keep source credentials inside the adapter. A full live TV settings write
+    // must use the current lists even though they are absent from the draft.
+    const target = user ? settingsRecord(record[part]) : page === 'LiveTv'
+      ? settingsRecord(await get('System/Configuration/LiveTv')) : record;
+    const before = user ? settingsRecord(original[part]) : original;
     if (policy && Object.prototype.hasOwnProperty.call(target, 'EnableLyricManagement') && !Object.prototype.hasOwnProperty.call(changes, 'policy.EnableLyricManagement')) {
       throw new Error('lyric-permission-required');
     }
@@ -570,6 +585,7 @@ export function adminOperations(request, root, options = {}) {
       }
       if (baseline?.page === 'sessions' || baseline?.page === 'devices') return clients.act(action, values, baseline);
       if (baseline?.page === 'keys') return keys.act(action, values, baseline);
+      if (baseline?.page === 'live-sources') return live.act(action, values, baseline);
       if (baseline?.page === 'system') return system.act(action, baseline);
       if (typeof baseline?.page === 'string' && baseline.page.startsWith('task:')) return schedule.act(action, values, baseline);
       if (backupSupport === 'none') throw new Error('forbidden');

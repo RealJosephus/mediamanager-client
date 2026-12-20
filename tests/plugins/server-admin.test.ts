@@ -8,6 +8,65 @@ import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs'
 const address = 'https://library.example/subpath';
 const id = 'a'.repeat(32);
 
+test('live TV edits never echo subscriptions and merge unrelated settings without replacing the current source list', async () => {
+  const url = 'https://subscriptions.example/list?token=hidden-value';
+  const tuner = { Id: id, Type: 'm3u', Url: url, FriendlyName: url, TunerCount: 2, UserAgent: 'hidden-agent', Other: 7 };
+  const provider = { Id: 'xmltv-01', Type: 'xmltv', Path: 'hidden-file', Password: 'hidden-password', EnabledTuners: [id],
+    EnableAllTuners: false, ChannelMappings: [{ Name: 'first', Value: 'second' }] };
+  const config = { TunerHosts: [tuner], ListingProviders: [provider], GuideDays: 5 };
+  const writes: string[] = [];
+  const session = adminOperations(async (path, options) => {
+    if (path === 'LiveTv/TunerHosts/Types') return Response.json([{ Id: 'm3u' }]);
+    if (path === 'System/Configuration/LiveTv' && !options?.method) return Response.json(config);
+    writes.push(path);
+    const body = JSON.parse(String(options?.body));
+    if (path === 'System/Configuration/LiveTv') {
+      assert.deepEqual(body.TunerHosts, [tuner]);
+      assert.deepEqual(body.ListingProviders, [provider]);
+      config.GuideDays = body.GuideDays;
+      return new Response(null, { status: 204 });
+    }
+    if (path === 'LiveTv/TunerHosts') {
+      assert.deepEqual(body, { ...tuner, TunerCount: 4 });
+      Object.assign(tuner, body);
+    } else {
+      assert.equal(path, 'LiveTv/ListingProviders?ValidateListings=true');
+      assert.deepEqual(body, { ...provider, EnableAllTuners: true, EnabledTuners: [] });
+      Object.assign(provider, body);
+    }
+    return Response.json(body);
+  }, address);
+  async function load(page = 'live-sources') {
+    const state = await session.loadAdminState(page);
+    assert.ok(validateUiSchema(state.schema).valid);
+    assert.doesNotMatch(JSON.stringify(state), /hidden-|subscriptions\.example/);
+    return state;
+  }
+  const parent = await load('LiveTv');
+  assert.deepEqual(parent.editableFields, ['GuideDays']);
+  assert.equal(parent.pages?.[0]?.value, 'live-sources');
+  const first = await load();
+  assert.ok(!first.schema.sections.some(section => section.id === 'TunerHosts:hdhomerun'));
+  await assert.rejects(session.performAdminAction('save:TunerHosts:0', { 'TunerHosts:0:TunerCount': 1.5 }, first.baselineSnapshot), /invalid-setting/);
+  await assert.rejects(session.performAdminAction('save:ListingProviders:0', {
+    'ListingProviders:0:EnableAllTuners': false, 'ListingProviders:0:EnabledTuners': ['other'],
+  }, first.baselineSnapshot), /invalid-setting/);
+  tuner.Other++;
+  await assert.rejects(session.performAdminAction('remove:TunerHosts:0', {}, first.baselineSnapshot), /configuration-changed/);
+  assert.deepEqual(writes, []);
+  const second = await load();
+  await session.performAdminAction('save:TunerHosts:0', {
+    'TunerHosts:0:TunerCount': 4, 'TunerHosts:0:Url': '', 'TunerHosts:0:UserAgent': '', 'TunerHosts:0:FriendlyName': '',
+  }, second.baselineSnapshot);
+  await assert.rejects(session.performAdminAction('remove:TunerHosts:0', {}, second.baselineSnapshot), /configuration-changed/);
+  const third = await load();
+  await session.performAdminAction('save:ListingProviders:0', { 'ListingProviders:0:EnableAllTuners': true }, third.baselineSnapshot);
+  const saved = await session.saveAdminState({ GuideDays: 7 }, parent.baselineSnapshot);
+  assert.equal(saved.values.GuideDays, 7);
+  assert.doesNotMatch(JSON.stringify(saved), /hidden-/);
+  assert.equal(writes.length, 3);
+});
+
 test('Jellyfin key login stays management-only and preserves unrelated changes without probing custom storage', async () => {
   const paths: string[] = [];
   let identity = 'home';
