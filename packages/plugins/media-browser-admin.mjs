@@ -285,7 +285,7 @@ export function adminOperations(request, root, options = {}) {
   /** @type {Map<string, { revision: string, snapshot: AdminState['baselineSnapshot'] }>} */
   const forms = new Map();
   /** @param {string} page */
-  const slot = page => configurationPages.has(page) ? page
+  const slot = page => configurationPages.has(page) || page === packages?.local?.link.value ? page
     : page.startsWith('plugin:') || page.startsWith('html:') ? 'plugin' : undefined;
   /** @param {AdminState} state @returns {AdminState} */
   function publish(state) {
@@ -637,7 +637,7 @@ export function adminOperations(request, root, options = {}) {
     },
     /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['performAdminAction']>} */
     async performAdminAction(action, values, baseline) {
-      if (typeof baseline?.page === 'string' && manager.owns(baseline.page)) return manager.act(action, values, baseline);
+      if (typeof baseline?.page === 'string' && manager.owns(baseline.page)) return manager.act(action, values, resolveForm(baseline));
       if (typeof baseline?.page === 'string' && libraries.owns(baseline.page)) return libraries.act(action, values, baseline);
       if (typeof baseline?.page === 'string' && (baseline.page === 'users' || baseline.page.startsWith('user:'))) {
         return accounts.act(action, values, baseline);

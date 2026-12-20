@@ -3,6 +3,11 @@ import { action, adminGuid } from './media-browser-controls.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
+/** @typedef {{
+ * link: import('../plugin-sdk/src/index.ts').UiSchemaOption,
+ * load(): Promise<State>,
+ * act(id: string, inputs: Snapshot, baseline: Snapshot): Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>
+ * }} PackagePage */
 /** @typedef {{ Name: string | null, Url: string, Enabled: boolean }} Repository */
 /** @typedef {{ Id: string, Name: string, Version: string, Status: string, CanUninstall: boolean }} Installed */
 /** @typedef {{ version: string, repositoryName: string, repositoryUrl: string, checksum: string, sourceUrl: string, changelog: string, targetAbi: string }} Release */
@@ -42,9 +47,9 @@ function operations(plugin) {
  * Repository and archive addresses are data for the server. All authenticated requests stay on the original connection.
  * @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{ localRepositories?: boolean, bundledRepository?: string, pinRepository?: boolean }} [options]
+ * @param {{ localRepositories?: boolean, bundledRepository?: string, pinRepository?: boolean, local?: PackagePage }} [options]
  */
-export function packageAdmin(tr, request, { localRepositories = false, bundledRepository, pinRepository = false } = {}) {
+export function packageAdmin(tr, request, { localRepositories = false, bundledRepository, pinRepository = false, local } = {}) {
   /** @param {string} path @returns {Promise<any[]>} */
   async function list(path) {
     const rows = await (await request(path, { timeoutMs: 120_000 })).json();
@@ -94,6 +99,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
 
   /** @param {Package} pkg @param {Release} release */
   function selectable(pkg, release) {
+    if (pinRepository && !/^[a-f0-9]{64}$/.test(release?.checksum)) return false;
     if (!numericVersion.test(release?.version) || !text(release.repositoryUrl) || /[/\\]/.test(pkg.name)
       || pkg.name === '.' || pkg.name === '..' || /^0+$/.test(key(pkg.guid))) return false;
     // Some servers filter the merged package by repository, then choose the first matching version.
@@ -178,8 +184,10 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       for (const row of await plugins()) {
         entries.set(key(row.Id), { value: 'plugin:' + row.Id, label: row.Name });
       }
-      return menu(page, 'Server plugins', [...navigation.map(item => ({ ...item, label: tr(item.label) })), ...entries.values()]);
+      return menu(page, 'Server plugins', [...navigation.map(item => ({ ...item, label: tr(item.label) })),
+        ...(local ? [local.link] : []), ...entries.values()]);
     }
+    if (page === local?.link.value) return local.load();
     if (page === 'installed') return installed();
     if (page === 'repositories') return sources();
     if (page === 'packages' || page.startsWith('package:')) return catalog(page);
@@ -209,7 +217,13 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       || release.sourceUrl !== selected.sourceUrl || release.checksum !== selected.checksum || release.targetAbi !== selected.targetAbi
       || release.repositoryName !== selected.repositoryName) throw new Error('configuration-changed');
     const query = new URLSearchParams({ assemblyGuid: pkg.guid, version: release.version, repositoryUrl: release.repositoryUrl });
-    await request('Packages/Installed/' + encodeURIComponent(pkg.name) + '?' + query, { method: 'POST', timeoutMs: 15 * 60_000 });
+    if (pinRepository) query.set('checksum', release.checksum);
+    try {
+      await request('Packages/Installed/' + encodeURIComponent(pkg.name) + '?' + query, { method: 'POST', timeoutMs: 15 * 60_000 });
+    } catch (error) {
+      if (pinRepository && /** @type {{status?: number}} */ (error)?.status === 409) throw new Error('configuration-changed');
+      throw error;
+    }
   }
 
   /** @param {string} verb @param {number} i @param {Snapshot} inputs @param {Snapshot} baseline */
@@ -244,6 +258,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
   /** @param {string} id @param {Snapshot} inputs @param {Snapshot} baseline
    * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
   async function act(id, inputs, baseline) {
+    if (local && baseline.page === local.link.value) return local.act(id, inputs, baseline);
     const [, verb = '', index] = id.split(':');
     if (/^plugin:(Enable|Disable|Uninstall):\d+$/.test(id)) await manage(verb, Number(index), baseline);
     else if (/^install:\d+$/.test(id)) await install(Number(verb), baseline);
@@ -255,5 +270,5 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
   }
 
   return { load, act, owns: (/** @type {string} */ page) =>
-    page === 'plugins' || page.startsWith('package:') || navigation.some(entry => entry.value === page) };
+    page === 'plugins' || page === local?.link.value || page.startsWith('package:') || navigation.some(entry => entry.value === page) };
 }

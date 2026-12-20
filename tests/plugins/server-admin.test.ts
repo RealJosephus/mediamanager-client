@@ -5,6 +5,7 @@ import { connectSource, restoreSource } from '../../packages/plugins/source-jell
 import { embyAdmin } from '../../packages/plugins/source-emby/admin.mjs';
 import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
 import { storageAdmin } from '../../packages/plugins/source-mediamanager/storage-admin.mjs';
+import { nodePackages } from '../../packages/plugins/source-mediamanager/node-admin.mjs';
 
 const address = 'https://library.example/subpath';
 const id = 'a'.repeat(32);
@@ -351,7 +352,7 @@ test('plugin actions bind to the installed version, its latest status and the un
 });
 
 test('a selected plugin release cannot change its checksum or silently cross repositories', async () => {
-  const release = { version: '1.2.3', checksum: 'a', sourceUrl: 'https://downloads.example/test.zip',
+  const release = { version: '1.2.3', checksum: 'a'.repeat(64), sourceUrl: 'https://downloads.example/test.zip',
     repositoryUrl: 'https://repository.example/index.json?flavor=stable&v=1', repositoryName: 'Stable' };
   const pkg = { name: 'Plugin & Tools', guid: id, owner: 'Example', versions: [release] };
   const calls: string[] = [];
@@ -365,9 +366,9 @@ test('a selected plugin release cannot change its checksum or silently cross rep
   const view = await admin.loadAdminState(page);
   assert.ok(validateUiSchema(view.schema).valid);
   const apply = () => admin.performAdminAction('install:0', {}, view.baselineSnapshot);
-  release.checksum = 'b';
+  release.checksum = 'b'.repeat(64);
   await assert.rejects(apply(), /configuration-changed/);
-  release.checksum = 'a';
+  release.checksum = 'a'.repeat(64);
   pkg.versions.push({ ...release, repositoryUrl: 'https://alternative.example/index.json' });
   await assert.rejects(apply(), /configuration-changed/);
   const ambiguous = await admin.loadAdminState(page);
@@ -377,8 +378,74 @@ test('a selected plugin release cannot change its checksum or silently cross rep
   pkg.versions.reverse();
   await pinned.performAdminAction('install:0', {}, selected.baselineSnapshot);
   assert.deepEqual(calls, ['Packages/Installed/Plugin%20%26%20Tools?' + new URLSearchParams({
-    assemblyGuid: id, version: release.version, repositoryUrl: release.repositoryUrl,
+    assemblyGuid: id, version: release.version, repositoryUrl: release.repositoryUrl, checksum: release.checksum,
   })]);
+  release.checksum = '';
+  assert.ok(!(await pinned.loadAdminState(page)).schema.sections.some(section => section.fields.some(field => field.id === 'install:1')));
+});
+
+test('directory reviews and cache actions bind the inspected bytes and the installed selection to one connection', async () => {
+  const path = '/opt/Server Packages/Example';
+  const installed = { id: 'example', version: '1.0.0', enabled: false, digest: 'c'.repeat(64) };
+  const candidate = { id: 'example', guid: id, name: 'Example', owner: 'Example Org', version: '1.1.0-rc.2',
+    targetAbi: '13.0.0', digest: 'd'.repeat(64), compatible: true };
+  const mutations: string[] = [];
+  const request = async (url: string, init?: RequestInit) => {
+    if (url === 'Plugins' || url === 'Plugins?includeNodeDetails=true') {
+      return Response.json([{ Id: id, Name: 'Example', NodePackage: installed, configuration: { secret: 'private' } }]);
+    }
+    if (url === 'Plugins/Inspect') {
+      assert.equal(init?.method, 'POST');
+      assert.deepEqual(JSON.parse(String(init?.body)), { path });
+      return Response.json(candidate);
+    }
+    mutations.push(url);
+    if (url === 'Plugins/example/Update') {
+      assert.deepEqual(JSON.parse(String(init?.body)), { path, checksum: candidate.digest, installedDigest: 'c'.repeat(64), enabled: false });
+      throw Object.assign(new Error('request'), { status: 409 });
+    }
+    return new Response(null, { status: 204 });
+  };
+  const page = 'local-packages';
+  const upstream = adminOperations(request, address);
+  assert.ok(!(await upstream.loadAdminState('plugins')).pages?.some(entry => entry.value === page));
+  await assert.rejects(upstream.loadAdminState(page), /forbidden/);
+  const connect = () => adminOperations(request, address, { packages: { local: nodePackages(request) } });
+  const admin = connect();
+  const load = () => admin.loadAdminState(page);
+  const initial = await load();
+  assert.ok(validateUiSchema(initial.schema).valid);
+  assert.doesNotMatch(JSON.stringify(initial), /private/);
+  assert.deepEqual(Object.keys(initial.baselineSnapshot).sort(), ['page', 'revision']);
+  const inspect = (packagePath: string) => admin.performAdminAction('inspectPackage', { packagePath }, initial.baselineSnapshot);
+  await assert.rejects(inspect('https://host.example/package'), /invalid-setting/);
+  await assert.rejects(inspect('../relative'), /invalid-setting/);
+  await inspect(path);
+  const review = await load();
+  assert.ok(validateUiSchema(review.schema).valid);
+  assert.match(String(review.values.details), /1\.0\.0.*Disabled/);
+  assert.ok(String(review.values.details).includes(candidate.digest));
+  const apply = () => admin.performAdminAction('applyPackage', {}, review.baselineSnapshot);
+  await assert.rejects(connect().performAdminAction('applyPackage', {}, review.baselineSnapshot), /configuration-changed/);
+  await assert.rejects(admin.performAdminAction('applyPackage', { packagePath: '/elsewhere' }, review.baselineSnapshot), /forbidden/);
+  installed.enabled = true;
+  await assert.rejects(apply(), /configuration-changed/);
+  installed.enabled = false;
+  assert.equal(mutations.length, 0);
+  await assert.rejects(apply(), /configuration-changed/);
+  await assert.rejects(apply(), /configuration-changed/);
+  assert.deepEqual(mutations, ['Plugins/example/Update']);
+  const next = await load();
+  installed.digest = 'e'.repeat(64);
+  await assert.rejects(admin.performAdminAction('clearCache', { cachePlugin: 'example' }, next.baselineSnapshot), /configuration-changed/);
+  candidate.compatible = false;
+  await admin.performAdminAction('inspectPackage', { packagePath: path }, next.baselineSnapshot);
+  const blocked = await load();
+  assert.ok(!blocked.schema.sections.some(section => section.fields.some(field => field.id === 'applyPackage')));
+  await assert.rejects(admin.performAdminAction('applyPackage', {}, blocked.baselineSnapshot), /forbidden/);
+  await admin.performAdminAction('cancelReview', {}, blocked.baselineSnapshot);
+  assert.equal((await load()).values.packagePath, '');
+  assert.deepEqual(mutations, ['Plugins/example/Update']);
 });
 
 test('repository edits preserve server fields and never overwrite a newer list or post a local path to a remote-only host', async () => {

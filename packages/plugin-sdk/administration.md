@@ -50,5 +50,6 @@ If the page needs resources, implement `readAdminResource(baseline, reference, k
 ## Examples and verification
 
 - [Shared source operations](../plugins/media-browser-admin.mjs) implement configuration merge, registered controller loading and administrator-key restoration.
+- [Package selection](../plugins/media-browser-packages.mjs) checks the selected repository, release and checksum before installation. The [server directory workflow](../plugins/source-mediamanager/node-admin.mjs) keeps the inspected package and installed version on the connection. The host renders a review, then submits a separate confirmation without a replacement path or digest.
 - [Live TV sources](../plugins/media-browser-live.mjs) keep subscription URLs private. [Channel mappings](../plugins/media-browser-mappings.mjs) demonstrate a command where repeating a successful assignment could undo it.
 - [Administration tests](../../tests/plugins/server-admin.test.ts) exercise stale views, grant checks and interrupted writes. [Real server tests](../../tests/integration/server-admin.mjs) read back changes from isolated instances.

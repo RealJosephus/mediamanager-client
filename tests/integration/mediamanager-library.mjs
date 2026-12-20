@@ -647,10 +647,11 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       const directory = join(root, 'plugin repository');
       const source = join(directory, 'fixture');
       await mkdir(source, { recursive: true });
-      await writeFile(join(source, 'package.json'), JSON.stringify({
+      const manifest = {
         name: '@example/dashboard-fixture', version: '1.0.0', type: 'module',
         mediamanager: { id: 'dashboard-fixture', name: 'Dashboard fixture', entry: 'index.js' },
-      }));
+      };
+      await writeFile(join(source, 'package.json'), JSON.stringify(manifest));
       await writeFile(join(source, 'index.js'), `export async function activate(context) {
         await context.register('configurationPage', {
           name: 'FixtureEditor', displayName: 'Fixture editor', content: '<div data-role="page">Plugin content</div>'
@@ -679,19 +680,56 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       const editor = (await view(page.value)).pages.find(entry => entry.label === 'Fixture editor');
       assert.ok(editor.requiresHtml);
       assert.match((await view(editor.value)).document.html, /Plugin content/);
-      for (const verb of ['Disable', 'Enable', 'Uninstall']) {
+      async function manage(verb, version) {
         const installed = await view('installed');
-        const row = installed.schema.sections.find(section => section.title === 'Dashboard fixture 1.0.0');
+        const row = installed.schema.sections.find(section => section.title === 'Dashboard fixture ' + version);
         const control = row.fields.find(field => field.id.startsWith('plugin:' + verb + ':'));
         await act(installed, control.id);
         assert.equal(runtime.plugins.configurationPages().some(item => item.name === 'FixtureEditor'), verb === 'Enable');
       }
+      for (const verb of ['Disable', 'Enable', 'Uninstall']) await manage(verb, '1.0.0');
       assert.equal((await view('plugins')).pages.some(entry => entry.value === page.value), false);
       const current = await view('repositories');
       const index = current.baselineSnapshot.rows.findIndex(row => row.Url === url);
       assert.ok(index >= 0);
       await act(current, 'repository:remove:' + index);
       assert.deepEqual((await view('repositories')).baselineSnapshot.rows, before.baselineSnapshot.rows);
+      const local = (await view('plugins')).pages.find(entry => entry.value === 'local-packages');
+      assert.ok(local);
+      const inspect = async () => {
+        await act(await view(local.value), 'inspectPackage', { packagePath: source });
+        const review = await view(local.value);
+        assert.ok(review.values.details.includes(source));
+        assert.match(review.values.details, /SHA-256 [a-f0-9]{64}/);
+        return review;
+      };
+      const slug = 'dashboard-fixture';
+      const install = await inspect();
+      assert.equal(runtime.plugins.get(slug).installed, false);
+      await act(install, 'applyPackage');
+      assert.equal(runtime.plugins.get(slug).enabled, false);
+      await manage('Enable', '1.0.0');
+      await runtime.plugins.configure(slug, { retained: 'after-update' });
+      const cache = join(runtime.plugins.directory, 'cache', slug);
+      await mkdir(cache, { recursive: true });
+      await writeFile(join(cache, 'entry'), 'expired');
+      await act(await view(local.value), 'clearCache', { cachePlugin: slug });
+      await assert.rejects(readFile(join(cache, 'entry')), { code: 'ENOENT' });
+      assert.match((await view(editor.value)).document.html, /Plugin content/);
+      manifest.version = '1.0.1';
+      await writeFile(join(source, 'package.json'), JSON.stringify(manifest));
+      const outdated = await inspect();
+      manifest.version = '1.0.2';
+      await writeFile(join(source, 'package.json'), JSON.stringify(manifest));
+      await assert.rejects(act(outdated, 'applyPackage'), /configuration-changed/);
+      assert.equal(runtime.plugins.get(slug).version, '1.0.0');
+      const replacement = await inspect();
+      assert.match(replacement.values.details, /1\.0\.0.*Enabled/);
+      await act(replacement, 'applyPackage');
+      assert.equal(runtime.plugins.get(slug).version, '1.0.2');
+      assert.deepEqual(runtime.plugins.get(slug).configuration, { retained: 'after-update' });
+      assert.match((await view(editor.value)).document.html, /Plugin content/);
+      await manage('Uninstall', '1.0.2');
     });
     const libraries = await reopenedAdmin.loadAdminState('libraries');
     const moviesPage = libraries.pages.find(page => page.label === 'Movies');
