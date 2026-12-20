@@ -4664,16 +4664,18 @@ test('find in page keeps long results readable and separates clearing from closi
   assert.equal(await field.inputValue(), '');
   assert.equal(await status.textContent(), '');
   await page.waitForFunction(() => window.operations.some(item => item.operation === 'clearMatches'));
-  await page.evaluate(() => { window.findResult = { current: 9823, total: 12478 }; });
+  await page.evaluate(() => { window.findResult = { current: 126500, total: 127896 }; });
   await field.fill('Episode');
-  await status.getByText('9823 / 12478').waitFor();
+  await status.getByText('126500 / 127896').waitFor();
   assert.ok(await moves.evaluateAll(nodes => nodes.every(node => !node.disabled)));
   for (const width of [250, 320, 390, 568]) {
     await page.setViewportSize({ width, height: 168 });
     await page.waitForFunction(() => {
       const bar = document.querySelector('.space-find');
       const status = bar.querySelector('[role=status]');
+      const buttons = [...bar.querySelectorAll(':scope > button')];
       return bar.scrollWidth <= bar.clientWidth && status.offsetHeight <= 21 && bar.querySelector('input').clientWidth >= 120 &&
+        buttons.every(node => node.offsetTop === buttons[0].offsetTop) &&
         [...bar.querySelectorAll('button')].every(node => node.clientWidth >= 44 && node.clientHeight >= 44) &&
         document.querySelector('.workspace-surface').clientHeight >= 70;
     });

@@ -199,7 +199,13 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 .workspace[data-short]:has(> .space-find) > .bookmark-bar { display: none; }
 @container find-bar (max-width: 410px) {
   .workspace .space-find > form.browser-filter { flex-basis: 100%; margin-top: 4px; }
-  .workspace .space-find [role=status] { margin-inline-end: auto; }
+  /* A long localized count can wrap inside the row without displacing Close. */
+  .workspace .space-find [role=status] {
+    flex: 1 1 1px; min-width: 0; margin-inline: 8px 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.2;
+  }
+}
+@container find-bar (max-width: 250px) {
+  .workspace .space-find [role=status] { margin-inline-start: 4px; font-size: 12px; }
 }
 .workspace .space-start {
   min-height: 0; flex: 1; overflow-y: auto; padding: 0 20px 24px; background: var(--mm-canvas);
@@ -537,7 +543,7 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
   .workspace .space-bar[data-start]:has(.search-clear) > [data-symbol=tabs] ~ .space-more { display: none; }
 }
 @media (max-width: 360px) {
-  .workspace .space-bar[data-mode=browser] { gap: 0; }
+  .workspace .space-bar[data-mode=browser], .workspace .space-find { gap: 0; }
   .workspace .space-bar[data-mode=browser] button.address-capsule { gap: 4px; padding-inline: 8px; }
 }
 .workspace .space-sheet[data-address-editor] {
