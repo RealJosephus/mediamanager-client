@@ -566,6 +566,39 @@ test('new tab controls stay stable under panels and history deletion can be undo
   await session.dispose();
 });
 
+test('removing closed tabs is reversible in order until the list changes or history is cleared', async () => {
+  const { transport } = environment();
+  const { session } = await packaged(transport);
+  const urls = ['one', 'two', 'three'].map(path => 'https://library.example:8443/show/' + path);
+  for (const address of urls) {
+    const opened = await session.executeAction('go', { address });
+    await session.executeAction('close', { tabId: opened.activeTabId });
+  }
+  const initial = (await session.getSnapshot()).controls!.chrome!.recentlyClosed!;
+  assert.deepEqual(initial.items.map(item => item.url), urls.slice().reverse());
+  const [first, second, third] = initial.items.map(row => row.remove!);
+  const deleted = await session.executeAction(second!.id, second!.payload);
+  const stale = deleted.controls!.chrome!.closedTabUndo!.action;
+  await session.executeAction(first!.id, first!.payload);
+  const empty = await session.executeAction(third!.id, third!.payload);
+  assert.equal(empty.controls!.chrome!.recentlyClosed, undefined);
+  const undo = empty.controls!.chrome!.closedTabUndo!.action;
+  assert.equal((await session.executeAction(stale.id, stale.payload)).controls!.chrome!.recentlyClosed, undefined);
+  assert.equal((await session.executeAction('undoBookmarks', undo.payload)).controls!.chrome!.recentlyClosed, undefined);
+  const restored = await session.executeAction(undo.id, undo.payload);
+  assert.deepEqual(restored.controls!.chrome!.recentlyClosed, initial);
+  assert.equal(restored.controls!.chrome!.closedTabUndo, undefined);
+  assert.equal(restored.tabs[0]!.url, 'about:blank');
+  await session.executeAction(second!.id, second!.payload);
+  const reopened = await session.executeAction('reopen');
+  assert.equal(reopened.controls!.chrome!.closedTabUndo, undefined);
+  const last = await session.executeAction(third!.id, third!.payload);
+  const cleared = last.controls!.chrome!.closedTabUndo!.action;
+  await session.executeAction('clearVisits');
+  assert.equal((await session.executeAction(cleared.id, cleared.payload)).controls!.chrome!.recentlyClosed, undefined);
+  await session.dispose();
+});
+
 test('recently closed tabs support selective and lazy bulk restore including the singleton Settings tab', async () => {
   const { transport, pages } = environment();
   const { session } = await packaged(transport);

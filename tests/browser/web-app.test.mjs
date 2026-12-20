@@ -4301,6 +4301,63 @@ test('desktop browser opens only completed download folders by profile and handl
   assert.deepEqual(errors, []);
 });
 
+test('browser recently closed keeps same-title tabs distinct and focus follows removal and undo', async t => {
+  const { page, button, address, errors } = await openNativeWorkspace(t);
+  await page.setViewportSize({ width: 1180, height: 720 });
+  const urls = ['01', '02', '03'].map(id => 'https://video.example:8443/show/season-01/episode-' + id);
+  for (const url of urls) {
+    await address.fill(url);
+    await address.press('Enter');
+    await page.getByRole('tab', { name: 'The current page', selected: true }).waitFor();
+    await page.keyboard.press('Control+w');
+    await address.waitFor();
+  }
+  const trigger = page.locator('.browser-reopen');
+  const rows = page.locator('.recent-restore');
+  const focused = page.locator('.recent-restore:focus');
+  const undo = page.locator('.space-footer .history-undo button');
+  await trigger.click({ button: 'right' });
+  await page.locator('dialog.space-sheet:focus').waitFor();
+  assert.equal(await rows.count(), 3);
+  assert.equal(await rows.first().locator('.address-port').textContent(), ':8443');
+  assert.equal(await rows.first().locator('.address-path').textContent(), '/show/season-01/episode-03');
+  await page.keyboard.press('Escape');
+  await trigger.press('ArrowDown');
+  await rows.first().and(focused).waitFor();
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await focused.getAttribute('aria-description'), urls[1]);
+  await page.keyboard.press('Delete');
+  await undo.waitFor();
+  assert.equal(await focused.getAttribute('aria-description'), urls[0]);
+  await page.keyboard.press('Control+z');
+  await undo.waitFor({ state: 'detached' });
+  assert.equal(await focused.getAttribute('aria-description'), urls[1]);
+  for (let count = 3; count; count--) {
+    await page.keyboard.press('Delete');
+    await rows.nth(count - 1).waitFor({ state: 'detached' });
+  }
+  await undo.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  await rows.nth(2).waitFor();
+  assert.equal(await focused.getAttribute('aria-description'), urls[2]);
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 320, height: 568 });
+  await button('More').click();
+  const recent = button('Recently closed');
+  await recent.press('Enter');
+  await rows.first().and(focused).waitFor();
+  await page.keyboard.press('Shift+F10');
+  const menu = page.locator('dialog.record-actions');
+  await menu.locator('.address-path').getByText('episode-03').waitFor();
+  await menu.getByRole('button', { name: 'Remove from list' }).click();
+  await undo.click();
+  await rows.nth(2).waitFor();
+  await page.keyboard.press('Escape');
+  await recent.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Escape');
+  assert.deepEqual(errors, []);
+});
+
 test('browser history shortcuts stay within the tab and Find takes focus back from suggestions', async t => {
   const { page, button, address, errors } = await openNativeWorkspace(t);
   await page.setViewportSize({ width: 1160, height: 660 });

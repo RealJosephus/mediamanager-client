@@ -84,7 +84,7 @@ export function useCenteredCurrentFocus(open: boolean, listRef: RefObject<HTMLEl
 }
 
 const menuRows = 'button:is(.mm-scope-item,.anchored-popover-item,.mm-settings-tab,.library-drawer button,.panel-chapters button,' +
-  '.media-list .member,.space-grid > button,.recent-split button,.recent-restore):enabled, .library-drawer summary';
+  '.media-list .member,.space-grid > button,.space-footer .history-undo button,.recent-split button,.recent-restore):enabled, .library-drawer summary';
 
 function menuItems(menu: HTMLElement) {
   return [...menu.querySelectorAll<HTMLElement>(menuRows)].filter(item => item.getClientRects().length);

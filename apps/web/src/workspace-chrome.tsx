@@ -10,7 +10,7 @@ import { Icon } from './icon';
 import { ChoiceMenu, followMenuPointer, menuButton, moveMenuFocus, useMenuFocus, type MenuFocus } from './selection-controls';
 import { anchorPanel, observePanelSize, observeScrollEdges } from './anchored-panel';
 import { BrowserSettings } from './browser-settings';
-import { BrowserTabs } from './browser-tabs';
+import { BrowserTabs, RecentlyClosedTabs } from './browser-tabs';
 import { browserLink, linkActions, RecordMenu, useRecordFocus } from './browser-records';
 import { BookmarkFolders, bookmarkFolderNames, BrowserLocation } from './browser-address';
 import { PageScreenshot } from './page-screenshot';
@@ -479,11 +479,21 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     if (scriptOpen && !chrome.scriptMenu) show(undefined);
   }, [scriptOpen, chrome.scriptMenu]);
   const reopenButton = useRef<HTMLButtonElement>(null);
+  const recentTrigger = useRef<HTMLButtonElement>(null);
+  const [recentFocus, setRecentFocus] = useState<MenuFocus>('first');
   const recent = chrome.recentlyClosed;
+  const recentTitle = recent?.title ?? chrome.closedTabUndo?.title;
   const recentOpen = overlay === 'recent' || overlay === 'recentMore';
+  const previousOverlay = useRef(overlay);
   useLayoutEffect(() => {
-    if (recentOpen && !recent) show(undefined);
-  }, [recentOpen, recent]);
+    if (recentOpen && !recentTitle) show(overlay === 'recentMore' ? 'more' : undefined);
+    if (previousOverlay.current === 'recentMore' && overlay === 'more' && recentFocus !== 'panel') {
+      recentTrigger.current?.focus();
+    } else if (previousOverlay.current === 'recent' && !overlay && !reopenButton.current && document.activeElement === document.body) {
+      more.current?.focus({ preventScroll: true });
+    }
+    previousOverlay.current = overlay;
+  }, [overlay, recentOpen, recentTitle, recentFocus]);
   const bar = useRef<HTMLDivElement>(null);
   // Change the tab strip and its overflow actions together, including after safe-area changes.
   const [available, setAvailable] = useState(() => window.innerWidth);
@@ -770,18 +780,21 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       <div className="browser-tab-end">
       {tabSwitcher}
       {privateWindow && <span className="browser-private"><Icon name="incognito" size={17} /><bdi>{localText('workspace:privateMode')}</bdi></span>}
-      {chrome.reopenTab && !chrome.reopenTab.disabled && <button className="browser-reopen" type="button" ref={reopenButton}
+      {chrome.reopenTab && (!chrome.reopenTab.disabled || overlay === 'recent') && <button className="browser-reopen" type="button" ref={reopenButton}
         aria-label={chrome.reopenTab.label} aria-haspopup={recent ? 'dialog' : undefined} aria-expanded={recent ? overlay === 'recent' : undefined}
         title={chrome.reopenTab.label + (chrome.reopenTab.shortcut ? ' (' + chrome.reopenTab.shortcut + ')' : '')}
         onContextMenu={event => {
           if (!recent) return;
           event.preventDefault();
           event.currentTarget.focus({ preventScroll: true });
+          setRecentFocus(event.clientX || event.clientY ? 'panel' : 'first');
           show('recent');
         }}
         onKeyDown={event => {
-          if (!recent || !(event.key === 'ArrowDown' || event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return;
-          event.preventDefault(); event.stopPropagation(); show('recent');
+          if (!recent || !(event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return;
+          event.preventDefault(); event.stopPropagation();
+          setRecentFocus(event.key === 'ArrowUp' ? 'last' : 'first');
+          show('recent');
         }}
         onClick={() => void action(chrome.reopenTab!)}><Icon name="reopen" size={19} /></button>}
       <div className="browser-profile">{secondary && chrome.profile && <Action item={chrome.profile} trigger={profileMenu}
@@ -892,8 +905,10 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
           <div className="space-grid">{items.map((item, index) => item.id === chrome.reopenTab?.id && recent ?
             <div className="recent-split" key={index}>
               <Action item={item} text run={action} />
-              <button type="button" aria-label={recent.title} title={recent.title} aria-haspopup="dialog"
-                onClick={() => show('recentMore')}>{recent.items.length}<Icon name="chevron-right" size={16} /></button>
+              <button type="button" ref={recentTrigger} aria-label={recent.title} title={recent.title} aria-haspopup="dialog"
+                onClick={event => {
+                  setRecentFocus(event.detail ? 'panel' : 'first'); show('recentMore');
+                }}>{recent.items.length}<Icon name="chevron-right" size={16} /></button>
             </div> : <Action key={index} item={item} text run={action} />)}</div>
         </section>;
       })}
@@ -901,21 +916,13 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         <button onClick={leave}><Icon name="home" />{homeLabel}</button>
       </div>}
     </Sheet>}
-    {recentOpen && recent && <Sheet title={recent.title} {...sheet} back={overlay === 'recentMore'}
-      anchor={overlay === 'recent' && tabs ? reopenButton : more}
-      close={() => show(overlay === 'recentMore' ? 'more' : undefined)}
-      footer={recent.restoreAll && <Action item={recent.restoreAll} text run={action} />}>
-      <div className="space-grid recent-tabs">
-        {recent.items.map(({ key, restore, site, remove }) => <RecordMenu key={key} className="recent-item"
-          name={restore.label} actions={remove ? [{ ...restore, label: chrome.reopenTab!.label, icon: 'reopen' }, remove] : []}
-          run={item => item === remove ? run(item) : action(item)}>
-          <button type="button" className="recent-restore" title={restore.label}
-          onClick={() => void action(restore)}>
-          <Icon name={restore.icon && isIconName(restore.icon) ? restore.icon : 'globe'} />
-          <span><bdi>{restore.label}</bdi>{site && <small><bdi dir="ltr">{site}</bdi></small>}</span>
-        </button></RecordMenu>)}
-      </div>
-    </Sheet>}
+    {recentOpen && recentTitle && <RecentlyClosedTabs chrome={chrome} run={run} action={action}
+      sheet={(list, notice) => <Sheet title={recentTitle} {...sheet} back={overlay === 'recentMore'} menuFocus={recentFocus}
+        anchor={overlay === 'recent' && tabs ? reopenButton : more}
+        close={() => show(overlay === 'recentMore' ? 'more' : undefined)}
+        footer={notice || recent?.restoreAll ? <>{notice}{recent?.restoreAll && <Action item={recent.restoreAll} text run={action} />}</> : null}>
+        {list}
+      </Sheet>} />}
     {manage && !child && (switchingTabs ?
       <BrowserTabs chrome={chrome} snapshot={snapshot} run={action} sheet={managementSheet} drafts={drafts} /> :
       managementSheet(panelBody))}

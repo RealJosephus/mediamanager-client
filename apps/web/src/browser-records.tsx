@@ -79,6 +79,8 @@ export function useRecordFocus(keys: readonly string[], entry: Entry,
   const execute: Execute = (action, data) => {
     if ((action.id === 'removeVisit' || action.id === 'removeBookmark') && typeof action.payload?.id === 'string') {
       lastRemoved.current = action.payload.id;
+    } else if (action.id === 'forgetClosed' && typeof action.payload?.tabId === 'string') {
+      lastRemoved.current = action.payload.tabId;
     }
     if (action !== undo?.action) return run(action, data);
     if (restoring.current) return;
@@ -134,9 +136,9 @@ export function browserLink(actions: Actions, run: Execute, open: (event: MouseE
   };
 }
 
-export function RecordMenu({ name, actions, run, children, className, onFocus, swipe, contextTrigger, fileName }: {
+export function RecordMenu({ name, actions, run, children, className, onFocus, swipe, contextTrigger, fileName, header, description }: {
   name: string; actions: Actions; run: Execute; children?: ReactNode; className?: string; onFocus?(): void;
-  fileName?: boolean;
+  fileName?: boolean; header?: ReactNode; description?: string;
   swipe?: string; contextTrigger?: RefObject<HTMLButtonElement | null>;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -164,9 +166,9 @@ export function RecordMenu({ name, actions, run, children, className, onFocus, s
   }}>
     {children}
     {!!actions.length && !contextTrigger && <button className="record-more" ref={trigger} type="button" aria-label={title} title={title}
-      aria-expanded={!!open} {...menuButton((_, focus) => show({ focus }))}><Icon name="more" size={18} /></button>}
+      aria-description={description} aria-expanded={!!open} {...menuButton((_, focus) => show({ focus }))}><Icon name="more" size={18} /></button>}
     {open && <AnchoredPopover trigger={trigger} title={name} point={open.point} align="end" width={264} className="record-actions"
-      header={fileName ? <MediaFileName name={name} /> : undefined}
+      header={header ?? (fileName ? <MediaFileName name={name} /> : undefined)}
       hideHeader={!children} centerCompact="short" menuFocus={open.focus} onClose={() => show(undefined)}>
       {actions.map((action, index) => {
         const { label, danger } = recordAction(action);

@@ -5,6 +5,7 @@
   "undo": "Deshacer",
   "historyRemoved": "Se ha eliminado del historial",
   "bookmarkRemoved": "Marcador eliminado",
+  "closedTabRemoved": "Se ha quitado de la lista",
   "removeHistory": "Eliminar del historial",
   "allowSiteScripts": "Ejecutar scripts en este sitio",
   "manageScripts": "Gestionar scripts",

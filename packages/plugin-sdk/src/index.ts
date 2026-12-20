@@ -1336,12 +1336,13 @@ export interface WorkspaceChrome {
   reopenTab?: WorkspaceAction;
   recentlyClosed?: {
     title: string; restoreAll?: WorkspaceAction;
-    items: readonly { key: string; site?: string; restore: WorkspaceAction; remove?: WorkspaceAction }[];
+    items: readonly { key: string; site?: string; url?: string; restore: WorkspaceAction; remove?: WorkspaceAction }[];
   };
   startPage?: { title: string; shortcuts: readonly WorkspaceAction[] };
   linkMenu?: { background: string; copy: string; edit: string; bookmark: string; remove: string; removeHistory: string; delete: string };
   historyUndo?: { message: string; action: WorkspaceAction };
   bookmarkUndo?: WorkspaceChrome['historyUndo'];
+  closedTabUndo?: { title: string; message: string; action: WorkspaceAction };
   profile?: WorkspaceAction;
   bookmark?: WorkspaceAction;
   siteActions?: readonly WorkspaceAction[];

@@ -5,6 +5,7 @@
   "undo": "Annuler",
   "historyRemoved": "Suppression de l’historique effectuée",
   "bookmarkRemoved": "Favori supprimé",
+  "closedTabRemoved": "Retiré de la liste",
   "removeHistory": "Supprimer de l’historique",
   "allowSiteScripts": "Exécuter les scripts sur ce site",
   "manageScripts": "Gérer les scripts",

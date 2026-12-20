@@ -81,7 +81,9 @@ export async function openWorkspace(_values, context) {
   const savedTab = ({ tabId, parentTabId, url, title, stack, cursor, settings }) =>
     ({ tabId, parentTabId, url, title, stack, cursor, settings });
   const pageId = () => current()?.settings ? current().parentTabId : activeTabId;
-  const save = (ordered = tabs) => write('session', { activeTabId, search: selectedEngine, tabs: ordered.map(savedTab), closedTabs });
+  const save = (ordered = tabs, recent = closedTabs) => write('session', {
+    activeTabId, search: selectedEngine, tabs: ordered.map(savedTab), closedTabs: recent,
+  });
 
   function show(next) {
     const restore = panel === 'edit' && next === bookmarkOrigin?.panel ? bookmarkOrigin : undefined;
@@ -247,6 +249,7 @@ export async function openWorkspace(_values, context) {
       tabs.splice(Math.min(group[i].index, tabs.length), 0, tab);
     }
     for (const tab of restored) if (!tabs.some(item => item.tabId === tab.parentTabId)) tab.parentTabId = undefined;
+    clearClosedUndo();
     closedTabs = all ? [] : closedTabs.filter(item => item !== saved);
     activeTabId = selected.tabId;
     show();
@@ -278,6 +281,7 @@ export async function openWorkspace(_values, context) {
     if (live.has(tabId)) { await engine.closeTab(tabId); live.delete(tabId); }
     const [removed] = tabs.splice(index, 1);
     if (preferences.visits) {
+      clearClosedUndo();
       closedTabs = [{ ...savedTab(removed), index, closedAt: Date.now() }, ...closedTabs.slice(0, 19)];
     }
     for (const tab of tabs) if (tab.parentTabId === tabId) tab.parentTabId = removed.parentTabId;
@@ -420,6 +424,10 @@ export async function openWorkspace(_values, context) {
     findText = '';
   }
 
+  function clearClosedUndo() {
+    if (removed?.kind === 'closed') removed = undefined;
+  }
+
   function rememberRemoval(kind, rows) {
     const now = Date.now();
     const previous = removed?.kind === kind && removed.until > now ? removed.rows : [];
@@ -434,6 +442,7 @@ export async function openWorkspace(_values, context) {
       case 'settings': {
         const existing = tabs.find(item => item.settings);
         if (!existing) {
+          clearClosedUndo();
           closedTabs = closedTabs.filter(item => !item.settings);
           insertBlank(activeTabId);
           current().settings = true;
@@ -691,11 +700,17 @@ export async function openWorkspace(_values, context) {
       }
       case 'close': return close(data.tabId);
       case 'reopen': return reopen(data);
-      case 'forgetClosed':
+      case 'forgetClosed': {
         if (data.profileId !== activeProfileId) throw workspaceMessage(tr('profileChanged'));
-        closedTabs = closedTabs.filter(item => item.tabId !== data.tabId || item.closedAt !== data.closedAt);
-        await save();
+        const index = closedTabs.findIndex(item => item.tabId === data.tabId && item.closedAt === data.closedAt);
+        if (index < 0) break;
+        const next = closedTabs.slice();
+        const [row] = next.splice(index, 1);
+        await save(tabs, next);
+        closedTabs = next;
+        rememberRemoval('closed', [{ row, index }]);
         break;
+      }
       case 'reopenAll': return reopen(data, true);
       case 'back': return move(tab, -1);
       case 'forward': return move(tab, 1);
@@ -842,16 +857,23 @@ export async function openWorkspace(_values, context) {
         rememberRemoval('history', dropped);
         break;
       }
+      case 'undoClosed':
       case 'undoBookmarks':
       case 'undoVisits': {
         if (!removed || removed.token !== data.token || removed.until <= Date.now()) break;
-        if (removed.kind === 'bookmarks') {
-          if (action !== 'undoBookmarks') break;
+        if (removed.kind === 'bookmarks' || removed.kind === 'closed') {
+          const closed = removed.kind === 'closed';
+          if (action !== (closed ? 'undoClosed' : 'undoBookmarks')) break;
           // Each index refers to the list immediately before that deletion.
-          const next = bookmarks.slice();
+          const next = (closed ? closedTabs : bookmarks).slice();
           for (const { row, index } of removed.rows.slice().reverse()) next.splice(index, 0, row);
-          await writeBookmarks(next);
-          bookmarks = next;
+          if (closed) {
+            await save(tabs, next);
+            closedTabs = next;
+          } else {
+            await writeBookmarks(next);
+            bookmarks = next;
+          }
         } else {
           if (action !== 'undoVisits') break;
           const next = [...history, ...removed.rows].sort((a, b) => b.visitedAt - a.visitedAt);
@@ -879,6 +901,7 @@ export async function openWorkspace(_values, context) {
       }
       case 'clearVisits': {
         if (removed?.kind === 'history') removed = undefined;
+        clearClosedUndo();
         const since = data.hours ? Date.now() - data.hours * 3600000 : 0;
         history = history.filter(item => item.visitedAt < since || (data.site && new URL(item.url).hostname !== data.site));
         closedTabs = closedTabs.filter(item => item.closedAt < since || (data.site &&

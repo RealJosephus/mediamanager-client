@@ -5,6 +5,7 @@
   "undo": "실행 취소",
   "historyRemoved": "방문 기록에서 삭제했습니다",
   "bookmarkRemoved": "북마크를 삭제했습니다",
+  "closedTabRemoved": "목록에서 삭제했습니다",
   "removeHistory": "방문 기록에서 삭제",
   "allowSiteScripts": "이 사이트에서 스크립트 실행",
   "manageScripts": "스크립트 관리",

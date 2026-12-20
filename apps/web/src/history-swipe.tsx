@@ -19,7 +19,7 @@ export function HistorySwipe({ children, label, remove }: { children: ReactNode;
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.stopPropagation(); event.preventDefault();
-      host.current?.querySelector<HTMLElement>('.record-open,[role=option]')?.focus({ preventScroll: true });
+      host.current?.querySelector<HTMLElement>('.record-open,[role=option],.recent-restore')?.focus({ preventScroll: true });
       close();
     };
     document.addEventListener('keydown', escape, true);

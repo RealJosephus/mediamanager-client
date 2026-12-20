@@ -30,7 +30,7 @@ export function BrowserLocation({ url }: { url: string }) {
       <span className="address-host">{scheme && <span className="address-scheme">{scheme}</span>}{port ? host.slice(0, -port.length) : host}</span>
       {port && <span className="address-port">{port}</span>}
     </span>
-    {path && path !== '/' && <span className="address-path">{path}</span>}
+    {path && path !== '/' && <span className="address-path"><bdi dir="ltr">{path}</bdi></span>}
   </bdi>;
 }
 

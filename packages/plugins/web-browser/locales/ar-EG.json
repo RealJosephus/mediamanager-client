@@ -5,6 +5,7 @@
   "undo": "تراجع",
   "historyRemoved": "تمت الإزالة من السجل",
   "bookmarkRemoved": "تمت إزالة الإشارة المرجعية",
+  "closedTabRemoved": "تمت الإزالة من القائمة",
   "removeHistory": "إزالة من السجل",
   "allowSiteScripts": "تشغيل السكربتات على هذا الموقع",
   "manageScripts": "إدارة السكربتات",

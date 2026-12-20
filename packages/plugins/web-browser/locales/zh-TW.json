@@ -5,6 +5,7 @@
   "undo": "復原",
   "historyRemoved": "已從瀏覽紀錄中移除",
   "bookmarkRemoved": "已移除書籤",
+  "closedTabRemoved": "已從列表移除",
   "removeHistory": "從瀏覽紀錄中移除",
   "allowSiteScripts": "在此網站執行指令碼",
   "manageScripts": "管理指令碼",

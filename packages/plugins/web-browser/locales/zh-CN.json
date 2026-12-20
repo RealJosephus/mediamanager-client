@@ -5,6 +5,7 @@
   "undo": "撤销",
   "historyRemoved": "已从历史记录中删除",
   "bookmarkRemoved": "已删除书签",
+  "closedTabRemoved": "已从列表移除",
   "removeHistory": "从历史记录中删除",
   "allowSiteScripts": "在本站运行脚本",
   "manageScripts": "管理脚本",

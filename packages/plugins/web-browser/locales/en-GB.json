@@ -5,6 +5,7 @@
   "undo": "Undo",
   "historyRemoved": "Removed from history",
   "bookmarkRemoved": "Bookmark removed",
+  "closedTabRemoved": "Removed from list",
   "removeHistory": "Remove from history",
   "allowSiteScripts": "Run scripts on this site",
   "manageScripts": "Manage scripts",

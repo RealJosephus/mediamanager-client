@@ -163,9 +163,6 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 .workspace .space-grid .recent-split > button:last-child { min-width: 46px; gap: 4px; justify-content: center; font-variant-numeric: tabular-nums; color: var(--mm-ink-secondary); }
 .recent-split > button:last-child::before { content: ''; position: absolute; inset-block: 22%; inset-inline-start: 0; width: 1px; background: var(--mm-hairline); }
 .workspace .space-grid.recent-tabs .recent-restore { padding-block: 8px; flex-wrap: nowrap; gap: 12px; }
-.recent-tabs span { display: block; min-width: 0; }
-.recent-tabs bdi { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.recent-tabs small { font-size: 12px; display: block; font-weight: 400; color: var(--mm-ink-secondary); margin-top: 2px; }
 .space-tab-list button > svg { flex: none; }
 .workspace .browser-profile .space-action:has(span) {
   gap: 6px; width: auto; max-width: 120px; padding-inline: 9px; font-size: 13px; background: var(--mm-surface-2);
@@ -380,7 +377,7 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 }
 .workspace .space-sheet:is([data-anchored],[data-sheet=true]) > header h2 { font-size: 15px; }
 .workspace .space-sheet[data-sheet=true] > header { min-height: 0; padding-bottom: var(--mm-space-sm); }
-.workspace .space-sheet:is([data-anchored],[data-sheet=true]:has(.space-grid)):not(:has(.bookmark-editor)) > [data-scroll] { padding: var(--menu-padding); }
+.workspace .space-sheet:where([data-anchored],[data-sheet=true]:has(.space-grid)):not(:has(.bookmark-editor)) > [data-scroll] { padding: var(--menu-padding); }
 .workspace .space-sheet:is([data-anchored], [data-sheet=true]) > header + [data-scroll] { padding-block-start: 0; }
 .workspace .space-sheet section:has(.space-grid) { padding: 0; }
 .workspace .space-sheet :is(section,.space-grid) + :is(section,.space-grid) {
@@ -392,6 +389,9 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 .workspace .space-sheet[data-anchored] form:not(.browser-filter, .bookmark-editor) { margin: 8px 6px; }
 .space-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
 .workspace .space-sheet .space-footer { flex: none; padding: 5px var(--menu-padding); border-block-start: 1px solid var(--mm-hairline); }
+.workspace[data-short] .space-footer:has(.history-undo + button) { grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+.workspace[data-short] .space-footer .history-undo:not(:only-child) { padding: 0; }
+.workspace[data-short] .space-footer .history-undo:not(:only-child) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .workspace .space-sheet:has(.space-footer) > header { min-height: 40px; }
 .workspace .space-sheet:has(.space-footer) > [data-scroll] {
   padding-block: 0 5px; scroll-padding-block: 18px;
@@ -468,9 +468,14 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 @media (max-width: 639px), (pointer: coarse) {
   .workspace .space-tab-list button:not(:first-child) { width: 44px; height: 44px; }
 }
-.space-tab-list .record-label > bdi { display: block; white-space: nowrap; font-weight: 450; }
-.space-tab-list .record-location { flex-wrap: nowrap; }
-.space-tab-list .record-location > bdi:not(.browser-location) { flex-shrink: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.tab-record.record-label > bdi { display: block; white-space: nowrap; font-weight: 450; }
+.tab-record .record-location { flex-wrap: nowrap; }
+.tab-record .record-location > bdi:not(.browser-location) { flex-shrink: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+/* Keep the end of the path visible when several tabs share the same origin and title. */
+.tab-record .browser-location { flex: 1; }
+.tab-record:dir(rtl) .browser-location { justify-content: flex-end; }
+.tab-record .address-origin:has(+ .address-path) { max-width: max(54%, 100% - 4.5em); }
+.tab-record .address-path { direction: rtl; text-align: left; }
 .workspace :is(.space-grid, .space-tab-list, .browser-tab-bar, .space-bar, .space-find) button.space-action:focus-visible:enabled,
 .workspace :is(.browser-tab-bar, .browser-tab-end, .space-bar, .space-find) > button:focus-visible:enabled,
 .workspace .space-grid button:focus-visible:enabled {

@@ -92,8 +92,8 @@ export function controls(state, ui) {
     items: ui.closedTabs.map(item => {
       const { tabId, closedAt, url, settings } = item;
       const site = url !== 'about:blank' ? new URL(url).host : undefined;
-      const label = settings ? tr('settings') : !site ? tr('newTab') : item.title || site;
-      return { key: tabId, site: site === label ? undefined : site,
+      const label = settings ? tr('settings') : !site ? tr('newTab') : item.title?.trim() && item.title !== url ? item.title : site;
+      return { key: tabId, site: site === label ? undefined : site, url: site ? url : undefined,
         remove: button('forgetClosed', tr('removeFromList'), { profileId: activeProfileId, tabId, closedAt }),
         restore: button('reopen', label, { profileId: activeProfileId, tabId, closedAt },
           { icon: settings ? 'settings' : site ? 'globe' : 'plus' }) };
@@ -159,6 +159,8 @@ export function controls(state, ui) {
       bookmark: tr('bookmark'), remove: tr('remove'), removeHistory: tr('removeHistory'), delete: tr('delete') },
     historyUndo: ui.undoKind === 'history' ? { message: tr('historyRemoved'), action: button('undoVisits', tr('undo'), { token: ui.undoToken }) } : undefined,
     bookmarkUndo: ui.undoKind === 'bookmarks' ? { message: tr('bookmarkRemoved'), action: button('undoBookmarks', tr('undo'), { token: ui.undoToken }) } : undefined,
+    closedTabUndo: ui.undoKind === 'closed' ? { title: tr('recentlyClosed'), message: tr('closedTabRemoved'),
+      action: button('undoClosed', tr('undo'), { token: ui.undoToken }) } : undefined,
     mediaAccessory: shader && { status: tab.video.status, shaderActive: !!tab.video.target, spatialCaptureAvailable: !!tab.video.spatial, action: shader },
     activeSheet: ({ context: 'context-menu', filters: 'shields', edit: 'bookmark-editor', scriptEditor: 'script-editor' })[panel] ?? panel,
     findBar: tab && { open: ui.finding, query: ui.findText, result: tab.matches?.query === ui.findText ? tab.matches : undefined,

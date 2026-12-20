@@ -1,11 +1,11 @@
-import type { IconName } from '@mediamanager/design-tokens';
+import { isIconName, type IconName } from '@mediamanager/design-tokens';
 import { message as t } from '@mediamanager/i18n';
 import type { WorkspaceAction, WorkspaceChrome, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { centerOnResize } from './anchored-panel';
 import { BrowserLocation } from './browser-address';
 import { Icon } from './icon';
-import { BrowserFilter, useRemovalFocus } from './browser-records';
+import { BrowserFilter, RecordMenu, useRecordFocus, useRemovalFocus } from './browser-records';
 import { EmptyState } from './empty-state';
 import { AnchoredPopover, menuButton, type MenuFocus } from './selection-controls';
 import type { Execute } from './workspace-chrome';
@@ -13,6 +13,41 @@ import type { Execute } from './workspace-chrome';
 type Tab = NonNullable<WorkspaceChrome['tabs']>[number];
 type Menu = { id: string; point?: { x: number; y: number }; focus: MenuFocus };
 type Move = { id: string; target: string; pointer: number; x: number; scroll: number; moved: boolean };
+
+function TabLabel({ name, detail, location }: { name: string; detail?: string; location?: string }) {
+  return <span className="record-label tab-record"><bdi>{name}</bdi>
+    {(detail || location) && <small className="record-location">
+      {detail && <bdi>{detail}</bdi>}
+      {location && <BrowserLocation url={location} />}
+    </small>}
+  </span>;
+}
+
+export function RecentlyClosedTabs({ chrome, run, action, sheet }: {
+  chrome: WorkspaceChrome; run: Execute; action: Execute;
+  sheet: (list: ReactNode, notice: ReactNode) => ReactNode;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const items = chrome.recentlyClosed?.items ?? [];
+  const records = useRecordFocus(items.map(item => item.key),
+    index => list.current?.querySelectorAll<HTMLButtonElement>('.recent-restore')[index],
+    () => list.current?.closest('dialog'), chrome.closedTabUndo,
+    (item, data) => item.id === 'reopen' ? action(item, data) : run(item, data));
+  return sheet(<div className="space-grid recent-tabs" ref={list}>
+    {items.map(({ key, restore, site, url, remove }, index) => {
+      const label = <TabLabel name={restore.label} location={url} detail={url ? undefined : site} />;
+      return <RecordMenu key={key} className="recent-item" name={restore.label} description={url} header={label}
+        actions={remove ? [{ ...restore, label: chrome.reopenTab!.label, icon: 'reopen' }, remove] : []}
+        swipe={chrome.linkMenu?.delete} run={records.execute} onFocus={() => records.remember(key, index)}>
+        <button type="button" className="recent-restore" title={[restore.label, url].filter(Boolean).join('\n')}
+          aria-description={url} onClick={() => void action(restore)}>
+          <Icon name={restore.icon && isIconName(restore.icon) ? restore.icon : 'globe'} />
+          {label}
+        </button>
+      </RecordMenu>;
+    })}
+  </div>, records.notice);
+}
 
 export function BrowserTabs({ chrome, snapshot, run, sheet, drafts }: {
   chrome: WorkspaceChrome; snapshot: WorkspaceSnapshot; run: Execute;
@@ -208,7 +243,7 @@ export function BrowserTabs({ chrome, snapshot, run, sheet, drafts }: {
         const draft = !page && (vertical || !current) && drafts?.get(tab.tabId)?.value.trim();
         const name = draft || tab.label;
         const location = vertical && page?.title?.trim() && page.title !== page.url ? page.url : undefined;
-        const detail = vertical && (draft ? tab.label : tab.statusLabel);
+        const detail = draft ? tab.label : tab.statusLabel;
         const description = [tab.statusLabel, page?.url].filter(Boolean).join(' · ');
         const more = t('home:moreActions', { name });
         const closeLabel = tab.close.label + ' ' + name;
@@ -251,14 +286,11 @@ export function BrowserTabs({ chrome, snapshot, run, sheet, drafts }: {
               tab.status === 'crashed' ? <Icon name="warning" size={15} /> :
               tab.status === 'loading' ? <span className="tab-loading" aria-hidden="true" /> :
               <Icon name={vertical && current ? 'check' : page ? 'globe' : 'tabs'} size={16} />}
-            <span className={vertical ? 'record-label' : 'tab-label'}><bdi>{name}</bdi>
-              {(detail || location) && <small className="record-location">
-                {detail && <bdi>{detail}</bdi>}
-                {location && <BrowserLocation url={location} />}
-              </small>}
-            </span>
+            {vertical ? <TabLabel name={name} detail={detail} location={location} /> :
+              <span className="tab-label"><bdi>{name}</bdi></span>}
           </button>
           {vertical && labels && <button className="tab-more" type="button" aria-label={more} title={more}
+            aria-description={description || undefined}
             aria-expanded={menu?.id === tab.tabId}
             {...menuButton((button, focus) => { trigger.current = button; show({ id: tab.tabId, focus }); })}>
             <Icon name="more" size={18} /></button>}
@@ -268,6 +300,7 @@ export function BrowserTabs({ chrome, snapshot, run, sheet, drafts }: {
       })}
     </List>
     {menu && labels && item && <AnchoredPopover trigger={trigger} title={drafts?.get(item.tabId)?.value.trim() || item.label} point={menu.point} width={264}
+      header={vertical && url ? <TabLabel name={item.label} location={url} /> : undefined}
       sheetOnCompact={vertical} centerCompact="short" menuFocus={menu.focus}
       className="record-actions tab-actions" hideHeader={!vertical} onClose={() => show(undefined)}>
       {chrome.newTab && perform(chrome.newTab, 'plus', { after: item.tabId })}
