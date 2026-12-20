@@ -50,7 +50,7 @@ export async function openWorkspace(_values, context) {
     name === search || !['百度', '搜狗'].includes(name));
   let selectedEngine;
   let profiles = await engine.listProfiles();
-  let activeProfileId = 'default', activeTabId, panel, editId, query = '', folder = '', finding = false, findText = '';
+  let activeProfileId = 'default', activeTabId, panel, editId, query = '', folder = '';
   let tabs = [], closedTabs = [], bookmarks = [], history = [], downloads = [], search = defaultEngine();
   let removed;
   let sites = [], cleared = false;
@@ -96,7 +96,6 @@ export async function openWorkspace(_values, context) {
     query = restore?.query ?? '';
     folder = restore?.folder ?? '';
     editId = undefined;
-    finding = false;
   }
 
   function offerScript(url) {
@@ -118,7 +117,8 @@ export async function openWorkspace(_values, context) {
       live.delete(previous);
     }
     const title = tab.url === opened.url ? tab.title : '';
-    Object.assign(tab, opened, { title, video: undefined, crashed: false, lastVisit: tab.lastObserved === opened.url ? tab.lastVisit : undefined, initial: true, direction: undefined, matches: undefined });
+    Object.assign(tab, opened, { title, video: undefined, crashed: false, lastVisit: tab.lastObserved === opened.url ? tab.lastVisit : undefined,
+      initial: true, direction: undefined, matches: undefined, finding: false, findPending: false });
     for (const child of tabs) if (child.parentTabId === previous) child.parentTabId = tab.tabId;
     for (const child of closedTabs) if (child.parentTabId === previous) child.parentTabId = tab.tabId;
     live.add(tab.tabId);
@@ -324,8 +324,10 @@ export async function openWorkspace(_values, context) {
     const changed = tab.url !== view.url || tab.title !== view.title;
     Object.assign(tab, view);
     if (tab.crashed) { show('recovery'); return; }
-    if (finding && (tab.loading || tab.lastObserved && tab.lastObserved !== tab.url)) {
+    if (tab.finding && (tab.loading || tab.lastObserved && tab.lastObserved !== tab.url)) {
       await clearFind(tab);
+    } else if (tab.finding && tab.findPending && !panel) {
+      await match(tab);
     }
     if (!tab.loading) {
       let moved = false;
@@ -422,10 +424,16 @@ export async function openWorkspace(_values, context) {
   }
 
   async function clearFind(tab) {
-    if (tab && !tab.crashed && live.has(tab.tabId)) await engine.controlTab(tab.tabId, 'clearMatches');
-    if (tab) tab.matches = undefined;
-    finding = false;
-    findText = '';
+    if (!tab.crashed && live.has(tab.tabId)) await engine.controlTab(tab.tabId, 'clearMatches');
+    tab.matches = undefined;
+    tab.finding = false;
+    tab.findPending = false;
+  }
+
+  async function match(tab, backwards = false) {
+    tab.findPending = false;
+    if (tab.lastFind) await engine.controlTab(tab.tabId, 'find', tab.lastFind, backwards);
+    else { await engine.controlTab(tab.tabId, 'clearMatches'); tab.matches = undefined; }
   }
 
   function clearClosedUndo() {
@@ -440,9 +448,9 @@ export async function openWorkspace(_values, context) {
 
   async function act(action, data) {
     const tab = current();
-    const staysOnPage = ['background', 'reopenBackground', 'forgetClosed', 'undoClosed'].includes(action) ||
-      action === 'close' && data.tabId !== activeTabId;
-    if (finding && !staysOnPage && !['find', 'match', 'videoShaders', 'moveTab'].includes(action)) await clearFind(tab);
+    // Find belongs to the live document. Covering it or selecting a different tab
+    // must not discard the current native match or repeat the search on return.
+    if (tab?.finding && ['back', 'forward', 'reload', 'toggleFilter'].includes(action)) await clearFind(tab);
     switch (action) {
       case 'settings': {
         const existing = tabs.find(item => item.settings);
@@ -649,6 +657,7 @@ export async function openWorkspace(_values, context) {
         const url = address(data.address, search, tr);
         if (offerScript(url)) break;
         if (!tab || data.newTab === true) return open(url, pageId());
+        if (tab.finding) await clearFind(tab);
         if (tab.url === 'about:blank') {
           await attach(tab, url);
           delete tab.settings;
@@ -725,21 +734,28 @@ export async function openWorkspace(_values, context) {
         if (tab.crashed || !live.has(tab.tabId)) return activate(tab);
         return engine.controlTab(tab.tabId, 'reload');
       case 'find':
-        if (panel) show();
-        if (finding) return clearFind(tab);
-        finding = true;
-        if (tab.lastFind) {
-          findText = tab.lastFind;
-          await engine.controlTab(tab.tabId, 'find', findText, !!data.backwards);
+        if (!tab || tab.crashed || tab.url === 'about:blank' || data.tabId && data.tabId !== tab.tabId) break;
+        if (panel) {
+          show();
+          if (tab.finding) break;
         }
+        if (tab.finding) return clearFind(tab);
+        tab.finding = true;
+        if (tab.lastFind) await match(tab, !!data.backwards);
         break;
-      case 'match':
-        if (data.text != null) findText = data.text;
-        if (!finding) throw workspaceMessage(tr('findBarClosed'));
-        tab.lastFind = findText;
-        if (findText) await engine.controlTab(tab.tabId, 'find', findText, !!data.backwards);
-        else { await engine.controlTab(tab.tabId, 'clearMatches'); tab.matches = undefined; }
+      case 'match': {
+        const target = data.tabId ? tabs.find(item => item.tabId === data.tabId) : tab;
+        if (!target?.finding) {
+          if (data.tabId) break;
+          throw workspaceMessage(tr('findBarClosed'));
+        }
+        if (data.text != null) target.lastFind = data.text;
+        // A debounced edit can arrive just after the tab was covered. Defer it
+        // until we have checked that the original document is still current.
+        if (target !== tab || panel) target.findPending = true;
+        else await match(target, !!data.backwards);
         break;
+      }
       case 'searchEngine':
         if (!choices().includes(data.name)) throw workspaceMessage(tr('unknownProvider'));
         selectedEngine = search = data.name;
@@ -954,6 +970,9 @@ export async function openWorkspace(_values, context) {
 
   function snapshot() {
     if (removed && removed.until <= Date.now()) removed = undefined;
+    const active = current();
+    const finding = !!active?.finding && !panel;
+    const findText = finding ? active.lastFind ?? '' : '';
     const state = { activeProfileId, profiles, activeTabId, bookmarks, bookmarkFolders, history, downloads, searchQuery: query,
       tabs: tabs.map(t => ({ tabId: t.tabId, parentTabId: t.parentTabId, profileId: t.profileId, url: t.url, title: t.title,
         loading: t.loading, contentMode: t.contentMode ?? contentMode(t.url), sleeping: t.url !== 'about:blank' && !live.has(t.tabId), matches: t.matches, activeScriptCount: t.activeScriptCount,

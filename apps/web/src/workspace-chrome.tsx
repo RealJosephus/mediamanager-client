@@ -403,11 +403,25 @@ function FindBar({ chrome, form, run, input }: {
 }) {
   const bar = chrome.findBar!, field = form.fields[0]!;
   const [query, set] = useState(bar.query);
-  const timer = useRef<number>(undefined);
-  useLayoutEffect(() => () => clearTimeout(timer.current), []);
+  const pending = useRef<{ timer: number; send(): void }>(undefined);
+  function cancel() {
+    clearTimeout(pending.current?.timer);
+    pending.current = undefined;
+  }
+  function flush() {
+    const task = pending.current;
+    cancel();
+    task?.send();
+  }
+  // The submit action identifies the document even if the user switches tabs
+  // before the debounce expires.
+  useLayoutEffect(() => flush, []);
   function schedule(value: string) {
-    clearTimeout(timer.current);
-    if (value.trim()) timer.current = window.setTimeout(() => void run(form.submit, { [field.name]: value }), 220);
+    cancel();
+    if (value.trim()) pending.current = {
+      timer: window.setTimeout(flush, 220),
+      send: () => void run(form.submit, { [field.name]: value }),
+    };
     else void run(form.submit, { [field.name]: '' });
   }
   function clear() {
@@ -416,7 +430,6 @@ function FindBar({ chrome, form, run, input }: {
     input.current?.focus();
   }
   const result = bar.result?.query === query ? bar.result : undefined;
-  useLayoutEffect(() => { input.current?.focus(); input.current?.select(); }, [input]);
   const missing = result?.total === 0 || result?.found === false;
   const disabled = !query.trim() || missing;
   const status = missing ? localText('home:noResults') : result?.total !== undefined
@@ -424,7 +437,7 @@ function FindBar({ chrome, form, run, input }: {
     : result?.found ? localText('workspace:found') : '';
   function find(previous: boolean) {
     if (disabled) return;
-    clearTimeout(timer.current);
+    cancel();
     void run(previous ? { ...bar.previous, disabled: false } : form.submit, { [field.name]: query });
   }
   useEffect(() => {
@@ -441,7 +454,7 @@ function FindBar({ chrome, form, run, input }: {
   return <div className="space-find">
     <BrowserFilter icon="find" ref={input} maxLength={4096} label={field.label} value={query} autoCorrect="off"
       clear={clear} clearOnEscape={false} submit={() => find(false)}
-      onCompositionStart={() => clearTimeout(timer.current)}
+      onCompositionStart={cancel}
       onCompositionEnd={event => schedule(event.currentTarget.value)}
       onChange={event => {
         const value = event.currentTarget.value;
@@ -539,8 +552,16 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const working = useRef(false);
   const activeTab = useRef(page?.tabId);
   useLayoutEffect(() => {
-    activeTab.current = page?.tabId; setCapture(undefined); setToolFailure(false);
-  }, [page?.tabId]);
+    // Restoring Find on a different tab must not take the arrow keys from the
+    // tab strip or reopen the touch keyboard.
+    if (activeTab.current !== page?.tabId) {
+      activeTab.current = page?.tabId;
+      setCapture(undefined); setToolFailure(false);
+    } else if (chrome.findBar?.open) {
+      findInput.current?.focus();
+      findInput.current?.select();
+    }
+  }, [page?.tabId, chrome.findBar?.open]);
   const tools: WorkspaceAction[] = isBrowser && page && !page.loading && !page.crashed && page.url !== 'about:blank'
     ? (pageTools ?? []).map(tool => ({
       id: tool, icon: tool === 'screenshot' ? 'camera' : tool,

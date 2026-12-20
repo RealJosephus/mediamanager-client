@@ -719,6 +719,34 @@ test('duplicating a tab forks its back and forward history without replaying the
   } finally { await registry.disposeAll(); }
 });
 
+test('a late Find edit cannot search another tab, a replacement document or a closed bar', async () => {
+  const { transport, pages, commands } = environment();
+  const { session, registry } = await packaged(transport);
+  try {
+    const first = await session.executeAction('go', { address: 'example.org/first' });
+    await session.getSnapshot();
+    const submit = (await session.executeAction('find')).controls!.tools!.submit;
+    const edit = (text: string) => session.executeAction(submit.id, { ...submit.payload, text });
+    const searches = () => commands.filter(command => command.operation === 'find');
+    const second = await session.executeAction('go', { address: 'example.org/second', newTab: true });
+    await session.executeAction('find');
+    await session.executeAction('match', { text: 'second query' });
+    assert.equal((await edit('first query')).controls?.chrome?.findBar?.query, 'second query');
+    assert.equal(searches().length, 1);
+    await session.executeAction('select', { tabId: first.activeTabId });
+    await session.getSnapshot();
+    assert.equal(searches().at(-1)?.tabId, first.activeTabId);
+    assert.equal(searches().at(-1)?.text, 'first query');
+    await session.executeAction('select', { tabId: second.activeTabId });
+    await edit('stale query');
+    pages.get(first.activeTabId!)!.url = 'https://example.org/replacement';
+    await session.executeAction('select', { tabId: first.activeTabId });
+    assert.equal((await session.getSnapshot()).controls?.chrome?.findBar?.open, false);
+    assert.equal((await edit('closed query')).controls?.chrome?.findBar?.open, false);
+    assert.equal(searches().length, 2);
+  } finally { await registry.disposeAll(); }
+});
+
 test('the tab switcher survives a close and a background link leaves Find in place', async () => {
   const { session, registry } = await packaged(environment().transport);
   try {

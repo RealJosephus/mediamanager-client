@@ -43,11 +43,12 @@ export function controls(state, ui) {
   const reload = tab?.loading ? button('stop', tr('stopLoading'), {}, { icon: 'stop' }) :
     button('reload', tr('reload'), {}, { icon: 'reload', disabled: !tab });
   const close = selected && button('close', tr('closeTab'), { tabId: selected.tabId }, { icon: 'close' });
+  const closeFind = tab && button('find', tr('closeFindBar'), { tabId: tab.tabId }, { icon: 'close' });
   const backAction = panel === 'settings' ? close : panel ? (panel === 'scriptEditor' ? section('scripts', tr('cancel')) :
     panel === 'edit' && ui.bookmarkOrigin ? section(ui.bookmarkOrigin, tr(ui.bookmarkOrigin === 'history' ? 'history' : 'backToBookmarks')) :
     tab && !tab.crashed ? section(undefined, tr('returnToPage')) : panel !== 'new' && panel !== 'recovery' ?
       section(tab?.crashed ? 'recovery' : undefined, tr('back')) : blank && selected && tabs.length > 1 ? close : undefined) :
-    ui.finding ? button('find', tr('closeFindBar')) : tab?.canGoBack ? back : tab?.parentTabId ? close : undefined;
+    ui.finding ? closeFind : tab?.canGoBack ? back : tab?.parentTabId ? close : undefined;
   const tabsAction = { ...section('tabs', tr('tabCount', { count: tabs.length.toLocaleString(ui.formatLocale ?? ui.locale) })), icon: 'tabs', badge: tabs.length };
   const bookmark = tab && button('edit', saved ? tr('editBookmark') : tr('savePage'), { tabId: tab.tabId },
     { icon: saved ? 'bookmark-filled' : 'bookmark', pressed: !!saved, shortcut: 'Ctrl+D' });
@@ -164,8 +165,8 @@ export function controls(state, ui) {
     mediaAccessory: shader && { status: tab.video.status, shaderActive: !!tab.video.target, spatialCaptureAvailable: !!tab.video.spatial, action: shader },
     activeSheet: ({ context: 'context-menu', filters: 'shields', edit: 'bookmark-editor', scriptEditor: 'script-editor' })[panel] ?? panel,
     findBar: tab && { open: ui.finding, query: ui.findText, result: tab.matches?.query === ui.findText ? tab.matches : undefined,
-      previous: button('match', tr('previousMatch'), { backwards: true }, { disabled: !ui.findText, icon: 'back' }),
-      close: button('find', tr('closeFindBar'), {}, { icon: 'close' }) },
+      previous: button('match', tr('previousMatch'), { tabId: tab.tabId, backwards: true }, { disabled: !ui.findText, icon: 'back' }),
+      close: closeFind },
   };
   const result = {
     chrome,
@@ -195,8 +196,9 @@ export function controls(state, ui) {
     ],
   };
   if (ui.finding && !panel) {
-    result.tools = form('find-' + tab.tabId, [field('text', tr('findInPage'), ui.findText, true, true)], button('match', tr('next')));
-    result.actions.push(button('match', tr('previous'), { backwards: true }, { disabled: !ui.findText }));
+    result.tools = form('find-' + tab.tabId, [field('text', tr('findInPage'), ui.findText, true, true)],
+      button('match', tr('next'), { tabId: tab.tabId }));
+    result.actions.push(button('match', tr('previous'), { tabId: tab.tabId, backwards: true }, { disabled: !ui.findText }));
   }
   if (!panel) return result;
   const editing = panel === 'edit' || panel === 'scriptEditor';

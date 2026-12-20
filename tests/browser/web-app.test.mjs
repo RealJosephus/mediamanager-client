@@ -4577,6 +4577,64 @@ test('browser background restores keep the draft, remaining choices and episode 
   assert.deepEqual(errors, []);
 });
 
+test('find in page keeps the native position and unfinished query with each live tab', async t => {
+  const { page, button, address, errors } = await openNativeWorkspace(t);
+  await page.setViewportSize({ width: 1140, height: 700 });
+  const field = page.getByRole('textbox', { name: 'Find in page' });
+  const status = page.locator('.space-find [role=status]');
+  const tabs = page.locator('.browser-tabs [role=tab]');
+  const calls = () => page.evaluate(() => window.operations.filter(item => item.operation === 'find'));
+  async function search(id, term, current) {
+    await address.fill('https://film.example/clip/' + id);
+    await address.press('Enter');
+    await page.locator('.space-bar [data-symbol=reload]:enabled').waitFor();
+    await page.evaluate(current => { window.findResult = { current, total: 14 }; }, current);
+    await page.keyboard.press('Control+f');
+    await field.and(page.locator(':focus')).waitFor();
+    assert.equal(await field.inputValue(), '');
+    await field.fill(term);
+    await status.getByText(current + ' / 14').waitFor();
+  }
+  await search(1, 'Blue Planet', 8);
+  await page.keyboard.press('Control+t');
+  await button('Tabs (2)').waitFor();
+  await field.waitFor({ state: 'detached' });
+  await search(2, 'Ocean', 2);
+  await tabs.nth(1).press('ArrowLeft');
+  await status.getByText('8 / 14').waitFor();
+  assert.equal(await field.inputValue(), 'Blue Planet');
+  await tabs.first().and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('ArrowRight');
+  await status.getByText('2 / 14').waitFor();
+  assert.equal(await field.inputValue(), 'Ocean');
+  const first = await calls();
+  assert.equal(first.length, 2);
+  assert.notEqual(first[0].tabId, first[1].tabId);
+  await field.fill('uncut edition');
+  await page.keyboard.press('Control+1');
+  await status.getByText('8 / 14').waitFor();
+  await page.keyboard.press('Control+h');
+  await page.locator('.space-sheet .browser-filter input').waitFor();
+  await page.keyboard.press('Escape');
+  await status.getByText('8 / 14').waitFor();
+  await page.keyboard.press('Control+2');
+  await status.getByText('2 / 14').waitFor();
+  assert.equal(await field.inputValue(), 'uncut edition');
+  const latest = await calls();
+  assert.equal(latest.length, 3);
+  assert.equal(latest[2].tabId, first[1].tabId);
+  assert.equal(latest[2].text, 'uncut edition');
+  assert.ok(await page.evaluate(() => !JSON.stringify([...window.saved.values()]).includes('uncut edition')));
+  await page.keyboard.press('Escape');
+  await field.waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+1');
+  await status.getByText('8 / 14').waitFor();
+  await page.keyboard.press('Control+2');
+  await page.locator('.address-capsule').getByText('https://film.example/clip/2').waitFor();
+  assert.equal(await field.count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test('find in page keeps long results readable and separates clearing from closing', async t => {
   const { page, address, errors } = await openNativeWorkspace(t, 0, { hasTouch: true });
   await address.fill('https://film.example/clip/2');
