@@ -87,8 +87,7 @@ const api = createServer(async (req, res) => {
       assert.equal(url.searchParams.get('MediaTypes'), 'Video');
       return json(200, { Items: [{ ...info, UserData: { PlaybackPositionTicks: savedPosition } }], TotalRecordCount: 1 });
     case 'System/Configuration': return json(200, { ServerName: 'Native fixture' });
-    case 'Storage/Status': return json(200, { instances: [] });
-    case 'Storage/Configuration': return json(200, { instances: [], mounts: [] });
+    case 'Storage/Status': return json(200, { instances: [], delivery: { revision: 'initial', mounts: [] } });
     case 'Backup': return json(200, []);
     case 'Plugins': return json(200, [{ Id: pluginId, Name: 'Native test plugin' }]);
     case 'web/ConfigurationPages': return json(200, [{ PluginId: pluginId, Name: 'Editor', DisplayName: 'Native editor' }]);

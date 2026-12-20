@@ -793,8 +793,20 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.deepEqual(storedSettings.PluginRepositories, originalSettings.PluginRepositories);
     const deliveryField = 'streamDelivery./media-alist';
     const deliveryRules = [...edited.values[deliveryField], { path: '/test-fixture', value: 'server' }];
+    const mountIndex = edited.baselineSnapshot.storage.mounts.findIndex(entry => entry.path === '/music-fixture');
+    assert.ok(mountIndex >= 0);
+    assert.match(edited.values['mountStatus.' + mountIndex], /Read only/);
+    assert.deepEqual(await reopenedAdmin.performAdminAction('checkMount.' + mountIndex, {}, edited.baselineSnapshot),
+      { outcome: 'completed', message: '/music-fixture · Directory reached.', refresh: false });
+    const beforeDelivery = runtime.storage.configuration();
     const configured = await reopenedAdmin.saveAdminState({ [deliveryField]: deliveryRules }, edited.baselineSnapshot);
     assert.deepEqual(configured.values[deliveryField], deliveryRules);
+    assert.deepEqual(runtime.storage.configuration().instances, beforeDelivery.instances);
+    await assert.rejects(reopenedAdmin.saveAdminState({ [deliveryField]: [] }, edited.baselineSnapshot), /configuration-changed/);
+    await assert.rejects(reopenedAdmin.performAdminAction('checkMount.' + mountIndex, {}, edited.baselineSnapshot), /configuration-changed/);
+    const restored = await reopenedAdmin.saveAdminState({ [deliveryField]: edited.values[deliveryField] }, configured.baselineSnapshot);
+    assert.deepEqual(restored.values[deliveryField], edited.values[deliveryField]);
+    assert.deepEqual(runtime.storage.configuration(), beforeDelivery);
     assert.deepEqual(await reopenedAdmin.performAdminAction('createBackup', { Database: false }),
       { outcome: 'completed', message: 'Backup created.', messageCode: 'backup.created' });
     const afterBackup = await reopenedAdmin.loadAdminState();

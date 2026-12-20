@@ -22,6 +22,7 @@ import { packageAdmin } from './media-browser-packages.mjs';
  * @typedef {{
  *   load(): Promise<{ section: AdminSection, values: Record<string, unknown>, editableFields: string[], baseline: unknown }>,
  *   accepts(key: string): boolean,
+ *   act?(id: string, baseline: unknown): Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult | undefined>,
  *   save(changes: Readonly<Record<string, unknown>>, baseline: unknown): Promise<void>
  * }} AdminExtension
  */
@@ -647,6 +648,10 @@ export function adminOperations(request, root, options = {}) {
       if (typeof baseline?.page === 'string' && baseline.page.startsWith('live-map:')) return live.mappings.act(action, values, baseline);
       if (baseline?.page === 'system') return system.act(action, baseline);
       if (typeof baseline?.page === 'string' && baseline.page.startsWith('task:')) return schedule.act(action, values, baseline);
+      if (extension?.act && baseline?.storage && baseline.page === undefined) {
+        const result = await extension.act(action, baseline.storage);
+        if (result) return result;
+      }
       if (backupSupport === 'none') throw new Error('forbidden');
       const timeoutMs = 15 * 60_000;
       const create = action === 'createBackup';

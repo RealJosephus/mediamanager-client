@@ -585,24 +585,49 @@ test('key administration keeps bearer tokens inside the session until confirmed 
   assert.deepEqual(writes, ['POST Auth/Keys?App=Movies+%26+Music', 'DELETE Auth/Keys/player-secret']);
 });
 
-test('overview snapshots exclude credentials from server, repository and storage while retaining current routing data', async () => {
+test('overview checks a declared root and edits only its rules without requesting storage credentials', async () => {
   const config = { ServerName: 'Home', CertificatePassword: 'private-password', PluginRepositories: [{ Url: 'private-url' }] };
-  const storage = { instances: [{ id, config: { password: 'private-storage' } }], mounts: [{ path: '/films', instanceId: id }] };
+  const mount = { path: '/films', instanceId: id, available: true, caseSensitive: false, writes: ['create', 'replace'],
+    streamDelivery: [], config: { password: 'private-storage' } };
+  const storage = { revision: 'first', mounts: [mount, { ...mount, path: '/offline', available: false }] };
+  const calls: string[] = [];
   const request = async (path: string, init?: { method?: string; body?: unknown }) => {
     if (path === 'System/Configuration') return Response.json(config);
-    if (path === 'Storage/Status') return Response.json({ instances: [{ available: true }] });
+    if (path === 'Storage/Status') return Response.json({ instances: [{ available: true, error: 'private-error' }], delivery: storage });
+    calls.push(path);
+    if (path === 'Storage/Status?checkMount=%2Ffilms&revision=first')
+      return Response.json({ path: '/films', revision: 'first', result: 'permission-denied', error: 'private-detail' });
     assert.equal(path, 'Storage/Configuration');
-    if (init?.method === 'POST') Object.assign(storage, JSON.parse(String(init.body)));
+    assert.equal(init?.method, 'PATCH');
+    const body = JSON.parse(String(init.body));
+    assert.deepEqual(body, { revision: 'first', mounts: [{ path: '/films', streamDelivery: [{ pathPrefix: '/live', mode: 'server' }] }] });
+    if (body.revision !== storage.revision) throw Object.assign(Error('request'), { status: 409 });
+    storage.revision = 'second';
+    mount.streamDelivery = body.mounts[0].streamDelivery;
     return Response.json(storage);
   };
   const session = adminOperations(request, address, { extension: storageAdmin(request), backups: 'none' });
   const view = await session.loadAdminState();
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.match(String(view.values['mountStatus.0']), /Create files, Replace files/);
+  assert.match(String(view.values['mountStatus.1']), /unavailable/);
   assert.doesNotMatch(JSON.stringify(view), /private-/);
-  storage.instances[0]!.config.password = 'private-rotated';
-  const next = await session.saveAdminState({ 'streamDelivery./films': [{ path: '/live', value: 'server' }] }, view.baselineSnapshot);
+  const check = (index: number) => session.performAdminAction('checkMount.' + index, {}, view.baselineSnapshot);
+  await assert.rejects(check(1), /forbidden/);
+  await assert.rejects(check(2), /forbidden/);
+  const save = (...paths: string[]) => session.saveAdminState({
+    'streamDelivery./films': paths.map(path => ({ path, value: 'server' })),
+  }, view.baselineSnapshot);
+  await assert.rejects(save('/Live', '/live/'), /invalid-path-rule/);
+  await assert.rejects(save('/bad\0path'), /invalid-path-rule/);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await check(0), { outcome: 'blocked', message: '/films · Access denied.', refresh: false });
+  mount.config.password = 'private-rotated';
+  const next = await save('/live');
   assert.doesNotMatch(JSON.stringify(next), /private-/);
-  assert.equal(storage.instances[0]!.config.password, 'private-rotated');
+  assert.equal(mount.config.password, 'private-rotated');
   assert.deepEqual(next.values['streamDelivery./films'], [{ path: '/live', value: 'server' }]);
+  await assert.rejects(save('/live'), /configuration-changed/);
 });
 
 test('network passwords and plugin API keys stay write-only and reject conflicting or stale changes', async () => {

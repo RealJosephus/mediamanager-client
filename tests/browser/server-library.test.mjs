@@ -369,12 +369,13 @@ async function editAdminSchema(t, engine) {
   let conflictReads = 0;
   let encoding = { HardwareDecodingCodecs: ['h264'], TranscodingTempPath: '', Aliases: { name: 'first' },
     Filters: [{ enabled: true }], Concurrent: 1 };
-  let storage = { instances: [], mounts: [{ path: '/media', instanceId: 'movies', streamDelivery: [] }] };
+  const storage = { revision: 'first', mounts: [{ path: '/media', instanceId: 'movies', available: true,
+    writes: [], caseSensitive: true, streamDelivery: [] }] };
   const browsed = [];
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (req.url === '/System/Ping') return res.end('MediaManager');
@@ -391,9 +392,19 @@ async function editAdminSchema(t, engine) {
       case '/Auth/Keys': return json(200, { Items: [] });
       case '/Backup': return json(200, []);
       case '/System/Configuration': return json(200, { ServerName: 'Schema server' });
-      case '/Storage/Status': return json(200, { instances: [] });
+      case '/Storage/Status':
+        if (url.searchParams.has('checkMount')) {
+          assert.equal(url.searchParams.get('checkMount'), '/media');
+          assert.equal(url.searchParams.get('revision'), storage.revision);
+          return json(200, { revision: storage.revision, path: '/media', result: 'directory' });
+        }
+        return json(200, { instances: [{ available: true }], delivery: storage });
       case '/Storage/Configuration':
-        if (body) storage = body;
+        assert.equal(req.method, 'PATCH');
+        assert.deepEqual(body, { revision: 'first', mounts: [{ path: '/media',
+          streamDelivery: [{ pathPrefix: '/cinema', mode: 'redirect-proxy' }] }] });
+        storage.mounts[0].streamDelivery = body.mounts[0].streamDelivery;
+        storage.revision = 'second';
         return json(200, storage);
       case '/System/Configuration/encoding':
         if (body) encoding = body;
@@ -424,6 +435,10 @@ async function editAdminSchema(t, engine) {
   await page.getByLabel('API key', { exact: true }).fill(token);
   await button('Sign in').click();
   await page.getByRole('navigation', { name: 'Administration pages' }).getByRole('button', { name: 'Storage', exact: true }).click();
+  await page.getByText('movies · Read only · Case sensitive', { exact: true }).waitFor();
+  await button('Check access to /media').click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Check access to /media' }).click();
+  await page.getByText('/media · Directory reached.', { exact: true }).waitFor();
   await button('Add rule').click();
   await page.getByLabel('Path prefix').fill('/cinema');
   await button('Rule value Stream through server').click();
@@ -583,8 +598,8 @@ test('administrator API keys create backups through the native route and surface
         return res.writeHead(204).end();
       }
       case '/System/Configuration': return json(200, { ServerName: 'Backup server' });
-      case '/Storage/Status': return json(200, { instances: [], portableMountContract: { mounts: [{ mountId: 'movies', accessRoot: '/movies', returnPolicy: 'required' }] } });
-      case '/Storage/Configuration': return json(200, { instances: [], mounts: [] });
+      case '/Storage/Status': return json(200, { instances: [], delivery: { revision: 'initial', mounts: [] },
+        portableMountContract: { mounts: [{ mountId: 'movies', accessRoot: '/movies', returnPolicy: 'required' }] } });
       case '/Backup': return json(200, creations ? [{ Path: 'new-backup.zip' }] : []);
       case '/Backup/Create':
         if (!allowed) return json(422, {});
