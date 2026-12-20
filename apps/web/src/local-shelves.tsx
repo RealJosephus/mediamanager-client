@@ -19,7 +19,7 @@ export function LocalFileRow({ item, disabled }: { item: LocalSearchItem; disabl
   const { formatLocale } = useDeviceFormats();
   const { name, folder } = localFileCaption(item);
   return <MediaFileRow itemKey={'local:' + item.key} readerEntry={item.group === 'books' ? item.key : undefined}
-    title={name} subtitle={folder || (item.file?.size ? formatBytes(item.file.size, formatLocale) : undefined)}
+    title={name} fileName subtitle={folder || (item.file?.size ? formatBytes(item.file.size, formatLocale) : undefined)}
     artwork={<LocalArtwork item={item} size={21} />}
     action={{ disabled, title: item.title, onClick: event => {
       // WebKit does not focus a button on pointer activation. Readers need the exact return target.

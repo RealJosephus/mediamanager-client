@@ -467,7 +467,8 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const bookmarkOrigin = useRef<HTMLButtonElement>(null);
   const bookmarkBar = useRef<HTMLElement>(null);
   const shield = chrome.siteActions?.find(item => item.id === 'toggleFilter');
-  const shieldSettings = chrome.overflowSections.flatMap(group => group.actions).find(item => item.payload?.name === 'filters');
+  const overflowActions = chrome.overflowSections.flatMap(group => group.actions);
+  const shieldSettings = overflowActions.find(item => item.payload?.name === 'filters');
   const switchingScripts = useRef<string>(undefined);
   const scriptOpen = overlay === 'scripts' || overlay === 'scriptsMore';
   const toggleScript: Execute = item => {
@@ -616,7 +617,6 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const secondary = desktop && available >= 640;
   const switchingTabs = chrome.activeSheet === 'tabs' && chrome.tabs;
   const tabSwitcher = tabButton && <Action item={tabButton} trigger={tabMenu} expanded={!!switchingTabs} run={action} />;
-  const overflowActions = chrome.overflowSections.flatMap(group => group.actions);
   const settingsAction = overflowActions.find(item => item.id === 'settings');
   const transfers = isBrowser && overflowActions.find(item => item.payload?.name === 'downloads' && item.badge);
   const transferShortcut = !!chrome.startPage?.shortcuts.some(item => item.icon === 'download');

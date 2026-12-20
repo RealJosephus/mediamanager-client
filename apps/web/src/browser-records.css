@@ -133,11 +133,17 @@
   display: flex; align-items: center; justify-content: flex-start; text-align: start; background-color: transparent;
   min-height: max(40px, var(--tap-target)); gap: 10px; padding: 8px 10px; font-size: 14px; line-height: 20px; white-space: normal; overflow-wrap: anywhere;
 }
-.record-actions .anchored-popover-head span {
+.record-actions .anchored-popover-head > span {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   white-space: normal; overflow-wrap: anywhere; unicode-bidi: plaintext;
 }
-.record-actions[data-short] .anchored-popover-head span { -webkit-line-clamp: 1; }
+.record-actions[data-short] .anchored-popover-head > span { -webkit-line-clamp: 1; }
+.record-actions:not([data-short]) .media-file-name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5;
+  white-space: normal; overflow-wrap: anywhere; overflow: hidden;
+}
+.record-actions:not([data-short]) .media-file-name > .hover-title { white-space: normal; }
+.record-actions:not([data-short]) .media-file-name > .hover-title > span { white-space: inherit; }
 .record-actions:focus { outline: none; }
 .record-actions button svg { flex: none; }
 .workspace .record-actions .anchored-popover-item span { white-space: normal; text-align: start; }

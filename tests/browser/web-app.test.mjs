@@ -4249,8 +4249,9 @@ test('browser surfaces live downloads and keeps the selected record as progress 
 
 test('desktop browser opens only completed download folders by profile and handle', async t => {
   const file = { profileId: 'default', status: 'completed', receivedBytes: 1200, playableInClient: false, url: 'https://media.test/files' };
+  const archive = '电影节'.repeat(75) + '-v03.zip';
   const transfers = [
-    { ...file, id: 'a'.repeat(32), fileName: 'Archive.zip' },
+    { ...file, id: 'a'.repeat(32), fileName: archive },
     { ...file, id: 'b'.repeat(32), fileName: 'Movie.mp4', playableInClient: true },
     { ...file, id: 'c'.repeat(32), fileName: 'Gone.zip', status: 'missing' },
   ];
@@ -4259,7 +4260,21 @@ test('desktop browser opens only completed download folders by profile and handl
   await page.keyboard.press('Control+j');
   const folder = button('Open folder');
   await folder.waitFor();
-  assert.ok((await folder.textContent()).includes('Archive.zip'));
+  assert.ok((await folder.textContent()).includes(archive));
+  await page.setViewportSize({ width: 274, height: 488 });
+  assert.ok(await folder.locator('.media-file-name').evaluate(node => {
+    const tail = node.lastElementChild.getBoundingClientRect(), box = node.getBoundingClientRect();
+    return node.lastElementChild.textContent === 'v03.zip' && tail.left > box.left && tail.right <= box.right + 1;
+  }));
+  await folder.press('Shift+F10');
+  const menu = page.getByRole('dialog', { name: archive, exact: true });
+  await menu.getByRole('button', { name: 'Delete file' }).waitFor();
+  assert.ok(await menu.evaluate(panel => [...panel.querySelectorAll('button')].every(button => {
+    const box = button.getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= innerHeight && button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  })));
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1200, height: 720 });
   await folder.press('Enter');
   await page.waitForFunction(() => window.operations.some(op => op.operation === 'openDownloadFolder'));
   const play = button('Play in player');

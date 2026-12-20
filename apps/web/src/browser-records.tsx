@@ -4,7 +4,7 @@ import { useDeviceFormats } from '@mediamanager/i18n/react';
 import type { WorkspaceAction, WorkspaceControls, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { BookmarkTransfer } from './bookmark-transfer';
 import { BookmarkFolders, BrowserLocation } from './browser-address';
-import { MediaFileArtwork, MediaFileLabel, MediaFileStatus } from './media-file-list';
+import { MediaFileArtwork, MediaFileLabel, MediaFileName, MediaFileStatus } from './media-file-list';
 import { SearchField } from './search-field';
 import { Icon } from './icon';
 import { EmptyState } from './empty-state';
@@ -134,8 +134,9 @@ export function browserLink(actions: Actions, run: Execute, open: (event: MouseE
   };
 }
 
-export function RecordMenu({ name, actions, run, children, className, onFocus, swipe, contextTrigger }: {
+export function RecordMenu({ name, actions, run, children, className, onFocus, swipe, contextTrigger, fileName }: {
   name: string; actions: Actions; run: Execute; children?: ReactNode; className?: string; onFocus?(): void;
+  fileName?: boolean;
   swipe?: string; contextTrigger?: RefObject<HTMLButtonElement | null>;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -165,6 +166,7 @@ export function RecordMenu({ name, actions, run, children, className, onFocus, s
     {!!actions.length && !contextTrigger && <button className="record-more" ref={trigger} type="button" aria-label={title} title={title}
       aria-expanded={!!open} {...menuButton((_, focus) => show({ focus }))}><Icon name="more" size={18} /></button>}
     {open && <AnchoredPopover trigger={trigger} title={name} point={open.point} align="end" width={264} className="record-actions"
+      header={fileName ? <MediaFileName name={name} /> : undefined}
       hideHeader={!children} centerCompact="short" menuFocus={open.focus} onClose={() => show(undefined)}>
       {actions.map((action, index) => {
         const { label, danger } = recordAction(action);
@@ -364,7 +366,7 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation, openFol
         const folderName = !folder && bookmark?.folder;
         const text = file ? <>
           <MediaFileArtwork>{media !== 'play' && <Icon name={fileIcon} size={21} />}</MediaFileArtwork>
-          <MediaFileLabel labelId={labelId} title={row.title} subtitle={row.detail}>
+          <MediaFileLabel labelId={labelId} title={row.title} fileName subtitle={row.detail}>
             <MediaFileStatus bytes={file.receivedBytes} total={downloading ? file.totalBytes : undefined} progress={downloading ? row.title : undefined}>
               {row.notes}
             </MediaFileStatus>
@@ -381,7 +383,7 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation, openFol
         return <Fragment key={row.key}>
           {heading && <h3>{heading}</h3>}
           <RecordMenu className="browser-record" name={row.title} swipe={url ? snapshot.controls?.chrome?.linkMenu?.delete : undefined}
-            actions={actions} run={execute}
+            actions={actions} run={execute} fileName={!!file}
             onFocus={() => records.remember(row.key, index)}>
             {open ? <button className={rowClass} type="button" disabled={open.disabled}
               aria-label={mediaLabel} aria-description={url} aria-describedby={labelId}

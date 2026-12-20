@@ -31,6 +31,10 @@
   -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .media-file-label > bdi { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.media-file-name { display: flex; min-width: 0; align-items: baseline; }
+.media-file-name:has(> .hover-title:dir(rtl)) { direction: rtl; }
+.media-file-name > .hover-title > span { white-space: pre; }
+.media-file-name > bdi[dir=ltr] { flex: none; }
 @media (min-width: 640px) {
   .media-file-row { padding-inline: var(--panel-padding); gap: var(--panel-gap); }
   .media-file-label { font-size: 14px; }
