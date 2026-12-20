@@ -648,7 +648,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
     admin: login.User.Policy?.IsAdministrator === true
-      ? adminOperations(request, root, { extension: storageAdmin(request), backups: 'required', packages: packageOptions }) : undefined,
+      ? adminOperations(request, root, { currentUser: login.User.Id, extension: storageAdmin(request), backups: 'required', packages: packageOptions }) : undefined,
     browse: videos.browseMovies,
     /** @param {string} search @param {number} offset */
     async browseBooks(search, offset) {

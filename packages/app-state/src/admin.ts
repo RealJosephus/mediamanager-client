@@ -138,18 +138,29 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     const values = Object.fromEntries(section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft)
       && !view?.asymmetricProtectedFields?.includes(field.id))
       .map(field => [field.id, draft[field.id]]));
+    // Keep action-only credentials out of both the form and any conflict draft after submission.
+    const secrets = section.fields.filter(field => field.kind === 'secret' && !view?.editableFields?.includes(field.id));
+    const retained = secrets.length ? { ...draft, ...Object.fromEntries(secrets.map(field => [field.id, ''])) } : draft;
+    const token = lifetime.current;
     await run(async snapshot => {
+      if (secrets.length) setDraft(retained);
       await checkDirectories(snapshot, values);
+      if (token !== lifetime.current) return;
       const outcome = await host.performAdminAction(slotId, snapshot.revision, actionId, values);
+      if (token !== lifetime.current) return;
       setResult(outcome);
-      if (outcome.outcome === 'blocked' && outcome.refresh) {
-        await reconcile(snapshot, draft);
-      } else if (outcome.outcome === 'completed') {
-        await host.loadAdminView(slotId, currentPage, presentation).then(next => {
-          refresh(snapshot, draft, next, false);
-        }, () => undefined);
+      if (outcome.outcome === 'blocked' && outcome.refresh) await reconcile(snapshot, retained);
+      else if (outcome.outcome === 'completed') {
+        try {
+          const next = await host.loadAdminView(slotId, currentPage, presentation);
+          if (token === lifetime.current) refresh(snapshot, retained, next, false);
+        } catch {
+          if (token !== lifetime.current) return;
+          setError('refresh-failed');
+          setConflict({ locked: [], unavailable: true });
+        }
       }
-    });
+    }, retained);
   }
 
   const modified = (section: UiSchemaSection) => section.fields.filter(({ id }) =>

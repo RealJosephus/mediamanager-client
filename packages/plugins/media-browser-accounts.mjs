@@ -1,0 +1,133 @@
+// @ts-check
+import { action, adminGuid } from './media-browser-controls.mjs';
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
+/** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
+/** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
+/** @typedef {Readonly<Record<string, unknown>>} Snapshot */
+/** @typedef {{ Id: string, Name: string, HasPassword?: boolean, Policy?: {IsAdministrator?: boolean}, Configuration?: object }} User */
+
+/** @param {string} id */
+function key(id) { return id.replace(/-/g, '').toLowerCase(); }
+
+/** @param {unknown} name */
+function username(name) {
+  if (typeof name !== 'string' || name.trim() !== name || !name || /[\u0000-\u001f]/.test(name)) throw new Error('invalid-setting');
+  return name;
+}
+
+/** @param {string} id @param {string} label @param {boolean} required @returns {Field} */
+function secret(id, label, required) { return { id, label, kind: 'secret', required }; }
+
+/**
+ * @param {import('./media-browser-admin.mjs').AdminRequest} request
+ * @param {{ currentUser?: string, postDeletes?: boolean, initialPassword?: boolean }} options
+ */
+export function accountAdmin(request, { currentUser, postDeletes = false, initialPassword = true }) {
+  /** @param {string} id */
+  function self(id) { return currentUser !== undefined && key(currentUser) === key(id); }
+
+  /** @returns {Promise<State>} */
+  async function index() {
+    const rows = await (await request('Users')).json();
+    if (!Array.isArray(rows) || rows.some(row => typeof row?.Id !== 'string' || !adminGuid.test(row.Id)
+      || typeof row.Name !== 'string' || !row.Name.trim())) throw new Error('response');
+    const pages = rows.map(row => ({ value: 'user:' + row.Id, label: row.Name }));
+    const removable = rows.filter(row => !self(row.Id)).map(row => ({ value: row.Id, label: row.Name }));
+    /** @type {Record<string, unknown>} */
+    const values = { newUsername: '', ...(initialPassword && { initialPassword: '' }) };
+    /** @type {Section[]} */
+    const sections = [{ id: 'create', title: 'Create account', fields: [
+      { id: 'newUsername', kind: 'text', label: 'New username', required: true },
+      ...(initialPassword ? [secret('initialPassword', 'Initial password (optional)', false)] : []),
+      action('createUser', 'Create account', initialPassword
+        ? 'Create this account? A blank password permits sign-in without a password.'
+        : 'Create a passwordless account? Set a password on the account page after creation.'),
+    ] }];
+    if (removable.length) {
+      Object.assign(values, { deletedUser: removable[0]?.value, confirmName: '' });
+      sections.push({ id: 'delete', title: 'Remove an account', fields: [
+        { id: 'deletedUser', kind: 'select', label: 'Account to remove', required: true, options: removable },
+        { id: 'confirmName', kind: 'text', label: 'Type the username to confirm', required: true },
+        action('deleteUser', 'Delete account', 'Permanently remove the selected account and its personal data?'),
+      ] });
+    }
+    return { schema: { version: 1, sections }, pages, values, baselineSnapshot: { page: 'users', removable } };
+  }
+
+  /** @param {string} id @param {string} name @param {Record<string, unknown>} values @returns {Section[]} */
+  function controls(id, name, values) {
+    Object.assign(values, { accountName: name, newPassword: '', repeatPassword: '', ...(self(id) && { currentPassword: '' }) });
+    return [
+      { id: 'identity', title: 'Account name', fields: [
+        { id: 'accountName', kind: 'text', label: 'Username', required: true },
+        action('renameUser', 'Rename account', 'Rename ' + name + ' on this server?'),
+      ] },
+      { id: 'password', title: 'Change password', fields: [
+        ...(self(id) ? [secret('currentPassword', 'Current password', false)] : []),
+        secret('newPassword', 'New password', true), secret('repeatPassword', 'Repeat new password', true),
+        action('changePassword', 'Change password', 'Change the password for ' + name + '? Other sessions may be signed out.'),
+      ] },
+      { id: 'reset', title: 'Passwordless sign-in', fields: [
+        action('resetPassword', 'Remove password', 'Remove the password for ' + name + '? This permits sign-in without a password.'),
+      ] },
+    ];
+  }
+
+  /** @param {string} id @param {string} name @returns {Promise<User>} */
+  async function current(id, name) {
+    if (!adminGuid.test(id) || !name) throw new Error('forbidden');
+    const user = await (await request('Users/' + id)).json();
+    if (typeof user?.Id !== 'string' || key(user.Id) !== key(id) || user.Name !== name) throw new Error('configuration-changed');
+    return user;
+  }
+
+  /** @param {string} operation @param {Snapshot} inputs @param {Snapshot} baseline
+   * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
+  async function act(operation, inputs, baseline) {
+    if (baseline.page === 'users' && operation === 'createUser') {
+      const Name = username(inputs.newUsername);
+      if (initialPassword && inputs.initialPassword != null && typeof inputs.initialPassword !== 'string') throw new Error('invalid-setting');
+      const body = { Name, ...(initialPassword && inputs.initialPassword ? { Password: inputs.initialPassword } : {}) };
+      const user = await (await request('Users/New', { method: 'POST', body: JSON.stringify(body) })).json();
+      if (typeof user?.Id !== 'string' || !adminGuid.test(user.Id) || user.Name !== Name) throw new Error('response');
+      if (body.Password && user.HasPassword === false) return {
+        outcome: 'blocked', message: 'The server created the account without the requested password. Set a password on the account page.', refresh: true,
+      };
+      return { outcome: 'completed', message: 'Account created.' };
+    }
+    if (baseline.page === 'users' && operation === 'deleteUser') {
+      const id = inputs.deletedUser;
+      const option = Array.isArray(baseline.removable) && baseline.removable.find(row => row.value === id);
+      if (!option || typeof id !== 'string' || self(id)) throw new Error('forbidden');
+      if (inputs.confirmName !== option.label) throw new Error('invalid-setting');
+      await current(id, option.label);
+      await request('Users/' + id + (postDeletes ? '/Delete' : ''), { method: postDeletes ? 'POST' : 'DELETE' });
+      return { outcome: 'completed', message: 'Account deleted.' };
+    }
+    if (typeof baseline.page !== 'string' || !baseline.page.startsWith('user:')
+      || !['renameUser', 'changePassword', 'resetPassword'].includes(operation)) throw new Error('forbidden');
+    const id = baseline.page.slice(5);
+    const original = /** @type {User} */ (baseline.record);
+    const user = await current(id, original?.Name);
+    const path = 'Users/' + id;
+    if (operation === 'renameUser') {
+      const Name = username(inputs.accountName);
+      if (Name === user.Name || !user.Configuration) throw new Error('invalid-setting');
+      // The rename route replaces preferences as well. Echo the latest configuration.
+      await request(path, { method: 'POST', body: JSON.stringify({ Id: user.Id, Name, Configuration: user.Configuration }) });
+      await current(id, Name);
+      return { outcome: 'completed', message: 'Account renamed.' };
+    }
+    if (original.HasPassword !== user.HasPassword) throw new Error('configuration-changed');
+    const reset = operation === 'resetPassword';
+    if (!reset && (typeof inputs.newPassword !== 'string' || !inputs.newPassword || inputs.newPassword !== inputs.repeatPassword
+      || (self(id) && inputs.currentPassword != null && typeof inputs.currentPassword !== 'string'))) throw new Error('invalid-setting');
+    const body = reset ? { ResetPassword: true } : {
+      NewPw: inputs.newPassword, ...(self(id) && { CurrentPw: inputs.currentPassword ?? '' }),
+    };
+    await request(path + '/Password', { method: 'POST', body: JSON.stringify(body) });
+    return { outcome: 'completed', message: reset ? 'Password removed.' : 'Password changed.' };
+  }
+
+  return { index, controls, act };
+}

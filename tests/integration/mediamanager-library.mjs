@@ -15,6 +15,7 @@ import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
+import { verifyAccountOperations } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
 import { nativeDirectVideoProfiles } from '../../apps/tauri/playback/library-profiles.ts';
@@ -666,6 +667,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     const restoredFolder = await reopenedAdmin.saveAdminState({ [option]: false }, monitored.baselineSnapshot);
     assert.equal(restoredFolder.values[option], false);
     assert.deepEqual(restoredFolder.baselineSnapshot.record.PathInfos, library.baselineSnapshot.record.PathInfos);
+    await t.test('create, rename, protect and remove a user with the management-only key', () =>
+      verifyAccountOperations(reopenedAdmin, address, connectSource, 'mediamanager'));
     const accounts = await reopenedAdmin.loadAdminState('users');
     const accountPage = accounts.pages.find(page => page.label === 'Movie viewer');
     assert.ok(accountPage);

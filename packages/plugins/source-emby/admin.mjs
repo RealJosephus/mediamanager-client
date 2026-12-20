@@ -99,7 +99,7 @@ function options(pages) {
 /** @typedef {Required<Pick<SourceSession, 'loadAdminState' | 'saveAdminState' | 'performAdminAction' | 'browseAdminDirectory'>>} Admin */
 /** @param {Request} request @param {string} userId @param {string} serverId @param {string} locale @param {string} root @returns {Admin} */
 export function embyAdmin(request, userId, serverId, locale, root) {
-  const shared = adminOperations(request, root, { backups: 'none', postDeletes: true });
+  const shared = adminOperations(request, root, { currentUser: userId, backups: 'none', postDeletes: true, initialPassword: false });
   const sharedPages = settingsPages().filter(page => ['users', 'libraries', 'tasks', 'server', 'network', 'LiveTv', 'Branding'].includes(page.value));
   /** @type {SourceAdminState | undefined} */
   let settings;

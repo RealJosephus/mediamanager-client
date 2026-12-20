@@ -16,6 +16,7 @@ import { verifyUpstreamAudio } from './upstream-audio.mjs';
 import { verifyUpstreamBooks } from './upstream-books.mjs';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
+import { verifyAccountOperations } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 
@@ -264,6 +265,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.equal(actual.Policy.IsAdministrator, false);
     const reverted = await account.saveAdminState({ [key]: before }, changed.baselineSnapshot);
     assert.equal(reverted.values[key], before);
+    await child.test('create, rename, protect and remove an isolated account', () =>
+      verifyAccountOperations(account, address, plugin.connectSource, kind));
   });
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
     verifyEmbyAdmin(child, { root, admin, eventually, username, password, guest }));

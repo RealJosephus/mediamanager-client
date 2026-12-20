@@ -217,3 +217,37 @@ test('Emby media folder actions require the active directory grant and use the a
   assert.deepEqual(writes, ['Library/VirtualFolders/Paths?refreshLibrary=false',
     'Library/VirtualFolders/Paths/Delete?name=Home+%26+Music&path=%2Faudio&refreshLibrary=true&Id=12']);
 });
+
+test('account actions keep the current preferences, protect the active admin and reject stale identities and unmatched passwords', async () => {
+  const owner = 'f'.repeat(32);
+  const reader = { Id: id, Name: 'Reader', Policy: {}, HasPassword: true, Configuration: { AudioLanguagePreference: 'eng' } };
+  const writes: unknown[] = [];
+  const session = adminOperations(async (path, init) => {
+    if (path === 'Users') return Response.json([{ Id: owner, Name: 'Owner' }, reader]);
+    assert.equal(path, 'Users/' + id);
+    if (init?.method === 'POST') {
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      reader.Name = body.Name;
+      return new Response(null, { status: 204 });
+    }
+    return Response.json(reader);
+  }, address, { currentUser: 'ffffffff-ffff-ffff-ffff-ffffffffffff' });
+  const list = await session.loadAdminState('users');
+  assert.deepEqual(list.baselineSnapshot.removable, [{ value: id, label: 'Reader' }]);
+  const remove = (deletedUser: string, confirmName: string) =>
+    session.performAdminAction('deleteUser', { deletedUser, confirmName }, list.baselineSnapshot);
+  await assert.rejects(remove(owner, 'Owner'), /forbidden/);
+  await assert.rejects(remove(id, 'Other'), /invalid-setting/);
+  const user = await session.loadAdminState('user:' + id);
+  assert.ok(validateUiSchema(user.schema).valid);
+  assert.ok(!user.editableFields?.includes('newPassword'));
+  await assert.rejects(session.saveAdminState({ newPassword: 'new' }, user.baselineSnapshot), /forbidden/);
+  await assert.rejects(session.performAdminAction('changePassword', {
+    newPassword: 'different', repeatPassword: 'password',
+  }, user.baselineSnapshot), /invalid-setting/);
+  reader.Configuration.AudioLanguagePreference = 'fra';
+  await session.performAdminAction('renameUser', { accountName: 'Listener' }, user.baselineSnapshot);
+  await assert.rejects(remove(id, 'Reader'), /configuration-changed/);
+  assert.deepEqual(writes, [{ Id: id, Name: 'Listener', Configuration: { AudioLanguagePreference: 'fra' } }]);
+});

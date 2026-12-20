@@ -1,5 +1,6 @@
 // @ts-check
 import { adminGuid } from './media-browser-controls.mjs';
+import { accountAdmin } from './media-browser-accounts.mjs';
 import { libraryAdmin } from './media-browser-libraries.mjs';
 import { packageAdmin } from './media-browser-packages.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} AdminState */
@@ -192,8 +193,11 @@ function taskLabel(key) {
 }
 
 /** @param {AdminRequest} request @param {string} root
- * @param {{ extension?: AdminExtension, backups?: 'required' | 'optional' | 'none', packages?: Parameters<typeof packageAdmin>[1], postDeletes?: boolean }} [options] */
-export function adminOperations(request, root, { extension, backups: backupSupport = 'optional', packages, postDeletes = false } = {}) {
+ * @param {{ extension?: AdminExtension, backups?: 'required' | 'optional' | 'none', packages?: Parameters<typeof packageAdmin>[1] }
+ *   & Parameters<typeof accountAdmin>[1]} [options] */
+export function adminOperations(request, root, options = {}) {
+  const { extension, backups: backupSupport = 'optional', packages, postDeletes = false } = options;
+  const accounts = accountAdmin(request, options);
   const manager = packageAdmin(request, packages);
   const libraries = libraryAdmin(request, settingsSection, postDeletes);
   /** @param {string} resource */
@@ -210,15 +214,14 @@ export function adminOperations(request, root, { extension, backups: backupSuppo
     const configuration = configurationPages.get(page);
     if (manager.owns(page)) return manager.load(page);
     if (libraries.owns(page)) return libraries.load(page);
-    if (page === 'users' || page === 'tasks') {
-      const users = page === 'users';
-      const title = users ? 'User accounts' : 'Scheduled tasks';
-      const items = await get(users ? 'Users' : 'ScheduledTasks');
+    if (page === 'users') return accounts.index();
+    if (page === 'tasks') {
+      const title = 'Scheduled tasks';
+      const items = await get('ScheduledTasks');
       if (!Array.isArray(items)) throw new Error('response');
       const pages = items.map(entry => {
         if (typeof entry?.Name !== 'string' || typeof entry.Id !== 'string' || !adminGuid.test(entry.Id)) throw new Error('response');
-        return { value: (users ? 'user:' : 'task:') + entry.Id, label: entry.Name,
-          ...(page === 'tasks' ? taskLabel(entry.Key) : {}) };
+        return { value: 'task:' + entry.Id, label: entry.Name, ...taskLabel(entry.Key) };
       });
       return { schema: { version: 1, sections: [{ id: page, title, titleKey: 'server:' + page, fields: pages.length ? [] : [
         { id: 'empty', kind: 'status-card', label: title, labelKey: 'server:' + page, statusKey: 'server:noEntries' },
@@ -308,6 +311,9 @@ export function adminOperations(request, root, { extension, backups: backupSuppo
     } else throw new Error('forbidden');
     const editableFields = sections.flatMap(section => section.fields.filter(field =>
       field.kind !== 'status-card' && field.kind !== 'danger-action').map(field => field.id));
+    if (page.startsWith('user:') && typeof record.Name === 'string') {
+      sections.push(...accounts.controls(page.slice(5), record.Name, values));
+    }
     return { schema: { version: 1, sections }, values, editableFields, baselineSnapshot: { page, record } };
   }
 
@@ -455,6 +461,9 @@ export function adminOperations(request, root, { extension, backups: backupSuppo
     async performAdminAction(action, values, baseline) {
       if (typeof baseline?.page === 'string' && manager.owns(baseline.page)) return manager.act(action, values, baseline);
       if (typeof baseline?.page === 'string' && libraries.owns(baseline.page)) return libraries.act(action, values, baseline);
+      if (typeof baseline?.page === 'string' && (baseline.page === 'users' || baseline.page.startsWith('user:'))) {
+        return accounts.act(action, values, baseline);
+      }
       if (action.startsWith('startTask:') || action.startsWith('stopTask:')) {
         const [operation, id] = action.split(':');
         if (!id || !adminGuid.test(id) || action !== operation + ':' + id) throw new Error('forbidden');
