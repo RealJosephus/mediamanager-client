@@ -192,8 +192,22 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   if (!entries.length) return;
   const keptTracks = new Set(keep);
   const indexed = new Map<number, Map<number, number>>();
-  for (const { clusterOffset, relativePosition, trackNumber } of entries) {
-    if (relativePosition === undefined || !keptTracks.has(trackNumber)) continue;
+  const timed = new Map<number, Map<number, Set<number>>>();
+  const videoTracks = new Set(tracks.filter(track => track.type === 1).map(track => track.number));
+  for (const { clusterOffset, relativePosition, trackNumber, timeSeconds } of entries) {
+    if (!keptTracks.has(trackNumber)) continue;
+    if (relativePosition === undefined) {
+      // Without a relative offset, a truncated response may still end at a
+      // valid element boundary. Require the indexed video frames by time.
+      if (videoTracks.has(trackNumber)) {
+        let byTrack = timed.get(clusterOffset);
+        if (!byTrack) timed.set(clusterOffset, byTrack = new Map());
+        let times = byTrack.get(trackNumber);
+        if (!times) byTrack.set(trackNumber, times = new Set());
+        times.add(Math.round(timeSeconds * 1e9 / header.timestampScaleNs));
+      }
+      continue;
+    }
     let positions = indexed.get(clusterOffset);
     if (!positions) indexed.set(clusterOffset, positions = new Map());
     if (positions.has(relativePosition) && positions.get(relativePosition) !== trackNumber) return;
@@ -251,11 +265,13 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
         }
         const encoded = await boundedBody(response, Math.min(maxClusterBytes + clusterHeaderProbe, length + clusterHeaderProbe), account);
         request.throwIfAborted();
+        const declared = response.headers.get('Content-Length');
+        if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) !== encoded.length)) throw Error('Incomplete Cluster response');
         const stripped = matroskaElementHeader(encoded);
         if (stripped?.id !== CLUSTER_ID || stripped.payloadLength !== Infinity) throw Error('Invalid compact Cluster');
         const payload = encoded.subarray(stripped.headerLength);
         const result = byteWindow(start, probe.bytes.subarray(0, header.headerLength));
-        const gaps = validateClusterPayload(payload, length - header.headerLength, positions, keptTracks);
+        const gaps = validateClusterPayload(payload, length - header.headerLength, positions, keptTracks, timed.get(start));
         if (positions) {
           let from = 0;
           for (const gap of gaps) {

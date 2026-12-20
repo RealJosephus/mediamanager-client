@@ -197,9 +197,13 @@ export interface CueByteRange {
 }
 
 /** Check the entire response before a decoder can observe a partial block or a different track. */
-export function validateClusterPayload(payload: Uint8Array, size: number, cues: ReadonlyMap<number, number> | undefined, keep: ReadonlySet<number>) {
+export function validateClusterPayload(payload: Uint8Array, size: number, cues: ReadonlyMap<number, number> | undefined,
+  keep: ReadonlySet<number>, videoTimes?: ReadonlyMap<number, ReadonlySet<number>>) {
   const remaining = new Map(cues);
   const gaps: { start: number; end: number; length: number }[] = [];
+  let timestamp: number | undefined;
+  const deltas = new Map<number, Set<number>>();
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
   let encoded = 0, position = 0, count = 0;
   for (const element of ebmlElements(payload)) {
     if (!element.complete || segmentElements.has(element.id) || ++count > 131072) throw Error('Invalid Cluster child');
@@ -212,6 +216,11 @@ export function validateClusterPayload(payload: Uint8Array, size: number, cues: 
       gaps.push({ start: element.offset, end: element.end, length });
       position += length;
       continue;
+    }
+    if (element.id === 0xe7) {
+      if (timestamp !== undefined) throw Error('Duplicate Cluster timestamp');
+      timestamp = readUint(payload, element);
+      if (timestamp === undefined) throw Error('Invalid Cluster timestamp');
     }
     if (element.id === 0xa0 || element.id === 0xa3) {
       let block: EbmlElement | undefined;
@@ -226,7 +235,12 @@ export function validateClusterPayload(payload: Uint8Array, size: number, cues: 
         if (end !== element.end) throw Error('Incomplete BlockGroup');
       }
       const track = block && readVint(payload, block.start, block.end, 'number');
-      if (!block || !track || track.next + 3 > block.end || !keep.has(track.value)) throw Error('Unexpected Cluster track');
+      if (!block || !track || track.next + 3 >= block.end || !keep.has(track.value)) throw Error('Unexpected Cluster track');
+      if (videoTimes?.has(track.value)) {
+        let seen = deltas.get(track.value);
+        if (!seen) deltas.set(track.value, seen = new Set());
+        seen.add(view.getInt16(track.next));
+      }
       if (remaining.get(position) === track.value) remaining.delete(position);
       const inner = position + block.offset - element.offset;
       if (remaining.get(inner) === track.value) remaining.delete(inner);
@@ -234,7 +248,11 @@ export function validateClusterPayload(payload: Uint8Array, size: number, cues: 
     position += element.end - element.offset;
     if (position > size) throw Error('Cluster exceeded its source size');
   }
-  if (remaining.size || encoded !== payload.length || cues && position !== size) throw Error('Cluster does not match the source index');
+  if (timestamp === undefined || remaining.size || encoded !== payload.length || cues && position !== size) throw Error('Cluster does not match the source index');
+  if (videoTimes) for (const [track, times] of videoTimes) {
+    const seen = deltas.get(track);
+    for (const time of times) if (!seen?.has(time - timestamp)) throw Error('Missing indexed video frame');
+  }
   return gaps;
 }
 

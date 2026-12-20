@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { openMatroskaWindows, readMatroskaRange } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import {
-  createCuesThumbnailScheduler, lookupCueByteRange, matroskaCuePacket, parseMatroskaCues, parseMatroskaHeaderIndex,
+  createCuesThumbnailScheduler, lookupCueByteRange, matroskaCuePacket, parseMatroskaCues, parseMatroskaHeaderIndex, validateClusterPayload,
 } from '../../packages/libmedia-custom/src/matroska-cues.ts';
 
 function ebmlVintSize(value: number): Uint8Array {
@@ -36,7 +36,9 @@ function concat(...arrays: readonly Uint8Array[]): Uint8Array {
   return out;
 }
 
-function indexedMovie(payload = ebmlElement([0xec], new Uint8Array(120000).fill(42))) {
+const compactFrame = Uint8Array.of(0xe7, 0x81, 0, 0xa3, 0x85, 0x81, 0, 0, 0x80, 55);
+const compactWindow = Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff, ...compactFrame);
+function indexedMovie(payload = concat(compactFrame, ebmlElement([0xec], new Uint8Array(120000).fill(42)))) {
   const tracks = ebmlElement([0x16, 0x54, 0xae, 0x6b], concat(...[1, 2, 2].map((type, i) =>
     ebmlElement([0xae], concat(ebmlElement([0xd7], ebmlUint(i + 1)), ebmlElement([0x83], ebmlUint(type)))))));
   const cues = (offset: number) => ebmlElement([0x1c, 0x53, 0xbb, 0x6b], ebmlElement([0xbb], concat(
@@ -124,6 +126,21 @@ test('relative subtitle and video Cues survive sparse audio removal, arbitrary r
   }
 });
 
+test('compact validation matches every indexed video time by track, including negative deltas and late timestamps', () => {
+  const timestamp = ebmlElement([0xe7], ebmlUint(300));
+  const early = ebmlElement([0xa3], Uint8Array.of(0x81, 255, 246, 0x80, 11));
+  const late = ebmlElement([0xa0], ebmlElement([0xa1], Uint8Array.of(0x81, 0, 20, 0, 12)));
+  const alternate = late.slice();
+  alternate[4] = 0x83;
+  const times = new Map([[1, new Set([290, 320])]]);
+  const check = (payload: Uint8Array) => validateClusterPayload(payload, 1024, undefined, new Set([1, 3]), times);
+  assert.deepEqual(check(concat(early, timestamp, late)), []);
+  assert.throws(() => check(concat(timestamp, early, alternate)), /indexed video/);
+  assert.throws(() => check(concat(timestamp, early, early)), /indexed video/);
+  assert.throws(() => check(concat(timestamp, early, late, timestamp)), /timestamp/);
+  assert.deepEqual(check(concat(timestamp, early, late)), []);
+});
+
 test('unknown-size Clusters stop at indexed siblings and malformed compact responses fall back to source bytes', async t => {
   const timestamp = ebmlElement([0xe7], ebmlUint(0));
   const removed = ebmlElement([0xa3], concat(Uint8Array.of(0x82, 0, 0, 0x80), new Uint8Array(90000).fill(42)));
@@ -134,7 +151,7 @@ test('unknown-size Clusters stop at indexed siblings and malformed compact respo
   const header = file.length - body.length - start;
   const gap = Uint8Array.of(0xec, 0x84, 0, removed.length >>> 16, removed.length >>> 8, removed.length);
   const tags = ebmlElement([0x12, 0x54, 0xc3, 0x67], new Uint8Array());
-  for (const fault of ['track', 'cut', 'sibling', 'unknown', 'missing-gap', 'extra-section']) {
+  for (const fault of ['track', 'cut', 'sibling', 'unknown', 'missing-gap', 'extra-section', 'lost-frame', 'shifted', 'no-time', 'wrong-length']) {
     const sparse = ['unknown', 'missing-gap', 'extra-section'].includes(fault);
     const original = concat(file, tags);
     if (sparse) original.set([0x3f, 0xff, 0xff], start + 4);
@@ -152,12 +169,14 @@ test('unknown-size Clusters stop at indexed siblings and malformed compact respo
         requested++;
         const frame = video.slice();
         if (fault === 'track') frame[2] = 0x82;
-        const encoded = concat(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff), timestamp,
+        if (fault === 'shifted') frame[4] = 1;
+        const encoded = concat(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff), fault === 'no-time' ? new Uint8Array() : timestamp,
           fault === 'unknown' ? gap : fault === 'extra-section' ? concat(tags,
             Uint8Array.of(0xec, 0x84, 0, removed.length >>> 16, removed.length >>> 8, removed.length - tags.length)) : new Uint8Array(),
-          fault === 'sibling' ? tags : fault === 'cut' ? frame.subarray(0, -1) : frame);
+          fault === 'sibling' ? tags : fault === 'cut' ? frame.subarray(0, -1) : fault === 'lost-frame' ? new Uint8Array() : frame);
         return new Response(encoded.slice(), { headers: { 'X-Stream-Window-Range': range,
           'X-Stream-Keep-Tracks': '1,3', 'X-Stream-Raw-Bytes': String(hi - lo + 1),
+          ...(fault === 'wrong-length' && { 'Content-Length': String(encoded.length + 1) }),
           ...(sparse && { 'X-Stream-Window-Layout': 'sparse' }) } });
       } });
     assert.ok(stream);
@@ -255,7 +274,7 @@ test('only the last reader cancels a shared probe or Cluster body and the next s
           });
         }
         if (!window) return new Response(file.slice(start, end + 1), { status: 206, headers: { 'Content-Range': span } });
-        const bytes = Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff, 0xe7, 0x81, 0x00);
+        const bytes = compactWindow;
         const body = phase === 'body' && windows === 1 ? new ReadableStream<Uint8Array>({
           start(controller) {
             controller.enqueue(bytes.slice(0, 5));
@@ -299,7 +318,7 @@ test('a transient Cluster probe failure is not cached for the rest of the sessio
       const range = window ?? new Headers(init?.headers).get('Range')!.slice(6);
       const [start, end] = range.split('-').map(Number) as [number, number];
       const span = 'bytes ' + range + '/' + file.length;
-      if (window) return new Response(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff, 0xe7, 0x81, 0), { headers: {
+      if (window) return new Response(compactWindow, { headers: {
         'X-Stream-Window-Range': span, 'X-Stream-Keep-Tracks': '1,3', 'X-Stream-Raw-Bytes': String(end - start + 1) } });
       if (start && ++probes === 1) throw Error('Disconnected');
       return new Response(file.slice(start, end + 1), { status: 206, headers: { 'Content-Range': span } });
@@ -330,7 +349,7 @@ test('a superseded raw read cancels HTTP without retiring the preferred route', 
         const range = url.searchParams.get('extent')!;
         const [start, end] = range.split('-').map(Number) as [number, number];
         const payload = ebmlElement([0xec], new Uint8Array(119999));
-        return new Response(concat(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff), payload).slice(), { headers: {
+        return new Response(concat(compactWindow, payload).slice(), { headers: {
           'X-Stream-Window-Range': 'bytes ' + range + '/' + file.length,
           'X-Stream-Keep-Tracks': '1,3', 'X-Stream-Raw-Bytes': String(end - start + 1) } });
       }
@@ -385,7 +404,7 @@ test('a failed origin read or mismatched compact edition switches to the validat
         if (preferred && fault === 'raw-validator') headers.set('ETag', '"v1"');
         if (preferred && fault === 'encoded') headers.set('Content-Encoding', 'gzip');
         if (preferred && fault === 'missing-tag') headers.delete('X-Stream-Source-ETag');
-        return new Response(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff, 0xe7, 0x81, 0x00), { headers });
+        return new Response(compactWindow, { headers });
       } });
     assert.ok(stream);
     const io = stream.createLoader(class {}), output = new Uint8Array(64);
@@ -433,14 +452,14 @@ test('date-only media checks each route, counts rejected window bodies and refus
           if (fault === 'stale') headers.set('X-Stream-Source-Last-Modified', next);
           if (fault === 'incomplete') return new Response(Uint8Array.of(0x1f, 0x43), { headers });
         }
-        return new Response(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff, 0xe7, 0x81, 0), { headers });
+        return new Response(compactWindow, { headers });
       } });
     assert.ok(stream);
     const io = stream.createLoader(class {});
     await io.seek(70000n);
     assert.equal(await io.read(new Uint8Array(64)), 64);
     assert.equal(stream.stats().deliveryMode, 'server');
-    const cost = 12 + 8 + (fault === 'incomplete' ? 2 : 0);
+    const cost = 12 + compactWindow.length + (fault === 'incomplete' ? 2 : 0);
     assert.equal(stream.stats().retainedBytes, 65536 + cost);
     assert.equal(stream.stats().strippedBytes, windowLength - cost);
     replaced = true;
