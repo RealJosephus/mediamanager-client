@@ -374,7 +374,10 @@ async function editAdminSchema(t, engine) {
   }));
   let encoding = { HardwareDecodingCodecs: ['h264'], TranscodingTempPath: '', Aliases: { name: 'first' },
     Filters: [{ enabled: true }], Concurrent: 1 };
-  const storage = { revision: 'first', mounts: [{ path: '/media', instanceId: 'movies', available: true,
+  const storage = { revision: 'first', streamProxy: { selected: 'default', profiles: [
+    { id: 'EDGE', url: 'https://proxy.example/', signingSecretRef: 'MEDIAMANAGER_STREAM_PROXY_EDGE_SIGNING_SECRET',
+      sealingSecretRef: 'MEDIAMANAGER_STREAM_PROXY_EDGE_SEALING_SECRET' },
+  ] }, mounts: [{ path: '/media', instanceId: 'movies', available: true,
     writes: [], caseSensitive: true, streamDelivery: [] }] };
   const browsed = [];
   const api = await listen(t, createServer(async (req, res) => {
@@ -399,6 +402,11 @@ async function editAdminSchema(t, engine) {
       case '/Backup': return json(200, []);
       case '/System/Configuration': return json(200, { ServerName: 'Schema server' });
       case '/Storage/Status':
+        if (url.searchParams.has('checkProxy')) {
+          assert.equal(url.searchParams.get('checkProxy'), 'EDGE');
+          assert.equal(url.searchParams.get('revision'), storage.revision);
+          return json(200, { revision: storage.revision, id: 'EDGE', result: 'verified' });
+        }
         if (url.searchParams.has('checkMount')) {
           assert.equal(url.searchParams.get('checkMount'), '/media');
           assert.equal(url.searchParams.get('revision'), storage.revision);
@@ -407,8 +415,9 @@ async function editAdminSchema(t, engine) {
         return json(200, { instances: [{ available: true }], delivery: storage });
       case '/Storage/Configuration':
         assert.equal(req.method, 'PATCH');
-        assert.deepEqual(body, { revision: 'first', mounts: [{ path: '/media',
+        assert.deepEqual(body, { revision: 'first', streamProxy: 'EDGE', mounts: [{ path: '/media',
           streamDelivery: [{ pathPrefix: '/cinema', mode: 'redirect-proxy' }] }] });
+        storage.streamProxy.selected = body.streamProxy;
         storage.mounts[0].streamDelivery = body.mounts[0].streamDelivery;
         storage.revision = 'second';
         return json(200, storage);
@@ -468,6 +477,11 @@ async function editAdminSchema(t, engine) {
   await button('Check access to /media').click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Check access to /media' }).click();
   await page.getByText('/media · Directory reached.', { exact: true }).waitFor();
+  await button('Check proxy EDGE').click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Check proxy EDGE' }).click();
+  await page.getByText('https://proxy.example/ · Signing and encryption keys verified.', { exact: true }).waitFor();
+  await button('Streaming proxy Server default (disabled)').click();
+  await option('EDGE · https://proxy.example/').click();
   await button('Add rule').click();
   await page.getByLabel('Path prefix').fill('/cinema');
   await button('Rule value Stream through server').click();
@@ -475,6 +489,8 @@ async function editAdminSchema(t, engine) {
   await button('Apply changes').click();
   await page.getByText('Changes saved.', { exact: true }).waitFor();
   assert.deepEqual(storage.mounts[0].streamDelivery, [{ pathPrefix: '/cinema', mode: 'redirect-proxy' }]);
+  assert.equal(storage.streamProxy.selected, 'EDGE');
+  await button('Streaming proxy EDGE · https://proxy.example/').waitFor();
 
   await button('Transcoding').click();
   await button('Hardware Decoding Codecs h264').press('ArrowDown');

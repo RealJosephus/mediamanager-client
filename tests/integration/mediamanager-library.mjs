@@ -152,6 +152,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const proxy = await listen(t, createNodeProxyServer({ env: {
     PROXY_SIGNING_SECRET: secret, PROXY_SEALING_SECRET: sealing, ALLOW_PRIVATE_UPSTREAM: true,
   } }));
+  const edgeSigning = randomUUID(), edgeSealing = randomUUID();
+  const edge = await listen(t, createNodeProxyServer({ env: {
+    PROXY_SIGNING_SECRET: edgeSigning, PROXY_SEALING_SECRET: edgeSealing, ALLOW_PRIVATE_UPSTREAM: true,
+  } }));
   const storageConfiguration = await writeLocalFixtureStorage(join(root, 'storage.json'), media);
   const storage = JSON.parse(await readFile(storageConfiguration, 'utf8'));
   for (const [id, folder] of [['music-fixture', music], ['spoken-fixture', spoken]]) {
@@ -170,6 +174,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   runtime = await createTestRuntime({ database, importedMarkerReader: true, serverId: randomUUID().replaceAll('-', ''),
     programDataPath: join(root, 'program'), configurationDirectoryPath: join(root, 'config'), storageConfiguration,
     environment: { ...process.env, MEDIAMANAGER_STREAM_PROXY_URL: proxy,
+      MEDIAMANAGER_STREAM_PROXY_EDGE_URL: edge + '/edge/',
+      MEDIAMANAGER_STREAM_PROXY_EDGE_SIGNING_SECRET: edgeSigning, MEDIAMANAGER_STREAM_PROXY_EDGE_SEALING_SECRET: edgeSealing,
+      MEDIAMANAGER_STREAM_PROXY_MISMATCH_URL: edge,
+      MEDIAMANAGER_STREAM_PROXY_MISMATCH_SIGNING_SECRET: edgeSigning, MEDIAMANAGER_STREAM_PROXY_MISMATCH_SEALING_SECRET: sealing,
       MEDIAMANAGER_STREAM_PROXY_SIGNING_SECRET: secret, MEDIAMANAGER_STREAM_PROXY_SEALING_SECRET: sealing },
     onError: error => t.diagnostic(String(error)),
     configuration: { UICulture: 'en-US', IsStartupWizardCompleted: true, MinResumePct: 1, MaxResumePct: 95, MinResumeDurationSeconds: 1 },
@@ -980,12 +988,36 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.deepEqual(await reopenedAdmin.performAdminAction('checkMount.' + mountIndex, {}, edited.baselineSnapshot),
       { outcome: 'completed', message: '/music-fixture · Directory reached.', refresh: false });
     const beforeDelivery = runtime.storage.configuration();
-    const configured = await reopenedAdmin.saveAdminState({ [deliveryField]: deliveryRules }, edited.baselineSnapshot);
+    const verifyDelivery = async origin => {
+      const response = await fetch(negotiated.url, { headers: { Range: 'bytes=8-47' } });
+      assert.equal(response.status, 206);
+      assert.equal(new URL(response.url).origin, origin);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), remoteBytes.subarray(8, 48));
+    };
+    const checkProxy = name => reopenedAdmin.performAdminAction('checkProxy.' + name, {}, edited.baselineSnapshot);
+    const beforeCheck = upstreamReads.length;
+    assert.equal((await checkProxy('EDGE')).outcome, 'completed');
+    assert.equal((await checkProxy('MISMATCH')).outcome, 'blocked');
+    assert.equal(upstreamReads.length, beforeCheck);
+    assert.equal(edited.values.streamProxy, 'default');
+    const configured = await reopenedAdmin.saveAdminState({ [deliveryField]: deliveryRules, streamProxy: 'EDGE' }, edited.baselineSnapshot);
+    assert.equal(configured.values.streamProxy, 'EDGE');
+    const savedStorage = await readFile(storageConfiguration, 'utf8');
+    for (const key of [secret, sealing, edgeSigning, edgeSealing]) {
+      assert.ok(!JSON.stringify(configured).includes(key));
+      assert.ok(!savedStorage.includes(key));
+    }
+    await assert.rejects(checkProxy('EDGE'), /configuration-changed/);
+    await verifyDelivery(edge);
     assert.deepEqual(configured.values[deliveryField], deliveryRules);
     assert.deepEqual(runtime.storage.configuration().instances, beforeDelivery.instances);
     await assert.rejects(reopenedAdmin.saveAdminState({ [deliveryField]: [] }, edited.baselineSnapshot), /configuration-changed/);
     await assert.rejects(reopenedAdmin.performAdminAction('checkMount.' + mountIndex, {}, edited.baselineSnapshot), /configuration-changed/);
-    const restored = await reopenedAdmin.saveAdminState({ [deliveryField]: edited.values[deliveryField] }, configured.baselineSnapshot);
+    const disabled = await reopenedAdmin.saveAdminState({ streamProxy: 'disabled' }, configured.baselineSnapshot);
+    assert.equal(disabled.values.streamProxy, 'disabled');
+    await verifyDelivery(address);
+    const restored = await reopenedAdmin.saveAdminState({ [deliveryField]: edited.values[deliveryField], streamProxy: 'default' }, disabled.baselineSnapshot);
+    await verifyDelivery(proxy);
     assert.deepEqual(restored.values[deliveryField], edited.values[deliveryField]);
     assert.deepEqual(runtime.storage.configuration(), beforeDelivery);
     assert.deepEqual(await reopenedAdmin.performAdminAction('createBackup', { Database: false }),

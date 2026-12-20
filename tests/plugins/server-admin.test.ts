@@ -1026,6 +1026,52 @@ test('overview checks a declared root and edits only its rules without requestin
   await assert.rejects(save('/live'), /configuration-changed/);
 });
 
+test('storage exposes only approved proxy references and verifies the checked and saved profile', async () => {
+  const profile = { id: 'EDGE', url: 'https://proxy.example/edge/', signingSecretRef: 'MEDIAMANAGER_STREAM_PROXY_EDGE_SIGNING_SECRET',
+    sealingSecretRef: 'MEDIAMANAGER_STREAM_PROXY_EDGE_SEALING_SECRET', signingSecret: 'private-test' };
+  const storage = { revision: 'one', mounts: [], streamProxy: { selected: 'default', profiles: [profile] } };
+  const calls: string[] = [];
+  let result = 'verified', match = true;
+  const request = async (path: string, init?: { method?: string; body?: unknown }) => {
+    if (path === 'System/Configuration') return Response.json({ ServerName: 'Home' });
+    if (path === 'Storage/Status') return Response.json({ instances: [], delivery: storage });
+    calls.push(path);
+    if (path === 'Storage/Status?checkProxy=EDGE&revision=one')
+      return Response.json({ revision: 'one', id: match ? 'EDGE' : 'other', result, extra: 'private-detail' });
+    assert.equal(path, 'Storage/Configuration');
+    assert.equal(init?.method, 'PATCH');
+    assert.deepEqual(JSON.parse(String(init.body)), { revision: 'one', streamProxy: 'EDGE', mounts: [] });
+    if (match) storage.streamProxy.selected = 'EDGE';
+    return Response.json({ ...storage, revision: 'two' });
+  };
+  const session = adminOperations(request, address, { extension: storageAdmin(request), backups: 'none' });
+  const view = await session.loadAdminState();
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.doesNotMatch(JSON.stringify(view), /private-/);
+  assert.match(String(view.values['proxyProfile.EDGE']), /EDGE_SEALING_SECRET/);
+  const check = (id: string) => session.performAdminAction('checkProxy.' + id, {}, view.baselineSnapshot);
+  const save = (streamProxy: unknown) => session.saveAdminState({ streamProxy }, view.baselineSnapshot);
+  await assert.rejects(check('unknown'), /forbidden/);
+  for (const value of ['unknown', { id: 'EDGE' }, 'https://unlisted.example', null]) await assert.rejects(save(value), /forbidden/);
+  assert.deepEqual(calls, []);
+  assert.equal((await check('EDGE')).outcome, 'completed');
+  for (result of ['rejected', 'invalid-response', 'timeout', 'unavailable']) {
+    const outcome = await check('EDGE');
+    assert.equal(outcome.outcome, 'blocked');
+    assert.doesNotMatch(outcome.message, /private-/);
+  }
+  match = false;
+  await assert.rejects(check('EDGE'), /configuration-changed/);
+  await assert.rejects(save('EDGE'), /configuration-changed/);
+  match = true;
+  assert.equal((await save('EDGE')).values.streamProxy, 'EDGE');
+  profile.url = 'https://proxy.example/?token=private-test';
+  await assert.rejects(session.loadAdminState(), /response/);
+  profile.url = 'https://proxy.example/';
+  storage.streamProxy.profiles.push(profile);
+  await assert.rejects(session.loadAdminState(), /response/);
+});
+
 test('network passwords and plugin API keys stay write-only and reject conflicting or stale changes', async () => {
   for (const [page, key, path] of [['network', 'CertificatePassword', 'System/Configuration/network'],
     ['plugin:' + id, 'ApiKey', 'Plugins/' + id + '/Configuration']] as const) {
