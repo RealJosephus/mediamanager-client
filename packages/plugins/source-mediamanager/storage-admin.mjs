@@ -53,12 +53,13 @@ export function storageAdmin(request) {
         values[id] = (mount.streamDelivery ?? []).map(rule => ({ path: rule.pathPrefix, value: rule.mode }));
         editableFields.push(id);
       }
+      const mounts = storage.mounts.map(({ path, instanceId, streamDelivery }) => ({ path, instanceId, streamDelivery }));
       return { section: { id: 'storage', title: 'Storage', titleKey: 'server:storage', fields: mountFields },
-        values, editableFields, baseline: storage };
+        values, editableFields, baseline: { mounts } };
     },
     async save(changes, baseline) {
       const latest = /** @type {StorageDefinition} */ (await get('Storage/Configuration'));
-      const original = /** @type {StorageDefinition} */ (baseline);
+      const original = /** @type {Pick<StorageDefinition, 'mounts'>} */ (baseline);
       for (const key of Object.keys(changes)) {
         const path = key.slice('streamDelivery.'.length);
         const mount = latest.mounts.find(mount => mount.path === path);

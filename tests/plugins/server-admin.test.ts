@@ -4,6 +4,7 @@ import { createMemoryBackend, createScopedStorage, validateUiSchema, type Source
 import { connectSource, restoreSource } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { embyAdmin } from '../../packages/plugins/source-emby/admin.mjs';
 import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
+import { storageAdmin } from '../../packages/plugins/source-mediamanager/storage-admin.mjs';
 
 const address = 'https://library.example/subpath';
 const id = 'a'.repeat(32);
@@ -282,6 +283,9 @@ test('administrator script grants bind to a unique resource and its current plug
   }, address + '/');
   const view = await admin.loadAdminState('html:' + id + ':Editor');
   const module = () => admin.readAdminResource(view.baselineSnapshot, 'configurationpage?name=Editor.mjs', 'script');
+  assert.deepEqual(Object.keys(view.baselineSnapshot).sort(), ['page', 'revision']);
+  await assert.rejects(admin.readAdminResource({ pluginId: id, resources: ['Editor.mjs'] },
+    'configurationpage?name=Editor.mjs', 'script'), /forbidden/);
   assert.equal(await module(), 'export default class Editor {}');
   const other = 'e'.repeat(32);
   assert.notEqual(other, id);
@@ -291,6 +295,9 @@ test('administrator script grants bind to a unique resource and its current plug
   pages[1]!.PluginId = other;
   await assert.rejects(module(), /forbidden/);
   await assert.rejects(admin.readAdminResource(view.baselineSnapshot, 'https://other.invalid/web/ConfigurationPage?name=Editor.mjs', 'script'), /forbidden/);
+  pages[1]!.PluginId = id;
+  await admin.loadAdminState('plugin:' + id);
+  await assert.rejects(module(), /configuration-changed/);
   assert.deepEqual(fetched, ['web/ConfigurationPage?name=Editor&pluginId=' + id, 'web/ConfigurationPage?name=Editor.mjs&pluginId=' + id]);
 });
 
@@ -558,6 +565,60 @@ test('key administration keeps bearer tokens inside the session until confirmed 
   assert.deepEqual(writes, ['POST Auth/Keys?App=Movies+%26+Music', 'DELETE Auth/Keys/player-secret']);
 });
 
+test('overview snapshots exclude credentials from server, repository and storage while retaining current routing data', async () => {
+  const config = { ServerName: 'Home', CertificatePassword: 'private-password', PluginRepositories: [{ Url: 'private-url' }] };
+  const storage = { instances: [{ id, config: { password: 'private-storage' } }], mounts: [{ path: '/films', instanceId: id }] };
+  const request = async (path: string, init?: { method?: string; body?: unknown }) => {
+    if (path === 'System/Configuration') return Response.json(config);
+    if (path === 'Storage/Status') return Response.json({ instances: [{ available: true }] });
+    assert.equal(path, 'Storage/Configuration');
+    if (init?.method === 'POST') Object.assign(storage, JSON.parse(String(init.body)));
+    return Response.json(storage);
+  };
+  const session = adminOperations(request, address, { extension: storageAdmin(request), backups: 'none' });
+  const view = await session.loadAdminState();
+  assert.doesNotMatch(JSON.stringify(view), /private-/);
+  storage.instances[0]!.config.password = 'private-rotated';
+  const next = await session.saveAdminState({ 'streamDelivery./films': [{ path: '/live', value: 'server' }] }, view.baselineSnapshot);
+  assert.doesNotMatch(JSON.stringify(next), /private-/);
+  assert.equal(storage.instances[0]!.config.password, 'private-rotated');
+  assert.deepEqual(next.values['streamDelivery./films'], [{ path: '/live', value: 'server' }]);
+});
+
+test('network passwords and plugin API keys stay write-only and reject conflicting or stale changes', async () => {
+  for (const [page, key, path] of [['network', 'CertificatePassword', 'System/Configuration/network'],
+    ['plugin:' + id, 'ApiKey', 'Plugins/' + id + '/Configuration']] as const) {
+    const config: Record<string, string> = { [key]: 'private-initial', Name: 'Home' };
+    const session = adminOperations(async (route, init) => {
+      if (route === 'web/ConfigurationPages') return Response.json([]);
+      assert.equal(route, path);
+      if (init?.method === 'POST') Object.assign(config, JSON.parse(String(init.body)));
+      return Response.json(config);
+    }, address);
+    const clear = 'clearSecret:' + key;
+    const view = await session.loadAdminState(page);
+    assert.ok(validateUiSchema(view.schema).valid);
+    assert.doesNotMatch(JSON.stringify(view), /private-/);
+    assert.equal(view.values[key], '');
+    assert.equal(view.values[clear], false);
+    const save = (changes: Record<string, unknown>) => session.saveAdminState(changes, view.baselineSnapshot);
+    await assert.rejects(save({ [key]: '' }), /invalid-setting/);
+    await assert.rejects(save({ [key]: 'other', [clear]: true }), /invalid-setting/);
+    assert.equal(config[key], 'private-initial');
+    config[key] = 'private-rotated';
+    await assert.rejects(save({ [clear]: true }), /configuration-changed/);
+    const renamed = await save({ Name: 'Family' });
+    assert.equal(config[key], 'private-rotated');
+    await assert.rejects(save({ [key]: 'private-old' }), /configuration-changed/);
+    const changed = await session.saveAdminState({ [key]: 'private-new' }, renamed.baselineSnapshot);
+    assert.doesNotMatch(JSON.stringify(changed), /private-/);
+    assert.equal(config[key], 'private-new');
+    const cleared = await session.saveAdminState({ [clear]: true }, changed.baselineSnapshot);
+    assert.deepEqual(config, { [key]: '', Name: 'Family' });
+    assert.equal(Object.hasOwn(cleared.values, clear), false);
+  }
+});
+
 test('server settings preserve the live repository list and prohibit bypassing the repository editor', async () => {
   let config = { ServerName: 'Home', PluginRepositories: [{ Name: 'Old' }] };
   const session = adminOperations(async (path, init) => {
@@ -567,6 +628,7 @@ test('server settings preserve the live repository list and prohibit bypassing t
   }, address);
   const view = await session.loadAdminState('server');
   assert.ok(!Object.hasOwn(view.values, 'PluginRepositories'));
+  assert.doesNotMatch(JSON.stringify(view), /PluginRepositories/);
   await assert.rejects(session.saveAdminState({ PluginRepositories: '[]' }, view.baselineSnapshot), /forbidden/);
   config.PluginRepositories = [{ Name: 'New' }];
   await session.saveAdminState({ ServerName: 'Family' }, view.baselineSnapshot);

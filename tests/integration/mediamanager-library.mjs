@@ -176,6 +176,13 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   });
   const address = 'http://127.0.0.1:' + runtime.networkHost.listeners.find(listener => listener.scheme === 'http').port;
   const admin = (await runtime.apiKeys.create('Fixture provisioning')).AccessToken;
+  async function readConfiguration(suffix = '') {
+    const response = await fetch(address + '/System/Configuration' + suffix, {
+      headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
   async function provision(path, body) {
     const response = await fetch(address + path, { method: 'POST', headers: {
       Authorization: 'MediaBrowser Token="' + admin + '"', 'Content-Type': 'application/json',
@@ -607,13 +614,22 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal(reopenedAdmin.serverId, adminSession.serverId);
     await t.test('manage an M3U tuner and scoped XMLTV guide with a restored key', async () => {
       const directory = join(root, 'program');
-      await verifyLiveSources(reopenedAdmin, async () => {
-        const response = await fetch(address + '/System/Configuration/LiveTv', {
-          headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
-        });
-        assert.ok(response.ok);
-        return response.json();
-      }, directory, directory);
+      await verifyLiveSources(reopenedAdmin, () => readConfiguration('/LiveTv'), directory, directory);
+    });
+    await t.test('replace and clear the certificate password without returning it to the settings view', async () => {
+      const original = await readConfiguration('/network');
+      assert.equal(original.CertificatePassword, '');
+      const password = randomUUID();
+      try {
+        const view = await reopenedAdmin.loadAdminState('network');
+        const changed = await reopenedAdmin.saveAdminState({ CertificatePassword: password }, view.baselineSnapshot);
+        assert.ok(!JSON.stringify(changed).includes(password));
+        assert.equal(changed.values.CertificatePassword, '');
+        assert.equal((await readConfiguration('/network')).CertificatePassword, password);
+        const cleared = await reopenedAdmin.saveAdminState({ 'clearSecret:CertificatePassword': true }, changed.baselineSnapshot);
+        assert.equal(cleared.values.CertificatePassword, '');
+        assert.equal((await readConfiguration('/network')).CertificatePassword, '');
+      } finally { await provision('/System/Configuration/network', original); }
     });
     await t.test('stream an approved log through the shared administration pages', async () => {
       const name = 'Integration & viewer.log';
@@ -708,7 +724,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     const storedViewer = await runtime.users.getUser(catalog.userId);
     const { permissionNames } = await load('src/users/native.js');
     assert.equal(storedViewer.Permissions.find(row => row.Kind === permissionNames.indexOf('EnableLyricManagement')).Value, true);
+    const originalEncoding = await readConfiguration('/encoding');
     const encoder = await reopenedAdmin.loadAdminState('encoding');
+    assert.deepEqual(Object.keys(encoder.baselineSnapshot).sort(), ['page', 'revision']);
     assert.equal(encoder.schema.sections[0].fields.find(field => field.id === 'HardwareAccelerationType').kind, 'select');
     await t.test('Emby editors operate on the running MediaManager encoder and the same native configuration', async () => {
       const username = 'Transcoding operator', password = randomUUID();
@@ -738,7 +756,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         assert.equal(saved.values.ConstantRateFactor, next);
         assert.equal((await reopenedAdmin.loadAdminState('encoding')).values.H264Crf, next);
       } finally {
-        await provision('/System/Configuration/encoding', encoder.baselineSnapshot.record);
+        await provision('/System/Configuration/encoding', originalEncoding);
         // The isolated database owns this account until teardown. It may be the only administrator.
         await session.signOut();
       }
@@ -764,10 +782,15 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       const restored = await reopenedAdmin.loadAdminState(page.value);
       assert.deepEqual(restored.baselineSnapshot.record.Triggers, before);
     }
+    const originalSettings = await readConfiguration();
     const settings = await reopenedAdmin.loadAdminState();
+    assert.ok(!Object.hasOwn(settings.baselineSnapshot.configuration, 'PluginRepositories'));
+    assert.ok(!Object.hasOwn(settings.baselineSnapshot.storage, 'instances'));
     const edited = await reopenedAdmin.saveAdminState({ ServerName: 'Validated library' }, settings.baselineSnapshot);
     assert.equal(edited.values.ServerName, 'Validated library');
-    assert.equal(edited.baselineSnapshot.configuration.UICulture, settings.baselineSnapshot.configuration.UICulture);
+    const storedSettings = await readConfiguration();
+    assert.equal(storedSettings.UICulture, originalSettings.UICulture);
+    assert.deepEqual(storedSettings.PluginRepositories, originalSettings.PluginRepositories);
     const deliveryField = 'streamDelivery./media-alist';
     const deliveryRules = [...edited.values[deliveryField], { path: '/test-fixture', value: 'server' }];
     const configured = await reopenedAdmin.saveAdminState({ [deliveryField]: deliveryRules }, edited.baselineSnapshot);

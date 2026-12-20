@@ -24,6 +24,7 @@ test('shared administrator translations preserve placeholders, user data and ser
   }
   const id = 'a'.repeat(32);
   const source = adminOperations(async path => {
+    if (path === 'System/Configuration/network') return Response.json({ CertificatePassword: 'private-value' });
     if (path === 'Users') return Response.json([{ Id: id, Name: 'Create account' }]);
     if (path === 'System/Configuration/LiveTv') return Response.json({
       TunerHosts: [{ Type: 'm3u', Id: 'tuner', FriendlyName: 'Live TV sources', AllowStreamSharing: true }], ListingProviders: [],
@@ -35,6 +36,11 @@ test('shared administrator translations preserve placeholders, user data and ser
   }, 'https://server.example/');
   for (const { value } of supportedLocaleCatalog) {
     const tr = localize(adminLabels, value);
+    const network = await source.loadAdminState('network', undefined, value);
+    const passwordFields = network.schema.sections[0]!.fields;
+    assert.equal(passwordFields[0]!.description, tr('Leave blank to keep the stored value.'));
+    assert.equal(passwordFields[1]!.label, tr('Clear stored value'));
+    assert.doesNotMatch(JSON.stringify(network), /private-value/);
     const sources = await source.loadAdminState('live-sources', undefined, value);
     const tuner = sources.schema.sections.find(section => section.id === 'TunerHosts:0');
     assert.equal(tuner?.title, 'M3U · Live TV sources');

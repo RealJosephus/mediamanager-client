@@ -1,6 +1,8 @@
 // Columns follow the language order in localize.mjs. Only plugin-owned literals are keys.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Leave blank to keep the stored value.": ["Leave blank to keep the stored value.", "留空会保留已保存的值。", "留空會保留已儲存的值。", "留空會保留已儲存的值。", "空欄のままにすると保存済みの値を保持します。", "비워 두면 저장된 값이 유지됩니다.", "Leer lassen, um den gespeicherten Wert beizubehalten.", "Laissez ce champ vide pour conserver la valeur enregistrée.", "Deja el campo en blanco para conservar el valor guardado.", "اترك الحقل فارغًا للاحتفاظ بالقيمة المحفوظة.", "השארת השדה ריק תשמור על הערך הקיים."],
+  "Clear stored value": ["Clear stored value", "清除已保存的值", "清除已儲存的值", "清除已儲存的值", "保存済みの値を消去", "저장된 값 지우기", "Gespeicherten Wert löschen", "Effacer la valeur enregistrée", "Borrar el valor guardado", "مسح القيمة المحفوظة", "מחיקת הערך השמור"],
   "Map channels": ["Map channels", "映射频道", "對應頻道", "配對頻道", "チャンネルの割り当て", "채널 연결", "Kanäle zuordnen", "Associer les chaînes", "Asignar canales", "ربط القنوات", "שיוך ערוצים"],
   "Automatic matching": ["Automatic matching", "自动匹配", "自動比對", "自動配對", "自動照合", "자동 연결", "Automatische Zuordnung", "Correspondance automatique", "Asignación automática", "المطابقة التلقائية", "התאמה אוטומטית"],
   "Unavailable guide channel": ["Unavailable guide channel", "指南频道不可用", "節目表頻道無法使用", "節目表頻道無法使用", "利用できない番組表チャンネル", "사용할 수 없는 편성표 채널", "Nicht verfügbarer Programmführerkanal", "Chaîne du guide indisponible", "Canal de la guía no disponible", "قناة الدليل غير متاحة", "ערוץ מדריך לא זמין"],
