@@ -190,7 +190,7 @@ export function subtitleTrackLabels(movie: Pick<LibraryMovie, 'versions' | 'vers
   }
   const labels = new Map<number, TrackLabel>();
   for (const { value, label, subtitle, title, language, shared, note } of mediaTrackGroups([...tracks.values()])[0]?.rows ?? []) {
-    labels.set(value, { label, subtitle, language, title, shared, note });
+    labels.set(value, { label, subtitle, language, title, ...(shared && { shared, note }) });
   }
   return labels;
 }
@@ -287,7 +287,7 @@ export function audioTrackLabels(tracks: readonly SourceAudioTrack[], edition?: 
   for (const [ordinal, { value, label, subtitle, shared, note }] of rows.entries()) {
     // Let the decoder supply its own title when the server only knows the codec.
     const track = audio[ordinal]!;
-    if (track.language) labels.set(value, { label, subtitle, shared, note });
+    if (track.language) labels.set(value, { label, subtitle, ...(shared && { shared, note }) });
     else if (track.title) labels.set(value, { label });
   }
   return labels;

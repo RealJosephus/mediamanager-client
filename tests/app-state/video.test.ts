@@ -169,14 +169,18 @@ test('track labels localize server defaults without losing named editions', asyn
   });
   assert.deepEqual(longList!.choices.map(row => row.value), [-2, -1, 17, 16, 10, 11, 12, 13, 14, 15]);
   assert.deepEqual(longList!.rows.map(row => row.value), [10, 11, 12, 13, 14, 15, 16, 17]);
-  const labels = audioTrackLabels([{ index: 34 }, { index: 33 }, { index: 7 }], {
+  const edition = {
     ...feature.versions[0]!, tracks: [
       { ...audio, index: 33 }, { ...audio, index: 34, default: true }, { ...audio, index: 45 },
-      { kind: 'subtitle', index: 7, language: 'eng' },
+      { kind: 'subtitle' as const, index: 7, language: 'eng' },
     ],
-  });
+  };
+  // An unrecognized decoder track prevents advertising one format for the entire menu.
+  const labels = audioTrackLabels([{ index: 34 }, { index: 33 }, { index: 7 }], edition);
   assert.deepEqual([...labels.keys()], [34, 33]);
-  assert.deepEqual(labels.get(34), { label: '德语 · 轨道 34', subtitle: 'EAC3 · 5.1 · 默认', shared: 'EAC3 · 5.1', note: '默认' });
+  assert.deepEqual(labels.get(34), { label: '德语 · 轨道 34', subtitle: 'EAC3 · 5.1 · 默认' });
+  const known = audioTrackLabels([{ index: 34 }, { index: 33 }], edition);
+  assert.deepEqual(known.get(34), { label: '德语 · 轨道 34', subtitle: 'EAC3 · 5.1 · 默认', shared: 'EAC3 · 5.1', note: '默认' });
   assert.equal(describeTrack({ ...audio, title: 'German Commentary' }).label, '德语 · German Commentary');
   assert.deepEqual(describeTrack({ kind: 'audio', index: 1, codec: 'aac', channelLayout: 'stereo' }),
     { label: 'AAC · 2 声道', detail: '' });
