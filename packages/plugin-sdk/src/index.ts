@@ -713,6 +713,7 @@ export interface SourceAdminActionResult {
   readonly secret?: string;
   /** Stable contract term. The host retains the plugin message for unknown terms. */
   readonly messageCode?: string;
+  /** Set false if success makes an immediate refresh impossible, such as a server shutdown. */
   readonly refresh?: boolean;
 }
 

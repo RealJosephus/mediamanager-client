@@ -209,9 +209,10 @@ test('upstream source plays real media and persists per-account sessions', { tim
       async fetch(input, options) {
         const url = new URL(input);
         assert.equal(url.origin, root.origin);
-        assert.doesNotMatch(url.pathname, /\/Storage\//i);
+        const path = url.pathname.replace(/(\/Auth\/Keys)\/.+$/i, '$1/[redacted]');
+        assert.doesNotMatch(path, /\/Storage\//i);
         const response = await fetch(url, options);
-        child.diagnostic([options.method ?? 'GET', url.pathname, response.status].join(' '));
+        child.diagnostic([options.method ?? 'GET', path, response.status].join(' '));
         return response;
       },
     };

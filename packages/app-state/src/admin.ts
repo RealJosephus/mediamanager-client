@@ -157,7 +157,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       if (token !== lifetime.current) return;
       setResult(outcome);
       if (outcome.outcome === 'blocked' && outcome.refresh) await reconcile(snapshot, retained);
-      else if (outcome.outcome === 'completed') {
+      else if (outcome.outcome === 'completed' && outcome.refresh !== false) {
         try {
           const next = await host.loadAdminView(slotId, currentPage, presentation);
           if (token === lifetime.current) refresh(snapshot, retained, next, false);

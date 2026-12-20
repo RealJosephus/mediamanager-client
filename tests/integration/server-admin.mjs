@@ -18,6 +18,9 @@ export async function verifyAccountOperations(session, address, connect, kind) {
     const result = await session.performAdminAction(id, fields, state.baselineSnapshot);
     assert.equal(result.outcome, 'completed', result.message);
   }
+  const overview = await view('system');
+  assert.ok(String(overview.values.server).includes(session.serverId), 'The dashboard must belong to this server');
+  assert.ok((await view('activity')).schema.sections[0].fields.length > 0);
   for (const page of ['sessions', 'devices']) {
     const clients = await view(page);
     assert.ok(clients.schema.sections.some(section => section.fields.some(field =>

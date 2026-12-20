@@ -329,6 +329,55 @@ test('server settings preserve the live repository list and prohibit bypassing t
   assert.deepEqual(config, { ServerName: 'Family', PluginRepositories: [{ Name: 'New' }] });
 });
 
+test('system controls recheck elevation and identity, skip refresh after a stop and page the activity feed', async () => {
+  const info = { Id: 'one', ServerName: 'Media', CanSelfRestart: true, HasPendingRestart: true, ProgramDataPath: '/config' };
+  let allowed = true, status = 200;
+  const writes: string[] = [];
+  const session = adminOperations(async (path, init) => {
+    if (path === 'System/Info') return Response.json(info);
+    if (path === 'System/Info/Storage') {
+      if (status !== 200) throw Object.assign(Error('request'), { status });
+      return Response.json({ Libraries: [{ Name: 'Movies', Folders: [{ Path: '/films', FreeSpace: 1024, UsedSpace: 0 }] }] });
+    }
+    if (path.startsWith('System/ActivityLog/Entries?')) {
+      if (!allowed) throw Error('forbidden');
+      const start = Number(new URL(path, address).searchParams.get('StartIndex'));
+      return Response.json({ Items: [{ Name: 'Login ' + start, Severity: 'Information', Date: '2021-01-02', Private: 'ignored' }], TotalRecordCount: 2 });
+    }
+    writes.push(init?.method + ' ' + path);
+    return new Response(null, { status: 204 });
+  }, address);
+  const events = await session.loadAdminState('activity');
+  assert.ok(validateUiSchema(events.schema).valid);
+  assert.equal(events.values['event:0'], 'Login 0');
+  assert.doesNotMatch(JSON.stringify(events), /ignored/);
+  const more = await session.loadAdminState(events.pages![0]!.value);
+  assert.equal(more.values['event:0'], 'Login 1');
+  assert.equal(more.pages?.length, 0);
+  const view = await session.loadAdminState('system');
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.equal(view.values['storage:0'], '/config');
+  assert.match(String(view.values['storage:1']), /1 KiB/);
+  const run = (id: string) => session.performAdminAction(id, {}, view.baselineSnapshot);
+  allowed = false;
+  await assert.rejects(run('restart'), /forbidden/);
+  allowed = true;
+  info.Id = 'two';
+  await assert.rejects(run('shutdown'), /configuration-changed/);
+  info.Id = 'one';
+  info.CanSelfRestart = false;
+  await assert.rejects(run('restart'), /forbidden/);
+  assert.deepEqual(writes, []);
+  info.CanSelfRestart = true;
+  assert.equal((await run('restart')).refresh, false);
+  assert.equal((await run('shutdown')).refresh, false);
+  assert.deepEqual(writes, ['POST System/Restart', 'POST System/Shutdown']);
+  status = 404;
+  assert.equal((await session.loadAdminState('system')).values['storage:0'], '/config');
+  status = 403;
+  await assert.rejects(session.loadAdminState('system'), /request/);
+});
+
 test('device administration scopes revocation to one exact device and preserves the current connection', async () => {
   const receiver = { Id: 'desk & office', Name: 'Office', LastUserId: id };
   const writes: string[] = [];

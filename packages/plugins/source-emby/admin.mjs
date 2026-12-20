@@ -99,8 +99,8 @@ function options(pages) {
 /** @typedef {Required<Pick<SourceSession, 'loadAdminState' | 'saveAdminState' | 'performAdminAction' | 'browseAdminDirectory'>>} Admin */
 /** @param {Request} request @param {string} userId @param {string} serverId @param {string} locale @param {string} root @param {string} [deviceId] @returns {Admin} */
 export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
-  const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, backups: 'none', postDeletes: true, initialPassword: false });
-  const sharedPages = settingsPages().filter(page => ['users', 'libraries', 'sessions', 'devices', 'keys', 'tasks', 'server', 'network', 'LiveTv', 'Branding'].includes(page.value));
+  const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, storageInfo: false, backups: 'none', postDeletes: true, initialPassword: false });
+  const sharedPages = settingsPages().filter(page => ['system', 'activity', 'users', 'libraries', 'sessions', 'devices', 'keys', 'tasks', 'server', 'network', 'LiveTv', 'Branding'].includes(page.value));
   /** @type {SourceAdminState | undefined} */
   let settings;
   let clientLocale = /^[a-z\d-]{1,48}$/i.test(locale) ? locale : 'en-US';
@@ -278,7 +278,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         tr = localize(adminLabels, clientLocale);
       }
       if (page === undefined) return publish(await index());
-      if (sharedPages.some(item => item.value === page) || page.startsWith('user:') || page.startsWith('task:') || page.startsWith('library:')) {
+      if (sharedPages.some(item => item.value === page) || page.startsWith('activity:') || page.startsWith('user:') || page.startsWith('task:') || page.startsWith('library:')) {
         return publish(await shared.loadAdminState(page), undefined, true);
       }
       const target = pages.get(page);
