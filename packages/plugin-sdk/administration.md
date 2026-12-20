@@ -1,0 +1,54 @@
+# Administration in a source plugin
+
+The Web, desktop, mobile and TV clients use the same [source session contract](src/index.ts) and [administration state](../app-state/src/admin.ts). Provide the server protocol in your source plugin. The host manages page navigation, draft edits, confirmation and rendering.
+
+## Expose a page
+
+Declare `declarativeAdmin` in the manifest's `sourceCapabilities`. Implement `loadAdminState` only on sessions authorized to administer this server. For an administrator API key, set `accountKind` to `'admin-api-key'` and `playable` to `false`. Check authorization when restoring the session and before sensitive operations. The server must authorize each request.
+
+The host first calls `loadAdminState(undefined, presentation, uiLocale, formats)`. Subsequent calls pass a page identifier from the previous view's `pages`. Treat that identifier as input and verify access again. Keep provider IDs, server URLs and credentials out of page identifiers. The host can request `'form'` on platforms without an HTML editor.
+
+A read-only screen can return the following value from an authenticated operation. Here `serverName` is the current server's name and `title` and `nameLabel` are localized strings supplied by the plugin.
+
+```ts
+const state: SourceAdminState = {
+  schema: {
+    version: 1,
+    sections: [{
+      id: 'identity',
+      title,
+      fields: [{ id: 'name', kind: 'status-card', label: nameLabel }]
+    }]
+  },
+  values: { name: serverName },
+  baselineSnapshot: { page: 'identity' }
+}
+```
+
+Use the requested interface locale for labels and confirmations. `formats.formatLocale` and `formats.hourCycle` control localized numbers and times. Keep protocol values in their original representation for comparisons. Insert server names and user data after translation. Use stable, unique field IDs across sections.
+
+## Edit settings and perform actions
+
+| Operation | Plugin behavior |
+| --- | --- |
+| Save fields | List writable input IDs in `editableFields`. Implement `saveAdminState(changes, baselineSnapshot)` and return a freshly read `SourceAdminState`. Protect fields the server cannot round-trip with `asymmetricProtectedFields`. |
+| Execute a command | Place a `danger-action` with a localized `confirmMessage` in the section containing its inputs. Implement `performAdminAction(actionId, values, baselineSnapshot)`. The host passes the visible, enabled action inputs in that section. Return `outcome` and a user-facing `message`. The client reloads after completion unless `refresh` is false, for example after shutdown. |
+| Browse a server directory | Implement `browseAdminDirectory(baseline, fieldId, parent)` for a `directory-picker`. Return an array of label and value pairs. An absent parent requests roots. The host limits subsequent requests to options already listed for that field and revision. Verify the server-side authorization of each path. |
+
+Each loaded view replaces the previous revision for its connection. The host keeps `baselineSnapshot` out of the rendered view and sends it back on the next operation. It crosses the plugin boundary. Keep credentials and unredacted source records in the session and use opaque references for those records. Reject stale references with `Error('configuration-changed')`.
+
+Before a write, validate the target, field names and values against the latest server state. Preserve unrelated properties on endpoints that replace an entire object. Re-read the result to check that the requested change took effect. Consume the grant before issuing a non-idempotent request. A lost response can mean the server has already applied the command.
+
+Never return credentials in status cards, messages, diagnostics or defaults. For a confirmed one-time disclosure, use `SourceAdminActionResult.secret`. The host dismisses the disclosure on navigation and after one minute. Use `secret` input fields for write-only values.
+
+## Serve a legacy configuration document
+
+Use `document` for an HTML configuration page and return a schema-based alternative when `presentation` is `'form'`. The isolated frame receives no administrator token. Its adapter uses a message channel to read configuration, request a save, or load a stylesheet or script. The host confirms saves.
+
+If the page needs resources, implement `readAdminResource(baseline, reference, kind)`. Check the current plugin owner, exact resource grant, origin, path and MIME type. Reject ambiguous names. Bundle the controller with its dependencies in a single module. The client cannot resolve arbitrary imports from the server or expose native APIs to the frame.
+
+## Examples and verification
+
+- [Shared source operations](../plugins/media-browser-admin.mjs) implement configuration merge, registered controller loading and administrator-key restoration.
+- [Live TV sources](../plugins/media-browser-live.mjs) keep subscription URLs private. [Channel mappings](../plugins/media-browser-mappings.mjs) demonstrate a command where repeating a successful assignment could undo it.
+- [Administration tests](../../tests/plugins/server-admin.test.ts) exercise stale views, grant checks and interrupted writes. [Real server tests](../../tests/integration/server-admin.mjs) read back changes from isolated instances.
