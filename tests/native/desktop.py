@@ -100,6 +100,12 @@ class Page(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if self.path in ["/entered-fullscreen", "/left-fullscreen"]:
+            self.server.display_events[self.path].set()
+            self.send_response(204)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
         if self.path in ["/start", "/child", "/mm-control.js", "/mm-advert.js"]:
             self.server.agents.append(self.headers.get("User-Agent", ""))
             self.server.languages.append(self.headers.get("Accept-Language", ""))
@@ -181,6 +187,11 @@ class Page(BaseHTTPRequestHandler):
                 const full = document.createElement('button');
                 full.textContent = 'Fullscreen';
                 full.style.cssText = 'position:fixed;bottom:0;left:0;width:120px;height:60px;background:#1428f0;color:white';
+                full.onmouseenter = () => { full.style.background = '#1446f0'; };
+                full.onmouseleave = () => { full.style.background = '#1428f0'; };
+                document.addEventListener('onfullscreenchange' in document ? 'fullscreenchange' : 'webkitfullscreenchange', () => {
+                    fetch((document.fullscreenElement || document.webkitFullscreenElement) ? '/entered-fullscreen' : '/left-fullscreen');
+                });
                 full.onclick = () => {
                     if (document.fullscreenElement || document.webkitFullscreenElement)
                         (document.exitFullscreen || document.webkitExitFullscreen).call(document);
@@ -227,6 +238,7 @@ def exercise_workspace():
         server.languages = []
         server.filtered = False
         server.first = Event()
+        server.display_events = {name: Event() for name in ("/entered-fullscreen", "/left-fullscreen")}
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             # Use a local list on both visits. The default subscription should
@@ -250,16 +262,21 @@ def exercise_workspace():
             wait_for("Isolated WebKitGTK page did not render", green_pixel)
             command("xdotool", "windowsize", "--sync", window, "860", "510")
             wait_for("Child view did not resize with the workspace", lambda: geometry()[2:] == (860, 510) and green_pixel())
-            def toggle_page():
+            def toggle_page(event):
                 # The host can report its new geometry while WebKit is still displaying
                 # the previous frame. Wait for the button at the resized bottom edge.
-                def at_bottom():
+                def at_bottom(hovered=False):
                     x, y, _, h = geometry()
                     r, g, b = ImageGrab.grab().getpixel((x + 12, y + h - 12))[:3]
-                    return r < 50 and g < 75 and b > 200
+                    return r < 50 and g < 75 and b > 200 and (not hovered or g > 55)
                 wait_for("Page fullscreen button did not follow the host size", at_bottom)
                 x, y, _, h = geometry()
-                command("xdotool", "mousemove", str(x + 76), str(y + h - 26), "click", "1")
+                # GTK can paint the resized widget before WebKit has updated
+                # the hit target. Confirm the page received the pointer first.
+                command("xdotool", "mousemove", str(x + 76), str(y + h - 26))
+                wait_for("WebKit did not target the fullscreen button", lambda: at_bottom(hovered=True))
+                command("xdotool", "click", "1")
+                wait_for("WebKit did not signal " + event, server.display_events[event].is_set)
 
             def browser_fullscreen():
                 if "_NET_WM_STATE_FULLSCREEN" not in command("xprop", "-id", window, "_NET_WM_STATE"):
@@ -268,9 +285,9 @@ def exercise_workspace():
                 top = ImageGrab.grab().getpixel((x + w // 2, y + 8))[:3]
                 return top[1] > 170 and max(top[0], top[2]) < 65
 
-            toggle_page()
+            toggle_page("/entered-fullscreen")
             wait_for("Page fullscreen left an inset or failed to resize the host", browser_fullscreen)
-            toggle_page()
+            toggle_page("/left-fullscreen")
             wait_for("Page fullscreen failed to restore the prior host size",
                      lambda: geometry()[2:] == (860, 510) and green_pixel())
             x, y, w, h = geometry()
