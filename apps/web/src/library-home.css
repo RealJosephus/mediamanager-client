@@ -445,7 +445,7 @@ dialog.modal.home-settings[open] { display: flex; flex-direction: column; }
 @container catalog-card (width < 310px) {
   .catalog-grid [data-shape=list] .card-art { width: calc(76px - var(--user-cards-size-adjust, 0) * 12px); }
 }
-:is(.home-strip, .catalog-grid):has(.media-card[data-shape=list] .server-badge[data-stacked]) .media-card[data-shape=list] .card-art {
+:is(.home-strip, .catalog-grid:not([data-queue])):has(.media-card[data-shape=list] .server-badge[data-stacked]) .media-card[data-shape=list] .card-art {
   width: 116px;
 }
 :is(.catalog-grid, .catalog-grid > [data-card])[data-shape] > .media-card[data-shape=list] .card-link { gap: var(--mm-space-md); }
@@ -928,11 +928,30 @@ dialog.modal.home-settings[open][data-short] {
 :is(.catalog-tabs, .scope-chips).rail-track[data-feather] { --fade: 24px; }
 .discovery-view > .catalog-grid { margin-block: var(--panel-gap); }
 .discovery-view > .catalog-grid[data-queue] {
+  --queue-cover: clamp(88px, 34%, 160px);
   margin-block: var(--mm-space-md); gap: var(--mm-space-lg);
 }
-.catalog-grid[data-queue] .media-card[data-shape=list] .card-art { width: clamp(88px, 34%, 160px); }
+.catalog-grid[data-queue] .media-card[data-shape=list] .card-link > .card-art { width: var(--queue-cover); }
+.catalog-grid[data-queue] .media-card:has(> .queue-play) {
+  display: flex; align-items: center; gap: var(--mm-space-md);
+}
+.queue-play {
+  flex: 0 0 var(--queue-cover); min-width: 0; border-radius: var(--mm-radius-md);
+  -webkit-touch-callout: none; user-select: none;
+}
+.catalog-grid[data-queue] .media-card .queue-play > .card-art { width: 100%; }
+.queue-play .card-art > .icon, .queue-play:has(.catalog-pending) .queue-play-mark { display: none; }
+.queue-play-mark {
+  position: absolute; display: grid; place-items: center; width: 30px; height: 30px;
+  background: rgb(10 10 12 / 60%); color: white; border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 24%); pointer-events: none;
+}
+.queue-play-mark svg { transform: translateX(1px); }
+.queue-play:is(:active, :focus-visible) .queue-play-mark { color: #141416; background: white; }
+.queue-play + .card-link { align-self: stretch; min-height: 44px; margin-inline-end: 34px; }
 .catalog-grid[data-queue] .card-caption { gap: 3px; font-size: 15px; font-weight: 550; }
-.catalog-grid[data-queue] .media-card:has(.card-actions) .card-caption { padding-inline-end: 34px; }
+.catalog-grid[data-queue] .media-card:has(.card-actions) .card-caption { padding-inline-end: 0; }
+.catalog-grid[data-queue] .media-card:has(.card-actions) .card-art + .card-caption { padding-inline-end: 34px; }
 .catalog-grid[data-queue] .media-card > .card-actions {
   inset-inline-end: -10px; min-width: 44px; min-height: 44px;
 }

@@ -11,7 +11,7 @@ import type {
   SourceCardShape, SourceHomeView, SourceItemRefreshRequest, SourceLibrarySort,
   SourceLibraryTab, SourceLibraryView, SourceMediaCard, SourceRefreshMode,
 } from '@mediamanager/plugin-sdk';
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { FolioSymbol } from './brand';
 import { EmptyState } from './empty-state';
@@ -117,7 +117,8 @@ export function useCatalogPending(busy: boolean) {
   const t = useMessages();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   function opening(button: HTMLButtonElement | null) {
-    setAnchor(button?.querySelector<HTMLElement>('.card-art, .episode-image, .tile-icon-box') ?? null);
+    setAnchor(button?.querySelector<HTMLElement>('.card-art, .episode-image, .tile-icon-box') ??
+      button?.closest('.media-card')?.querySelector<HTMLElement>('.queue-play .card-art') ?? null);
   }
   useLayoutEffect(() => {
     if (!busy && anchor) setAnchor(null);
@@ -204,6 +205,7 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
   const title = seasonOf || heading;
   const year = card.year && card.endYear && card.endYear > card.year ? card.year + '–' + card.endYear : card.year;
   const queue = layout === 'queue';
+  const playCover = queue && film && card.playable;
   const resumeTime = resume || queue ? remainingTime(card) ??
     (!card.duration && card.position > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(card.position) }) : undefined) : undefined;
   const rowTime = queue && (resumeTime || (card.duration > 0 && formatPlaybackTime(card.duration)));
@@ -222,6 +224,21 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
     press.current = undefined;
   }
   useEffect(() => cancelPress, []);
+  function beginPress(event: PointerEvent<HTMLButtonElement>) {
+    cancelPress();
+    if (!options || busy || !event.isPrimary || event.pointerType !== 'touch') return;
+    const { clientX: x, clientY: y } = event;
+    press.current = { x, y, timer: window.setTimeout(() => {
+      if (trigger.current?.disabled || !trigger.current?.getClientRects().length) return;
+      held.current = true;
+      show({ x, y });
+    }, 550) };
+  }
+  function movePress(event: PointerEvent<HTMLButtonElement>) {
+    const start = press.current;
+    if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 9) cancelPress();
+  }
+  const pressEvents = { onPointerDown: beginPress, onPointerMove: movePress, onPointerUp: cancelPress, onPointerCancel: cancelPress };
   function show(at?: { x: number; y: number }) {
     cancelPress();
     setPoint(at); setError(false); setDialog('actions');
@@ -254,6 +271,14 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
     } catch { setError(true); setDialog('actions'); }
     finally { setSaving(false); }
   }
+  const cover = !compact && <CardArtwork url={broken === url ? undefined : url} backdrop={mixedResults} fail={() => setBroken(url)}
+    progress={progress} badge={badge || undefined} fallback={icon}>
+    <CardFlag played={progress > 0 ? undefined : card.played} unplayedCount={unplayed} />
+    {containerLabel && url && url !== broken && shape !== 'list' &&
+      <span className="card-flag search-kind" aria-hidden="true" title={containerLabel}><Icon name={icon} size={15} /></span>}
+    {timeOnArt && <span className="resume-caption">{resumeTime}</span>}
+    {playCover && <span className="queue-play-mark"><Icon name="play" size={16} /></span>}
+  </CardArtwork>;
   return <article className="media-card" data-shape={shape} data-compact={compact || undefined} data-menu-open={!!dialog || undefined}
     data-kind={card.kind} data-tile={tile || undefined}
     data-stacked-caption={!compact && !tile && !resume && card.kind !== 'episode' && shape !== 'list' || undefined}
@@ -286,33 +311,17 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
       event.preventDefault();
       show();
     }}>
+    {playCover && <button className="queue-play" type="button" disabled={busy || saving}
+      aria-label={t(resumeTime ? 'library:resume' : 'common:play') + ' · ' + actionTitle}
+      aria-description={badge ? badge.title : undefined} {...pressEvents} onClick={() => activate('play')}>
+      {cover}
+    </button>}
     <button className={compact ? 'card-link mm-tile' : 'card-link'} data-item-key={cardKey(entry)} data-slide={card.kind === 'photo' ? cardKey(entry) : undefined} type="button" ref={trigger} disabled={busy}
       aria-label={timeOnArt ? [title, [context, resumeTime].filter(Boolean).join(' · ')].join(' ') : undefined}
       aria-description={badge ? badge.title : undefined}
       onFocus={() => preview?.(entry)} onBlur={() => preview?.()}
-      onPointerDown={event => {
-        cancelPress();
-        if (!options || busy || !event.isPrimary || event.pointerType !== 'touch') return;
-        const { clientX: x, clientY: y } = event;
-        press.current = { x, y, timer: window.setTimeout(() => {
-          if (trigger.current?.disabled || !trigger.current?.getClientRects().length) return;
-          held.current = true;
-          show({ x, y });
-        }, 550) };
-      }}
-      onPointerMove={event => {
-        const start = press.current;
-        if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 9) cancelPress();
-      }}
-      onPointerUp={cancelPress} onPointerCancel={cancelPress} onClick={() => activate('open')}>
-      {!compact && <CardArtwork url={broken === url ? undefined : url} backdrop={mixedResults} fail={() => setBroken(url)}
-        progress={progress} badge={badge || undefined}
-        fallback={icon}>
-        <CardFlag played={progress > 0 ? undefined : card.played} unplayedCount={unplayed} />
-        {containerLabel && url && url !== broken && shape !== 'list' &&
-          <span className="card-flag search-kind" aria-hidden="true" title={containerLabel}><Icon name={icon} size={15} /></span>}
-        {timeOnArt && <span className="resume-caption">{resumeTime}</span>}
-      </CardArtwork>}
+      {...pressEvents} onClick={() => activate('open')}>
+      {!playCover && cover}
       {compact && <span className="tile-icon-box">
         <Icon name={icon} size={18} />
         {badge && <SourceBadge badge={badge} compact />}

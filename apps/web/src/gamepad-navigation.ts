@@ -41,17 +41,17 @@ export function focusAndReveal(node: HTMLElement) {
 export function revealFocused(node: HTMLElement) {
   if (document.activeElement === node) {
     const card = node.matches('.card-actions') && node.closest<HTMLElement>('.catalog-grid .media-card');
-    const row = node.closest<HTMLElement>('.media-file-row, .catalog-notice');
+    const row = node.closest<HTMLElement>('.media-file-row, .catalog-notice, [data-queue] .media-card');
     (card || (row && row.offsetHeight <= innerHeight / 2 ? row : node)).scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 }
 
 function measure(node: HTMLElement) {
   const rect = node.getBoundingClientRect();
-  // Align both actions to the same row even when a wrapped title makes Play much taller than Remove.
-  const file = node.closest('.media-file-row');
-  if (file) {
-    const row = file.getBoundingClientRect();
+  // Align adjacent actions to the same row even when a wrapped title is taller than its thumbnail.
+  const split = node.closest('.media-file-row, [data-queue] .media-card');
+  if (split) {
+    const row = split.getBoundingClientRect();
     const icon = node.querySelector('.play-disc, .local-file-thumb')?.getBoundingClientRect() ?? rect;
     return { node, left: icon.left, width: icon.width, top: row.top, height: row.height };
   }
@@ -72,7 +72,7 @@ function move(root: HTMLElement, from: HTMLElement, direction: Direction, select
 }
 
 const arrows: Record<string, Direction> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
-const gridEntries = '.card-link, .detail-term, .season-card, .media-file-row > button, [data-choice-grid] button';
+const gridEntries = '.card-link, .queue-play, .detail-term, .season-card, .media-file-row > button, [data-choice-grid] button';
 
 export function moveInGrid(event: ReactKeyboardEvent<HTMLElement>) {
   const root = event.currentTarget, from = event.target;

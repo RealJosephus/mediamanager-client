@@ -80,6 +80,10 @@ function useGridViewport(grid: RefObject<HTMLElement | null>, active: boolean, s
       const height = container?.clientHeight ?? Math.round(visibleHeight(window));
       const covered = sheet ? 0 : Math.max(0, innerHeight - height);
       const pinned = docked ?? (!!shell && shell.hasAttribute('data-pinned'));
+      // Hand focus to the same title before rotation removes its mobile play button.
+      if (width >= breakpoints.medium && grid.current?.hasAttribute('data-queue')) {
+        grid.current.querySelector<HTMLButtonElement>('.queue-play:focus + .card-link')?.focus({ preventScroll: true });
+      }
       measure(last => last.width === width && last.height === height && last.covered === covered && last.pinned === pinned
         ? last : { width, height, covered, pinned });
     };
@@ -117,7 +121,7 @@ function useGridFocus(grid: RefObject<HTMLElement | null>, layout: object, actio
   useLayoutEffect(() => {
     const active = document.activeElement;
     if (!(active instanceof HTMLElement)) return;
-    const card = grid.current?.contains(active) && active.matches('.card-link, .card-actions');
+    const card = grid.current?.contains(active) && active.matches('.card-link, .card-actions, .queue-play');
     if (!card && active !== action.current && active !== recovery?.current) return;
     return revealGridItem(active);
   }, [grid, layout, action, recovery]);

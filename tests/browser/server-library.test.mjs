@@ -2222,15 +2222,22 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       const card = link.closest('.media-card');
       const box = selector => card.querySelector(selector).getBoundingClientRect();
       const art = box('.card-art'), title = box('.card-caption > bdi'), episode = box('.queue-context');
-      const meta = box('.queue-meta'), menu = box('.card-actions');
-      return document.activeElement === link && art.right < title.left && title.bottom <= episode.top &&
+      const meta = box('.queue-meta'), menu = box('.card-actions'), play = box('.queue-play');
+      return document.activeElement === link && play.width >= 44 && play.height >= 44 &&
+        play.right < title.left && art.right < title.left && title.bottom <= episode.top &&
         episode.bottom <= meta.top && menu.width >= 44 && menu.height >= 44 && menu.right <= innerWidth &&
-        meta.right <= menu.left + 1 && card.scrollWidth <= innerWidth;
+        link.getBoundingClientRect().right <= menu.left + 1 && meta.right <= menu.left + 1 && card.scrollWidth <= innerWidth;
     }), 'Next up preserves focus and separates the series, episode and time at ' + width);
     assert.match(await nextCard.locator('.queue-meta').innerText(), /S1E3/);
   }
+  await nextCard.press('ArrowLeft');
+  assert.match(await page.locator('.queue-play:focus').getAttribute('aria-label'), /Starlight.*Drift/);
+  await page.keyboard.press('ArrowRight');
+  assert.ok(await nextCard.evaluate(link => link === document.activeElement));
+  await nextCard.press('ArrowLeft');
   await page.setViewportSize(desktop);
   await nextCard.locator('.episode-caption').waitFor();
+  assert.ok(await nextCard.evaluate(link => link === document.activeElement), 'Rotation keeps focus on the same episode');
   await nextCard.locator('.card-art').click({ button: 'right', position: { x: 18, y: 22 } });
   await cardMenu.getByRole('button', { name: 'Play', exact: true }).waitFor();
   await page.keyboard.press('Escape');
@@ -2517,8 +2524,8 @@ async function playFromLibrary(t, engine, format) {
     await videoBack(page).click();
     await page.getByRole('button', { name: 'Back to movies' }).click();
   }
-  async function resumeMovie() {
-    await resume.click();
+  async function resumeMovie(button = resume) {
+    await button.click();
     const gesture = page.getByText('Press play to start the movie.');
     await pause.or(gesture).first().waitFor();
     if (await gesture.isVisible()) await resume.click();
@@ -2720,8 +2727,15 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('heading', { name: 'Continue watching' }).waitFor();
   const continuing = libraryCard(page, 'Film 41');
   assert.match(await continuing.locator('.resume-caption').innerText(), /Resume at 0:/);
-  await continuing.click();
-  await resumeMovie();
+  if (engine === chromium && format === webm) {
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await resumeMovie(page.getByRole('button', { name: 'Resume playback · Film 41', exact: true }));
+    await page.setViewportSize(viewport);
+  } else {
+    await continuing.click();
+    await resumeMovie();
+  }
   await slider.press('End');
   await page.getByRole('button', { name: 'Start playback', exact: true }).waitFor();
   assert.deepEqual(await page.getByRole('alert').allTextContents(), []);
