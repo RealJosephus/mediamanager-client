@@ -162,3 +162,58 @@ test('repository edits preserve server fields and never overwrite a newer list o
   assert.equal(writes, 1);
   assert.deepEqual(rows, [{ Name: 'Renamed', Url: 'https://one.example/index.json', Enabled: false, Extension: 42 }]);
 });
+
+test('library saves keep path permissions and unrelated option changes, and reject replaced libraries', async () => {
+  const folder = { Name: 'Home & Music', ItemId: id, Locations: ['/audio'], CollectionType: 'music',
+    LibraryOptions: { PathInfos: [{ Path: '/audio', Extension: 'preserve' }], EnableRealtimeMonitor: false, Age: 10 } };
+  let writes = 0;
+  const session = adminOperations(async (path, init) => {
+    if (path === 'Library/VirtualFolders') return Response.json([folder]);
+    assert.equal(path, 'Library/VirtualFolders/LibraryOptions');
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.Id, id);
+    folder.LibraryOptions = body.LibraryOptions;
+    writes++;
+    return new Response(null, { status: 204 });
+  }, address);
+  const index = await session.loadAdminState('libraries');
+  assert.ok(validateUiSchema(index.schema).valid);
+  const view = await session.loadAdminState(index.pages![0]!.value);
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.deepEqual(view.editableFields, ['options.EnableRealtimeMonitor', 'options.Age']);
+  await assert.rejects(session.saveAdminState({ 'options.PathInfos': '[]' }, view.baselineSnapshot), /forbidden/);
+  folder.LibraryOptions.Age++;
+  const saved = await session.saveAdminState({ 'options.EnableRealtimeMonitor': true }, view.baselineSnapshot);
+  assert.deepEqual(folder.LibraryOptions, { PathInfos: [{ Path: '/audio', Extension: 'preserve' }], EnableRealtimeMonitor: true, Age: 11 });
+  await assert.rejects(session.saveAdminState({ 'options.Age': 42 }, view.baselineSnapshot), /configuration-changed/);
+  folder.ItemId = 'c'.repeat(32);
+  await assert.rejects(session.saveAdminState({ 'options.Age': 42 }, saved.baselineSnapshot), /configuration-changed/);
+  await assert.rejects(session.performAdminAction('removeLibrary:0', {}, index.baselineSnapshot), /configuration-changed/);
+  assert.equal(writes, 1);
+});
+
+test('Emby media folder actions require the active directory grant and use the advertised virtual folder identity', async () => {
+  const folder = { Name: 'Home & Music', Id: '12', Locations: ['/audio'] };
+  const writes: string[] = [];
+  const session = embyAdmin(async (path, options) => {
+    if (path === 'Users/' + id) return Response.json({ Id: id, ServerId: 'server', Policy: { IsAdministrator: true } });
+    if (path === 'Environment/Drives') return Response.json([{ Type: 'Directory', Path: '/new', Name: 'New' }]);
+    if (path === 'Library/VirtualFolders') return Response.json([folder]);
+    assert.equal(options?.method, 'POST');
+    if (options?.body) assert.deepEqual(JSON.parse(String(options.body)), { Name: folder.Name, Id: '12', PathInfo: { Path: '/new' } });
+    writes.push(path);
+    return new Response(null, { status: 204 });
+  }, id, 'server', 'en-US', address + '/emby/');
+  const index = await session.loadAdminState('libraries');
+  const page = index.pages![0]!.value;
+  const view = await session.loadAdminState(page);
+  const add = (libraryPath: string) => session.performAdminAction('addPath', { libraryPath, scanAfterAdd: false }, view.baselineSnapshot);
+  await assert.rejects(add('/new'), /forbidden/);
+  await session.browseAdminDirectory(view.baselineSnapshot, 'libraryPath');
+  await assert.rejects(add('/hidden'), /forbidden/);
+  await add('/new');
+  const latest = await session.loadAdminState(page);
+  await session.performAdminAction('removePath:0', {}, latest.baselineSnapshot);
+  assert.deepEqual(writes, ['Library/VirtualFolders/Paths?refreshLibrary=false',
+    'Library/VirtualFolders/Paths/Delete?name=Home+%26+Music&path=%2Faudio&refreshLibrary=true&Id=12']);
+});

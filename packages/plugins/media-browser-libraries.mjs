@@ -1,0 +1,189 @@
+// @ts-check
+import { action } from './media-browser-controls.mjs';
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
+/** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
+/** @typedef {Readonly<Record<string, unknown>>} Snapshot */
+/** @typedef {{ Name: string, Id?: string, ItemId?: string, Locations: string[], CollectionType?: string,
+ *   RefreshStatus?: string, RefreshProgress?: number, LibraryOptions?: Record<string, unknown> | null }} Folder */
+
+const endpoint = 'Library/VirtualFolders';
+const types = [
+  ['movies', 'Movies'], ['tvshows', 'Shows'], ['music', 'Music'], ['books', 'Books'],
+  ['musicvideos', 'Music videos'], ['homevideos', 'Home videos and photos'], ['mixed', 'Mixed content'],
+].map(([value = '', label = '']) => ({ value, label }));
+
+/** @param {Folder} folder */
+function identity(folder) {
+  return { name: folder.Name, id: folder.ItemId || folder.Id || null, type: folder.CollectionType ?? null };
+}
+
+/** @param {Folder} folder */
+function folderPage(folder) { return 'library:' + encodeURIComponent(folder.Name); }
+
+/** @param {unknown} name */
+function libraryName(name) {
+  if (typeof name !== 'string' || !name.trim() || name !== name.trim() || /[/\\\u0000-\u001f]/.test(name)
+    || name === '.' || name === '..') throw new Error('invalid-setting');
+  return name;
+}
+
+/** @param {Folder} folder */
+function paths(folder) {
+  const values = folder.LibraryOptions?.PathInfos;
+  if (!Array.isArray(values)) return folder.Locations;
+  return Array.from(new Set([...folder.Locations, ...values.flatMap(info =>
+    typeof info?.Path === 'string' && info.Path ? [info.Path] : [])]));
+}
+
+/**
+ * @param {import('./media-browser-admin.mjs').AdminRequest} request
+ * @param {(title: string, record: Record<string, unknown>, prefix: string, values: Record<string, unknown>) => Section} fields
+ * @param {boolean} postDeletes
+ */
+export function libraryAdmin(request, fields, postDeletes) {
+  /** @returns {Promise<Folder[]>} */
+  async function folders() {
+    const data = await (await request(endpoint)).json();
+    const rows = Array.isArray(data) ? data : data?.Items;
+    if (!Array.isArray(rows) || rows.some(row => typeof row?.Name !== 'string' || !row.Name.trim()
+      || !Array.isArray(row.Locations) || row.Locations.some((/** @type {unknown} */ path) => typeof path !== 'string' || !path))
+      || new Set(rows.map(row => row.Name)).size !== rows.length) throw new Error('response');
+    return rows;
+  }
+
+  /** @param {Folder[]} rows @returns {State} */
+  function index(rows) {
+    /** @type {Record<string, unknown>} */
+    const values = { libraryName: '', collection: 'movies', libraryPath: '', scanAfterCreate: true };
+    /** @type {Section[]} */
+    const sections = [
+      { id: 'scan', title: 'Library scans', fields: [
+        action('scanLibraries', 'Scan all libraries', 'Scan all media libraries on this server?'),
+      ] },
+      { id: 'createLibrary', title: 'Add a library', fields: [
+        { id: 'libraryName', kind: 'text', label: 'Library name', required: true },
+        { id: 'collection', kind: 'select', label: 'Content type', required: true, options: types },
+        { id: 'libraryPath', kind: 'directory-picker', label: 'Media folder', required: true },
+        { id: 'scanAfterCreate', kind: 'switch', label: 'Scan after adding' },
+        action('createLibrary', 'Add library', 'Create this library using the selected folder on the server?'),
+      ] },
+    ];
+    for (const [i, folder] of rows.entries()) {
+      values['locations:' + i] = paths(folder).join('\n') || 'No media folders';
+      values['rename:' + i] = folder.Name;
+      sections.push({ id: 'library:' + i, title: folder.Name, fields: [
+        { id: 'locations:' + i, kind: 'status-card', label: folder.CollectionType || 'Media folders' },
+        { id: 'rename:' + i, kind: 'text', label: 'Library name', required: true },
+        action('renameLibrary:' + i, 'Rename library', 'Rename ' + folder.Name + ' on the server?'),
+        action('removeLibrary:' + i, 'Remove library', 'Remove ' + folder.Name + ' and its library settings from the server?'),
+      ] });
+    }
+    return { schema: { version: 1, sections }, values, pages: rows.map(folder => ({ value: folderPage(folder), label: folder.Name })),
+      baselineSnapshot: { page: 'libraries', rows } };
+  }
+
+  /** @param {string} page @returns {Promise<State>} */
+  async function load(page) {
+    const rows = await folders();
+    if (page === 'libraries') return index(rows);
+    const folder = rows.find(row => folderPage(row) === page);
+    if (!folder) throw new Error('configuration-changed');
+    const target = identity(folder);
+    const locations = paths(folder);
+    const progress = typeof folder.RefreshProgress === 'number' ? ' ' + folder.RefreshProgress.toFixed(1) + '%' : '';
+    /** @type {Record<string, unknown>} */
+    const values = { scanStatus: (folder.RefreshStatus || 'Unknown') + progress, libraryPath: '', scanAfterAdd: true };
+    /** @type {Section[]} */
+    const sections = [{ id: 'status', title: folder.Name, fields: [
+      { id: 'scanStatus', kind: 'status-card', label: 'Scan status' },
+    ] }];
+    for (const [i, path] of locations.entries()) {
+      values['path:' + i] = path;
+      sections.push({ id: 'location:' + i, title: 'Media folder', fields: [
+        { id: 'path:' + i, kind: 'status-card', label: 'Path' },
+        action('removePath:' + i, 'Remove folder', 'Remove ' + path + ' from ' + folder.Name + '?'),
+      ] });
+    }
+    sections.push({ id: 'addPath', title: 'Add a media folder', fields: [
+      { id: 'libraryPath', kind: 'directory-picker', label: 'Media folder', required: true },
+      { id: 'scanAfterAdd', kind: 'switch', label: 'Scan after adding' },
+      action('addPath', 'Add folder', 'Add the selected folder to ' + folder.Name + '?'),
+    ] });
+    const record = folder.LibraryOptions ?? {};
+    // Paths have their own endpoints. A generic JSON editor must never bypass the directory grants.
+    const options = Object.fromEntries(Object.entries(record).filter(([name]) => !/^(?:pathinfos|paths|locations)$/i.test(name)));
+    const editableFields = [];
+    if (target.id && Object.keys(options).length) {
+      const section = fields('Library options', options, 'options.', values);
+      sections.push(section);
+      editableFields.push(...section.fields.map(field => field.id));
+    }
+    return { schema: { version: 1, sections }, values, editableFields,
+      baselineSnapshot: { page, record, target, locations } };
+  }
+
+  /** @param {string} tail @param {URLSearchParams} query */
+  async function remove(tail, query) {
+    await request(endpoint + tail + (postDeletes ? '/Delete?' : '?') + query, { method: postDeletes ? 'POST' : 'DELETE' });
+  }
+
+  /** @param {string} operation @param {Snapshot} inputs @param {Snapshot} baseline
+   * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
+  async function act(operation, inputs, baseline) {
+    const root = baseline.page === 'libraries';
+    if (root && operation === 'scanLibraries') {
+      await request('Library/Refresh', { method: 'POST' });
+      return { outcome: 'completed', message: 'Library scan requested.' };
+    }
+    const rows = await folders();
+    const path = inputs.libraryPath;
+    if (root && operation === 'createLibrary') {
+      const name = libraryName(inputs.libraryName), collectionType = inputs.collection;
+      if (typeof path !== 'string' || !path || typeof collectionType !== 'string'
+        || !types.some(type => type.value === collectionType)) throw new Error('invalid-setting');
+      if (rows.some(row => row.Name.toLowerCase() === name.toLowerCase())) throw new Error('configuration-changed');
+      const query = new URLSearchParams({ name, collectionType, refreshLibrary: String(inputs.scanAfterCreate === true) });
+      await request(endpoint + '?' + query, { method: 'POST', body: JSON.stringify({ LibraryOptions: { PathInfos: [{ Path: path }] } }) });
+    } else if (root && /^(rename|remove)Library:\d+$/.test(operation)) {
+      const index = Number(operation.split(':')[1]);
+      const prior = Array.isArray(baseline.rows) && baseline.rows[index];
+      if (!prior) throw new Error('forbidden');
+      const folder = rows.find(row => row.Name === prior.Name);
+      if (!folder || JSON.stringify(identity(folder)) !== JSON.stringify(identity(prior))
+        || JSON.stringify(paths(folder)) !== JSON.stringify(paths(prior))) throw new Error('configuration-changed');
+      const query = new URLSearchParams({ name: folder.Name, refreshLibrary: 'true' });
+      if (postDeletes && folder.Id) query.set('Id', folder.Id);
+      if (operation.startsWith('renameLibrary:')) {
+        const name = libraryName(inputs['rename:' + index]);
+        if (name === folder.Name || rows.some(row => row !== folder && row.Name.toLowerCase() === name.toLowerCase())) throw new Error('invalid-setting');
+        query.set('newName', name);
+        await request(endpoint + '/Name?' + query, { method: 'POST' });
+      } else await remove('', query);
+    } else if (!root && (operation === 'addPath' || /^removePath:\d+$/.test(operation))) {
+      const folder = rows.find(row => folderPage(row) === baseline.page);
+      if (!folder || JSON.stringify(identity(folder)) !== JSON.stringify(baseline.target)) throw new Error('configuration-changed');
+      const locations = paths(folder);
+      if (operation === 'addPath') {
+        if (typeof path !== 'string' || !path || locations.includes(path)) throw new Error('invalid-setting');
+        await request(endpoint + '/Paths?refreshLibrary=' + (inputs.scanAfterAdd === true), { method: 'POST',
+          body: JSON.stringify({ Name: folder.Name, ...(postDeletes && folder.Id && { Id: folder.Id }), PathInfo: { Path: path } }) });
+      } else {
+        const selected = Array.isArray(baseline.locations) && baseline.locations[Number(operation.split(':')[1])];
+        if (!selected || !locations.includes(selected)) throw new Error('configuration-changed');
+        const query = new URLSearchParams({ name: folder.Name, path: selected, refreshLibrary: 'true' });
+        if (postDeletes && folder.Id) query.set('Id', folder.Id);
+        await remove('/Paths', query);
+      }
+    } else throw new Error('forbidden');
+    return { outcome: 'completed', message: 'Library updated.' };
+  }
+
+  /** @param {Snapshot} before @param {Snapshot} latest @param {Snapshot} options */
+  async function save(before, latest, options) {
+    const target = /** @type {ReturnType<typeof identity>} */ (latest.target);
+    if (!target?.id || JSON.stringify(before.target) !== JSON.stringify(target)) throw new Error('configuration-changed');
+    await request(endpoint + '/LibraryOptions', { method: 'POST', body: JSON.stringify({ Id: target.id, LibraryOptions: options }) });
+  }
+
+  return { load, act, save, owns: (/** @type {string} */ page) => page === 'libraries' || page.startsWith('library:') };
+}

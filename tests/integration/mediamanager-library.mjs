@@ -654,6 +654,18 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       await act(current, 'repository:remove:' + index);
       assert.deepEqual((await view('repositories')).baselineSnapshot.rows, before.baselineSnapshot.rows);
     });
+    const libraries = await reopenedAdmin.loadAdminState('libraries');
+    const moviesPage = libraries.pages.find(page => page.label === 'Movies');
+    const library = await reopenedAdmin.loadAdminState(moviesPage.value);
+    assert.ok(validateUiSchema(library.schema).valid);
+    assert.equal(library.values['path:0'], media);
+    const option = 'options.EnableRealtimeMonitor';
+    assert.equal(library.values[option], false);
+    const monitored = await reopenedAdmin.saveAdminState({ [option]: true }, library.baselineSnapshot);
+    assert.equal(monitored.values[option], true);
+    const restoredFolder = await reopenedAdmin.saveAdminState({ [option]: false }, monitored.baselineSnapshot);
+    assert.equal(restoredFolder.values[option], false);
+    assert.deepEqual(restoredFolder.baselineSnapshot.record.PathInfos, library.baselineSnapshot.record.PathInfos);
     const accounts = await reopenedAdmin.loadAdminState('users');
     const accountPage = accounts.pages.find(page => page.label === 'Movie viewer');
     assert.ok(accountPage);

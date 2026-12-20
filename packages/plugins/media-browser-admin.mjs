@@ -1,5 +1,7 @@
 // @ts-check
-import { adminGuid, packageAdmin } from './media-browser-packages.mjs';
+import { adminGuid } from './media-browser-controls.mjs';
+import { libraryAdmin } from './media-browser-libraries.mjs';
+import { packageAdmin } from './media-browser-packages.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} AdminState */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} AdminField */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} AdminSection */
@@ -41,6 +43,7 @@ const configurationPages = new Map([
 export function settingsPages() {
   return [
     { value: 'users', label: 'User accounts', labelKey: 'server:users' },
+    { value: 'libraries', label: 'Media libraries' },
     { value: 'tasks', label: 'Scheduled tasks', labelKey: 'server:tasks' },
     { value: 'plugins', label: 'Server plugins', labelKey: 'server:plugins' },
     ...Array.from(configurationPages, ([value, option]) => ({ value, ...option })),
@@ -189,9 +192,10 @@ function taskLabel(key) {
 }
 
 /** @param {AdminRequest} request @param {string} root
- * @param {{ extension?: AdminExtension, backups?: 'required' | 'optional' | 'none', packages?: Parameters<typeof packageAdmin>[1] }} [options] */
-export function adminOperations(request, root, { extension, backups: backupSupport = 'optional', packages } = {}) {
+ * @param {{ extension?: AdminExtension, backups?: 'required' | 'optional' | 'none', packages?: Parameters<typeof packageAdmin>[1], postDeletes?: boolean }} [options] */
+export function adminOperations(request, root, { extension, backups: backupSupport = 'optional', packages, postDeletes = false } = {}) {
   const manager = packageAdmin(request, packages);
+  const libraries = libraryAdmin(request, settingsSection, postDeletes);
   /** @param {string} resource */
   async function get(resource) {
     return (await request(resource)).json();
@@ -205,6 +209,7 @@ export function adminOperations(request, root, { extension, backups: backupSuppo
   async function loadPage(page, presentation) {
     const configuration = configurationPages.get(page);
     if (manager.owns(page)) return manager.load(page);
+    if (libraries.owns(page)) return libraries.load(page);
     if (page === 'users' || page === 'tasks') {
       const users = page === 'users';
       const title = users ? 'User accounts' : 'Scheduled tasks';
@@ -349,8 +354,9 @@ export function adminOperations(request, root, { extension, backups: backupSuppo
       baselineSnapshot: { configuration, ...(extra && { storage: extra.baseline }) } };
   }
 
-  /** @param {string} page @param {Record<string, unknown>} original @param {Readonly<Record<string, unknown>>} changes @param {'form'} [presentation] */
-  async function savePage(page, original, changes, presentation) {
+  /** @param {string} page @param {Readonly<Record<string, unknown>>} baseline @param {Readonly<Record<string, unknown>>} changes @param {'form'} [presentation] */
+  async function savePage(page, baseline, changes, presentation) {
+    const original = settingsRecord(baseline.record);
     const latest = await loadPage(page, presentation);
     const record = settingsRecord(latest.baselineSnapshot.record);
     const keys = Object.keys(changes);
@@ -379,11 +385,12 @@ export function adminOperations(request, root, { extension, backups: backupSuppo
     }
     for (const field of section.fields) {
       if (!Object.prototype.hasOwnProperty.call(changes, field.id)) continue;
-      const key = user ? field.id.slice(section.id.length) : field.id;
+      const key = user || libraries.owns(page) ? field.id.slice(section.id.length) : field.id;
       if (!Object.prototype.hasOwnProperty.call(before, key) || JSON.stringify(before[key]) !== JSON.stringify(target[key])) throw new Error('configuration-changed');
       target[key] = settingValue(field, changes[field.id], before[key]);
     }
     if (user) await post('Users/' + page.slice(5) + '/' + part, target);
+    else if (libraries.owns(page)) await libraries.save(baseline, latest.baselineSnapshot, target);
     else if (schedule) await post('ScheduledTasks/' + page.slice(5) + '/Triggers', target.Triggers);
     else if (page.startsWith('plugin:') || page.startsWith('html:')) await post('Plugins/' + page.split(':')[1] + '/Configuration', target);
     else await post('System/Configuration' + (page === 'server' ? '' : '/' + page), target);
@@ -394,7 +401,10 @@ export function adminOperations(request, root, { extension, backups: backupSuppo
     loadAdminState,
     /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['browseAdminDirectory']>} */
     async browseAdminDirectory(baseline, fieldId, parent) {
-      if (typeof baseline.page !== 'string' || !directorySettings.get(baseline.page)?.includes(fieldId)
+      if (typeof baseline.page !== 'string') throw new Error('forbidden');
+      if (libraries.owns(baseline.page)) {
+        if (fieldId !== 'libraryPath') throw new Error('forbidden');
+      } else if (!directorySettings.get(baseline.page)?.includes(fieldId)
         || !Object.prototype.hasOwnProperty.call(settingsRecord(baseline.record), fieldId)) throw new Error('forbidden');
       const entries = await get(parent === undefined ? 'Environment/Drives' : 'Environment/DirectoryContents?' +
         new URLSearchParams({ path: parent, includeFiles: 'false', includeDirectories: 'true' }));
@@ -419,7 +429,7 @@ export function adminOperations(request, root, { extension, backups: backupSuppo
     },
     /** @param {Readonly<Record<string, unknown>>} changes @param {Readonly<Record<string, unknown>>} baseline */
     async saveAdminState(changes, baseline) {
-      if (typeof baseline.page === 'string') return savePage(baseline.page, settingsRecord(baseline.record), changes,
+      if (typeof baseline.page === 'string') return savePage(baseline.page, baseline, changes,
         baseline.presentation === 'form' ? 'form' : undefined);
       const keys = Object.keys(changes);
       if (!keys.length) return loadAdminState();
@@ -444,6 +454,7 @@ export function adminOperations(request, root, { extension, backups: backupSuppo
     /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['performAdminAction']>} */
     async performAdminAction(action, values, baseline) {
       if (typeof baseline?.page === 'string' && manager.owns(baseline.page)) return manager.act(action, values, baseline);
+      if (typeof baseline?.page === 'string' && libraries.owns(baseline.page)) return libraries.act(action, values, baseline);
       if (action.startsWith('startTask:') || action.startsWith('stopTask:')) {
         const [operation, id] = action.split(':');
         if (!id || !adminGuid.test(id) || action !== operation + ':' + id) throw new Error('forbidden');

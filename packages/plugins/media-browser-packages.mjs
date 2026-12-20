@@ -1,14 +1,13 @@
 // @ts-check
+import { action, adminGuid } from './media-browser-controls.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
-/** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
 /** @typedef {{ Name: string | null, Url: string, Enabled: boolean }} Repository */
 /** @typedef {{ Id: string, Name: string, Version: string, Status: string, CanUninstall: boolean }} Installed */
 /** @typedef {{ version: string, repositoryName: string, repositoryUrl: string, checksum: string, sourceUrl: string, changelog: string, targetAbi: string }} Release */
 /** @typedef {{ guid: string, name: string, owner: string, description: string, overview: string, versions: Release[] }} Package */
 
-export const adminGuid = /^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 const numericVersion = /^\d+(?:\.\d+){1,3}$/;
 const navigation = [
   { value: 'installed', label: 'Manage installed versions' },
@@ -21,11 +20,6 @@ function key(id) { return id.replace(/-/g, '').toLowerCase(); }
 
 /** @param {unknown} value */
 function text(value) { return typeof value === 'string' ? value.trim() : ''; }
-
-/** @param {string} id @param {string} label @param {string} confirmMessage @returns {Field} */
-function action(id, label, confirmMessage) {
-  return { id, kind: 'danger-action', label, confirmMessage };
-}
 
 /** @param {string} page @param {string} title @param {NonNullable<State['pages']>} pages @returns {State} */
 function menu(page, title, pages) {

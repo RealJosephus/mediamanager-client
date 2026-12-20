@@ -224,6 +224,13 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.ok(index.pages.some(entry => entry.value === 'tasks'));
     const tasks = await account.loadAdminState('tasks');
     assert.ok(tasks.pages.length > 0);
+    const shelves = await account.loadAdminState('libraries');
+    assert.ok(validateUiSchema(shelves.schema).valid);
+    const movies = await account.loadAdminState(shelves.pages.find(entry => entry.label === 'Movies').value);
+    assert.ok(validateUiSchema(movies.schema).valid);
+    assert.equal(movies.values['path:0'], process.env.SOURCE_SERVER_MEDIA ?? '/media');
+    assert.equal(movies.values['options.EnableRealtimeMonitor'], false);
+    assert.ok(!movies.editableFields.includes('options.PathInfos'));
     if (kind === 'jellyfin') {
       const installed = await account.loadAdminState('installed');
       assert.ok(validateUiSchema(installed.schema).valid);

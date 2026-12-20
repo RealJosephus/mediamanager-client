@@ -99,8 +99,8 @@ function options(pages) {
 /** @typedef {Required<Pick<SourceSession, 'loadAdminState' | 'saveAdminState' | 'performAdminAction' | 'browseAdminDirectory'>>} Admin */
 /** @param {Request} request @param {string} userId @param {string} serverId @param {string} locale @param {string} root @returns {Admin} */
 export function embyAdmin(request, userId, serverId, locale, root) {
-  const shared = adminOperations(request, root, { backups: 'none' });
-  const sharedPages = settingsPages().filter(page => ['users', 'tasks', 'server', 'network', 'LiveTv', 'Branding'].includes(page.value));
+  const shared = adminOperations(request, root, { backups: 'none', postDeletes: true });
+  const sharedPages = settingsPages().filter(page => ['users', 'libraries', 'tasks', 'server', 'network', 'LiveTv', 'Branding'].includes(page.value));
   /** @type {SourceAdminState | undefined} */
   let settings;
   let clientLocale = /^[a-z\d-]{1,48}$/i.test(locale) ? locale : 'en-US';
@@ -278,7 +278,7 @@ export function embyAdmin(request, userId, serverId, locale, root) {
         tr = localize(adminLabels, clientLocale);
       }
       if (page === undefined) return publish(await index());
-      if (sharedPages.some(item => item.value === page) || page.startsWith('user:') || page.startsWith('task:')) {
+      if (sharedPages.some(item => item.value === page) || page.startsWith('user:') || page.startsWith('task:') || page.startsWith('library:')) {
         return publish(await shared.loadAdminState(page), undefined, true);
       }
       const target = pages.get(page);
@@ -329,9 +329,9 @@ export function embyAdmin(request, userId, serverId, locale, root) {
     performAdminAction: (id, values, snapshot) => serialized(async () => {
       if (settings) {
         const state = await settingsBaseline(snapshot);
-        if (!state.schema.sections.some(section => section.fields.some(field => field.id === id && field.kind === 'danger-action'))) {
-          throw new Error('forbidden');
-        }
+        const section = state.schema.sections.find(group => group.fields.some(field => field.id === id && field.kind === 'danger-action'));
+        if (!section || section.fields.some(field => field.kind === 'directory-picker'
+          && !directoryGrants.get(field.id)?.has(String(values[field.id])))) throw new Error('forbidden');
         settings = undefined;
         return shared.performAdminAction(id, values, state.baselineSnapshot);
       }
@@ -352,8 +352,8 @@ export function embyAdmin(request, userId, serverId, locale, root) {
       if (parent !== undefined && !directoryGrants.get(id)?.has(parent)) throw new Error('forbidden');
       if (settings) {
         const state = await settingsBaseline(snapshot);
-        if (!state.editableFields?.includes(id) || !state.schema.sections.some(section => section.fields.some(field =>
-          field.id === id && field.kind === 'directory-picker'))) throw new Error('forbidden');
+        if (!state.schema.sections.some(section => section.fields.some(field => field.id === id && field.kind === 'directory-picker')
+          && (state.editableFields?.includes(id) || section.fields.some(field => field.kind === 'danger-action')))) throw new Error('forbidden');
       } else {
         const prior = baseline(snapshot);
         const editor = await latestFor(prior), field = editor.form.fields.find(f => f.id === id);
