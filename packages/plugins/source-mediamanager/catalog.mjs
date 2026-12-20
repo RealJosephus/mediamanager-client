@@ -10,7 +10,10 @@ import { isManagementIdentity } from '../media-browser-auth.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 
 const pageSize = 40;
-const packageOptions = { localRepositories: true, bundledRepository: 'mediamanager://plugins/bundled', pinRepository: true };
+const adminCapabilities = /** @type {const} */ ({
+  backups: 'required', linePages: true, listingCatalog: true,
+  packages: { localRepositories: true, bundledRepository: 'mediamanager://plugins/bundled', pinRepository: true },
+});
 const guid = /^(?:[\da-f]{32}|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i;
 const directFormats = [
   { container: 'mp4,m4v,mov', codec: 'h264', mime: 'video/mp4; codecs="avc1.42E01E"', audio: 'aac', audioMime: 'audio/mp4; codecs="mp4a.40.2"' },
@@ -648,7 +651,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
     admin: login.User.Policy?.IsAdministrator === true
-      ? adminOperations(request, root, { currentUser: login.User.Id, deviceId, extension: storageAdmin(request), backups: 'required', linePages: true, packages: packageOptions }) : undefined,
+      ? adminOperations(request, root, { ...adminCapabilities, currentUser: login.User.Id, deviceId, extension: storageAdmin(request) }) : undefined,
     browse: videos.browseMovies,
     /** @param {string} search @param {number} offset */
     async browseBooks(search, offset) {
@@ -1024,7 +1027,7 @@ async function openAdminKey(address, token, context, storedServerId) {
   if (typeof token !== 'string' || !/^[\w.-]+$/.test(token)) throw new Error('unauthorized');
   return connectAdminKey('MediaManager', address, token, context.storage,
     credential => createRequest(root, authorizationHeader(context.deviceId, context.appVersion), context.fetch ?? fetch, credential),
-    request => adminOperations(request, root, { deviceId: context.deviceId, adminToken: token, extension: storageAdmin(request), backups: 'required', linePages: true, packages: packageOptions }), storedServerId);
+    request => adminOperations(request, root, { ...adminCapabilities, deviceId: context.deviceId, adminToken: token, extension: storageAdmin(request) }), storedServerId);
 }
 
 /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginDeviceSignIn']>} */

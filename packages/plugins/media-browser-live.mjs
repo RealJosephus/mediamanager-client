@@ -48,8 +48,8 @@ function text(value) {
 
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{postDeletes?: boolean}} options */
-export function liveSourceAdmin(tr, request, { postDeletes = false }) {
+ * @param {{postDeletes?: boolean, listingCatalog?: boolean}} options */
+export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatalog = false }) {
   let revision = 0;
   /** @type {Map<string, Editor>} */
   let editors = new Map();
@@ -71,15 +71,18 @@ export function liveSourceAdmin(tr, request, { postDeletes = false }) {
     return { TunerHosts: list(tuner), ListingProviders: list(guide) };
   }
 
-  async function types() {
-    const rows = await (await request('LiveTv/TunerHosts/Types')).json();
-    if (!Array.isArray(rows) || rows.some(entry => typeof entry?.Id !== 'string')) throw Error('response');
+  /** @param {Group} group */
+  async function types(group) {
+    // Jellyfin ships its XMLTV reader and has no provider discovery route.
+    if (group === guide && !listingCatalog) return new Set(['xmltv']);
+    const rows = await (await request(group === tuner ? 'LiveTv/TunerHosts/Types' : 'LiveTv/ListingProviders/Available')).json();
+    if (!Array.isArray(rows) || rows.some(entry => typeof entry?.Id !== 'string' || !entry.Id.trim())) throw Error('response');
     return new Set(rows.map(entry => entry.Id.toLowerCase()));
   }
 
   /** @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminState>} */
   async function load() {
-    const [record, supported] = await Promise.all([read(), types()]);
+    const [record, supported, listings] = await Promise.all([read(), types(tuner), types(guide)]);
     /** @type {Record<string, unknown>} */
     const values = {};
     /** @type {Map<string, Editor>} */
@@ -102,7 +105,7 @@ export function liveSourceAdmin(tr, request, { postDeletes = false }) {
         fields.push({ ...field, id });
         values[id] = value;
       }
-      const editable = group === guide ? type === 'xmltv'
+      const editable = group === guide ? type === 'xmltv' && listings.has(type)
         : supported.has(type) && (type === 'm3u' || type === 'hdhomerun');
       if (editable) {
         // Never put stored subscription URLs, passwords or request headers in the form.
@@ -153,10 +156,13 @@ export function liveSourceAdmin(tr, request, { postDeletes = false }) {
       sections.push(section);
     }
     for (const type of ['m3u', 'hdhomerun']) if (supported.has(type)) editor(tuner, type, type);
-    editor(guide, 'xmltv', 'xmltv');
+    if (listings.has('xmltv')) editor(guide, 'xmltv', 'xmltv');
     for (const group of /** @type {const} */ ([tuner, guide])) {
       record[group].forEach((row, i) => editor(group, row.Type.toLowerCase(), String(i), row));
     }
+    if (!sections.length) sections.push({ id: 'empty', title: tr('Live TV sources'), fields: [
+      { id: 'empty', kind: 'status-card', label: tr('Live TV sources'), statusKey: 'server:noEntries' },
+    ] });
     editors = next;
     tuners = record.TunerHosts;
     return { schema: { version: 1, sections }, values, editableFields: [],
@@ -200,7 +206,7 @@ export function liveSourceAdmin(tr, request, { postDeletes = false }) {
     const { row, group, type } = entry;
     const deleting = id.startsWith('remove:');
     const body = deleting ? undefined : payload(entry, inputs);
-    if (!deleting && group === tuner && !(await types()).has(type)) throw Error('configuration-changed');
+    if (!deleting && !(await types(group)).has(type)) throw Error('configuration-changed');
     const latest = await read();
     const previous = latest[group].find(item => item.Id === row?.Id);
     if (baseline.revision !== revision || JSON.stringify(previous) !== JSON.stringify(row)

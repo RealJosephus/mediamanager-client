@@ -67,6 +67,33 @@ test('live TV edits never echo subscriptions and merge unrelated settings withou
   assert.equal(writes.length, 3);
 });
 
+test('live TV responds to provider activation and refuses to write through a disabled guide editor', async () => {
+  let enabled = false;
+  const listings = [{ Id: id, Type: 'xmltv', Path: 'hidden-file' }];
+  const session = adminOperations(async (path, options) => {
+    if (path === 'LiveTv/TunerHosts/Types') return Response.json([]);
+    if (path === 'LiveTv/ListingProviders/Available') return Response.json(enabled ? [{ Id: 'XmlTV' }] : []);
+    if (path === 'System/Configuration/LiveTv') return Response.json({ TunerHosts: [], ListingProviders: listings });
+    if (path === 'LiveTv/ListingProviders?Id=' + id && options?.method === 'DELETE') {
+      listings.length = 0;
+      return new Response(null, { status: 204 });
+    }
+    throw Error('Unexpected request: ' + path);
+  }, address, { listingCatalog: true });
+  const load = () => session.loadAdminState('live-sources');
+  const disabled = await load();
+  assert.deepEqual(disabled.schema.sections.flatMap(section => section.fields.map(field => field.id)), ['remove:ListingProviders:0']);
+  enabled = true;
+  const active = await load();
+  assert.ok(active.schema.sections.some(section => section.id === 'ListingProviders:xmltv'));
+  enabled = false;
+  await assert.rejects(session.performAdminAction('save:ListingProviders:0', {}, active.baselineSnapshot), /configuration-changed/);
+  await session.performAdminAction('remove:ListingProviders:0', {}, (await load()).baselineSnapshot);
+  const empty = await load();
+  assert.ok(validateUiSchema(empty.schema).valid);
+  assert.equal(empty.schema.sections[0]?.fields[0]?.statusKey, 'server:noEntries');
+});
+
 test('Jellyfin key login stays management-only and preserves unrelated changes without probing custom storage', async () => {
   const paths: string[] = [];
   let identity = 'home';
