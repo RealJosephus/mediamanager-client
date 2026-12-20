@@ -4,14 +4,15 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createMemoryBackend, createScopedStorage, isInputField, isUiFieldVisible, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 
-export async function verifyLiveSources(owner, read, directory, serverDirectory) {
+export async function verifyLiveSources(owner, read, directory, serverDirectory, kind = 'mediamanager') {
   const playlist = 'controlled-source.m3u', guide = 'controlled-guide.xml';
   const file = name => serverDirectory.replace(/\/$/, '') + '/' + name;
   const initial = await read();
   assert.deepEqual(initial.TunerHosts, []);
   assert.deepEqual(initial.ListingProviders, []);
   await writeFile(join(directory, playlist), '#EXTM3U\n#EXTINF:-1 tvg-id="c1" tvg-chno="1",Local channel\nhttp://127.0.0.1:1/original.ts\n');
-  await writeFile(join(directory, guide), '<tv><channel id="c1"><display-name>Local channel</display-name></channel></tv>');
+  await writeFile(join(directory, guide), '<tv><channel id="c1"><display-name>Local channel</display-name></channel>' +
+    '<channel id="c2"><display-name>Alternative guide</display-name></channel></tv>');
   const parent = await owner.loadAdminState('LiveTv');
   assert.ok(parent.pages.some(page => page.value === 'live-sources'));
   async function act(key, action, changes = {}) {
@@ -45,6 +46,28 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory)
   assert.deepEqual(updated.EnabledTuners, []);
   assert.equal(updated.EnableAllTuners, true);
   assert.equal(updated.Path, listing.Path);
+  if (kind !== 'emby') {
+    const sources = await owner.loadAdminState('live-sources');
+    const channels = await owner.loadAdminState(sources.pages.find(page => page.value.startsWith('live-map:')).value);
+    assert.ok(validateUiSchema(channels.schema).valid);
+    assert.equal(channels.pages.length, 1);
+    const open = () => owner.loadAdminState(channels.pages[0].value);
+    const select = (state, guideChannel) => owner.performAdminAction('mapChannel', { guideChannel }, state.baselineSnapshot);
+    const mapping = await open();
+    assert.ok(validateUiSchema(mapping.schema).valid);
+    assert.equal(mapping.values.guideChannel, 'auto');
+    const field = mapping.schema.sections[0].fields.find(field => field.id === 'guideChannel');
+    const target = field.options.find(choice => choice.label.includes('Alternative guide')).value;
+    await select(mapping, target);
+    const changed = await open();
+    assert.equal(changed.values.guideChannel, target);
+    assert.match(changed.values.current, /Alternative guide/);
+    await select(changed, target);
+    assert.deepEqual((await read()).ListingProviders[0].ChannelMappings.map(pair => pair.Value), ['c2']);
+    await select(await open(), 'auto');
+    assert.deepEqual((await read()).ListingProviders[0].ChannelMappings, []);
+    assert.equal((await open()).values.guideChannel, 'auto');
+  }
   await act('ListingProviders:0', 'remove');
   assert.deepEqual((await read()).ListingProviders, []);
   await act('TunerHosts:0', 'remove');

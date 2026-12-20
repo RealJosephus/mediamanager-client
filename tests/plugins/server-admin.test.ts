@@ -94,6 +94,62 @@ test('live TV responds to provider activation and refuses to write through a dis
   assert.equal(empty.schema.sections[0]?.fields[0]?.statusKey, 'server:noEntries');
 });
 
+test('mapping a channel revalidates the guide and never repeats a toggle on retry or refresh', async () => {
+  const provider = { Type: 'xmltv', Id: 'private-guide', Path: 'private-file', ChannelMappings: [] as { Name: string; Value: string }[] };
+  const tuner = { Id: 'private-external-id', Name: 'Channel one' };
+  const choices = [{ Id: 'guide/a', Name: 'Listings A' }, { Id: 'guide/b', Name: 'Listings B' }];
+  const writes: string[] = [];
+  let lostResponse = false;
+  const session = adminOperations(async (path, options) => {
+    if (path === 'System/Configuration/LiveTv') return Response.json({ TunerHosts: [], ListingProviders: [provider] });
+    if (path === 'LiveTv/TunerHosts/Types') return Response.json([]);
+    if (path === 'LiveTv/ChannelMappingOptions?ProviderId=' + provider.Id) {
+      return Response.json({ TunerChannels: [{ ...tuner, ProviderChannelId: provider.ChannelMappings[0]?.Value ?? 'guide/a' }],
+        ProviderChannels: choices, Mappings: provider.ChannelMappings });
+    }
+    assert.equal(path, 'LiveTv/ChannelMappings');
+    assert.equal(options?.method, 'POST');
+    const body = JSON.parse(String(options?.body));
+    assert.equal(body.ProviderId, provider.Id);
+    assert.equal(body.TunerChannelId, tuner.Id);
+    writes.push(body.ProviderChannelId);
+    provider.ChannelMappings = body.ProviderChannelId === tuner.Id || provider.ChannelMappings[0]?.Value === body.ProviderChannelId
+      ? [] : [{ Name: tuner.Id, Value: body.ProviderChannelId }];
+    if (lostResponse) throw Error('interrupted');
+    return Response.json(tuner);
+  }, address);
+  const index = await session.loadAdminState('live-sources');
+  const list = await session.loadAdminState(index.pages![0]!.value);
+  const page = list.pages![0]!.value;
+  const load = () => session.loadAdminState(page);
+  const initial = await load();
+  assert.ok(validateUiSchema(initial.schema).valid);
+  assert.doesNotMatch(JSON.stringify([list.pages, initial]), /private-|guide\/[ab]/);
+  assert.equal(initial.values.guideChannel, 'auto');
+  const save = (view: typeof initial, value: string) => session.performAdminAction('mapChannel',
+    { guideChannel: value }, view.baselineSnapshot);
+  await assert.rejects(save(initial, 'guide/b'), /forbidden/);
+  choices.reverse();
+  await assert.rejects(save(initial, '1'), /configuration-changed/);
+  choices.reverse();
+  assert.deepEqual(writes, []);
+  const draft = await load();
+  await save(draft, '1');
+  await assert.rejects(save(draft, '1'), /configuration-changed/);
+  const edited = await load();
+  assert.equal(edited.values.guideChannel, '1');
+  await save(edited, '1');
+  assert.deepEqual(writes, ['guide/b']);
+  await save(await load(), 'auto');
+  assert.deepEqual(provider.ChannelMappings, []);
+  lostResponse = true;
+  const interrupted = await load();
+  await assert.rejects(save(interrupted, '0'), /interrupted/);
+  await assert.rejects(save(interrupted, '0'), /configuration-changed/);
+  assert.equal((await load()).values.guideChannel, '0');
+  assert.deepEqual(writes, ['guide/b', tuner.Id, 'guide/a']);
+});
+
 test('Jellyfin key login stays management-only and preserves unrelated changes without probing custom storage', async () => {
   const paths: string[] = [];
   let identity = 'home';

@@ -295,6 +295,7 @@ export function adminOperations(request, root, options = {}) {
     if (manager.owns(page)) return manager.load(page);
     if (libraries.owns(page)) return libraries.load(page);
     if (page === 'live-sources') return live.load();
+    if (page.startsWith('live-map:')) return live.mappings.load(page);
     if (page === 'users') return accounts.index();
     if (page === 'keys') return keys.load();
     if (page === 'devices') return clients.devicePage();
@@ -586,6 +587,7 @@ export function adminOperations(request, root, options = {}) {
       if (baseline?.page === 'sessions' || baseline?.page === 'devices') return clients.act(action, values, baseline);
       if (baseline?.page === 'keys') return keys.act(action, values, baseline);
       if (baseline?.page === 'live-sources') return live.act(action, values, baseline);
+      if (typeof baseline?.page === 'string' && baseline.page.startsWith('live-map:')) return live.mappings.act(action, values, baseline);
       if (baseline?.page === 'system') return system.act(action, baseline);
       if (typeof baseline?.page === 'string' && baseline.page.startsWith('task:')) return schedule.act(action, values, baseline);
       if (backupSupport === 'none') throw new Error('forbidden');

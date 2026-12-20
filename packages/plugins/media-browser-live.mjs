@@ -1,6 +1,7 @@
 // @ts-check
 import { fieldValueIssue, isInputField, isUiFieldVisible } from '../plugin-sdk/src/ui-values.ts';
 import { action } from './media-browser-controls.mjs';
+import { channelMappings } from './media-browser-mappings.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
@@ -48,13 +49,19 @@ function text(value) {
 
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{postDeletes?: boolean, listingCatalog?: boolean}} options */
-export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatalog = false }) {
+ * @param {{postDeletes?: boolean, listingCatalog?: boolean, mapChannels?: boolean}} options */
+export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatalog = false, mapChannels = true }) {
   let revision = 0;
   /** @type {Map<string, Editor>} */
   let editors = new Map();
   /** @type {Entry[]} */
   let tuners = [];
+  const mappings = channelMappings(tr, request, async target => {
+    const [current, available] = await Promise.all([read(), types(guide)]);
+    const provider = current.ListingProviders.find(row => row.Id === target.id && row.Type === target.type);
+    if (!provider || !available.has(target.type.toLowerCase())) throw Error('configuration-changed');
+    return JSON.stringify([provider, current.TunerHosts]);
+  });
 
   /** @returns {Promise<Sources>} */
   async function read() {
@@ -165,7 +172,8 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
     ] });
     editors = next;
     tuners = record.TunerHosts;
-    return { schema: { version: 1, sections }, values, editableFields: [],
+    const guides = mapChannels ? record.ListingProviders.filter(row => listings.has(row.Type.toLowerCase())) : [];
+    return { schema: { version: 1, sections }, values, editableFields: [], pages: mappings.links(guides, title),
       baselineSnapshot: { page: 'live-sources', revision: ++revision } };
   }
 
@@ -235,5 +243,5 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
     return { outcome: 'completed', message: tr('Source saved.') };
   }
 
-  return { load, act };
+  return { load, act, mappings };
 }
