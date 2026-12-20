@@ -1848,8 +1848,8 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       const controls = summary.querySelector('.detail-controls').getBoundingClientRect();
       const synopsis = summary.querySelector('.detail-synopsis').getBoundingClientRect();
       return Math.abs(art.width / art.height - image.naturalWidth / image.naturalHeight) < 0.02 &&
-        play.top > art.bottom && Math.abs(play.left - art.left) <= 2 && play.right <= art.right + 2 &&
-        controls.left > art.right && play.bottom >= controls.bottom - 1 && synopsis.top >= play.bottom &&
+        play.top > art.bottom && Math.abs(play.left - art.left) <= 2 && Math.abs(play.right - art.right) <= 2 &&
+        controls.left > art.right && Math.abs(play.bottom - controls.bottom) <= 1 && synopsis.top >= play.bottom &&
         Math.abs(synopsis.left - art.left) <= 2 && summary.scrollWidth <= summary.clientWidth;
     }), 'Playback stays under the episode still and the synopsis clears both columns at ' + width);
   }
@@ -5359,6 +5359,13 @@ test('restores a filtered home, browses the selected library and renews an expir
     return button.title && button.getAttribute('aria-label') && !button.innerText.trim() && button.offsetWidth >= 44 && button.offsetHeight >= 44 &&
       box.left >= 0 && box.right <= innerWidth;
   })));
+  await page.setViewportSize({ width: 320, height: 640 });
+  assert.ok(await playback.evaluateAll(([resume, restart]) => {
+    const text = resume.querySelector('span');
+    return text.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(text).lineHeight)) &&
+      resume.offsetWidth > restart.offsetWidth && resume.offsetTop === restart.offsetTop &&
+      restart.getBoundingClientRect().right <= innerWidth;
+  }), 'Resume and restart share one row without wrapping the timestamp on narrow phones');
   for (const width of [640, 780, 899]) {
     await page.setViewportSize({ width, height: 760 });
     await sheet.locator('.detail-poster-frame').waitFor();

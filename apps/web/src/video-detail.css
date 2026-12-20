@@ -357,15 +357,16 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
 }
 .edition-label > svg { flex: none; }
 .detail-options small, .detail-episode small, .extra-row small { color: var(--mm-ink-secondary); }
-.detail-start { max-width: 100%; align-items: stretch; }
+.detail-start { max-width: 100%; align-items: stretch; font-variant-numeric: tabular-nums; }
 .detail-start .primary svg { width: 18px; height: 18px; flex: none; }
 .detail-start > button { --face-edge: var(--icon-edge); min-height: var(--tap-target); }
 .detail-start > p { flex-basis: 100%; }
-.detail-controls:has(> .detail-start) { container: playback-actions / inline-size; }
+.detail-controls:has(> .detail-start), .episode-info > .detail-controls { container: playback-actions / inline-size; }
 @container playback-actions (max-width: 430px) {
   .detail-start { flex-basis: 100%; }
-  .detail-start > button { flex: 1 1 0; min-width: 0; padding-inline: var(--mm-space-sm); overflow-wrap: anywhere; }
-  .detail-start > .primary { flex-grow: 1.3; }
+  /* Size the pair from its labels before distributing the remaining space. */
+  .detail-start > button { flex: 1 1 auto; min-width: 0; padding-inline: var(--mm-space-sm); overflow-wrap: anywhere; }
+  .detail-start > .primary { flex-grow: 1.5; }
 }
 .detail-controls > .detail-playing { flex-basis: 100%; min-width: 0; }
 .detail-controls:has(.detail-playing) { justify-content: flex-start; margin-block-end: 0; row-gap: var(--mm-space-md); }
@@ -788,7 +789,9 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
 .episode-info { min-width: 0; }
 .episode-info .detail-controls { margin: 0; }
 .episode-info + .detail-start { width: fit-content; margin-block-start: var(--panel-gap); }
-.episode-info + .detail-start > button { min-width: 0; padding-inline: var(--mm-space-sm); overflow-wrap: anywhere; }
+.episode-info + .detail-start > button { flex: 1 1 auto; min-width: 0; padding-inline: var(--mm-space-sm); overflow-wrap: anywhere; }
+.episode-info + .detail-start > .primary:not(:only-of-type) { gap: var(--mm-space-xs); }
+.episode-info + .detail-start > .primary:only-of-type { min-width: min(100%, 10rem); }
 @media (min-width: 640px) {
   .detail-summary:has(> .episode-artwork):has(.episode-info) {
     display: grid; grid-template-columns: clamp(248px, 32%, 272px) minmax(0, 1fr);
@@ -796,8 +799,10 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
   }
   .detail-summary > .episode-artwork { width: 100%; }
   .episode-artwork + .detail-body:has(.episode-info) { display: contents; }
-  .episode-artwork + .detail-body > .episode-info { grid-area: 1 / 2 / 3 / 3; }
-  .episode-artwork + .detail-body > .detail-start { grid-area: 2 / 1; align-self: end; }
+  .episode-artwork + .detail-body > .episode-info {
+    grid-area: 1 / 2 / 3 / 3; align-self: stretch; display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .episode-artwork + .detail-body > .detail-start { grid-area: 2 / 1; align-self: end; width: 100%; }
   .episode-info ~ :not(.detail-start) { grid-column: 1 / -1; }
 }
 @media (max-height: 480px) {
@@ -824,20 +829,19 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
   min-width: 0;
   box-shadow: inset 0 0 0 1px var(--mm-hairline);
 }
-@media (min-width: 640px) {
-  .detail-tracks .choice-trigger { min-width: 140px; }
-}
 .detail-options .library-version .choice-menu { width: 100%; }
 .detail-tracks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-sm); min-width: 0; max-width: 100%; }
-.detail-body > .detail-controls .detail-tracks .choice-menu { flex: 1 1 auto; }
+.detail-tracks .choice-menu { flex: 1 1 auto; }
 .detail-tracks .choice-static { max-width: 100%; }
 .detail-tracks .choice-static span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .detail-tracks svg { flex: none; }
+@container playback-actions (max-width: 340px) {
+  .detail-tracks :is(.choice-trigger, .choice-static) { --menu-icon-gap: var(--mm-space-xs); padding-inline: var(--mm-space-sm); }
+}
 @media (max-width: 639px) {
   .detail-body > .detail-controls .detail-options > .library-version { flex: 1 1 42%; }
   .detail-body > .detail-controls .detail-tracks { flex: 1 1 100%; }
-  .detail-body > .detail-controls .detail-tracks > * { flex: 1 1 0; }
-  .detail-body > .detail-controls .detail-tracks .choice-menu { flex-basis: 0; }
+  .detail-body > .detail-controls .detail-tracks .choice-static { flex: 1 1 auto; }
   .detail-tracks :is(.choice-trigger, .choice-static) { padding-inline: var(--mm-space-sm); }
   .detail-body > .detail-controls .detail-options .detail-tracks:has(.choice-static) { flex: 1 1 200px; }
   .detail-tracks .choice-static { flex: 0 1 auto; }
