@@ -23,6 +23,59 @@ function describe(item) {
   return item.name + ' ' + item.version + ' (' + item.id + ') · ' + (item.enabled ? 'Enabled' : 'Disabled');
 }
 
+/** @param {import('../media-browser-admin.mjs').AdminRequest} request */
+async function installedPackages(request) {
+  const rows = await (await request('Plugins?includeNodeDetails=true')).json();
+  if (!Array.isArray(rows)) throw new Error('response');
+  const slugs = new Set(), guids = new Set();
+  return rows.map(row => {
+    const pkg = row?.NodePackage;
+    if (!pkg) throw new Error('unsupported');
+    if (!validPackage(pkg) || typeof pkg.enabled !== 'boolean' || typeof row.Id !== 'string' || !adminGuid.test(row.Id)
+      || typeof row.Name !== 'string' || !row.Name.trim() || slugs.has(pkg.id) || guids.has(row.Id)) throw new Error('response');
+    slugs.add(pkg.id);
+    guids.add(row.Id);
+    return { id: pkg.id, version: pkg.version, digest: pkg.digest, enabled: pkg.enabled, name: row.Name, guid: row.Id,
+      versionNumber: row.Version, status: row.Status, uninstallable: row.CanUninstall === true };
+  });
+}
+
+/** @param {unknown} digest @param {unknown} enabled */
+function selection(digest, enabled) {
+  if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest) || typeof enabled !== 'boolean') throw new Error('response');
+  return new URLSearchParams({ installedDigest: digest, enabled: String(enabled) }).toString();
+}
+
+/** @param {import('../media-browser-admin.mjs').AdminRequest} request
+ * @returns {import('../media-browser-packages.mjs').PackageGuard} */
+export function packageGuard(request) {
+  /** @param {string} path @param {'DELETE' | 'POST'} method @param {Record<string, unknown>} [values] */
+  async function write(path, method, values) {
+    try { await request(path, { method, ...(values && { body: JSON.stringify(values) }), timeoutMs: 120_000 }); }
+    catch (error) {
+      if (/** @type {{status?: number}} */ (error)?.status === 409) throw new Error('configuration-changed');
+      throw error;
+    }
+  }
+  return {
+    async installations() {
+      return (await installedPackages(request)).map(row => ({
+        Id: row.guid, Name: row.name, Version: row.versionNumber, Status: row.status, CanUninstall: row.uninstallable,
+        selection: selection(row.digest, row.enabled),
+      }));
+    },
+    change(path, method, selected) { return write(path + '?' + selected, method); },
+    async configuration(id) {
+      const snapshot = await (await request('Plugins/' + id + '/Configuration?includeRevision=true')).json();
+      if (typeof snapshot?.Revision !== 'string' || !/^[a-f0-9]{64}$/.test(snapshot.Revision)) throw new Error('response');
+      return { record: snapshot.Configuration, selection: selection(snapshot.PackageDigest, snapshot.Enabled), revision: snapshot.Revision };
+    },
+    save(id, revision, values) {
+      return write('Plugins/' + id + '/Configuration?configurationRevision=' + revision, 'POST', values);
+    },
+  };
+}
+
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request
  * @returns {import('../media-browser-packages.mjs').PackagePage} */
 export function nodePackages(request) {
@@ -31,21 +84,7 @@ export function nodePackages(request) {
   let review;
   let busy = false;
 
-  /** @returns {Promise<Installed[]>} */
-  async function installed() {
-    const rows = await (await request('Plugins?includeNodeDetails=true')).json();
-    if (!Array.isArray(rows)) throw new Error('response');
-    const slugs = new Set(), guids = new Set();
-    return rows.map(row => {
-      const pkg = row?.NodePackage;
-      if (!pkg) throw new Error('unsupported');
-      if (!validPackage(pkg) || typeof pkg.enabled !== 'boolean' || !adminGuid.test(row.Id)
-        || typeof row.Name !== 'string' || !row.Name.trim() || slugs.has(pkg.id) || guids.has(row.Id)) throw new Error('response');
-      slugs.add(pkg.id);
-      guids.add(row.Id);
-      return { id: pkg.id, version: pkg.version, digest: pkg.digest, enabled: pkg.enabled, name: row.Name, guid: row.Id };
-    });
-  }
+  const installed = () => installedPackages(request);
 
   /** @param {string} path @param {Record<string, unknown>} data */
   async function post(path, data) {
@@ -111,7 +150,7 @@ export function nodePackages(request) {
           const row = baseline.rows.find(item => item.id === inputs.cachePlugin);
           if (!row) throw new Error('invalid-setting');
           if (!matches(row, (await installed()).find(item => item.id === row.id))) throw new Error('configuration-changed');
-          const query = new URLSearchParams({ installedDigest: row.digest, enabled: String(row.enabled) });
+          const query = selection(row.digest, row.enabled);
           await request('Plugins/' + row.id + '/Cache?' + query, { method: 'DELETE', timeoutMs: 120_000 });
           return { outcome: 'completed', message: 'Cleared the cache for ' + row.name + '.' };
         }

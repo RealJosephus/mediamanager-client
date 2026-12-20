@@ -587,8 +587,11 @@ test('administrator API keys create backups through the native route and surface
           '  await ApiClient.updatePluginConfiguration("' + pluginId + '", { ...configuration, title: document.querySelector("input").value });',
           '};',
         ].join('\n'));
-      case '/Plugins/' + pluginId + '/Configuration': {
-        if (req.method === 'GET') return json(200, pluginConfiguration);
+      case '/Plugins/' + pluginId + '/Configuration?includeRevision=true':
+        return json(200, { Configuration: pluginConfiguration, Enabled: true, PackageDigest: 'a'.repeat(64),
+          Revision: String(pluginConfiguration.preserve).repeat(64) });
+      case '/Plugins/' + pluginId + '/Configuration?configurationRevision=' + String(pluginConfiguration.preserve).repeat(64): {
+        assert.equal(req.method, 'POST');
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         pluginConfiguration = JSON.parse(Buffer.concat(chunks).toString());

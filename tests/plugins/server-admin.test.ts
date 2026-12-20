@@ -5,7 +5,7 @@ import { connectSource, restoreSource } from '../../packages/plugins/source-jell
 import { embyAdmin } from '../../packages/plugins/source-emby/admin.mjs';
 import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
 import { storageAdmin } from '../../packages/plugins/source-mediamanager/storage-admin.mjs';
-import { nodePackages } from '../../packages/plugins/source-mediamanager/node-admin.mjs';
+import { nodePackages, packageGuard } from '../../packages/plugins/source-mediamanager/node-admin.mjs';
 import { accountEditor } from '../../packages/plugins/source-mediamanager/account-admin.mjs';
 
 const address = 'https://library.example/subpath';
@@ -350,6 +350,47 @@ test('plugin actions bind to the installed version, its latest status and the un
   rows[0]!.CanUninstall = false;
   await assert.rejects(act('Uninstall:1'), /configuration-changed/);
   assert.deepEqual(writes, ['POST Plugins/' + id + '/2.0.0.0/Disable', 'DELETE Plugins/' + id + '/1.0.0.0']);
+});
+
+test('a same-version replacement invalidates the settings editor, script grants and installation controls', async () => {
+  const node = { id: 'example', version: '1.0.0', enabled: true, digest: 'c'.repeat(64) };
+  const path = 'Plugins/' + id, page = 'plugin:' + id;
+  const writes: string[] = [];
+  let conflict = false;
+  const request = async (url: string, init?: RequestInit) => {
+    if (url === 'Plugins?includeNodeDetails=true') return Response.json([{ Id: id, Name: 'Example', Version: '1.0.0',
+      Status: 'Active', CanUninstall: true, NodePackage: node }]);
+    if (url === 'web/ConfigurationPages') return Response.json([{ PluginId: id, Name: 'Editor' }, { PluginId: id, Name: 'Editor.js' }]);
+    if (url === 'web/ConfigurationPage?name=Editor&pluginId=' + id)
+      return new Response('<form></form>', { headers: { 'Content-Type': 'text/html' } });
+    if (url === path + '/Configuration?includeRevision=true') return Response.json({
+      Configuration: { title: 'Initial' }, Enabled: node.enabled, PackageDigest: node.digest, Revision: 'e'.repeat(64),
+    });
+    if (conflict) throw Object.assign(new Error('request'), { status: 409 });
+    writes.push(init?.method + ' ' + url);
+    return new Response(null, { status: 204 });
+  };
+  const session = adminOperations(request, address, { packages: { guard: packageGuard(request) } });
+  const installed = await session.loadAdminState('installed');
+  const disable = () => session.performAdminAction('plugin:Disable:0', {}, installed.baselineSnapshot);
+  const editor = await session.loadAdminState('html:' + id + ':Editor');
+  assert.ok(!JSON.stringify([installed, editor]).includes(node.digest));
+  node.digest = 'b'.repeat(64);
+  await assert.rejects(disable(), /configuration-changed/);
+  await assert.rejects(session.readAdminResource(editor.baselineSnapshot, 'ConfigurationPage?name=Editor.js', 'script'), /configuration-changed/);
+  await assert.rejects(session.saveAdminState({ configuration: '{"title":"New"}' }, editor.baselineSnapshot), /configuration-changed/);
+  const form = await session.loadAdminState(page);
+  node.enabled = false;
+  await assert.rejects(session.saveAdminState({ title: 'New' }, form.baselineSnapshot), /configuration-changed/);
+  node.enabled = true;
+  conflict = true;
+  await assert.rejects(session.saveAdminState({ title: 'New' }, form.baselineSnapshot), /configuration-changed/);
+  assert.deepEqual(writes, []);
+  conflict = false;
+  const current = await session.loadAdminState('installed');
+  await assert.rejects(disable(), /configuration-changed/);
+  await session.performAdminAction('plugin:Uninstall:0', {}, current.baselineSnapshot);
+  assert.deepEqual(writes, ['DELETE ' + path + '/1.0.0?installedDigest=' + node.digest + '&enabled=true']);
 });
 
 test('a selected plugin release cannot change its checksum or silently cross repositories', async () => {

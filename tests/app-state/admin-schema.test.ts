@@ -253,9 +253,17 @@ test('TV opens the authorized legacy document as native fields and merges an edi
       case '/Auth/Keys': return Response.json([]);
       case '/System/Info/Public': return Response.json({ Id: 'server' });
       case '/web/ConfigurationPages': return Response.json([{ PluginId: id, Name: 'example' }]);
-      case '/Plugins/' + id + '/Configuration':
-        if (init?.method === 'POST') configuration = JSON.parse(String(init.body));
-        return Response.json(configuration);
+      case '/Plugins/' + id + '/Configuration': {
+        const query = new URL(String(url)).searchParams;
+        const Revision = (configuration.Enabled ? 'b' : 'c').repeat(64);
+        if (init?.method === 'POST') {
+          assert.equal(query.get('configurationRevision'), Revision);
+          configuration = JSON.parse(String(init.body));
+          return new Response(null, { status: 204 });
+        }
+        assert.equal(query.get('includeRevision'), 'true');
+        return Response.json({ Configuration: configuration, PackageDigest: 'a'.repeat(64), Enabled: true, Revision });
+      }
       default: throw new Error('Unexpected request');
     }
   } });

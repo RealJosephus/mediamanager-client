@@ -287,7 +287,7 @@ export function adminOperations(request, root, options = {}) {
   /** @type {Map<string, { revision: string, snapshot: AdminState['baselineSnapshot'] }>} */
   const forms = new Map();
   /** @param {string} page */
-  const slot = page => configurationPages.has(page) || page === packages?.local?.link.value ? page
+  const slot = page => configurationPages.has(page) || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
     : page.startsWith('user:') ? 'account'
     : page.startsWith('plugin:') || page.startsWith('html:') ? 'plugin' : undefined;
   /** @param {AdminState} state @returns {AdminState} */
@@ -363,7 +363,9 @@ export function adminOperations(request, root, options = {}) {
       const [type, id, name] = page.split(':');
       if (!id || !adminGuid.test(id) || page !== [type, id, ...(name ? [name] : [])].join(':')) throw new Error('forbidden');
       const owned = await pageResources(id);
-      const record = settingsRecord(await get('Plugins/' + id + '/Configuration'));
+      const guarded = await packages?.guard?.configuration(id);
+      const record = settingsRecord(guarded ? guarded.record : await get('Plugins/' + id + '/Configuration'));
+      const snapshot = { page, record, ...(guarded && { selection: guarded.selection, configurationRevision: guarded.revision }) };
       if (type === 'html') {
         const resource = owned.find(entry => encodeURIComponent(entry.Name) === name && !/\.(?:m?js|css)$/i.test(entry.Name));
         if (!resource) throw new Error('forbidden');
@@ -372,7 +374,7 @@ export function adminOperations(request, root, options = {}) {
           const values = {};
           const section = settingsSection(resource.DisplayName || resource.Name, record, '', values, undefined, tr);
           return { schema: { version: 1, sections: [section] }, values, editableFields: section.fields.map(field => field.id),
-            baselineSnapshot: { page, presentation, record } };
+            baselineSnapshot: { ...snapshot, presentation } };
         }
         const response = await request('web/ConfigurationPage?' + new URLSearchParams({ name: resource.Name, pluginId: id }));
         if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'text/html') {
@@ -385,7 +387,7 @@ export function adminOperations(request, root, options = {}) {
         ] }] }, document: { title, valueField: 'configuration', origin: new URL(root).origin,
           adapterScript: configurationPageAdapter(id, resource.Name), html: await response.text() },
         values: { configuration: JSON.stringify(record, null, 2) }, editableFields: ['configuration'],
-        baselineSnapshot: { page, record, pluginId: id, resources: owned.map(entry => entry.Name) } };
+        baselineSnapshot: { ...snapshot, pluginId: id, resources: owned.map(entry => entry.Name) } };
       }
       if (name) throw new Error('forbidden');
       /** @type {Record<string, unknown>} */
@@ -401,7 +403,7 @@ export function adminOperations(request, root, options = {}) {
         section.fields.push({ id: fieldId, kind: 'sandbox-html-link', label: entry.label });
         values[fieldId] = entry.value;
       }
-      return { schema: { version: 1, sections: [section] }, values, editableFields, pages, baselineSnapshot: { page, record } };
+      return { schema: { version: 1, sections: [section] }, values, editableFields, pages, baselineSnapshot: snapshot };
     }
     /** @type {Record<string, unknown>} */
     const values = {};
@@ -516,6 +518,17 @@ export function adminOperations(request, root, options = {}) {
     if (!keys.length) return latest;
     const section = latest.schema.sections.find(group => keys.every(key => group.fields.some(field => field.id === key)));
     if (!section || !keys.every(key => latest.editableFields?.includes(key))) throw new Error('forbidden');
+    /** @param {Record<string, unknown>} values */
+    async function savePlugin(values) {
+      const id = page.split(':')[1];
+      if (!id || !adminGuid.test(id)) throw new Error('forbidden');
+      if (packages?.guard) {
+        const { selection, configurationRevision } = latest.baselineSnapshot;
+        if (!selection || selection !== baseline.selection || typeof configurationRevision !== 'string')
+          throw new Error('configuration-changed');
+        await packages.guard.save(id, configurationRevision, values);
+      } else await post('Plugins/' + id + '/Configuration', values);
+    }
     if (latest.document) {
       if (typeof changes.configuration !== 'string') throw new Error('invalid-setting');
       const next = settingsRecord(JSON.parse(changes.configuration));
@@ -526,7 +539,7 @@ export function adminOperations(request, root, options = {}) {
         if (Object.prototype.hasOwnProperty.call(next, key)) merged.set(key, next[key]);
         else merged.delete(key);
       }
-      await post('Plugins/' + page.split(':')[1] + '/Configuration', Object.fromEntries(merged));
+      await savePlugin(Object.fromEntries(merged));
       return loadPage(page);
     }
     const user = page.startsWith('user:');
@@ -559,7 +572,7 @@ export function adminOperations(request, root, options = {}) {
     if (user && options.accountEditor) await options.accountEditor.save(page.slice(5), part, record, target);
     else if (user) await post('Users/' + page.slice(5) + '/' + part, target);
     else if (libraries.owns(page)) await libraries.save(baseline, latest.baselineSnapshot, target);
-    else if (page.startsWith('plugin:') || page.startsWith('html:')) await post('Plugins/' + page.split(':')[1] + '/Configuration', target);
+    else if (page.startsWith('plugin:') || page.startsWith('html:')) await savePlugin(target);
     else await post(configurationPath(page), target);
     return loadPage(page, presentation);
   }
@@ -591,6 +604,8 @@ export function adminOperations(request, root, options = {}) {
         || typeof baseline.pluginId !== 'string' || !adminGuid.test(baseline.pluginId)
         || !Array.isArray(baseline.resources) || !baseline.resources.includes(name)
         || !(await pageResources(baseline.pluginId)).some(entry => entry.Name === name)) throw new Error('forbidden');
+      if (packages?.guard && (await packages.guard.configuration(baseline.pluginId)).selection !== baseline.selection)
+        throw new Error('configuration-changed');
       const response = await request('web/ConfigurationPage?' + new URLSearchParams({ name, pluginId: baseline.pluginId }));
       const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
       if (kind === 'style' ? mime !== 'text/css' : !/^(?:text|application)\/(?:x-)?javascript$/.test(mime ?? '')) {

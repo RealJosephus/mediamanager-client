@@ -9,7 +9,13 @@ import { action, adminGuid } from './media-browser-controls.mjs';
  * act(id: string, inputs: Snapshot, baseline: Snapshot): Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>
  * }} PackagePage */
 /** @typedef {{ Name: string | null, Url: string, Enabled: boolean }} Repository */
-/** @typedef {{ Id: string, Name: string, Version: string, Status: string, CanUninstall: boolean }} Installed */
+/** @typedef {{ Id: string, Name: string, Version: string, Status: string, CanUninstall: boolean, selection?: string }} Installed */
+/** @typedef {{
+ * installations(): Promise<Installed[]>,
+ * change(path: string, method: 'DELETE' | 'POST', selection: string): Promise<void>,
+ * configuration(id: string): Promise<{record: Record<string, unknown>, selection: string, revision: string}>,
+ * save(id: string, revision: string, values: Record<string, unknown>): Promise<void>
+ * }} PackageGuard */
 /** @typedef {{ version: string, repositoryName: string, repositoryUrl: string, checksum: string, sourceUrl: string, changelog: string, targetAbi: string }} Release */
 /** @typedef {{ guid: string, name: string, owner: string, description: string, overview: string, versions: Release[] }} Package */
 
@@ -47,9 +53,9 @@ function operations(plugin) {
  * Repository and archive addresses are data for the server. All authenticated requests stay on the original connection.
  * @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{ localRepositories?: boolean, bundledRepository?: string, pinRepository?: boolean, local?: PackagePage }} [options]
+ * @param {{ localRepositories?: boolean, bundledRepository?: string, pinRepository?: boolean, local?: PackagePage, guard?: PackageGuard }} [options]
  */
-export function packageAdmin(tr, request, { localRepositories = false, bundledRepository, pinRepository = false, local } = {}) {
+export function packageAdmin(tr, request, { localRepositories = false, bundledRepository, pinRepository = false, local, guard } = {}) {
   /** @param {string} path @returns {Promise<any[]>} */
   async function list(path) {
     const rows = await (await request(path, { timeoutMs: 120_000 })).json();
@@ -66,7 +72,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
 
   /** @returns {Promise<State>} */
   async function installed() {
-    const rows = await plugins();
+    const rows = await (guard ? guard.installations() : plugins());
     if (!rows.length) return menu('installed', tr('Installed plugins'), []);
     /** @type {Record<string, unknown>} */
     const values = {};
@@ -198,12 +204,17 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
   async function manage(verb, i, baseline) {
     const original = Array.isArray(baseline.rows) && baseline.rows[i];
     if (baseline.page !== 'installed' || !original || !operations(original).includes(verb)) throw new Error('forbidden');
-    const matches = (await plugins()).filter(row => key(row.Id) === key(original.Id) && row.Version === original.Version);
+    const rows = await (guard ? guard.installations() : plugins());
+    const matches = rows.filter(row => key(row.Id) === key(original.Id) && row.Version === original.Version);
     const [row] = matches;
     if (matches.length !== 1 || !row || !numericVersion.test(row.Version) || row.Status !== original.Status
       || row.Name !== original.Name || !operations(row).includes(verb)) throw new Error('configuration-changed');
-    const path = 'Plugins/' + row.Id + '/' + row.Version;
-    await request(verb === 'Uninstall' ? path : path + '/' + verb, { method: verb === 'Uninstall' ? 'DELETE' : 'POST' });
+    const path = 'Plugins/' + row.Id + '/' + row.Version + (verb === 'Uninstall' ? '' : '/' + verb);
+    const method = verb === 'Uninstall' ? 'DELETE' : 'POST';
+    if (guard) {
+      if (!row.selection || row.selection !== original.selection) throw new Error('configuration-changed');
+      await guard.change(path, method, row.selection);
+    } else await request(path, { method });
   }
 
   /** @param {number} i @param {Snapshot} baseline */

@@ -1,7 +1,7 @@
 // @ts-check
 import { adminOperations, connectAdminKey } from '../media-browser-admin.mjs';
 import { storageAdmin } from './storage-admin.mjs';
-import { nodePackages } from './node-admin.mjs';
+import { nodePackages, packageGuard } from './node-admin.mjs';
 import { accountEditor } from './account-admin.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback } from '../device-playback.mjs';
@@ -17,7 +17,8 @@ function adminCapabilities(request) {
   return /** @type {const} */ ({
     backups: 'required', backupRevisions: true, linePages: true, listingCatalog: true, extension: storageAdmin(request),
     accountEditor: accountEditor(request),
-    packages: { localRepositories: true, bundledRepository: 'mediamanager://plugins/bundled', pinRepository: true, local: nodePackages(request) },
+    packages: { localRepositories: true, bundledRepository: 'mediamanager://plugins/bundled', pinRepository: true,
+      local: nodePackages(request), guard: packageGuard(request) },
   });
 }
 const guid = /^(?:[\da-f]{32}|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i;

@@ -100,8 +100,13 @@ const api = createServer(async (req, res) => {
         'document.querySelector("form").onsubmit = event => { event.preventDefault(); settingsDocument.save({ title: input.value }); };' +
         '</script>');
     case 'Plugins/' + pluginId + '/Configuration':
-      if (req.method === 'POST') pluginTitle = body.title;
-      return json(200, { title: pluginTitle });
+      if (req.method === 'POST') {
+        assert.equal(url.searchParams.get('configurationRevision'), 'c'.repeat(64));
+        pluginTitle = body.title;
+        return res.writeHead(204).end();
+      }
+      assert.equal(url.searchParams.get('includeRevision'), 'true');
+      return json(200, { Configuration: { title: pluginTitle }, PackageDigest: 'a'.repeat(64), Enabled: true, Revision: 'c'.repeat(64) });
   }
   if (path === `Users/${userId}/Items`) return json(200, { Items: [info], TotalRecordCount: 1 });
   if (path === `Users/${userId}/Items/${movieId}`) return json(200, { ...info, CanDownload: true, Container: 'mkv', HasSegments: true, UserData: { PlaybackPositionTicks: savedPosition } });

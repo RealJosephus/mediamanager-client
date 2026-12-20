@@ -709,13 +709,19 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       await act(install, 'applyPackage');
       assert.equal(runtime.plugins.get(slug).enabled, false);
       await manage('Enable', '1.0.0');
-      await runtime.plugins.configure(slug, { retained: 'after-update' });
+      await runtime.plugins.configure(slug, { retained: 'before', external: 1 });
+      const options = await view(page.value);
+      await runtime.plugins.configure(slug, { retained: 'before', external: 2 });
+      const saved = await reopenedAdmin.saveAdminState({ retained: 'after-update' }, options.baselineSnapshot);
+      assert.deepEqual(runtime.plugins.get(slug).configuration, { retained: 'after-update', external: 2 });
+      assert.equal(saved.values.external, 2);
       const cache = join(runtime.plugins.directory, 'cache', slug);
       await mkdir(cache, { recursive: true });
       await writeFile(join(cache, 'entry'), 'expired');
       await act(await view(local.value), 'clearCache', { cachePlugin: slug });
       await assert.rejects(readFile(join(cache, 'entry')), { code: 'ENOENT' });
-      assert.match((await view(editor.value)).document.html, /Plugin content/);
+      const priorPage = await view(editor.value);
+      assert.match(priorPage.document.html, /Plugin content/);
       manifest.version = '1.0.1';
       await writeFile(join(source, 'package.json'), JSON.stringify(manifest));
       const outdated = await inspect();
@@ -727,7 +733,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.match(replacement.values.details, /1\.0\.0.*Enabled/);
       await act(replacement, 'applyPackage');
       assert.equal(runtime.plugins.get(slug).version, '1.0.2');
-      assert.deepEqual(runtime.plugins.get(slug).configuration, { retained: 'after-update' });
+      await assert.rejects(reopenedAdmin.saveAdminState({ configuration: '{"retained":"overwritten","external":2}' },
+        priorPage.baselineSnapshot), /configuration-changed/);
+      assert.deepEqual(runtime.plugins.get(slug).configuration, { retained: 'after-update', external: 2 });
       assert.match((await view(editor.value)).document.html, /Plugin content/);
       await manage('Uninstall', '1.0.2');
     });
