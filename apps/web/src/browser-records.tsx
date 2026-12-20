@@ -204,13 +204,13 @@ export function RecordMenu({ name, actions, run, children, className, onFocus, s
 
 const focusableRecord = 'button.record-open:enabled, .browser-record:not(:has(button.record-open:enabled)) > button.record-more:enabled';
 
-export function BrowserFilter({ submit, ...input }: ComponentProps<'input'> & {
-  label: string; clear(): void; submit(): void;
+export function BrowserFilter({ submit, icon = 'search', ...input }: ComponentProps<typeof SearchField> & {
+  icon?: 'search' | 'find'; submit(): void;
 }) {
   return <form className="browser-filter" role="search" autoComplete="off" onSubmit={event => {
     event.preventDefault(); submit();
   }}>
-    <Icon name="search" size={17} />
+    <Icon name={icon} size={17} />
     <SearchField dir="auto" spellCheck={false} autoCapitalize="off" {...input} />
   </form>;
 }

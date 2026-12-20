@@ -127,6 +127,11 @@ form:is(.catalog-search, .library-search) > input[type=search] {
   padding-inline: var(--control-padding) 0; background: transparent; color: inherit; border: 0; font-size: 16px;
 }
 form:has(> .search-submit) > input[type=search]:not(:focus) { text-overflow: ellipsis; }
+/* Distinguish clearing a search from the adjacent button that closes its panel. */
+.search-clear .icon {
+  width: 18px; height: 18px; padding: 3px; border-radius: 50%;
+  background: var(--mm-ink-secondary); color: var(--mm-surface-2); stroke-width: 2.5;
+}
 form > button:is(.search-submit, .search-clear) {
   display: grid; place-items: center; min-width: var(--tap-target); min-height: var(--control-height);
   color: var(--mm-ink-secondary); padding: 0; border-block: var(--search-edge) solid transparent;

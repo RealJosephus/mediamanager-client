@@ -7,12 +7,12 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Reac
 import { createPortal } from 'react-dom';
 import { FolioSymbol } from './brand';
 import { Icon } from './icon';
-import { useSearchPlaceholder } from './search-field';
+import { SearchClear, useSearchPlaceholder } from './search-field';
 import { ChoiceMenu, followMenuPointer, menuButton, moveMenuFocus, useMenuFocus, type MenuFocus } from './selection-controls';
 import { anchorPanel, observeMenuScroll, observePanelSize } from './anchored-panel';
 import { BrowserSettings } from './browser-settings';
 import { BrowserTabs, RecentlyClosedTabs } from './browser-tabs';
-import { browserLink, isRecordSheet, linkActions, RecordMenu, useRecordFocus } from './browser-records';
+import { BrowserFilter, browserLink, isRecordSheet, linkActions, RecordMenu, useRecordFocus } from './browser-records';
 import { BookmarkFolders, bookmarkFolderNames, BrowserLocation, BrowserRecordLabel } from './browser-address';
 import { PageScreenshot } from './page-screenshot';
 import { useWindowCaption } from './window-caption';
@@ -351,8 +351,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
           setHighlight(results[next]?.id);
         }}
         onInput={event => update(event.currentTarget)} />
-      {showActions && value && <button className="address-clear" type="button" disabled={busy} aria-label={localText('catalog:clear')}
-        onClick={() => { replace(''); input.current?.focus(); }}><Icon name="close" size={18} /></button>}
+      {showActions && value && <SearchClear disabled={busy} clear={() => { replace(''); input.current?.focus(); }} />}
       {showActions && !!value.trim() && (!meta || value !== meta.fullUrl || active >= 0) && <button className="workspace-submit" aria-label={form.submit.label} title={form.submit.label} type="submit" disabled={busy}>
         <Icon name="forward" size={19} /></button>}
       </div>
@@ -399,25 +398,34 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
   </div>;
 }
 
-function FindBar({ chrome, form, run }: { chrome: WorkspaceChrome; form: WorkspaceForm; run: Execute }) {
-  const bar = chrome.findBar!, field = form.fields[0]!, input = useRef<HTMLInputElement>(null);
+function FindBar({ chrome, form, run, input }: {
+  chrome: WorkspaceChrome; form: WorkspaceForm; run: Execute; input: RefObject<HTMLInputElement | null>;
+}) {
+  const bar = chrome.findBar!, field = form.fields[0]!;
   const [query, set] = useState(bar.query);
   const timer = useRef<number>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useLayoutEffect(() => () => clearTimeout(timer.current), []);
   function schedule(value: string) {
     clearTimeout(timer.current);
-    const search = () => void run(form.submit, { [field.name]: value });
-    if (value) timer.current = window.setTimeout(search, 220);
-    else search();
+    if (value.trim()) timer.current = window.setTimeout(() => void run(form.submit, { [field.name]: value }), 220);
+    else void run(form.submit, { [field.name]: '' });
+  }
+  function clear() {
+    set('');
+    schedule('');
+    input.current?.focus();
   }
   const result = bar.result?.query === query ? bar.result : undefined;
-  useLayoutEffect(() => { input.current?.focus(); input.current?.select(); }, []);
-  const status = result?.total !== undefined ? result.current !== undefined ? result.current + ' / ' + result.total :
-    localText('workspace:matchCount', { count: result.total }) : result?.found === undefined ? '' :
-      result.found ? localText('workspace:found') : localText('home:noResults');
+  useLayoutEffect(() => { input.current?.focus(); input.current?.select(); }, [input]);
+  const missing = result?.total === 0 || result?.found === false;
+  const disabled = !query.trim() || missing;
+  const status = missing ? localText('home:noResults') : result?.total !== undefined
+    ? result.current !== undefined ? <bdi dir="ltr">{result.current} / {result.total}</bdi> : localText('workspace:matchCount', { count: result.total })
+    : result?.found ? localText('workspace:found') : '';
   function find(previous: boolean) {
+    if (disabled) return;
     clearTimeout(timer.current);
-    if (query.trim()) void run(previous ? { ...bar.previous, disabled: false } : form.submit, { [field.name]: query });
+    void run(previous ? { ...bar.previous, disabled: false } : form.submit, { [field.name]: query });
   }
   useEffect(() => {
     const advance = (event: KeyboardEvent) => {
@@ -430,9 +438,9 @@ function FindBar({ chrome, form, run }: { chrome: WorkspaceChrome; form: Workspa
     window.addEventListener('keydown', advance);
     return () => window.removeEventListener('keydown', advance);
   });
-  return <form className="space-find" onSubmit={event => { event.preventDefault(); find(false); }}>
-    <Icon name="find" />
-    <input required ref={input} maxLength={4096} aria-label={field.label} placeholder={field.label} value={query} autoComplete="off"
+  return <div className="space-find">
+    <BrowserFilter icon="find" ref={input} maxLength={4096} label={field.label} value={query} autoCorrect="off"
+      clear={clear} clearOnEscape={false} submit={() => find(false)}
       onCompositionStart={() => clearTimeout(timer.current)}
       onCompositionEnd={event => schedule(event.currentTarget.value)}
       onChange={event => {
@@ -441,13 +449,13 @@ function FindBar({ chrome, form, run }: { chrome: WorkspaceChrome; form: Workspa
         if (!(event.nativeEvent as InputEvent).isComposing) schedule(value);
       }}
       onKeyDown={event => {
-        if (event.key === 'Enter' && event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); find(true); }
+        if (event.key === 'Enter' && event.shiftKey) { event.preventDefault(); find(true); }
       }} />
-    <span role="status">{status}</span>
-    <button type="button" disabled={!query.trim()} aria-label={bar.previous.label} onClick={() => find(true)}><Icon name="down" /></button>
-    <button type="submit" disabled={!query.trim()} aria-label={form.submit.label}><Icon name="down" /></button>
+    <span role="status" aria-atomic="true">{status}</span>
+    <button type="button" disabled={disabled} title={bar.previous.label} aria-label={bar.previous.label} onClick={() => find(true)}><Icon name="down" /></button>
+    <button type="button" disabled={disabled} title={form.submit.label} aria-label={form.submit.label} onClick={() => find(false)}><Icon name="down" /></button>
     <Action item={bar.close} run={run} />
-  </form>;
+  </div>;
 }
 
 export function WorkspaceHome({ title, mobile, leave, privateWindow, children }: {
@@ -519,6 +527,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const more = useRef<HTMLButtonElement>(null);
   const tabMenu = useRef<HTMLButtonElement>(null), profileMenu = useRef<HTMLButtonElement>(null);
   const editButton = useRef<HTMLButtonElement>(null), [inline, setInline] = useState(false);
+  const findInput = useRef<HTMLInputElement>(null);
   const swipe = useRef<{ id: number; x: number; y: number } | null>(null);
   const swiped = useRef(false);
   const isBrowser = chrome.mode === 'browser';
@@ -579,7 +588,10 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     if (inline || overlay === 'address') clearError();
     setInline(false); show(undefined);
   };
-  useBackAction('drawer', inline && !suspended ? () => { stopEditing(); requestAnimationFrame(() => editButton.current?.focus()); } : undefined);
+  useBackAction('drawer', inline && !suspended ? () => {
+    stopEditing();
+    requestAnimationFrame(() => (findInput.current ?? editButton.current)?.focus());
+  } : undefined);
   useLayoutEffect(() => {
     setInline(false);
     if (!scriptOpen || !switchingScripts.current || switchingScripts.current !== chrome.scriptMenu?.title) show(undefined);
@@ -758,7 +770,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
         event.preventDefault();
         if (chrome.findBar?.open) {
           stopEditing();
-          requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.space-find input')?.select());
+          requestAnimationFrame(() => { findInput.current?.focus(); findInput.current?.select(); });
         } else void action(chrome.find);
       } else if (event.altKey && !mod && !editing && !overlay && !manage) {
         if (key === 'arrowleft' && !isBrowser) { event.preventDefault(); closePanel(); }
@@ -898,7 +910,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       })}
     </nav>}
     {barRecords.notice}
-    {chrome.findBar?.open && ui.tools && <FindBar chrome={chrome} form={ui.tools} run={run} key={ui.tools.key} />}
+    {chrome.findBar?.open && ui.tools && <FindBar chrome={chrome} form={ui.tools} run={run} input={findInput} key={ui.tools.key} />}
     {settings && prefs ? <BrowserSettings preferences={prefs} selected={section} select={selectSection} run={(item, data) => {
       if (item.id === 'panel') enterSettings(true);
       return run(item, data);

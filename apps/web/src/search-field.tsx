@@ -27,10 +27,15 @@ export function useSearchPlaceholder(field: RefObject<HTMLInputElement | null>, 
   }, [field, placeholder, short, compact]);
 }
 
-export function SearchField({ ref, label, clear, placeholder = label, onKeyDown, ...input }: ComponentProps<'input'> & {
-  label: string; clear(): void;
+export function SearchClear({ clear, disabled }: { clear(): void; disabled?: boolean }) {
+  const label = useMessages()('catalog:clear');
+  return <button className="search-clear" type="button" disabled={disabled} aria-label={label} title={label}
+    onMouseDown={event => event.preventDefault()} onClick={clear}><Icon name="close" size={18} /></button>;
+}
+
+export function SearchField({ ref, label, clear, clearOnEscape = true, placeholder = label, onKeyDown, ...input }: ComponentProps<'input'> & {
+  label: string; clear(): void; clearOnEscape?: boolean;
 }) {
-  const t = useMessages();
   const field = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => field.current!, []);
   useSearchPlaceholder(field, placeholder);
@@ -38,12 +43,10 @@ export function SearchField({ ref, label, clear, placeholder = label, onKeyDown,
     <input ref={field} enterKeyHint="search" aria-label={label} placeholder={placeholder} {...input}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-        if (event.key === 'Escape' && event.currentTarget.value && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        if (clearOnEscape && event.key === 'Escape' && event.currentTarget.value && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
           event.preventDefault(); event.stopPropagation(); clear();
         } else onKeyDown?.(event);
       }} />
-    {input.value !== '' &&
-      <button className="search-clear" type="button" aria-label={t('catalog:clear')} title={t('catalog:clear')}
-        onMouseDown={event => event.preventDefault()} onClick={clear}><Icon name="close" size={18} /></button>}
+    {input.value !== '' && <SearchClear clear={clear} disabled={input.disabled} />}
   </>;
 }

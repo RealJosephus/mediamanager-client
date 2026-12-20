@@ -3,7 +3,7 @@
 }
 .space-bar, .browser-tab-bar, .workspace .space-find { height: var(--mm-bar-top, 48px); padding: 0 8px; background: var(--mm-canvas); }
 .workspace .space-bar { position: relative; gap: 4px; border-bottom: 1px solid var(--mm-hairline); }
-.workspace :is(.space-bar, .space-find, .browser-tab-bar) button:not(:where(.address-editor *, dialog *)), .space-sheet > header > button {
+.workspace :is(.space-bar, .space-find, .browser-tab-bar) button:not(:where(.address-editor *, .browser-filter *, dialog *)), .space-sheet > header > button {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   background: transparent; padding: 0; width: 38px; height: 38px; min-height: 0; border-radius: 9999px; color: var(--color-ink);
 }
@@ -181,11 +181,26 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
   .workspace .browser-tabs :is([role=tab], .space-action) { height: 44px; min-width: 44px; }
   .workspace .browser-tab-bar > .space-action, .workspace .browser-tab-end button { min-width: 44px; height: 44px; }
 }
-.workspace .space-find { gap: 4px; padding-inline: 16px; background: var(--mm-surface-1); border-block-end: 1px solid var(--mm-hairline); }
-.workspace .space-find input { margin-inline: 6px; height: 32px; border-radius: 9999px; background: var(--mm-surface-2); border: 1px solid var(--mm-hairline); }
-.space-find [role=status] { flex: none; font-variant-numeric: tabular-nums; color: var(--mm-ink-secondary); font-size: 12.5px; }
-.space-find [role=status]:empty { display: none; }
-.space-find button:first-of-type svg { transform: rotate(180deg); }
+.workspace .space-find {
+  container: find-bar / inline-size; height: auto; min-height: var(--mm-bar-top, 48px);
+  flex-wrap: wrap; column-gap: 4px; padding-inline: 16px;
+  background: var(--mm-surface-1); border-block-end: 1px solid var(--mm-hairline);
+}
+.workspace .space-find > form.browser-filter { flex: 1; }
+.space-find [role=status] {
+  font-variant-numeric: tabular-nums; color: var(--mm-ink-secondary); font-size: 13px; white-space: nowrap;
+}
+.space-find [role=status]:not(:empty) { margin-inline: 8px; }
+.space-find > button:first-of-type svg { transform: rotate(180deg); }
+/* Keep the toolbar measurable for overflow and shortcuts while Find takes its place. */
+.workspace[data-short]:has(> .space-find) > .space-bar:not(:has(.address-editor)) {
+  height: 0; border: 0; visibility: hidden; overflow: hidden;
+}
+.workspace[data-short]:has(> .space-find) > .bookmark-bar { display: none; }
+@container find-bar (max-width: 410px) {
+  .workspace .space-find > form.browser-filter { flex-basis: 100%; margin-top: 4px; }
+  .workspace .space-find [role=status] { margin-inline-end: auto; }
+}
 .workspace .space-start {
   min-height: 0; flex: 1; overflow-y: auto; padding: 0 20px 24px; background: var(--mm-canvas);
 }
@@ -255,7 +270,7 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 }
 .address-engine .choice-trigger .icon { width: 14px; }
 .address-engine img { display: block; flex: none; }
-.workspace .address-editor :is(.address-clear, .workspace-submit, .address-back) {
+.workspace .address-editor :is(.search-clear, .workspace-submit, .address-back) {
   display: inline-flex; align-items: center; justify-content: center; flex: none; min-height: 0; min-width: 0;
   width: 44px; height: 44px; padding: 0; border: 5px solid transparent; border-radius: 50%; background: transparent;
   background-clip: padding-box; color: var(--mm-ink-secondary);
@@ -265,8 +280,8 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 }
 .workspace .address-editor .workspace-submit:hover { background-color: var(--mm-btn-primary-hover); }
 .workspace .address-editor .workspace-submit:focus-visible { outline-offset: -9px; outline-color: currentColor; }
-.workspace .address-editor :is(.choice-trigger, .address-clear, .address-back):is(:hover:enabled, [aria-expanded=true]) { background-color: var(--mm-surface-3); }
-.workspace .address-editor :is(.choice-trigger, .address-clear, .address-back):enabled:is(:focus-visible, [data-gamepad] :focus) {
+.workspace .address-editor :is(.choice-trigger, .search-clear, .address-back):is(:hover:enabled, [aria-expanded=true]) { background-color: var(--mm-surface-3); }
+.workspace .address-editor :is(.choice-trigger, .search-clear, .address-back):enabled:is(:focus-visible, [data-gamepad] :focus) {
   color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg); outline: 2px solid transparent; outline-offset: -2px;
 }
 .workspace .address-matches [role=option] > svg { flex: none; }
@@ -278,10 +293,7 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 .address-matches button:is([aria-selected=true], :focus-visible, [data-gamepad] :focus) small { color: inherit; }
 @media (max-width: 639px), (pointer: coarse) {
   .workspace .space-find { padding-inline: 6px; }
-  .space-find > svg { display: none; }
-  .workspace .space-find input { margin-inline: 0; min-width: 0; padding-inline: 10px; font-size: 16px; }
-  .space-find [role=status] { max-width: 24vw; line-height: 1.15; font-size: 12px; }
-  .workspace .space-find button { width: 44px; height: 44px; }
+  .workspace .space-find > button { width: 44px; height: 44px; }
 }
 .workspace .address-matches { margin-block-start: var(--panel-padding); }
 .workspace .address-matches [role=option] {
@@ -307,13 +319,13 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 .workspace .address-editor.inline { position: relative; z-index: 3; flex: 1; max-width: none; margin: 0; }
 .workspace .address-editor.inline form { padding: 0; background: transparent; align-items: center; }
 .workspace .address-editor.inline .address-field { --field-size: var(--mm-capsule-height, 34px); }
-.workspace .address-editor.inline :is(.workspace-submit, .address-clear) { width: 32px; height: 32px; border-width: 3px; }
+.workspace .address-editor.inline :is(.workspace-submit, .search-clear) { width: 32px; height: 32px; border-width: 3px; }
 .workspace .address-editor.inline .address-engine .choice-trigger { padding-inline: 7px 4px; }
 .workspace .address-editor.inline .address-engine .choice-trigger img { width: 17px; height: 17px; }
 .workspace .address-editor.inline input { font-size: 13.5px; }
 @media (max-width: 639px), (pointer: coarse) {
   .workspace .address-editor.inline input { font-size: 16px; height: 44px; }
-  .workspace .address-editor.inline :is(.workspace-submit, .address-clear, .address-engine .choice-trigger) {
+  .workspace .address-editor.inline :is(.workspace-submit, .search-clear, .address-engine .choice-trigger) {
     width: 44px; height: 44px; border-width: 8px; padding: 0; justify-content: center;
   }
   .workspace .address-editor.inline .address-engine .choice-trigger svg { display: none; }
@@ -514,20 +526,19 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
   .workspace .space-bar { padding: 0 4px; }
   .workspace .space-bar button:not(.address-capsule, :where(.address-editor *)) { width: 44px; height: 44px; }
   /* Let the draft use the leading slots. Keep the tab switcher available while editing. */
-  .workspace .space-bar[data-start]:has(.address-clear) > :is(.space-home, [data-symbol=home]) { display: none; }
+  .workspace .space-bar[data-start]:has(.search-clear) > :is(.space-home, [data-symbol=home]) { display: none; }
   .workspace .space-bar button.address-capsule::after { content: ''; position: absolute; inset: -6px 0; }
   .workspace .space-bar[data-mode=site-workspace] { height: 48px; }
   .space-bar[data-loading=true]::after { inset-block: 0 auto; }
   .workspace .space-sheet > [data-scroll] { padding-inline: 16px; }
-  .workspace .space-sheet input, .workspace .space-find input { font-size: 16px; }
+  .workspace .space-sheet input { font-size: 16px; }
 }
 @media (max-width: 339px) {
-  .workspace .space-bar[data-start]:has(.address-clear) > [data-symbol=tabs] ~ .space-more { display: none; }
+  .workspace .space-bar[data-start]:has(.search-clear) > [data-symbol=tabs] ~ .space-more { display: none; }
 }
 @media (max-width: 360px) {
-  .workspace .space-bar[data-mode=browser], .workspace .space-find { gap: 0; }
+  .workspace .space-bar[data-mode=browser] { gap: 0; }
   .workspace .space-bar[data-mode=browser] button.address-capsule { gap: 4px; padding-inline: 8px; }
-  .space-find [role=status] { margin-inline-start: 8px; }
 }
 .workspace .space-sheet[data-address-editor] {
   inset-inline: 0; width: min(100%, 720px); height: fit-content; margin: 0 auto; max-height: var(--visible-height);

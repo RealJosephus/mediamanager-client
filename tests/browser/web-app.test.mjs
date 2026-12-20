@@ -3563,7 +3563,7 @@ async function openNativeWorkspace(t, visits = 0, { hasTouch = false, transfers,
       id: String(i + 1).padStart(32, '0'), profileId: 'default', title: 'Clip ' + (i + 1),
       url: 'https://film.example/clip/' + (i + 1), visitedAt: Date.now() - i * 60000,
     }))) : null;
-    let title = null, matches;
+    let title = null;
     const shader = window.shader = { document: '4-3-2-1', media: 1, video: 'available', tier: 'fast', starts: 0 };
     window.saved = values;
     window.__TAURI_INTERNALS__ = { invoke: async (method, { request: r } = {}) => {
@@ -3617,10 +3617,14 @@ async function openNativeWorkspace(t, visits = 0, { hasTouch = false, transfers,
         }
         case 'back': pages.get(r.tabId).index--; return;
         case 'forward': pages.get(r.tabId).index++; return;
-        case 'find': matches = r.backwards ? { query: r.text, found: true } : { query: r.text, total: 3, current: 1 }; return;
-        case 'clearMatches': matches = undefined; return;
+        case 'find': {
+          const result = window.findResult ?? (r.backwards ? { found: true } : { total: 3, current: 1 });
+          pages.get(r.tabId).matches = { query: r.text, ...result };
+          return;
+        }
+        case 'clearMatches': pages.get(r.tabId).matches = undefined; return;
         case 'read': {
-          const { urls, index } = pages.get(r.tabId);
+          const { urls, index, matches } = pages.get(r.tabId);
           return { url: urls[index], title: 'The current page', loading: false, matches,
             contextMenu: window.menu?.shift(), canGoBack: index > 0, canGoForward: index + 1 < urls.length, popups: [] };
         }
@@ -4570,6 +4574,55 @@ test('browser background restores keep the draft, remaining choices and episode 
     return host.scrollWidth <= host.clientWidth + 1 && path.clientWidth >= 80 &&
       path.getBoundingClientRect().bottom <= row.getBoundingClientRect().bottom + 1;
   }), 'The address and episode number have room below the tab title');
+  assert.deepEqual(errors, []);
+});
+
+test('find in page keeps long results readable and separates clearing from closing', async t => {
+  const { page, address, errors } = await openNativeWorkspace(t, 0, { hasTouch: true });
+  await address.fill('https://film.example/clip/2');
+  await address.press('Enter');
+  const toolbar = page.locator('.space-bar');
+  await toolbar.locator('[data-symbol=reload]:enabled').waitFor();
+  await page.setViewportSize({ width: 274, height: 488 });
+  await page.keyboard.press('Control+f');
+  const bar = page.locator('.space-find');
+  const field = bar.getByRole('textbox', { name: 'Find in page' });
+  const status = bar.getByRole('status');
+  const clear = bar.getByRole('button', { name: 'Clear', exact: true });
+  const moves = bar.getByRole('button', { name: /Previous match|Next/ });
+  const calls = () => page.evaluate(() => window.operations.filter(item => item.operation === 'find').length);
+  await field.press('Enter');
+  assert.ok(await field.evaluate(node => node.validity.valid));
+  assert.equal(await calls(), 0);
+  await page.evaluate(() => { window.findResult = { total: 0, found: false }; });
+  await field.fill('Arctic Ocean');
+  await status.getByText('No matches').waitFor();
+  assert.equal(await moves.count(), 2);
+  assert.ok(await moves.evaluateAll(nodes => nodes.every(node => node.disabled)));
+  for (const key of ['Enter', 'Shift+Enter', 'F3', 'Control+g']) await page.keyboard.press(key);
+  assert.equal(await calls(), 1);
+  await clear.tap();
+  await field.and(page.locator(':focus')).waitFor();
+  assert.equal(await field.inputValue(), '');
+  assert.equal(await status.textContent(), '');
+  await page.waitForFunction(() => window.operations.some(item => item.operation === 'clearMatches'));
+  await page.evaluate(() => { window.findResult = { current: 9823, total: 12478 }; });
+  await field.fill('Episode');
+  await status.getByText('9823 / 12478').waitFor();
+  assert.ok(await moves.evaluateAll(nodes => nodes.every(node => !node.disabled)));
+  for (const width of [250, 320, 390, 568]) {
+    await page.setViewportSize({ width, height: 168 });
+    await page.waitForFunction(() => {
+      const bar = document.querySelector('.space-find');
+      const status = bar.querySelector('[role=status]');
+      return bar.scrollWidth <= bar.clientWidth && status.offsetHeight <= 21 && bar.querySelector('input').clientWidth >= 120 &&
+        [...bar.querySelectorAll('button')].every(node => node.clientWidth >= 44 && node.clientHeight >= 44) &&
+        document.querySelector('.workspace-surface').clientHeight >= 70;
+    });
+  }
+  await page.keyboard.press('Escape');
+  await bar.waitFor({ state: 'detached' });
+  await toolbar.getByRole('button', { name: 'Edit address' }).waitFor();
   assert.deepEqual(errors, []);
 });
 
