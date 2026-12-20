@@ -191,6 +191,79 @@ test('native and web administrator views forward independent formatting preferen
   assert.deepEqual(calls, [['activity', undefined, 'zh-CN', formats], ['activity', 'form', 'zh-CN', formats]]);
 });
 
+test('admin page requests cannot invalidate a newer private editor or return a secret after disconnect', async () => {
+  const slow = Promise.withResolvers<void>(), save = Promise.withResolvers<void>();
+  const secret = Promise.withResolvers<void>(), resource = Promise.withResolvers<void>();
+  const opened: string[] = [];
+  let writes = 0;
+  const state = (page: string): SourceAdminState => ({
+    schema: { version: 1, sections: [{ id: 'editor', title: 'Settings', fields: [
+      { kind: 'text', id: 'value', label: 'Value' },
+      { kind: 'danger-action', id: 'show', label: 'Show key', confirmMessage: 'Show the key?' },
+    ] }] },
+    values: { value: page }, editableFields: ['value'], baselineSnapshot: { page },
+    document: { origin: 'https://server.example', html: '<div></div>', title: page, adapterScript: '', valueField: 'value' },
+  });
+  const plugin: SourcePlugin = { manifest: { id: 'admin-source', slot: 'source', version: '1.0.0', name: 'Test',
+    sourceCapabilities: ['declarativeAdmin'] }, async connect() {
+    let active = '';
+    return { serverId: 'server', serverName: 'Server', playable: true, signOut: async () => {},
+      async loadAdminState(page = 'root') {
+        opened.push(page);
+        if (page === 'slow') await slow.promise;
+        if (page === 'failed') throw new Error('request');
+        active = page;
+        return state(page);
+      },
+      async saveAdminState(_changes, prior) {
+        writes++;
+        assert.equal(prior.page, active);
+        await save.promise;
+        assert.equal(prior.page, active);
+        return state(active);
+      },
+      async readAdminResource() { await resource.promise; return 'old script'; },
+      async performAdminAction() {
+        await secret.promise;
+        return { outcome: 'completed', message: '', secret: 'private' };
+      },
+    };
+  } };
+  const hub = createLibraryHub([plugin], '1');
+  const connect = async () => (await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: {} })).slotId;
+  const first = await connect(), second = await connect();
+  const pending = hub.loadAdminView(first, 'slow');
+  const next = hub.loadAdminView(first, 'editor');
+  assert.equal((await hub.loadAdminView(second, 'independent')).values.value, 'independent');
+  assert.deepEqual(opened, ['slow', 'independent']);
+  slow.resolve();
+  const [old, editor] = await Promise.all([pending, next]);
+  await assert.rejects(hub.saveAdminView(first, old.revision, { value: 'stale' }), /configuration-changed/);
+  const script = hub.readAdminResource(first, editor.revision, 'old.js', 'script');
+  const saving = hub.saveAdminView(first, editor.revision, { value: 'updated' });
+  const queued = hub.loadAdminView(first, 'after-save');
+  await assert.rejects(hub.saveAdminView(first, editor.revision, { value: 'again' }), /configuration-changed/);
+  await assert.rejects(hub.performAdminAction(first, editor.revision, 'show', { value: 'editor' }), /configuration-changed/);
+  assert.equal(writes, 1);
+  assert.equal(opened.at(-1), 'editor');
+  save.resolve();
+  await saving;
+  assert.equal((await queued).values.value, 'after-save');
+  resource.resolve();
+  await assert.rejects(script, /configuration-changed/);
+  const failed = hub.loadAdminView(first, 'failed');
+  const recovered = hub.loadAdminView(first, 'recovered');
+  await assert.rejects(failed, /request/);
+  const view = await recovered;
+  const reveal = hub.performAdminAction(first, view.revision, 'show', { value: 'recovered' });
+  const waiting = hub.loadAdminView(first, 'must-not-open');
+  await hub.removeSlot(first);
+  secret.resolve();
+  await Promise.all([assert.rejects(reveal, /forbidden/), assert.rejects(waiting, /forbidden/)]);
+  assert.equal(opened.includes('must-not-open'), false);
+  await hub.close();
+});
+
 test('directory grants and confirmed action inputs belong to one field, slot and revision', async () => {
   const state: SourceAdminState = { schema: { version: 1, sections: [
     { id: 'edit', title: 'Settings', fields: [

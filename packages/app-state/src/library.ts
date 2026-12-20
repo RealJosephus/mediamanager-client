@@ -249,6 +249,8 @@ export function createLibraryHub(
   const negotiating = new Map<Promise<LibraryStream>, string>();
   const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; presentation?: 'form';
     directories: Map<string, Set<string>>; running?: { actionId: string; controller?: AbortController } }>();
+  const adminAccess = new Map<string, symbol>();
+  const adminPending = new WeakMap<SourceSession, Promise<void>>();
   // The settings list includes locked and temporarily unavailable accounts.
   // Preserve their rank without making their sessions available to readers.
   const priorityOrder: string[] = [];
@@ -370,7 +372,7 @@ export function createLibraryHub(
   function removeRuntime(slotId: string, retainPriority = false) {
     locked.delete(slotId);
     protectedSlots.delete(slotId);
-    adminSnapshots.delete(slotId);
+    revokeAdmin(slotId);
     runtimes.delete(slotId);
     const index = priorityOrder.indexOf(slotId);
     if (!retainPriority && index >= 0) priorityOrder.splice(index, 1);
@@ -654,10 +656,42 @@ export function createLibraryHub(
 
   function requireAdmin(slotId: string) {
     const runtime = runtimes.get(slotId);
-    if (!runtime?.slot.enabled || !runtime.slot.capabilities.includes('declarativeAdmin') || !runtime.session.loadAdminState) {
+    if (closed || disconnecting.has(slotId) || !runtime?.slot.enabled || !runtime.slot.capabilities.includes('declarativeAdmin') || !runtime.session.loadAdminState) {
       throw new Error('forbidden');
     }
     return runtime.session;
+  }
+
+  function revokeAdmin(slotId: string) {
+    adminAccess.delete(slotId);
+    adminSnapshots.delete(slotId);
+  }
+
+  // A source can own a single private editor. Serialize page reads with its
+  // writes so a late load cannot replace a newer editor inside the plugin.
+  // Never queue a second confirmed mutation against an old revision.
+  async function adminOperation<T>(slotId: string, session: SourceSession, mode: 'load' | 'write',
+    perform: (check: () => void) => Promise<T>): Promise<T> {
+    const pending = adminPending.get(session);
+    if (pending && mode === 'write') throw new Error('configuration-changed');
+    const access = adminAccess.get(slotId) ?? Symbol();
+    adminAccess.set(slotId, access);
+    function check() {
+      if (adminAccess.get(slotId) !== access || requireAdmin(slotId) !== session) throw new Error('forbidden');
+    }
+    let release!: () => void;
+    const done = new Promise<void>(resolve => { release = resolve; });
+    adminPending.set(session, done);
+    try {
+      if (pending) await pending;
+      check();
+      const value = await perform(check);
+      check();
+      return value;
+    } finally {
+      if (adminPending.get(session) === done) adminPending.delete(session);
+      release();
+    }
   }
 
   function musicSession(slotId: string) {
@@ -908,7 +942,7 @@ export function createLibraryHub(
         reauthenticating.delete(slotId);
         const refreshed = { ...target, capabilities: slot.capabilities, address: slot.address,
           ...savedConnectionName(target, session) };
-        adminSnapshots.delete(target.slotId);
+        revokeAdmin(target.slotId);
         if (closed || signal?.aborted || disconnecting.has(target.slotId)) {
           // The saved account already owns these credentials. Only release the local handle.
           transferred = true;
@@ -1324,8 +1358,12 @@ export function createLibraryHub(
 
     async loadAdminView(slotId: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats): Promise<AdminView> {
       const session = requireAdmin(slotId);
-      const state = await session.loadAdminState!(page, presentation, locale, formats);
-      return publishAdminView(slotId, state, session, presentation);
+      return adminOperation(slotId, session, 'load', async check => {
+        adminSnapshots.delete(slotId);
+        const state = await session.loadAdminState!(page, presentation, locale, formats);
+        check();
+        return publishAdminView(slotId, state, session, presentation);
+      });
     },
 
     async browseAdminDirectory(slotId: string, revision: string, fieldId: string, parent?: string) {
@@ -1339,6 +1377,7 @@ export function createLibraryHub(
         || !(snapshot.state.editableFields?.includes(fieldId) || (session.performAdminAction && section?.fields.some(f => f.kind === 'danger-action')))
         || (parent !== undefined && !snapshot.directories.get(fieldId)?.has(parent))) throw new Error('forbidden');
       const entries = await browse(snapshot.state.baselineSnapshot, fieldId, parent);
+      if (requireAdmin(slotId) !== session) throw new Error('forbidden');
       adminSnapshot(slotId, revision);
       if (!Array.isArray(entries) || entries.some(entry => typeof entry?.value !== 'string' || !entry.value
         || typeof entry.label !== 'string' || !entry.label)
@@ -1353,7 +1392,10 @@ export function createLibraryHub(
       const session = requireAdmin(slotId);
       const { state: snapshot } = adminSnapshot(slotId, revision);
       if (!session.readAdminResource || !snapshot.document || reference.length > 4096 || (kind !== 'script' && kind !== 'style')) throw new Error('forbidden');
-      return session.readAdminResource(snapshot.baselineSnapshot, reference, kind);
+      const resource = await session.readAdminResource(snapshot.baselineSnapshot, reference, kind);
+      if (requireAdmin(slotId) !== session) throw new Error('forbidden');
+      adminSnapshot(slotId, revision);
+      return resource;
     },
 
     async saveAdminView(slotId: string, revision: string, changes: Readonly<Record<string, unknown>>): Promise<AdminView> {
@@ -1369,7 +1411,11 @@ export function createLibraryHub(
         if (field.kind === 'directory-picker' && !field.options?.length && value && value !== snapshot.values[key]
           && !directories.get(key)?.has(String(value))) throw new Error('forbidden');
       }
-      return publishAdminView(slotId, await session.saveAdminState(changes, snapshot.baselineSnapshot), session, presentation);
+      return adminOperation(slotId, session, 'write', async check => {
+        const state = await session.saveAdminState!(changes, snapshot.baselineSnapshot);
+        check();
+        return publishAdminView(slotId, state, session, presentation);
+      });
     },
 
     async performAdminAction(slotId: string, revision: string, actionId: string, values: Readonly<Record<string, unknown>>) {
@@ -1390,11 +1436,13 @@ export function createLibraryHub(
           && !directories.get(field.id)?.has(String(value))) throw new Error('forbidden');
       }
       const controller = section.fields.find(field => field.id === actionId)?.cancellable ? new AbortController() : undefined;
-      current.running = { actionId, controller };
-      try {
-        return await session.performAdminAction(actionId, values, snapshot.baselineSnapshot,
-          controller && { id: createId(), signal: controller.signal });
-      } finally { delete current.running; }
+      return adminOperation(slotId, session, 'write', async () => {
+        current.running = { actionId, controller };
+        try {
+          return await session.performAdminAction!(actionId, values, snapshot.baselineSnapshot,
+            controller && { id: createId(), signal: controller.signal });
+        } finally { delete current.running; }
+      });
     },
 
     async cancelAdminAction(slotId: string, revision: string, actionId: string) {

@@ -124,7 +124,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     setBusy(true);
     setError(undefined);
     setResult(undefined);
-    try { await perform(view); return true; }
+    try { await perform(view); return token === lifetime.current; }
     catch (error) {
       if (token !== lifetime.current) return false;
       const code = error instanceof Error ? error.message : 'request';
@@ -141,9 +141,12 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   async function save(section: UiSchemaSection) {
     const changed = changes(section);
     if (!Object.keys(changed).length) return false;
+    const token = lifetime.current;
     return run(async snapshot => {
       await checkDirectories(snapshot, changed);
+      if (token !== lifetime.current) return;
       const next = await host.saveAdminView(slotId, snapshot.revision, changed);
+      if (token !== lifetime.current) return;
       refresh(snapshot, draft, next, false, changed);
       setResult({ outcome: 'completed', message: '' });
     });
@@ -212,9 +215,12 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     if (!view?.document) return Promise.resolve(false);
     const field = view.document.valueField;
     const proposal = { ...draft, [field]: value };
+    const token = lifetime.current;
     setDraft(proposal);
     return run(async snapshot => {
-      apply(await host.saveAdminView(slotId, snapshot.revision, { [field]: value }));
+      const next = await host.saveAdminView(slotId, snapshot.revision, { [field]: value });
+      if (token !== lifetime.current) return;
+      apply(next);
       setResult({ outcome: 'completed', message: '' });
     }, proposal);
   }
