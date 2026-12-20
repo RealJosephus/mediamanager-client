@@ -18,9 +18,9 @@ function matches(expected, actual) {
   return expected?.guid === actual?.guid && expected?.digest === actual?.digest && expected?.enabled === actual?.enabled;
 }
 
-/** @param {Installed} item */
-function describe(item) {
-  return item.name + ' ' + item.version + ' (' + item.id + ') · ' + (item.enabled ? 'Enabled' : 'Disabled');
+/** @param {Installed} item @param {import('../media-browser-admin.mjs').Translate} tr */
+function describe(item, tr) {
+  return item.name + ' ' + item.version + ' (' + item.id + ') · ' + (item.enabled ? tr('Enabled') : tr('Disabled'));
 }
 
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request */
@@ -129,7 +129,7 @@ export function nodePackages(request) {
 
   return {
     link: { value: page, label: 'Server directories and plugin caches' },
-    async load() {
+    async load(tr) {
       const rows = await installed();
       const baselineSnapshot = { page, rows, review };
       if (review) {
@@ -137,38 +137,40 @@ export function nodePackages(request) {
         const current = rows.find(row => row.id === candidate.id);
         const changed = !matches(previous, current);
         const title = candidate.name + ' ' + candidate.version;
-        const operation = previous ? 'Update' : 'Install';
+        const operation = previous ? tr('Update {name}', { name: title }) : tr('Install {version}', { version: title });
+        const prompt = previous
+          ? tr('Update {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: path })
+          : tr('Install {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: path });
         const details = [path, candidate.id, candidate.guid, candidate.owner, candidate.targetAbi && 'ABI ' + candidate.targetAbi,
-          'SHA-256 ' + candidate.digest, previous && 'Installed version · ' + describe(previous),
-          changed && 'The installed plugin changed. Inspect the directory again.',
-          !candidate.compatible && 'This package requires an incompatible server version.'].filter(Boolean).join('\n');
-        return { schema: { version: 1, sections: [{ id: 'directory', title: 'Review package', fields: [
+          'SHA-256 ' + candidate.digest, previous && tr('Installed version') + ' · ' + describe(previous, tr),
+          changed && tr('The installed plugin changed. Inspect the directory again.'),
+          !candidate.compatible && tr('This package requires an incompatible server version.')].filter(Boolean).join('\n');
+        return { schema: { version: 1, sections: [{ id: 'directory', title: tr('Review package'), fields: [
           { id: 'details', kind: 'status-card', label: title },
-          ...(!changed && candidate.compatible ? [action('applyPackage', operation + ' ' + title,
-            operation + ' ' + title + ' from ' + path + '? Only install trusted plugins. They run on your server.')] : []),
-          action('cancelReview', 'Discard review', 'Discard this review and return to the directory entry?'),
+          ...(!changed && candidate.compatible ? [action('applyPackage', operation, prompt)] : []),
+          action('cancelReview', tr('Discard review'), tr('Discard this review and return to the directory entry?')),
         ] }] }, values: { details }, baselineSnapshot };
       }
       /** @type {import('../../plugin-sdk/src/index.ts').UiSchemaSection[]} */
-      const sections = [{ id: 'directory', title: 'Install or update from a server directory', fields: [
-        { id: 'packagePath', kind: 'text', label: 'Package directory', required: true,
-          description: 'Enter the absolute path on the server that contains package.json. Media library mounts use a separate namespace.' },
-        action('inspectPackage', 'Inspect package', 'Read the manifest and verify the files without running the plugin?'),
+      const sections = [{ id: 'directory', title: tr('Install or update from a server directory'), fields: [
+        { id: 'packagePath', kind: 'text', label: tr('Package directory'), required: true,
+          description: tr('Enter the absolute path on the server that contains package.json. Media library mounts use a separate namespace.') },
+        action('inspectPackage', tr('Inspect package'), tr('Read the manifest and verify the files without running the plugin?')),
       ] }];
-      if (rows.length) sections.push({ id: 'cache', title: 'Plugin cache', fields: [
-        { id: 'cachePlugin', kind: 'select', label: 'Installed plugin', required: true,
-          options: rows.map(row => ({ value: row.id, label: describe(row) })) },
-        action('clearCache', 'Clear plugin cache', 'Clear the selected plugin’s cache? An enabled plugin will stop and restart.'),
+      if (rows.length) sections.push({ id: 'cache', title: tr('Plugin cache'), fields: [
+        { id: 'cachePlugin', kind: 'select', label: tr('Installed plugin'), required: true,
+          options: rows.map(row => ({ value: row.id, label: describe(row, tr) })) },
+        action('clearCache', tr('Clear plugin cache'), tr('Clear the selected plugin’s cache? An enabled plugin will stop and restart.')),
       ] });
       return { schema: { version: 1, sections }, values: { packagePath: '', ...(rows[0] && { cachePlugin: rows[0].id }) }, baselineSnapshot };
     },
-    async act(id, inputs, baseline) {
+    async act(id, inputs, baseline, tr) {
       if (busy || baseline.review !== review) throw new Error('configuration-changed');
       busy = true;
       try {
         if (id === 'cancelReview' && review) {
           review = undefined;
-          return { outcome: 'completed', message: 'Package review discarded.' };
+          return { outcome: 'completed', message: tr('Package review discarded.') };
         }
         if (id === 'inspectPackage' && !review) {
           const path = inputs.packagePath;
@@ -180,7 +182,7 @@ export function nodePackages(request) {
           const previous = (await installed()).find(row => row.id === candidate.id);
           if (previous && previous.guid !== candidate.guid) throw new Error('response');
           review = { path, candidate, previous };
-          return { outcome: 'completed', message: 'Package inspected. No changes were made.' };
+          return { outcome: 'completed', message: tr('Package inspected. No changes were made.') };
         }
         if (id === 'clearCache' && !review && Array.isArray(baseline.rows)) {
           const row = baseline.rows.find(item => item.id === inputs.cachePlugin);
@@ -188,7 +190,7 @@ export function nodePackages(request) {
           if (!matches(row, (await installed()).find(item => item.id === row.id))) throw new Error('configuration-changed');
           const query = selection(row.digest, row.enabled);
           await request('Plugins/' + row.id + '/Cache?' + query, { method: 'DELETE', timeoutMs: 120_000 });
-          return { outcome: 'completed', message: 'Cleared the cache for ' + row.name + '.' };
+          return { outcome: 'completed', message: tr('Cleared the cache for {name}.', { name: row.name }) };
         }
         if (id !== 'applyPackage' || !review?.candidate.compatible || Object.keys(inputs).length) throw new Error('forbidden');
         const { path, candidate, previous } = review;
@@ -201,7 +203,7 @@ export function nodePackages(request) {
         const result = (await installed()).find(row => row.id === candidate.id);
         if (!result || result.guid !== candidate.guid || result.version !== candidate.version || result.digest !== candidate.digest
           || previous && result.enabled !== previous.enabled) throw new Error('configuration-changed');
-        return { outcome: 'completed', message: describe(result) };
+        return { outcome: 'completed', message: describe(result, tr) };
       } catch (error) {
         if (/** @type {{status?: number}} */ (error)?.status === 409) {
           review = undefined;

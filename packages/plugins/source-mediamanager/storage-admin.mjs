@@ -87,7 +87,7 @@ export function storageAdmin(request) {
   }
   return {
     accepts: key => key === 'streamProxy' || key.startsWith('streamDelivery.'),
-    async load() {
+    async load(tr) {
       const status = /** @type {{ delivery: Delivery, instances: { available: boolean }[], portableMountContract?: {
         mounts: { mountId: string, accessRoot: string, returnPolicy: string }[]
       } | null }} */ (await read('Storage/Status'));
@@ -106,24 +106,24 @@ export function storageAdmin(request) {
       if (storage.streamProxy) {
         const { profiles, selected } = storage.streamProxy;
         if (profiles.length) {
-          const defaultLabel = profiles.some(profile => profile.id === 'default') ? 'Server default' : 'Server default (disabled)';
-          const options = [{ value: 'default', label: defaultLabel }, { value: 'disabled', label: 'Disabled' },
+          const defaultLabel = profiles.some(profile => profile.id === 'default') ? tr('Server default') : tr('Server default (disabled)');
+          const options = [{ value: 'default', label: defaultLabel }, { value: 'disabled', label: tr('Disabled') },
             ...profiles.filter(entry => entry.id !== 'default').map(({ id, url }) => ({ value: id, label: id + ' · ' + url }))];
-          mountFields.push({ id: 'streamProxy', kind: 'select', label: 'Streaming proxy', required: true, options,
-            description: 'Choose a server-provisioned proxy. If disabled, proxy requests use the server.' });
+          mountFields.push({ id: 'streamProxy', kind: 'select', label: tr('Streaming proxy'), required: true, options,
+            description: tr('Choose a server-provisioned proxy. If disabled, proxy requests use the server.') });
           values.streamProxy = selected;
           editableFields.push('streamProxy');
           for (const profile of profiles) {
-            const name = profile.id === 'default' ? 'Server default' : profile.id;
+            const name = profile.id === 'default' ? tr('Server default') : profile.id;
             const id = 'proxyProfile.' + profile.id;
             mountFields.push({ id, kind: 'status-card', label: name + ' · ' + profile.url });
-            values[id] = ['HMAC · ' + profile.signingSecretRef, 'Encryption · ' + profile.sealingSecretRef].join('\n');
-            mountFields.push(action('checkProxy.' + profile.id, 'Check proxy ' + name,
-              'Verify signing and encryption at ' + profile.url + ' without reading media?'));
+            values[id] = ['HMAC · ' + profile.signingSecretRef, tr('Encryption') + ' · ' + profile.sealingSecretRef].join('\n');
+            mountFields.push(action('checkProxy.' + profile.id, tr('Check proxy {name}', { name }),
+              tr('Verify signing and encryption at {url} without reading media?', { url: profile.url })));
           }
         } else {
-          mountFields.push({ id: 'proxySetup', kind: 'status-card', label: 'Streaming proxy' });
-          values.proxySetup = 'Configure a proxy URL and signing key on the server to enable proxy delivery.';
+          mountFields.push({ id: 'proxySetup', kind: 'status-card', label: tr('Streaming proxy') });
+          values.proxySetup = tr('Configure a proxy URL and signing key on the server to enable proxy delivery.');
         }
       }
       for (const [index, mount] of (status.portableMountContract?.mounts ?? []).entries()) {
@@ -134,12 +134,12 @@ export function storageAdmin(request) {
       }
       for (const [index, mount] of storage.mounts.entries()) {
         const id = 'streamDelivery.' + mount.path;
-        const access = !mount.available ? 'Storage instance unavailable' : !mount.writes.length ? 'Read only'
-          : mount.writes.map(name => permissions.get(name)).join(', ');
+        const access = !mount.available ? tr('Storage instance unavailable') : !mount.writes.length ? tr('Read only')
+          : tr.list(mount.writes.map(name => tr(permissions.get(name) ?? name)));
         mountFields.push({ id: 'mountStatus.' + index, kind: 'status-card', label: mount.path });
-        values['mountStatus.' + index] = [mount.instanceId, access, mount.caseSensitive ? 'Case sensitive' : 'Case insensitive'].join(' · ');
-        if (mount.available) mountFields.push(action('checkMount.' + index, 'Check access to ' + mount.path,
-          'Read the root of ' + mount.path + ' using the server’s storage account?'));
+        values['mountStatus.' + index] = [mount.instanceId, access, mount.caseSensitive ? tr('Case sensitive') : tr('Case insensitive')].join(' · ');
+        if (mount.available) mountFields.push(action('checkMount.' + index, tr('Check access to {path}', { path: mount.path }),
+          tr('Read the root of {path} using the server’s storage account?', { path: mount.path })));
         mountFields.push({ id, kind: 'path-rules', label: 'Delivery rules for ' + mount.path, options: deliveryOptions,
           labelKey: 'server:rules', textParameters: { path: mount.path } });
         values[id] = (mount.streamDelivery ?? []).map(rule => ({ path: rule.pathPrefix, value: rule.mode }));
@@ -148,7 +148,7 @@ export function storageAdmin(request) {
       return { section: { id: 'storage', title: 'Storage', titleKey: 'server:storage', fields: mountFields },
         values, editableFields, baseline: storage };
     },
-    async act(id, baseline) {
+    async act(id, baseline, tr) {
       if (id.startsWith('checkProxy.')) {
         const { revision, streamProxy } = delivery(baseline);
         const profile = streamProxy?.profiles.find(entry => id === 'checkProxy.' + entry.id);
@@ -159,7 +159,7 @@ export function storageAdmin(request) {
         const detail = proxyChecks.get(checked.result);
         if (!detail) throw Error('response');
         return { outcome: checked.result === 'verified' ? 'completed' : 'blocked',
-          message: profile.url + ' · ' + detail, refresh: false };
+          message: profile.url + ' · ' + tr(detail), refresh: false };
       }
       if (!id.startsWith('checkMount.')) return;
       const { revision, mounts } = delivery(baseline);
@@ -171,7 +171,7 @@ export function storageAdmin(request) {
       const detail = checks.get(checked.result);
       if (!detail) throw Error('response');
       return { outcome: ['directory', 'file'].includes(checked.result) ? 'completed' : 'blocked',
-        message: mount.path + ' · ' + detail, refresh: false };
+        message: mount.path + ' · ' + tr(detail), refresh: false };
     },
     async save(changes, baseline) {
       const original = delivery(baseline);

@@ -15,13 +15,13 @@ import { liveSourceAdmin } from './media-browser-live.mjs';
 import { packageAdmin } from './media-browser-packages.mjs';
 import { backupAdmin } from './media-browser-backups.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminFormats} AdminFormats */
-/** @typedef {ReturnType<typeof localize> & {timestamp(value: unknown): string, number(value: number, options?: Intl.NumberFormatOptions): string}} Translate */
+/** @typedef {ReturnType<typeof localize> & {timestamp(value: unknown): string, number(value: number, options?: Intl.NumberFormatOptions): string, list(values: string[]): string}} Translate */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} AdminState */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} AdminField */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} AdminSection */
 /** @typedef {Map<string, Pick<AdminField, 'kind' | 'options' | 'description' | 'statusKey'>>} PolicyControls */
 /** @typedef {{
- * read(id: string): Promise<{record: Record<string, unknown>, controls: PolicyControls}>,
+ * read(id: string, tr: Translate): Promise<{record: Record<string, unknown>, controls: PolicyControls}>,
  * rename(id: string, previous: string, name: string): Promise<void>,
  * save(id: string, part: 'Policy' | 'Configuration', record: Record<string, unknown>, values: Record<string, unknown>): Promise<void>
  * }} AccountEditor */
@@ -30,9 +30,9 @@ import { backupAdmin } from './media-browser-backups.mjs';
 /** @typedef {(path: string) => Promise<ConfigurationReview>} ReviewConfiguration */
 /**
  * @typedef {{
- *   load(): Promise<{ section: AdminSection, values: Record<string, unknown>, editableFields: string[], baseline: unknown }>,
+ *   load(tr: Translate): Promise<{ section: AdminSection, values: Record<string, unknown>, editableFields: string[], baseline: unknown }>,
  *   accepts(key: string): boolean,
- *   act?(id: string, baseline: unknown): Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult | undefined>,
+ *   act?(id: string, baseline: unknown, tr: Translate): Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult | undefined>,
  *   save(changes: Readonly<Record<string, unknown>>, baseline: unknown): Promise<void>
  * }} AdminExtension
  */
@@ -247,19 +247,25 @@ function taskLabel(key) {
 
 /** @param {AdminRequest} request @param {string} root
  * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, reviewConfiguration?: ReviewConfiguration,
- *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean,
+ *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, labels?: Record<string, readonly string[]>,
  *   encodingFields?: readonly AdminField[] }
  *   & Parameters<typeof backupAdmin>[2] & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
  *   & Parameters<typeof logAdmin>[2] & Parameters<typeof taskSchedule>[2] & Parameters<typeof liveSourceAdmin>[2]} [options] */
 export function adminOperations(request, root, options = {}) {
   const { extension, packages, postDeletes = false } = options;
-  let locale = 'en-US', translate = localize(adminLabels, locale);
+  const labels = options.labels ? { ...adminLabels, ...options.labels } : adminLabels;
+  let locale = 'en-US', translate = localize(labels, locale);
   /** @type {AdminFormats} */
   let formats = {};
   /** @type {ReturnType<typeof localize>} */
   const message = (key, values) => translate(key, values);
   /** @type {Translate} */
   const tr = Object.assign(message, {
+    /** @param {string[]} values */
+    list(values) {
+      try { return new Intl.ListFormat(locale, { type: 'unit', style: 'short' }).format(values); }
+      catch { return values.join(/^(zh|ja)\b/i.test(locale) ? '、' : /^ar\b/i.test(locale) ? '، ' : ', '); }
+    },
     /** @param {unknown} value */
     timestamp(value) {
       if (typeof value !== 'string') return '';
@@ -445,7 +451,7 @@ export function adminOperations(request, root, options = {}) {
         sections.push({ id: 'settings', title, titleKey, fields });
       } else sections.push({ ...settingsSection(title, record, '', values, page, tr), titleKey });
     } else if (page.startsWith('user:') && adminGuid.test(page.slice(5))) {
-      const editor = await options.accountEditor?.read(page.slice(5));
+      const editor = await options.accountEditor?.read(page.slice(5), tr);
       record = editor ? editor.record : await get('Users/' + page.slice(5));
       if (!record?.Configuration || !record.Policy) throw new Error('response');
       sections.push({ ...settingsSection('Account settings', record.Configuration, 'preferences.', values, undefined, tr), titleKey: 'server:account' },
@@ -490,11 +496,11 @@ export function adminOperations(request, root, options = {}) {
     if (display || uiLocale) formats = display ?? {};
     if (uiLocale && locale !== uiLocale) {
       locale = uiLocale;
-      translate = localize(adminLabels, locale);
+      translate = localize(labels, locale);
     }
     if (page !== undefined) return publish(await loadPage(page, presentation));
     // Older servers do not expose the backup API. Never suppress account or transport errors.
-    const [configuration, extra, backups] = await Promise.all([get('System/Configuration'), extension?.load(), backup.load()]);
+    const [configuration, extra, backups] = await Promise.all([get('System/Configuration'), extension?.load(tr), backup.load()]);
     settingsRecord(configuration);
     /** @type {Record<string, unknown>} */
     const values = {};
@@ -667,7 +673,7 @@ export function adminOperations(request, root, options = {}) {
       if (baseline?.page === 'system') return system.act(action, baseline);
       if (typeof baseline?.page === 'string' && baseline.page.startsWith('task:')) return schedule.act(action, values, resolveForm(baseline));
       if (extension?.act && baseline?.storage && baseline.page === undefined) {
-        const result = await extension.act(action, baseline.storage);
+        const result = await extension.act(action, baseline.storage, tr);
         if (result) return result;
       }
       return backup.act(action, values, baseline);

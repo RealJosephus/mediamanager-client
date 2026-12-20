@@ -18,14 +18,14 @@ function choices(rows) {
   });
 }
 
-/** @param {unknown} selected @param {Option[]} choices @returns {Option[]} */
-function retainSelections(selected, choices) {
+/** @param {unknown} selected @param {Option[]} choices @param {import('../media-browser-admin.mjs').Translate} tr @returns {Option[]} */
+function retainSelections(selected, choices, tr) {
   if (!Array.isArray(selected)) throw new Error('response');
   const options = new Map(choices.map(option => [key(option.value), option]));
   for (const id of selected) {
     if (typeof id !== 'string' || !adminGuid.test(id)) throw new Error('response');
     const entry = options.get(key(id));
-    options.set(key(id), { value: id, label: entry?.label ?? 'Unavailable · ' + id });
+    options.set(key(id), { value: id, label: entry?.label ?? tr('Unavailable') + ' · ' + id });
   }
   return Array.from(options.values());
 }
@@ -62,7 +62,7 @@ export function accountEditor(request) {
     }
   }
   return {
-    async read(id) {
+    async read(id, tr) {
       const [record, libraries, channels] = await Promise.all([
         account(id), get('Library/SelectableMediaFolders'), get('Channels'),
       ]);
@@ -71,9 +71,9 @@ export function accountEditor(request) {
       controls.set('EnableLyricManagement', { kind: 'switch' });
       const folders = choices(libraries), providers = choices(channels?.Items);
       for (const name of ['BlockedMediaFolders', 'EnabledFolders', 'BlockedChannels', 'EnabledChannels']) {
-        const options = retainSelections(record.Policy[name], name.endsWith('Channels') ? providers : folders);
-        const description = name.startsWith('Blocked') ? 'Selecting any entries allows all others, overriding the allowed list.'
-          : 'Applies when access to all is off and the blocked list is empty.';
+        const options = retainSelections(record.Policy[name], name.endsWith('Channels') ? providers : folders, tr);
+        const description = name.startsWith('Blocked') ? tr('Selecting any entries allows all others, overriding the allowed list.')
+          : tr('Applies when access to all is off and the blocked list is empty.');
         controls.set(name, options.length ? { kind: 'multiselect', options, description } : { kind: 'status-card', statusKey: 'server:noEntries' });
       }
       return { record, controls };

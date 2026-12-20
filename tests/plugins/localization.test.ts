@@ -5,22 +5,39 @@ import { resolveSchemaText, validatePluginManifest } from '../../packages/plugin
 import { applyLocaleEnvironment, pluginLabel, supportedLocaleCatalog } from '../../packages/i18n/src/index.ts';
 import { createMessageLookup } from '../../packages/plugin-sdk/src/locale.ts';
 import adminLabels from '../../packages/plugins/media-browser-labels.mjs';
+import managerLabels from '../../packages/plugins/source-mediamanager/admin-labels.mjs';
+import embyLabels from '../../packages/plugins/source-emby/admin-labels.mjs';
+import { storageAdmin } from '../../packages/plugins/source-mediamanager/storage-admin.mjs';
+import { accountEditor } from '../../packages/plugins/source-mediamanager/account-admin.mjs';
+import { nodePackages } from '../../packages/plugins/source-mediamanager/node-admin.mjs';
 import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
 import { localize } from '../../packages/plugins/localize.mjs';
 
 test('shared administrator translations preserve placeholders, user data and server command identifiers', async () => {
   const fields = (text: string) => text.match(/\{\w+\}/g)?.sort() ?? [];
   const dictionary: Record<string, readonly string[]> = adminLabels;
-  for (const [source, row] of Object.entries(adminLabels)) {
+  for (const table of [adminLabels, managerLabels, embyLabels]) for (const [source, row] of Object.entries(table)) {
     assert.equal(row.length, supportedLocaleCatalog.length - 1, source);
     for (const label of row) {
       assert.ok(label.trim(), source);
       assert.deepEqual(fields(label), fields(source), source);
     }
   }
-  for (const module of ['accounts', 'admin', 'clients', 'keys', 'libraries', 'live', 'logs', 'mappings', 'packages', 'schedules', 'system']) {
+  for (const module of ['accounts', 'admin', 'backups', 'clients', 'keys', 'libraries', 'live', 'logs', 'mappings', 'packages', 'schedules', 'system']) {
     const code = await readFile(new URL('../../packages/plugins/media-browser-' + module + '.mjs', import.meta.url), 'utf8');
     for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(dictionary[match[1]!], module + ' ' + match[1]);
+  }
+  const manager = { ...dictionary, ...managerLabels };
+  for (const module of ['account', 'node', 'storage']) {
+    const code = await readFile(new URL('../../packages/plugins/source-mediamanager/' + module + '-admin.mjs', import.meta.url), 'utf8');
+    for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(manager[match[1]!], module + ' ' + match[1]);
+    if (module === 'storage') for (const map of code.matchAll(/new Map\(\[([\s\S]*?)\]\)/g)) {
+      for (const match of map[1]!.matchAll(/\['[\w-]+', '([^']+)'\]/g)) assert.ok(manager[match[1]!], match[1]);
+    }
+  }
+  for (const module of ['admin', 'generic-edit']) {
+    const code = await readFile(new URL('../../packages/plugins/source-emby/' + module + '.mjs', import.meta.url), 'utf8');
+    for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(Object.hasOwn(embyLabels, match[1]!), match[1]);
   }
   const id = 'a'.repeat(32);
   const source = adminOperations(async path => {
@@ -60,6 +77,58 @@ test('shared administrator translations preserve placeholders, user data and ser
   }
   assert.equal((await source.loadAdminState('users', undefined, 'zh-CN')).schema.sections[0]?.title, '创建账号');
   assert.equal((await source.loadAdminState('users', undefined, 'es-AR')).schema.sections[0]?.title, 'Crear cuenta');
+});
+
+test('switching languages updates source-specific forms and feedback without translating identifiers or names', async () => {
+  const id = 'a'.repeat(32), folder = 'b'.repeat(32), name = 'Read only', path = '/Films/{name}';
+  const profile = { id: 'EDGE', url: 'https://proxy.example/', signingSecretRef: 'MEDIAMANAGER_STREAM_PROXY_EDGE_SIGNING_SECRET',
+    sealingSecretRef: 'MEDIAMANAGER_STREAM_PROXY_EDGE_SEALING_SECRET' };
+  const request = async (route: string) => {
+    if (route === 'System/Configuration') return Response.json({ ServerName: name });
+    if (route === 'Backup') return Response.json([{ Path: 'Daily.zip', DateCreated: '2025-03-26T14:35:22Z',
+      ServerVersion: '13.0.0', BackupEngineVersion: '1.0.0', Options: { Database: true, Metadata: true, Subtitles: true, Trickplay: true } }]);
+    if (route === 'Storage/Status') return Response.json({ instances: [], delivery: {
+      revision: 'one', streamProxy: { selected: 'EDGE', profiles: [profile] },
+      mounts: [{ path, instanceId: name, writes: ['create'], available: true, caseSensitive: true, streamDelivery: [] }],
+    } });
+    if (route === 'Storage/Status?checkProxy=EDGE&revision=one') return Response.json({ revision: 'one', id: 'EDGE', result: 'verified' });
+    if (route === 'Plugins') return Response.json([{ Id: id, Name: name }]);
+    if (route === 'Plugins?includeNodeDetails=true') return Response.json([]);
+    if (route === 'Users/' + id + '?includeRevisions=true') return Response.json({ Id: id, Name: name, Configuration: {},
+      Policy: { EnabledFolders: [], BlockedMediaFolders: [folder], EnabledChannels: [], BlockedChannels: [], EnableLyricManagement: true },
+      Revisions: { Policy: 'a'.repeat(64), Configuration: 'b'.repeat(64) } });
+    if (route === 'Library/SelectableMediaFolders') return Response.json([{ Id: folder, Name: name }]);
+    if (route === 'Channels') return Response.json({ Items: [] });
+    throw Error('unexpected path ' + route);
+  };
+  const session = adminOperations(request, 'https://library.example/', { labels: managerLabels, extension: storageAdmin(request),
+    accountEditor: accountEditor(request), packages: { local: nodePackages(request) } });
+  for (const { value } of supportedLocaleCatalog) {
+    const tr = localize({ ...adminLabels, ...managerLabels }, value);
+    const view = await session.loadAdminState(undefined, undefined, value);
+    const fields = view.schema.sections.flatMap(section => section.fields);
+    assert.equal(view.values.ServerName, name);
+    assert.equal(view.values.streamProxy, 'EDGE');
+    assert.equal(fields.find(field => field.id === 'streamProxy')?.label, tr('Streaming proxy'));
+    assert.equal(fields.find(field => field.id === 'checkMount.0')?.label, tr('Check access to {path}', { path }));
+    assert.equal(view.values['mountStatus.0'], [name, tr('Create files'), tr('Case sensitive')].join(' · '));
+    assert.ok(String(view.values['proxyProfile.EDGE']).includes(profile.sealingSecretRef));
+    const checked = await session.performAdminAction('checkProxy.EDGE', {}, view.baselineSnapshot);
+    assert.equal(checked.message, profile.url + ' · ' + tr('Signing and encryption keys verified.'));
+    for (const content of ['Database', 'Metadata', 'Subtitles', 'Timeline previews']) {
+      assert.ok(Object.hasOwn(adminLabels, content));
+      assert.ok(String(view.values['manifest.0']).includes(tr(content)));
+    }
+    const plugins = await session.loadAdminState('plugins');
+    assert.equal(plugins.pages?.find(page => page.value === 'plugin:' + id)?.label, name);
+    assert.equal(plugins.pages?.find(page => page.value === 'local-packages')?.label, tr('Server directories and plugin caches'));
+    const local = await session.loadAdminState('local-packages');
+    assert.equal(local.schema.sections[0]?.fields[0]?.label, tr('Package directory'));
+    const user = await session.loadAdminState('user:' + id);
+    const control = user.schema.sections.flatMap(section => section.fields).find(field => field.id === 'policy.BlockedMediaFolders');
+    assert.equal(control?.description, tr('Selecting any entries allows all others, overriding the allowed list.'));
+    assert.deepEqual(control?.options, [{ label: name, value: folder }]);
+  }
 });
 
 test('administrator display formats follow device preferences while server timestamps keep their identity', async () => {

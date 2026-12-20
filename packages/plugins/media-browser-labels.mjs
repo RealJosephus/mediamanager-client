@@ -1,6 +1,15 @@
 // Columns follow the language order in localize.mjs. Only plugin-owned literals are keys.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Installation cancelled.": ["Installation cancelled.", "安装已取消。", "已取消安裝。", "已取消安裝。", "インストールをキャンセルしました。", "설치가 취소되었습니다.", "Installation abgebrochen.", "Installation annulée.", "Instalación cancelada.", "أُلغي التثبيت.", "ההתקנה בוטלה."],
+  "Server {version}": ["Server {version}", "服务器 {version}", "伺服器 {version}", "伺服器 {version}", "サーバー {version}", "서버 {version}", "Server {version}", "Serveur {version}", "Servidor {version}", "الخادم {version}", "שרת {version}"],
+  "Backup engine {version}": ["Backup engine {version}", "备份引擎 {version}", "備份引擎 {version}", "備份引擎 {version}", "バックアップエンジン {version}", "백업 엔진 {version}", "Sicherungsmodul {version}", "Moteur de sauvegarde {version}", "Motor de copias de seguridad {version}", "محرك النسخ الاحتياطي {version}", "מנוע גיבוי {version}"],
+  "No optional data included.": ["No optional data included.", "未包含可选数据。", "未包含選用資料。", "未包括選用資料。", "オプションのデータは含まれていません。", "선택 데이터가 포함되지 않았습니다.", "Keine optionalen Daten enthalten.", "Aucune donnée facultative incluse.", "No se han incluido datos opcionales.", "لم تُضمّن أي بيانات اختيارية.", "לא נכללו נתונים אופציונליים."],
+  "Archive details": ["Archive details", "备份详情", "備份詳細資料", "備份詳情", "アーカイブの詳細", "백업 파일 세부 정보", "Archivdetails", "Détails de l’archive", "Detalles del archivo", "تفاصيل الأرشيف", "פרטי הארכיון"],
+  "Database": ["Database", "数据库", "資料庫", "資料庫", "データベース", "데이터베이스", "Datenbank", "Base de données", "Base de datos", "قاعدة البيانات", "מסד נתונים"],
+  "Metadata": ["Metadata", "元数据", "中繼資料", "中繼資料", "メタデータ", "메타데이터", "Metadaten", "Métadonnées", "Metadatos", "البيانات الوصفية", "נתוני תיאור"],
+  "Subtitles": ["Subtitles", "字幕", "字幕", "字幕", "字幕", "자막", "Untertitel", "Sous-titres", "Subtítulos", "الترجمة", "כתוביות"],
+  "Timeline previews": ["Timeline previews", "时间轴预览", "時間軸預覽", "時間軸預覽", "タイムラインプレビュー", "타임라인 미리보기", "Zeitachsenvorschau", "Aperçus de la chronologie", "Vistas previas de la línea de tiempo", "معاينات المخطط الزمني", "תצוגות מקדימות בציר הזמן"],
   "Leave blank to keep the stored value.": ["Leave blank to keep the stored value.", "留空会保留已保存的值。", "留空會保留已儲存的值。", "留空會保留已儲存的值。", "空欄のままにすると保存済みの値を保持します。", "비워 두면 저장된 값이 유지됩니다.", "Leer lassen, um den gespeicherten Wert beizubehalten.", "Laissez ce champ vide pour conserver la valeur enregistrée.", "Deja el campo en blanco para conservar el valor guardado.", "اترك الحقل فارغًا للاحتفاظ بالقيمة المحفوظة.", "השארת השדה ריק תשמור על הערך הקיים."],
   "Clear stored value": ["Clear stored value", "清除已保存的值", "清除已儲存的值", "清除已儲存的值", "保存済みの値を消去", "저장된 값 지우기", "Gespeicherten Wert löschen", "Effacer la valeur enregistrée", "Borrar el valor guardado", "مسح القيمة المحفوظة", "מחיקת הערך השמור"],
   "Map channels": ["Map channels", "映射频道", "對應頻道", "配對頻道", "チャンネルの割り当て", "채널 연결", "Kanäle zuordnen", "Associer les chaînes", "Asignar canales", "ربط القنوات", "שיוך ערוצים"],

@@ -1,6 +1,7 @@
 // @ts-check
 import { adminOperations, connectAdminKey } from '../media-browser-admin.mjs';
 import { storageAdmin } from './storage-admin.mjs';
+import labels from './admin-labels.mjs';
 import { nodePackages, packageGuard } from './node-admin.mjs';
 import { accountEditor } from './account-admin.mjs';
 import { configurationEditor } from './configuration-admin.mjs';
@@ -16,7 +17,7 @@ const pageSize = 40;
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request */
 function adminCapabilities(request) {
   return /** @type {const} */ ({
-    backups: 'required', backupRevisions: true, linePages: true, listingCatalog: true, extension: storageAdmin(request),
+    backups: 'required', backupRevisions: true, linePages: true, listingCatalog: true, labels, extension: storageAdmin(request),
     accountEditor: accountEditor(request), reviewConfiguration: configurationEditor(request),
     packages: { localRepositories: true, bundledRepository: 'mediamanager://plugins/bundled', pinRepository: true,
       local: nodePackages(request), guard: packageGuard(request) },

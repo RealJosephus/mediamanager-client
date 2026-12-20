@@ -5,8 +5,8 @@ import { action, adminGuid } from './media-browser-controls.mjs';
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
 /** @typedef {{
  * link: import('../plugin-sdk/src/index.ts').UiSchemaOption,
- * load(): Promise<State>,
- * act(id: string, inputs: Snapshot, baseline: Snapshot): Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>
+ * load(tr: import('./media-browser-admin.mjs').Translate): Promise<State>,
+ * act(id: string, inputs: Snapshot, baseline: Snapshot, tr: import('./media-browser-admin.mjs').Translate): Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>
  * }} PackagePage */
 /** @typedef {{ Name: string | null, Url: string, Enabled: boolean }} Repository */
 /** @typedef {{ Id: string, Name: string, Version: string, Status: string, CanUninstall: boolean, selection?: string }} Installed */
@@ -212,9 +212,9 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
         entries.set(key(row.Id), { value: 'plugin:' + row.Id, label: row.Name });
       }
       return menu(page, 'Server plugins', [...navigation.map(item => ({ ...item, label: tr(item.label) })),
-        ...(local ? [local.link] : []), ...entries.values()]);
+        ...(local ? [{ ...local.link, label: tr(local.link.label) }] : []), ...entries.values()]);
     }
-    if (page === local?.link.value) return local.load();
+    if (page === local?.link.value) return local.load(tr);
     if (page === 'installed') return installed();
     if (page === 'repositories') return sources();
     if (page === 'packages' || page.startsWith('package:')) return catalog(page);
@@ -302,7 +302,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
    * @param {import('../plugin-sdk/src/index.ts').SourceAdminOperation} [operation]
    * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
   async function act(id, inputs, baseline, operation) {
-    if (local && baseline.page === local.link.value) return local.act(id, inputs, baseline);
+    if (local && baseline.page === local.link.value) return local.act(id, inputs, baseline, tr);
     const [, verb = '', index] = id.split(':');
     if (/^plugin:(Enable|Disable|Uninstall):\d+$/.test(id)) await manage(verb, Number(index), baseline);
     else if (/^install:\d+$/.test(id)) {
