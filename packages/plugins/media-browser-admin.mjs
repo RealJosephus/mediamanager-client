@@ -5,6 +5,7 @@ import { connectedClients } from './media-browser-clients.mjs';
 import { accessKeys } from './media-browser-keys.mjs';
 import { logAdmin } from './media-browser-logs.mjs';
 import { systemAdmin, systemPage } from './media-browser-system.mjs';
+import { taskSchedule } from './media-browser-schedules.mjs';
 import { libraryAdmin } from './media-browser-libraries.mjs';
 import { packageAdmin } from './media-browser-packages.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} AdminState */
@@ -207,7 +208,7 @@ function taskLabel(key) {
 /** @param {AdminRequest} request @param {string} root
  * @param {{ extension?: AdminExtension, backups?: 'required' | 'optional' | 'none', packages?: Parameters<typeof packageAdmin>[1], storageInfo?: boolean }
  *   & Parameters<typeof accountAdmin>[1] & Parameters<typeof connectedClients>[1] & Parameters<typeof accessKeys>[1]
- *   & Parameters<typeof logAdmin>[1]} [options] */
+ *   & Parameters<typeof logAdmin>[1] & Parameters<typeof taskSchedule>[1]} [options] */
 export function adminOperations(request, root, options = {}) {
   const { extension, backups: backupSupport = 'optional', packages, postDeletes = false } = options;
   const accounts = accountAdmin(request, options);
@@ -215,6 +216,7 @@ export function adminOperations(request, root, options = {}) {
   const keys = accessKeys(request, options);
   const logs = logAdmin(request, options);
   const system = systemAdmin(request, options);
+  const schedule = taskSchedule(request, options);
   const manager = packageAdmin(request, packages);
   const libraries = libraryAdmin(request, settingsSection, postDeletes);
   /** @param {string} resource */
@@ -312,24 +314,27 @@ export function adminOperations(request, root, options = {}) {
     } else if (page.startsWith('task:') && adminGuid.test(page.slice(5))) {
       record = await get('ScheduledTasks/' + page.slice(5));
       if (!Array.isArray(record?.Triggers)) throw new Error('response');
-      const section = { ...settingsSection('Schedule', { Triggers: record.Triggers }, '', values, 'tasks'), titleKey: 'server:schedule' };
+      /** @type {AdminField[]} */
+      const taskFields = [];
+      const section = { id: 'schedule', title: 'Schedule', titleKey: 'server:schedule', fields: taskFields };
       const terms = taskVocabulary.get(record.Key);
       const taskType = terms?.[0] ?? (record.Key ? 'custom' : '');
       const status = { category: String(record.Category ?? ''), state: String(record.State ?? ''),
         description: String(record.Description ?? ''), result: String(record.LastExecutionResult?.Status ?? '') };
-      section.fields.unshift({ id: 'taskState', label: record.Name, kind: 'status-card', ...taskLabel(record.Key),
+      taskFields.push({ id: 'taskState', label: record.Name, kind: 'status-card', ...taskLabel(record.Key),
         statusKey: 'server:taskStatus' + (terms ? '.' + terms[0] + '.' + terms[1] : taskType ? '.custom' : ''),
         textParameters: status });
       values.taskState = Object.values(status).filter(Boolean).join('\n');
       if (record.State === 'Running' || record.State === 'Idle') {
         const start = record.State === 'Idle';
-        section.fields.push({ id: (start ? 'startTask:' : 'stopTask:') + page.slice(5),
+        taskFields.push({ id: (start ? 'startTask:' : 'stopTask:') + page.slice(5),
           label: start ? 'Run task now' : 'Stop task', kind: 'danger-action',
           labelKey: start ? 'server:start' : 'server:stop', textParameters: { name: record.Name },
           confirmMessageKey: (start ? 'server:runTask' : 'server:stopTask') + (taskType ? '.' + taskType : ''),
           confirmMessage: (start ? 'Run ' : 'Stop ') + record.Name + '?' });
       }
-      sections.push(section);
+      return { schema: { version: 1, sections: [section, ...schedule.controls(record.Triggers, values)] },
+        values, baselineSnapshot: { page, record } };
     } else throw new Error('forbidden');
     const editableFields = sections.flatMap(section => section.fields.filter(field =>
       field.kind !== 'status-card' && field.kind !== 'danger-action').map(field => field.id));
@@ -404,7 +409,7 @@ export function adminOperations(request, root, options = {}) {
       await post('Plugins/' + page.split(':')[1] + '/Configuration', Object.fromEntries(merged));
       return loadPage(page);
     }
-    const user = page.startsWith('user:'), schedule = page.startsWith('task:');
+    const user = page.startsWith('user:');
     const policy = user && section.id === 'policy.';
     const part = policy ? 'Policy' : 'Configuration';
     const target = user ? settingsRecord(record[part]) : record, before = user ? settingsRecord(original[part]) : original;
@@ -419,7 +424,6 @@ export function adminOperations(request, root, options = {}) {
     }
     if (user) await post('Users/' + page.slice(5) + '/' + part, target);
     else if (libraries.owns(page)) await libraries.save(baseline, latest.baselineSnapshot, target);
-    else if (schedule) await post('ScheduledTasks/' + page.slice(5) + '/Triggers', target.Triggers);
     else if (page.startsWith('plugin:') || page.startsWith('html:')) await post('Plugins/' + page.split(':')[1] + '/Configuration', target);
     else await post('System/Configuration' + (page === 'server' ? '' : '/' + page), target);
     return loadPage(page, presentation);
@@ -489,14 +493,7 @@ export function adminOperations(request, root, options = {}) {
       if (baseline?.page === 'sessions' || baseline?.page === 'devices') return clients.act(action, values, baseline);
       if (baseline?.page === 'keys') return keys.act(action, values, baseline);
       if (baseline?.page === 'system') return system.act(action, baseline);
-      if (action.startsWith('startTask:') || action.startsWith('stopTask:')) {
-        const [operation, id] = action.split(':');
-        if (!id || !adminGuid.test(id) || action !== operation + ':' + id) throw new Error('forbidden');
-        const start = operation === 'startTask';
-        await request('ScheduledTasks/Running/' + id, { method: start ? 'POST' : 'DELETE' });
-        return { outcome: 'completed', messageCode: start ? 'task.start' : 'task.stop',
-          message: start ? 'Task start requested.' : 'Task cancellation requested.' };
-      }
+      if (typeof baseline?.page === 'string' && baseline.page.startsWith('task:')) return schedule.act(action, values, baseline);
       if (backupSupport === 'none') throw new Error('forbidden');
       const timeoutMs = 15 * 60_000;
       const create = action === 'createBackup';

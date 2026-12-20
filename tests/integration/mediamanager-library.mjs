@@ -709,7 +709,17 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.equal(fields[0].labelKey, page.labelKey);
       assert.ok(fields[0].statusKey.startsWith('server:taskStatus.' + key + '.'));
       assert.ok(fields.at(-1).confirmMessageKey.endsWith('.' + key));
-      assert.ok(Array.isArray(JSON.parse(task.values.Triggers)));
+      assert.ok(validateUiSchema(task.schema).valid);
+      assert.equal(task.values['trigger:new:type'], 'DailyTrigger');
+      const before = task.baselineSnapshot.record.Triggers;
+      assert.ok(Array.isArray(before));
+      const index = before.length;
+      await reopenedAdmin.performAdminAction('setTrigger:new', { 'trigger:new:type': 'StartupTrigger' }, task.baselineSnapshot);
+      const changed = await reopenedAdmin.loadAdminState(page.value);
+      assert.equal(changed.values['trigger:' + index + ':type'], 'StartupTrigger');
+      await reopenedAdmin.performAdminAction('removeTrigger:' + index, {}, changed.baselineSnapshot);
+      const restored = await reopenedAdmin.loadAdminState(page.value);
+      assert.deepEqual(restored.baselineSnapshot.record.Triggers, before);
     }
     const settings = await reopenedAdmin.loadAdminState();
     const edited = await reopenedAdmin.saveAdminState({ ServerName: 'Validated library' }, settings.baselineSnapshot);

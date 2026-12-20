@@ -428,6 +428,43 @@ test('log pages select advertised files, mask credentials, handle split UTF-8 an
   assert.deepEqual(reads, Array(2).fill('System/Logs/Log?name=Example+%26+log.txt'));
 });
 
+test('task forms preserve existing trigger fields and subsecond times and reject stale edits or redirects', async () => {
+  const task = { Id: id, Name: 'Refresh', State: 'Idle', Triggers: [
+    { Type: 'DailyTrigger', TimeOfDayTicks: 1, Extension: 'retain' },
+    { Type: 'IntervalTrigger', IntervalTicks: 36_000_000_000 },
+  ] as Record<string, unknown>[] };
+  const commands: string[] = [];
+  const session = adminOperations(async (path, init) => {
+    if (path === 'ScheduledTasks/' + id) return Response.json(task);
+    if (path === 'ScheduledTasks/' + id + '/Triggers') task.Triggers = JSON.parse(String(init?.body));
+    else commands.push(init?.method + ' ' + path);
+    return new Response(null, { status: 204 });
+  }, address, { postDeletes: true, wakeTrigger: true });
+  const view = () => session.loadAdminState('task:' + id);
+  const first = await view();
+  assert.ok(validateUiSchema(first.schema).valid);
+  assert.equal(first.values['trigger:0:time'], '00:00:00.0000001');
+  assert.equal(first.values['trigger:1:interval'], '01:00');
+  const run = (action: string, inputs = {}, snapshot = first) => session.performAdminAction(action, inputs, snapshot.baselineSnapshot);
+  await assert.rejects(run('startTask:' + 'b'.repeat(32)), /forbidden/);
+  await run('startTask:' + id);
+  task.State = 'Running';
+  await assert.rejects(run('startTask:' + id), /configuration-changed/);
+  await run('stopTask:' + id, {}, await view());
+  assert.deepEqual(commands, ['POST ScheduledTasks/Running/' + id, 'POST ScheduledTasks/Running/' + id + '/Delete']);
+  await assert.rejects(run('setTrigger:new', { 'trigger:new:type': 'IntervalTrigger', 'trigger:new:interval': '00:00' }), /invalid-setting/);
+  await assert.rejects(run('setTrigger:new', { 'trigger:new:type': 'DailyTrigger', 'trigger:new:time': '24:00' }), /invalid-setting/);
+  await run('setTrigger:0', { 'trigger:0:type': 'WeeklyTrigger', 'trigger:0:weekday': 'Sunday',
+    'trigger:0:time': first.values['trigger:0:time'], 'trigger:0:limit': '02:30' });
+  assert.deepEqual(task.Triggers[0], { Type: 'WeeklyTrigger', Extension: 'retain',
+    DayOfWeek: 'Sunday', TimeOfDayTicks: 1, MaxRuntimeTicks: 90_000_000_000 });
+  await assert.rejects(run('removeTrigger:1'), /configuration-changed/);
+  await run('setTrigger:new', { 'trigger:new:type': 'SystemEventTrigger' }, await view());
+  await run('removeTrigger:0', {}, await view());
+  assert.deepEqual(task.Triggers, [{ Type: 'IntervalTrigger', IntervalTicks: 36_000_000_000 },
+    { Type: 'SystemEventTrigger', SystemEvent: 'WakeFromSleep' }]);
+});
+
 test('device administration scopes revocation to one exact device and preserves the current connection', async () => {
   const receiver = { Id: 'desk & office', Name: 'Office', LastUserId: id };
   const writes: string[] = [];

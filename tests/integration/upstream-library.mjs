@@ -226,6 +226,9 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.ok(index.pages.some(entry => entry.value === 'tasks'));
     const tasks = await account.loadAdminState('tasks');
     assert.ok(tasks.pages.length > 0);
+    const schedule = await account.loadAdminState(tasks.pages[0].value);
+    assert.ok(validateUiSchema(schedule.schema).valid);
+    assert.equal(schedule.values['trigger:new:type'], 'DailyTrigger');
     const logs = await account.loadAdminState('logs');
     assert.ok(validateUiSchema(logs.schema).valid);
     if (logs.pages.length) {
