@@ -91,7 +91,9 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
       const body = { Name, ...(initialPassword && inputs.initialPassword ? { Password: inputs.initialPassword } : {}) };
       const user = await (await request('Users/New', { method: 'POST', body: JSON.stringify(body) })).json();
       if (typeof user?.Id !== 'string' || !adminGuid.test(user.Id) || user.Name !== Name) throw new Error('response');
-      if (body.Password && user.HasPassword === false) return {
+      // Jellyfin 10.11 sets the password on a separately loaded user. Its creation
+      // response can still describe the original passwordless object.
+      if (body.Password && user.HasPassword !== true && (await current(user.Id, Name)).HasPassword !== true) return {
         outcome: 'blocked', message: tr('The server created the account without the requested password. Set a password on the account page.'), refresh: true,
       };
       return { outcome: 'completed', message: tr('Account created.') };

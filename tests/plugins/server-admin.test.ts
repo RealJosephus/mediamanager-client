@@ -232,6 +232,35 @@ test('Emby media folder actions require the active directory grant and use the a
     'Library/VirtualFolders/Paths/Delete?name=Home+%26+Music&path=%2Faudio&refreshLibrary=true&Id=12']);
 });
 
+test('account creation checks a stale password flag against the same user without replaying a write', async () => {
+  for (const result of ['protected', 'missing', 'renamed', 'replaced']) {
+    const calls: string[] = [];
+    const session = adminOperations(async (path, init) => {
+      calls.push((init?.method ?? 'GET') + ' ' + path);
+      if (path === 'Users') return Response.json([]);
+      if (path === 'Users/New') {
+        assert.deepEqual(JSON.parse(String(init?.body)), { Name: 'Reader', Password: 'test-password' });
+        return Response.json({ Id: id, Name: 'Reader', HasPassword: false });
+      }
+      assert.equal(path, 'Users/' + id);
+      assert.equal(init?.body, undefined);
+      return Response.json({ Id: result === 'replaced' ? 'b'.repeat(32) : id,
+        Name: result === 'renamed' ? 'Other' : 'Reader', HasPassword: result !== 'missing' });
+    }, address);
+    const view = await session.loadAdminState('users');
+    const create = session.performAdminAction('createUser', { newUsername: 'Reader', initialPassword: 'test-password' },
+      view.baselineSnapshot);
+    if (result === 'renamed' || result === 'replaced') await assert.rejects(create, /configuration-changed/);
+    else {
+      const response = await create;
+      assert.equal(response.outcome, result === 'missing' ? 'blocked' : 'completed');
+      if (result === 'missing') assert.equal(response.refresh, true);
+      assert.ok(!JSON.stringify(response).includes('test-password'));
+    }
+    assert.deepEqual(calls, ['GET Users', 'POST Users/New', 'GET Users/' + id]);
+  }
+});
+
 test('account actions keep the current preferences, protect the active admin and reject stale identities and unmatched passwords', async () => {
   const owner = 'f'.repeat(32);
   const policy = { AuthenticationProviderId: 'native', PasswordResetProviderId: 'default' };

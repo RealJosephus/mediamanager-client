@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/upstream-library.yml'
       - 'tests/integration/upstream-library.mjs'
+      - 'tests/integration/server-admin.mjs'
       - 'tests/integration/upstream-audio.mjs'
       - 'tests/integration/library-audio-fixture.mjs'
       - 'tests/integration/music-quality.mjs'
@@ -23,7 +24,7 @@ on:
       - 'packages/plugins/source-emby/**'
       - 'packages/plugins/source-jellyfin/**'
       - 'packages/plugins/matroska-proxy.mjs'
-      - 'packages/plugins/media-browser-auth.mjs'
+      - 'packages/plugins/media-browser-*.mjs'
       - 'packages/libmedia-custom/src/cluster-window.ts'
       - 'packages/libmedia-custom/src/matroska-cues.ts'
   workflow_dispatch:
