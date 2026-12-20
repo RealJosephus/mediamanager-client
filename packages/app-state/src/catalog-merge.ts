@@ -1,5 +1,5 @@
 import {
-  mergeCatalogEntries, resolveCardPresentation, resolveDetailTarget,
+  mergeCatalogEntries, releaseTimestamp, resolveCardPresentation, resolveDetailTarget,
   type CatalogCandidate, type ConnectionSlot, type MergedMediaGroup,
 } from '@mediamanager/host-core';
 import type { SourceCatalogEntry, SourceLibrarySort, SourceMediaCard } from '@mediamanager/plugin-sdk';
@@ -47,7 +47,8 @@ export function videoGroup(group: MergedMediaGroup, priorityOrder: readonly stri
     overviewLanguage: card.overview ? card.overviewLanguage : detail.target.overviewLanguage,
     year: card.year ?? detail.target.year,
     premiereDate: card.premiereDate ?? detail.target.premiereDate,
-    latestEpisodeAiredAt: card.latestEpisodeAiredAt ?? detail.target.latestEpisodeAiredAt,
+    latestEpisodeAiredAt: card.latestEpisodeAiredAt ?? detail.target.latestEpisodeAiredAt
+      ?? group.sources.find(source => source.latestEpisodeAiredAt)?.latestEpisodeAiredAt,
     overview: card.overview || detail.target.overview || '',
     posterUrl: card.posterUrl ?? detail.target.posterUrl,
     providerIds: group.providerIds,
@@ -74,15 +75,18 @@ export function orderCatalogCards(entries: CatalogCard[], sort: SourceLibrarySor
   const titles = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   const byName = (a: CatalogCard, b: CatalogCard) => titles.compare(a.card.title, b.card.title);
   if (sort === 'title') return [...entries].sort((a, b) => descending ? byName(b, a) : byName(a, b));
+  const now = Date.now();
   const rows = entries.map(entry => {
     const { card } = entry;
     if (sort === 'rating') return { entry, value: card.communityRating };
     if (sort === 'year') return { entry, value: card.year };
     if (sort === 'duration') return { entry, value: card.duration || undefined };
-    const date = sort === 'date-added' ? card.dateAdded : sort === 'recent' ? card.activityAt : card.premiereDate ?? entry.merged?.premiereDate;
-    const time = date ? Date.parse(date) : NaN;
-    const fallback = sort === 'release' && card.year ? Date.UTC(card.year, 0) : undefined;
-    return { entry, value: Number.isFinite(time) ? time : fallback };
+    const time = sort === 'release' ? releaseTimestamp({
+      year: card.year ?? entry.merged?.year,
+      premiereDate: card.premiereDate ?? entry.merged?.premiereDate,
+      latestEpisodeAiredAt: card.latestEpisodeAiredAt ?? entry.merged?.latestEpisodeAiredAt,
+    }, card.kind === 'series', now) : Date.parse((sort === 'date-added' ? card.dateAdded : card.activityAt) ?? '');
+    return { entry, value: Number.isFinite(time) ? time : undefined };
   });
   rows.sort((a, b) => {
     if (a.value === b.value) return byName(a.entry, b.entry);

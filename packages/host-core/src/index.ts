@@ -391,6 +391,16 @@ export interface ReleaseSortOptions {
   locale?: string;
 }
 
+export function releaseTimestamp(item: Pick<CatalogCandidate, 'premiereDate' | 'latestEpisodeAiredAt' | 'year'>,
+  series: boolean, now?: number): number {
+  const premiere = parseTimestamp(item.premiereDate, item.year);
+  if (!series) return premiere;
+  const aired = parseTimestamp(item.latestEpisodeAiredAt);
+  // A scheduled episode should not displace a series that has already premiered.
+  if (now !== undefined && aired > now && Number.isFinite(premiere) && premiere <= now) return premiere;
+  return Number.isFinite(aired) ? aired : premiere;
+}
+
 /**
  * Default sort: newest release / newest aired episode descending, filtering future
  * unreleased placeholders when requested, with locale-aware natural title tie-breaking.
@@ -406,18 +416,7 @@ export function sortByLatestRelease<T extends Pick<CatalogCandidate, 'domain' | 
   } catch {
     collator = new Intl.Collator('en-US', { numeric: true, sensitivity: 'base' });
   }
-  const releaseTime = (item: T) => {
-    if (item.domain === 'series') {
-      const aired = parseTimestamp(item.latestEpisodeAiredAt, undefined);
-      const premiered = parseTimestamp(item.premiereDate, item.year);
-      // If a future scheduled episode date exists on an already-premiered series, fall back to premiereDate.
-      if (options.excludeUnreleased && aired > now && premiered !== -Infinity && premiered <= now) {
-        return premiered;
-      }
-      return aired !== -Infinity ? aired : premiered;
-    }
-    return parseTimestamp(item.premiereDate, item.year);
-  };
+  const releaseTime = (item: T) => releaseTimestamp(item, item.domain === 'series', options.excludeUnreleased ? now : undefined);
   const filtered = options.excludeUnreleased
     ? items.filter(item => {
         const ts = releaseTime(item);

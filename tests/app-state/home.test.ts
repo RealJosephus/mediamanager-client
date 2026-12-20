@@ -295,6 +295,22 @@ test('series use posters and a shared order for each library, independent of the
   assert.equal(catalogLanding({ type: 'library', viewId: '0', slotId: 'a', tab: 'favorites' }, views), 'favorites');
 });
 
+test('release rows use aired dates from loaded series copies without changing the owner or sorting movies by episode', () => {
+  const a = account('a', 'episode-releases'), b = account('b', 'episode-releases');
+  const show = { ...card('series'), kind: 'series' as const, premiereDate: '2002-05-01', providerIds: { tmdb: '45' } };
+  const entries = mergeCatalogCards([
+    { slot: a.slot, card: show },
+    { slot: b.slot, card: { ...show, id: 'alternate', latestEpisodeAiredAt: '2023-02-01' } },
+    { slot: a.slot, card: { ...card('feature'), kind: 'movie', year: 2020, latestEpisodeAiredAt: '2024-01-01' } },
+    { slot: a.slot, card: { ...show, id: 'scheduled', providerIds: {}, premiereDate: '2010-01-01', latestEpisodeAiredAt: '2099-01-01' } },
+    { slot: a.slot, card: { ...card('unknown'), kind: 'series' } },
+  ], ['a', 'b']);
+  assert.deepEqual(orderCatalogCards(entries, 'release', true).map(row => row.card.id), ['series', 'feature', 'scheduled', 'unknown']);
+  assert.deepEqual(orderCatalogCards(entries, 'release').map(row => row.card.id), ['scheduled', 'feature', 'series', 'unknown']);
+  assert.equal(entries[0]?.merged?.targetSlotId, 'a');
+  assert.equal(entries[0]?.card.premiereDate, '2002-05-01');
+});
+
 test('multi-account catalog and release rows select a real priority owner without joining activity or distinct cuts', () => {
   const a = account('a', 'movie-releases', 'resume-video'), b = account('b', 'movie-releases', 'resume-video');
   const film = (id: string, version: string): SourceMediaCard => ({
