@@ -1,7 +1,7 @@
 import { message as localText } from '@mediamanager/i18n';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { isIconName } from '@mediamanager/design-tokens';
-import { workspaceIconIds, type WorkspaceAction, type WorkspaceChrome, type WorkspaceForm,
+import { matchesBrowserRecord, workspaceIconIds, type WorkspaceAction, type WorkspaceChrome, type WorkspaceForm,
   type WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
@@ -173,7 +173,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
   const [value, set] = useState(draft?.value ?? meta?.fullUrl ?? field.value ?? '');
   const [selectedFolder, selectFolder] = useState(''), [busy, setBusy] = useState(false);
   const [dismissed, dismiss] = useState(false);
-  const query = value.trim().toLocaleLowerCase();
+  const query = value.trim();
   const prefs = chrome.preferences;
   const start = !!chrome.startPage && (!query || dismissed);
   const suggest = prefs?.suggestions !== false && (!query || value !== meta?.fullUrl);
@@ -181,8 +181,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
   const showHistory = start ? prefs?.newTabHistory !== false : suggest;
   const folders = start && showBookmarks ? bookmarkFolderNames(snapshot) : [];
   const folder = folders.includes(selectedFolder) ? selectedFolder : '';
-  const matches = (entry: { title: string; url: string }) => start || !query ||
-    (entry.title + ' ' + entry.url).toLocaleLowerCase().includes(query);
+  const matches = (entry: { title: string; url: string }) => start || matchesBrowserRecord(entry, query);
   const bookmarks = showBookmarks ? snapshot.bookmarks.filter(row => (!folder || folder === row.folder) && matches(row)) : [];
   const seen = new Set(bookmarks.map(row => row.url));
   const history = !showHistory || folder && showBookmarks ? [] : snapshot.history.filter(row => {

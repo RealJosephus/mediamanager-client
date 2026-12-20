@@ -1,3 +1,4 @@
+import { matchesBrowserRecord as match, readableBrowserPath } from '../../plugin-sdk/src/browser-address.ts';
 import { localTimestamp } from '../localize.mjs';
 import { subscriptionPanel } from '../web-subscriptions.mjs';
 import { browserPreferences } from './preferences.mjs';
@@ -6,7 +7,6 @@ const button = (id, label, payload, extra) => ({ id, label, payload, ...extra })
 const field = (name, label, value = '', required = true, focus = false) => ({ name, label, value, required, focus });
 const form = (key, fields, submit) => ({ key, fields, submit });
 const section = (name, label) => button('panel', label, { name });
-const match = (row, query) => !query || [row.title, row.url, row.folder].join(' ').toLowerCase().includes(query.toLowerCase());
 function downloadSite(url) {
   try {
     const site = new URL(url.replace(/^blob:/i, ''));
@@ -26,7 +26,7 @@ export function controls(state, ui) {
     if (item.url === 'about:blank') return tr('newTab');
     if (item.title?.trim() && item.title !== item.url) return item.title;
     const url = new URL(item.url);
-    return url.host + (url.pathname === '/' ? '' : url.pathname);
+    return url.host + (url.pathname === '/' ? '' : readableBrowserPath(url.pathname));
   };
   // Only the foreground view is polled. A background load flag may be stale.
   const isLoading = item => item.tabId === activeTabId && item.loading;

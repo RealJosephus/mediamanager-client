@@ -2,6 +2,7 @@ import { localeTables } from './locale.ts';
 import { fieldValueError, isInputField } from './ui-values.ts';
 import { validMediaLinkRule, type MediaLinkRule } from './media-links.ts';
 export { isMediaAddress, matchMediaLink, type MediaLinkRule } from './media-links.ts';
+export { matchesBrowserRecord, readableBrowserPath } from './browser-address.ts';
 
 export type * from './playback-filters.ts';
 import type { SourcePresentationContract } from './presentation.ts';

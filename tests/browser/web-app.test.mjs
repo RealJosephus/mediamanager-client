@@ -3704,6 +3704,33 @@ test('history and address suggestions restore the deleted visit without obscurin
   assert.deepEqual(errors, []);
 });
 
+test('browser paths support local script searches while copying the original URL', async t => {
+  const url = new URL('https://video.example:8443/海底世界/第03集?from=TV%2FHD%3F').href;
+  const visits = [url, 'https://video.example:8443/other'].map((url, i) => ({
+    id: String(i + 1).padStart(32, '0'), profileId: 'default', title: 'Ocean', url, visitedAt: Date.now() - i * 60000,
+  }));
+  const { page, address, errors } = await openNativeWorkspace(t, visits);
+  const path = '/海底世界/第03集?from=TV%2FHD%3F';
+  const options = page.locator('.address-result');
+  for (const term of ['第03集', url]) {
+    await address.fill(term);
+    await options.locator('.address-path').getByText(path, { exact: true }).waitFor();
+    assert.equal(await options.count(), 1);
+  }
+  await address.fill('');
+  await page.keyboard.press('Control+h');
+  await page.locator('.browser-filter input').fill('海底世界');
+  const record = page.locator('.browser-records .browser-record');
+  await record.nth(1).waitFor({ state: 'detached' });
+  await record.locator('.address-path').getByText(path, { exact: true }).waitFor();
+  await record.locator('.record-more').click();
+  const menu = page.locator('dialog.record-actions');
+  await menu.locator('.address-path').getByText(path, { exact: true }).waitFor();
+  await menu.getByRole('button', { name: 'Copy address' }).click();
+  await page.getByRole('alertdialog').getByText(url, { exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('browser results and their menus identify same-title episodes at phone widths', async t => {
   const visits = [11, 12].map(id => ({
     id: String(id).padStart(32, '0'), profileId: 'default', title: 'Arctic Ocean', visitedAt: Date.now() - id * 60000,

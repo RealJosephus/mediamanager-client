@@ -1,4 +1,4 @@
-import type { WorkspaceAction, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
+import { readableBrowserPath, type WorkspaceAction, type WorkspaceForm, type WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { message as t } from '@mediamanager/i18n';
 import { useId, useRef, useState, type ComponentProps } from 'react';
@@ -25,7 +25,7 @@ export function BrowserLocation({ url }: { url: string }) {
   const split = url.indexOf('/', url.indexOf('://') + 3);
   const host = url.slice(scheme.length, split < 0 ? undefined : split);
   const port = host.match(/:\d+$/)?.[0];
-  const path = split < 0 ? '' : url.slice(split);
+  const path = split < 0 ? '' : readableBrowserPath(url.slice(split));
   return <bdi className="browser-location" dir="ltr" aria-hidden="true">
     <span className="address-origin">
       <span className="address-host">{scheme && <span className="address-scheme">{scheme}</span>}{port ? host.slice(0, -port.length) : host}</span>
@@ -39,7 +39,7 @@ export function BrowserRecordLabel({ name, url, detail, folder, wrapTitle }: {
   name: string; url?: string; detail?: string; folder?: string; wrapTitle?: boolean;
 }) {
   return <span className="record-label" data-wrap={wrapTitle || undefined}>
-    <bdi>{name}</bdi>
+    <bdi>{name === url ? readableBrowserPath(name) : name}</bdi>
     {detail && <small className={url ? 'record-state' : undefined}><bdi>{detail}</bdi></small>}
     {url && <small className="record-location">
       <BrowserLocation url={url} />

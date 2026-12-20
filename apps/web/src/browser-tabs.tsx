@@ -1,6 +1,6 @@
 import { isIconName, type IconName } from '@mediamanager/design-tokens';
 import { message as t } from '@mediamanager/i18n';
-import type { WorkspaceAction, WorkspaceChrome, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
+import { matchesBrowserRecord, type WorkspaceAction, type WorkspaceChrome, type WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { centerOnResize } from './anchored-panel';
 import { BrowserRecordLabel } from './browser-address';
@@ -57,10 +57,11 @@ export function BrowserTabs({ chrome, snapshot, run, sheet, drafts }: {
   const [searchable] = useState(vertical && all.length >= 6);
   const search = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState('');
-  const query = filter.trim().toLocaleLowerCase();
+  const query = filter.trim().toLowerCase();
   const sites = new Map(snapshot.tabs.filter(row => row.url !== 'about:blank').map(row => [row.tabId, row]));
   const tabs = query ? all.filter(tab =>
-    [tab.label, sites.get(tab.tabId)?.url, drafts?.get(tab.tabId)?.value].some(value => value?.toLocaleLowerCase().includes(query))) : all;
+    matchesBrowserRecord({ title: tab.label, url: sites.get(tab.tabId)?.url }, query) ||
+    drafts?.get(tab.tabId)?.value.toLowerCase().includes(query)) : all;
   const reorder = !!labels && !query && tabs.length > 1;
   const list = useRef<HTMLElement | null>(null), trigger = useRef<HTMLButtonElement>(null);
   const [menu, show] = useState<Menu>();

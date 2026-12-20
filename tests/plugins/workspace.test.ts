@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { matchesBrowserRecord, readableBrowserPath } from '../../packages/plugin-sdk/src/browser-address.ts';
 import { matchMediaLink, validatePluginManifest, createMemoryBackend, createScopedStorage, type SourceFetch, type WebEngineController, type WorkspacePlugin } from '../../packages/plugin-sdk/src/index.ts';
 import { createWebEngine, type WebEngineTransport } from '../../packages/host-core/src/web-engine.ts';
 import { languageScript } from '../../packages/host-core/src/web-languages.ts';
@@ -195,6 +196,15 @@ test('a startup group keeps order across launches, skips internal tabs and leave
   const blank = await packaged(transport);
   try { assert.deepEqual((await blank.session.getSnapshot()).tabs.map(tab => tab.url), ['about:blank']); }
   finally { await blank.registry.disposeAll(); }
+});
+
+test('browser paths keep escaped URL syntax, invalid bytes and invisible controls intact', () => {
+  const suffix = '/%2F%3F%23%25%20%0A%00/%E2%80%AE/%FF?x=%26%3D';
+  const url = new URL('https://video.example/世界/Été 03/Серия' + suffix).href;
+  assert.equal(readableBrowserPath(url), 'https://video.example/世界/Été 03/Серия' + suffix.replace('%20', ' '));
+  const row = { title: 'Ocean', url, folder: 'TV' };
+  for (const term of ['世界', 'été 03', 'серия', 'tv', 'OCEAN', url]) assert.ok(matchesBrowserRecord(row, term));
+  assert.ok(!matchesBrowserRecord(row, '世界/Été 04'));
 });
 
 test('bookmark edits return to the page or the original filtered folder and reject invalid addresses', async () => {
