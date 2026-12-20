@@ -63,6 +63,7 @@ export function sourceEndpoint(provider, storage, takeOriginalBody, encode, sha2
           if (!Object.prototype.hasOwnProperty.call(sourceMembers, name) || sourceMembers[name] !== 'method' || typeof session[name] !== 'function') throw new Error('unsupported');
           const values = packed.map(box => box[0]);
           if (name === 'readDanmakuSidecar' && controller) values[1] = controller.signal;
+          if (name === 'performAdminAction' && controller) values[3] = { id: values[3], signal: controller.signal };
           if (name === 'openDownload') values[2].signal = controller.signal;
           const result = await session[name](...values);
           if (name !== 'openDownload') return result;

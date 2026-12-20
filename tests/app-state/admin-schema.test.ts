@@ -200,6 +200,7 @@ test('directory grants and confirmed action inputs belong to one field, slot and
       { kind: 'text', id: 'argument', label: 'Argument', required: true },
       { kind: 'switch', id: 'notify', label: 'Notify when complete', defaultValue: true },
       { kind: 'danger-action', id: 'run', label: 'Run', confirmMessage: 'Run task?' },
+      { kind: 'danger-action', id: 'slow', label: 'Download', confirmMessage: 'Download?', cancellable: true },
     ] },
   ] }, values: { info: 'ok' }, editableFields: ['one', 'two', 'info', 'undeclared'], baselineSnapshot: { preserved: true } };
   const reads: string[] = [], actions: unknown[] = [];
@@ -215,7 +216,17 @@ test('directory grants and confirmed action inputs belong to one field, slot and
         assert.deepEqual(baseline, { preserved: true });
         return { ...state, values: { ...state.values, ...changes } };
       },
-      performAdminAction: async (id, values) => { actions.push([id, values]); return { outcome: 'completed', message: 'Done' }; },
+      performAdminAction: async (id, values, _, operation) => {
+        if (id === 'slow') {
+          assert.ok(operation);
+          assert.match(operation.id, /^[\da-f]{32}$/);
+          await new Promise<void>(resolve => operation.signal.addEventListener('abort', () => resolve(), { once: true }));
+          return { outcome: 'blocked', message: 'Cancelled' };
+        }
+        assert.equal(operation, undefined);
+        actions.push([id, values]);
+        return { outcome: 'completed', message: 'Done' };
+      },
     };
   } };
   const hub = createLibraryHub([plugin], '1');
@@ -234,6 +245,14 @@ test('directory grants and confirmed action inputs belong to one field, slot and
   await assert.rejects(hub.performAdminAction(first, a.revision, 'run', {}), /invalid-setting/);
   await hub.performAdminAction(first, a.revision, 'run', { argument: 'confirmed' });
   assert.deepEqual(actions, [['run', { argument: 'confirmed' }]]);
+  const pending = hub.performAdminAction(first, a.revision, 'slow', { argument: 'confirmed' });
+  await assert.rejects(hub.performAdminAction(first, a.revision, 'run', { argument: 'confirmed' }), /forbidden/);
+  await assert.rejects(hub.cancelAdminAction(first, b.revision, 'slow'), /configuration-changed/);
+  await assert.rejects(hub.cancelAdminAction(second, b.revision, 'slow'), /forbidden/);
+  await assert.rejects(hub.cancelAdminAction(first, a.revision, 'run'), /forbidden/);
+  await hub.cancelAdminAction(first, a.revision, 'slow');
+  assert.equal((await pending).outcome, 'blocked');
+  await assert.rejects(hub.cancelAdminAction(first, a.revision, 'slow'), /forbidden/);
   const saved = await hub.saveAdminView(first, a.revision, { one: '/dir' });
   assert.equal(saved.values.one, '/dir');
   await assert.rejects(hub.browseAdminDirectory(first, a.revision, 'one', '/dir'), /configuration-changed/);

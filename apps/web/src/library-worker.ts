@@ -120,6 +120,7 @@ async function execute(command: LibraryRequest) {
     case 'readAdminResource': return hub.readAdminResource(...command.args);
     case 'browseAdminDirectory': return hub.browseAdminDirectory(...command.args);
     case 'performAdminAction': return hub.performAdminAction(...command.args);
+    case 'cancelAdminAction': return hub.cancelAdminAction(...command.args);
     case 'connectionOverview': return hub.connectionOverview();
     case 'setProfileLock': return hub.setProfileLock(...command.args);
     case 'unlockProfile': return hub.unlockProfile(...command.args);
@@ -263,7 +264,7 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     else data.hostPort.close();
     return;
   }
-  if (data.method === 'cancelDeviceSignIn') {
+  if (data.method === 'cancelDeviceSignIn' || data.method === 'cancelAdminAction') {
     respond(data, () => execute(data));
     return;
   }

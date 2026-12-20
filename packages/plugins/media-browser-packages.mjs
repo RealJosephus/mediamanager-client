@@ -12,6 +12,7 @@ import { action, adminGuid } from './media-browser-controls.mjs';
 /** @typedef {{ Id: string, Name: string, Version: string, Status: string, CanUninstall: boolean, selection?: string }} Installed */
 /** @typedef {{
  * installations(): Promise<Installed[]>,
+ * install(path: string, guid: string, operation: import('../plugin-sdk/src/index.ts').SourceAdminOperation): Promise<boolean>,
  * change(path: string, method: 'DELETE' | 'POST', selection: string): Promise<void>,
  * configuration(id: string): Promise<{record: Record<string, unknown>, selection: string, revision: string}>,
  * save(id: string, revision: string, values: Record<string, unknown>): Promise<void>
@@ -56,9 +57,10 @@ function operations(plugin) {
  * @param {{ localRepositories?: boolean, bundledRepository?: string, pinRepository?: boolean, local?: PackagePage, guard?: PackageGuard }} [options]
  */
 export function packageAdmin(tr, request, { localRepositories = false, bundledRepository, pinRepository = false, local, guard } = {}) {
-  /** @param {string} path @returns {Promise<any[]>} */
-  async function list(path) {
-    const rows = await (await request(path, { timeoutMs: 120_000 })).json();
+  /** @param {string} path @param {AbortSignal} [signal] @returns {Promise<any[]>} */
+  async function list(path, signal) {
+    const rows = await (await request(path, { timeoutMs: 120_000,
+      ...(signal && { signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]) }) })).json();
     if (!Array.isArray(rows)) throw new Error('response');
     return rows;
   }
@@ -91,9 +93,9 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     return { schema: { version: 1, sections }, values, baselineSnapshot: { page: 'installed', rows } };
   }
 
-  /** @returns {Promise<Package[]>} */
-  async function packages() {
-    const rows = await list('Packages');
+  /** @param {AbortSignal} [signal] @returns {Promise<Package[]>} */
+  async function packages(signal) {
+    const rows = await list('Packages', signal);
     const seen = new Set();
     for (const row of rows) {
       if (!text(row?.name) || typeof row.guid !== 'string' || !adminGuid.test(row.guid) || !Array.isArray(row.versions)
@@ -137,8 +139,9 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
         !available && tr('This version cannot be selected uniquely. Check the enabled repositories.')].filter(Boolean).join('\n');
       sections.push({ id, title, fields: [
         { id, kind: 'status-card', label: text(release.repositoryName) || tr('Repository') },
-        ...(available ? [action('install:' + i, tr('Install {version}', { version: release.version }),
-          tr('Install {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: release.repositoryUrl }))] : []),
+        ...(available ? [{ ...action('install:' + i, tr('Install {version}', { version: release.version }),
+          tr('Install {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: release.repositoryUrl })),
+          ...(guard && { cancellable: true }) }] : []),
       ] });
     }
     return { schema: { version: 1, sections }, values, baselineSnapshot: { page, pkg } };
@@ -217,12 +220,18 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     } else await request(path, { method });
   }
 
-  /** @param {number} i @param {Snapshot} baseline */
-  async function install(i, baseline) {
+  /** @param {number} i @param {Snapshot} baseline @param {import('../plugin-sdk/src/index.ts').SourceAdminOperation} [operation] */
+  async function install(i, baseline, operation) {
     const original = /** @type {Package | undefined} */ (baseline.pkg);
     const selected = original?.versions?.[i];
     if (!original || !selected || baseline.page !== 'package:' + original.guid || !selectable(original, selected)) throw new Error('forbidden');
-    const pkg = (await packages()).find(row => row.guid === original.guid);
+    if (operation?.signal.aborted) return false;
+    const rows = await packages(operation?.signal).catch(error => {
+      if (operation?.signal.aborted) return [];
+      throw error;
+    });
+    if (operation?.signal.aborted) return false;
+    const pkg = rows.find(row => row.guid === original.guid);
     const release = pkg?.versions.find(row => row?.version === selected.version && row.repositoryUrl === selected.repositoryUrl);
     if (!pkg || pkg.name !== original.name || pkg.owner !== original.owner || !release || !selectable(pkg, release)
       || release.sourceUrl !== selected.sourceUrl || release.checksum !== selected.checksum || release.targetAbi !== selected.targetAbi
@@ -230,7 +239,10 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     const query = new URLSearchParams({ assemblyGuid: pkg.guid, version: release.version, repositoryUrl: release.repositoryUrl });
     if (pinRepository) query.set('checksum', release.checksum);
     try {
-      await request('Packages/Installed/' + encodeURIComponent(pkg.name) + '?' + query, { method: 'POST', timeoutMs: 15 * 60_000 });
+      const path = 'Packages/Installed/' + encodeURIComponent(pkg.name) + '?' + query;
+      if (guard && operation) return await guard.install(path, pkg.guid, operation);
+      await request(path, { method: 'POST', timeoutMs: 15 * 60_000 });
+      return true;
     } catch (error) {
       if (pinRepository && /** @type {{status?: number}} */ (error)?.status === 409) throw new Error('configuration-changed');
       throw error;
@@ -267,13 +279,15 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
   }
 
   /** @param {string} id @param {Snapshot} inputs @param {Snapshot} baseline
+   * @param {import('../plugin-sdk/src/index.ts').SourceAdminOperation} [operation]
    * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
-  async function act(id, inputs, baseline) {
+  async function act(id, inputs, baseline, operation) {
     if (local && baseline.page === local.link.value) return local.act(id, inputs, baseline);
     const [, verb = '', index] = id.split(':');
     if (/^plugin:(Enable|Disable|Uninstall):\d+$/.test(id)) await manage(verb, Number(index), baseline);
-    else if (/^install:\d+$/.test(id)) await install(Number(verb), baseline);
-    else if (id === 'repository:add' || /^repository:(update|remove):\d+$/.test(id)) {
+    else if (/^install:\d+$/.test(id)) {
+      if (!await install(Number(verb), baseline, operation)) return { outcome: 'blocked', message: tr('Installation cancelled.'), refresh: false };
+    } else if (id === 'repository:add' || /^repository:(update|remove):\d+$/.test(id)) {
       await editRepositories(verb, Number(index), inputs, baseline);
       return { outcome: 'completed', message: tr('Plugin repositories updated.') };
     } else throw new Error('forbidden');

@@ -246,7 +246,8 @@ export function createLibraryHub(
   const disconnecting = new Map<string, Promise<void>>();
   const disabling = new Set<string>();
   const negotiating = new Map<Promise<LibraryStream>, string>();
-  const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; presentation?: 'form'; directories: Map<string, Set<string>> }>();
+  const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; presentation?: 'form';
+    directories: Map<string, Set<string>>; running?: { actionId: string; controller?: AbortController } }>();
   // The settings list includes locked and temporarily unavailable accounts.
   // Preserve their rank without making their sessions available to readers.
   const priorityOrder: string[] = [];
@@ -1371,7 +1372,9 @@ export function createLibraryHub(
 
     async performAdminAction(slotId: string, revision: string, actionId: string, values: Readonly<Record<string, unknown>>) {
       const session = requireAdmin(slotId);
-      const { state: snapshot, directories } = adminSnapshot(slotId, revision);
+      const current = adminSnapshot(slotId, revision);
+      if (current.running) throw new Error('forbidden');
+      const { state: snapshot, directories } = current;
       const draft = { ...snapshot.values, ...values };
       const section = snapshot.schema.sections.find(group => group.fields.some(field =>
         field.id === actionId && field.kind === 'danger-action' && isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft)));
@@ -1384,7 +1387,19 @@ export function createLibraryHub(
         if (field.kind === 'directory-picker' && !field.options?.length && value && value !== snapshot.values[field.id]
           && !directories.get(field.id)?.has(String(value))) throw new Error('forbidden');
       }
-      return session.performAdminAction(actionId, values, snapshot.baselineSnapshot);
+      const controller = section.fields.find(field => field.id === actionId)?.cancellable ? new AbortController() : undefined;
+      current.running = { actionId, controller };
+      try {
+        return await session.performAdminAction(actionId, values, snapshot.baselineSnapshot,
+          controller && { id: createId(), signal: controller.signal });
+      } finally { delete current.running; }
+    },
+
+    async cancelAdminAction(slotId: string, revision: string, actionId: string) {
+      requireAdmin(slotId);
+      const { running } = adminSnapshot(slotId, revision);
+      if (!running?.controller || running.actionId !== actionId) throw new Error('forbidden');
+      running.controller.abort();
     },
 
     async connectionOverview(): Promise<{

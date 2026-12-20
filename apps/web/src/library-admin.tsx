@@ -28,6 +28,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
       source.call('browseAdminDirectory', id, revision, field, parent),
     performAdminAction: (id: string, revision: string, action: string, values: Readonly<Record<string, unknown>>) =>
       source.call('performAdminAction', id, revision, action, values),
+    cancelAdminAction: (id: string, revision: string, action: string) => source.call('cancelAdminAction', id, revision, action),
   }), [source]);
   const admin = useLibraryAdmin(host, slot.slotId, undefined, revision);
   const t = useMessages();
@@ -77,7 +78,8 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
     <div className="admin-container">
     <div className="library-heading">
       <div><h1>{title}</h1><p dir="auto">{slot.serverName}</p></div>
-      {admin.view && !document && <button className="secondary" type="button" disabled={admin.busy || admin.dirty}
+      {admin.cancellation ? <button className="secondary" type="button" disabled={admin.cancellation.requested}
+        onClick={admin.cancelAction}>{t('common:cancel')}</button> : admin.view && !document && <button className="secondary" type="button" disabled={admin.busy || admin.dirty}
         onClick={admin.retryLoad}>{t('catalog:refresh')}</button>}
     </div>
     {admin.error && <div role="alert" className="admin-error">

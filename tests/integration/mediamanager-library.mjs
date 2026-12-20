@@ -674,6 +674,24 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.ok(pkg);
       const detail = await view(pkg.value);
       assert.ok(detail.values['release:0'].includes(url));
+      const admission = Promise.withResolvers();
+      const originalInstall = runtime.plugins.installRelease;
+      runtime.plugins.installRelease = async function (inspected, signal) {
+        admission.resolve();
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+        if (!deadline.aborted) await new Promise(resolve => deadline.addEventListener('abort', resolve, { once: true }));
+        assert.ok(signal.aborted, 'The authenticated cancellation should reach the plugin host');
+        return originalInstall.call(this, inspected, signal);
+      };
+      try {
+        const controller = new AbortController();
+        const pending = reopenedAdmin.performAdminAction('install:0', {}, detail.baselineSnapshot,
+          { id: randomUUID().replaceAll('-', ''), signal: controller.signal });
+        await Promise.race([admission.promise, pending.then(() => assert.fail('Installation ended before admission'))]);
+        controller.abort();
+        assert.equal((await pending).message, 'Installation cancelled.');
+        assert.ok(!runtime.plugins.nativeList().some(entry => entry.Name === 'Dashboard fixture'));
+      } finally { delete runtime.plugins.installRelease; }
       await act(detail, 'install:0');
       assert.equal(runtime.plugins.get('dashboard-fixture').enabled, true);
       const page = (await view('plugins')).pages.find(entry => entry.label === 'Dashboard fixture');

@@ -59,6 +59,8 @@ async function open(image) {
 
 const user = '1'.repeat(32), movie = '2'.repeat(32), group = '3'.repeat(32), playback = '4'.repeat(32);
 const channel = '5'.repeat(32);
+const installStarted = Promise.withResolvers(), installCancelled = Promise.withResolvers();
+const attempt = '6'.repeat(32);
 const binary = Uint8Array.from({ length: 192 * 1024 + 19 }, (_, i) => i % 251);
 let address, pollMode = 'waiting', stallStarted, stallClosed, negotiation;
 const server = createServer(async (req, res) => {
@@ -110,6 +112,23 @@ const server = createServer(async (req, res) => {
   if (route === 'SyncPlay/List') return json([{ GroupId: group, GroupName: 'Sunday', State: 'Waiting', Participants: [] }]);
   if (route === 'Users/Me/ExternalWatchHistory') return json(req.method === 'POST' ? { Accepted: 1 } : { Items: [], NextStartIndex: null });
   if (route === 'System/Info/Public') return json({ Id: 'server', Version: '4.9.1.0' });
+  if (route === 'Packages') return json([{ name: 'Fixture', guid: movie, versions: [{
+    version: '1.0.0', checksum: 'a'.repeat(64), repositoryUrl: 'https://repository.example/index.json',
+  }] }]);
+  if (route === 'Packages/Installed/Fixture') {
+    assert.equal(req.method, 'POST');
+    assert.equal(url.searchParams.get('installationId'), attempt);
+    assert.equal(url.searchParams.get('assemblyGuid'), movie);
+    installStarted.resolve();
+    await Promise.race([installCancelled.promise, new Promise(resolve => AbortSignal.timeout(15_000).addEventListener('abort', resolve))]);
+    return json({}, 409);
+  }
+  if (route === 'Packages/Installing/' + movie) {
+    assert.equal(req.method, 'DELETE');
+    assert.equal(url.searchParams.get('installationId'), attempt);
+    installCancelled.resolve();
+    return res.writeHead(204).end();
+  }
   if (route === 'Auth/Keys' || route === 'Users') {
     if (!req.headers.authorization?.includes('Token="admin-test-key"')) return json({}, 403);
     return json(route === 'Users' ? [{ Id: user, Name: 'Viewer' }] : { Items: [] });
@@ -227,6 +246,14 @@ try {
     assert.equal(connected.accountKind, 'admin-api-key');
     assert.equal(connected.playable, false);
     assert.equal((await connected.loadAdminState('users')).pages[0].label, 'Viewer');
+    if (pluginId === 'source-mediamanager') {
+      const detail = await connected.loadAdminState('package:' + movie);
+      const controller = new AbortController();
+      const pending = connected.performAdminAction('install:0', {}, detail.baselineSnapshot, { id: attempt, signal: controller.signal });
+      await Promise.race([installStarted.promise, pending.then(() => assert.fail('Installation ended before admission'))]);
+      controller.abort();
+      assert.equal((await pending).outcome, 'blocked');
+    }
     await connected.dispose();
     const resumed = await api(pluginId).restore(adminContext);
     const state = await resumed.loadAdminState('users');

@@ -641,8 +641,8 @@ export function adminOperations(request, root, options = {}) {
       return loadAdminState();
     },
     /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['performAdminAction']>} */
-    async performAdminAction(action, values, baseline) {
-      if (typeof baseline?.page === 'string' && manager.owns(baseline.page)) return manager.act(action, values, resolveForm(baseline));
+    async performAdminAction(action, values, baseline, operation) {
+      if (typeof baseline?.page === 'string' && manager.owns(baseline.page)) return manager.act(action, values, resolveForm(baseline), operation);
       if (typeof baseline?.page === 'string' && libraries.owns(baseline.page)) return libraries.act(action, values, baseline);
       if (typeof baseline?.page === 'string' && (baseline.page === 'users' || baseline.page.startsWith('user:'))) {
         return accounts.act(action, values, resolveForm(baseline));

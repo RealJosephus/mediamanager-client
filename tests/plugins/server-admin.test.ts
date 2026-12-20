@@ -426,6 +426,47 @@ test('a selected plugin release cannot change its checksum or silently cross rep
   assert.ok(!(await pinned.loadAdminState(page)).schema.sections.some(section => section.fields.some(field => field.id === 'install:1')));
 });
 
+test('cancellation follows one reviewed installation and completion can win the race', async () => {
+  for (const mode of ['cancel', 'early', 'committed', 'conflict', 'before'] as const) {
+    const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<Response>();
+    const release = { version: '1.2.3', checksum: 'a'.repeat(64), sourceUrl: 'https://downloads.example/test.zip',
+      repositoryUrl: 'https://repository.example/index.json', repositoryName: 'Stable' };
+    const control = new AbortController();
+    const operation = { id: '7'.repeat(32), signal: control.signal };
+    const conflict = Object.assign(new Error('request'), { status: 409 });
+    let deletes = 0;
+    const request = async (path: string, init?: RequestInit) => {
+      if (path === 'Packages') return Response.json([{ name: 'Test', guid: id, versions: [release] }]);
+      if (init?.method === 'POST') {
+        assert.equal(path, 'Packages/Installed/Test?' + new URLSearchParams({ assemblyGuid: id, version: release.version,
+          repositoryUrl: release.repositoryUrl, checksum: release.checksum, installationId: operation.id }));
+        entered.resolve();
+        return finish.promise;
+      }
+      assert.equal(init?.method, 'DELETE');
+      assert.equal(path, 'Packages/Installing/' + id + '?installationId=' + operation.id);
+      if (++deletes === 1 && mode === 'early') throw conflict;
+      if (mode === 'committed') finish.resolve(new Response(null, { status: 204 }));
+      else finish.reject(conflict);
+      if (mode === 'conflict' || mode === 'committed') throw conflict;
+      return new Response(null, { status: 204 });
+    };
+    const admin = adminOperations(request, address, { packages: { pinRepository: true, guard: packageGuard(request) } });
+    const view = await admin.loadAdminState('package:' + id);
+    assert.ok(validateUiSchema(view.schema).valid);
+    assert.ok(view.schema.sections.some(section => section.fields.some(field => field.id === 'install:0' && field.cancellable)));
+    if (mode === 'before') control.abort();
+    const pending = admin.performAdminAction('install:0', {}, view.baselineSnapshot, operation);
+    if (mode !== 'before') {
+      await Promise.race([entered.promise, pending.then(() => assert.fail('Installation ended before admission'))]);
+      control.abort();
+    }
+    if (mode === 'conflict') await assert.rejects(pending, /configuration-changed/);
+    else assert.equal((await pending).outcome, mode === 'committed' ? 'completed' : 'blocked');
+    assert.equal(deletes, mode === 'early' ? 2 : mode === 'before' ? 0 : 1);
+  }
+});
+
 test('directory reviews and cache actions bind the inspected bytes and the installed selection to one connection', async () => {
   const path = '/opt/Server Packages/Example';
   const installed = { id: 'example', version: '1.0.0', enabled: false, digest: 'c'.repeat(64) };

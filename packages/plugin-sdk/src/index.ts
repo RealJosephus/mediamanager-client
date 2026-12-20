@@ -709,6 +709,12 @@ export interface SourceAdminState {
 /** Display conventions for a form. Server values and identifiers remain in their original representation. */
 export type SourceAdminFormats = Pick<SourcePluginConnectContext, 'formatLocale' | 'hourCycle'>;
 
+/** Supplied only for actions that explicitly support cancellation. */
+export interface SourceAdminOperation {
+  readonly id: string;
+  readonly signal: AbortSignal;
+}
+
 export interface SourceAdminActionResult {
   readonly outcome: 'completed' | 'blocked';
   readonly message: string;
@@ -883,7 +889,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
     changes: Readonly<Record<string, unknown>>,
     baselineSnapshot: Readonly<Record<string, unknown>>,
   ): Promise<SourceAdminState>;
-  performAdminAction?(actionId: string, values: Readonly<Record<string, unknown>>, baseline?: Readonly<Record<string, unknown>>): Promise<SourceAdminActionResult>;
+  performAdminAction?(actionId: string, values: Readonly<Record<string, unknown>>, baseline?: Readonly<Record<string, unknown>>,
+    operation?: SourceAdminOperation): Promise<SourceAdminActionResult>;
   ingestCrossSourceWatchEvents?(events: readonly CrossSourceWatchEvent[]): Promise<{ accepted: number }>;
   listCrossSourceWatchStates?(domain: MediaDomain, providerIds: ProviderIds, offset: number): Promise<{
     entries: readonly CrossSourceWatchState[]; next: number | null;
@@ -1504,6 +1511,8 @@ export interface UiSchemaField {
   options?: readonly UiSchemaOption[];
   confirmMessage?: string;
   confirmMessageKey?: string;
+  /** Expose a cancel command for this action while the provider is working. */
+  cancellable?: boolean;
   /** Optional translation for a read-only status, independent of the stored value. */
   statusKey?: string;
   /** Values for declared message parameters. Never interpreted as message templates. */
@@ -1694,6 +1703,9 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
         }
         if (field.kind === 'danger-action' && (typeof field.confirmMessage !== 'string' || !field.confirmMessage.trim())) {
           errors.push(`Danger action ${String(field.id)} requires a confirmMessage.`);
+        }
+        if (field.cancellable !== undefined && (field.kind !== 'danger-action' || typeof field.cancellable !== 'boolean')) {
+          errors.push(`Invalid action cancellation setting for ${String(field.id)}.`);
         }
         if (field.visibleWhen !== undefined && (!isPlainRecord(field.visibleWhen)
           || typeof field.visibleWhen.fieldId !== 'string' || !field.visibleWhen.fieldId.trim()

@@ -5,13 +5,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { isInputField, isUiFieldEnabled, isUiFieldVisible, type SourceAdminActionResult, type UiSchemaOption, type UiSchemaSection } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 
-type AdminHost = Pick<ReturnType<typeof createLibraryHub>, 'loadAdminView' | 'saveAdminView' | 'performAdminAction' | 'browseAdminDirectory'>;
+type AdminHost = Pick<ReturnType<typeof createLibraryHub>, 'loadAdminView' | 'saveAdminView' | 'performAdminAction' | 'cancelAdminAction' | 'browseAdminDirectory'>;
 type AdminView = Awaited<ReturnType<AdminHost['loadAdminView']>>;
 
 export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 'form', revision = 0) {
   const [view, setView] = useState<AdminView>();
   const [draft, setDraft] = useState<Readonly<Record<string, unknown>>>({});
   const [busy, setBusy] = useState(true);
+  const [cancellation, setCancellation] = useState<{ revision: string; actionId: string; requested: boolean }>();
   const [error, setError] = useState<string>();
   const [result, setResult] = useState<SourceAdminActionResult>();
   const disclosure = result?.outcome === 'completed' && result.secret ? result : undefined;
@@ -53,6 +54,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     let active = true;
     ++lifetime.current;
     operation.current = false;
+    setCancellation(undefined);
     directories.current.clear();
     setConflict(undefined);
     setDraft({});
@@ -146,6 +148,15 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     });
   }
 
+  function cancelAction() {
+    if (!cancellation || cancellation.requested) return;
+    const attempt = { ...cancellation, requested: true };
+    setCancellation(attempt);
+    void host.cancelAdminAction(slotId, attempt.revision, attempt.actionId).catch(() => {
+      setCancellation(current => current === attempt ? cancellation : current);
+    });
+  }
+
   async function act(section: UiSchemaSection, actionId: string) {
     const values = Object.fromEntries(section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft)
       && !view?.asymmetricProtectedFields?.includes(field.id))
@@ -158,7 +169,11 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       if (secrets.length) setDraft(retained);
       await checkDirectories(snapshot, values);
       if (token !== lifetime.current) return;
-      const outcome = await host.performAdminAction(slotId, snapshot.revision, actionId, values);
+      if (section.fields.some(field => field.id === actionId && field.cancellable)) {
+        setCancellation({ revision: snapshot.revision, actionId, requested: false });
+      }
+      const outcome = await host.performAdminAction(slotId, snapshot.revision, actionId, values)
+        .finally(() => { if (token === lifetime.current) setCancellation(undefined); });
       if (token !== lifetime.current) return;
       setResult(outcome);
       if (outcome.outcome === 'blocked' && outcome.refresh) await reconcile(snapshot, retained);
@@ -225,7 +240,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       },
     };
   }
-  return { view, draft, busy, error, result: disclosure ? undefined : result, disclosure, dismiss,
+  return { view, draft, busy, cancellation, cancelAction, error, result: disclosure ? undefined : result, disclosure, dismiss,
     setValue, changes, save, saveDocument, fieldActions, dirty, trail, pages,
     discard, modified, retryLoad, conflict,
     confirmDraft: () => { if (!busy && !conflict?.unavailable) { setConflict(undefined); setError(undefined); } },

@@ -70,7 +70,8 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
         disabled={admin.busy} press={exit.back} />
       <Text accessibilityRole="header" className="flex-1 text-admin-ink text-4xl font-semibold" numberOfLines={1}>
         {pageTitle(-1) ?? t('admin:title')}</Text>
-      {admin.view && <Action light={light} label={t('catalog:refresh')} disabled={admin.busy || admin.dirty} press={admin.retryLoad} />}
+      {admin.cancellation ? <Action light={light} label={t('common:cancel')} disabled={admin.cancellation.requested} press={admin.cancelAction} />
+        : admin.view && <Action light={light} label={t('catalog:refresh')} disabled={admin.busy || admin.dirty} press={admin.retryLoad} />}
       <Action light={light} label={t('admin:light')} checked={light} toggle press={() => appearance.update(light ? 'dark' : 'light')} />
       {admin.trail.length > 0 && <Action light={light} label={t('admin:library')} disabled={admin.busy} press={exit.library} />}
     </TVFocusGuideView>

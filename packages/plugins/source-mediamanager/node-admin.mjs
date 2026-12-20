@@ -64,6 +64,42 @@ export function packageGuard(request) {
         selection: selection(row.digest, row.enabled),
       }));
     },
+    async install(path, guid, { id, signal }) {
+      if (!adminGuid.test(id) || /^0+$/.test(id.replaceAll('-', ''))) throw new Error('forbidden');
+      if (signal.aborted) return false;
+      const suffix = 'installationId=' + encodeURIComponent(id);
+      let pending = true;
+      /** @type {Promise<boolean> | undefined} */
+      let cancellation;
+      async function cancelAttempt() {
+        // A DELETE on another connection can reach the server before the POST.
+        // Retry only this particular attempt while its install remains pending.
+        for (const delay of [0, 150, 500, 1500]) {
+          if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+          if (!pending) break;
+          try {
+            await request('Packages/Installing/' + guid + '?' + suffix, { method: 'DELETE' });
+            return true;
+          } catch (error) {
+            if (/** @type {{status?: number}} */ (error)?.status !== 409) break;
+          }
+        }
+        return false;
+      }
+      const cancel = () => { cancellation = cancelAttempt(); };
+      signal.addEventListener('abort', cancel, { once: true });
+      try {
+        await request(path + '&' + suffix, { method: 'POST', timeoutMs: 15 * 60_000 });
+        return true;
+      } catch (error) {
+        pending = false;
+        if (/** @type {{status?: number}} */ (error)?.status === 409 && await cancellation) return false;
+        throw error;
+      } finally {
+        pending = false;
+        signal.removeEventListener('abort', cancel);
+      }
+    },
     change(path, method, selected) { return write(path + '?' + selected, method); },
     async configuration(id) {
       const snapshot = await (await request('Plugins/' + id + '/Configuration?includeRevision=true')).json();

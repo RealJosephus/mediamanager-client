@@ -529,6 +529,8 @@ test('administrator API keys create backups through the native route and surface
   const token = 'isolated-admin-key';
   const accountId = 'c'.repeat(32);
   const pluginId = 'd'.repeat(32);
+  const installing = Promise.withResolvers(), cancelled = Promise.withResolvers();
+  let installationId;
   let pluginConfiguration = { title: 'First title', preserve: 1 };
   let configuration = { PlayDefaultAudioTrack: true, AudioLanguagePreference: 'eng' };
   let allowed = false, creations = 0;
@@ -542,7 +544,7 @@ test('administrator API keys create backups through the native route and surface
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     if (req.url === '/System/Ping') return res.end('MediaManager');
     requests.push(req.url);
@@ -552,7 +554,26 @@ test('administrator API keys create backups through the native route and surface
       return json(200, { Id: 'admin-server' });
     }
     if (!req.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
+    const url = new URL(req.url, player);
+    if (url.pathname === '/Packages/Installed/Fixture') {
+      assert.equal(req.method, 'POST');
+      assert.equal(url.searchParams.get('assemblyGuid'), pluginId);
+      installationId = url.searchParams.get('installationId');
+      assert.match(installationId, /^[0-9a-f]{32}$/);
+      installing.resolve();
+      await Promise.race([cancelled.promise, new Promise(resolve => AbortSignal.timeout(15_000).addEventListener('abort', resolve))]);
+      return json(409, {});
+    }
+    if (url.pathname === '/Packages/Installing/' + pluginId) {
+      assert.equal(req.method, 'DELETE');
+      assert.equal(url.searchParams.get('installationId'), installationId);
+      cancelled.resolve();
+      return res.writeHead(204).end();
+    }
     switch (req.url) {
+      case '/Packages': return json(200, [{ name: 'Fixture', guid: pluginId, versions: [{
+        version: '1.0.0', checksum: 'a'.repeat(64), repositoryUrl: 'https://repository.example/index.json',
+      }] }]);
       case '/Auth/Keys': return json(200, { Items: [{ AppName: 'Kitchen receiver', AccessToken: 'receiver-private-key' }] });
       case '/Plugins': return json(200, [{ Id: pluginId, Name: 'Example plugin' }]);
       case '/web/ConfigurationPages': return json(200, [
@@ -721,6 +742,18 @@ test('administrator API keys create backups through the native route and surface
   await page.getByRole('button', { name: 'Library viewer' }).waitFor();
   await page.getByRole('button', { name: 'Back to server administration' }).click();
   await page.getByRole('button', { name: 'Server plugins' }).click();
+  const adminButton = name => page.getByRole('button', { name, exact: true });
+  await adminButton('Install or update plugins').click();
+  await adminButton('Fixture').click();
+  await adminButton('Fixture 1.0.0').click();
+  await adminButton('Install 1.0.0').click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Install 1.0.0' }).click();
+  await Promise.race([installing.promise, new Promise((_, reject) => AbortSignal.timeout(15_000)
+    .addEventListener('abort', () => reject(new Error('Installation was never submitted'))))]);
+  await adminButton('Cancel').click();
+  await page.getByRole('alert').filter({ hasText: 'Installation cancelled.' }).waitFor();
+  await adminButton('Back to Install or update plugins').click();
+  await adminButton('Back to Server plugins').click();
   await page.getByRole('button', { name: 'Example plugin' }).click();
   await page.getByRole('button', { name: 'Example editor' }).click();
   const editor = page.frameLocator('iframe[title="Example editor"]');

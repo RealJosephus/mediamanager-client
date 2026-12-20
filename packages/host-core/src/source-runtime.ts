@@ -121,6 +121,9 @@ function sessionClient(instance: SourceInstance, primary: string | undefined, au
         } else if (name === 'readDanmakuSidecar') {
           proxy[name] = (itemId: string, signal?: AbortSignal) =>
             withSignal(signal, operation => invoke(name, [itemId], operation));
+        } else if (name === 'performAdminAction') {
+          proxy[name] = (id: string, inputs: unknown, baseline: unknown, context?: import('@mediamanager/plugin-sdk').SourceAdminOperation) =>
+            withSignal(context?.signal, operation => invoke(name, [id, inputs, baseline, context?.id], operation));
         } else if (name === 'signOut') {
           proxy[name] = () => invoke(name, []).finally(dispose);
         } else proxy[name] = (...args: unknown[]) => invoke(name, args);
