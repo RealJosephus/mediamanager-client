@@ -2,7 +2,7 @@
 import { fieldValueIssue } from '../plugin-sdk/src/ui-values.ts';
 import { localize, localTimestamp } from './localize.mjs';
 import adminLabels from './media-browser-labels.mjs';
-import { adminGuid } from './media-browser-controls.mjs';
+import { adminGuid, configurationPath } from './media-browser-controls.mjs';
 import { accountAdmin } from './media-browser-accounts.mjs';
 import { connectedClients } from './media-browser-clients.mjs';
 import { accessKeys } from './media-browser-keys.mjs';
@@ -116,6 +116,10 @@ function settingsSection(name, record, prefix, values, page, tr) {
         fields.push({ id: clear, label: tr('Clear stored value'), kind: 'switch', visibleWhen: { fieldId: id, equals: '' } });
         values[clear] = false;
       }
+    } else if (page === 'Branding' && key === 'SplashscreenLocation') {
+      // The branding writer preserves the active image location independently.
+      fields.push({ id, label, labelKey, kind: 'status-card', ...!value && { statusKey: 'server:noEntries' } });
+      values[id] = typeof value === 'string' ? value : '';
     } else if (prefix === 'policy.' && (key === 'BlockedChannels' || key === 'BlockedMediaFolders')) {
       fields.push({ id, label: label + ' (read only)', labelKey: 'server:readOnly/' + key, kind: 'status-card',
         statusKey: Array.isArray(value) && value.length ? undefined : 'server:choice_None' });
@@ -402,7 +406,7 @@ export function adminOperations(request, root, options = {}) {
     let record;
     let pages;
     if (configuration) {
-      record = settingsRecord(await get('System/Configuration' + (page === 'server' ? '' : '/' + page)));
+      record = settingsRecord(await get(configurationPath(page)));
       if (page === 'LiveTv') {
         if (Array.isArray(record.TunerHosts) || Array.isArray(record.ListingProviders)) {
           pages = [{ value: 'live-sources', label: tr('Live TV sources') }];
@@ -543,7 +547,7 @@ export function adminOperations(request, root, options = {}) {
     // Keep source credentials inside the adapter. A full live TV settings write
     // must use the current lists even though they are absent from the draft.
     const target = user ? settingsRecord(record[part]) : page === 'LiveTv'
-      ? settingsRecord(await get('System/Configuration/LiveTv')) : record;
+      ? settingsRecord(await get(configurationPath(page))) : record;
     const before = user ? settingsRecord(original[part]) : original;
     if (policy && Object.prototype.hasOwnProperty.call(target, 'EnableLyricManagement') && !Object.prototype.hasOwnProperty.call(changes, 'policy.EnableLyricManagement')) {
       throw new Error('lyric-permission-required');
@@ -565,7 +569,7 @@ export function adminOperations(request, root, options = {}) {
     if (user) await post('Users/' + page.slice(5) + '/' + part, target);
     else if (libraries.owns(page)) await libraries.save(baseline, latest.baselineSnapshot, target);
     else if (page.startsWith('plugin:') || page.startsWith('html:')) await post('Plugins/' + page.split(':')[1] + '/Configuration', target);
-    else await post('System/Configuration' + (page === 'server' ? '' : '/' + page), target);
+    else await post(configurationPath(page), target);
     return loadPage(page, presentation);
   }
 

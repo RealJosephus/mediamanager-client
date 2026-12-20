@@ -18,10 +18,10 @@ test('live TV edits never echo subscriptions and merge unrelated settings withou
   const writes: string[] = [];
   const session = adminOperations(async (path, options) => {
     if (path === 'LiveTv/TunerHosts/Types') return Response.json([{ Id: 'm3u' }]);
-    if (path === 'System/Configuration/LiveTv' && !options?.method) return Response.json(config);
+    if (path === 'System/Configuration/livetv' && !options?.method) return Response.json(config);
     writes.push(path);
     const body = JSON.parse(String(options?.body));
-    if (path === 'System/Configuration/LiveTv') {
+    if (path === 'System/Configuration/livetv') {
       assert.deepEqual(body.TunerHosts, [tuner]);
       assert.deepEqual(body.ListingProviders, [provider]);
       config.GuideDays = body.GuideDays;
@@ -68,13 +68,33 @@ test('live TV edits never echo subscriptions and merge unrelated settings withou
   assert.equal(writes.length, 3);
 });
 
+test('branding reads and writes the same named cache as the public branding controller', async () => {
+  const config = { CustomCss: '', SplashscreenLocation: '/images/active.png', SplashscreenEnabled: true };
+  const session = adminOperations(async (path, options) => {
+    assert.equal(path, 'System/Configuration/branding');
+    if (options?.method === 'POST') {
+      const body = JSON.parse(String(options.body));
+      assert.deepEqual(body, { ...config, CustomCss: 'body { color: red }' });
+      config.CustomCss = body.CustomCss;
+      return new Response(null, { status: 204 });
+    }
+    return Response.json(config);
+  }, address);
+  const view = await session.loadAdminState('Branding');
+  assert.ok(!view.editableFields?.includes('SplashscreenLocation'));
+  await assert.rejects(session.saveAdminState({ SplashscreenLocation: '/other' }, view.baselineSnapshot), /forbidden/);
+  const saved = await session.saveAdminState({ CustomCss: 'body { color: red }' }, view.baselineSnapshot);
+  assert.equal(saved.values.CustomCss, 'body { color: red }');
+  assert.equal(saved.values.SplashscreenLocation, '/images/active.png');
+});
+
 test('live TV responds to provider activation and refuses to write through a disabled guide editor', async () => {
   let enabled = false;
   const listings = [{ Id: id, Type: 'xmltv', Path: 'hidden-file' }];
   const session = adminOperations(async (path, options) => {
     if (path === 'LiveTv/TunerHosts/Types') return Response.json([]);
     if (path === 'LiveTv/ListingProviders/Available') return Response.json(enabled ? [{ Id: 'XmlTV' }] : []);
-    if (path === 'System/Configuration/LiveTv') return Response.json({ TunerHosts: [], ListingProviders: listings });
+    if (path === 'System/Configuration/livetv') return Response.json({ TunerHosts: [], ListingProviders: listings });
     if (path === 'LiveTv/ListingProviders?Id=' + id && options?.method === 'DELETE') {
       listings.length = 0;
       return new Response(null, { status: 204 });
@@ -102,7 +122,7 @@ test('mapping a channel revalidates the guide and never repeats a toggle on retr
   const writes: string[] = [];
   let lostResponse = false;
   const session = adminOperations(async (path, options) => {
-    if (path === 'System/Configuration/LiveTv') return Response.json({ TunerHosts: [], ListingProviders: [provider] });
+    if (path === 'System/Configuration/livetv') return Response.json({ TunerHosts: [], ListingProviders: [provider] });
     if (path === 'LiveTv/TunerHosts/Types') return Response.json([]);
     if (path === 'LiveTv/ChannelMappingOptions?ProviderId=' + provider.Id) {
       return Response.json({ TunerChannels: [{ ...tuner, ProviderChannelId: provider.ChannelMappings[0]?.Value ?? 'guide/a' }],

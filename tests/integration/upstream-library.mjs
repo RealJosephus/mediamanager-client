@@ -279,7 +279,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     await child.test('create, rename, protect and remove an isolated account', () =>
       verifyAccountOperations(account, address, plugin.connectSource, kind));
     await child.test('manage live TV sources and verify the actual configuration', () =>
-      verifyLiveSources(account, async () => (await admin('System/Configuration/LiveTv')).json(),
+      verifyLiveSources(account, async () => (await admin('System/Configuration/livetv')).json(),
         media, process.env.SOURCE_SERVER_MEDIA ?? '/media', kind));
   });
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>

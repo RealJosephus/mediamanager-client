@@ -1,6 +1,6 @@
 // @ts-check
 import { fieldValueIssue, isInputField, isUiFieldVisible } from '../plugin-sdk/src/ui-values.ts';
-import { action } from './media-browser-controls.mjs';
+import { action, configurationPath } from './media-browser-controls.mjs';
 import { channelMappings } from './media-browser-mappings.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
@@ -65,7 +65,7 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
 
   /** @returns {Promise<Sources>} */
   async function read() {
-    const record = await (await request('System/Configuration/LiveTv')).json();
+    const record = await (await request(configurationPath('LiveTv'))).json();
     /** @param {Group} key @returns {Entry[]} */
     function list(key) {
       const values = record?.[key] ?? [];
