@@ -92,13 +92,14 @@ export function liveSourceAdmin(tr, request, { postDeletes = false }) {
       const prefix = key + ':';
       const source = row ? title(row) : type === 'hdhomerun' ? 'HDHomeRun' : type.toUpperCase();
       const name = row ? source : tr('Add {type}', { type: source });
-      /** @type {Section} */
-      const section = { id: key, title: name, fields: [] };
+      /** @type {Field[]} */
+      const fields = [];
+      const section = { id: key, title: name, fields };
       const entry = { group, type, prefix, section, row };
       /** @param {Field} field @param {unknown} value */
       function add(field, value) {
         const id = prefix + field.id;
-        section.fields.push({ ...field, id });
+        fields.push({ ...field, id });
         values[id] = value;
       }
       const editable = group === guide ? type === 'xmltv'
@@ -142,12 +143,12 @@ export function liveSourceAdmin(tr, request, { postDeletes = false }) {
         }
         const id = 'save:' + key;
         next.set(id, entry);
-        section.fields.push(action(id, row ? tr('Update source') : name, tr('Validate and save {name}?', { name: source })));
+        fields.push(action(id, row ? tr('Update source') : name, tr('Validate and save {name}?', { name: source })));
       }
       if (row) {
         const id = 'remove:' + key;
         next.set(id, entry);
-        section.fields.push(action(id, tr('Remove source'), tr('Remove {name} from live TV?', { name })));
+        fields.push(action(id, tr('Remove source'), tr('Remove {name} from live TV?', { name })));
       }
       sections.push(section);
     }
