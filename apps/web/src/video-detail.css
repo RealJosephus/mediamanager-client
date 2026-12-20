@@ -286,6 +286,7 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
   gap: var(--mm-space-md);
 }
 .detail-title .library-context { margin: 0; color: var(--detail-muted); font-weight: 500; }
+.detail-title-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; }
 .detail-meta, .detail-facts, .detail-progress { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-xs) var(--panel-gap); }
 .detail-meta { gap: var(--mm-space-sm) var(--mm-space-lg); }
 .detail-meta .detail-facts { color: var(--detail-muted); }
@@ -753,11 +754,14 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
   .detail-sheet .library-detail-actions button.detail-next[data-compact-next] { width: var(--tap-target); min-width: 40px; padding: 0; justify-content: center; }
   .detail-poster-frame { display: none; }
   .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.detail-poster-frame):not(:has(.detail-playing)) {
+    /* Put the timeline below both the poster and title so the two times have the full sheet width. */
+    container: detail-heading / inline-size;
     display: grid; grid-template-columns: minmax(84px, 30%) minmax(0, 1fr);
-    gap: var(--panel-gap); align-items: center;
+    gap: var(--mm-space-md) var(--panel-gap); align-items: center;
   }
   .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:not(:has(.detail-playing)) .detail-poster-frame { display: block; width: 100%; }
-  .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.detail-poster-frame):not(:has(.detail-playing)) .detail-body { display: contents; }
+  .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.detail-poster-frame):not(:has(.detail-playing)) :is(.detail-body, .detail-title) { display: contents; container: none; }
+  .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.detail-poster-frame):not(:has(.detail-playing)) .detail-progress { grid-column: 1 / -1; }
   .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.detail-poster-frame):not(:has(.detail-playing)) .detail-body > :not(.detail-title) { grid-column: 1 / -1; }
   .detail-scroll:not(:has(> .detail-backdrop)) .detail-summary:has(.episode-artwork) .episode-info { display: contents; }
   .detail-scroll:not(:has(> .detail-backdrop)) .episode-info .detail-controls { grid-column: 1 / -1; }
