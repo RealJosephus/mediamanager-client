@@ -113,8 +113,11 @@ export function accountAdmin(request, { currentUser, postDeletes = false, initia
     if (operation === 'renameUser') {
       const Name = username(inputs.accountName);
       if (Name === user.Name || !user.Configuration) throw new Error('invalid-setting');
-      // The rename route replaces preferences as well. Echo the latest configuration.
-      await request(path, { method: 'POST', body: JSON.stringify({ Id: user.Id, Name, Configuration: user.Configuration }) });
+      // The rename route replaces preferences and validates both provider IDs on the user policy.
+      // Supply the current DTO fields without applying any pending edits from the permissions form.
+      await request(path, { method: 'POST', body: JSON.stringify({
+        Id: user.Id, Name, Configuration: user.Configuration, Policy: user.Policy ?? null,
+      }) });
       await current(id, Name);
       return { outcome: 'completed', message: 'Account renamed.' };
     }

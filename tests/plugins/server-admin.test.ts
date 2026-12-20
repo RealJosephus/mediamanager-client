@@ -220,7 +220,8 @@ test('Emby media folder actions require the active directory grant and use the a
 
 test('account actions keep the current preferences, protect the active admin and reject stale identities and unmatched passwords', async () => {
   const owner = 'f'.repeat(32);
-  const reader = { Id: id, Name: 'Reader', Policy: {}, HasPassword: true, Configuration: { AudioLanguagePreference: 'eng' } };
+  const policy = { AuthenticationProviderId: 'native', PasswordResetProviderId: 'default' };
+  const reader = { Id: id, Name: 'Reader', Policy: policy, HasPassword: true, Configuration: { AudioLanguagePreference: 'eng' } };
   const writes: unknown[] = [];
   const session = adminOperations(async (path, init) => {
     if (path === 'Users') return Response.json([{ Id: owner, Name: 'Owner' }, reader]);
@@ -249,7 +250,7 @@ test('account actions keep the current preferences, protect the active admin and
   reader.Configuration.AudioLanguagePreference = 'fra';
   await session.performAdminAction('renameUser', { accountName: 'Listener' }, user.baselineSnapshot);
   await assert.rejects(remove(id, 'Reader'), /configuration-changed/);
-  assert.deepEqual(writes, [{ Id: id, Name: 'Listener', Configuration: { AudioLanguagePreference: 'fra' } }]);
+  assert.deepEqual(writes, [{ Id: id, Name: 'Listener', Configuration: { AudioLanguagePreference: 'fra' }, Policy: policy }]);
 });
 
 test('session commands follow current server grants and cannot affect a replacement playback', async () => {
