@@ -13,7 +13,9 @@ test('server vocabulary is opt-in and survives task detail, account selection an
   const id = 'a'.repeat(32), name = 'Clean Log Directory';
   const channels = { Id: 'b'.repeat(32), Key: 'RefreshInternetChannels', Name: 'Remote feed' };
   const external = { Id: 'c'.repeat(32), Key: 'custom-task', Name: name };
-  const user = { Configuration: { SubtitleMode: 'OnlyForced' }, Policy: { IsAdministrator: false } };
+  const permissions = { EnableLyricManagement: true, EnabledFolders: [], BlockedMediaFolders: [], EnabledChannels: [], BlockedChannels: [] };
+  const user = { Configuration: { SubtitleMode: 'OnlyForced' }, Policy: { IsAdministrator: false, ...permissions } };
+  const revisions = { Policy: 'a'.repeat(64), Configuration: 'b'.repeat(64) };
   const session = await connect({ address: 'https://server.example', loginMethod: 'api-key', apiKey: 'key' }, {
     appVersion: '1', deviceId: 'test', locale: 'en-US', storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'test'),
     fetch: async (url, init) => {
@@ -28,8 +30,14 @@ test('server vocabulary is opt-in and survives task detail, account selection an
           Description: 'Running', State: 'Idle', Triggers: [] });
         case '/ScheduledTasks/' + id: return Response.json({ Name: name, Category: 'Maintenance', State: 'Idle',
           Description: 'Deletes log files that are more than 23 days old.', Triggers: [] });
-        case '/Users/' + id: return Response.json(user);
-        case '/Users/' + id + '/Policy': user.Policy = JSON.parse(String(init?.body)); return new Response(null, { status: 204 });
+        case '/Channels': return Response.json({ Items: [] });
+        case '/Library/SelectableMediaFolders': return Response.json([]);
+        case '/Users/' + id + '/Administration': return Response.json({ ...user, Id: id, Name: name, Revisions: revisions });
+        case '/Users/' + id + '/Policy':
+          assert.equal(new URL(String(url)).searchParams.get('administrationRevision'), revisions.Policy);
+          user.Policy = JSON.parse(String(init?.body));
+          revisions.Policy = 'c'.repeat(64);
+          return new Response(null, { status: 204 });
         default: throw new Error('Unexpected request');
       }
     },
@@ -72,7 +80,7 @@ test('server vocabulary is opt-in and survives task detail, account selection an
   const permission = form.schema.sections[1]!.fields[0]!;
   assert.equal(serverSchemaText(permission.labelKey!, permission.label), chinese.setting_IsAdministrator);
   await session.saveAdminState!({ [permission.id]: true }, form.baselineSnapshot);
-  assert.deepEqual(user, { Configuration: { SubtitleMode: 'OnlyForced' }, Policy: { IsAdministrator: true } });
+  assert.deepEqual(user, { Configuration: { SubtitleMode: 'OnlyForced' }, Policy: { IsAdministrator: true, ...permissions } });
   assert.equal(serverSchemaText('server:rules', '', { path: '/{name}/id' }), chinese.rules.replace('{path}', '/{name}/id'));
   assert.equal(serverSchemaText('server:setting_EnableRealtimeMonitor', 'Monitor file changes'), chinese.setting_EnableRealtimeMonitor);
   assert.equal(serverSchemaText('server:json/TypeOptions', 'Type options (JSON)'), chinese.setting_TypeOptions + ' (JSON)');
