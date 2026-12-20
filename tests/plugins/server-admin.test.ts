@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createMemoryBackend, createScopedStorage, validateUiSchema, type SourcePluginConnectContext } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, createScopedStorage, validateUiSchema, type SourcePluginConnectContext, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource, restoreSource } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { embyAdmin } from '../../packages/plugins/source-emby/admin.mjs';
 import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
@@ -34,7 +34,7 @@ test('Jellyfin key login stays management-only and preserves unrelated changes w
       }
     },
   };
-  const first = await connectSource({ address, loginMethod: 'api-key', apiKey: 'admin-key' }, context);
+  const first: SourceSession = await connectSource({ address, loginMethod: 'api-key', apiKey: 'admin-key' }, context);
   assert.equal(first.playable, false);
   const restored = await restoreSource(context);
   assert.equal(restored.accountKind, 'admin-api-key');
