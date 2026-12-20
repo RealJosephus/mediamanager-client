@@ -12,12 +12,25 @@ dialog[open]::backdrop { opacity: var(--sheet-dim, 1); }
 }
 .media-progress {
   display: block; width: 100%; min-width: 0; height: 4px; border: 0; border-radius: 2px; overflow: hidden;
-  accent-color: var(--mm-ink); color: var(--mm-ink);
+  appearance: none; color: var(--mm-ink); background: color-mix(in srgb, currentColor 25%, transparent);
 }
-.media-progress[value] { appearance: none; background: color-mix(in srgb, var(--mm-ink) 25%, transparent); }
-.media-progress[value]::-webkit-progress-bar { background-color: transparent; }
+.media-progress::-webkit-progress-bar { background-color: transparent; }
 .media-progress[value]::-webkit-progress-value { background: currentColor; }
 .media-progress[value]::-moz-progress-bar { background: currentColor; }
+.media-progress:not([value])::-moz-progress-bar { background: transparent; }
+.media-progress:not([value]) {
+  background-image: linear-gradient(115deg, transparent 25%, currentColor 25% 50%, transparent 50% 75%, currentColor 75%);
+  background-size: 20px 100%;
+}
+@keyframes media-transfer { from { background-position: -50% 0; } to { background-position: 150% 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  :where(html:not([data-reduced-motion])) .media-progress:not([value]) {
+    background-image: linear-gradient(90deg, transparent, currentColor 35% 65%, transparent);
+    background-size: 33.333% 100%; background-repeat: no-repeat;
+    animation: media-transfer 1.6s ease-in-out infinite;
+  }
+  :where(html:not([data-reduced-motion])) .media-progress:not([value]):dir(rtl) { animation-direction: reverse; }
+}
 .play-disc {
   display: grid; place-items: center; flex: none; width: 30px; aspect-ratio: 1; border-radius: 50%;
   background: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg);

@@ -75,6 +75,7 @@
 .record-open > :is(time, svg) { color: var(--mm-ink-secondary); flex: none; }
 .record-open > svg { margin-inline: 3px; }
 .workspace .browser-record .media-file-open { display: grid; gap: var(--mm-space-sm); }
+.browser-record .media-file-open[data-error] :is(.local-file-thumb, .media-file-status > span) { color: var(--mm-status-err-fg); }
 .record-open > time { font-size: 12px; font-weight: 450; font-variant-numeric: tabular-nums; }
 .record-label { display: grid; gap: 3px; min-width: 0; flex: 1; text-align: start; }
 .record-label > :is(bdi, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }

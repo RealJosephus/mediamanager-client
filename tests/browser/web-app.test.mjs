@@ -3543,7 +3543,7 @@ function childShortcut(page, tabId, key, modifiers = {}) {
   }, { tabId, key, ...modifiers });
 }
 
-async function openNativeWorkspace(t, visits = 0, { hasTouch = false } = {}) {
+async function openNativeWorkspace(t, visits = 0, { hasTouch = false, transfers } = {}) {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
@@ -3553,7 +3553,8 @@ async function openNativeWorkspace(t, visits = 0, { hasTouch = false } = {}) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const protectedPdf = await readFile(new URL('./fixtures/password-protected.pdf', import.meta.url));
-  await page.addInitScript(({ encoded, visits }) => {
+  await page.addInitScript(({ encoded, visits, transfers }) => {
+    window.transfers = transfers;
     const pdf = atob(encoded);
     const book = { id: '2'.repeat(32), profileId: 'default', fileName: 'Sample.pdf', receivedBytes: pdf.length,
       status: 'completed', playableInClient: false, readableInClient: true, url: 'https://downloads.test/Sample.pdf' };
@@ -3588,7 +3589,9 @@ async function openNativeWorkspace(t, visits = 0, { hasTouch = false } = {}) {
           png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
         } : {};
         case 'webHeadset': return;
-        case 'downloadFiles': return { items: r.ids.map(id => id === book.id ? book : { id, fileName: 'Sample.mp4', receivedBytes: 1200, playableInClient: true }) };
+        case 'downloadFiles': return { items: window.transfers
+          ? window.transfers.filter(file => r.ids.includes(file.id) && file.status === 'completed')
+          : r.ids.map(id => id === book.id ? book : { id, fileName: 'Sample.mp4', receivedBytes: 1200, playableInClient: true }) };
         case 'readBookRange': {
           if (r.id !== book.id || r.profileId !== book.profileId || r.fileName !== book.fileName ||
               r.expectedBytes !== pdf.length || r.offset < 0 || r.length > 262144 ||
@@ -3623,12 +3626,12 @@ async function openNativeWorkspace(t, visits = 0, { hasTouch = false } = {}) {
         }
         case 'close': pages.delete(r.tabId); return;
         case 'playDownload': title = 'Sample.mp4'; return;
-        case 'downloads': return [{ id: '1'.repeat(32), profileId: 'default', fileName: 'Sample.mp4', receivedBytes: 1200,
+        case 'downloads': return window.transfers ?? [{ id: '1'.repeat(32), profileId: 'default', fileName: 'Sample.mp4', receivedBytes: 1200,
           status: 'completed', playableInClient: true, url: 'https://downloads.test/Sample.mp4' }, book];
         case 'shutdown': pages.clear(); return;
       }
     } };
-  }, { encoded: protectedPdf.toString('base64'), visits });
+  }, { encoded: protectedPdf.toString('base64'), visits, transfers });
   // Tauri adds a nonce to the static styles before the native WebView loads the app.
   await page.route(/\/\?native$/, async route => {
     const response = await route.fetch();
@@ -4198,6 +4201,46 @@ test('browser bookmark removal keeps undo reachable from the list, page and book
   await rows.filter({ hasText: 'Film 2' }).and(focused).waitFor();
   assert.equal(await rows.evaluateAll(nodes => nodes.map(node => node.querySelector('.record-label > bdi').textContent).join(',')),
     'Film 3,Film 2,Film 1');
+  assert.deepEqual(errors, []);
+});
+
+test('browser surfaces live downloads and keeps the selected record as progress changes', async t => {
+  const file = { profileId: 'default', receivedBytes: 512, playableInClient: false, url: 'https://media.test:8443/get' };
+  const transfers = [
+    { ...file, id: 'a'.repeat(32), fileName: 'Concert.flac', status: 'downloading' },
+    { ...file, id: 'b'.repeat(32), fileName: 'Trailer.mp4', status: 'downloading', totalBytes: 1024 },
+    { ...file, id: 'c'.repeat(32), fileName: 'Lost.mp4', status: 'failed', url: 'https://media.test:9443/get' },
+  ];
+  const { page, button, address, errors } = await openNativeWorkspace(t, 0, { transfers });
+  const shortcut = page.locator('.address-shortcuts [data-symbol=download]');
+  await shortcut.locator('.space-badge').getByText('2', { exact: true }).waitFor();
+  await address.fill('https://media.test/');
+  await address.press('Enter');
+  await page.locator('.space-more[data-downloading]').waitFor();
+  await page.setViewportSize({ width: 1180, height: 720 });
+  const toolbar = page.locator('.space-bar [data-symbol=download]');
+  await toolbar.click();
+  const panel = page.getByRole('dialog', { name: 'Downloads', exact: true });
+  const rows = panel.locator('.browser-record');
+  assert.ok((await rows.first().textContent()).includes('Trailer.mp4'));
+  const unknown = panel.getByRole('progressbar', { name: 'Concert.flac' });
+  assert.equal(await unknown.getAttribute('value'), null);
+  assert.equal(await panel.getByRole('progressbar', { name: 'Trailer.mp4' }).getAttribute('aria-valuetext'), '50%');
+  const lost = rows.filter({ hasText: 'Lost.mp4' });
+  assert.ok((await lost.textContent()).includes('media.test:9443'));
+  await lost.getByRole('button').focus();
+  await page.evaluate(() => { window.transfers[0].totalBytes = 2048; });
+  await panel.locator('progress[aria-valuetext="25%"]').waitFor();
+  await page.evaluate(() => { window.transfers[1].status = 'completed'; });
+  await panel.getByRole('progressbar', { name: 'Trailer.mp4' }).waitFor({ state: 'detached' });
+  assert.ok(await lost.getByRole('button').evaluate(node => node.matches(':focus')));
+  assert.ok((await rows.first().textContent()).includes('Concert.flac'));
+  await page.keyboard.press('Escape');
+  assert.equal(await toolbar.locator('.space-badge').textContent(), '1');
+  await page.evaluate(() => { window.transfers[0].status = 'cancelled'; });
+  await toolbar.waitFor({ state: 'detached' });
+  await button('More').click();
+  await button('Downloads (3)').waitFor();
   assert.deepEqual(errors, []);
 });
 

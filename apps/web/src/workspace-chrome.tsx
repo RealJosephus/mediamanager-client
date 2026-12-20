@@ -40,9 +40,10 @@ function Action({ item, run, text, label, trigger, expanded }: {
   const name = label ?? item.label;
   const toggle = item.input === 'switch' || item.input === 'radio';
   const icon = item.icon && workspaceIconIds.includes(item.icon) && isIconName(item.icon) ? item.icon : undefined;
-  return <button ref={trigger} type="button" className="space-action" title={item.disabledReason || name} aria-label={name}
+  const progress = icon === 'download' && item.badge ? localText('library:downloading') + ' (' + item.badge + ')' : undefined;
+  return <button ref={trigger} type="button" className="space-action" title={item.disabledReason || progress || name} aria-label={name}
     aria-haspopup={trigger ? 'dialog' : undefined} aria-expanded={expanded}
-    data-emphasis={item.emphasis || undefined} data-danger={item.danger || undefined} aria-description={item.disabledReason} data-symbol={icon}
+    data-emphasis={item.emphasis || undefined} data-danger={item.danger || undefined} aria-description={item.disabledReason ?? progress} data-symbol={icon}
     role={toggle ? item.input : undefined} aria-checked={toggle ? item.pressed : undefined}
     aria-pressed={!toggle ? item.pressed : undefined} disabled={item.disabled} onClick={event => {
       if (trigger) event.currentTarget.focus({ preventScroll: true });
@@ -615,7 +616,11 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   const secondary = desktop && available >= 640;
   const switchingTabs = chrome.activeSheet === 'tabs' && chrome.tabs;
   const tabSwitcher = tabButton && <Action item={tabButton} trigger={tabMenu} expanded={!!switchingTabs} run={action} />;
-  const settingsAction = chrome.overflowSections.flatMap(group => group.actions).find(item => item.id === 'settings');
+  const overflowActions = chrome.overflowSections.flatMap(group => group.actions);
+  const settingsAction = overflowActions.find(item => item.id === 'settings');
+  const transfers = isBrowser && overflowActions.find(item => item.payload?.name === 'downloads' && item.badge);
+  const transferShortcut = !!chrome.startPage?.shortcuts.some(item => item.icon === 'download');
+  const transferButton = desktop && available >= 760 && !transferShortcut && transfers;
   const anchor = switchingTabs && tabButton ? tabMenu :
     chrome.activeSheet === 'bookmark-editor' && !mobile ? bookmarkOrigin :
     chrome.activeSheet === 'profiles' && tabs && secondary && chrome.profile ? profileMenu :
@@ -633,6 +638,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
   </WorkspaceHome>;
   const overflow = <button ref={more} type="button" aria-label={localText('workspace:more')}
     aria-expanded={overlay === 'more'} className="space-more"
+    data-downloading={!!transfers && !transferButton && !transferShortcut && !!tabButton || undefined}
     {...menuButton((_, focus) => { setMoreFocus(focus); show('more'); })}>
     <Icon name="more" />{!tabButton && !!snapshot.tabs.length && isBrowser && <span className="space-badge">{snapshot.tabs.length}</span>}
   </button>;
@@ -667,7 +673,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       }
       if (isBrowser && !manage && prefs && (mod && !event.altKey || !mod && event.altKey)) {
         const chord = (mod ? 'ctrl+' : 'alt+') + (event.shiftKey ? 'shift+' : '') + key;
-        const command = [prefs.home, ...chrome.overflowSections.flatMap(group => group.actions)]
+        const command = [prefs.home, ...overflowActions]
           .find(item => item.shortcut?.toLowerCase() === chord);
         if (command && command.id !== chrome.find?.id) {
           event.preventDefault();
@@ -824,6 +830,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
           run={() => { setInline(false); show('shield'); }} trigger={shieldTrigger} expanded={overlay === 'shield'} /> :
         <Action key={item.id} item={item} run={action}
         trigger={item.id === 'pageScripts' ? scriptTrigger : undefined} expanded={item.id === 'pageScripts' ? overlay === 'scripts' : undefined} />)}
+      {transferButton && <Action item={transferButton} run={action} />}
       {profile?.ephemeral && !tabs && <span className="browser-private" title={localText('workspace:privateMode')}>
         <Icon name="incognito" size={18} /><span className="sr-only">{localText('workspace:privateMode')}</span></span>}
       {!tabs && tabSwitcher}

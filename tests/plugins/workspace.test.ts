@@ -1074,6 +1074,31 @@ test('origin cleanup is limited to exact web origins and supported categories', 
   assert.equal(commands[0]?.site, site);
 });
 
+test('active transfers lead the downloads panel without reordering history or exposing source paths', async () => {
+  const { transport } = environment();
+  const send = transport.request;
+  const pending = { id: 'a'.repeat(32), profileId: 'default', fileName: 'concert.flac', status: 'downloading',
+    receivedBytes: 512, playableInClient: false, url: 'blob:https://media.example:8443/private-id' };
+  const failed = { ...pending, id: 'b'.repeat(32), status: 'failed', url: 'https://media.example:9443/secret' };
+  transport.request = async <T>(command: Record<string, unknown>) => command.operation === 'downloads'
+    ? [{ ...pending }, failed] as T : send<T>(command);
+  const { session } = await packaged(transport);
+  const panel = await session.executeAction('panel', { name: 'downloads' });
+  assert.deepEqual(panel.downloads.map(row => row.id), [failed.id, pending.id]);
+  assert.deepEqual(panel.controls?.panel?.rows.map(row => row.detail), ['media.example:8443', 'media.example:9443']);
+  assert.equal(panel.controls?.panel?.rows[0]?.actions.length, 0);
+  for (const [query, expected] of [[':9443', [failed.id]], ['https://MEDIA.example:8443/', [pending.id]],
+    ['secret', []], ['private-id', []]] as const) {
+    const filtered = await session.executeAction('filter', { query });
+    assert.deepEqual(filtered.controls?.panel?.rows.map(row => row.key), expected);
+  }
+  pending.status = 'cancelled';
+  await session.getSnapshot();
+  const ended = await session.executeAction('filter', { query: '' });
+  assert.deepEqual(ended.controls?.panel?.rows.map(row => row.key), [failed.id, pending.id]);
+  await session.dispose();
+});
+
 test('download metadata follows the owning profile and removing a record never deletes the file', async () => {
   const { transport, commands } = environment();
   const send = transport.request;

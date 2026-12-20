@@ -336,7 +336,9 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
     <div className="record-results" ref={results}>
       {panel.rows.map((row, index) => {
         const visit = visits.get(row.key), bookmark = bookmarks.get(row.key), file = downloads.get(row.key);
-        const time = visit?.visitedAt ?? file?.startedAt;
+        const downloading = file?.status === 'downloading';
+        const problem = file?.status === 'failed' || file?.status === 'missing';
+        const time = downloading ? undefined : visit?.visitedAt ?? file?.startedAt;
         const date = time && Number.isFinite(new Date(time).getTime()) ? day.format(time) : undefined;
         const heading = date !== lastDay && date;
         lastDay = date;
@@ -348,11 +350,11 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
         const other = row.actions.filter(action => action !== open && !fileActions.includes(action));
         const actions = url ? [...linkActions(snapshot, url, bookmark?.id, visit?.id).slice(0, bookmark ? 2 : 3), ...other] : other;
         const labelId = file ? listId + '-' + index : undefined;
-        const downloading = file?.status === 'downloading';
+        const fileIcon = media === 'read' ? 'book-open' : downloading ? 'download' : problem ? 'warning' : 'file';
         const rowClass = file ? 'record-open media-file-open' : 'record-open';
         const folderName = !folder && bookmark?.folder;
         const text = file ? <>
-          <MediaFileArtwork>{media !== 'play' && <Icon name={media === 'read' ? 'book-open' : downloading ? 'download' : 'file'} size={21} />}</MediaFileArtwork>
+          <MediaFileArtwork>{media !== 'play' && <Icon name={fileIcon} size={21} />}</MediaFileArtwork>
           <MediaFileLabel labelId={labelId} title={row.title} subtitle={row.detail}>
             <MediaFileStatus bytes={file.receivedBytes} total={downloading ? file.totalBytes : undefined} progress={downloading ? row.title : undefined}>
               {row.notes}
@@ -379,7 +381,7 @@ export function BrowserRecords({ kind, snapshot, panel, run, navigation }: {
               aria-label={mediaLabel} aria-description={url} aria-describedby={labelId}
               title={[mediaLabel, row.title, row.detail].filter(Boolean).join('\n')} {...browserLink(actions, run, recordClick(open, run))}>
               {text}
-            </button> : <div className={rowClass} title={[row.title, row.detail].filter(Boolean).join('\n')}>{text}</div>}
+            </button> : <div className={rowClass} data-error={problem || undefined} title={[row.title, row.detail].filter(Boolean).join('\n')}>{text}</div>}
             {fileActions.slice(1).map(action => {
               const play = action.download?.operation === 'play';
               const { label: name } = recordAction(action);

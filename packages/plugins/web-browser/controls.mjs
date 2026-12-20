@@ -8,8 +8,10 @@ const form = (key, fields, submit) => ({ key, fields, submit });
 const section = (name, label) => button('panel', label, { name });
 const match = (row, query) => !query || [row.title, row.url, row.folder].join(' ').toLowerCase().includes(query.toLowerCase());
 function downloadSite(url) {
-  try { return new URL(url.replace(/^blob:/i, '')).hostname; }
-  catch { return ''; }
+  try {
+    const site = new URL(url.replace(/^blob:/i, ''));
+    if (site.protocol === 'https:' || site.protocol === 'http:') return site;
+  } catch { /* A local download may not have a source site. */ }
 }
 
 export function controls(state, ui) {
@@ -101,8 +103,11 @@ export function controls(state, ui) {
     }), { profileId: activeProfileId }, { icon: 'tabs' }) : undefined,
   } : undefined;
   const engines = ui.engines.map(name => button('searchEngine', name, { name }, { pressed: name === ui.search, input: 'radio' }));
-  const downloadsAction = { ...section('downloads', downloads.length ? tr('downloads') + ' (' + downloads.length.toLocaleString(ui.formatLocale ?? ui.locale) + ')' : tr('downloads')),
-    icon: 'download', shortcut: 'Ctrl+J', badge: downloads.filter(item => item.status === 'downloading').length || undefined };
+  const activeDownloads = downloads.filter(item => item.status === 'downloading').length;
+  const downloadShortcut = { ...section('downloads', tr('downloads')), icon: 'download',
+    badge: activeDownloads ? activeDownloads.toLocaleString(ui.formatLocale ?? ui.locale) : undefined };
+  const downloadsAction = { ...downloadShortcut, shortcut: 'Ctrl+J',
+    label: downloads.length && !activeDownloads ? tr('downloads') + ' (' + downloads.length.toLocaleString(ui.formatLocale ?? ui.locale) + ')' : tr('downloads') };
   const manage = [
     ui.filters && { ...section('filters', tr('adBlocking')), icon: 'shield' },
     ui.scripts && { ...section('scripts', tr('scripts')), icon: 'script' },
@@ -118,7 +123,7 @@ export function controls(state, ui) {
     shortcuts: ui.preferences.shortcuts ? [
       { ...section('bookmarks', tr('bookmarks')), icon: 'bookmark' },
       { ...section('history', tr('history')), icon: 'history' },
-      { ...section('downloads', tr('downloads')), icon: 'download' },
+      downloadShortcut,
     ] : [],
   } : undefined;
   const chrome = {
@@ -178,7 +183,7 @@ export function controls(state, ui) {
       section('new', tr('newTab')), section('tabs', tr('tabCount', { count: tabs.length.toLocaleString(ui.formatLocale ?? ui.locale) })),
       ...(bookmark ? [bookmark] : []),
       section('bookmarks', tr('bookmarks')), section('history', tr('history')),
-      section('downloads', downloads.length ? tr('downloads') + ' (' + downloads.length.toLocaleString(ui.formatLocale ?? ui.locale) + ')' : tr('downloads')),
+      downloadsAction,
       ...(tab && !panel ? [button('find', tr('find'), {}, { pressed: ui.finding })] : []),
       ...(tab && !panel ? [section('context', tr('page'))] : []),
       ...(ui.filters ? [section('filters', tr('adBlocking'))] : []),
@@ -306,10 +311,10 @@ export function controls(state, ui) {
         disabled: !downloads.some(item => item.status !== 'downloading'),
         danger: true, confirmation: tr('clearListConfirm'),
       }));
-      for (const item of downloads) {
+      for (const item of [...downloads].sort((a, b) => Number(b.status === 'downloading') - Number(a.status === 'downloading'))) {
         const { id, profileId, fileName, status } = item;
-        const host = downloadSite(item.url);
-        if (!match({ title: fileName, url: host }, ui.query)) continue;
+        const site = downloadSite(item.url);
+        if (!match({ title: fileName, url: site && site.origin + '/' }, ui.query)) continue;
         const progress = { downloading: tr('downloading'), completed: tr('completed'), cancelled: tr('cancelled'), failed: tr('failed'), missing: tr('fileMissing') };
         const options = [];
         if (status === 'completed' && item.playableInClient) options.push(button('play', tr('play'), {},
@@ -319,7 +324,7 @@ export function controls(state, ui) {
         if (status !== 'downloading') options.push(button('forgetDownload', tr('removeFromList'), { id }));
         if (status === 'completed') options.push(button('forgetDownload', tr('deleteFile'), { id },
           { download: { id, profileId, operation: 'delete' } }));
-        rows.push({ key: id, title: fileName, notes: progress[status] ?? status, detail: host,
+        rows.push({ key: id, title: fileName, notes: progress[status] ?? status, detail: site?.host,
           actions: options });
       }
       break;
