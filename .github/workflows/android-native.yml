@@ -42,6 +42,7 @@ on:
       - 'apps/web/src/transport.tsx'
       - 'apps/web/src/playback-statistics.tsx'
       - 'apps/web/src/player.css'
+      - 'apps/web/src/player-panels.*'
       - 'apps/tauri/Cargo.*'
       - 'vendor/wry/**'
       - 'apps/tauri/playback/**'

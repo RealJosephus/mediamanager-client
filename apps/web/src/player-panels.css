@@ -67,6 +67,13 @@
   border: 1px solid var(--mm-hairline); border-radius: 16px; overflow: hidden; box-shadow: var(--mm-shadow-elevated);
   transform-origin: top center;
 }
+/* The native video surface is below the transparent WebView. A backdrop
+   filter can only sample the WebView's controls, even in an expanded panel. */
+.native-stage :is(.player-drawer, .choice-panel[open][data-player]) {
+  background: var(--mm-surface-modal);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 :is(.player-drawer, .choice-panel[data-player])[data-side=above] { transform-origin: bottom center; }
 @media (pointer: coarse) {
   .player-drawer, .choice-panel[open][data-player] { --control-height: 44px; }
