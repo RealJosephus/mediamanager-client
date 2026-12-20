@@ -3,7 +3,7 @@ import { URL, URLSearchParams } from 'whatwg-url-minimum';
 import { TextDecoder, TextEncoder } from '@exodus/bytes/encoding-lite.js';
 import { fromBase64, toBase64 } from '@exodus/bytes/base64.js';
 import { Headers, Request, Response as BufferResponse } from 'whatwg-fetch';
-import { AbortController, AbortSignal } from 'abort-controller';
+import { AbortController as BaseController, AbortSignal } from 'abort-controller';
 import { attachResponseBody } from '../plugin-response.ts';
 
 // The native VM only accepts messages and drains microtasks. No React Native globals,
@@ -107,12 +107,42 @@ async function fetch(input, init = {}) {
 }
 
 const timers = new Set();
-AbortSignal.timeout = ms => {
+const reasons = new WeakMap();
+const abortError = name => Object.assign(new Error(name === 'TimeoutError' ? 'The operation timed out' : 'The operation was aborted'), { name });
+class AbortController extends BaseController {
+  abort(reason = abortError('AbortError')) {
+    if (this.signal.aborted) return;
+    reasons.set(this.signal, reason);
+    super.abort();
+  }
+}
+Object.defineProperty(AbortSignal.prototype, 'reason', { get() { return reasons.get(this); } });
+AbortSignal.abort = reason => {
   const controller = new AbortController();
-  setTimeout(() => controller.abort(), ms);
+  controller.abort(reason);
   return controller.signal;
 };
-AbortSignal.prototype.throwIfAborted = function () { if (this.aborted) throw new Error('aborted'); };
+AbortSignal.any = inputs => {
+  const signals = new Set(inputs);
+  for (const signal of signals) {
+    if (!(signal instanceof AbortSignal)) throw new TypeError('Expected an AbortSignal');
+  }
+  const controller = new AbortController();
+  function cancel(event) {
+    for (const source of signals) source.removeEventListener('abort', cancel);
+    signals.clear();
+    controller.abort(event.target.reason);
+  }
+  for (const signal of signals) if (signal.aborted) return AbortSignal.abort(signal.reason);
+  for (const signal of signals) signal.addEventListener('abort', cancel);
+  return controller.signal;
+};
+AbortSignal.timeout = ms => {
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(abortError('TimeoutError')), ms);
+  return controller.signal;
+};
+AbortSignal.prototype.throwIfAborted = function () { if (this.aborted) throw this.reason; };
 // In particular, the portable AbortSignal implementation calls console.assert during dispatch.
 // Plugin output stays inside the heap and never writes credentials to the device log.
 const noop = () => {};

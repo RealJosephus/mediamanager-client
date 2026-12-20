@@ -110,6 +110,10 @@ const server = createServer(async (req, res) => {
   if (route === 'SyncPlay/List') return json([{ GroupId: group, GroupName: 'Sunday', State: 'Waiting', Participants: [] }]);
   if (route === 'Users/Me/ExternalWatchHistory') return json(req.method === 'POST' ? { Accepted: 1 } : { Items: [], NextStartIndex: null });
   if (route === 'System/Info/Public') return json({ Id: 'server', Version: '4.9.1.0' });
+  if (route === 'Auth/Keys' || route === 'Users') {
+    if (!req.headers.authorization?.includes('Token="admin-test-key"')) return json({}, 403);
+    return json(route === 'Users' ? [{ Id: user, Name: 'Viewer' }] : { Items: [] });
+  }
   if (route === 'Connect/Exchange') return json({ LocalUserId: user, AccessToken: 'local-token' });
   if (route === 'Users/' + user || route === 'Users/Me') return json({ ...login.User,
     HasConfiguredPassword: true, Configuration: { ProfilePin: '0168' } });
@@ -217,6 +221,20 @@ try {
   const restored = await api('source-mediamanager').restore(context('source-mediamanager', manager.slotId));
   assert.deepEqual(await restored.ingestCrossSourceWatchEvents([{ eventId: 'test-event' }]), { accepted: 1 });
   await restored.dispose();
+  for (const pluginId of ['source-mediamanager', 'source-jellyfin']) {
+    const adminContext = context(pluginId, 'admin-key');
+    const connected = await api(pluginId).connect({ address, loginMethod: 'api-key', apiKey: 'admin-test-key' }, adminContext);
+    assert.equal(connected.accountKind, 'admin-api-key');
+    assert.equal(connected.playable, false);
+    assert.equal((await connected.loadAdminState('users')).pages[0].label, 'Viewer');
+    await connected.dispose();
+    const resumed = await api(pluginId).restore(adminContext);
+    const state = await resumed.loadAdminState('users');
+    assert.equal(state.pages[0].value, 'user:' + user);
+    assert.ok(!JSON.stringify(state).includes('admin-test-key'));
+    await resumed.signOut();
+    assert.deepEqual(await adminContext.storage.listKeys(), []);
+  }
 
   {
     const pluginId = 'source-bilibili-api';
@@ -312,6 +330,7 @@ try {
   assert.deepEqual(await a.browseMovies(), { entries: [{ id: '1', title: 'one' }], next: null });
   assert.deepEqual(await b.browseMovies(), { entries: [{ id: '1', title: 'two' }], next: null });
   assert.equal(a.privateValue, undefined); assert.equal(a.listSyncGroups, undefined);
+  assert.equal(await a.readDanmakuSidecar('combined-signals', new AbortController().signal), 'TimeoutError');
   const request = { signal: new AbortController().signal };
   const empty = await a.openDownload(movie, 'no-content', request);
   assert.equal(empty.body, null); assert.equal(await empty.text(), ''); assert.equal((await empty.arrayBuffer()).byteLength, 0);

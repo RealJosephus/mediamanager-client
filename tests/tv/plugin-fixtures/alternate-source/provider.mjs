@@ -11,13 +11,27 @@ class Session {
   }
   async readDanmakuSidecar(path, signal) {
     if (path === 'cancel-download') { this.transfer.abort(); return 'cancelled'; }
+    if (path === 'combined-signals') {
+      const first = new AbortController(), second = new AbortController();
+      const combined = AbortSignal.any([first.signal, second.signal, second.signal]);
+      const reason = new Error('second');
+      second.abort(reason);
+      first.abort();
+      if (combined.reason !== reason || AbortSignal.any([second.signal, first.signal]).reason !== reason
+        || AbortSignal.any([]).aborted || AbortSignal.abort().reason.name !== 'AbortError') throw Error('Wrong abort reason');
+      try { combined.throwIfAborted(); throw Error('Missing abort'); }
+      catch (error) { if (error !== reason) throw error; }
+      const timeout = AbortSignal.any([signal, AbortSignal.timeout(1)]);
+      await new Promise(resolve => timeout.addEventListener('abort', resolve));
+      return timeout.reason.name;
+    }
     const url = new URL(path, this.address);
     if (path === 'binary') {
       const bytes = Uint8Array.of(7, 0, 255, 128, 42);
       const response = await this.context.fetch(url, { method: 'POST', body: bytes.subarray(1, 4), signal });
       return Array.from(new Uint8Array(await response.arrayBuffer())).join(',');
     }
-    return (await fetch(url, { signal })).text();
+    return (await fetch(url, { signal: signal ? AbortSignal.any([signal, this.context.signal]) : this.context.signal })).text();
   }
   async openDownload(item, version, { signal }) {
     if (version === 'no-content') return new Response(null, { status: 204 });
