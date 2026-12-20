@@ -91,6 +91,72 @@ test('one direct MKV reader can seek away while the other waits for the same byt
   assert.equal(live.size, 0);
 });
 
+test('an unfinished direct read survives cache churn until its last reader leaves', { timeout: 5000 }, async t => {
+  const { Input, ranges, live } = network();
+  const waiting = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  let stalls = 1;
+  class Slow extends Input {
+    override async read(bytes: Uint8Array) {
+      if (!this.position && stalls) {
+        stalls--;
+        started.resolve();
+        await waiting.promise;
+      }
+      return super.read(bytes);
+    }
+    override async stop() {
+      if (!this.position) waiting.resolve();
+      await super.stop();
+    }
+  }
+  const source = await openDirectMatroska(url, Slow, t.signal);
+  assert.ok(source);
+  const a = source.createLoader(class {}), b = source.createLoader(class {});
+  const mark = new Uint8Array(64).fill(99), out = new Uint8Array(64);
+  const first = a.read(mark), second = b.read(mark);
+  await started.promise;
+  for (const pos of [6, 12, 18, 24]) {
+    await b.seek(BigInt(pos * MiB));
+    assert.equal(await b.read(out), 64);
+    assert.equal(out[0], pos * MiB % 251);
+    assert.ok(live.size <= 3);
+    assert.ok([...live].some(input => input.position === 0));
+  }
+  await a.stop();
+  assert.deepEqual(await Promise.all([first, second]), Array(2).fill(-(1 << 20) + 4));
+  assert.deepEqual(mark, new Uint8Array(64).fill(99));
+  assert.equal(live.size, 2);
+  await b.seek(0n);
+  assert.equal(await b.read(out), 64);
+  assert.equal(out[5], 5);
+  assert.equal(ranges.filter(range => range.from === 0).length, 2);
+  source.close();
+  assert.equal(live.size, 0);
+});
+
+test('a failed direct input is closed and retried from the unconsumed offset', async t => {
+  const { Input, ranges, live } = network();
+  let failures = 1;
+  class Interrupted extends Input {
+    override async read(bytes: Uint8Array) {
+      const count = await super.read(bytes);
+      if (failures) { failures--; return -1; }
+      return count;
+    }
+  }
+  const source = await openDirectMatroska(url, Interrupted, t.signal);
+  assert.ok(source);
+  const loader = source.createLoader(class {}), out = new Uint8Array(64).fill(99);
+  await loader.seek(12345n);
+  assert.equal(await loader.read(out), -(1 << 20) + 3);
+  assert.equal(live.size, 0);
+  assert.equal(await loader.read(out), out.length);
+  assert.equal(ranges.at(-1)?.from, 12345);
+  assert.equal(out[0], 12345 % 251);
+  source.close();
+});
+
 test('unknown size and non-seekable sources use the original playback path', async t => {
   for (const { Input, live } of [network(0), network(length, false)]) {
     assert.equal(await openDirectMatroska(url, Input, t.signal), undefined);

@@ -43,6 +43,7 @@ export async function openDirectMatroska(url: string, FetchInput: FetchInputCons
     const window = byteWindow(start, bytes);
     window.end = start;
     let pending: Promise<void> | undefined;
+    let readers = 0;
     let closed = false;
     function close() {
       if (!closed) stop(input);
@@ -54,45 +55,75 @@ export async function openDirectMatroska(url: string, FetchInput: FetchInputCons
       if (closed) throw Error('Matroska range closed');
       const offset = window.end - start;
       const count = await input.read(bytes.subarray(offset, offset + 64 * 1024));
+      if (closed) throw Error('Matroska range closed');
       if (count <= 0 || count > limit - window.end) throw Error('Incomplete Matroska range');
       window.end += count;
       if (window.end === limit) close();
     }
     return {
       close,
+      get pending() { return pending; },
       contains(position: number) {
         // A far forward seek must not download the unused part of a segment.
         return start <= position && position < limit && position - window.end <= 256 * 1024;
       },
       async read(position: number, cursor: AbortSignal) {
-        while (position >= window.end) {
-          cursor.throwIfAborted();
-          pending ??= advance().finally(() => { pending = undefined; });
-          await pending;
+        cursor.throwIfAborted();
+        if (position < window.end) return window;
+        readers++;
+        const release = () => {
+          if (--readers === 0 && pending) {
+            segments.delete(this);
+            close();
+          }
+        };
+        cursor.addEventListener('abort', release, { once: true });
+        try {
+          while (position >= window.end) {
+            cursor.throwIfAborted();
+            pending ??= advance().catch(error => {
+              // Never continue a failed or cancelled input at an assumed offset.
+              segments.delete(this);
+              close();
+              throw error;
+            }).finally(() => { pending = undefined; });
+            await pending;
+          }
+          return window;
+        } finally {
+          cursor.removeEventListener('abort', release);
+          if (!cursor.aborted) release();
         }
-        return window;
       },
     };
   }
   segments.add(segment(0, first));
   opening = false;
 
-  function readWindow(position: number, cursor: AbortSignal) {
-    let part = [...segments].find(range => range.contains(position));
-    if (part) segments.delete(part);
-    else {
-      if (segments.size === 3) {
-        const oldest = segments.values().next().value!;
-        oldest.close();
-        segments.delete(oldest);
+  async function readWindow(position: number, cursor: AbortSignal) {
+    for (;;) {
+      cursor.throwIfAborted();
+      const current = [...segments];
+      let part = current.find(range => range.contains(position));
+      if (part) segments.delete(part);
+      else {
+        if (segments.size === 3) {
+          const idle = current.find(range => !range.pending);
+          if (!idle) {
+            await Promise.race(current.map(range => range.pending)).catch(() => {});
+            continue;
+          }
+          idle.close();
+          segments.delete(idle);
+        }
+        // Tags and Cues often sit a few KiB apart at EOF. Keep the head stream
+        // alive while reading them so the return to the first Cluster is free.
+        const start = position >= size - indexSize ? Math.max(0, size - indexSize) : position;
+        part = segment(start);
       }
-      // Tags and Cues often sit a few KiB apart at EOF. Keep the head stream
-      // alive while reading them so the return to the first Cluster is free.
-      const start = position >= size - indexSize ? Math.max(0, size - indexSize) : position;
-      part = segment(start);
+      segments.add(part);
+      return part.read(position, cursor);
     }
-    segments.add(part);
-    return part.read(position, cursor);
   }
   return { createLoader: (Base: new () => object) => createMatroskaLoader(Base, size, signal, readWindow), close };
 }
