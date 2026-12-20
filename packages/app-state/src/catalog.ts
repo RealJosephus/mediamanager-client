@@ -375,10 +375,10 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   const pages = state.key === key ? state.pages : active;
   const current = useRef(active);
   const live = useRef(false);
-  const inFlight = useRef(new Map<string, string>());
-  const seenRefresh = useRef({ key, token: refreshToken });
+  const inFlight = useRef(new Map<string, { revision: string }>());
+  const seenRefresh = useRef(new Map<string, string>());
   function request(target: Target, previous = false, refresh = false) {
-    if (!live.current || current.current !== active) return;
+    if (!live.current || current.current !== active || target.presentationState) return;
     const { id, slot: { slotId }, model } = target;
     const old = active.get(id);
     // Keep settled cards mounted across a new presentation for this same
@@ -387,8 +387,9 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const revalidate = refresh || changed;
     const offset = revalidate ? (old?.start ?? 0) : previous ? Math.max(0, (old?.previous ?? 0) - options.limit) : old ? old.next : 0;
     const pending = inFlight.current;
-    if (pending.get(id) === model.revision || offset === null || previous && !old?.previous) return;
-    const cancelled = () => current.current !== active || !live.current || pending.get(id) !== model.revision;
+    if (pending.get(id)?.revision === model.revision || offset === null || previous && !old?.previous) return;
+    const operation = { revision: model.revision };
+    const cancelled = () => current.current !== active || !live.current || pending.get(id) !== operation;
     function put(value: Cursor) {
       if (cancelled()) return;
       const jumpKey = old?.jumpKey ?? (options.letter && value.alphabet === 'jump' && value.entries[0]
@@ -397,7 +398,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       setState({ key, pages: new Map(active) });
     }
     const before = old ?? { entries: [], next: 0 };
-    pending.set(id, model.revision);
+    pending.set(id, operation);
     // An empty page is also a settled result. Keep its actions mounted during a background refresh.
     if (!revalidate || old?.failed && !old.entries.length) {
       // Keep the initiating control in place while its request is pending.
@@ -420,19 +421,25 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       const discard = changed || ['unauthorized', 'forbidden', 'configuration-changed'].includes(failed);
       if (revalidate && !discard && before.entries.length) return;
       put(discard ? { entries: [], next: 0, failed } : { ...before, failed, retryPrevious: previous, loading: false });
-    }).finally(() => { if (pending.get(id) === model.revision) pending.delete(id); });
+    }).finally(() => { if (pending.get(id) === operation) pending.delete(id); });
   }
-  const sources = JSON.stringify(targets.map(item => [item.id, item.model.revision]));
+  const sources = JSON.stringify(targets.map(item => [item.id, item.model.revision, item.presentationState]));
+  useLayoutEffect(() => {
+    // A provider invalidates existing cursors as soon as it starts loading a presentation.
+    // Ignore any late page result for that slot without cancelling unrelated accounts.
+    for (const target of targets) if (target.presentationState) inFlight.current.delete(target.id);
+  }, [sources]);
   useEffect(() => {
     current.current = active; live.current = true; inFlight.current = new Map();
-    seenRefresh.current = { key, token: refreshToken };
+    seenRefresh.current = new Map();
     return () => { live.current = false; };
   }, [active]);
   useEffect(() => {
     if (!foreground) return;
-    const needsRevalidate = seenRefresh.current.key === key && seenRefresh.current.token !== refreshToken;
-    if (needsRevalidate) seenRefresh.current = { key, token: refreshToken };
     for (const target of targets) {
+      if (target.presentationState) continue;
+      const needsRevalidate = seenRefresh.current.get(target.id) !== refreshToken;
+      seenRefresh.current.set(target.id, refreshToken);
       const page = active.get(target.id);
       if (!page || needsRevalidate || page.revision !== target.model.revision) request(target, false, !!page);
     }
@@ -441,9 +448,9 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const known = new Map<string, CatalogCard>(), pending: Target[] = [], failed: Target[] = [], more: Target[] = [], previous: Target[] = [];
     for (const target of targets) {
       const page = pages.get(target.id);
-      if (!page || page.loading) pending.push(target);
-      if (page?.failed) failed.push(target);
-      else if (page && !page.loading) {
+      if (target.presentationState === 'refreshing' || !target.presentationState && (!page || page.loading)) pending.push(target);
+      if (target.presentationState === 'stale' || page?.failed) failed.push(target);
+      else if (!target.presentationState && page && !page.loading) {
         if (page.next !== null) more.push(target);
         if (page.previous) previous.push(target);
       }
@@ -459,7 +466,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const loadingPrevious = pending.some(target => pages.get(target.id)?.direction === 'previous');
     const initial = pending.some(target => {
       const page = pages.get(target.id);
-      return !page?.direction && !page?.failed;
+      return !page?.entries.length && !page?.direction && !page?.failed;
     });
     return { entries, pending, failed, previous, more, loadingMore, loadingPrevious, initial };
   }, [pages, sources]);
@@ -488,7 +495,10 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     showPrevious: !mixed && (result.previous.length > 0 || result.loadingPrevious),
     showMore: !mixed && (result.more.length > 0 || result.loadingMore),
     shuffle: () => shuffle(mixed ? undefined : { key, original: result.entries, entries: shuffled(result.entries) }),
-    retry(target: Target) { request(target, pages.get(target.id)?.retryPrevious); },
+    retry(target: Target) {
+      if (target.presentationState === 'stale') home.refresh();
+      else request(target, pages.get(target.id)?.retryPrevious);
+    },
     loadMore() { if (!mixed) result.more.forEach(item => request(item)); },
     autoLoadMore() { if (!mixed) result.more.forEach(item => { if (!pages.get(item.id)?.manualMore) request(item); }); },
     loadPrevious() { result.previous.forEach(item => request(item, true)); },

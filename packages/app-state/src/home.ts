@@ -43,6 +43,8 @@ export type ConnectionOverview = Awaited<ReturnType<Hub['connectionOverview']>>;
 export interface AccountHome {
   slot: ConnectionSlot;
   model: OrderedPresentation;
+  /** Cards can remain on screen while the provider has already retired this model's cursor. */
+  presentationState?: 'refreshing' | 'stale';
 }
 export interface HomeSectionSource extends AccountHome {
   section: SourceHomeSection;
@@ -281,8 +283,19 @@ export async function refreshVisiblePages<T>(
   }
 }
 
-type Load = { model?: OrderedPresentation; error?: { code: string; revision: string }; structure?: SourceHomeView[] };
+type Load = { model?: OrderedPresentation; received?: string; error?: { code: string; revision: string }; structure?: SourceHomeView[] };
 type HomeState = { scope: string; accounts: Map<string, Load>; pages: Map<string, HomePage> };
+
+function settlePresentation(previous: Load | undefined, value: Load, revision: string): Load {
+  if (value.error && previous?.model && !['unauthorized', 'forbidden', 'configuration-changed'].includes(value.error.code)) {
+    return { ...previous, error: value.error, received: revision };
+  }
+  return { ...value, received: revision };
+}
+
+function presentationState(load: Load, revision: string): AccountHome['presentationState'] {
+  return load.received !== revision ? 'refreshing' : load.error ? 'stale' : undefined;
+}
 
 function reason(error: unknown) {
   return error instanceof Error ? error.message : 'unavailable';
@@ -342,13 +355,8 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
       if (!value.structure) refreshing.current.delete(slotId);
       setState(prev => {
         if (epoch.current !== id || prev.scope !== key || value.structure && prev.accounts.has(slotId)) return prev;
-        const previous = prev.accounts.get(slotId);
-        // Preserve already-rendered sections if a background revalidation fails transiently,
-        // except for auth/config errors that require user recovery.
-        if (value.error && previous?.model && !['unauthorized', 'forbidden', 'configuration-changed'].includes(value.error.code)) {
-          return prev;
-        }
-        return { ...prev, accounts: new Map(prev.accounts).set(slotId, value) };
+        const load = settlePresentation(prev.accounts.get(slotId), value, revision);
+        return { ...prev, accounts: new Map(prev.accounts).set(slotId, load) };
       });
       if (value.model) setRevalidated(n => n + 1);
     }
@@ -373,8 +381,10 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
       const loaded = current.accounts.get(slot.slotId);
       if (loaded?.model) {
         const overrides = changes.get(slot.slotId);
-        const account = { slot, model: overrides ? { ...loaded.model, libraryOrders: overrides } : loaded.model };
+        const account = { slot, presentationState: presentationState(loaded, revision),
+          model: overrides ? { ...loaded.model, libraryOrders: overrides } : loaded.model };
         accounts.push(account);
+        if (loaded.error) failed.push(failedAccount(slot, loaded.error, revision));
         for (const view of loaded.model.library.views) views.push({ ...account, view });
       } else if (loaded?.error) failed.push(failedAccount(slot, loaded.error, revision));
       else pending.push(slot);
@@ -404,7 +414,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   }
 
   function fetchSource(source: HomeSectionSource, revalidate = false) {
-    if (!client || refreshing.current.has(source.slot.slotId) || requests.current.has(source.key)) return;
+    if (!client || source.presentationState || refreshing.current.has(source.slot.slotId) || requests.current.has(source.key)) return;
     const previous = currentRef.current.pages.get(source.key);
     if (!revalidate && (previous?.pending || previous && previous.next === null && !previous.failed)) return;
     const offset = revalidate ? 0 : (previous?.next ?? 0);
@@ -461,7 +471,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
       const pages = new Map(prev.pages);
       for (const row of layout.plans) for (const item of row.sources) if (item.slot.slotId === slotId) pages.delete(item.key);
       const libraryOrders = prev.accounts.get(slotId)?.model?.libraryOrders;
-      return { ...prev, pages, accounts: new Map(prev.accounts).set(slotId, { model: { ...model, libraryOrders } }) };
+      return { ...prev, pages, accounts: new Map(prev.accounts).set(slotId, { model: { ...model, libraryOrders }, received: revision }) };
     });
   }
   function refresh() { setAttempt(i => i + 1); }
@@ -490,14 +500,23 @@ export function useSearchLibrary(home: LibraryHome, client: HomeClient, enabled:
   useEffect(() => {
     let active = true;
     for (const slot of slots) {
-      const put = (value: Load) => { if (active) setResult(prev => ({ key, accounts: new Map(prev?.key === key ? prev.accounts : []).set(slot.slotId, value) })); };
+      const put = (value: Load) => {
+        if (active) setResult(prev => {
+          const accounts = new Map(prev?.key === key ? prev.accounts : []);
+          accounts.set(slot.slotId, settlePresentation(accounts.get(slot.slotId), value, revision));
+          return { key, accounts };
+        });
+      };
       if (scope.unavailable.includes(slot.slotId)) { put({ error: { code: 'unavailable', revision } }); continue; }
       void client.presentation(slot.slotId, home.options).then(model => put({ model }), error => put({ error: { code: reason(error), revision } }));
     }
     return () => { active = false; };
   }, [key, client, revision]);
   if (!slots.length) return home;
-  const extras = slots.flatMap(slot => { const model = results?.get(slot.slotId)?.model; return model ? [{ slot, model }] : []; });
+  const extras = slots.flatMap(slot => {
+    const load = results?.get(slot.slotId);
+    return load?.model ? [{ slot, model: load.model, presentationState: presentationState(load, revision) }] : [];
+  });
   return { ...home, key, accounts: [...home.accounts, ...extras],
     pending: [...home.pending, ...slots.filter(slot => !results?.has(slot.slotId))],
     failed: [...home.failed, ...slots.flatMap(slot => {

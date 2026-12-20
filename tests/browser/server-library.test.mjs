@@ -3744,9 +3744,13 @@ test('narrow episode cards preserve titles, actions and mixed search filters acr
   await page.keyboard.press('Escape');
   await results.locator('.card-link:focus').filter({ hasText: film.Name }).waitFor();
   const original = await result.elementHandle();
-  film.ProductionYear = 2021;
-  holdViews.resolve();
+  try {
+    assert.equal(await results.getAttribute('aria-busy'), 'true');
+    assert.ok(await original.evaluate(node => node === document.activeElement));
+    film.ProductionYear = 2021;
+  } finally { holdViews.resolve(); }
   await result.getByText('2021').waitFor();
+  assert.equal(await results.getAttribute('aria-busy'), 'false');
   assert.ok(await original.evaluate(node => node === document.activeElement));
   assert.equal(await query.inputValue(), film.Name);
 });
