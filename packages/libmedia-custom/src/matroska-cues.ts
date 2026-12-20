@@ -367,7 +367,8 @@ export interface CuesThumbnailSchedulerOptions<TFrame> {
  * Tier-2 opportunistic thumbnail scheduler over Matroska Cues:
  * - Zero extra requests for already-buffered or cached positions.
  * - Debounces pointer hovers (>= 220 ms) before issuing a single bounded micro-Range request.
- * - Single concurrency: hovering to a new position aborts any in-flight request immediately.
+ * - Hovering over a different keyframe aborts the previous request immediately.
+ * - Positions mapped to one keyframe share the buffered lookup, transfer and decoder.
  * - Silent circuit breaker when latency exceeds 800 ms, server rate-limits (429/503), or Cues are missing.
  */
 export function createCuesThumbnailScheduler<TFrame>(options: CuesThumbnailSchedulerOptions<TFrame>) {
@@ -382,7 +383,15 @@ export function createCuesThumbnailScheduler<TFrame>(options: CuesThumbnailSched
   const cache = new Map<number, TFrame | null>();
   let timer: unknown;
   let deadline: unknown;
-  let active: AbortController | undefined;
+  type PendingCue = {
+    controller: AbortController;
+    key: number;
+    target: number;
+    dispatchAfter: number;
+    fetching: boolean;
+    dispatch: () => void;
+  };
+  let active: PendingCue | undefined;
   let tripped = cues.length === 0;
   let closed = false;
   let requestCount = 0;
@@ -391,17 +400,33 @@ export function createCuesThumbnailScheduler<TFrame>(options: CuesThumbnailSched
   function cancelPending() {
     if (timer !== undefined) { cancelSchedule(timer); timer = undefined; }
     if (deadline !== undefined) { cancelSchedule(deadline); deadline = undefined; }
-    if (active) { active.abort(); active = undefined; }
+    if (active) { active.controller.abort(); active = undefined; }
   }
 
   function hover(targetSeconds: number): TFrame | undefined {
-    cancelPending();
     if (closed) return;
     const candidate = lookupCueByteRange(cues, targetSeconds, options.fileSize);
-    if (!candidate) return;
+    if (!candidate) { cancelPending(); return; }
     const range = candidate;
     // Several video cues may share the same Cluster offset.
     const key = range.timeSeconds, cached = cache.get(key);
+    if (active && active.key === key && !active.controller.signal.aborted && cached == null
+      && !(active.fetching && (options.isBuffered?.(targetSeconds) || options.isBuffered?.(key)))) {
+      if (active.target === targetSeconds) return;
+      active.target = targetSeconds;
+      // Motion must still settle for the full debounce before the first byte
+      // request. Once dispatched, keep its original deadline and reuse its result.
+      if (!active.fetching) {
+        active.dispatchAfter = Math.max(now() + debounceMs, lastRequest + minIntervalMs);
+        if (timer !== undefined) {
+          cancelSchedule(timer);
+          timer = undefined;
+          active.dispatch();
+        }
+      }
+      return;
+    }
+    cancelPending();
     if (cached != null) {
       cache.delete(key);
       cache.set(key, cached);
@@ -409,14 +434,16 @@ export function createCuesThumbnailScheduler<TFrame>(options: CuesThumbnailSched
     }
     // CueRelativePosition is measured after the Cluster's 4-byte ID and size field.
     const reachable = range.relativePosition === undefined || range.relativePosition + 5 <= range.end - range.start;
-    const canFetch = () => reachable && !tripped && cached !== null && !options.isBuffered?.(targetSeconds) && !options.isBuffered?.(key);
+    const controller = new AbortController();
+    const pending: PendingCue = { controller, key, target: targetSeconds, fetching: false, dispatch: remote,
+      dispatchAfter: Math.max(now() + debounceMs, lastRequest + minIntervalMs) };
+    const canFetch = () => reachable && !tripped && cached !== null && !options.isBuffered?.(pending.target) && !options.isBuffered?.(key);
     if (!options.readBuffered && !canFetch()) return;
 
-    const controller = active = new AbortController();
+    active = pending;
     const { signal } = controller;
-    const dispatchAfter = Math.max(now() + debounceMs, lastRequest + minIntervalMs);
     function done() {
-      if (active !== controller) return;
+      if (active !== pending) return;
       if (deadline !== undefined) cancelSchedule(deadline);
       deadline = undefined;
       active = undefined;
@@ -428,7 +455,7 @@ export function createCuesThumbnailScheduler<TFrame>(options: CuesThumbnailSched
         if (!oldest.done) cache.delete(oldest.value);
       }
       cache.set(key, frame);
-      if (frame !== null) options.onFrame(key, frame, targetSeconds);
+      if (frame !== null) options.onFrame(key, frame, pending.target);
     }
     function remote() {
       if (signal.aborted || !canFetch()) { done(); return; }
@@ -436,9 +463,10 @@ export function createCuesThumbnailScheduler<TFrame>(options: CuesThumbnailSched
         timer = undefined;
         try {
           if (signal.aborted || !canFetch()) return;
+          pending.fetching = true;
           lastRequest = now();
           requestCount++;
-          deadline = schedule(() => { tripped = true; controller.abort(); }, maxLatencyMs);
+          deadline = schedule(() => { tripped = true; controller.abort(); done(); }, maxLatencyMs);
           const result = await options.fetchRange(range, signal);
           if (signal.aborted) return;
           if (result.status !== 206 || now() - lastRequest > maxLatencyMs) { tripped = true; return; }
@@ -446,7 +474,7 @@ export function createCuesThumbnailScheduler<TFrame>(options: CuesThumbnailSched
         } catch {
           if (!signal.aborted) tripped = true;
         } finally { done(); }
-      }, Math.max(0, dispatchAfter - now()));
+      }, Math.max(0, pending.dispatchAfter - now()));
     }
     // A cached packet never waits behind the remote debounce or its rate limiter.
     if (!options.readBuffered) remote();

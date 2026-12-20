@@ -796,6 +796,76 @@ test('debounces hovers, skips buffered intervals, aborts superseded ranges and s
   scheduler.close();
 });
 
+test('motion inside a cue shares one local read, one range and the original deadline, delivering to the latest position', async () => {
+  let time = 0, reads = 0;
+  const timers = new Map<number, () => void>();
+  const local = Promise.withResolvers<string | undefined>();
+  const response = Promise.withResolvers<{ status: number; frame: string }>();
+  const delivered: [number, string, number][] = [];
+  const signals: AbortSignal[] = [];
+  const scheduler = createCuesThumbnailScheduler<string>({
+    cues: [0, 5].map(timeSeconds => ({ timeSeconds, trackNumber: 1, clusterOffset: 500 })),
+    fileSize: 1_000_000, now: () => time,
+    schedule(fn, delay) { const due = time + delay; timers.set(due, fn); return due; },
+    cancelSchedule(id) { timers.delete(Number(id)); },
+    readBuffered() { reads++; return local.promise; },
+    fetchRange(_, signal) { signals.push(signal); return response.promise; },
+    onFrame(...args) { delivered.push(args); },
+  });
+  scheduler.hover(1);
+  time = 50;
+  scheduler.hover(2);
+  local.resolve(undefined);
+  await Promise.resolve();
+  assert.deepEqual([...timers.keys()], [270]);
+  time = 150;
+  scheduler.hover(3);
+  time = 200;
+  scheduler.hover(3);
+  assert.equal(reads, 1);
+  assert.deepEqual([...timers.keys()], [370]);
+  time = 370;
+  const dispatch = timers.get(time)!;
+  timers.delete(time);
+  dispatch();
+  time = 500;
+  scheduler.hover(4);
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0]!.aborted, false);
+  assert.deepEqual([...timers.keys()], [1170]);
+  response.resolve({ status: 206, frame: 'from remote' });
+  await Promise.resolve();
+  assert.deepEqual(delivered, [[0, 'from remote', 4]]);
+  assert.equal(scheduler.hover(1), 'from remote');
+  assert.equal(timers.size, 0);
+  assert.equal(scheduler.getRequestCount(), 1);
+  scheduler.close();
+});
+
+test('moving to a different cue in the same cluster discards a late buffered frame', async () => {
+  const packets = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];
+  const delivered: number[] = [];
+  const signals: AbortSignal[] = [];
+  const scheduler = createCuesThumbnailScheduler<string>({
+    cues: [0, 5].map(timeSeconds => ({ timeSeconds, trackNumber: 1, clusterOffset: 500 })),
+    fileSize: 1_000_000,
+    readBuffered(range, signal) { signals.push(signal); return packets[range.timeSeconds / 5]!.promise; },
+    async fetchRange() { throw new Error('Already buffered'); },
+    onFrame(_, __, target) { delivered.push(target); },
+  });
+  scheduler.hover(1);
+  scheduler.hover(2);
+  scheduler.hover(6);
+  scheduler.hover(7);
+  assert.deepEqual(signals.map(signal => signal.aborted), [true, false]);
+  packets[0]!.resolve('superseded');
+  packets[1]!.resolve('in memory');
+  await Promise.resolve();
+  assert.deepEqual(delivered, [7]);
+  assert.equal(scheduler.getRequestCount(), 0);
+  scheduler.close();
+});
+
 test('local thumbnail lookup runs immediately and only an unbuffered miss waits for a remote probe', async () => {
   let clock = 0;
   let delay: number | undefined, fetches = 0;
