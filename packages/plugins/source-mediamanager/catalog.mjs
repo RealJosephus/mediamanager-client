@@ -10,6 +10,7 @@ import { isManagementIdentity } from '../media-browser-auth.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 
 const pageSize = 40;
+const packageOptions = { localRepositories: true, bundledRepository: 'mediamanager://plugins/bundled', pinRepository: true };
 const guid = /^(?:[\da-f]{32}|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i;
 const directFormats = [
   { container: 'mp4,m4v,mov', codec: 'h264', mime: 'video/mp4; codecs="avc1.42E01E"', audio: 'aac', audioMime: 'audio/mp4; codecs="mp4a.40.2"' },
@@ -647,7 +648,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
     admin: login.User.Policy?.IsAdministrator === true
-      ? adminOperations(request, root, { extension: storageAdmin(request), backups: 'required' }) : undefined,
+      ? adminOperations(request, root, { extension: storageAdmin(request), backups: 'required', packages: packageOptions }) : undefined,
     browse: videos.browseMovies,
     /** @param {string} search @param {number} offset */
     async browseBooks(search, offset) {
@@ -1023,7 +1024,7 @@ async function openAdminKey(address, token, context, storedServerId) {
   if (typeof token !== 'string' || !/^[\w.-]+$/.test(token)) throw new Error('unauthorized');
   const request = createRequest(root, authorizationHeader(context.deviceId, context.appVersion), context.fetch ?? fetch, () => token);
   return connectAdminKey('MediaManager', address, token, context.storage, request,
-    adminOperations(request, root, { extension: storageAdmin(request), backups: 'required' }), storedServerId);
+    adminOperations(request, root, { extension: storageAdmin(request), backups: 'required', packages: packageOptions }), storedServerId);
 }
 
 /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginDeviceSignIn']>} */

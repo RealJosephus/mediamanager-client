@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createMemoryBackend, createScopedStorage, validateUiSchema, type SourcePluginConnectContext } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource, restoreSource } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { embyAdmin } from '../../packages/plugins/source-emby/admin.mjs';
+import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
 
 const address = 'https://library.example/subpath';
 const id = 'a'.repeat(32);
@@ -76,4 +77,88 @@ test('Emby shared forms require a current administrator, the current revision an
   authorized = false;
   await assert.rejects(session.saveAdminState({ ServerName: 'New' }, saved.baselineSnapshot), /forbidden/);
   assert.equal(writes, 1);
+});
+
+test('plugin actions bind to the installed version, its latest status and the uninstall grant', async () => {
+  const rows = [
+    { Id: id, Name: 'Extensions', Version: '2.0.0.0', CanUninstall: false, Status: 'Active' },
+    { Id: id, Name: 'Extensions', Version: '1.0.0.0', CanUninstall: true, Status: 'Superseded' },
+  ];
+  const writes: string[] = [];
+  const admin = adminOperations(async (path, init) => {
+    if (path === 'Plugins') return Response.json(rows);
+    writes.push(init?.method + ' ' + path);
+    return new Response(null, { status: 204 });
+  }, address);
+  const menu = await admin.loadAdminState('plugins');
+  assert.equal(menu.pages?.filter(row => row.value === 'plugin:' + id).length, 1);
+  const view = await admin.loadAdminState('installed');
+  assert.ok(validateUiSchema(view.schema).valid);
+  const act = (verb: string) => admin.performAdminAction('plugin:' + verb, {}, view.baselineSnapshot);
+  await assert.rejects(act('Uninstall:0'), /forbidden/);
+  await assert.rejects(act('Disable:1'), /forbidden/);
+  rows[0]!.Status = 'Disabled';
+  await assert.rejects(act('Disable:0'), /configuration-changed/);
+  rows[0]!.Status = 'Active';
+  rows.reverse();
+  await act('Disable:0');
+  await act('Uninstall:1');
+  rows[0]!.CanUninstall = false;
+  await assert.rejects(act('Uninstall:1'), /configuration-changed/);
+  assert.deepEqual(writes, ['POST Plugins/' + id + '/2.0.0.0/Disable', 'DELETE Plugins/' + id + '/1.0.0.0']);
+});
+
+test('a selected plugin release cannot change its checksum or silently cross repositories', async () => {
+  const release = { version: '1.2.3', checksum: 'a', sourceUrl: 'https://downloads.example/test.zip',
+    repositoryUrl: 'https://repository.example/index.json?flavor=stable&v=1', repositoryName: 'Stable' };
+  const pkg = { name: 'Plugin & Tools', guid: id, owner: 'Example', versions: [release] };
+  const calls: string[] = [];
+  const request = async (path: string) => {
+    if (path === 'Packages') return Response.json([pkg]);
+    calls.push(path);
+    return new Response(null, { status: 204 });
+  };
+  const admin = adminOperations(request, address);
+  const page = 'package:' + id;
+  const view = await admin.loadAdminState(page);
+  assert.ok(validateUiSchema(view.schema).valid);
+  const apply = () => admin.performAdminAction('install:0', {}, view.baselineSnapshot);
+  release.checksum = 'b';
+  await assert.rejects(apply(), /configuration-changed/);
+  release.checksum = 'a';
+  pkg.versions.push({ ...release, repositoryUrl: 'https://alternative.example/index.json' });
+  await assert.rejects(apply(), /configuration-changed/);
+  const ambiguous = await admin.loadAdminState(page);
+  assert.ok(!ambiguous.schema.sections.some(section => section.fields.some(field => field.kind === 'danger-action')));
+  const pinned = adminOperations(request, address, { packages: { pinRepository: true } });
+  const selected = await pinned.loadAdminState(page);
+  pkg.versions.reverse();
+  await pinned.performAdminAction('install:0', {}, selected.baselineSnapshot);
+  assert.deepEqual(calls, ['Packages/Installed/Plugin%20%26%20Tools?' + new URLSearchParams({
+    assemblyGuid: id, version: release.version, repositoryUrl: release.repositoryUrl,
+  })]);
+});
+
+test('repository edits preserve server fields and never overwrite a newer list or post a local path to a remote-only host', async () => {
+  let rows = [{ Name: 'Original', Url: 'https://one.example/index.json', Enabled: true, Extension: 42 }];
+  let writes = 0;
+  const session = adminOperations(async (path, init) => {
+    assert.equal(path, 'Repositories');
+    if (init?.method === 'POST') {
+      writes++;
+      rows = JSON.parse(String(init.body));
+    }
+    return Response.json(rows);
+  }, address);
+  const view = await session.loadAdminState('repositories');
+  assert.ok(validateUiSchema(view.schema).valid);
+  for (const newUrl of ['file:///private', 'https://user:password@one.example/', rows[0]!.Url]) {
+    await assert.rejects(session.performAdminAction('repository:add', {
+      newName: 'Extra', newEnabled: true, newUrl,
+    }, view.baselineSnapshot), /invalid-setting/);
+  }
+  await session.performAdminAction('repository:update:0', { 'name:0': 'Renamed', 'enabled:0': false }, view.baselineSnapshot);
+  await assert.rejects(session.performAdminAction('repository:remove:0', {}, view.baselineSnapshot), /configuration-changed/);
+  assert.equal(writes, 1);
+  assert.deepEqual(rows, [{ Name: 'Renamed', Url: 'https://one.example/index.json', Enabled: false, Extension: 42 }]);
 });

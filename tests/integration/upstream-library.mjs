@@ -224,6 +224,24 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.ok(index.pages.some(entry => entry.value === 'tasks'));
     const tasks = await account.loadAdminState('tasks');
     assert.ok(tasks.pages.length > 0);
+    if (kind === 'jellyfin') {
+      const installed = await account.loadAdminState('installed');
+      assert.ok(validateUiSchema(installed.schema).valid);
+      const repositories = await account.loadAdminState('repositories');
+      const original = await (await admin('Repositories')).json();
+      assert.deepEqual(repositories.baselineSnapshot.rows, original);
+      const inputs = { newName: 'Disabled test repository', newUrl: 'https://disabled.invalid/index.json', newEnabled: false };
+      try {
+        await account.performAdminAction('repository:add', inputs, repositories.baselineSnapshot);
+        const updated = await account.loadAdminState('repositories');
+        const last = updated.baselineSnapshot.rows.length - 1;
+        assert.deepEqual(updated.baselineSnapshot.rows[last], { Name: inputs.newName, Url: inputs.newUrl, Enabled: false });
+        await account.performAdminAction('repository:remove:' + last, {}, updated.baselineSnapshot);
+        assert.deepEqual(await (await admin('Repositories')).json(), original);
+      } finally {
+        await admin('Repositories', 'POST', original);
+      }
+    }
     const list = await account.loadAdminState('users');
     const selected = list.pages.find(item => item.label === guest);
     assert.equal(selected.value, 'user:' + reader.userId);

@@ -13,7 +13,7 @@ import { connectEmby } from '../../packages/plugins/source-emby/catalog.mjs';
 import { connectJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery.ts';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
-import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
@@ -604,6 +604,56 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal(adminSession.realtime, undefined);
     const reopenedAdmin = await restoreSource(adminContext);
     assert.equal(reopenedAdmin.serverId, adminSession.serverId);
+    await t.test('manage a third-party plugin and its independent dashboard page through the restored connection', async () => {
+      const directory = join(root, 'plugin repository');
+      const source = join(directory, 'fixture');
+      await mkdir(source, { recursive: true });
+      await writeFile(join(source, 'package.json'), JSON.stringify({
+        name: '@example/dashboard-fixture', version: '1.0.0', type: 'module',
+        mediamanager: { id: 'dashboard-fixture', name: 'Dashboard fixture', entry: 'index.js' },
+      }));
+      await writeFile(join(source, 'index.js'), `export async function activate(context) {
+        await context.register('configurationPage', {
+          name: 'FixtureEditor', displayName: 'Fixture editor', content: '<div data-role="page">Plugin content</div>'
+        });
+      }`);
+      async function view(page) {
+        const state = await reopenedAdmin.loadAdminState(page);
+        assert.ok(validateUiSchema(state.schema).valid, page);
+        return state;
+      }
+      async function act(state, id, inputs = {}) {
+        const result = await reopenedAdmin.performAdminAction(id, inputs, state.baselineSnapshot);
+        assert.equal(result.outcome, 'completed');
+      }
+      const before = await view('repositories');
+      const url = pathToFileURL(directory).href;
+      await act(before, 'repository:add', { newName: 'Fixture', newUrl: url, newEnabled: true });
+      const catalog = await view('packages');
+      const pkg = catalog.pages.find(entry => entry.label === 'Dashboard fixture');
+      assert.ok(pkg);
+      const detail = await view(pkg.value);
+      assert.ok(detail.values['release:0'].includes(url));
+      await act(detail, 'install:0');
+      assert.equal(runtime.plugins.get('dashboard-fixture').enabled, true);
+      const page = (await view('plugins')).pages.find(entry => entry.label === 'Dashboard fixture');
+      const editor = (await view(page.value)).pages.find(entry => entry.label === 'Fixture editor');
+      assert.ok(editor.requiresHtml);
+      assert.match((await view(editor.value)).document.html, /Plugin content/);
+      for (const verb of ['Disable', 'Enable', 'Uninstall']) {
+        const installed = await view('installed');
+        const row = installed.schema.sections.find(section => section.title === 'Dashboard fixture 1.0.0');
+        const control = row.fields.find(field => field.id.startsWith('plugin:' + verb + ':'));
+        await act(installed, control.id);
+        assert.equal(runtime.plugins.configurationPages().some(item => item.name === 'FixtureEditor'), verb === 'Enable');
+      }
+      assert.equal((await view('plugins')).pages.some(entry => entry.value === page.value), false);
+      const current = await view('repositories');
+      const index = current.baselineSnapshot.rows.findIndex(row => row.Url === url);
+      assert.ok(index >= 0);
+      await act(current, 'repository:remove:' + index);
+      assert.deepEqual((await view('repositories')).baselineSnapshot.rows, before.baselineSnapshot.rows);
+    });
     const accounts = await reopenedAdmin.loadAdminState('users');
     const accountPage = accounts.pages.find(page => page.label === 'Movie viewer');
     assert.ok(accountPage);

@@ -1,4 +1,5 @@
 // @ts-check
+import { adminGuid, packageAdmin } from './media-browser-packages.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} AdminState */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} AdminField */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} AdminSection */
@@ -56,7 +57,6 @@ const fieldOptions = new Map(Object.entries({
   DeinterlaceMethod: ['yadif', 'bwdif'], HlsAudioSeekStrategy: ['TrimCopiedAudio', 'TranscodeAudio'],
   SubtitleMode: ['Default', 'Always', 'OnlyForced', 'None', 'Smart'], SyncPlayAccess: ['CreateAndJoinGroups', 'JoinGroups', 'None'],
 }));
-const adminGuid = /^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 const directorySettings = new Map([
   ['server', ['MetadataPath', 'CachePath']], ['encoding', ['TranscodingTempPath']],
   ['LiveTv', ['RecordingPath', 'MovieRecordingPath', 'SeriesRecordingPath']],
@@ -189,8 +189,9 @@ function taskLabel(key) {
 }
 
 /** @param {AdminRequest} request @param {string} root
- * @param {{ extension?: AdminExtension, backups?: 'required' | 'optional' | 'none' }} [options] */
-export function adminOperations(request, root, { extension, backups: backupSupport = 'optional' } = {}) {
+ * @param {{ extension?: AdminExtension, backups?: 'required' | 'optional' | 'none', packages?: Parameters<typeof packageAdmin>[1] }} [options] */
+export function adminOperations(request, root, { extension, backups: backupSupport = 'optional', packages } = {}) {
+  const manager = packageAdmin(request, packages);
   /** @param {string} resource */
   async function get(resource) {
     return (await request(resource)).json();
@@ -203,14 +204,15 @@ export function adminOperations(request, root, { extension, backups: backupSuppo
   /** @param {string} page @param {'form'} [presentation] @returns {Promise<AdminState>} */
   async function loadPage(page, presentation) {
     const configuration = configurationPages.get(page);
-    if (page === 'users' || page === 'tasks' || page === 'plugins') {
-      const users = page === 'users', plugins = page === 'plugins';
-      const title = users ? 'User accounts' : plugins ? 'Server plugins' : 'Scheduled tasks';
-      const items = await get(users ? 'Users' : plugins ? 'Plugins' : 'ScheduledTasks');
+    if (manager.owns(page)) return manager.load(page);
+    if (page === 'users' || page === 'tasks') {
+      const users = page === 'users';
+      const title = users ? 'User accounts' : 'Scheduled tasks';
+      const items = await get(users ? 'Users' : 'ScheduledTasks');
       if (!Array.isArray(items)) throw new Error('response');
       const pages = items.map(entry => {
         if (typeof entry?.Name !== 'string' || typeof entry.Id !== 'string' || !adminGuid.test(entry.Id)) throw new Error('response');
-        return { value: (users ? 'user:' : plugins ? 'plugin:' : 'task:') + entry.Id, label: entry.Name,
+        return { value: (users ? 'user:' : 'task:') + entry.Id, label: entry.Name,
           ...(page === 'tasks' ? taskLabel(entry.Key) : {}) };
       });
       return { schema: { version: 1, sections: [{ id: page, title, titleKey: 'server:' + page, fields: pages.length ? [] : [
@@ -329,7 +331,7 @@ export function adminOperations(request, root, { extension, backups: backupSuppo
       editableFields.push(...extra.editableFields);
       Object.assign(values, extra.values);
     }
-    if (backups !== undefined) {
+    if (Array.isArray(backups)) {
       Object.assign(values, { Database: true, Metadata: false, Subtitles: false, Trickplay: false });
       sections.push({ id: 'create', title: 'Create a backup', titleKey: 'server:createBackup', fields: backupFields });
       const filenames = [...new Set(backups.flatMap(entry => typeof entry?.Path === 'string' ? [entry.Path.split(/[\\/]/).pop()] : []))]
@@ -440,7 +442,8 @@ export function adminOperations(request, root, { extension, backups: backupSuppo
       return loadAdminState();
     },
     /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['performAdminAction']>} */
-    async performAdminAction(action, values) {
+    async performAdminAction(action, values, baseline) {
+      if (typeof baseline?.page === 'string' && manager.owns(baseline.page)) return manager.act(action, values, baseline);
       if (action.startsWith('startTask:') || action.startsWith('stopTask:')) {
         const [operation, id] = action.split(':');
         if (!id || !adminGuid.test(id) || action !== operation + ':' + id) throw new Error('forbidden');
@@ -482,7 +485,7 @@ export function adminOperations(request, root, { extension, backups: backupSuppo
  * @param {AdminRequest} request
  * @param {ReturnType<typeof adminOperations>} admin
  * @param {string} [storedServerId]
- * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceSession>}
+ * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceSession & { accountKind: 'admin-api-key', playable: false }>}
  */
 export async function connectAdminKey(name, address, token, storage, request, admin, storedServerId) {
   let serverId = storedServerId;

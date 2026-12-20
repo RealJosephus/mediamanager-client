@@ -1,0 +1,259 @@
+// @ts-check
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
+/** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
+/** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
+/** @typedef {Readonly<Record<string, unknown>>} Snapshot */
+/** @typedef {{ Name: string | null, Url: string, Enabled: boolean }} Repository */
+/** @typedef {{ Id: string, Name: string, Version: string, Status: string, CanUninstall: boolean }} Installed */
+/** @typedef {{ version: string, repositoryName: string, repositoryUrl: string, checksum: string, sourceUrl: string, changelog: string, targetAbi: string }} Release */
+/** @typedef {{ guid: string, name: string, owner: string, description: string, overview: string, versions: Release[] }} Package */
+
+export const adminGuid = /^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+const numericVersion = /^\d+(?:\.\d+){1,3}$/;
+const navigation = [
+  { value: 'installed', label: 'Manage installed versions' },
+  { value: 'packages', label: 'Install or update plugins' },
+  { value: 'repositories', label: 'Plugin repositories' },
+];
+
+/** @param {string} id */
+function key(id) { return id.replace(/-/g, '').toLowerCase(); }
+
+/** @param {unknown} value */
+function text(value) { return typeof value === 'string' ? value.trim() : ''; }
+
+/** @param {string} id @param {string} label @param {string} confirmMessage @returns {Field} */
+function action(id, label, confirmMessage) {
+  return { id, kind: 'danger-action', label, confirmMessage };
+}
+
+/** @param {string} page @param {string} title @param {NonNullable<State['pages']>} pages @returns {State} */
+function menu(page, title, pages) {
+  return { schema: { version: 1, sections: [{ id: page, title, ...(page === 'plugins' && { titleKey: 'server:plugins' }), fields: pages.length ? [] : [
+    { id: 'empty', kind: 'status-card', label: title, statusKey: 'server:noEntries' },
+  ] }] }, pages, values: pages.length ? {} : { empty: 'No entries available.' }, baselineSnapshot: { page } };
+}
+
+/** @param {Installed} plugin */
+function operations(plugin) {
+  const change = plugin.Status === 'Disabled' ? ['Enable'] : ['Active', 'Malfunctioned'].includes(plugin.Status) ? ['Disable'] : [];
+  return plugin.CanUninstall === true && plugin.Status !== 'Deleted' ? [...change, 'Uninstall'] : change;
+}
+
+/**
+ * Repository and archive addresses are data for the server. All authenticated requests stay on the original connection.
+ * @param {import('./media-browser-admin.mjs').AdminRequest} request
+ * @param {{ localRepositories?: boolean, bundledRepository?: string, pinRepository?: boolean }} [options]
+ */
+export function packageAdmin(request, { localRepositories = false, bundledRepository, pinRepository = false } = {}) {
+  /** @param {string} path @returns {Promise<any[]>} */
+  async function list(path) {
+    const rows = await (await request(path, { timeoutMs: 120_000 })).json();
+    if (!Array.isArray(rows)) throw new Error('response');
+    return rows;
+  }
+
+  /** @returns {Promise<Installed[]>} */
+  async function plugins() {
+    const rows = await list('Plugins');
+    if (rows.some(row => !text(row?.Name) || typeof row.Id !== 'string' || !adminGuid.test(row.Id))) throw new Error('response');
+    return rows;
+  }
+
+  /** @returns {Promise<State>} */
+  async function installed() {
+    const rows = await plugins();
+    if (!rows.length) return menu('installed', 'Installed plugins', []);
+    /** @type {Record<string, unknown>} */
+    const values = {};
+    /** @type {Section[]} */
+    const sections = rows.map((row, i) => {
+      if (!numericVersion.test(row.Version) || !text(row.Status)) throw new Error('response');
+      const title = row.Name + ' ' + row.Version;
+      const id = 'status:' + i;
+      values[id] = row.Status;
+      return { id: 'installed:' + i, title, fields: [
+        { id, kind: 'status-card', label: 'Status' },
+        ...operations(row).map(verb => action('plugin:' + verb + ':' + i, verb, verb + ' ' + title + '?')),
+      ] };
+    });
+    return { schema: { version: 1, sections }, values, baselineSnapshot: { page: 'installed', rows } };
+  }
+
+  /** @returns {Promise<Package[]>} */
+  async function packages() {
+    const rows = await list('Packages');
+    const seen = new Set();
+    for (const row of rows) {
+      if (!text(row?.name) || typeof row.guid !== 'string' || !adminGuid.test(row.guid) || !Array.isArray(row.versions)
+        || seen.has(key(row.guid))) throw new Error('response');
+      seen.add(key(row.guid));
+    }
+    return rows.filter(row => row.versions.length);
+  }
+
+  /** @param {Package} pkg @param {Release} release */
+  function selectable(pkg, release) {
+    if (!numericVersion.test(release?.version) || !text(release.repositoryUrl) || /[/\\]/.test(pkg.name)
+      || pkg.name === '.' || pkg.name === '..' || /^0+$/.test(key(pkg.guid))) return false;
+    // Some servers filter the merged package by repository, then choose the first matching version.
+    return pkg.versions.filter(other => other?.version === release.version
+      && (!pinRepository || other.repositoryUrl === release.repositoryUrl)).length === 1;
+  }
+
+  /** @param {string} page @returns {Promise<State>} */
+  async function catalog(page) {
+    const rows = await packages();
+    if (page === 'packages') return menu(page, 'Plugin catalog', rows.map(row => ({
+      value: 'package:' + row.guid, label: row.name + (text(row.owner) ? ' · ' + row.owner : ''),
+    })));
+    const pkg = rows.find(row => 'package:' + row.guid === page);
+    if (!pkg) throw new Error('configuration-changed');
+    /** @type {Record<string, unknown>} */
+    const values = { description: text(pkg.description) || text(pkg.overview) || pkg.name };
+    /** @type {Section[]} */
+    const sections = [{ id: 'overview', title: pkg.name, fields: [
+      { id: 'description', kind: 'status-card', label: text(pkg.owner) || 'Description' },
+    ] }];
+    for (const [i, release] of pkg.versions.entries()) {
+      if (!release || !text(release.version)) throw new Error('response');
+      const id = 'release:' + i;
+      const title = pkg.name + ' ' + release.version;
+      const available = selectable(pkg, release);
+      values[id] = [text(release.repositoryUrl), text(release.targetAbi) && 'ABI ' + release.targetAbi,
+        text(release.sourceUrl), text(release.checksum), text(release.changelog),
+        !available && 'This version cannot be selected uniquely. Check the enabled repositories.'].filter(Boolean).join('\n');
+      sections.push({ id, title, fields: [
+        { id, kind: 'status-card', label: text(release.repositoryName) || 'Repository' },
+        ...(available ? [action('install:' + i, 'Install ' + release.version,
+          'Install ' + title + ' from ' + release.repositoryUrl + '? Only install trusted plugins. They run on your server.')] : []),
+      ] });
+    }
+    return { schema: { version: 1, sections }, values, baselineSnapshot: { page, pkg } };
+  }
+
+  /** @returns {Promise<Repository[]>} */
+  async function repositories() {
+    const rows = await list('Repositories');
+    if (rows.some(row => !text(row?.Url) || typeof row.Enabled !== 'boolean'
+      || (row.Name != null && typeof row.Name !== 'string'))) throw new Error('response');
+    return rows;
+  }
+
+  /** @returns {Promise<State>} */
+  async function sources() {
+    const rows = await repositories();
+    /** @type {Record<string, unknown>} */
+    const values = { newName: '', newUrl: '', newEnabled: true };
+    /** @type {Section[]} */
+    const sections = rows.map((row, i) => {
+      const title = text(row.Name) || row.Url;
+      values['url:' + i] = row.Url;
+      values['name:' + i] = row.Name ?? '';
+      values['enabled:' + i] = row.Enabled;
+      return { id: 'repository:' + i, title, fields: [
+        { id: 'url:' + i, kind: 'status-card', label: 'Manifest URL' },
+        { id: 'name:' + i, kind: 'text', label: 'Repository name' },
+        { id: 'enabled:' + i, kind: 'switch', label: 'Enabled' },
+        action('repository:update:' + i, 'Update repository', 'Update ' + row.Url + '?'),
+        ...(row.Url === bundledRepository ? []
+          : [action('repository:remove:' + i, 'Remove repository', 'Remove ' + row.Url + ' from this server?')]),
+      ] };
+    });
+    sections.push({ id: 'add', title: 'Add repository', fields: [
+      { id: 'newName', kind: 'text', label: 'Repository name', required: true },
+      { id: 'newUrl', kind: 'text', label: 'Manifest URL', required: true,
+        description: localRepositories ? 'HTTP or HTTPS manifest, or a file URL for a directory on the server.' : 'HTTP or HTTPS manifest.' },
+      { id: 'newEnabled', kind: 'switch', label: 'Enabled' },
+      action('repository:add', 'Add repository', 'Add this plugin repository to the server? Use only trusted sources.'),
+    ] });
+    return { schema: { version: 1, sections }, values, baselineSnapshot: { page: 'repositories', rows } };
+  }
+
+  /** @param {string} page @returns {Promise<State>} */
+  async function load(page) {
+    if (page === 'plugins') {
+      /** @type {Map<string, {value: string, label: string}>} */
+      const entries = new Map();
+      for (const row of await plugins()) {
+        entries.set(key(row.Id), { value: 'plugin:' + row.Id, label: row.Name });
+      }
+      return menu(page, 'Server plugins', [...navigation, ...entries.values()]);
+    }
+    if (page === 'installed') return installed();
+    if (page === 'repositories') return sources();
+    if (page === 'packages' || page.startsWith('package:')) return catalog(page);
+    throw new Error('forbidden');
+  }
+
+  /** @param {string} verb @param {number} i @param {Snapshot} baseline */
+  async function manage(verb, i, baseline) {
+    const original = Array.isArray(baseline.rows) && baseline.rows[i];
+    if (baseline.page !== 'installed' || !original || !operations(original).includes(verb)) throw new Error('forbidden');
+    const matches = (await plugins()).filter(row => key(row.Id) === key(original.Id) && row.Version === original.Version);
+    const [row] = matches;
+    if (matches.length !== 1 || !row || !numericVersion.test(row.Version) || row.Status !== original.Status
+      || row.Name !== original.Name || !operations(row).includes(verb)) throw new Error('configuration-changed');
+    const path = 'Plugins/' + row.Id + '/' + row.Version;
+    await request(verb === 'Uninstall' ? path : path + '/' + verb, { method: verb === 'Uninstall' ? 'DELETE' : 'POST' });
+  }
+
+  /** @param {number} i @param {Snapshot} baseline */
+  async function install(i, baseline) {
+    const original = /** @type {Package | undefined} */ (baseline.pkg);
+    const selected = original?.versions?.[i];
+    if (!original || !selected || baseline.page !== 'package:' + original.guid || !selectable(original, selected)) throw new Error('forbidden');
+    const pkg = (await packages()).find(row => row.guid === original.guid);
+    const release = pkg?.versions.find(row => row?.version === selected.version && row.repositoryUrl === selected.repositoryUrl);
+    if (!pkg || pkg.name !== original.name || pkg.owner !== original.owner || !release || !selectable(pkg, release)
+      || release.sourceUrl !== selected.sourceUrl || release.checksum !== selected.checksum || release.targetAbi !== selected.targetAbi
+      || release.repositoryName !== selected.repositoryName) throw new Error('configuration-changed');
+    const query = new URLSearchParams({ assemblyGuid: pkg.guid, version: release.version, repositoryUrl: release.repositoryUrl });
+    await request('Packages/Installed/' + encodeURIComponent(pkg.name) + '?' + query, { method: 'POST', timeoutMs: 15 * 60_000 });
+  }
+
+  /** @param {string} verb @param {number} i @param {Snapshot} inputs @param {Snapshot} baseline */
+  async function editRepositories(verb, i, inputs, baseline) {
+    if (baseline.page !== 'repositories' || !Array.isArray(baseline.rows)) throw new Error('forbidden');
+    const rows = await repositories();
+    if (JSON.stringify(rows) !== JSON.stringify(baseline.rows)) throw new Error('configuration-changed');
+    if (verb === 'add') {
+      const Name = text(inputs.newName), Url = text(inputs.newUrl), Enabled = inputs.newEnabled;
+      let url;
+      try { url = new URL(Url); } catch { throw new Error('invalid-setting'); }
+      const local = localRepositories && url.protocol === 'file:' && !url.host && !url.pathname.startsWith('//') && !url.search;
+      if (!Name || typeof Enabled !== 'boolean' || url.username || url.password || url.hash
+        || (!local && !['http:', 'https:'].includes(url.protocol)) || rows.some(row => row.Url === Url)) throw new Error('invalid-setting');
+      rows.push({ Name, Url, Enabled });
+    } else {
+      const row = rows[i];
+      if (!row) throw new Error('forbidden');
+      if (verb === 'remove') {
+        if (row.Url === bundledRepository) throw new Error('forbidden');
+        rows.splice(i, 1);
+      } else {
+        const name = inputs['name:' + i], enabled = inputs['enabled:' + i];
+        if (typeof name !== 'string' || typeof enabled !== 'boolean') throw new Error('invalid-setting');
+        row.Name = name.trim() || null;
+        row.Enabled = enabled;
+      }
+    }
+    await request('Repositories', { method: 'POST', body: JSON.stringify(rows) });
+  }
+
+  /** @param {string} id @param {Snapshot} inputs @param {Snapshot} baseline
+   * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
+  async function act(id, inputs, baseline) {
+    const [, verb = '', index] = id.split(':');
+    if (/^plugin:(Enable|Disable|Uninstall):\d+$/.test(id)) await manage(verb, Number(index), baseline);
+    else if (/^install:\d+$/.test(id)) await install(Number(verb), baseline);
+    else if (id === 'repository:add' || /^repository:(update|remove):\d+$/.test(id)) {
+      await editRepositories(verb, Number(index), inputs, baseline);
+      return { outcome: 'completed', message: 'Plugin repositories updated.' };
+    } else throw new Error('forbidden');
+    return { outcome: 'completed', message: 'Plugin change accepted. Check the installed versions for restart requirements.' };
+  }
+
+  return { load, act, owns: (/** @type {string} */ page) =>
+    page === 'plugins' || page.startsWith('package:') || navigation.some(entry => entry.value === page) };
+}
