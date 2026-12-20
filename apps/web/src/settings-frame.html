@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>html { color-scheme: light dark; font: 1rem/1.5 system-ui,sans-serif } body { padding: .5rem } input,select,button { font: inherit }</style>
@@ -34,6 +34,12 @@ async function start(event) {
   };
   Object.defineProperty(window, 'settingsDocument', { value: Object.freeze({
     read: () => call('read'), save: value => call('save', value),
+    async loadModule(reference) {
+      if (typeof reference !== 'string' || !reference) throw new TypeError('Expected a module reference.');
+      const source = await call('resource', { reference, kind: 'script' });
+      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+      try { return await import(url); } finally { URL.revokeObjectURL(url); }
+    },
   }) });
   const page = new DOMParser().parseFromString(event.data.html, 'text/html');
   const scripts = [...page.querySelectorAll('script')].filter(node => !node.type || /^(text|application)\/javascript$/i.test(node.type));
@@ -57,7 +63,9 @@ async function start(event) {
       const reference = script.getAttribute('src');
       run(reference ? await call('resource', { reference, kind: 'script' }) : script.textContent);
     }
-    document.dispatchEvent(new Event('settings-ready'));
+    const tasks = [];
+    document.dispatchEvent(new CustomEvent('settings-ready', { detail: { waitUntil: task => tasks.push(task) } }));
+    await Promise.all(tasks);
   } catch (error) {
     const notice = document.createElement('p');
     notice.setAttribute('role', 'alert');

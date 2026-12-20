@@ -128,6 +128,30 @@ test('Emby transcoding merges a granted directory and decimal gain without expor
   assert.deepEqual(stored.CodecConfigurations, [{ CodecId: 'changed elsewhere' }]);
 });
 
+test('administrator script grants bind to a unique resource and its current plugin owner', async () => {
+  const pages = [{ PluginId: id, Name: 'Editor' }, { PluginId: id, Name: 'Editor.mjs' }];
+  const fetched: string[] = [];
+  const admin = adminOperations(async path => {
+    if (path === 'web/ConfigurationPages') return Response.json(pages);
+    if (path === 'Plugins/' + id + '/Configuration') return Response.json({});
+    fetched.push(path);
+    return path.includes('Editor.mjs') ? new Response('export default class Editor {}', { headers: { 'Content-Type': 'application/x-javascript' } })
+      : new Response('<div data-role="page" data-controller="__plugin/Editor.mjs"></div>', { headers: { 'Content-Type': 'text/html' } });
+  }, address + '/');
+  const view = await admin.loadAdminState('html:' + id + ':Editor');
+  const module = () => admin.readAdminResource(view.baselineSnapshot, 'configurationpage?name=Editor.mjs', 'script');
+  assert.equal(await module(), 'export default class Editor {}');
+  const other = 'e'.repeat(32);
+  assert.notEqual(other, id);
+  pages.push({ PluginId: other, Name: 'EDITOR.MJS' });
+  await assert.rejects(module(), /forbidden/);
+  pages.pop();
+  pages[1]!.PluginId = other;
+  await assert.rejects(module(), /forbidden/);
+  await assert.rejects(admin.readAdminResource(view.baselineSnapshot, 'https://other.invalid/web/ConfigurationPage?name=Editor.mjs', 'script'), /forbidden/);
+  assert.deepEqual(fetched, ['web/ConfigurationPage?name=Editor&pluginId=' + id, 'web/ConfigurationPage?name=Editor.mjs&pluginId=' + id]);
+});
+
 test('plugin actions bind to the installed version, its latest status and the uninstall grant', async () => {
   const rows = [
     { Id: id, Name: 'Extensions', Version: '2.0.0.0', CanUninstall: false, Status: 'Active' },

@@ -9,7 +9,7 @@ pub fn serve(request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     }
     Response::builder()
         .header("Content-Type", "text/html; charset=utf-8")
-        .header("Content-Security-Policy", "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src 'none'; base-uri 'none'; form-action 'none'")
+        .header("Content-Security-Policy", "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' blob:; worker-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'")
         .header("Cross-Origin-Resource-Policy", "cross-origin")
         .header("Cross-Origin-Embedder-Policy", "require-corp")
         .header("Referrer-Policy", "no-referrer")

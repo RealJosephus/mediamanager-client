@@ -163,9 +163,11 @@ function settingValue(field, value, before) {
   throw new Error('invalid-setting');
 }
 
-/** @param {string} id */
-function configurationPageAdapter(id) {
+/** @param {string} id @param {string} name */
+function configurationPageAdapter(id, name) {
   return [
+    '(() => {',
+    'const pageName = ' + JSON.stringify(name) + ';',
     'const owner = ' + JSON.stringify(id.replace(/-/g, '').toLowerCase()) + ';',
     'function check(id) { if (typeof id !== "string" || id.replace(/-/g, "").toLowerCase() !== owner) throw new Error("Permission denied"); }',
     'window.ApiClient = Object.freeze({',
@@ -175,12 +177,22 @@ function configurationPageAdapter(id) {
     'const busy = value => document.body.setAttribute("aria-busy", String(value));',
     'window.Dashboard = Object.freeze({ showLoadingMsg: () => busy(true), hideLoadingMsg: () => busy(false),',
     '  processPluginConfigurationUpdateResult: () => busy(false) });',
-    'document.addEventListener("settings-ready", () => {',
+    'document.addEventListener("settings-ready", event => event.detail.waitUntil((async () => {',
     '  const views = document.querySelectorAll("[data-role=page], .type-interior");',
     '  for (const view of views.length ? views : [document]) {',
-    '    for (const type of ["viewbeforeshow", "pageshow", "viewshow"]) view.dispatchEvent(new Event(type, { bubbles: true }));',
+    '    const controller = view.getAttribute?.("data-controller");',
+    '    const params = { name: pageName };',
+    '    if (controller) {',
+    '      const name = controller.startsWith("__plugin/") ? controller.slice(9) : controller;',
+    '      const module = await window.settingsDocument.loadModule("configurationpage?name=" + encodeURIComponent(name));',
+    '      new module.default(view, params);',
+    '    }',
+    '    for (const type of ["viewinit", "viewbeforeshow", "pageshow", "viewshow"]) {',
+    '      view.dispatchEvent(new CustomEvent(type, { bubbles: true, detail: { params, isRestored: false } }));',
+    '    }',
     '  }',
-    '}, { once: true });',
+    '})()), { once: true });',
+    '})();',
   ].join('\n');
 }
 
@@ -251,6 +263,23 @@ export function adminOperations(request, root, options = {}) {
   async function get(resource) {
     return (await request(resource)).json();
   }
+  /** @param {string} id */
+  async function pageResources(id) {
+    const resources = await get('web/ConfigurationPages');
+    if (!Array.isArray(resources)) throw new Error('response');
+    // Some upstream servers resolve a resource by case-insensitive name alone.
+    // A duplicate name must never give one plugin access to another's controller.
+    const names = new Set(), duplicates = new Set();
+    for (const resource of resources) {
+      if (typeof resource?.Name !== 'string') continue;
+      const name = resource.Name.toLowerCase();
+      if (names.has(name)) duplicates.add(name);
+      names.add(name);
+    }
+    const owner = id.replace(/-/g, '').toLowerCase();
+    return resources.filter(entry => typeof entry?.PluginId === 'string' && typeof entry.Name === 'string'
+      && !duplicates.has(entry.Name.toLowerCase()) && entry.PluginId.replace(/-/g, '').toLowerCase() === owner);
+  }
   /** @param {string} resource @param {unknown} body @param {number} [timeoutMs] */
   async function post(resource, body, timeoutMs) {
     return request(resource, { method: 'POST', body: JSON.stringify(body), timeoutMs });
@@ -282,10 +311,7 @@ export function adminOperations(request, root, options = {}) {
     if (page.startsWith('plugin:') || page.startsWith('html:')) {
       const [type, id, name] = page.split(':');
       if (!id || !adminGuid.test(id) || page !== [type, id, ...(name ? [name] : [])].join(':')) throw new Error('forbidden');
-      const resources = await get('web/ConfigurationPages');
-      if (!Array.isArray(resources)) throw new Error('response');
-      const owned = resources.filter(entry => typeof entry?.PluginId === 'string' && typeof entry.Name === 'string'
-        && entry.PluginId.replace(/-/g, '').toLowerCase() === id.replace(/-/g, '').toLowerCase());
+      const owned = await pageResources(id);
       const record = settingsRecord(await get('Plugins/' + id + '/Configuration'));
       if (type === 'html') {
         const resource = owned.find(entry => encodeURIComponent(entry.Name) === name && !/\.(?:m?js|css)$/i.test(entry.Name));
@@ -306,7 +332,7 @@ export function adminOperations(request, root, options = {}) {
         return { schema: { version: 1, sections: [{ id: 'editor', title, fields: [
           { id: 'configuration', kind: 'rule-io', label: 'Plugin configuration', labelKey: 'server:pluginSettings' },
         ] }] }, document: { title, valueField: 'configuration', origin: new URL(root).origin,
-          adapterScript: configurationPageAdapter(id), html: await response.text() },
+          adapterScript: configurationPageAdapter(id, resource.Name), html: await response.text() },
         values: { configuration: JSON.stringify(record, null, 2) }, editableFields: ['configuration'],
         baselineSnapshot: { page, record, pluginId: id, resources: owned.map(entry => entry.Name) } };
       }
@@ -500,7 +526,9 @@ export function adminOperations(request, root, options = {}) {
       const target = new URL(reference, endpoint);
       const name = target.searchParams.get('name');
       if (!name || target.origin !== endpoint.origin || target.pathname.toLowerCase() !== endpoint.pathname.toLowerCase()
-        || typeof baseline.pluginId !== 'string' || !Array.isArray(baseline.resources) || !baseline.resources.includes(name)) throw new Error('forbidden');
+        || typeof baseline.pluginId !== 'string' || !adminGuid.test(baseline.pluginId)
+        || !Array.isArray(baseline.resources) || !baseline.resources.includes(name)
+        || !(await pageResources(baseline.pluginId)).some(entry => entry.Name === name)) throw new Error('forbidden');
       const response = await request('web/ConfigurationPage?' + new URLSearchParams({ name, pluginId: baseline.pluginId }));
       const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
       if (kind === 'style' ? mime !== 'text/css' : !/^(?:text|application)\/(?:x-)?javascript$/.test(mime ?? '')) {

@@ -537,9 +537,23 @@ test('administrator API keys create backups through the native route and surface
       case '/web/ConfigurationPages': return json(200, [
         { PluginId: pluginId, Name: 'Example', DisplayName: 'Example editor' },
         { PluginId: pluginId, Name: 'Example.js', DisplayName: 'Controller' },
+        { PluginId: pluginId, Name: 'Form.mjs', DisplayName: 'Module controller' },
       ]);
       case '/web/ConfigurationPage?name=Example&pluginId=' + pluginId:
-        return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<form data-role="page"><label>Title<input id="title" disabled></label><button>Submit title</button></form><script src="configurationpage?name=Example.js"></script>');
+        return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<form data-role="page" data-controller="__plugin/Form.mjs"><label>Title<input id="title" disabled></label><button>Submit title</button></form><script src="configurationpage?name=Example.js"></script>');
+      case '/web/ConfigurationPage?name=Form.mjs&pluginId=' + pluginId:
+        return res.writeHead(200, { 'Content-Type': 'application/x-javascript' }).end([
+          'export default class Controller {',
+          '  constructor(view, params) {',
+          '    view.addEventListener("viewbeforeshow", async event => {',
+          '      const settings = await ApiClient.getPluginConfiguration("' + pluginId + '");',
+          '      if (params.name === event.detail.params.name && !event.detail.isRestored) {',
+          '        view.dataset.initial = params.name + ": " + settings.title;',
+          '      }',
+          '    });',
+          '  }',
+          '}',
+        ].join('\n'));
       case '/web/ConfigurationPage?name=Example.js&pluginId=' + pluginId:
         return res.writeHead(200, { 'Content-Type': 'application/javascript' }).end([
           'let configuration;',
@@ -661,10 +675,16 @@ test('administrator API keys create backups through the native route and surface
   await page.getByRole('button', { name: 'Example plugin' }).click();
   await page.getByRole('button', { name: 'Example editor' }).click();
   const editor = page.frameLocator('iframe[title="Example editor"]');
+  await editor.locator('form[data-initial="Example: First title"]').waitFor();
   await editor.locator('input:enabled').waitFor();
   assert.equal(await editor.getByLabel('Title').inputValue(), 'First title');
   assert.equal(await page.locator('iframe').getAttribute('sandbox'), 'allow-scripts allow-forms');
   assert.equal(await editor.locator('body').evaluate(() => self.origin), 'null');
+  assert.equal(await editor.locator('body').evaluate(async () => {
+    try { await window.settingsDocument.loadModule('configurationpage?name=Unknown.js'); return 'accepted'; }
+    catch { return 'refused'; }
+  }), 'refused');
+  assert.equal(requests.some(url => url.includes('Unknown.js')), false);
   await editor.getByLabel('Title').fill('Revised title');
   pluginConfiguration.preserve = 2;
   await editor.getByRole('button', { name: 'Submit title' }).click();
