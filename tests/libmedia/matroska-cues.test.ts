@@ -450,6 +450,52 @@ test('date-only media checks each route, counts rejected window bodies and refus
   }
 });
 
+for (const delegated of [true, false]) test('subtitle attachment fallback keeps the ' +
+  (delegated ? 'delegated proxy' : 'preferred server route') + ' active for playback', async () => {
+  const bytes = indexedMovie();
+  const originalUrl = 'https://library.example/media?route=server';
+  const descriptor = { endpoint: delegated ? 'https://proxy.example/stream?ticket=temp' : 'https://library.example/media?route=auto',
+    windowParameter: 'extent', tracksParameter: 'retain', ...(delegated ? { expiresAtMs: Date.now() + 300000 } : { fallbackEndpoint: originalUrl }) };
+  const calls: string[] = [];
+  const cursor = new AbortController();
+  let state = 'refuse';
+  const stream = await openMatroskaWindows({ descriptor, originalUrl, audioIndices: [3, 7], selectedAudioIndex: 7,
+    signal: new AbortController().signal, renew: async () => descriptor,
+    async fetcher(input, init) {
+      const url = new URL(String(input)), headers = new Headers(init?.headers);
+      const range = /^bytes=(\d+)-(\d+)$/.exec(headers.get('Range') ?? '');
+      assert.ok(range);
+      const start = Number(range[1]), end = Number(range[2]);
+      if (start > 0) {
+        assert.equal(headers.get('If-Range'), '"edition"');
+        assert.equal(url.searchParams.has('retain') || url.searchParams.has('extent'), false);
+        calls.push(url.href);
+        if (url.href === descriptor.endpoint && state !== 'recover') {
+          if (state === 'cancel') cursor.abort();
+          return new Response(null, { status: 403 });
+        }
+      }
+      return new Response(bytes.slice(start, end + 1), { status: 206, headers: {
+        'Content-Range': 'bytes ' + start + '-' + end + '/' + bytes.length, ETag: state === 'changed' ? '"other"' : '"edition"',
+      } });
+    } });
+  assert.ok(stream);
+  const previous = stream.stats();
+  const read = () => stream.readAttachmentRange(70000, 70031, cursor.signal);
+  assert.deepEqual(await read(), bytes.slice(70000, 70032));
+  assert.deepEqual(calls.splice(0), [descriptor.endpoint, originalUrl]);
+  state = 'changed';
+  await assert.rejects(read(), /expected byte range/);
+  assert.deepEqual(calls.splice(0), [descriptor.endpoint, originalUrl]);
+  state = 'recover';
+  assert.deepEqual(await read(), bytes.slice(70000, 70032));
+  assert.deepEqual(calls.splice(0), [descriptor.endpoint]);
+  state = 'cancel';
+  await assert.rejects(read(), { name: 'AbortError' });
+  assert.deepEqual(calls, [descriptor.endpoint]);
+  assert.deepEqual(stream.stats(), { ...previous, retainedBytes: previous.retainedBytes + 64 });
+});
+
 test('renews a window lease, retires a refused endpoint and validates raw source coordinates on fallback', async () => {
   const bytes = indexedMovie();
   const descriptor = { endpoint: 'https://proxy.example/stream?ticket=old', expiresAtMs: Date.now() + 100,

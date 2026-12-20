@@ -138,23 +138,25 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     const response = await fetchMedia(url, { headers, signal: cursor ?? null });
     return readMatroskaRange(response, start, end, expected, account);
   }
-  async function raw(start: number, end: number, expected?: MediaVersion, cursor?: AbortSignal, account = received) {
+  async function raw(start: number, end: number, expected?: MediaVersion, cursor?: AbortSignal,
+    { account = received, attachment = false }: { account?: typeof received; attachment?: boolean } = {}) {
     const read = (url: URL) => readRange(url, start, end, expected, cursor, account);
     if (fallbackReason && original) return read(original);
     let address: URL | undefined;
     try {
       address = await endpoint();
       const result = await read(address);
-      if (delegated && !fallbackReason) deliveryMode = 'client-proxy';
+      if (!attachment && delegated && !fallbackReason) deliveryMode = 'client-proxy';
       return result;
     } catch (error) {
+      signal.throwIfAborted();
       cursor?.throwIfAborted();
-      if (fallbackUrl && address !== fallbackUrl) {
-        useServer(fallbackUrl);
+      if (fallbackUrl && address?.href !== fallbackUrl.href) {
+        if (!attachment) useServer(fallbackUrl);
         return read(fallbackUrl);
       }
       if (!original || !expected) throw error;
-      useOriginal();
+      if (!attachment) useOriginal();
       return read(original);
     }
   }
@@ -211,7 +213,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     // Other decoders and previews can be downloading unrelated ranges concurrently.
     let downloaded = 0;
     function account(count: number) { downloaded += count; received(count); }
-    const probe = await raw(start, start + clusterHeaderProbe - 1, prefix, request, account);
+    const probe = await raw(start, start + clusterHeaderProbe - 1, prefix, request, { account });
     request.throwIfAborted();
     const header = matroskaElementHeader(probe.bytes);
     if (!header || header.id !== CLUSTER_ID) return null;
@@ -351,8 +353,10 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
       if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start
         || end >= prefix.size || end - start >= maxClusterBytes) throw Error('Invalid attachment range');
       if (end < prefix.bytes.length) return prefix.bytes.slice(start, end + 1);
-      const url = fallbackReason && original ? original : await endpoint();
-      return (await readRange(url, start, end, prefix, cursor)).bytes;
+      const { bytes } = await raw(start, end, prefix, cursor, { attachment: true });
+      signal.throwIfAborted();
+      cursor.throwIfAborted();
+      return bytes;
     },
     bufferedRange(start: number, end: number) {
       if (signal.aborted || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
