@@ -170,7 +170,25 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
   const baseline = await stage.screenshot(), before = glyphs(baseline);
   assert.ok(before.foreground > 250 && before.background > 250, JSON.stringify(before));
   assert.ok(!requests.some(([, url]) => url.endsWith('.tflite') || url.includes('vision_wasm')));
-  const count = page.workers().length;
+  const maskWorkers = () => page.workers().filter(worker => worker.url().includes('video-mask-worker'));
+  const baselineWorkers = page.workers().map(worker => worker.url());
+  assert.equal(maskWorkers().length, 0);
+  async function checkReleased() {
+    // A short-lived startup worker can close while inference is running. Count
+    // workers per asset so that its exit cannot hide a leaked mask worker.
+    const excessWorkers = () => {
+      const available = [...baselineWorkers];
+      return page.workers().map(worker => worker.url()).filter(url => {
+        const index = available.indexOf(url);
+        if (index < 0) return true;
+        available.splice(index, 1);
+        return false;
+      });
+    };
+    for (let i = 0; i < 30 && excessWorkers().length; i++) await delay(50);
+    assert.equal(maskWorkers().length, 0);
+    assert.deepEqual(excessWorkers(), []);
+  }
   await openPanel(page, 'comments');
   await toggle.click();
   const controls = panel.getByRole('switch', { name: 'Suspend masking while controls are visible' });
@@ -227,16 +245,15 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
   await toggleOsd(true);
   await seek(3.3); await checkSilhouette(true);
   await seek(1); await checkSilhouette(false);
-  const inferenceWorker = page.workers().find(worker => worker.url().includes('video-mask-worker'));
-  if (engine === chromium) assert.ok(inferenceWorker);
+  const [inferenceWorker] = maskWorkers();
+  if (engine === chromium) assert.equal(maskWorkers().length, 1);
   const workerUrl = inferenceWorker?.url() ?? workerAsset('video-mask-worker');
   await toggleOsd(false);
   await openPanel(page, 'comments');
   assert.equal(await toggle.getAttribute('aria-checked'), 'true');
   assert.equal(await fixed.getAttribute('aria-checked'), 'false');
   await toggle.click(); await closePanel(page);
-  for (let i = 0; i < 30 && page.workers().length > count; i++) await delay(50);
-  assert.equal(page.workers().length, count);
+  await checkReleased();
   assert.ok(glyphs(await stage.screenshot()).foreground > before.foreground * 0.95);
 
   // Compare the entire worker result with the independently generated XNNPACK reference.
@@ -296,17 +313,18 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
   await panel.getByText('Foreground masking is unavailable for this video. Comments are still visible.').waitFor();
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
   assert.ok(await stage.locator('.danmaku-overlay canvas').count());
+  await checkReleased();
   await context.unroute('**/*.tflite');
   await toggle.click(); await closePanel(page);
   await toggleOsd(true);
   await checkSilhouette(false);
   await toggleOsd(false);
+  if (engine === chromium) assert.equal(maskWorkers().length, 1);
   await stage.locator('video').first().evaluate(video => video.dispatchEvent(new Event('encrypted')));
   await openPanel(page, 'comments');
   await toggle.waitFor({ state: 'detached' });
   await closePanel(page);
-  for (let i = 0; i < 30 && page.workers().length > count; i++) await delay(50);
-  assert.equal(page.workers().length, count);
+  await checkReleased();
   assert.ok(glyphs(await stage.screenshot()).foreground > before.foreground * 0.95);
   assert.deepEqual(errors, []);
   assert.ok(requests.every(([method, url]) => method === 'GET' && (!/^https?:/.test(url) || new URL(url).origin === origin)));
