@@ -85,6 +85,8 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
   const requests: string[] = [];
   const invalidRanges = ['ignored', 'missing-header', 'wrong-end', 'wrong-size', 'wrong-length'] as const;
   let mode: 'range' | typeof invalidRanges[number] = 'range';
+  let version: string | undefined, modified: string | undefined, total = bytes.length;
+  let lastBody: ReadableStream | null;
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
     const header = new Headers(init.headers).get('Range') ?? '';
     requests.push(header);
@@ -93,11 +95,15 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
     const start = Number(match[1]), end = Number(match[2]);
     assert.ok(start >= 0 && end < bytes.length && end - start + 1 < bytes.length);
     const headers = new Headers();
+    if (version) headers.set('ETag', version);
+    if (modified) headers.set('Last-Modified', modified);
     if (mode !== 'missing-header') {
-      headers.set('Content-Range', `bytes ${start}-${mode === 'wrong-end' ? end + 1 : end}/${mode === 'wrong-size' ? end : bytes.length}`);
+      headers.set('Content-Range', `bytes ${start}-${mode === 'wrong-end' ? end + 1 : end}/${mode === 'wrong-size' ? end : total}`);
     }
     if (mode === 'wrong-length') headers.set('Content-Length', String(end - start + 2));
-    return new Response(bytes.slice(start, end + 1), { status: mode === 'ignored' ? 200 : 206, headers });
+    const response = new Response(bytes.slice(start, end + 1), { status: mode === 'ignored' ? 200 : 206, headers });
+    lastBody = response.body;
+    return response;
   });
   const signal = new AbortController().signal;
   for (let open = 0; open < 2; open++) {
@@ -117,6 +123,29 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
       await read('last.xhtml');
       assert.equal(requests.length, before);
     } finally { await archive.close(); }
+  }
+  for (const change of ['etag', 'disappearance', 'timestamp', 'size']) {
+    version = change === 'timestamp' || change === 'size' ? undefined : '"first"';
+    modified = change === 'timestamp' ? 'Mon, 01 Jan 2024 12:00:00 GMT' : undefined;
+    const archive = await openBookZip(book, signal);
+    try {
+      if (change === 'etag') version = '"second"';
+      if (change === 'disappearance') version = undefined;
+      if (change === 'timestamp') modified = 'Tue, 02 Jan 2024 12:00:00 GMT';
+      if (change === 'size') total++;
+      const read = async (name: string) => archive.entries.get(name)!.getData(new zip.Uint8ArrayWriter(), { signal, checkSignature: true });
+      await assert.rejects(read('chapter.xhtml'), /changed during range read/);
+      assert.equal((await lastBody!.getReader().read()).done, true);
+      const before = requests.length;
+      await assert.rejects(read('last.xhtml'), /changed during range read/);
+      assert.equal(requests.length, before, 'The old archive cannot read cached chapters or request further bytes');
+      assert.equal(signal.aborted, false);
+    } finally { await archive.close(); total = bytes.length; }
+    const reopened = await openBookZip(book, signal);
+    try {
+      const data = await reopened.entries.get('last.xhtml')!.getData(new zip.Uint8ArrayWriter(), { signal, checkSignature: true });
+      assert.equal(new TextDecoder().decode(data), text);
+    } finally { await reopened.close(); }
   }
   for (const invalid of invalidRanges) {
     mode = invalid;

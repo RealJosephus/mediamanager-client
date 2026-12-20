@@ -1,5 +1,5 @@
 import type { BookState, ReadingPhase } from '@mediamanager/app-state/reading';
-import { Reader, HttpReader, Uint8ArrayReader, ZipReader, type CreateReadableOptions, type FileEntry } from '@zip.js/zip.js/external';
+import { Reader, HttpReader, Uint8ArrayReader, ZipReader, type CreateReadableOptions, type FileEntry, type HttpOptions } from '@zip.js/zip.js/external';
 import type { SourceBookManifest } from '@mediamanager/plugin-sdk';
 
 export const maxPageBytes = 64 * 1024 * 1024;
@@ -85,16 +85,26 @@ async function probeLength(request: (signal: AbortSignal) => Promise<Response>, 
 // 65,535-byte comment. Reuse those bytes for the directory, local headers and
 // compressed entries. In particular, a small EPUB chapter can otherwise make
 // several trips through the native HTTP bridge for bytes we already have.
-class ArchiveHttpReader extends HttpReader {
+class BookHttpReader extends HttpReader {
+  private readonly lifetime: AbortSignal;
+  private readonly cacheTail: boolean;
   private tail?: Uint8Array;
 
+  constructor(url: string, lifetime: AbortSignal, cacheTail: boolean, options: HttpOptions) {
+    super(url, options);
+    this.lifetime = lifetime;
+    this.cacheTail = cacheTail;
+  }
+
   async readUint8Array(offset: number, length: number) {
+    this.lifetime.throwIfAborted();
     if (this.tail && offset >= this.size - this.tail.length) {
       const start = offset - (this.size - this.tail.length);
       return this.tail.slice(start, start + length);
     }
     const data = await super.readUint8Array(offset, length);
-    if (data.length && data.length <= 22 + 65535 && offset + data.length === this.size) {
+    this.lifetime.throwIfAborted();
+    if (this.cacheTail && data.length && data.length <= 22 + 65535 && offset + data.length === this.size) {
       // Consumers may transfer or mutate the returned array.
       this.tail = data.slice();
     }
@@ -102,6 +112,7 @@ class ArchiveHttpReader extends HttpReader {
   }
 
   createReadable(options: CreateReadableOptions = {}) {
+    this.lifetime.throwIfAborted();
     const offset = options.offset ?? 0;
     if (this.tail && offset >= this.size - this.tail.length) {
       return new Uint8ArrayReader(this.tail).createReadable({ ...options, offset: offset - (this.size - this.tail.length) });
@@ -110,25 +121,32 @@ class ArchiveHttpReader extends HttpReader {
   }
 }
 
-function validBookRange(response: Response, range: string) {
+function bookRangeSize(response: Response, range: string): number | undefined {
   const bounds = /^bytes=(\d+)-(\d+)$/.exec(range);
-  if (!bounds) return false;
+  if (!bounds) throw new Error('Invalid book range');
   const start = Number(bounds[1]), end = Number(bounds[2]);
   const length = response.headers.get('Content-Length');
-  if (length !== null && Number(length) !== end - start + 1) return false;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start
+    || (length !== null && Number(length) !== end - start + 1)) throw new Error('Invalid book range');
   const extent = response.headers.get('Content-Range');
-  if (extent === null) return response.type === 'cors' && length !== null;
-  const match = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(extent.trim());
-  if (!match || Number(match[1]) !== start || Number(match[2]) !== end) return false;
-  return match[3] === '*' || (Number.isSafeInteger(Number(match[3])) && Number(match[3]) > end);
+  if (extent === null && response.type === 'cors' && length !== null) return;
+  const match = extent && /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(extent.trim());
+  if (!match || Number(match[1]) !== start || Number(match[2]) !== end) throw new Error('Invalid book range');
+  if (match[3] === '*') return;
+  const size = Number(match[3]);
+  if (!Number.isSafeInteger(size) || size <= end) throw new Error('Invalid book range');
+  return size;
 }
 
 export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
   if (book.bytes) return new FileReader(book.bytes, signal);
   const fetchRange = book.fetchRange ?? fetchBook;
-  const RemoteReader = book.format === 'pdf' ? HttpReader : ArchiveHttpReader;
+  const changed = new AbortController();
+  const lifetime = AbortSignal.any([signal, changed.signal]);
+  let total: number | undefined;
+  let version: string | null = null;
   let probing = true;
-  return new RemoteReader(bookUrl(book.url), {
+  return new BookHttpReader(bookUrl(book.url), lifetime, book.format !== 'pdf', {
     maximumRangeSize: 8 * 1024 * 1024, forceRangeRequests: true,
     async fetch(url, init) {
       // zip.js requests the length separately when CORS hides Content-Range. The original-file routes
@@ -140,7 +158,7 @@ export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
       if (!range) throw new Error('This book requires byte-range support');
       const request = (owner: AbortSignal) => fetchRange(url, owner, { ...init, method: 'GET', headers });
       const probe = sizeOnly || probing;
-      const response = await (probe ? probeLength(request, signal) : request(signal));
+      const response = await (probe ? probeLength(request, lifetime) : request(lifetime));
       probing = false;
       // With separate size and end-record requests, zip.js uses only the
       // headers of the initial one-byte probe. Release its body on native too.
@@ -149,12 +167,24 @@ export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
         if (response.status === 200) throw new BookRangeUnavailable('The server did not return a book range');
         throw new Error('Book range request failed with HTTP ' + response.status);
       }
-      if (sizeOnly) {
-        const length = Number(response.headers.get('Content-Length'));
-        if (!Number.isSafeInteger(length) || length < 1) throw new Error('Missing book length');
-      } else if (!validBookRange(response, range)) {
+      try {
+        lifetime.throwIfAborted();
+        const size = sizeOnly ? Number(response.headers.get('Content-Length')) : bookRangeSize(response, range);
+        if (sizeOnly && (!size || !Number.isSafeInteger(size) || size < 1)) throw new Error('Missing book length');
+        // zip.js compares validators when present on both responses. Also
+        // reject a lost validator and invalidate cached entries on change.
+        const tag = response.headers.get('ETag');
+        const current = tag && !tag.startsWith('W/') ? tag : response.headers.get('Last-Modified') ?? tag;
+        if ((version && current !== version) || (total !== undefined && size !== undefined && size !== total)) {
+          const error = new Error('Book changed during range read');
+          changed.abort(error);
+          throw error;
+        }
+        version ??= current;
+        total ??= size;
+      } catch (error) {
         if (!probe) void response.body?.cancel().catch(() => undefined);
-        throw new Error('Invalid book range');
+        throw error;
       }
       return response;
     },
