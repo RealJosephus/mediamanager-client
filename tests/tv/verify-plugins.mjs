@@ -61,6 +61,10 @@ const user = '1'.repeat(32), movie = '2'.repeat(32), group = '3'.repeat(32), pla
 const channel = '5'.repeat(32);
 const installStarted = Promise.withResolvers(), installCancelled = Promise.withResolvers();
 const attempt = '6'.repeat(32);
+const schedule = '7'.repeat(32);
+const scheduleTag = '"' + 'd'.repeat(64) + '"';
+const originalTriggers = '[{"Type":"IntervalTrigger","IntervalTicks":9223372036854775807,"MaxRuntimeTicks":-9223372036854775808}]';
+let triggers = originalTriggers;
 const binary = Uint8Array.from({ length: 192 * 1024 + 19 }, (_, i) => i % 251);
 let address, pollMode = 'waiting', stallStarted, stallClosed, negotiation;
 const server = createServer(async (req, res) => {
@@ -132,6 +136,16 @@ const server = createServer(async (req, res) => {
   if (route === 'Auth/Keys' || route === 'Users') {
     if (!req.headers.authorization?.includes('Token="admin-test-key"')) return json({}, 403);
     return json(route === 'Users' ? [{ Id: user, Name: 'Viewer' }] : { Items: [] });
+  }
+  if (route === 'ScheduledTasks/' + schedule || route === 'ScheduledTasks/' + schedule + '/Triggers') {
+    if (!req.headers.authorization?.includes('Token="admin-test-key"')) return json({}, 403);
+    if (route.endsWith('/Triggers')) {
+      assert.equal(req.method, 'POST');
+      triggers = body.toString('utf8');
+      return res.writeHead(204).end();
+    }
+    return res.writeHead(200, { 'Content-Type': 'application/json', ETag: scheduleTag })
+      .end('{"Id":"' + schedule + '","Name":"Refresh","State":"Idle","Triggers":' + triggers + '}');
   }
   if (route === 'Connect/Exchange') return json({ LocalUserId: user, AccessToken: 'local-token' });
   if (route === 'Users/' + user || route === 'Users/Me') return json({ ...login.User,
@@ -246,6 +260,23 @@ try {
     assert.equal(connected.accountKind, 'admin-api-key');
     assert.equal(connected.playable, false);
     assert.equal((await connected.loadAdminState('users')).pages[0].label, 'Viewer');
+    const task = await connected.loadAdminState('task:' + schedule);
+    assert.equal(task.values['trigger:0:interval'], '256204778:48:05.4775807');
+    assert.equal(task.values['trigger:0:limit'], '-256204778:48:05.4775808');
+    assert.deepEqual(Object.keys(task.baselineSnapshot).sort(), ['page', 'revision']);
+    const submitted = await connected.performAdminAction('setTrigger:new', {
+      'trigger:new:type': 'StartupTrigger', 'trigger:new:limit': '256204778:48:05.4775806',
+    }, task.baselineSnapshot);
+    assert.equal(submitted.outcome, 'completed');
+    const write = calls.findLast(call => call.path.endsWith('/' + schedule + '/Triggers'));
+    assert.equal(write.headers['if-match'], pluginId === 'source-mediamanager' ? scheduleTag : undefined);
+    assert.match(triggers, /"IntervalTicks":9223372036854775807,"MaxRuntimeTicks":-9223372036854775808/);
+    assert.match(triggers, /"MaxRuntimeTicks":9223372036854775806/);
+    const reread = await connected.loadAdminState('task:' + schedule);
+    assert.equal(reread.values['trigger:1:limit'], '256204778:48:05.4775806');
+    assert.equal(reread.actionDraftKeys['trigger:0:limit'], task.actionDraftKeys['trigger:0:limit']);
+    await connected.performAdminAction('removeTrigger:1', {}, reread.baselineSnapshot);
+    assert.equal(triggers, originalTriggers);
     if (pluginId === 'source-mediamanager') {
       const detail = await connected.loadAdminState('package:' + movie);
       const controller = new AbortController();
