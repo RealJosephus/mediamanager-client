@@ -31,9 +31,9 @@ function partition(schema: UiSchemaDocument, advanced: boolean) {
   })).filter(section => section.fields.length) };
 }
 
-export function ServerLogin({ plugins, locale, renewing, connected, busy, error, challenge, allowCode, clearError,
+export function ServerLogin({ plugins, locale, renewing, adding, busy, error, challenge, allowCode, clearError,
   detect, connect }: {
-  plugins: Plugin[]; locale: string; renewing?: ProfileRenewal; connected: boolean; busy: boolean;
+  plugins: Plugin[]; locale: string; renewing?: ProfileRenewal; adding: boolean; busy: boolean;
   error?: MessageKey; challenge?: ReactNode; allowCode: boolean; clearError(): void;
   detect(address: string): Promise<Match | undefined>; connect(request: ConnectSlotRequest, code: boolean): void;
 }) {
@@ -235,7 +235,7 @@ export function ServerLogin({ plugins, locale, renewing, connected, busy, error,
     {failure && <p role="alert" className="login-error"><Icon name="warning" size={17} />{failure}</p>}
     <div className="login-actions">
       <button className="primary" disabled={locked}>{locked ? <span role="status">{t(waiting ? 'library:detecting' : 'library:connecting')}</span>
-        : t(renewing ? 'home:reconnect' : connected ? 'library:addSource' : 'library:signIn')}</button>
+        : t(renewing ? 'home:reconnect' : adding ? 'library:addSource' : 'library:signIn')}</button>
       {allowCode && plugin.capabilities.includes('deviceSignIn') && <button type="button" className="secondary"
         disabled={locked} onClick={() => void submit(true)}>{t('library:deviceSignIn')}</button>}
     </div>

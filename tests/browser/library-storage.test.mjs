@@ -96,17 +96,30 @@ for (const [engine, secure, backend] of [
       assert.equal(await page.evaluate(() => isSecureContext), secure);
     }
     const pages = await Promise.all([context.newPage(), context.newPage()]);
-    await Promise.all(pages.map(openLibrary));
-    await Promise.all(pages.map(page => page.getByRole('button', { name: 'Media library', exact: true }).click()));
-    await Promise.all(pages.map(async (page, index) => {
+    // Keep an unfinished draft open during both concurrent sign-ins.
+    const draft = persistent ? await context.newPage() : undefined;
+    const forms = draft ? [...pages, draft] : pages;
+    await Promise.all(forms.map(openLibrary));
+    await Promise.all(forms.map(page => page.getByRole('button', { name: 'Media library', exact: true }).click()));
+    await Promise.all(forms.map(async (page, index) => {
       await page.getByLabel('Server URL').fill(`${origin}/media`);
-      await page.getByLabel('Username').fill(index === 0 ? 'Alice' : 'Bob');
+      await page.getByLabel('Username').fill(['Alice', 'Bob', 'Draft'][index]);
       await page.getByLabel('Password').fill('library-fixture-password');
     }));
     await Promise.all(pages.map(page => page.getByRole('button', { name: 'Sign in', exact: true }).click()));
     await Promise.all(pages.map(page => librarySettings(page).waitFor()));
     assert.equal(signIns.length, 2);
     assert.equal(new Set(signIns.map(item => item.deviceId)).size, 2);
+    if (draft) {
+      await draft.bringToFront();
+      await draft.locator('[aria-description="Sources (2)"]').waitFor({ state: 'attached' });
+      assert.equal(await draft.getByLabel('Username').inputValue(), 'Draft');
+      assert.ok(await draft.getByLabel('Password').evaluate(field => field.matches(':focus') && !!field.value));
+      await draft.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+      await draft.keyboard.press('Escape');
+      await librarySettings(draft, 2).waitFor();
+      await draft.close();
+    }
     const chooseQuality = page => page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Network and quality' }).click();
     const profile = 'Video on cellular or metered networks ';
     await librarySettings(pages[0]).click();

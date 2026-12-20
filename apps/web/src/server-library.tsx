@@ -142,15 +142,16 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const [preferredSlotId, setPreferredSlotId] = useState<string>();
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [locks, setLocks] = useState<Pick<ConnectionOverview, 'locked' | 'protectedSlots'>>({});
-  const [renewing, setRenewing] = useState<ProfileRenewal>();
+  // Another tab can connect or disconnect while this form still owns an unfinished draft.
+  const [connection, setConnection] = useState<{ adding: boolean; renewing?: ProfileRenewal }>();
+  const connecting = !!connection;
+  const renewing = connection?.renewing;
   const [notice, setNotice] = useState('');
-  const [showForm, setShowForm] = useState(!!connectOnEntry);
   const pluginTrigger = useRef<HTMLButtonElement>(null);
   const connectionBack = useRef<HTMLButtonElement>(null);
   const pluginPage = useRef(false);
   const [revision, setRevision] = useState(0);
   const [autoplay, setAutoplay] = useState(false);
-  const [addingSource, setAddingSource] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [startHubOpen, setStartHubOpen] = useState(false);
   const lastStartHubSignal = useRef(openStartHub ?? 0);
@@ -204,10 +205,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const [detailRetry, setDetailRetry] = useState<() => void>();
   const [paging, setPaging] = useState<{ action: PageAction; issue?: LibraryMessage }>();
   useLayoutEffect(() => {
-    if (showForm && pluginsPanelOpen) connectionBack.current?.focus({ preventScroll: true });
+    if (connecting && pluginsPanelOpen) connectionBack.current?.focus({ preventScroll: true });
     else if (pluginPage.current && !busy) pluginTrigger.current?.focus({ preventScroll: true });
-    pluginPage.current = showForm && (pluginsPanelOpen || pluginPage.current && busy);
-  }, [showForm, pluginsPanelOpen, busy]);
+    pluginPage.current = connecting && (pluginsPanelOpen || pluginPage.current && busy);
+  }, [connecting, pluginsPanelOpen, busy]);
   const [restored, setRestored] = useState(false);
   const [visible, setVisible] = useState(() => document.visibilityState === 'visible');
   const [invalidated, setInvalidated] = useState<ReadonlyMap<string, { cardsOnly: boolean }>>(() => new Map());
@@ -229,10 +230,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const connected = slots.length > 0;
   // Keep the hub and its controls mounted under a local book, including before sign-in.
   const keepLibrary = foreground || retainForReader || connected || standaloneSearch || !!shell.workspaceMenu;
-  const canSearchHere = !connected && !showForm && !busy &&
+  const canSearchHere = !connected && !connecting && !busy &&
     (!!localItems?.length || !!shell.workspaces?.some(item => item.enabled && item.manifest.mediaLinks?.length));
   useEffect(() => {
-    if (connected || showForm) setStandaloneSearch(false);
+    if (connected || connecting) setStandaloneSearch(false);
     if (!foreground || !canSearchHere) return;
     function shortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey || document.querySelector('dialog[open]') ||
@@ -245,14 +246,14 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     }
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [foreground, connected, showForm, canSearchHere, standaloneSearch]);
-  useEffect(() => {
-    if (foreground && connectOnEntry && !connected) setShowForm(true);
+  }, [foreground, connected, connecting, canSearchHere, standaloneSearch]);
+  useLayoutEffect(() => {
+    if (foreground && restored && connectOnEntry && !connected) setConnection({ adding: false });
     if (!foreground) {
       setAutoplay(false);
       setMusicOpen(false);
     }
-  }, [foreground, connectOnEntry]);
+  }, [foreground, connectOnEntry, restored]);
   const activeSlot = slots.find(slot => slot.slotId === activeSlotId) ?? slots.find(slot => slot.playable) ?? slots[0];
   const adminSlot = slots.find(slot => slot.slotId === adminSlotId && !unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin'));
   const origin = source.current;
@@ -308,6 +309,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     setLocalResult(value => downloads.some(slot => slot.slotId === value?.item.slotId) ? value : undefined);
     setLocks({ locked: saved.locked, protectedSlots: saved.protectedSlots });
     setSlots(saved.slots);
+    setConnection(current => current?.renewing && !saved.slots.some(slot => slot.slotId === current.renewing?.slotId)
+      ? undefined : current);
     setPreferredSlotId(saved.preferredSlotId);
     setUnavailable(saved.unavailable);
     setActiveSlotId(saved.activeSlotId);
@@ -522,23 +525,25 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     const catalog = plugins.find(item => item.directDiscovery && item.id === slot.pluginId);
     if (catalog) { editCatalog(catalog, slot); return; }
     if (!enabledPlugins.some(item => item.id === slot.pluginId)) return;
-    setError(undefined);
-    setRenewing(slot);
-    setAddingSource(true);
+    resetForm({ adding: true, renewing: slot });
   }
 
-  function resetForm() {
-    setRenewing(undefined);
+  function resetForm(next?: typeof connection) {
+    setConnection(next);
     setPluginsPanelOpen(false);
     setError(undefined);
+  }
+
+  function addSource() {
+    resetForm({ adding: connected });
   }
 
   function reset() {
     sync.hide();
     leaveSubpage();
-    setSlots([]); setLocks({}); setActiveSlotId(undefined); setMergedMode(false); setAddingSource(false); setSourcesOpen(false);
+    setSlots([]); setLocks({}); setActiveSlotId(undefined); setMergedMode(false); setSourcesOpen(false);
     setStartHubOpen(false);
-    setShowForm(false); setUnavailable([]); setPreferredSlotId(undefined); setNotice('');
+    setUnavailable([]); setPreferredSlotId(undefined); setNotice('');
     setSection('home'); setPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined); setMergedPage(undefined);
     clearDetail(); setCredits(undefined);
     setBook(undefined); setBookPage(undefined); setBookDraft(''); setBookSearch('');
@@ -575,7 +580,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       if (catalogOptions) {
         setError(code === 'address' ? 'library:addressError' : code === 'unauthorized' ? 'library:discoveryKeyInvalid'
           : code === 'language' ? 'library:discoveryLanguageInvalid' : code === 'forbidden' ? 'library:forbidden' : 'library:requestError');
-      } else if (code === 'unauthorized' && connected && !addingSource) {
+      } else if (code === 'unauthorized' && connected && !connecting) {
         setSourcesOpen(true);
         setPaging(undefined);
         setError('library:expired');
@@ -636,9 +641,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       if (!result) return;
       const { created, list } = result;
       resetForm();
-      setShowForm(false);
       setStartHubOpen(false);
-      setAddingSource(false);
       setSourcesOpen(created.isApiKeyAdmin);
       applyOverview(list);
       setRevision(value => value + 1);
@@ -663,7 +666,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     }, ([list, providers]) => {
       setCatalogOptions(undefined);
       if (settings) setCatalogRevision(value => value + 1);
-      resetForm(); setShowForm(false); setAddingSource(false); setSourcesOpen(false); setStandaloneSearch(false);
+      resetForm(); setSourcesOpen(false); setStandaloneSearch(false);
       setPlugins(providers); applyOverview(list); returnHome();
     });
   }
@@ -1139,7 +1142,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const noVideoResults = videoList?.entries.length === 0 && !(showMergedList && mergedPage?.warnings.length);
 
   const pluginTogglePanel = plugins.length > 0 && <section className="mm-settings-card plugin-panel" aria-label={t('library:installedPlugins')}>
-    {!showForm && <h4>{t('library:installedPlugins')}</h4>}
+    {!connecting && <h4>{t('library:installedPlugins')}</h4>}
     {source.current && <InstalledPlugins source={source.current} plugins={plugins} busy={busy} toggle={togglePlugin} configure={editCatalog} />}
   </section>;
 
@@ -1172,7 +1175,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     {!pluginsPanelOpen && plugins.filter(plugin => !plugin.directDiscovery).map(plugin => <button key={plugin.id} type="button" className="secondary"
       disabled={busy} onClick={() => togglePlugin(plugin.id, true)}>{plugin.name}</button>)}
   </div> : <ServerLogin key={JSON.stringify([renewing?.slotId, enabledPlugins.map(p => p.id)])}
-    plugins={enabledPlugins} locale={locale} renewing={renewing} connected={connected} busy={busy} challenge={codePanel}
+    plugins={enabledPlugins} locale={locale} renewing={renewing} adding={!!connection?.adding} busy={busy} challenge={codePanel}
     error={error} clearError={() => setError(undefined)}
     allowCode={!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId))}
     detect={url => source.current!.call('detectSource', url)} connect={connectSource} />;
@@ -1223,7 +1226,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     {shell.workspaceMenu && createPortal(<ScopeMenu {...capsuleProps} {...shell.workspaceMenu}
       inStartHub={false} activeSlotId={undefined} mergedMode={false}
       onStartHub={connected ? capsuleProps.onStartHub : showStart}
-      onAddSource={connected ? capsuleProps.onAddSource : () => setShowForm(true)} />, document.body)}
+      onAddSource={addSource} />, document.body)}
     {ordering && createPortal(<SourceOrder slots={slots} preferred={preferredSlotId} busy={busy}
       error={error && t(error)} move={reorderSlot} close={() => setOrdering(false)} />, document.body)}
     </>;
@@ -1442,32 +1445,29 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     onLocalMedia: files,
     onSelectScope: selectCapsuleScope,
     onOrderSources: () => { setError(undefined); setOrdering(true); },
-    onAddSource: () => { resetForm(); setAddingSource(true); },
+    onAddSource: addSource,
   };
-  function openSettings() { setSourcesOpen(true); setAddingSource(false); resetForm(); }
+  function openSettings() { setSourcesOpen(true); resetForm(); }
   function showStart() {
     if (busy) return;
     setStandaloneSearch(false);
-    setShowForm(false);
-    setPluginsPanelOpen(false);
     resetForm();
     window.scrollTo(0, 0);
   }
   const atStart = !standaloneSearch;
-  const connecting = connected ? addingSource : showForm;
   const connectionTitle = t(pluginsPanelOpen ? 'library:installedPlugins' : renewing ? 'home:reconnect' : 'library:addSource');
   function closeConnection() {
     if (challenge) { deviceSignIn.cancel(); return; }
     if (pluginsPanelOpen) { setPluginsPanelOpen(false); return; }
     if (busy) return;
-    setShowForm(false); setAddingSource(false); resetForm();
+    resetForm();
   }
   return withMusic(<section className={'server-library' + (connected && !covered ? ' catalog-shell' : !connected ? ' start-shell' : '')} data-subpage={subpage} aria-busy={busy}>
     {!connected && <div className={atStart ? 'mm-start-hub' : 'mm-start-page'}
       aria-hidden={connecting || sourcesOpen || undefined} inert={connecting || sourcesOpen}>
       <header className="mm-topbar start-bar">
         <BrandScopeCapsule scopeLabel={t('home:start')} inStartHub={atStart} onStartHub={showStart} discoveryLinks={discoveryLinks}
-          onLocalMedia={files} onAddSource={!busy && atStart ? () => setShowForm(true) : undefined} />
+          onLocalMedia={files} onAddSource={!busy && atStart ? addSource : undefined} />
         <nav aria-label={t('home:navigation')} onKeyDown={moveAlongRow}>
           {files && !atStart && (
             <button className="mm-pill-btn" aria-label={t('player:localPlayback')} title={t('player:localPlayback')} onClick={files}>
@@ -1498,7 +1498,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           slots={slots}
           preferredSlotId={preferredSlotId}
           pluginsPanel={!connecting && pluginsPanelOpen ? pluginTogglePanel : undefined}
-          onConnect={() => { resetForm(); setShowForm(true); }}
+          onConnect={addSource}
           onTogglePlugins={() => setPluginsPanelOpen(open => !open)}
           onSelectScope={selectCapsuleScope}
           onLocalMedia={files}
@@ -1744,12 +1744,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         busy={busy}
         error={connecting ? undefined : error}
         playback={playback}
-        onClose={() => { setSourcesOpen(false); setAddingSource(false); resetForm(); }}
-        onStartAddSource={() => {
-          resetForm();
-          if (connected) setAddingSource(true);
-          else setShowForm(true);
-        }}
+        onClose={() => { setSourcesOpen(false); resetForm(); }}
+        onStartAddSource={addSource}
         onSignOut={() => setRemoval('all')}
         onChangeScope={changeScope}
         onOpenSyncPlay={slotId => { setSourcesOpen(false); sync.open(slotId); }}
@@ -1768,7 +1764,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     )}
     {!covered && connecting && <Modal title={connectionTitle} className="mm-connect-wizard" dismissOnBackdrop onCancel={closeConnection}
       navigation={{ icon: 'back', buttonRef: connectionBack, disabled: busy && !challenge && !pluginsPanelOpen,
-        actions: !connected && !challenge && !pluginsPanelOpen && <button type="button" ref={pluginTrigger} className="secondary" disabled={busy}
+        actions: !connection.adding && !challenge && !pluginsPanelOpen && <button type="button" ref={pluginTrigger} className="secondary" disabled={busy}
           onClick={() => setPluginsPanelOpen(true)}>{t('library:managePlugins')}</button> }}>
       <div className="connection-body">
         {pluginsPanelOpen && pluginTogglePanel}
