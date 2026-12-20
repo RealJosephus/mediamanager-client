@@ -588,7 +588,7 @@ test('key administration keeps bearer tokens inside the session until confirmed 
 test('overview checks a declared root and edits only its rules without requesting storage credentials', async () => {
   const config = { ServerName: 'Home', CertificatePassword: 'private-password', PluginRepositories: [{ Url: 'private-url' }] };
   const mount = { path: '/films', instanceId: id, available: true, caseSensitive: false, writes: ['create', 'replace'],
-    streamDelivery: [], config: { password: 'private-storage' } };
+    streamDelivery: [] as { pathPrefix: string; mode: string }[], config: { password: 'private-storage' } };
   const storage = { revision: 'first', mounts: [mount, { ...mount, path: '/offline', available: false }] };
   const calls: string[] = [];
   const request = async (path: string, init?: { method?: string; body?: unknown }) => {
@@ -603,7 +603,7 @@ test('overview checks a declared root and edits only its rules without requestin
     assert.deepEqual(body, { revision: 'first', mounts: [{ path: '/films', streamDelivery: [{ pathPrefix: '/live', mode: 'server' }] }] });
     if (body.revision !== storage.revision) throw Object.assign(Error('request'), { status: 409 });
     storage.revision = 'second';
-    mount.streamDelivery = body.mounts[0].streamDelivery;
+    mount.streamDelivery = body.mounts[0]!.streamDelivery;
     return Response.json(storage);
   };
   const session = adminOperations(request, address, { extension: storageAdmin(request), backups: 'none' });
