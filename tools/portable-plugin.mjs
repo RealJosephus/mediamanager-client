@@ -35,8 +35,7 @@ async function dependencies(directory, entry) {
     if (await realpath(path) !== path) throw Error('Plugin dependency cannot be a symbolic link: ' + path);
     const local = inside(directory, path) && /\.(?:m?js|json)$/i.test(path);
     const shared = standard && dirname(path) === packages && path.endsWith('.mjs');
-    const version = standard && path === resolve(root, 'package.json');
-    if (!local && !shared && !version && !(inside(sdk, path) && path.endsWith('.ts'))) {
+    if (!local && !shared && !(inside(sdk, path) && path.endsWith('.ts'))) {
       throw Error('Plugin dependency outside its package: ' + path);
     }
     inputs.add(path);

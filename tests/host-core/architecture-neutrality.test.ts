@@ -71,7 +71,8 @@ test('host packages and apps remain strictly protocol-neutral with zero hardcode
 const FORBIDDEN_PLUGIN_HOST_IMPORT = /(?:^|['"`(])(?:\.\.\/)+(?:apps\/|(?:packages\/)?(?:host-core|sqlite-engine|app-state|design-tokens|i18n|libmedia-custom)\b)|['"`]@mediamanager\/(?:host-core|sqlite-engine|app-state|design-tokens|i18n|libmedia-custom)\b|(?:^|['"`(])packages\/(?:host-core|sqlite-engine|app-state|design-tokens|i18n|libmedia-custom)\b/i;
 
 function checkPluginCodeIsolation(code: string): boolean {
-  return !FORBIDDEN_PLUGIN_HOST_IMPORT.test(code) && !/(?:^|['"`(/])apps\//.test(code);
+  return !FORBIDDEN_PLUGIN_HOST_IMPORT.test(code) && !/(?:^|['"`(/])apps\//.test(code)
+    && !/['"`](?:\.\.\/)+package\.json['"`]/.test(code);
 }
 
 test('all plugins under packages/plugins respect strict portability, isolation, and default-OFF safety boundaries', async () => {
@@ -128,6 +129,7 @@ test('architecture guard rejects malformed manifests, unsafe schemes, CSS withou
   assert.equal(checkPluginCodeIsolation("import { x } from '../../app-state/src/index.ts';"), false);
   assert.equal(checkPluginCodeIsolation("import { x } from '@mediamanager/host-core';"), false);
   assert.equal(checkPluginCodeIsolation("import { x } from '../../apps/web/src/library-hub.ts';"), false);
+  assert.equal(checkPluginCodeIsolation("import client from '../../package.json' with { type: 'json' };"), false);
   assert.equal(checkPluginCodeIsolation("import { x } from 'packages/sqlite-engine/src/index.ts';"), false);
   assert.equal(checkPluginCodeIsolation("export async function connectSource(values, ctx) { return { playable: true }; }"), true);
 

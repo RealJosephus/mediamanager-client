@@ -33,6 +33,9 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
       deviceId: 'player', appVersion: '1.2.3', fetch: async (url: string, init: RequestInit) => {
         const target = new URL(url);
         if (target.pathname.endsWith('/PlaybackInfo')) {
+          const headers = new Headers(init.headers);
+          const identity = headers.get('X-Emby-Authorization') ?? headers.get('Authorization') ?? '';
+          assert.ok(identity.includes(plans.length < 4 ? 'Version="3.4.5"' : 'Version="1.2.3"'), id);
           const plan = JSON.parse(String(init.body)), query = target.searchParams;
           const direct = (plan.EnableDirectPlay ?? (query.get('EnableDirectPlay') === 'true')) as boolean;
           plans.push({ direct, rate: plan.DeviceProfile.MaxStreamingBitrate,
@@ -51,7 +54,8 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
           User: { Id: '1'.repeat(32), Name: 'Reader', Policy: { SyncPlayAccess: 'None', EnableVideoPlaybackTranscoding: allowed } } });
       } };
     const first = await provider.connectSource({ address: 'https://test.invalid/media', username: 'Reader', password: '' }, context);
-    const restored = await provider.restoreSource(context);
+    // A session restored by another build takes its identity from that caller.
+    const restored = await provider.restoreSource({ ...context, appVersion: '3.4.5' });
     assert.equal(first.serverId, 'library');
     assert.equal(restored.userId, first.userId);
     assert.equal(restored.accountKind, 'user');

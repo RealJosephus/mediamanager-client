@@ -150,7 +150,7 @@ test('source-jellyfin identifies MediaManager and reports playback to its server
   assert.ok(address && typeof address === 'object');
 
   const jf = await connectJellyfin({
-    address: `http://127.0.0.1:${address.port}`, username: 'JF User', password: 'pw', deviceId, clientVersion: '1.2.3',
+    address: `http://127.0.0.1:${address.port}`, username: 'JF User', password: 'pw', deviceId, version: '1.2.3',
   });
   try {
     const page = await jf.browse('Movie', '', 0);
@@ -232,7 +232,7 @@ test('source-emby authenticates API calls with headers and redirected direct pla
   assert.ok(address && typeof address === 'object');
 
   const emby = await connectEmby({
-    address: `http://127.0.0.1:${address.port}`, username: 'Emby Viewer', password: 'pw', deviceId: 'dev-emby', clientVersion: '2.1.0',
+    address: `http://127.0.0.1:${address.port}`, username: 'Emby Viewer', password: 'pw', deviceId: 'dev-emby', version: '2.1.0',
   });
   try {
     const page = await emby.browse('Movie', '', 0);
@@ -266,7 +266,7 @@ test('source-emby authenticates API calls with headers and redirected direct pla
 for (const code of ['PlanLimitExceeded', 'RateLimitExceeded']) test('Emby ' + code + ' stops before any media read, proxy ticket or session report', async () => {
   const calls: string[] = [];
   const emby = await connectEmby({
-    address: 'https://library.example', username: 'viewer', password: '', deviceId: 'player',
+    address: 'https://library.example', username: 'viewer', password: '', deviceId: 'player', version: '1.0.0',
     async transport(input, init) {
       const { pathname } = new URL(String(input));
       calls.push((init?.method ?? 'GET') + ' ' + pathname);
@@ -293,7 +293,7 @@ for (const code of ['PlanLimitExceeded', 'RateLimitExceeded']) test('Emby ' + co
 test('Emby closes the allocated tuner when live opening returns a playback limit', async () => {
   const calls: string[] = [];
   const client = await connectEmby({
-    address: 'https://library.example', username: 'viewer', password: '', deviceId: 'player',
+    address: 'https://library.example', username: 'viewer', password: '', deviceId: 'player', version: '1.0.0',
     async transport(input) {
       const { pathname, searchParams } = new URL(String(input));
       calls.push(pathname);

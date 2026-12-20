@@ -1,10 +1,9 @@
 // @ts-check
-import client from '../../package.json' with { type: 'json' };
-
 export const clientName = 'MediaManager';
 
-/** @param {string} deviceId @param {string} [version] @param {string} [deviceName] @param {string} [name] */
-export function authorizationHeader(deviceId, version = client.version, deviceName = clientName, name = clientName) {
+/** @param {string} deviceId @param {string} version @param {string} [deviceName] @param {string} [name] */
+export function authorizationHeader(deviceId, version, deviceName = clientName, name = clientName) {
+  if (typeof version !== 'string' || !version.trim()) throw new Error('request');
   return 'MediaBrowser Client="' + name + '", Device="' + encodeURIComponent(deviceName) +
     '", DeviceId="' + encodeURIComponent(deviceId) + '", Version="' + encodeURIComponent(version) + '"';
 }

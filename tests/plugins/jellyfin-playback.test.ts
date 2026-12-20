@@ -20,7 +20,7 @@ function segmentLength(body: Record<string, unknown>) {
 async function fixture(sources: object[], listed: object[] = sources) {
   const calls: { url: URL; method: string; body: Record<string, unknown> }[] = [];
   const client = await connectJellyfin({
-    address, username: 'viewer', password: '', deviceId: 'player',
+    address, username: 'viewer', password: '', deviceId: 'player', version: '1.0.0',
     loginSnapshot: { AccessToken: token, User: { Id: 'd'.repeat(32) } },
     transport: async (input, init) => {
       const url = new URL(String(input));

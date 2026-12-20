@@ -17,7 +17,7 @@ const staticQuery = '?Static=true&mediaSourceId=src-1&deviceId=dev-1&api_key=TES
 async function fixture(sources: object[], policy?: { EnablePlaybackRemuxing?: boolean; EnableAudioPlaybackTranscoding?: boolean; EnableVideoPlaybackTranscoding?: boolean }) {
   const calls: { url: URL; method: string; body: Record<string, unknown> }[] = [];
   const client = await connectEmby({
-    address: root, username: 'viewer', password: '', deviceId: 'dev-1',
+    address: root, username: 'viewer', password: '', deviceId: 'dev-1', version: '1.0.0',
     loginSnapshot: { AccessToken: token, User: { Id: 'viewer', Policy: policy } },
     transport: async (input, init) => {
       const url = new URL(String(input));

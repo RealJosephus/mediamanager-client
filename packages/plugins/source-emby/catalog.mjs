@@ -255,11 +255,11 @@ function readThumbnails(data, itemId, version, root, token) {
 
 /**
  * Connect to an Emby server with the user's account.
- * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, clientVersion?: string, clientIdentity?: string, deviceName?: string, transport?: typeof fetch, proxyStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage, locale?: string, restored?: boolean }} input
+ * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, version: string, clientIdentity?: string, deviceName?: string, transport?: typeof fetch, proxyStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage, locale?: string, restored?: boolean }} input
  */
-export async function connectEmby({ address, username, password, deviceId, clientVersion, clientIdentity, deviceName, loginSnapshot, transport = fetch, proxyStorage, locale = 'en-US', restored = false }) {
+export async function connectEmby({ address, username, password, deviceId, version, clientIdentity, deviceName, loginSnapshot, transport = fetch, proxyStorage, locale = 'en-US', restored = false }) {
   const root = embyRoot(address);
-  const authHeader = authorizationHeader(deviceId, clientVersion, deviceName, clientIdentity);
+  const authHeader = authorizationHeader(deviceId, version, deviceName, clientIdentity);
   let token = '';
 
   /** @param {string} path @param {RequestInit} [options] */
@@ -1200,7 +1200,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
   const address = String(values.address ?? '').trim();
   const username = String(values.username ?? '');
   const password = String(values.password ?? '');
-  const client = await connectEmby({ address, username, password, deviceId: context.deviceId, clientVersion: context.nativeApi ? androidClient.version : context.appVersion,
+  const client = await connectEmby({ address, username, password, deviceId: context.deviceId, version: context.nativeApi ? androidClient.version : context.appVersion,
     clientIdentity: context.nativeApi ? androidClient.name : undefined, deviceName: context.nativeApi ? androidClient.device : undefined,
     loginSnapshot, transport: context.fetch,
     proxyStorage: context.storage, locale: context.locale, restored });
