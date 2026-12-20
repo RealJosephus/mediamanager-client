@@ -12,6 +12,7 @@ import { taskSchedule } from './media-browser-schedules.mjs';
 import { libraryAdmin } from './media-browser-libraries.mjs';
 import { liveSourceAdmin } from './media-browser-live.mjs';
 import { packageAdmin } from './media-browser-packages.mjs';
+import { backupAdmin } from './media-browser-backups.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminFormats} AdminFormats */
 /** @typedef {ReturnType<typeof localize> & {timestamp(value: unknown): string, number(value: number, options?: Intl.NumberFormatOptions): string}} Translate */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} AdminState */
@@ -33,16 +34,6 @@ const serverFields = [
   { id: 'EnableMetrics', kind: 'switch', label: 'Expose server metrics', labelKey: 'server:metrics' },
   { id: 'QuickConnectAvailable', kind: 'switch', label: 'Allow device code sign-in', labelKey: 'server:quickConnect' },
 ];
-/** @type {AdminField[]} */
-const backupFields = [
-  { id: 'Database', kind: 'switch', label: 'Database', labelKey: 'server:database' },
-  { id: 'Metadata', kind: 'switch', label: 'Metadata', labelKey: 'server:metadata' },
-  { id: 'Subtitles', kind: 'switch', label: 'Subtitles', labelKey: 'server:subtitles' },
-  { id: 'Trickplay', kind: 'switch', label: 'Timeline previews', labelKey: 'server:trickplay' },
-  { id: 'createBackup', kind: 'danger-action', label: 'Create backup', labelKey: 'server:create',
-    confirmMessage: 'Create a backup with the selected contents?', confirmMessageKey: 'server:confirmCreate' },
-];
-
 const configurationPages = new Map([
   ['server', { label: 'All server settings', labelKey: 'server:all' }],
   ['encoding', { label: 'Transcoding', labelKey: 'server:encoding' }],
@@ -243,12 +234,12 @@ function taskLabel(key) {
 }
 
 /** @param {AdminRequest} request @param {string} root
- * @param {{ extension?: AdminExtension, backups?: 'required' | 'optional' | 'none', packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean,
+ * @param {{ extension?: AdminExtension, packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean,
  *   encodingFields?: readonly AdminField[] }
- *   & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
+ *   & Parameters<typeof backupAdmin>[2] & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
  *   & Parameters<typeof logAdmin>[2] & Parameters<typeof taskSchedule>[2] & Parameters<typeof liveSourceAdmin>[2]} [options] */
 export function adminOperations(request, root, options = {}) {
-  const { extension, backups: backupSupport = 'optional', packages, postDeletes = false } = options;
+  const { extension, packages, postDeletes = false } = options;
   let locale = 'en-US', translate = localize(adminLabels, locale);
   /** @type {AdminFormats} */
   let formats = {};
@@ -276,6 +267,7 @@ export function adminOperations(request, root, options = {}) {
   const system = systemAdmin(tr, request, options);
   const schedule = taskSchedule(tr, request, options);
   const manager = packageAdmin(tr, request, packages);
+  const backup = backupAdmin(tr, request, options);
   const libraries = libraryAdmin(tr, request, settingsSection, postDeletes);
   const live = liveSourceAdmin(tr, request, options);
   // Keep the original wire records on this connection. Bound retention to one
@@ -480,15 +472,8 @@ export function adminOperations(request, root, options = {}) {
     }
     if (page !== undefined) return publish(await loadPage(page, presentation));
     // Older servers do not expose the backup API. Never suppress account or transport errors.
-    const [configuration, extra, backups] = await Promise.all([
-      get('System/Configuration'), extension?.load(),
-      backupSupport === 'none' ? undefined : get('Backup').catch(error => {
-        if (backupSupport === 'optional' && [404, 405, 501].includes(error?.status)) return undefined;
-        throw error;
-      }),
-    ]);
+    const [configuration, extra, backups] = await Promise.all([get('System/Configuration'), extension?.load(), backup.load()]);
     settingsRecord(configuration);
-    if (backups !== undefined && !Array.isArray(backups)) throw new Error('response');
     /** @type {Record<string, unknown>} */
     const values = {};
     const fields = serverFields.filter(field => Object.prototype.hasOwnProperty.call(configuration, field.id));
@@ -501,23 +486,13 @@ export function adminOperations(request, root, options = {}) {
       editableFields.push(...extra.editableFields);
       Object.assign(values, extra.values);
     }
-    if (Array.isArray(backups)) {
-      Object.assign(values, { Database: true, Metadata: false, Subtitles: false, Trickplay: false });
-      sections.push({ id: 'create', title: 'Create a backup', titleKey: 'server:createBackup', fields: backupFields });
-      const filenames = [...new Set(backups.flatMap(entry => typeof entry?.Path === 'string' ? [entry.Path.split(/[\\/]/).pop()] : []))]
-        .filter(name => typeof name === 'string' && /\.zip$/i.test(name));
-      if (filenames.length) {
-        values.archive = filenames[0];
-        sections.push({ id: 'restore', title: 'Restore a backup', titleKey: 'server:restoreBackup', fields: [
-          { id: 'archive', kind: 'select', label: 'Backup archive', labelKey: 'server:archive', options: filenames.map(value => ({ value, label: value })) },
-          { id: 'restoreBackup', kind: 'danger-action', label: 'Restore backup', labelKey: 'server:restore',
-            confirmMessage: 'Replace the selected server data from this backup and reload the server?', confirmMessageKey: 'server:confirmRestore' },
-        ] });
-      }
+    if (backups) {
+      sections.push(...backups.sections);
+      Object.assign(values, backups.values);
     }
     const selected = Object.fromEntries(fields.map(({ id }) => [id, configuration[id]]));
     return { schema: { version: 1, sections }, values, editableFields, pages: settingsPages(locale),
-      baselineSnapshot: { configuration: selected, ...(extra && { storage: extra.baseline }) } };
+      baselineSnapshot: { configuration: selected, ...(extra && { storage: extra.baseline }), ...(backups && { archives: backups.archives }) } };
   }
 
   /** @param {string} page @param {Readonly<Record<string, unknown>>} baseline @param {Readonly<Record<string, unknown>>} changes @param {'form'} [presentation] */
@@ -652,27 +627,7 @@ export function adminOperations(request, root, options = {}) {
         const result = await extension.act(action, baseline.storage);
         if (result) return result;
       }
-      if (backupSupport === 'none') throw new Error('forbidden');
-      const timeoutMs = 15 * 60_000;
-      const create = action === 'createBackup';
-      const archive = values.archive;
-      if (!create && (action !== 'restoreBackup' || typeof archive !== 'string' || !/\.zip$/i.test(archive) || /[\\/]/.test(archive))) {
-        throw new Error('forbidden');
-      }
-      const payload = create ? { Database: values.Database === true, Metadata: values.Metadata === true,
-        Subtitles: values.Subtitles === true, Trickplay: values.Trickplay === true } : { ArchiveFileName: archive };
-      try { await post(create ? 'Backup/Create' : 'Backup/Restore', payload, timeoutMs); }
-      catch (error) {
-        const status = /** @type {{ status?: number }} */ (error)?.status;
-        if (status === 422) return { outcome: 'blocked',
-          messageCode: 'backup.' + (/** @type {{ reason?: string }} */ (error)?.reason || 'invalid_backup'),
-          message: 'The server rejected the backup archive or its storage volume (HTTP 422).' };
-        if (status === 409) return { outcome: 'blocked', messageCode: 'backup.conflict', refresh: true,
-          message: 'The backup conflicts with another operation or a changed source file (HTTP 409).' };
-        throw error;
-      }
-      return { outcome: 'completed', messageCode: create ? 'backup.created' : 'backup.restore_accepted',
-        message: create ? 'Backup created.' : 'Restore accepted. Reloading the server.' };
+      return backup.act(action, values, baseline);
     },
   };
 }

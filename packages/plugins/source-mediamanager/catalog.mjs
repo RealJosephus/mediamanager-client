@@ -14,7 +14,7 @@ const pageSize = 40;
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request */
 function adminCapabilities(request) {
   return /** @type {const} */ ({
-    backups: 'required', linePages: true, listingCatalog: true, extension: storageAdmin(request),
+    backups: 'required', backupRevisions: true, linePages: true, listingCatalog: true, extension: storageAdmin(request),
     packages: { localRepositories: true, bundledRepository: 'mediamanager://plugins/bundled', pinRepository: true, local: nodePackages(request) },
   });
 }

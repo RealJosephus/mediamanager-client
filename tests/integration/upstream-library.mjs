@@ -244,6 +244,25 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.equal(movies.values['options.EnableRealtimeMonitor'], false);
     assert.ok(!movies.editableFields.includes('options.PathInfos'));
     if (kind === 'jellyfin') {
+      if (index.schema.sections.some(section => section.id === 'create')) {
+        await child.test('create a backup and compare the selected archive with its native manifest', async () => {
+          const result = await account.performAdminAction('createBackup',
+            { Database: true, Metadata: false, Subtitles: false, Trickplay: false }, index.baselineSnapshot);
+          assert.equal(result.outcome, 'completed');
+          const state = await account.loadAdminState();
+          assert.ok(validateUiSchema(state.schema).valid);
+          const name = state.values.archive;
+          assert.match(name, /^jellyfin-backup-.*\.zip$/i);
+          const manifest = await (await admin('Backup/Manifest?' + new URLSearchParams({ path: name }))).json();
+          assert.equal(manifest.Options.Database, true);
+          assert.equal(manifest.Options.Metadata, false);
+          assert.ok(state.values['manifest.0'].includes('Server ' + manifest.ServerVersion));
+          assert.ok(state.values['manifest.0'].includes('Backup engine ' + manifest.BackupEngineVersion));
+          assert.ok(state.values['manifest.0'].includes('Database'));
+          assert.deepEqual(state.baselineSnapshot.archives[0], { name, created: manifest.DateCreated,
+            server: manifest.ServerVersion, engine: manifest.BackupEngineVersion, includes: ['Database'] });
+        });
+      } else assert.match(version, /^10\.(9|10)\./);
       const installed = await account.loadAdminState('installed');
       assert.ok(validateUiSchema(installed.schema).valid);
       const repositories = await account.loadAdminState('repositories');

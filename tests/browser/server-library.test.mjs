@@ -532,6 +532,12 @@ test('administrator API keys create backups through the native route and surface
   let pluginConfiguration = { title: 'First title', preserve: 1 };
   let configuration = { PlayDefaultAudioTrack: true, AudioLanguagePreference: 'eng' };
   let allowed = false, creations = 0;
+  const archives = ['new-backup.zip', 'older-backup.zip'].map((name, i) => ({
+    Path: '/private/backups/' + name, ServerVersion: i ? '12.3.4' : '13.0.0', BackupEngineVersion: '1.0.0',
+    DateCreated: '2026-03-0' + (2 - i) + 'T09:30:00Z', ArchiveRevision: String(i).repeat(64),
+    Options: { Database: !i, Metadata: !!i, Subtitles: false, Trickplay: !!i },
+  }));
+  const restoreRequests = [];
   const requests = [];
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -600,10 +606,16 @@ test('administrator API keys create backups through the native route and surface
       case '/System/Configuration': return json(200, { ServerName: 'Backup server' });
       case '/Storage/Status': return json(200, { instances: [], delivery: { revision: 'initial', mounts: [] },
         portableMountContract: { mounts: [{ mountId: 'movies', accessRoot: '/movies', returnPolicy: 'required' }] } });
-      case '/Backup': return json(200, creations ? [{ Path: 'new-backup.zip' }] : []);
+      case '/Backup?includeRevision=true': return json(200, creations ? archives : []);
       case '/Backup/Create':
         if (!allowed) return json(422, {});
-        creations++; return json(200, { Path: 'new-backup.zip' });
+        creations++; return json(200, archives[0]);
+      case '/Backup/Restore': {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        restoreRequests.push(JSON.parse(Buffer.concat(chunks).toString()));
+        return json(409, {});
+      }
       default: return json(404, {});
     }
   }));
@@ -655,6 +667,20 @@ test('administrator API keys create backups through the native route and surface
   await confirm();
   await page.getByText('Backup created.', { exact: true }).waitFor();
   assert.equal(creations, 1);
+  await page.getByRole('button', { name: 'Restore a backup', exact: true }).click();
+  const details = page.locator('.schema-status-card').filter({ hasText: 'Archive details' });
+  await details.filter({ hasText: 'Server 13.0.0' }).waitFor();
+  assert.equal(await details.count(), 1);
+  await page.getByRole('button', { name: /Backup archive/ }).click();
+  await page.getByRole('option', { name: 'older-backup.zip' }).click();
+  await details.filter({ hasText: 'Server 12.3.4' }).waitFor();
+  assert.match(await details.textContent(), /Metadata, Timeline previews/);
+  assert.doesNotMatch(await page.locator('.admin-panel').textContent(), /private|Server 13\.0\.0/);
+  await page.getByRole('button', { name: 'Restore backup', exact: true }).click();
+  assert.equal(restoreRequests.length, 0);
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Restore backup' }).click();
+  await page.getByRole('alert').filter({ hasText: /HTTP 409/ }).waitFor();
+  assert.deepEqual(restoreRequests, [{ ArchiveFileName: 'older-backup.zip', ArchiveRevision: archives[1].ArchiveRevision }]);
   await page.getByRole('button', { name: 'API keys', exact: true }).click();
   await page.getByRole('button', { name: 'Kitchen receiver', exact: true }).click();
   await page.getByRole('button', { name: 'Show API key' }).click();

@@ -652,6 +652,37 @@ test('key administration keeps bearer tokens inside the session until confirmed 
   assert.deepEqual(writes, ['POST Auth/Keys?App=Movies+%26+Music', 'DELETE Auth/Keys/player-secret']);
 });
 
+test('upstream restore submits only the selected filename after checking the latest manifest', async () => {
+  const archive = 'backup & files.zip';
+  const entry = { Path: 'D:\\private\\' + archive, ServerVersion: '10.11.11', BackupEngineVersion: '1.0',
+    DateCreated: '2026-03-01T10:00:00Z', Options: { Database: true, Metadata: false, Subtitles: true, Trickplay: false } };
+  let latest: typeof entry | undefined = entry;
+  const writes: unknown[] = [];
+  const admin = adminOperations(async (path, init) => {
+    if (path === 'System/Configuration') return Response.json({ ServerName: 'Primary' });
+    if (path === 'Backup') return Response.json([entry]);
+    if (path === 'Backup/Manifest?path=backup+%26+files.zip') return latest ? Response.json(latest) : new Response(null, { status: 204 });
+    assert.equal(path, 'Backup/Restore');
+    assert.equal(init?.method, 'POST');
+    writes.push(JSON.parse(String(init?.body)));
+    return new Response(null, { status: 204 });
+  }, address);
+  const state = await admin.loadAdminState();
+  assert.ok(validateUiSchema(state.schema).valid);
+  assert.doesNotMatch(JSON.stringify(state), /private/);
+  assert.match(String(state.values['manifest.0']), /Database, Subtitles/);
+  const restore = () => admin.performAdminAction('restoreBackup', { archive }, state.baselineSnapshot);
+  await assert.rejects(admin.performAdminAction('restoreBackup', { archive: 'other.zip' }, state.baselineSnapshot), /forbidden/);
+  latest = { ...entry, Options: { ...entry.Options, Metadata: true } };
+  await assert.rejects(restore(), /configuration-changed/);
+  latest = undefined;
+  await assert.rejects(restore(), /configuration-changed/);
+  assert.equal(writes.length, 0);
+  latest = entry;
+  assert.equal((await restore()).refresh, false);
+  assert.deepEqual(writes, [{ ArchiveFileName: archive }]);
+});
+
 test('overview checks a declared root and edits only its rules without requesting storage credentials', async () => {
   const config = { ServerName: 'Home', CertificatePassword: 'private-password', PluginRepositories: [{ Url: 'private-url' }] };
   const mount = { path: '/films', instanceId: id, available: true, caseSensitive: false, writes: ['create', 'replace'],
