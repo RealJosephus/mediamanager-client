@@ -4301,8 +4301,9 @@ test('desktop browser opens only completed download folders by profile and handl
   assert.deepEqual(errors, []);
 });
 
-test('browser recently closed keeps same-title tabs distinct and focus follows removal and undo', async t => {
-  const { page, button, address, errors } = await openNativeWorkspace(t);
+async function openClosedEpisodes(t) {
+  const workspace = await openNativeWorkspace(t);
+  const { page, address } = workspace;
   await page.setViewportSize({ width: 1180, height: 720 });
   const urls = ['01', '02', '03'].map(id => 'https://video.example:8443/show/season-01/episode-' + id);
   for (const url of urls) {
@@ -4312,6 +4313,11 @@ test('browser recently closed keeps same-title tabs distinct and focus follows r
     await page.keyboard.press('Control+w');
     await address.waitFor();
   }
+  return { ...workspace, urls };
+}
+
+test('browser recently closed keeps same-title tabs distinct and focus follows removal and undo', async t => {
+  const { page, button, urls, errors } = await openClosedEpisodes(t);
   const trigger = page.locator('.browser-reopen');
   const rows = page.locator('.recent-restore');
   const focused = page.locator('.recent-restore:focus');
@@ -4349,12 +4355,52 @@ test('browser recently closed keeps same-title tabs distinct and focus follows r
   await page.keyboard.press('Shift+F10');
   const menu = page.locator('dialog.record-actions');
   await menu.locator('.address-path').getByText('episode-03').waitFor();
+  await menu.getByRole('button', { name: 'Copy address' }).click();
+  await page.getByRole('alertdialog').getByText(urls[2], { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.recent-item .record-more').first().click();
   await menu.getByRole('button', { name: 'Remove from list' }).click();
   await undo.click();
   await rows.nth(2).waitFor();
   await page.keyboard.press('Escape');
   await recent.and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Escape');
+  assert.deepEqual(errors, []);
+});
+
+test('browser background restores keep the draft, remaining choices and episode details', async t => {
+  const { page, address, urls, errors } = await openClosedEpisodes(t);
+  const draft = 'science fiction trailers';
+  await address.fill(draft);
+  await page.locator('.browser-reopen').click({ button: 'right' });
+  const rows = page.locator('.recent-restore');
+  await rows.first().click({ modifiers: ['Control'] });
+  await rows.nth(2).waitFor({ state: 'detached' });
+  await rows.last().click({ button: 'middle' });
+  await rows.nth(1).waitFor({ state: 'detached' });
+  assert.equal(await rows.first().getAttribute('aria-description'), urls[1]);
+  const tabs = page.locator('.browser-tabs [role=tab]');
+  assert.equal(await tabs.count(), 3);
+  assert.equal(await tabs.last().getAttribute('aria-selected'), 'true');
+  await page.keyboard.press('Escape');
+  assert.equal(await address.inputValue(), draft);
+  await page.locator('.browser-reopen').press('ArrowDown');
+  await rows.first().click({ modifiers: ['Control', 'Shift'] });
+  await page.getByRole('tab', { name: 'The current page', selected: true }).waitFor();
+  assert.ok((await tabs.first().getAttribute('aria-description')).includes(urls[1]));
+  assert.equal(await tabs.count(), 4);
+  await tabs.last().click();
+  await address.waitFor();
+  assert.equal(await address.inputValue(), draft);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.getByRole('button', { name: 'Tabs (4)', exact: true }).click();
+  const sleeping = page.locator('.space-tab-list [data-state=sleeping] .record-location').first();
+  await sleeping.waitFor();
+  assert.ok(await sleeping.evaluate(row => {
+    const host = row.querySelector('.address-host'), path = row.querySelector('.address-path');
+    return host.scrollWidth <= host.clientWidth + 1 && path.clientWidth >= 80 &&
+      path.getBoundingClientRect().bottom <= row.getBoundingClientRect().bottom + 1;
+  }), 'The address and episode number have room below the tab title');
   assert.deepEqual(errors, []);
 });
 

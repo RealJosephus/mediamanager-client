@@ -658,6 +658,31 @@ test('background links stay in click order and a new tab restores its position a
   await session.dispose();
 });
 
+test('a background restore retains its navigation stack and leaves the current page and Find untouched', async () => {
+  const { transport, pages } = environment();
+  const { session } = await packaged(transport);
+  const start = await session.executeAction('go', { address: 'example.org/home' });
+  const tab = await session.executeAction('go', { address: 'example.org/one', newTab: true });
+  await session.getSnapshot();
+  pages.get(tab.activeTabId!)!.url = 'https://example.org/two';
+  await session.getSnapshot();
+  const closed = await session.executeAction('close', { tabId: tab.activeTabId });
+  const restore = closed.controls!.chrome!.recentlyClosed!.items[0]!.restore;
+  await session.executeAction('find');
+  await session.executeAction('match', { text: 'track' });
+  const reopened = await session.executeAction('reopenBackground', restore.payload);
+  assert.equal(reopened.activeTabId, start.activeTabId);
+  assert.equal(reopened.controls?.chrome?.findBar?.query, 'track');
+  assert.equal(reopened.controls?.chrome?.recentlyClosed, undefined);
+  assert.equal(reopened.tabs[1]!.sleeping, true);
+  assert.equal(pages.size, 1);
+  assert.equal((await session.executeAction('reopenBackground', restore.payload)).tabs.length, 2);
+  const selected = await session.executeAction('select', { tabId: reopened.tabs[1]!.tabId });
+  assert.equal(selected.tabs[1]!.url, 'https://example.org/two');
+  assert.equal((await session.executeAction('back')).tabs[1]!.url, 'https://example.org/one');
+  await session.dispose();
+});
+
 test('duplicating a tab forks its back and forward history without replaying the other pages', async () => {
   const { transport, pages, commands } = environment();
   const { session, registry } = await packaged(transport);

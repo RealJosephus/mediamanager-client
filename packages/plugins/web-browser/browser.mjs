@@ -228,11 +228,11 @@ export async function openWorkspace(_values, context) {
     await save();
   }
 
-  async function reopen({ profileId, tabId, closedAt, keepTabId }, all = false) {
+  async function reopen({ profileId, tabId, closedAt, keepTabId }, { all = false, background = false } = {}) {
     if (profileId !== undefined && profileId !== activeProfileId) throw workspaceMessage(tr('profileChanged'));
     const saved = tabId === undefined ? closedTabs[0] :
       closedTabs.find(item => item.tabId === tabId && item.closedAt === closedAt);
-    if (!saved) return;
+    if (!saved || background && saved.url === 'about:blank') return;
     // Reverse the closes in order, at the positions they occupied when closed.
     // Only the foreground tab needs a renderer. If opening it fails, leave
     // the recent list and the current tab strip untouched.
@@ -240,9 +240,11 @@ export async function openWorkspace(_values, context) {
     const restored = group.map(item => ({ ...savedTab(item), profileId: activeProfileId,
       loading: false, adblockPaused: false, scriptsPaused: false }));
     const selected = restored[0];
-    if (selected.url !== 'about:blank') await attach(selected);
-    if (tabs.length === 1 && !tabs[0].settings && tabs[0].url === 'about:blank' &&
-        !tabs[0].parentTabId && tabs[0].tabId !== keepTabId) tabs.pop();
+    if (!background) {
+      if (selected.url !== 'about:blank') await attach(selected);
+      if (tabs.length === 1 && !tabs[0].settings && tabs[0].url === 'about:blank' &&
+          !tabs[0].parentTabId && tabs[0].tabId !== keepTabId) tabs.pop();
+    }
     for (let i = 0; i < restored.length; i++) {
       const tab = restored[i];
       if (tab.parentTabId === saved.tabId) tab.parentTabId = selected.tabId;
@@ -251,8 +253,10 @@ export async function openWorkspace(_values, context) {
     for (const tab of restored) if (!tabs.some(item => item.tabId === tab.parentTabId)) tab.parentTabId = undefined;
     clearClosedUndo();
     closedTabs = all ? [] : closedTabs.filter(item => item !== saved);
-    activeTabId = selected.tabId;
-    show();
+    if (!background) {
+      activeTabId = selected.tabId;
+      show();
+    }
     await save();
   }
 
@@ -436,7 +440,8 @@ export async function openWorkspace(_values, context) {
 
   async function act(action, data) {
     const tab = current();
-    const staysOnPage = action === 'background' || action === 'close' && data.tabId !== activeTabId;
+    const staysOnPage = ['background', 'reopenBackground', 'forgetClosed', 'undoClosed'].includes(action) ||
+      action === 'close' && data.tabId !== activeTabId;
     if (finding && !staysOnPage && !['find', 'match', 'videoShaders', 'moveTab'].includes(action)) await clearFind(tab);
     switch (action) {
       case 'settings': {
@@ -700,6 +705,7 @@ export async function openWorkspace(_values, context) {
       }
       case 'close': return close(data.tabId);
       case 'reopen': return reopen(data);
+      case 'reopenBackground': return reopen(data, { background: true });
       case 'forgetClosed': {
         if (data.profileId !== activeProfileId) throw workspaceMessage(tr('profileChanged'));
         const index = closedTabs.findIndex(item => item.tabId === data.tabId && item.closedAt === data.closedAt);
@@ -711,7 +717,7 @@ export async function openWorkspace(_values, context) {
         rememberRemoval('closed', [{ row, index }]);
         break;
       }
-      case 'reopenAll': return reopen(data, true);
+      case 'reopenAll': return reopen(data, { all: true });
       case 'back': return move(tab, -1);
       case 'forward': return move(tab, 1);
       case 'reload':

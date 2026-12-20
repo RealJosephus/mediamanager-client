@@ -35,13 +35,17 @@ export function recordClick(action: WorkspaceAction, run: Execute) {
   };
 }
 
+export function copyLink(url: string, label: string): WorkspaceAction {
+  return { id: 'copy', label, icon: 'copy', copyAddress: url };
+}
+
 export function linkActions(snapshot: WorkspaceSnapshot, url: string, bookmarkId?: string, visitId?: string): WorkspaceAction[] {
   const labels = snapshot.controls?.chrome?.linkMenu;
   if (!labels) return [];
   const id = bookmarkId ?? snapshot.bookmarks.find(item => item.url === url)?.id;
   const items: WorkspaceAction[] = [
     { id: 'background', label: labels.background, icon: 'plus', payload: { url, recordId: bookmarkId ?? visitId } },
-    { id: 'copy', label: labels.copy, icon: 'copy', copyAddress: url },
+    copyLink(url, labels.copy),
     { id: 'edit', label: id ? labels.edit : labels.bookmark, icon: 'bookmark', payload: { url, id, recordId: visitId } },
   ];
   if (visitId) items.push({ id: 'removeVisit', label: labels.removeHistory, payload: { id: visitId, suggestion: true } });
@@ -116,11 +120,13 @@ export function useRecordFocus(keys: readonly string[], entry: Entry,
 
 // A modified link activation must not navigate the active tab or dismiss a filtered list.
 export function browserLink(actions: Actions, run: Execute, open: (event: MouseEvent<HTMLButtonElement>) => void) {
-  const background = actions.find(item => item.id === 'background');
+  const background = actions.find(item => item.id === 'background' || item.id === 'reopenBackground');
   if (!background) return { onClick: open };
   const openTab = (event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
-    void run(event.shiftKey ? { ...background, id: 'open' } : background);
+    // A closed tab carries a navigation stack. Its foreground action restores that stack too.
+    if (event.shiftKey && background.id === 'reopenBackground') open(event);
+    else void run(event.shiftKey ? { ...background, id: 'open' } : background);
   };
   return {
     onMouseDown(event: MouseEvent<HTMLButtonElement>) {

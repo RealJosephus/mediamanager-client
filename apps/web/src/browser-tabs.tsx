@@ -5,7 +5,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEven
 import { centerOnResize } from './anchored-panel';
 import { BrowserLocation } from './browser-address';
 import { Icon } from './icon';
-import { BrowserFilter, RecordMenu, useRecordFocus, useRemovalFocus } from './browser-records';
+import { BrowserFilter, browserLink, copyLink, RecordMenu, useRecordFocus, useRemovalFocus } from './browser-records';
 import { EmptyState } from './empty-state';
 import { AnchoredPopover, menuButton, type MenuFocus } from './selection-controls';
 import type { Execute } from './workspace-chrome';
@@ -16,10 +16,8 @@ type Move = { id: string; target: string; pointer: number; x: number; scroll: nu
 
 function TabLabel({ name, detail, location }: { name: string; detail?: string; location?: string }) {
   return <span className="record-label tab-record"><bdi>{name}</bdi>
-    {(detail || location) && <small className="record-location">
-      {detail && <bdi>{detail}</bdi>}
-      {location && <BrowserLocation url={location} />}
-    </small>}
+    {detail && <small className={location ? 'tab-state' : undefined}><bdi>{detail}</bdi></small>}
+    {location && <small className="record-location"><BrowserLocation url={location} /></small>}
   </span>;
 }
 
@@ -36,11 +34,18 @@ export function RecentlyClosedTabs({ chrome, run, action, sheet }: {
   return sheet(<div className="space-grid recent-tabs" ref={list}>
     {items.map(({ key, restore, site, url, remove }, index) => {
       const label = <TabLabel name={restore.label} location={url} detail={url ? undefined : site} />;
+      const actions: WorkspaceAction[] = [];
+      if (chrome.reopenTab) actions.push({ ...restore, label: chrome.reopenTab.label, icon: 'reopen' });
+      if (url && chrome.linkMenu) {
+        actions.push({ id: 'reopenBackground', label: chrome.linkMenu.background, icon: 'plus', payload: restore.payload },
+          copyLink(url, chrome.linkMenu.copy));
+      }
+      if (remove) actions.push(remove);
       return <RecordMenu key={key} className="recent-item" name={restore.label} description={url} header={label}
-        actions={remove ? [{ ...restore, label: chrome.reopenTab!.label, icon: 'reopen' }, remove] : []}
+        actions={actions}
         swipe={chrome.linkMenu?.delete} run={records.execute} onFocus={() => records.remember(key, index)}>
         <button type="button" className="recent-restore" title={[restore.label, url].filter(Boolean).join('\n')}
-          aria-description={url} onClick={() => void action(restore)}>
+          aria-description={url} {...browserLink(actions, records.execute, () => void action(restore))}>
           <Icon name={restore.icon && isIconName(restore.icon) ? restore.icon : 'globe'} />
           {label}
         </button>
@@ -305,7 +310,7 @@ export function BrowserTabs({ chrome, snapshot, run, sheet, drafts }: {
       className="record-actions tab-actions" hideHeader={!vertical} onClose={() => show(undefined)}>
       {chrome.newTab && perform(chrome.newTab, 'plus', { after: item.tabId })}
       {url && perform({ id: 'duplicateTab', label: labels.duplicate, payload: { tabId: item.tabId } }, 'tabs')}
-      {url && chrome.linkMenu && perform({ id: 'copy', label: chrome.linkMenu.copy, copyAddress: url }, 'copy')}
+      {url && chrome.linkMenu && perform(copyLink(url, chrome.linkMenu.copy), 'copy')}
       {reorder && <>
         <hr />
         {([-1, 1] as const).map(offset => {

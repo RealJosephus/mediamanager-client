@@ -469,13 +469,22 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
   .workspace .space-tab-list button:not(:first-child) { width: 44px; height: 44px; }
 }
 .tab-record.record-label > bdi { display: block; white-space: nowrap; font-weight: 450; }
-.tab-record .record-location { flex-wrap: nowrap; }
-.tab-record .record-location > bdi:not(.browser-location) { flex-shrink: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.tab-record .record-location { grid-column: 1 / -1; flex-wrap: nowrap; }
+.tab-record:has(.tab-state) { grid-template-columns: minmax(0, 1fr) fit-content(40%); align-items: baseline; column-gap: 8px; }
+.record-actions[data-short] .anchored-popover-head:has(.tab-record) { padding-block: 4px; }
 /* Keep the end of the path visible when several tabs share the same origin and title. */
 .tab-record .browser-location { flex: 1; }
 .tab-record:dir(rtl) .browser-location { justify-content: flex-end; }
 .tab-record .address-origin:has(+ .address-path) { max-width: max(54%, 100% - 4.5em); }
 .tab-record .address-path { direction: rtl; text-align: left; }
+.space-tab-list .tab-record { container: tab-label / inline-size; }
+@container tab-label (max-width: 198px) {
+  /* The state icon and accessible name still identify sleeping or loading tabs. */
+  .tab-record .tab-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tab-record > bdi { grid-column: 1 / -1; }
+  .workspace:not([data-short]) .tab-record .browser-location { flex-wrap: wrap; }
+  .workspace:not([data-short]) .tab-record .address-origin { max-width: 100%; }
+}
 .workspace :is(.space-grid, .space-tab-list, .browser-tab-bar, .space-bar, .space-find) button.space-action:focus-visible:enabled,
 .workspace :is(.browser-tab-bar, .browser-tab-end, .space-bar, .space-find) > button:focus-visible:enabled,
 .workspace .space-grid button:focus-visible:enabled {
