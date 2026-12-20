@@ -101,16 +101,24 @@ class TVBookView(context: Context, appContext: AppContext) : ExpoView(context, a
         if (range != null) network.header("Range", range)
         val response = client.newCall(network.build()).execute()
         val stream = response.body
-        if (!response.isSuccessful || stream == null || (range != null && response.code != 206 && format != "pdf")) {
+        val partial = range != null && response.code == 206
+        val whole = response.code == 200 && (range == null || format == "pdf")
+        if ((!partial && !whole) || stream == null || response.headers.values("Content-Encoding").any { !it.equals("identity", true) }
+            || (partial && response.headers.values("Content-Range").size != 1)
+            || (!partial && response.header("Content-Range") != null)
+            || response.headers.values("Content-Length").size > 1) {
             response.close()
             return denied()
         }
         val headers = mutableMapOf("Cache-Control" to "no-store")
+        // WebView owns the length and position of the intercepted stream. Keep
+        // the origin's range response separate, including its original validators.
+        if (range != null) headers["X-Reader-Status"] = response.code.toString()
         for (name in listOf("Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified")) {
-            response.header(name)?.let { headers[name] = it }
+            response.header(name)?.let { headers[if (range == null) name else "X-Reader-$name"] = it }
         }
         return WebResourceResponse(if (format == "pdf") "application/pdf" else "application/octet-stream",
-            null, response.code, "OK", headers, stream.byteStream())
+            null, 200, "OK", headers, stream.byteStream())
     }
 
     fun open(value: String?) {

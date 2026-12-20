@@ -17,7 +17,13 @@ export function BookSurface({ ref, book, initialDisplay, event }: SurfaceProps) 
   }));
   return <Page ref={native} style={{ flex: 1 }} document={JSON.stringify({ url: book.url, format: book.format, display: initialDisplay, position: book.position ?? 0 })}
     onReaderEvent={message => {
-      try { event(JSON.parse(message.nativeEvent.json) as ReaderEvent); }
+      try {
+        const value = JSON.parse(message.nativeEvent.json) as ReaderEvent;
+        if (value.kind === 'error' && value.stage && ['transport', 'range', 'version', 'layout', 'limit', 'reader'].includes(value.stage)) {
+          console.warn('Book reader failed at stage', value.stage);
+        }
+        event(value);
+      }
       catch { event({ kind: 'error' }); }
     }} />;
 }

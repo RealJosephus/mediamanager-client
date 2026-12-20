@@ -35,12 +35,22 @@ function contents(toc: Chapter[], direction?: ReadingDirection) {
 async function run(work: () => Promise<void>) {
   if (busy) return;
   busy = true;
-  try { await work(); } catch (reason) { send({ kind: 'error', limit: reason instanceof Error && reason.message === 'archive-limit' }); } finally { busy = false; }
+  try { await work(); }
+  catch (reason) {
+    // Error messages from a book or the network can include protected URLs.
+    const message = reason instanceof Error ? reason.message : '';
+    const stage = message === 'Invalid native book response' ? 'transport'
+      : message === 'Invalid book range' ? 'range'
+      : message === 'Book changed during range read' ? 'version'
+      : message === 'Missing EPUB location' ? 'layout'
+      : message === 'archive-limit' ? 'limit' : 'reader';
+    send({ kind: 'error', limit: stage === 'limit', stage });
+  } finally { busy = false; }
 }
 async function open(format: SourceBookManifest['format'], position: number) {
   // Only the native request handler knows the signed file URL.
   const book: ReaderBook = { id: 'book', title: '', format, position, durationKnown: true, url: new URL('/book', location.href).href,
-    fetchRange(url, signal, init) {
+    async fetchRange(url, signal, init) {
       // WebView seeks Range offsets on intercepted InputStreams. The native bridge
       // already returns precisely those bytes, so it alone issues the HTTP Range.
       const headers = new Headers(init?.headers);
@@ -48,7 +58,20 @@ async function open(format: SourceBookManifest['format'], position: number) {
       if (!range) throw new Error('Missing book range');
       headers.delete('Range');
       headers.set('X-Reader-Range', range);
-      return fetchBook(url, signal, { ...init, headers });
+      const local = await fetchBook(url, signal, { ...init, headers });
+      const status = local.headers.get('X-Reader-Status');
+      if (local.status !== 200 || (status !== '206' && !(status === '200' && format === 'pdf'))) {
+        await local.body?.cancel().catch(() => undefined);
+        throw new Error('Invalid native book response');
+      }
+      const original = new Headers();
+      for (const name of ['Content-Length', 'Content-Range', 'Accept-Ranges', 'ETag', 'Last-Modified']) {
+        const value = local.headers.get('X-Reader-' + name);
+        if (value !== null) original.set(name, value);
+      }
+      // Reuse the body stream. The shared reader validates the source status,
+      // offsets, size and version before publishing any cached archive entries.
+      return new Response(local.body, { status: Number(status), headers: original });
     } };
   if (format === 'epub') {
     host.className = 'epub';
