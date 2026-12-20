@@ -3904,6 +3904,52 @@ test('browser menus distinguish pointer opening from keyboard selection and rest
   assert.deepEqual(errors, []);
 });
 
+test('browser list shortcuts preserve address drafts and stay out of editors', async t => {
+  const { page, button, address, errors } = await openNativeWorkspace(t, 3);
+  await page.setViewportSize({ width: 1160, height: 714 });
+  const sheets = page.locator('dialog.space-sheet');
+  const filter = sheets.locator('.browser-filter input');
+  const open = async (shortcut, title) => {
+    await page.keyboard.press(shortcut);
+    await page.getByRole('dialog', { name: title, exact: true }).waitFor();
+  };
+  const selected = field => field.evaluate(node => node.value.slice(node.selectionStart, node.selectionEnd));
+  await address.fill('unfinished draft');
+  await address.evaluate(node => node.setSelectionRange(3, 8));
+  await open('Control+h', 'History');
+  await filter.fill('clip');
+  await page.keyboard.press('Control+h');
+  assert.equal(await selected(filter), 'clip');
+  await open('Control+j', 'Downloads');
+  assert.equal(await filter.inputValue(), '');
+  await open('Control+Shift+o', 'Bookmarks');
+  await page.keyboard.press('Control+t');
+  await button('Tabs (2)').waitFor();
+  await sheets.waitFor({ state: 'detached' });
+  assert.equal(await address.inputValue(), '');
+  await open('Control+j', 'Downloads');
+  await page.keyboard.press('Control+1');
+  await sheets.waitFor({ state: 'detached' });
+  await address.and(page.locator(':focus')).waitFor();
+  assert.equal(await selected(address), 'inish');
+  await open('Control+h', 'History');
+  await page.keyboard.press('Control+l');
+  await sheets.waitFor({ state: 'detached' });
+  assert.equal(await selected(address), 'unfinished draft');
+  await button('More').click();
+  await page.keyboard.press('Alt+d');
+  await sheets.waitFor({ state: 'detached' });
+  await address.and(page.locator(':focus')).waitFor();
+  await open('Control+h', 'History');
+  await sheets.locator('.browser-record .record-more').first().click();
+  await page.locator('.record-actions').getByRole('button', { name: 'Bookmark', exact: true }).click();
+  const folder = page.locator('form.bookmark-editor input[name=folder]');
+  await folder.fill('Watch later');
+  for (const key of ['Control+j', 'Control+t', 'Control+l']) await page.keyboard.press(key);
+  assert.equal(await folder.inputValue(), 'Watch later');
+  assert.deepEqual(errors, []);
+});
+
 test('new tabs and settings share the navigation toolbar with web pages', async t => {
   const { page, button, address, errors } = await openNativeWorkspace(t, 3);
   const toolbar = page.getByRole('toolbar', { name: 'Browser' });

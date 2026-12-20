@@ -17,7 +17,7 @@ import './workspace.css';
 import { WorkspaceFilters } from './workspace-filters';
 import { BookmarkEditor } from './browser-address';
 import { BookmarkTransfer } from './bookmark-transfer';
-import { BrowserRecords, recordAction, recordClick, RecordMenu, RecordTools, useRecordReturn } from './browser-records';
+import { BrowserRecords, isRecordSheet, recordAction, recordClick, RecordMenu, RecordTools, useRecordReturn } from './browser-records';
 
 function workspaceFailure(error: unknown, fallback: 'workspace:actionFailed' | 'workspace:openFailed' | 'workspace:updateFailed') {
   if (error instanceof Error && error.name === 'WorkspaceMessage' && error.message.trim() && error.message.length <= 1024) {
@@ -394,8 +394,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
   } : undefined);
   const panelActions = panel?.actions?.filter(action =>
     !chrome?.back || action.id !== chrome.back.id || action.label !== chrome.back.label);
-  const records = chrome?.mode === 'browser' &&
-    (chrome.activeSheet === 'history' || chrome.activeSheet === 'bookmarks' || chrome.activeSheet === 'downloads') ? chrome.activeSheet : undefined;
+  const records = chrome?.mode === 'browser' && isRecordSheet(chrome.activeSheet) ? chrome.activeSheet : undefined;
   const recordNavigation = useRecordReturn(snapshot, panel);
   const active = owner.current;
   const openFolder = active?.openDownloadFolder;

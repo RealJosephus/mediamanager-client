@@ -14,6 +14,10 @@ import type { Execute } from './workspace-chrome';
 import './browser-records.css';
 
 type Panel = NonNullable<WorkspaceControls['panel']>;
+
+export function isRecordSheet(name: unknown): name is 'history' | 'bookmarks' | 'downloads' {
+  return name === 'history' || name === 'bookmarks' || name === 'downloads';
+}
 type Actions = readonly WorkspaceAction[];
 
 // Labels for actions on the clipboard and on local files belong to the host.

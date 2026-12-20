@@ -12,7 +12,7 @@ import { ChoiceMenu, followMenuPointer, menuButton, moveMenuFocus, useMenuFocus,
 import { anchorPanel, observeMenuScroll, observePanelSize } from './anchored-panel';
 import { BrowserSettings } from './browser-settings';
 import { BrowserTabs, RecentlyClosedTabs } from './browser-tabs';
-import { browserLink, linkActions, RecordMenu, useRecordFocus } from './browser-records';
+import { browserLink, isRecordSheet, linkActions, RecordMenu, useRecordFocus } from './browser-records';
 import { BookmarkFolders, bookmarkFolderNames, BrowserRecordLabel } from './browser-address';
 import { PageScreenshot } from './page-screenshot';
 import { useWindowCaption } from './window-caption';
@@ -212,7 +212,6 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
     }
     if (draft) node.setSelectionRange(draft.start, draft.end);
     else if (node.value) node.select();
-    return () => rememberDraft(drafts, tabId, node);
   }, [drafts, draft, tabId]);
   useEffect(() => {
     if (!inline || drafts && (start || busy)) return;
@@ -301,6 +300,9 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
         aria-controls={results.length ? list : undefined} aria-autocomplete="list"
         aria-activedescendant={active >= 0 ? list + '-' + active : undefined}
         onFocus={() => { dismiss(false); setHighlight(undefined); }}
+        // Closing a modal during unmount can briefly restore a collapsed selection.
+        onSelect={event => rememberDraft(drafts, tabId, event.currentTarget)}
+        onBlur={event => rememberDraft(drafts, tabId, event.currentTarget)}
         onPointerDown={() => setHighlight(undefined)}
         onKeyDown={event => {
           if (event.nativeEvent.isComposing) return;
@@ -579,6 +581,13 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
     return () => observer.disconnect();
   }, []);
   const closePanel = () => { if (chrome.back) void run(chrome.back); else leave(); };
+  // Wait until the sheet releases its focus trap before selecting the address.
+  const pendingAddress = useRef(false);
+  useLayoutEffect(() => {
+    if (!pendingAddress.current || manage || overlay) return;
+    pendingAddress.current = false;
+    address();
+  }, [manage, overlay]);
   useLayoutEffect(() => {
     if (chrome.activeSheet !== 'bookmark-editor') bookmarkOrigin.current = null;
   }, [chrome.activeSheet]);
@@ -661,12 +670,14 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       if (event.defaultPrevented || event.isComposing || event.repeat ||
           document.querySelector('dialog[open]:not(.space-sheet)')) return;
       const key = event.key.toLowerCase(), mod = event.metaKey || event.ctrlKey;
-      if (mod && key === 'f' && !event.altKey && !event.shiftKey) {
+      const navigate = !manage || !child && (chrome.activeSheet === 'tabs' || isRecordSheet(chrome.activeSheet));
+      const selectFilter = () => {
         const filter = document.querySelector<HTMLInputElement>('dialog.space-sheet[open] .browser-filter input');
-        if (filter?.getClientRects().length) {
-          event.preventDefault(); filter.focus(); filter.select(); return;
-        }
-      }
+        if (!filter?.getClientRects().length) return false;
+        event.preventDefault(); filter.focus(); filter.select();
+        return true;
+      };
+      if (mod && key === 'f' && !event.altKey && !event.shiftKey && selectFilter()) return;
       const editing = event.target instanceof Element && event.target.closest('input,textarea,[contenteditable=true]');
       if (isBrowser && mod && key === 'z' && !editing && !event.altKey && !event.shiftKey) {
         const scope = document.querySelector('.space-sheet[open]') ?? document.querySelector('.workspace');
@@ -684,17 +695,19 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
           return;
         }
       }
-      if (isBrowser && !manage && prefs && (mod && !event.altKey || !mod && event.altKey)) {
+      if (isBrowser && navigate && prefs && (mod && !event.altKey || !mod && event.altKey)) {
         const chord = (mod ? 'ctrl+' : 'alt+') + (event.shiftKey ? 'shift+' : '') + key;
         const command = [prefs.home, ...overflowActions]
           .find(item => item.shortcut?.toLowerCase() === chord);
-        if (command && command.id !== chrome.find?.id) {
+        const target = command?.id === 'panel' ? command.payload?.name : undefined;
+        if (command && command.id !== chrome.find?.id && (!manage || isRecordSheet(target))) {
           event.preventDefault();
-          if (!command.disabled) void action(command);
+          if (manage && target === chrome.activeSheet) selectFilter();
+          else if (!command.disabled) void action(command);
           return;
         }
       }
-      if (!event.altKey && !manage && !overlay && isBrowser) {
+      if (!event.altKey && navigate && !overlay && isBrowser) {
         const all = chrome.tabs;
         const cycle = event.ctrlKey && (key === 'tab' || key === 'pageup' || key === 'pagedown');
         if (all?.length && (cycle || mod && !event.shiftKey && /^[1-9]$/.test(key))) {
@@ -703,17 +716,18 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
           const target = cycle ? (current + (previous ? -1 : 1) + all.length) % all.length
             : key === '9' ? all.length - 1 : Number(key) - 1;
           event.preventDefault();
-          if (all[target] && target !== current) void action(all[target].select);
+          if (target === current && manage) closePanel();
+          else if (all[target] && target !== current) void action(all[target].select);
           return;
         }
-        if (!event.shiftKey && (key === 'f5' || mod && key === 'r')) {
+        if (!manage && !event.shiftKey && (key === 'f5' || mod && key === 'r')) {
           event.preventDefault();
           const reload = buttons.find(item => item.icon === 'reload');
           if (reload && !reload.disabled) void action(reload);
           return;
         }
       }
-      if (mod && !event.altKey && !manage && isBrowser && key === 't') {
+      if (mod && !event.altKey && navigate && isBrowser && key === 't') {
         event.preventDefault();
         const command = event.shiftKey ? chrome.reopenTab : chrome.newTab;
         if (command && !command.disabled) void action(command);
@@ -721,8 +735,13 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       else if (mod && !event.altKey && !manage && isBrowser && key === 'w' && page) {
         const command = chrome.tabs?.find(item => item.tabId === page.tabId)?.close;
         if (command) { event.preventDefault(); if (!command.disabled) void action(command); }
-      } else if (meta && !manage && addressShortcut(event)) {
-        event.preventDefault(); address();
+      } else if (meta && navigate && addressShortcut(event)) {
+        event.preventDefault();
+        if (manage || overlay && overlay !== 'address') {
+          pendingAddress.current = true;
+          if (manage) closePanel();
+          else show(undefined);
+        } else address();
       } else if (mod && !event.altKey && key === 'f' && chrome.find && !manage) {
         event.preventDefault();
         if (chrome.findBar?.open) {
