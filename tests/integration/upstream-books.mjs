@@ -133,8 +133,12 @@ export async function verifyUpstreamBooks(t, { kind, version, root, serverId, pl
     const views = await (await admin('Users/' + reader.userId + '/Views')).json();
     t.diagnostic('Library types ' + JSON.stringify(views.Items.map(item => [item.Type, item.CollectionType])));
   }
-  const bookItems = (await (await admin('Items?UserId=' + reader.userId + '&Recursive=true&Fields=Path,Chapters')).json()).Items;
-  t.diagnostic('M4B scan ' + JSON.stringify(bookItems.filter(item => /\.m4b$/i.test(item.Path ?? '')).map(item => [item.Type, item.MediaType, item.Chapters?.length, item.RunTimeTicks])));
+  // Jellyfin can finish the document scan while the M4B is still waiting for ffprobe.
+  const spokenItem = await eventually('M4B indexing and runtime probe', async () => {
+    const items = (await (await admin('Items?UserId=' + reader.userId + '&Recursive=true&Fields=Path,Chapters')).json()).Items;
+    return items.find(item => win32.basename(item.Path ?? '') === win32.basename(spoken) && item.RunTimeTicks > 0);
+  });
+  t.diagnostic('M4B scan ' + JSON.stringify([spokenItem.Type, spokenItem.MediaType, spokenItem.Chapters?.length, spokenItem.RunTimeTicks]));
   await verifySpoken(t, { catalog: reader, observer, file: spoken, kind, origin: root.origin, readState });
   t.diagnostic('Verified ' + fixtures.length + ' book files and two accounts on ' + kind + ' ' + version);
 }
