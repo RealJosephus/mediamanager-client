@@ -4,12 +4,12 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createMemoryBackend, createScopedStorage, isInputField, isUiFieldVisible, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 
-export async function verifyLiveSources(owner, read, directory, serverDirectory, xmltv = true) {
+export async function verifyLiveSources(owner, read, directory, serverDirectory) {
   const playlist = 'controlled-source.m3u', guide = 'controlled-guide.xml';
   const file = name => serverDirectory.replace(/\/$/, '') + '/' + name;
   const initial = await read();
   assert.deepEqual(initial.TunerHosts, []);
-  if (xmltv) assert.deepEqual(initial.ListingProviders, []);
+  assert.deepEqual(initial.ListingProviders, []);
   await writeFile(join(directory, playlist), '#EXTM3U\n#EXTINF:-1 tvg-id="c1" tvg-chno="1",Local channel\nhttp://127.0.0.1:1/original.ts\n');
   await writeFile(join(directory, guide), '<tv><channel id="c1"><display-name>Local channel</display-name></channel></tv>');
   const parent = await owner.loadAdminState('LiveTv');
@@ -35,20 +35,18 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
   assert.equal(edited.Id, created.Id);
   assert.equal(edited.Url, created.Url);
   assert.equal(edited.TunerCount, 3);
-  if (xmltv) {
-    await act('ListingProviders:xmltv', 'save', { Path: file(guide), EnableAllTuners: false, EnabledTuners: [edited.Id] });
-    const [listing] = (await read()).ListingProviders;
-    assert.deepEqual(listing.EnabledTuners, [edited.Id]);
-    assert.equal(listing.Path, file(guide));
-    await act('ListingProviders:0', 'save', { EnableAllTuners: true });
-    const [updated] = (await read()).ListingProviders;
-    assert.equal(updated.Id, listing.Id);
-    assert.deepEqual(updated.EnabledTuners, []);
-    assert.equal(updated.EnableAllTuners, true);
-    assert.equal(updated.Path, listing.Path);
-    await act('ListingProviders:0', 'remove');
-    assert.deepEqual((await read()).ListingProviders, []);
-  }
+  await act('ListingProviders:xmltv', 'save', { Path: file(guide), EnableAllTuners: false, EnabledTuners: [edited.Id] });
+  const [listing] = (await read()).ListingProviders;
+  assert.deepEqual(listing.EnabledTuners, [edited.Id]);
+  assert.equal(listing.Path, file(guide));
+  await act('ListingProviders:0', 'save', { EnableAllTuners: true });
+  const [updated] = (await read()).ListingProviders;
+  assert.equal(updated.Id, listing.Id);
+  assert.deepEqual(updated.EnabledTuners, []);
+  assert.equal(updated.EnableAllTuners, true);
+  assert.equal(updated.Path, listing.Path);
+  await act('ListingProviders:0', 'remove');
+  assert.deepEqual((await read()).ListingProviders, []);
   await act('TunerHosts:0', 'remove');
   assert.deepEqual((await read()).TunerHosts, []);
 }

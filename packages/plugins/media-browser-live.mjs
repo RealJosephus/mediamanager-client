@@ -16,6 +16,8 @@ const tunerSettings = {
   AllowStreamSharing: 'Share live streams', EnableStreamLooping: 'Loop streams',
   IgnoreDts: 'Ignore DTS timestamps', ReadAtNativeFramerate: 'Read at the native frame rate',
   ImportFavoritesOnly: 'Import favorites only',
+  PreferEpgChannelImages: 'Prefer guide channel images', PreferEpgChannelNumbers: 'Prefer guide channel numbers',
+  AllowMappingByNumber: 'Match channels by number', ImportGuideData: 'Import guide data',
 };
 const categories = {
   MovieCategories: 'Movie categories', KidsCategories: 'Kids categories',
@@ -46,8 +48,8 @@ function text(value) {
 
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{postDeletes?: boolean, xmltv?: boolean}} options */
-export function liveSourceAdmin(tr, request, { postDeletes = false, xmltv = true }) {
+ * @param {{postDeletes?: boolean}} options */
+export function liveSourceAdmin(tr, request, { postDeletes = false }) {
   let revision = 0;
   /** @type {Map<string, Editor>} */
   let editors = new Map();
@@ -88,7 +90,8 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, xmltv = true
     function editor(group, type, index, row) {
       const key = group + ':' + index;
       const prefix = key + ':';
-      const name = row ? title(row) : tr('Add {type}', { type: type === 'hdhomerun' ? 'HDHomeRun' : type.toUpperCase() });
+      const source = row ? title(row) : type === 'hdhomerun' ? 'HDHomeRun' : type.toUpperCase();
+      const name = row ? source : tr('Add {type}', { type: source });
       /** @type {Section} */
       const section = { id: key, title: name, fields: [] };
       const entry = { group, type, prefix, section, row };
@@ -98,7 +101,7 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, xmltv = true
         section.fields.push({ ...field, id });
         values[id] = value;
       }
-      const editable = group === guide ? xmltv && type === 'xmltv'
+      const editable = group === guide ? type === 'xmltv'
         : supported.has(type) && (type === 'm3u' || type === 'hdhomerun');
       if (editable) {
         // Never put stored subscription URLs, passwords or request headers in the form.
@@ -139,7 +142,7 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, xmltv = true
         }
         const id = 'save:' + key;
         next.set(id, entry);
-        section.fields.push(action(id, row ? tr('Update source') : name, tr('Validate and save {name}?', { name })));
+        section.fields.push(action(id, row ? tr('Update source') : name, tr('Validate and save {name}?', { name: source })));
       }
       if (row) {
         const id = 'remove:' + key;
@@ -149,13 +152,10 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, xmltv = true
       sections.push(section);
     }
     for (const type of ['m3u', 'hdhomerun']) if (supported.has(type)) editor(tuner, type, type);
-    if (xmltv) editor(guide, 'xmltv', 'xmltv');
+    editor(guide, 'xmltv', 'xmltv');
     for (const group of /** @type {const} */ ([tuner, guide])) {
       record[group].forEach((row, i) => editor(group, row.Type.toLowerCase(), String(i), row));
     }
-    if (!sections.length) sections.push({ id: 'empty', title: tr('Live TV sources'), fields: [
-      { id: 'emptySources', kind: 'status-card', label: tr('Live TV sources'), statusKey: 'server:noEntries' },
-    ] });
     editors = next;
     tuners = record.TunerHosts;
     return { schema: { version: 1, sections }, values, editableFields: [],

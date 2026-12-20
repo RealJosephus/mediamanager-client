@@ -280,7 +280,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
       verifyAccountOperations(account, address, plugin.connectSource, kind));
     await child.test('manage live TV sources and verify the actual configuration', () =>
       verifyLiveSources(account, async () => (await admin('System/Configuration/LiveTv')).json(),
-        media, process.env.SOURCE_SERVER_MEDIA ?? '/media', kind === 'jellyfin'));
+        media, process.env.SOURCE_SERVER_MEDIA ?? '/media'));
   });
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
     verifyEmbyAdmin(child, { root, admin, eventually, username, password, guest }));
