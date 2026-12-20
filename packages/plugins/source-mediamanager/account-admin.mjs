@@ -45,7 +45,7 @@ export function accountEditor(request) {
   return {
     async read(id) {
       const [record, libraries, channels] = await Promise.all([
-        get('Users/' + id + '/Administration'), get('Library/SelectableMediaFolders'), get('Channels'),
+        get('Users/' + id + '?includeRevisions=true'), get('Library/SelectableMediaFolders'), get('Channels'),
       ]);
       if (typeof record?.Id !== 'string' || key(record.Id) !== key(id) || typeof record.Policy?.EnableLyricManagement !== 'boolean')
         throw new Error('response');

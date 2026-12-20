@@ -32,7 +32,9 @@ test('server vocabulary is opt-in and survives task detail, account selection an
           Description: 'Deletes log files that are more than 23 days old.', Triggers: [] });
         case '/Channels': return Response.json({ Items: [] });
         case '/Library/SelectableMediaFolders': return Response.json([]);
-        case '/Users/' + id + '/Administration': return Response.json({ ...user, Id: id, Name: name, Revisions: revisions });
+        case '/Users/' + id:
+          assert.equal(new URL(String(url)).searchParams.get('includeRevisions'), 'true');
+          return Response.json({ ...user, Id: id, Name: name, Revisions: revisions });
         case '/Users/' + id + '/Policy':
           assert.equal(new URL(String(url)).searchParams.get('administrationRevision'), revisions.Policy);
           user.Policy = JSON.parse(String(init?.body));

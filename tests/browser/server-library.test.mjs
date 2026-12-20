@@ -597,7 +597,7 @@ test('administrator API keys create backups through the native route and surface
       case '/Users': return json(200, [{ Name: 'Library viewer', Id: accountId }]);
       case '/Channels': return json(200, { Items: [] });
       case '/Library/SelectableMediaFolders': return json(200, [{ Id: 'e'.repeat(32), Name: 'Western movies' }]);
-      case '/Users/' + accountId + '/Administration': return json(200, {
+      case '/Users/' + accountId + '?includeRevisions=true': return json(200, {
         Id: accountId, Name: 'Library viewer', Configuration: configuration,
         Revisions: { Policy: 'a'.repeat(64), Configuration: 'b'.repeat(64) },
         Policy: { EnableMediaPlayback: true, EnableLyricManagement: false, BlockedChannels: [],

@@ -663,7 +663,7 @@ test('only a stored policy editor exposes saved lyric rights and named folder an
   let conflict = false;
   const request = async (url: string, init?: RequestInit) => {
     if (url === path) return Response.json({ ...record, Policy: { ...policy, EnableLyricManagement: false } });
-    if (url === path + '/Administration') return Response.json(record);
+    if (url === path + '?includeRevisions=true') return Response.json(record);
     if (url === 'Library/SelectableMediaFolders') return Response.json([{ Id: folder, Name: 'News' }]);
     if (url === 'Channels') return Response.json({ Items: [{ Id: channel, Name: 'Radio' }] });
     assert.equal(url, path + '/Policy?administrationRevision=' + record.Revisions.Policy);
