@@ -99,7 +99,7 @@ function settingsRecord(value) {
 
 const clearPrefix = 'clearSecret:';
 /** @param {string} name @param {Record<string, unknown>} record @param {string} prefix @param {Record<string, unknown>} values
- * @param {string} [page] @param {Translate} [tr] @param {PolicyControls} [controls] */
+ * @param {string | undefined} page @param {Translate} tr @param {PolicyControls} [controls] */
 function settingsSection(name, record, prefix, values, page, tr, controls) {
   /** @type {AdminField[]} */
   const fields = [];
@@ -108,12 +108,12 @@ function settingsSection(name, record, prefix, values, page, tr, controls) {
     if (page === 'server' && key === 'PluginRepositories') continue;
     const id = prefix + key, label = settingLabel(key);
     const labelKey = page || prefix ? 'server:setting_' + key : undefined;
-    if (tr && key.startsWith(clearPrefix)) throw new Error('response');
+    if (key.startsWith(clearPrefix)) throw new Error('response');
     const control = controls?.get(key);
     if (control) {
       fields.push({ id, label, labelKey, ...control });
       values[id] = control.kind === 'status-card' ? 'No entries available.' : value;
-    } else if (tr && (value == null || typeof value === 'string') && /(?:password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key)$/i.test(key)) {
+    } else if ((value == null || typeof value === 'string') && /(?:password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key)$/i.test(key)) {
       const clear = clearPrefix + id;
       fields.push({ id, label, labelKey, kind: 'secret', description: tr('Leave blank to keep the stored value.') });
       values[id] = '';
@@ -150,8 +150,7 @@ function settingsSection(name, record, prefix, values, page, tr, controls) {
       fields.push({ id, label, labelKey, kind: 'select', options: fieldOptions.get(key)?.map(value => ({ value, label: settingLabel(value), labelKey: labelKey ? 'server:choice_' + value : undefined })) });
       values[id] = value;
     } else if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') {
-      const kind = typeof value === 'boolean' ? 'switch' : typeof value === 'number' ? 'number'
-        : !tr && /password|secret|token/i.test(key) ? 'secret' : 'text';
+      const kind = typeof value === 'boolean' ? 'switch' : typeof value === 'number' ? 'number' : 'text';
       fields.push({ id, label, labelKey, kind });
       values[id] = value;
     } else {
@@ -282,16 +281,18 @@ export function adminOperations(request, root, options = {}) {
   const schedule = taskSchedule(tr, request, options);
   const manager = packageAdmin(tr, request, packages, options.reviewConfiguration);
   const backup = backupAdmin(tr, request, options);
-  const libraries = libraryAdmin(tr, request, settingsSection, postDeletes);
+  const libraries = libraryAdmin(tr, request, (name, record, prefix, values) =>
+    settingsSection(name, record, prefix, values, undefined, tr), postDeletes, options.reviewConfiguration);
   const live = liveSourceAdmin(tr, request, options);
   // Keep the original wire records on this connection. Bound retention to one
-  // revision per fixed settings page and one for the current plugin editor.
+  // revision per fixed settings page and one per kind of record editor.
   const sessionId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
   let revision = 0;
   /** @type {Map<string, { revision: string, snapshot: AdminState['baselineSnapshot'] }>} */
   const forms = new Map();
   /** @param {string} page */
   const slot = page => configurationPages.has(page) || page === 'repositories' || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
+    : page === 'libraries' ? page : page.startsWith('library:') ? 'library'
     : page.startsWith('package:') ? 'catalog'
     : page.startsWith('user:') ? 'account'
     : page.startsWith('plugin:') || page.startsWith('html:') ? 'plugin' : undefined;
@@ -345,7 +346,7 @@ export function adminOperations(request, root, options = {}) {
     if (systemPage(page)) return system.load(page);
     if (page === 'logs' || page.startsWith('log:')) return logs.load(page);
     if (manager.owns(page)) return manager.load(page);
-    if (libraries.owns(page)) return libraries.load(page);
+    if (libraries.owns(page)) return libraries.load(page, review);
     if (page === 'live-sources') return live.load();
     if (page.startsWith('live-map:')) return live.mappings.load(page);
     if (page === 'users') return accounts.index();
@@ -517,7 +518,8 @@ export function adminOperations(request, root, options = {}) {
   /** @param {string} page @param {Readonly<Record<string, unknown>>} baseline @param {Readonly<Record<string, unknown>>} changes @param {'form'} [presentation] */
   async function savePage(page, baseline, changes, presentation) {
     const original = settingsRecord(baseline.record);
-    const review = configurationPages.has(page) ? await options.reviewConfiguration?.(configurationPath(page)) : undefined;
+    const review = configurationPages.has(page) ? await options.reviewConfiguration?.(configurationPath(page))
+      : libraries.owns(page) ? await libraries.review() : undefined;
     const latest = await loadPage(page, presentation, review);
     const record = settingsRecord(latest.baselineSnapshot.record);
     const keys = Object.keys(changes);
@@ -577,7 +579,7 @@ export function adminOperations(request, root, options = {}) {
     }
     if (user && options.accountEditor) await options.accountEditor.save(page.slice(5), part, record, target);
     else if (user) await post('Users/' + page.slice(5) + '/' + part, target);
-    else if (libraries.owns(page)) await libraries.save(baseline, latest.baselineSnapshot, target);
+    else if (libraries.owns(page)) await libraries.save(baseline, latest.baselineSnapshot, target, review);
     else if (page.startsWith('plugin:') || page.startsWith('html:')) await savePlugin(target);
     else if (review) await review.commit(target);
     else await post(configurationPath(page), target);
@@ -652,7 +654,7 @@ export function adminOperations(request, root, options = {}) {
     /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['performAdminAction']>} */
     async performAdminAction(action, values, baseline, operation) {
       if (typeof baseline?.page === 'string' && manager.owns(baseline.page)) return manager.act(action, values, resolveForm(baseline), operation);
-      if (typeof baseline?.page === 'string' && libraries.owns(baseline.page)) return libraries.act(action, values, baseline);
+      if (typeof baseline?.page === 'string' && libraries.owns(baseline.page)) return libraries.act(action, values, resolveForm(baseline));
       if (typeof baseline?.page === 'string' && (baseline.page === 'users' || baseline.page.startsWith('user:'))) {
         return accounts.act(action, values, resolveForm(baseline));
       }

@@ -5,7 +5,8 @@ import { readConfiguration, writeConfiguration } from '../media-browser-configur
  * @returns {import('../media-browser-admin.mjs').ReviewConfiguration} */
 export function configurationEditor(request) {
   return async path => {
-    const response = await request(path);
+    // Review the editable structure without the changing scan progress.
+    const response = await request(path === 'Library/VirtualFolders' ? path + '?includeRefreshState=false' : path);
     const tag = response.headers.get('etag');
     const document = await readConfiguration(path, response);
     if (!tag || !/^"[0-9a-f]{64}"$/.test(tag) || !document || typeof document !== 'object') throw new Error('response');

@@ -652,6 +652,12 @@ test('library saves keep path permissions and unrelated option changes, and reje
   assert.ok(validateUiSchema(index.schema).valid);
   const view = await session.loadAdminState(index.pages![0]!.value);
   assert.ok(validateUiSchema(view.schema).valid);
+  for (const state of [index, view]) {
+    assert.deepEqual(Object.keys(state.baselineSnapshot).sort(), ['page', 'revision']);
+    assert.doesNotMatch(JSON.stringify(state), /preserve|PathInfos/);
+  }
+  await assert.rejects(session.performAdminAction('removeLibrary:0', {}, { ...index.baselineSnapshot, revision: 'forged' }), /configuration-changed/);
+  await assert.rejects(session.browseAdminDirectory({ ...view.baselineSnapshot, page: 'library:Other' }, 'libraryPath'), /configuration-changed/);
   assert.deepEqual(view.editableFields, ['options.EnableRealtimeMonitor', 'options.Age']);
   await assert.rejects(session.saveAdminState({ 'options.PathInfos': '[]' }, view.baselineSnapshot), /forbidden/);
   folder.LibraryOptions.Age++;
@@ -662,6 +668,40 @@ test('library saves keep path permissions and unrelated option changes, and reje
   await assert.rejects(session.saveAdminState({ 'options.Age': 42 }, saved.baselineSnapshot), /configuration-changed/);
   await assert.rejects(session.performAdminAction('removeLibrary:0', {}, index.baselineSnapshot), /configuration-changed/);
   assert.equal(writes, 1);
+});
+
+test('library structure changes bind the reviewed list and exclude changing scan progress', async () => {
+  const folder = { Name: 'Films', ItemId: id, Locations: ['/one'], RefreshStatus: 'Idle',
+    LibraryOptions: { PathInfos: [{ Path: '/one' }], EnableRealtimeMonitor: false, PrivateToken: 'hidden' } };
+  const endpoint = 'Library/VirtualFolders';
+  const mutations: string[] = [];
+  let version = 0;
+  const request = async (path: string, init?: RequestInit) => {
+    if (path === endpoint) return Response.json([folder]);
+    if (path === endpoint + '?includeRefreshState=false') {
+      const tag = '"' + String(++version).repeat(64) + '"';
+      return Response.json([{ ...folder, RefreshStatus: null }], { headers: { ETag: tag } });
+    }
+    assert.equal(new Headers(init?.headers).get('if-match'), '"' + String(version).repeat(64) + '"');
+    mutations.push(init?.method + ' ' + path.split('?')[0]);
+    throw Object.assign(new Error('request'), { status: 412 });
+  };
+  const session = adminOperations(request, address, { reviewConfiguration: configurationEditor(request) });
+  const index = await session.loadAdminState('libraries');
+  const detail = await session.loadAdminState(index.pages![0]!.value);
+  assert.equal(detail.values.scanStatus, 'Idle');
+  assert.doesNotMatch(JSON.stringify([index, detail]), /hidden/);
+  await assert.rejects(session.saveAdminState({ 'options.EnableRealtimeMonitor': true }, detail.baselineSnapshot), /configuration-changed/);
+  await assert.rejects(session.performAdminAction('renameLibrary:0', { 'rename:0': 'Films 2' }, index.baselineSnapshot), /configuration-changed/);
+  await assert.rejects(session.performAdminAction('removeLibrary:0', {}, index.baselineSnapshot), /configuration-changed/);
+  await assert.rejects(session.performAdminAction('removePath:0', {}, detail.baselineSnapshot), /configuration-changed/);
+  await assert.rejects(session.performAdminAction('addPath', { libraryPath: '/two' }, detail.baselineSnapshot), /configuration-changed/);
+  await assert.rejects(session.performAdminAction('createLibrary', {
+    libraryName: 'Shows', libraryPath: '/shows', collection: 'tvshows',
+  }, index.baselineSnapshot), /configuration-changed/);
+  assert.equal(version, 6);
+  assert.deepEqual(mutations, ['POST ' + endpoint + '/LibraryOptions', 'POST ' + endpoint + '/Name', 'DELETE ' + endpoint,
+    'DELETE ' + endpoint + '/Paths', 'POST ' + endpoint + '/Paths', 'POST ' + endpoint]);
 });
 
 test('Emby media folder actions require the active directory grant and use the advertised virtual folder identity', async () => {

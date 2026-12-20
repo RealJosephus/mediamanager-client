@@ -806,13 +806,46 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     const library = await reopenedAdmin.loadAdminState(moviesPage.value);
     assert.ok(validateUiSchema(library.schema).valid);
     assert.equal(library.values['path:0'], media);
+    for (const page of [libraries, library]) assert.deepEqual(Object.keys(page.baselineSnapshot).sort(), ['page', 'revision']);
+    const readMovies = async () => {
+      const response = await fetch(address + '/Library/VirtualFolders', { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
+      assert.equal(response.status, 200);
+      return (await response.json()).find(folder => folder.Name === 'Movies');
+    };
+    const originalMovies = await readMovies();
     const option = 'options.EnableRealtimeMonitor';
     assert.equal(library.values[option], false);
     const monitored = await reopenedAdmin.saveAdminState({ [option]: true }, library.baselineSnapshot);
     assert.equal(monitored.values[option], true);
     const restoredFolder = await reopenedAdmin.saveAdminState({ [option]: false }, monitored.baselineSnapshot);
     assert.equal(restoredFolder.values[option], false);
-    assert.deepEqual(restoredFolder.baselineSnapshot.record.PathInfos, library.baselineSnapshot.record.PathInfos);
+    assert.deepEqual((await readMovies()).LibraryOptions.PathInfos, originalMovies.LibraryOptions.PathInfos);
+    await t.test('a later library options save cannot roll back a concurrent edit', async () => {
+      const path = '/Library/VirtualFolders/LibraryOptions';
+      const original = { Id: originalMovies.ItemId, LibraryOptions: originalMovies.LibraryOptions };
+      const winner = { ...original, LibraryOptions: { ...original.LibraryOptions, PreferredMetadataLanguage: 'it' } };
+      let writes = 0;
+      const editor = await restoreSource({ ...adminContext, async fetch(input, init) {
+        if (new URL(String(input)).pathname === path && init?.method === 'POST') {
+          assert.match(new Headers(init.headers).get('if-match'), /^"[a-f0-9]{64}"$/);
+          await provision(path, winner);
+          writes++;
+        }
+        return fetch(input, init);
+      } });
+      try {
+        const view = await editor.loadAdminState(moviesPage.value);
+        await assert.rejects(editor.saveAdminState({ [option]: true }, view.baselineSnapshot), /configuration-changed/);
+        assert.equal(writes, 1);
+        const { LibraryOptions } = await readMovies();
+        assert.equal(LibraryOptions.PreferredMetadataLanguage, 'it');
+        assert.equal(LibraryOptions.EnableRealtimeMonitor, false);
+        assert.deepEqual(LibraryOptions.PathInfos, original.LibraryOptions.PathInfos);
+      } finally {
+        editor.dispose?.();
+        await provision(path, original);
+      }
+    });
     await t.test('create, rename, protect and remove a user with the management-only key', () =>
       verifyAccountOperations(reopenedAdmin, address, connectSource, 'mediamanager'));
     const accounts = await reopenedAdmin.loadAdminState('users');

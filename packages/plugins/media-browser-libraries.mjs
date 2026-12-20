@@ -3,6 +3,8 @@ import { action } from './media-browser-controls.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
+/** @typedef {import('./media-browser-admin.mjs').ConfigurationReview} Review */
+/** @typedef {import('./media-browser-admin.mjs').AdminRequest} Request */
 /** @typedef {{ Name: string, Id?: string, ItemId?: string, Locations: string[], CollectionType?: string,
  *   RefreshStatus?: string, RefreshProgress?: number, LibraryOptions?: Record<string, unknown> | null }} Folder */
 
@@ -40,11 +42,19 @@ function paths(folder) {
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {(title: string, record: Record<string, unknown>, prefix: string, values: Record<string, unknown>) => Section} fields
  * @param {boolean} postDeletes
+ * @param {import('./media-browser-admin.mjs').ReviewConfiguration} [reviewConfiguration]
  */
-export function libraryAdmin(tr, request, fields, postDeletes) {
-  /** @returns {Promise<Folder[]>} */
-  async function folders() {
-    const data = await (await request(endpoint)).json();
+export function libraryAdmin(tr, request, fields, postDeletes, reviewConfiguration) {
+  const review = () => reviewConfiguration?.(endpoint);
+  /** @param {Review} [snapshot] @returns {Request} */
+  function writer(snapshot) {
+    if (!reviewConfiguration) return request;
+    if (!snapshot?.write) throw new Error('response');
+    return snapshot.write;
+  }
+  /** @param {Review} [snapshot] @returns {Promise<Folder[]>} */
+  async function folders(snapshot) {
+    const data = snapshot ? snapshot.document : await (await request(endpoint)).json();
     const rows = Array.isArray(data) ? data : data?.Items;
     if (!Array.isArray(rows) || rows.some(row => typeof row?.Name !== 'string' || !row.Name.trim()
       || !Array.isArray(row.Locations) || row.Locations.some((/** @type {unknown} */ path) => typeof path !== 'string' || !path))
@@ -83,9 +93,9 @@ export function libraryAdmin(tr, request, fields, postDeletes) {
       baselineSnapshot: { page: 'libraries', rows } };
   }
 
-  /** @param {string} page @returns {Promise<State>} */
-  async function load(page) {
-    const rows = await folders();
+  /** @param {string} page @param {Review} [snapshot] @returns {Promise<State>} */
+  async function load(page, snapshot) {
+    const rows = await folders(snapshot);
     if (page === 'libraries') return index(rows);
     const folder = rows.find(row => folderPage(row) === page);
     if (!folder) throw new Error('configuration-changed');
@@ -125,9 +135,9 @@ export function libraryAdmin(tr, request, fields, postDeletes) {
       baselineSnapshot: { page, record, target, locations } };
   }
 
-  /** @param {string} tail @param {URLSearchParams} query */
-  async function remove(tail, query) {
-    await request(endpoint + tail + (postDeletes ? '/Delete?' : '?') + query, { method: postDeletes ? 'POST' : 'DELETE' });
+  /** @param {Request} write @param {string} tail @param {URLSearchParams} query */
+  async function remove(write, tail, query) {
+    await write(endpoint + tail + (postDeletes ? '/Delete?' : '?') + query, { method: postDeletes ? 'POST' : 'DELETE' });
   }
 
   /** @param {string} operation @param {Snapshot} inputs @param {Snapshot} baseline
@@ -138,7 +148,8 @@ export function libraryAdmin(tr, request, fields, postDeletes) {
       await request('Library/Refresh', { method: 'POST' });
       return { outcome: 'completed', message: tr('Library scan requested.') };
     }
-    const rows = await folders();
+    const snapshot = await review(), write = writer(snapshot);
+    const rows = await folders(snapshot);
     const path = inputs.libraryPath;
     if (root && operation === 'createLibrary') {
       const name = libraryName(inputs.libraryName), collectionType = inputs.collection;
@@ -146,7 +157,7 @@ export function libraryAdmin(tr, request, fields, postDeletes) {
         || !types.some(type => type.value === collectionType)) throw new Error('invalid-setting');
       if (rows.some(row => row.Name.toLowerCase() === name.toLowerCase())) throw new Error('configuration-changed');
       const query = new URLSearchParams({ name, collectionType, refreshLibrary: String(inputs.scanAfterCreate === true) });
-      await request(endpoint + '?' + query, { method: 'POST', body: JSON.stringify({ LibraryOptions: { PathInfos: [{ Path: path }] } }) });
+      await write(endpoint + '?' + query, { method: 'POST', body: JSON.stringify({ LibraryOptions: { PathInfos: [{ Path: path }] } }) });
     } else if (root && /^(rename|remove)Library:\d+$/.test(operation)) {
       const index = Number(operation.split(':')[1]);
       const prior = Array.isArray(baseline.rows) && baseline.rows[index];
@@ -160,33 +171,33 @@ export function libraryAdmin(tr, request, fields, postDeletes) {
         const name = libraryName(inputs['rename:' + index]);
         if (name === folder.Name || rows.some(row => row !== folder && row.Name.toLowerCase() === name.toLowerCase())) throw new Error('invalid-setting');
         query.set('newName', name);
-        await request(endpoint + '/Name?' + query, { method: 'POST' });
-      } else await remove('', query);
+        await write(endpoint + '/Name?' + query, { method: 'POST' });
+      } else await remove(write, '', query);
     } else if (!root && (operation === 'addPath' || /^removePath:\d+$/.test(operation))) {
       const folder = rows.find(row => folderPage(row) === baseline.page);
       if (!folder || JSON.stringify(identity(folder)) !== JSON.stringify(baseline.target)) throw new Error('configuration-changed');
       const locations = paths(folder);
       if (operation === 'addPath') {
         if (typeof path !== 'string' || !path || locations.includes(path)) throw new Error('invalid-setting');
-        await request(endpoint + '/Paths?refreshLibrary=' + (inputs.scanAfterAdd === true), { method: 'POST',
+        await write(endpoint + '/Paths?refreshLibrary=' + (inputs.scanAfterAdd === true), { method: 'POST',
           body: JSON.stringify({ Name: folder.Name, ...(postDeletes && folder.Id && { Id: folder.Id }), PathInfo: { Path: path } }) });
       } else {
         const selected = Array.isArray(baseline.locations) && baseline.locations[Number(operation.split(':')[1])];
         if (!selected || !locations.includes(selected)) throw new Error('configuration-changed');
         const query = new URLSearchParams({ name: folder.Name, path: selected, refreshLibrary: 'true' });
         if (postDeletes && folder.Id) query.set('Id', folder.Id);
-        await remove('/Paths', query);
+        await remove(write, '/Paths', query);
       }
     } else throw new Error('forbidden');
     return { outcome: 'completed', message: tr('Library updated.') };
   }
 
-  /** @param {Snapshot} before @param {Snapshot} latest @param {Snapshot} options */
-  async function save(before, latest, options) {
+  /** @param {Snapshot} before @param {Snapshot} latest @param {Snapshot} options @param {Review} [snapshot] */
+  async function save(before, latest, options, snapshot) {
     const target = /** @type {ReturnType<typeof identity>} */ (latest.target);
     if (!target?.id || JSON.stringify(before.target) !== JSON.stringify(target)) throw new Error('configuration-changed');
-    await request(endpoint + '/LibraryOptions', { method: 'POST', body: JSON.stringify({ Id: target.id, LibraryOptions: options }) });
+    await writer(snapshot)(endpoint + '/LibraryOptions', { method: 'POST', body: JSON.stringify({ Id: target.id, LibraryOptions: options }) });
   }
 
-  return { load, act, save, owns: (/** @type {string} */ page) => page === 'libraries' || page.startsWith('library:') };
+  return { load, act, save, review, owns: (/** @type {string} */ page) => page === 'libraries' || page.startsWith('library:') };
 }
