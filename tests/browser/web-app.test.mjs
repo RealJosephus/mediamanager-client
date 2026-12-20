@@ -3988,6 +3988,11 @@ test('new tabs and settings share the navigation toolbar with web pages', async 
     await page.waitForFunction(hint => document.querySelector('.space-bar input')?.placeholder === hint,
       width === 390 ? 'Search or type URL' : 'Search');
     assert.equal(await address.getAttribute('aria-label'), 'Search or enter an address');
+    assert.ok(await page.locator('.address-shortcuts button').evaluateAll((buttons, stacked) => {
+      const rows = buttons.map(button => button.getBoundingClientRect());
+      return rows.length === 3 && rows.every(row => row.height >= 44 && row.left >= 0 && row.right <= innerWidth) &&
+        rows.slice(1).every((row, i) => stacked ? row.top >= rows[i].bottom : row.left >= rows[i].right);
+    }, width < 300));
   }
   await page.setViewportSize({ width: 654, height: 500 });
   await address.fill('film.example');

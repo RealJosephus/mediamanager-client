@@ -204,7 +204,7 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
   const active = highlight === undefined ? -1 : results.findIndex(row => row.id === highlight);
   const label = meta ? localText('workspace:address') : field.label;
   const hint = localText(meta ? 'workspace:addressHint' : 'workspace:siteSearch');
-  useSearchPlaceholder(input, hint);
+  useSearchPlaceholder(input, hint, meta ? 'URL' : undefined);
   const undo = !chrome.activeSheet || chrome.activeSheet === 'new' ? chrome.bookmarkUndo ?? chrome.historyUndo : undefined;
   const landing = start || !!drafts && !results.length && !error && !undo;
   const shortcuts = landing ? chrome.startPage?.shortcuts : undefined;

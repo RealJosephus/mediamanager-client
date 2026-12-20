@@ -221,6 +221,16 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 }
 .workspace .address-editor:not(.inline) { width: 100%; }
 .address-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.space-start .address-scroll { container: address-scroll / inline-size; }
+@container address-scroll (max-width: 250px) {
+  .space-start .address-shortcuts { flex-direction: column; gap: 2px; margin-block: 10px 14px; }
+  .workspace .address-shortcuts .space-action {
+    flex-direction: row; justify-content: flex-start; min-height: 44px; max-width: none; gap: 10px;
+    padding: 4px 8px; text-align: start;
+  }
+  .workspace .address-shortcuts .space-action svg { width: 32px; height: 32px; padding: 7px; }
+  .address-shortcuts .space-badge { position: static; order: 1; margin-inline-start: auto; }
+}
 .address-scroll:empty { display: none; }
 .workspace .address-editor form {
   flex: none; flex-wrap: nowrap; margin: 0; padding-block: 4px;
