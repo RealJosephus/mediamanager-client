@@ -282,6 +282,53 @@ test('session commands follow current server grants and cannot affect a replacem
   assert.deepEqual(writes, [['Sessions/receiver/Playing/Pause', null], ['Sessions/receiver/Message', { Text: 'Ready' }]]);
 });
 
+test('key administration keeps bearer tokens inside the session until confirmed and checks the exact key again', async () => {
+  const self = { AppName: 'Manager', AccessToken: 'current-secret' };
+  const player = { AppName: 'Other', AccessToken: 'player-secret', DateCreated: '2021-01-02' };
+  const unsafe = { AppName: 'Invalid', AccessToken: '..' };
+  let items = [self, player, unsafe];
+  const writes: string[] = [];
+  const session = adminOperations(async (path, init) => {
+    if (path === 'Auth/Keys') return Response.json({ Items: items });
+    writes.push(init?.method + ' ' + path);
+    return new Response(null, { status: 204 });
+  }, address, { adminToken: self.AccessToken });
+  const view = await session.loadAdminState('keys');
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.doesNotMatch(JSON.stringify(view), /-secret/);
+  const act = (id: string, inputs = {}) => session.performAdminAction(id, inputs, view.baselineSnapshot);
+  await assert.rejects(act('revokeKey:0'), /forbidden/);
+  await assert.rejects(act('revokeKey:2'), /forbidden/);
+  await assert.rejects(act('createKey', { application: '  ' }), /invalid-setting/);
+  await act('createKey', { application: ' Movies & Music ' });
+  items = [player, self];
+  const response = await act('revealKey:1');
+  assert.equal(response.secret, player.AccessToken);
+  assert.ok(!response.message.includes(player.AccessToken));
+  await act('revokeKey:1');
+  items = [{ ...player, AccessToken: 'new-key' }, self];
+  await assert.rejects(act('revealKey:1'), /configuration-changed/);
+  await assert.rejects(act('revokeKey:1'), /configuration-changed/);
+  await session.loadAdminState('keys');
+  await assert.rejects(act('revokeKey:1'), /configuration-changed/);
+  assert.deepEqual(writes, ['POST Auth/Keys?App=Movies+%26+Music', 'DELETE Auth/Keys/player-secret']);
+});
+
+test('server settings preserve the live repository list and prohibit bypassing the repository editor', async () => {
+  let config = { ServerName: 'Home', PluginRepositories: [{ Name: 'Old' }] };
+  const session = adminOperations(async (path, init) => {
+    assert.equal(path, 'System/Configuration');
+    if (init?.method === 'POST') config = JSON.parse(String(init.body));
+    return Response.json(config);
+  }, address);
+  const view = await session.loadAdminState('server');
+  assert.ok(!Object.hasOwn(view.values, 'PluginRepositories'));
+  await assert.rejects(session.saveAdminState({ PluginRepositories: '[]' }, view.baselineSnapshot), /forbidden/);
+  config.PluginRepositories = [{ Name: 'New' }];
+  await session.saveAdminState({ ServerName: 'Family' }, view.baselineSnapshot);
+  assert.deepEqual(config, { ServerName: 'Family', PluginRepositories: [{ Name: 'New' }] });
+});
+
 test('device administration scopes revocation to one exact device and preserves the current connection', async () => {
   const receiver = { Id: 'desk & office', Name: 'Office', LastUserId: id };
   const writes: string[] = [];

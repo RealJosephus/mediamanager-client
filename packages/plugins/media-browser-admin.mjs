@@ -2,6 +2,7 @@
 import { adminGuid } from './media-browser-controls.mjs';
 import { accountAdmin } from './media-browser-accounts.mjs';
 import { connectedClients } from './media-browser-clients.mjs';
+import { accessKeys } from './media-browser-keys.mjs';
 import { libraryAdmin } from './media-browser-libraries.mjs';
 import { packageAdmin } from './media-browser-packages.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} AdminState */
@@ -48,6 +49,7 @@ export function settingsPages() {
     { value: 'libraries', label: 'Media libraries' },
     { value: 'sessions', label: 'Sessions' },
     { value: 'devices', label: 'Registered devices' },
+    { value: 'keys', label: 'API keys' },
     { value: 'tasks', label: 'Scheduled tasks', labelKey: 'server:tasks' },
     { value: 'plugins', label: 'Server plugins', labelKey: 'server:plugins' },
     ...Array.from(configurationPages, ([value, option]) => ({ value, ...option })),
@@ -85,6 +87,8 @@ function settingsSection(name, record, prefix, values, page) {
   /** @type {AdminField[]} */
   const fields = [];
   for (const [key, value] of Object.entries(record)) {
+    // Repository changes must go through the dedicated, source-aware editor.
+    if (page === 'server' && key === 'PluginRepositories') continue;
     const id = prefix + key, label = settingLabel(key);
     const labelKey = page || prefix ? 'server:setting_' + key : undefined;
     if (prefix === 'policy.' && (key === 'BlockedChannels' || key === 'BlockedMediaFolders')) {
@@ -197,11 +201,12 @@ function taskLabel(key) {
 
 /** @param {AdminRequest} request @param {string} root
  * @param {{ extension?: AdminExtension, backups?: 'required' | 'optional' | 'none', packages?: Parameters<typeof packageAdmin>[1] }
- *   & Parameters<typeof accountAdmin>[1] & Parameters<typeof connectedClients>[1]} [options] */
+ *   & Parameters<typeof accountAdmin>[1] & Parameters<typeof connectedClients>[1] & Parameters<typeof accessKeys>[1]} [options] */
 export function adminOperations(request, root, options = {}) {
   const { extension, backups: backupSupport = 'optional', packages, postDeletes = false } = options;
   const accounts = accountAdmin(request, options);
   const clients = connectedClients(request, options);
+  const keys = accessKeys(request, options);
   const manager = packageAdmin(request, packages);
   const libraries = libraryAdmin(request, settingsSection, postDeletes);
   /** @param {string} resource */
@@ -219,6 +224,7 @@ export function adminOperations(request, root, options = {}) {
     if (manager.owns(page)) return manager.load(page);
     if (libraries.owns(page)) return libraries.load(page);
     if (page === 'users') return accounts.index();
+    if (page === 'keys') return keys.load();
     if (page === 'devices') return clients.devicePage();
     if (page === 'sessions') return clients.sessionPage();
     if (page === 'tasks') {
@@ -471,6 +477,7 @@ export function adminOperations(request, root, options = {}) {
         return accounts.act(action, values, baseline);
       }
       if (baseline?.page === 'sessions' || baseline?.page === 'devices') return clients.act(action, values, baseline);
+      if (baseline?.page === 'keys') return keys.act(action, values, baseline);
       if (action.startsWith('startTask:') || action.startsWith('stopTask:')) {
         const [operation, id] = action.split(':');
         if (!id || !adminGuid.test(id) || action !== operation + ':' + id) throw new Error('forbidden');

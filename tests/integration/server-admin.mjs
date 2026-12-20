@@ -18,12 +18,26 @@ export async function verifyAccountOperations(session, address, connect, kind) {
     const result = await session.performAdminAction(id, fields, state.baselineSnapshot);
     assert.equal(result.outcome, 'completed', result.message);
   }
-  const users = await view('users');
   for (const page of ['sessions', 'devices']) {
     const clients = await view(page);
     assert.ok(clients.schema.sections.some(section => section.fields.some(field =>
       field.kind === 'status-card' && field.id !== 'empty')), page);
   }
+  // The upstream editor invalidates the previous revision whenever another page opens.
+  const application = 'Reader ' + randomUUID().slice(0, 8);
+  await perform(await view('keys'), 'createKey', { application });
+  const created = await view('keys');
+  const keySection = created.schema.sections.find(section => section.title === application);
+  assert.ok(keySection, 'Missing the application created by this run');
+  const field = prefix => keySection.fields.find(entry => entry.id.startsWith(prefix)).id;
+  const disclosed = await session.performAdminAction(field('revealKey:'), {}, created.baselineSnapshot);
+  assert.ok(typeof disclosed.secret === 'string' && disclosed.secret.length > 0);
+  assert.ok(!JSON.stringify(created).includes(disclosed.secret), 'A snapshot must not include keys');
+  const latest = await view('keys');
+  const revoke = latest.schema.sections.find(section => section.title === application).fields.find(entry => entry.id.startsWith('revokeKey:'));
+  await perform(latest, revoke.id, {});
+  assert.ok(!(await view('keys')).schema.sections.some(section => section.title === application));
+  const users = await view('users');
   assert.equal(Object.hasOwn(users.values, 'initialPassword'), initialPassword);
   await perform(users, 'createUser', { newUsername: name, ...(initialPassword && { initialPassword: password }) });
   const added = (await view('users')).pages.find(entry => entry.label === name);

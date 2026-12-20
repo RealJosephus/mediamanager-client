@@ -1,5 +1,5 @@
 import { different, refreshDraft } from './admin-draft.ts';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { isInputField, isUiFieldEnabled, isUiFieldVisible, type SourceAdminActionResult, type UiSchemaOption, type UiSchemaSection } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 
@@ -12,6 +12,13 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string>();
   const [result, setResult] = useState<SourceAdminActionResult>();
+  const disclosure = result?.outcome === 'completed' && result.secret ? result : undefined;
+  const dismiss = useCallback(() => setResult(current => current?.secret ? undefined : current), []);
+  useEffect(() => {
+    if (!disclosure) return;
+    const timer = setTimeout(dismiss, 60_000);
+    return () => clearTimeout(timer);
+  }, [disclosure, dismiss]);
   const [trail, setTrail] = useState<readonly UiSchemaOption[]>([]);
   const currentPage = trail.at(-1)?.value;
   const operation = useRef(false);
@@ -191,6 +198,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   }
   function navigate(next: readonly UiSchemaOption[]) {
     if (busy || dirty) return;
+    dismiss();
     setBusy(true);
     setView(undefined);
     setTrail(next);
@@ -212,7 +220,8 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       },
     };
   }
-  return { view, draft, busy, error, result, setValue, changes, save, saveDocument, fieldActions, dirty, trail, pages,
+  return { view, draft, busy, error, result: disclosure ? undefined : result, disclosure, dismiss,
+    setValue, changes, save, saveDocument, fieldActions, dirty, trail, pages,
     discard, modified, retryLoad, conflict,
     confirmDraft: () => { if (!busy && !conflict?.unavailable) { setConflict(undefined); setError(undefined); } },
     openPage: (option: UiSchemaOption) => navigate([...trail, option]),

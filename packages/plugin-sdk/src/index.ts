@@ -709,6 +709,8 @@ export interface SourceAdminState {
 export interface SourceAdminActionResult {
   readonly outcome: 'completed' | 'blocked';
   readonly message: string;
+  /** Explicitly requested, transient disclosure. Never include it in a message, draft or snapshot. */
+  readonly secret?: string;
   /** Stable contract term. The host retains the plugin message for unknown terms. */
   readonly messageCode?: string;
   readonly refresh?: boolean;

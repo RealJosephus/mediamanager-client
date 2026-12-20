@@ -1,6 +1,6 @@
 import { useWindowAppearance } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { Confirmation } from './modal';
+import { Confirmation, Modal } from './modal';
 import { adminErrorKey, useLibraryAdmin, useAdminExit } from '@mediamanager/app-state/admin';
 import { schemaText } from '@mediamanager/app-state/schema-fields';
 import type { UiSchemaField } from '@mediamanager/plugin-sdk';
@@ -34,6 +34,13 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
   const [selectedSection, setSelectedSection] = useState<string>();
   const exit = useAdminExit(admin, close, () => setSelectedSection(undefined));
   useBackAction('administration', exit.back, admin.trail.length + 1);
+  useEffect(() => {
+    if (!admin.disclosure) return;
+    const hide = () => { if (window.document.hidden) admin.dismiss(); };
+    hide();
+    window.document.addEventListener('visibilitychange', hide);
+    return () => window.document.removeEventListener('visibilitychange', hide);
+  }, [admin.disclosure, admin.dismiss]);
   useEffect(() => {
     if (!admin.dirty) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
@@ -78,6 +85,9 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
         onClick={admin.retryLoad}>{t('common:retry')}</button>}
     </div>}
     {admin.result && <p role={admin.result.outcome === 'blocked' ? 'alert' : 'status'}>{adminActionMessage(admin.result)}</p>}
+    {admin.disclosure && <Modal title={adminActionMessage(admin.disclosure)} onCancel={admin.dismiss} navigation={{ icon: 'close' }}>
+      <code className="admin-disclosure" dir="ltr">{admin.disclosure.secret}</code>
+    </Modal>}
     {admin.busy && <p role="status">{t('admin:loading')}</p>}
     <div className="admin-columns">
       <nav aria-label={t('admin:pages')} className="admin-tree">

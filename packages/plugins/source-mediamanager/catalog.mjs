@@ -1024,7 +1024,7 @@ async function openAdminKey(address, token, context, storedServerId) {
   if (typeof token !== 'string' || !/^[\w.-]+$/.test(token)) throw new Error('unauthorized');
   const request = createRequest(root, authorizationHeader(context.deviceId, context.appVersion), context.fetch ?? fetch, () => token);
   return connectAdminKey('MediaManager', address, token, context.storage, request,
-    adminOperations(request, root, { deviceId: context.deviceId, extension: storageAdmin(request), backups: 'required', packages: packageOptions }), storedServerId);
+    adminOperations(request, root, { deviceId: context.deviceId, adminToken: token, extension: storageAdmin(request), backups: 'required', packages: packageOptions }), storedServerId);
 }
 
 /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginDeviceSignIn']>} */

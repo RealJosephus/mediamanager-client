@@ -30,6 +30,7 @@
   padding: 24px clamp(16px, 3vw, 28px);
 }
 .admin-panel .schema-status-card { background: var(--admin-card); }
+.admin-disclosure { display: block; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; padding: 1rem; }
 .admin-panel .admin-save-bar {
   position: sticky;
   inset-block-end: max(.75rem, env(safe-area-inset-bottom));

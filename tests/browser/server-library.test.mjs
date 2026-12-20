@@ -526,7 +526,7 @@ test('administrator API keys create backups through the native route and surface
     if (!req.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
     switch (req.url) {
       case '/System/Info/Public': return json(200, { Id: 'admin-server' });
-      case '/Auth/Keys': return json(200, { Items: [] });
+      case '/Auth/Keys': return json(200, { Items: [{ AppName: 'Kitchen receiver', AccessToken: 'receiver-private-key' }] });
       case '/Plugins': return json(200, [{ Id: pluginId, Name: 'Example plugin' }]);
       case '/web/ConfigurationPages': return json(200, [
         { PluginId: pluginId, Name: 'Example', DisplayName: 'Example editor' },
@@ -620,6 +620,17 @@ test('administrator API keys create backups through the native route and surface
   await confirm();
   await page.getByText('Backup created.', { exact: true }).waitFor();
   assert.equal(creations, 1);
+  await page.getByRole('button', { name: 'API keys', exact: true }).click();
+  await page.getByRole('button', { name: 'Kitchen receiver', exact: true }).click();
+  await page.getByRole('button', { name: 'Show API key' }).click();
+  assert.equal(await page.getByText('receiver-private-key', { exact: true }).count(), 0);
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Show API key' }).click();
+  const disclosure = page.getByRole('dialog', { name: 'API key', exact: true });
+  await disclosure.getByText('receiver-private-key', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await disclosure.waitFor({ state: 'detached' });
+  assert.equal(await page.getByText('receiver-private-key', { exact: true }).count(), 0);
+  await page.getByRole('button', { name: 'Back to server administration' }).click();
   await page.getByRole('button', { name: 'User accounts', exact: true }).click();
   await page.getByRole('button', { name: 'Library viewer' }).click();
   await page.getByRole('switch', { name: 'Play Default Audio Track' }).click();

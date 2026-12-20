@@ -100,7 +100,7 @@ function options(pages) {
 /** @param {Request} request @param {string} userId @param {string} serverId @param {string} locale @param {string} root @param {string} [deviceId] @returns {Admin} */
 export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, backups: 'none', postDeletes: true, initialPassword: false });
-  const sharedPages = settingsPages().filter(page => ['users', 'libraries', 'sessions', 'devices', 'tasks', 'server', 'network', 'LiveTv', 'Branding'].includes(page.value));
+  const sharedPages = settingsPages().filter(page => ['users', 'libraries', 'sessions', 'devices', 'keys', 'tasks', 'server', 'network', 'LiveTv', 'Branding'].includes(page.value));
   /** @type {SourceAdminState | undefined} */
   let settings;
   let clientLocale = /^[a-z\d-]{1,48}$/i.test(locale) ? locale : 'en-US';

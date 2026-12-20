@@ -36,6 +36,12 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
     return () => { subscription.remove(); sockets.replace([]); };
   }, [hub, slot.slotId]);
   const admin = useLibraryAdmin(hub, slot.slotId, 'form', revision);
+  useEffect(() => {
+    if (!admin.disclosure) return;
+    if (AppState.currentState !== 'active') admin.dismiss();
+    const sub = AppState.addEventListener('change', state => { if (state !== 'active') admin.dismiss(); });
+    return () => sub.remove();
+  }, [admin.disclosure, admin.dismiss]);
   const [selectedSection, selectSection] = useState<string>();
   const locale = i18n.resolvedLanguage ?? 'en-US';
   const schema = admin.view?.schema;
@@ -109,16 +115,22 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
           <Action light={light} disabled={admin.busy} label={t('admin:discard')} press={admin.discard} />
         </View>
       </View>}
-    {exit.active && <Modal transparent onRequestClose={exit.stay} visible>
+    {(exit.active || admin.disclosure) && <Modal transparent onRequestClose={admin.disclosure ? admin.dismiss : exit.stay} visible>
       <View className="flex-1 items-center justify-center" style={{ backgroundColor: 'rgba(0,0,0,0.72)' }}>
         <TVFocusGuideView autoFocus trapFocusDown trapFocusUp trapFocusLeft trapFocusRight
           style={{ padding: 32, gap: 20, width: '66%', borderRadius: 24, backgroundColor: light ? '#fff' : '#141416' }}>
-          <Text accessibilityRole="header" className="text-3xl" style={{ color: light ? '#0a0a0a' : 'white' }}>{t('admin:leave')}</Text>
+          <Text accessibilityRole="header" className="text-3xl" style={{ color: light ? '#0a0a0a' : 'white' }}>
+            {admin.disclosure ? adminActionMessage(admin.disclosure) : t('admin:leave')}</Text>
+          {admin.disclosure ? <>
+            <Text selectable className="text-xl" style={{ color: light ? '#0a0a0a' : 'white', writingDirection: 'ltr' }}>{admin.disclosure.secret}</Text>
+            <Action preferred light={light} label={t('common:close')} press={admin.dismiss} />
+          </> : <>
           <Text className="text-xl" style={{ color: light ? '#0a0a0a' : 'white' }}>
             {t(!exit.deciding || admin.busy ? 'admin:loading' : exit.canApply ? 'admin:leaveBody' : 'admin:checkDraft')}</Text>
           <Action preferred light={light} label={t('admin:stay')} disabled={!exit.deciding} press={exit.stay} />
           <Action primary light={light} label={t('admin:apply')} disabled={!exit.canApply} press={exit.apply} />
           <Action light={light} label={t('admin:discard')} disabled={!exit.deciding || admin.busy} press={exit.discard} />
+          </>}
         </TVFocusGuideView>
       </View>
     </Modal>}
