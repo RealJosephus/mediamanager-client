@@ -4,6 +4,7 @@ import { message as t } from '@mediamanager/i18n';
 import { useId, useRef, useState, type ComponentProps } from 'react';
 import { revealSettingsEditor } from './settings-editor';
 import { ChoiceMenu } from './selection-controls';
+import { Icon } from './icon';
 import type { Execute } from './workspace-chrome';
 import './browser-address.css';
 
@@ -30,8 +31,21 @@ export function BrowserLocation({ url }: { url: string }) {
       <span className="address-host">{scheme && <span className="address-scheme">{scheme}</span>}{port ? host.slice(0, -port.length) : host}</span>
       {port && <span className="address-port">{port}</span>}
     </span>
-    {path && path !== '/' && <span className="address-path"><bdi dir="ltr">{path}</bdi></span>}
+    {path && path !== '/' && <span className="address-path">{path}</span>}
   </bdi>;
+}
+
+export function BrowserRecordLabel({ name, url, detail, folder, wrapTitle }: {
+  name: string; url?: string; detail?: string; folder?: string; wrapTitle?: boolean;
+}) {
+  return <span className="record-label" data-wrap={wrapTitle || undefined}>
+    <bdi>{name}</bdi>
+    {detail && <small className={url ? 'record-state' : undefined}><bdi>{detail}</bdi></small>}
+    {url && <small className="record-location">
+      <BrowserLocation url={url} />
+      {folder && <span className="record-folder"><Icon name="folder" size={12} /><bdi>{folder}</bdi></span>}
+    </small>}
+  </span>;
 }
 
 function BrowserField({ id, error, type, ...props }: ComponentProps<'input'> & { id: string; error?: string }) {

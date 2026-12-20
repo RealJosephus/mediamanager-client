@@ -37,7 +37,7 @@
 @media (max-width: 639px) {
   .space-bar[data-mode=browser] .address-capsule { touch-action: pan-y pinch-zoom; }
 }
-.space-bar bdi, .browser-tab-bar bdi, .address-matches [role=option] > span > bdi {
+.space-bar bdi, .browser-tab-bar bdi {
   min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 .space-bar[data-loading=true]::after {
@@ -259,9 +259,6 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 .workspace .address-editor :is(.choice-trigger, .address-clear, .address-back):enabled:is(:focus-visible, [data-gamepad] :focus) {
   color: var(--mm-btn-primary-fg); background-color: var(--mm-btn-primary-bg); outline: 2px solid transparent; outline-offset: -2px;
 }
-.workspace .address-matches [role=option] > span {
-  display: flex; flex-direction: column; align-items: flex-start; flex: 1; min-width: 0;
-}
 .workspace .address-matches [role=option] > svg { flex: none; }
 .workspace .address-suggestions .address-matches [role=option] { border-radius: var(--control-radius); padding: 9px 12px; text-align: start; }
 .workspace .address-matches [role=option]:hover:enabled:not([aria-selected=true],:focus-visible) { background: transparent; }
@@ -281,11 +278,8 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
   display: flex; align-items: center; justify-content: start; text-align: start; gap: 14px;
   width: 100%; background: transparent; padding: 12px 4px; font-size: 15px;
 }
-.address-matches [role=option] > span > :is(bdi, small) { max-width: 100%; }
-.address-matches .browser-location { text-align: left; }
 .address-bookmarks { display: flex; align-items: center; gap: var(--mm-space-sm); }
 .address-bookmarks + [role=listbox] .address-matches:first-child { margin-block-start: var(--mm-space-xs); }
-.address-matches small { font-size: 13px; margin-block-start: 4px; color: var(--mm-ink-secondary); font-weight: 400; }
 .workspace .space-sheet:focus { outline: none; }
 .workspace .space-sheet {
   position: fixed; width: min(100%, 440px); inset-inline-end: 0; inset-inline-start: auto; max-width: none; height: var(--visible-height);
@@ -474,23 +468,6 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 }
 @media (max-width: 639px), (pointer: coarse) {
   .workspace .space-tab-list button:not(:first-child) { width: 44px; height: 44px; }
-}
-.tab-record.record-label > bdi { display: block; white-space: nowrap; font-weight: 450; }
-.tab-record .record-location { grid-column: 1 / -1; flex-wrap: nowrap; }
-.tab-record:has(.tab-state) { grid-template-columns: minmax(0, 1fr) fit-content(40%); align-items: baseline; column-gap: 8px; }
-.record-actions[data-short] .anchored-popover-head:has(.tab-record) { padding-block: 4px; }
-/* Keep the end of the path visible when several tabs share the same origin and title. */
-.tab-record .browser-location { flex: 1; }
-.tab-record:dir(rtl) .browser-location { justify-content: flex-end; }
-.tab-record .address-origin:has(+ .address-path) { max-width: max(54%, 100% - 4.5em); }
-.tab-record .address-path { direction: rtl; text-align: left; }
-.space-tab-list .tab-record { container: tab-label / inline-size; }
-@container tab-label (max-width: 198px) {
-  /* The state icon and accessible name still identify sleeping or loading tabs. */
-  .tab-record .tab-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .tab-record > bdi { grid-column: 1 / -1; }
-  .workspace:not([data-short]) .tab-record .browser-location { flex-wrap: wrap; }
-  .workspace:not([data-short]) .tab-record .address-origin { max-width: 100%; }
 }
 .workspace :is(.space-grid, .space-tab-list, .browser-tab-bar, .space-bar, .space-find) button.space-action:focus-visible:enabled,
 .workspace :is(.browser-tab-bar, .browser-tab-end, .space-bar, .space-find) > button:focus-visible:enabled,

@@ -3559,7 +3559,7 @@ async function openNativeWorkspace(t, visits = 0, { hasTouch = false, transfers,
     const book = { id: '2'.repeat(32), profileId: 'default', fileName: 'Sample.pdf', receivedBytes: pdf.length,
       status: 'completed', playableInClient: false, readableInClient: true, url: 'https://downloads.test/Sample.pdf' };
     const values = new Map(), pages = new Map(), entries = window.operations = [];
-    const history = visits ? JSON.stringify(Array.from({ length: visits }, (_, i) => ({
+    const history = Array.isArray(visits) ? JSON.stringify(visits) : visits ? JSON.stringify(Array.from({ length: visits }, (_, i) => ({
       id: String(i + 1).padStart(32, '0'), profileId: 'default', title: 'Clip ' + (i + 1),
       url: 'https://film.example/clip/' + (i + 1), visitedAt: Date.now() - i * 60000,
     }))) : null;
@@ -3701,6 +3701,59 @@ test('history and address suggestions restore the deleted visit without obscurin
   await undo.click();
   await page.getByRole('option', { name: /Clip 10/ }).and(focused).waitFor();
   assert.equal(await address.inputValue(), 'clip');
+  assert.deepEqual(errors, []);
+});
+
+test('browser results and their menus identify same-title episodes at phone widths', async t => {
+  const visits = [11, 12].map(id => ({
+    id: String(id).padStart(32, '0'), profileId: 'default', title: 'Arctic Ocean', visitedAt: Date.now() - id * 60000,
+    url: 'https://video.example:8443/tv/library/arctic-ocean/season-01/episode-' + id,
+  }));
+  const { page, button, address, errors } = await openNativeWorkspace(t, visits, { hasTouch: true });
+  const check = async row => {
+    const path = row.locator('.address-path');
+    await path.waitFor();
+    assert.equal(await row.locator('.address-port').textContent(), ':8443');
+    assert.ok(await path.evaluate(node => {
+      const source = node.textContent;
+      if (!source.endsWith('episode-12')) return false;
+      const end = document.createRange();
+      end.setStart(node.firstChild, source.length - 2);
+      end.setEnd(node.firstChild, source.length);
+      const digits = end.getBoundingClientRect(), box = node.getBoundingClientRect();
+      return digits.width > 0 && digits.left >= box.left - 1 && digits.right <= box.right + 1;
+    }), 'The distinguishing episode number stays visible at the end of the URL');
+  };
+  const option = page.locator('.address-result').last();
+  await check(option);
+  await address.fill('episode-1');
+  await check(option);
+  await option.locator('.record-more').tap();
+  const menu = page.locator('dialog.record-actions');
+  await check(menu);
+  await page.keyboard.press('Escape');
+  await address.fill('');
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.keyboard.press('Control+h');
+  const record = page.locator('.browser-records .browser-record').last();
+  await check(record);
+  assert.equal(await record.locator('.record-more').getAttribute('aria-description'), visits[1].url);
+  await record.locator('.record-more').tap();
+  await check(menu);
+  await menu.getByRole('button', { name: 'Bookmark', exact: true }).tap();
+  const editor = page.locator('form.bookmark-editor');
+  await editor.locator('input[name=folder]').fill('Watch later');
+  await button('Save').tap();
+  await editor.waitFor({ state: 'detached' });
+  await page.keyboard.press('Escape');
+  await page.locator('dialog.space-sheet').waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+Shift+o');
+  await record.locator('.record-folder').getByText('Watch later').waitFor();
+  await check(record);
+  await record.locator('.record-more').tap();
+  await check(menu);
+  await menu.getByRole('button', { name: 'Copy address' }).tap();
+  await page.getByRole('alertdialog').getByText(visits[1].url, { exact: true }).waitFor();
   assert.deepEqual(errors, []);
 });
 

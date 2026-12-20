@@ -12,7 +12,7 @@ import { anchorPanel, observeMenuScroll, observePanelSize } from './anchored-pan
 import { BrowserSettings } from './browser-settings';
 import { BrowserTabs, RecentlyClosedTabs } from './browser-tabs';
 import { browserLink, linkActions, RecordMenu, useRecordFocus } from './browser-records';
-import { BookmarkFolders, bookmarkFolderNames, BrowserLocation } from './browser-address';
+import { BookmarkFolders, bookmarkFolderNames, BrowserRecordLabel } from './browser-address';
 import { PageScreenshot } from './page-screenshot';
 import { useWindowCaption } from './window-caption';
 import { compactHeight, observeViewport, visibleHeight } from './window-appearance';
@@ -363,13 +363,13 @@ function AddressEditor({ chrome, snapshot, form, run, done, inline, error, clear
         {items.map((row, i) => {
           const index = icon === 'bookmark' ? i : bookmarks.length + i;
           const actions = linkActions(snapshot, row.url, icon === 'bookmark' ? row.id : undefined, icon === 'history' ? row.id : undefined);
-          return <RecordMenu key={row.id} className="address-result" name={row.title} actions={actions} run={records.execute}
+          return <RecordMenu key={row.id} className="address-result" name={row.title} url={row.url} actions={actions} run={records.execute}
             swipe={chrome.linkMenu?.delete}
             onFocus={() => { setHighlight(undefined); records.remember(row.id, index); }}>
             <button id={list + '-' + index} title={row.title + '\n' + row.url}
               role="option" aria-selected={highlight === row.id} aria-description={row.url} type="button"
               {...browserLink(actions, run, () => { replace(row.url); void submit(row.url); })}>
-              <Icon name={icon} /><span><bdi>{row.title}</bdi><small className="record-location"><BrowserLocation url={row.url} /></small></span>
+              <Icon name={icon} /><BrowserRecordLabel name={row.title} url={row.url} />
             </button>
           </RecordMenu>;
         })}
@@ -854,7 +854,7 @@ export function WorkspaceToolbar({ snapshot, chrome, run, leave, panelBody, pane
       <button type="button" onClick={() => void action(prefs.bookmarks)}><Icon name="folder" size={16} />{prefs.bookmarks.label}</button>
       {snapshot.bookmarks.map((row, index) => {
         const actions = linkActions(snapshot, row.url, row.id);
-        return <RecordMenu key={row.id} name={row.title} actions={actions} run={barRecords.execute} contextTrigger={bookmarkOrigin}
+        return <RecordMenu key={row.id} name={row.title} url={row.url} actions={actions} run={barRecords.execute} contextTrigger={bookmarkOrigin}
           onFocus={() => barRecords.remember(row.id, index)}>
           <button type="button" title={row.title + '\n' + row.url} aria-description={row.url}
             {...browserLink(actions, run, () => void action(ui.primary!.submit, { address: row.url }))}>

@@ -77,19 +77,33 @@
 .workspace .browser-record .media-file-open { display: grid; gap: var(--mm-space-sm); }
 .browser-record .media-file-open[data-error] :is(.local-file-thumb, .media-file-status > span) { color: var(--mm-status-err-fg); }
 .record-open > time { font-size: 12px; font-weight: 450; font-variant-numeric: tabular-nums; }
-.record-label { display: grid; gap: 3px; min-width: 0; flex: 1; text-align: start; }
+.record-label { display: grid; gap: 3px; min-width: 0; flex: 1; text-align: start; container: record-label / inline-size; }
 .record-label > :is(bdi, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
-.record-label > bdi {
-  text-align: match-parent;
+.record-label > bdi { text-align: left; font-size: 14px; font-weight: 500; }
+.record-label:dir(rtl) > bdi { text-align: right; }
+.record-label[data-wrap] > bdi {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere;
-  font-size: 14px; font-weight: 550;
 }
 .record-label > small { font-size: 12.5px; font-weight: 400; color: var(--mm-ink-secondary); }
-.record-location { display: flex; flex-wrap: wrap; gap: 1px 9px; }
-.record-location .browser-location { max-width: 100%; }
+.record-label:has(.record-state) { grid-template-columns: minmax(0, 1fr) fit-content(40%); align-items: baseline; column-gap: 8px; }
+.record-location { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 9px; }
+.record-location .browser-location { flex: 1 1 196px; max-width: 100%; }
+.record-location:dir(rtl) .browser-location { justify-content: flex-end; }
 .record-location .address-scheme { display: none; }
-.record-location:has(.record-folder) .browser-location { max-width: calc(66% - 9px); }
-.record-folder { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1 0 34%; }
+/* Keep the port and the end of the path visible when several pages have the same title. */
+.record-location .address-origin:has(+ .address-path) { max-width: max(54%, 100% - 4.5em); }
+.record-location .address-path { direction: rtl; text-align: left; }
+/* Keep the slashes in URL order without an inline box that obscures WebKit's ellipsis. */
+.record-location .address-path::before, .record-location .address-path::after { content: "\200e"; }
+.record-folder { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
+.record-actions[data-short] .anchored-popover-head:has(.record-label) { padding-block: 4px; }
+@container record-label (max-width: 198px) {
+  /* The state icon and accessible name still identify sleeping or loading tabs. */
+  .record-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .record-label > bdi { grid-column: 1 / -1; }
+  .workspace:not([data-short]) .record-location .browser-location { flex-wrap: wrap; }
+  .workspace:not([data-short]) .record-location .address-origin { max-width: 100%; }
+}
 .record-folder svg { flex: none; }
 .record-folder bdi { overflow: hidden; text-overflow: ellipsis; }
 .history-swipe {

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { message as t } from '@mediamanager/i18n';
 import type { WorkspaceAction, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import { bookmarkHtml, readBookmarks, type BookmarkPreview } from './bookmark-file';
+import { BrowserRecordLabel } from './browser-address';
 import type { Execute } from './workspace-chrome';
 import { Icon } from './icon';
 import { Modal } from './modal';
@@ -100,10 +101,7 @@ export function BookmarkTransfer({ snapshot, action, run }: {
         </dl>
         {preview.data.items.slice(0, 3).map((item, index) => <div className="bookmark-sample" key={index}>
           <Icon name="bookmark" size={18} />
-          <span className="record-label">
-            <bdi>{item.title}</bdi>
-            <small><bdi dir="ltr">{new URL(item.url).host}</bdi>{!!item.path.length && <> · <bdi>{item.path.join(' / ')}</bdi></>}</small>
-          </span>
+          <BrowserRecordLabel name={item.title} url={item.url} folder={item.path.join(' / ')} wrapTitle />
         </div>)}
       </div>
       {feedback && <p role="alert">{feedback.text}</p>}
