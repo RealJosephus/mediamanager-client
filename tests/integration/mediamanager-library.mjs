@@ -888,6 +888,20 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       const restored = await reopenedAdmin.loadAdminState(page.value);
       assert.deepEqual(restored.baselineSnapshot.record.Triggers, before);
     }
+    await t.test('preserve the complete response threshold through a server name edit', async () => {
+      const original = await readConfiguration();
+      const maximum = '9223372036854775807';
+      try {
+        const page = await reopenedAdmin.loadAdminState('server');
+        const updated = await reopenedAdmin.saveAdminState({ SlowResponseThresholdMs: maximum }, page.baselineSnapshot);
+        assert.equal(updated.values.SlowResponseThresholdMs, maximum);
+        const summary = await reopenedAdmin.loadAdminState();
+        await reopenedAdmin.saveAdminState({ ServerName: 'Threshold test' }, summary.baselineSnapshot);
+        const response = await fetch(address + '/System/Configuration', { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
+        assert.equal(response.status, 200);
+        assert.match(await response.text(), /"SlowResponseThresholdMs":9223372036854775807[,}]/);
+      } finally { await provision('/System/Configuration', original); }
+    });
     const originalSettings = await readConfiguration();
     const settings = await reopenedAdmin.loadAdminState();
     assert.ok(!Object.hasOwn(settings.baselineSnapshot.configuration, 'PluginRepositories'));

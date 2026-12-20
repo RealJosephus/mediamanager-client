@@ -994,6 +994,46 @@ test('network passwords and plugin API keys stay write-only and reject conflicti
   }
 });
 
+test('native configuration retains Int64 thresholds across unrelated edits and distinguishes adjacent revisions', async () => {
+  for (const conditional of [true, false]) {
+    let value = '9223372036854775807', name = 'Original', writes = 0;
+    const tag = '"' + 'd'.repeat(64) + '"';
+    const request = async (path: string, init?: RequestInit) => {
+      assert.equal(path, 'System/Configuration');
+      if (init?.method === 'POST') {
+        assert.equal(new Headers(init.headers).get('if-match'), conditional ? tag : null);
+        const body = String(init.body);
+        const literal = /^\{"SlowResponseThresholdMs":(-?\d+),/.exec(body);
+        assert.ok(literal);
+        value = literal[1]!;
+        name = JSON.parse(body).ServerName;
+        writes++;
+        return new Response(null, { status: 204 });
+      }
+      const other = JSON.stringify({ ServerName: name, Message: '"SlowResponseThresholdMs":1',
+        Nested: { SlowResponseThresholdMs: 99 } });
+      return new Response(other.slice(0, -1) + ',"SlowResponseThresholdMs":' + value + '}', { headers: { ETag: tag } });
+    };
+    const admin = adminOperations(request, address, conditional ? { reviewConfiguration: configurationEditor(request) } : {});
+    const start = await admin.loadAdminState('server');
+    assert.equal(start.values.SlowResponseThresholdMs, value);
+    const edited = await admin.saveAdminState({ ServerName: 'Changed' }, start.baselineSnapshot);
+    assert.equal(edited.values.ServerName, 'Changed');
+    assert.equal(value, '9223372036854775807');
+    const save = (next: string) => admin.saveAdminState({ SlowResponseThresholdMs: next }, edited.baselineSnapshot);
+    for (const invalid of ['9223372036854775808', '-9223372036854775809', '3.2', '1e10', '1,"ServerName":"Other"']) {
+      await assert.rejects(save(invalid), /invalid-setting/);
+    }
+    value = '9223372036854775806';
+    await assert.rejects(save('10'), /configuration-changed/);
+    assert.equal(writes, 1);
+    value = '9223372036854775807';
+    const signed = await save('-9223372036854775808');
+    assert.equal(signed.values.SlowResponseThresholdMs, '-9223372036854775808');
+    assert.equal(writes, 2);
+  }
+});
+
 test('server settings preserve the live repository list and prohibit bypassing the repository editor', async () => {
   let config = { ServerName: 'Home', PluginRepositories: [{ Name: 'Old' }] };
   const session = adminOperations(async (path, init) => {

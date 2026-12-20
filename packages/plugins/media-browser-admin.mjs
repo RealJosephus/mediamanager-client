@@ -3,6 +3,7 @@ import { fieldValueIssue } from '../plugin-sdk/src/ui-values.ts';
 import { localize, localTimestamp } from './localize.mjs';
 import adminLabels from './media-browser-labels.mjs';
 import { adminGuid, configurationPath } from './media-browser-controls.mjs';
+import { readConfiguration, writeConfiguration } from './media-browser-configuration.mjs';
 import { accountAdmin } from './media-browser-accounts.mjs';
 import { connectedClients } from './media-browser-clients.mjs';
 import { accessKeys } from './media-browser-keys.mjs';
@@ -314,7 +315,7 @@ export function adminOperations(request, root, options = {}) {
   }
   /** @param {string} resource */
   async function get(resource) {
-    return (await request(resource)).json();
+    return readConfiguration(resource, await request(resource));
   }
   /** @param {string} id */
   async function pageResources(id) {
@@ -335,7 +336,7 @@ export function adminOperations(request, root, options = {}) {
   }
   /** @param {string} resource @param {unknown} body @param {number} [timeoutMs] */
   async function post(resource, body, timeoutMs) {
-    return request(resource, { method: 'POST', body: JSON.stringify(body), timeoutMs });
+    return request(resource, { method: 'POST', body: writeConfiguration(resource, body), timeoutMs });
   }
 
   /** @param {string} page @param {'form'} [presentation] @param {ConfigurationReview} [review] @returns {Promise<AdminState>} */
