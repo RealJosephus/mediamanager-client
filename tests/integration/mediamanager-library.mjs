@@ -486,6 +486,25 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     const raw = await fetch(negotiated.url, { headers: { Range: 'bytes=8-47' } });
     assert.equal(new URL(raw.url).origin, proxy);
     assert.deepEqual(Buffer.from(await raw.arrayBuffer()), remoteBytes.subarray(8, 48));
+    const beforeInvalid = upstreamReads.length;
+    for (const [endpoint, extent, tracks] of [[negotiated.url, 'mkvWindow', 'mkvTracks'], [raw.url, 'window', 'keepTracks']]) {
+      const window = new URL(endpoint);
+      window.searchParams.set(extent, '8-47');
+      window.searchParams.set(tracks, '1,2');
+      for (const method of ['GET', 'HEAD']) {
+        const mixed = await fetch(window, { method, redirect: 'manual', headers: { Range: 'bytes=8-47' } });
+        assert.equal(mixed.status, 400);
+        await mixed.body?.cancel();
+        for (const [key, value] of [[tracks, '3'], [extent, '8-48']]) {
+          const duplicate = new URL(window);
+          duplicate.searchParams.append(key, value);
+          const result = await fetch(duplicate, { method, redirect: 'manual' });
+          assert.equal(result.status, 400);
+          await result.body?.cancel();
+        }
+      }
+    }
+    assert.equal(upstreamReads.length, beforeInvalid);
     const sparseReads = [];
     const windows = await openMatroskaWindows({ descriptor: negotiated.matroskaWindows, audioIndices: negotiated.audioIndices,
       selectedAudioIndex: negotiated.audioIndex, signal: t.signal,

@@ -200,10 +200,10 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   const clusters = [...new Set(entries.map(cue => cue.clusterOffset).concat(header.firstCluster ?? []))]
     .filter(offset => offset >= header.segmentDataOffset && offset < prefix.size).sort((a, b) => a - b);
   if (!clusters.length || (!descriptor.layoutParameter && clusters.every(cluster => indexed.has(cluster)))) return;
-  const cache = new Map<number, Promise<ByteWindow | null>>();
-  const buffered = new Map<number, ByteWindow>();
+  const pending = new Map<number, { controller: AbortController; readers: number; result: Promise<ByteWindow | null> }>();
+  const buffered = new Map<number, ByteWindow | null>();
 
-  async function compactCluster(start: number, limit: number): Promise<ByteWindow | null> {
+  async function compactCluster(start: number, limit: number, request: AbortSignal): Promise<ByteWindow | null> {
     let positions = indexed.get(start);
     limit = Math.min(limit, boundaries[floorIndex(boundaries, start) + 1] ?? prefix.size);
     if (delegated && fallbackReason || (positions && !descriptor.layoutParameter) || limit - start <= clusterHeaderProbe) return null;
@@ -211,7 +211,8 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     // Other decoders and previews can be downloading unrelated ranges concurrently.
     let downloaded = 0;
     function account(count: number) { downloaded += count; received(count); }
-    const probe = await raw(start, start + clusterHeaderProbe - 1, prefix, undefined, account);
+    const probe = await raw(start, start + clusterHeaderProbe - 1, prefix, request, account);
+    request.throwIfAborted();
     const header = matroskaElementHeader(probe.bytes);
     if (!header || header.id !== CLUSTER_ID) return null;
     // Unknown-size Clusters need an exact map, even without relative cues.
@@ -227,11 +228,12 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
       if (!candidate || delegated && fallbackReason) continue;
       try {
         const url = new URL(candidate === initialUrl ? await endpoint() : candidate);
+        request.throwIfAborted();
         url.searchParams.set(descriptor.windowParameter, start + '-' + (end - 1));
         url.searchParams.set(descriptor.tracksParameter, keep.join(','));
         if (positions && descriptor.layoutParameter) url.searchParams.set(descriptor.layoutParameter, 'sparse');
         const headers = validator ? { 'If-Range': validator } : undefined;
-        const response = await fetchMedia(url, { headers });
+        const response = await fetchMedia(url, { headers, signal: request });
         const original = parseContentRange(response.headers.get('X-Stream-Window-Range'));
         if (response.status !== 200 || response.headers.has('Content-Range') || response.headers.has('ETag') || response.headers.has('Last-Modified')
           || response.headers.get('X-Stream-Window-Layout') !== (positions ? 'sparse' : null)
@@ -246,6 +248,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
           throw Error('Invalid Cluster response');
         }
         const encoded = await boundedBody(response, Math.min(maxClusterBytes + clusterHeaderProbe, length + clusterHeaderProbe), account);
+        request.throwIfAborted();
         const stripped = matroskaElementHeader(encoded);
         if (stripped?.id !== CLUSTER_ID || stripped.payloadLength !== Infinity) throw Error('Invalid compact Cluster');
         const payload = encoded.subarray(stripped.headerLength);
@@ -274,7 +277,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
         if (!fallbackReason) deliveryMode = response.headers.get('X-Stream-Strip-Mode') ?? deliveryMode;
         return result;
       } catch {
-        signal.throwIfAborted();
+        request.throwIfAborted();
         if (original) useOriginal();
         if (fallbackUrl && candidate !== fallbackUrl) useServer(fallbackUrl);
       }
@@ -282,26 +285,54 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     return null;
   }
 
+  // Keep active reads separate from the LRU. Each decoder owns one subscription
+  // through both the header probe and the body, even when it seeks mid-request.
+  async function sharedCluster(start: number, limit: number, cursor: AbortSignal) {
+    cursor.throwIfAborted();
+    const hit = buffered.get(start);
+    if (hit !== undefined) {
+      buffered.delete(start);
+      buffered.set(start, hit);
+      return hit;
+    }
+    let active = pending.get(start);
+    if (!active) {
+      const controller = new AbortController();
+      const request = AbortSignal.any([signal, controller.signal]);
+      const result = compactCluster(start, limit, request).then(window => {
+        request.throwIfAborted();
+        if (buffered.size >= 3) buffered.delete(buffered.keys().next().value!);
+        buffered.set(start, window);
+        return window;
+      }).finally(() => {
+        if (pending.get(start)?.controller === controller) pending.delete(start);
+      });
+      active = { controller, readers: 0, result };
+      pending.set(start, active);
+    }
+    const read = active;
+    read.readers++;
+    const release = () => {
+      if (--read.readers === 0 && pending.get(start) === read) {
+        pending.delete(start);
+        read.controller.abort();
+      }
+    };
+    cursor.addEventListener('abort', release, { once: true });
+    try { return await read.result; }
+    finally {
+      cursor.removeEventListener('abort', release);
+      if (!cursor.aborted) release();
+    }
+  }
+
   async function readWindow(position: number, cursor: AbortSignal): Promise<ByteWindow> {
     const index = floorIndex(clusters, position);
     const start = clusters[index], limit = clusters[index + 1] ?? prefix.size;
     if (start !== undefined && position - start < maxClusterBytes) {
-      let candidate = cache.get(start);
-      if (!candidate) {
-        if (cache.size >= 3) {
-          const oldest = cache.keys().next().value!;
-          cache.delete(oldest);
-          buffered.delete(oldest);
-        }
-        candidate = compactCluster(start, limit);
-        cache.set(start, candidate);
-      }
-      const compact = await candidate;
+      const compact = await sharedCluster(start, limit, cursor);
       cursor.throwIfAborted();
-      if (compact && position < compact.end) {
-        if (cache.get(start) === candidate) buffered.set(start, compact);
-        return compact;
-      }
+      if (compact && position < compact.end) return compact;
     }
     if (position < prefix.bytes.length) {
       const end = Math.min(prefix.bytes.length, limit);

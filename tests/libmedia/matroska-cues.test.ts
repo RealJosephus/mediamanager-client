@@ -231,6 +231,89 @@ test('seeking or stopping one decoder releases its pending reads without consumi
   await Promise.all([audio.stop(), video.stop()]);
 });
 
+test('only the last reader cancels a shared probe or Cluster body and the next seek reopens it', { timeout: 5000 }, async t => {
+  const file = indexedMovie();
+  for (const phase of ['probe', 'headers', 'body']) {
+    const entered = Promise.withResolvers<void>();
+    let cancellations = 0, probes = 0, windows = 0, fallbacks = 0;
+    const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/auto',
+      fallbackEndpoint: 'https://library.example/server', windowParameter: 'extent', tracksParameter: 'retain' },
+      audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+      async fetcher(input, init) {
+        const url = new URL(String(input)), request = init!.signal!;
+        if (url.pathname !== '/auto') fallbacks++;
+        const window = url.searchParams.get('extent');
+        const range = window ?? new Headers(init?.headers).get('Range')!.slice(6);
+        const [start, end] = range.split('-').map(Number) as [number, number];
+        const span = 'bytes ' + range + '/' + file.length;
+        if (window) windows++;
+        else if (start > 0) probes++;
+        if (probes === 1 && (window ? phase === 'headers' : phase === 'probe')) {
+          entered.resolve();
+          return new Promise<Response>((_, reject) => {
+            request.addEventListener('abort', () => { cancellations++; reject(request.reason); }, { once: true });
+          });
+        }
+        if (!window) return new Response(file.slice(start, end + 1), { status: 206, headers: { 'Content-Range': span } });
+        const bytes = Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff, 0xe7, 0x81, 0x00);
+        const body = phase === 'body' && windows === 1 ? new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(bytes.slice(0, 5));
+            request.addEventListener('abort', () => { cancellations++; controller.error(request.reason); }, { once: true });
+            entered.resolve();
+          },
+        }) : bytes;
+        return new Response(body, { headers: {
+          'X-Stream-Window-Range': span, 'X-Stream-Keep-Tracks': '1,3', 'X-Stream-Raw-Bytes': String(end - start + 1) } });
+      } });
+    assert.ok(stream);
+    const a = stream.createLoader(class {}), b = stream.createLoader(class {});
+    await Promise.all([a.seek(70000n), b.seek(71000n)]);
+    const old = new Uint8Array(8).fill(99), current = new Uint8Array(8).fill(77);
+    const reads = [a.read(old), b.read(old)];
+    await entered.promise;
+    await b.stop();
+    assert.equal(cancellations, 0, phase);
+    await a.seek(71000n);
+    assert.equal(cancellations, 1, phase);
+    const fresh = a.read(current);
+    assert.deepEqual(await Promise.all(reads), Array(2).fill(-(1 << 20) + 4));
+    assert.equal(await fresh, current.length);
+    assert.deepEqual(old, new Uint8Array(8).fill(99));
+    assert.deepEqual(current, new Uint8Array(8));
+    assert.equal(probes, 2);
+    assert.equal(windows, phase === 'probe' ? 1 : 2);
+    assert.equal(fallbacks, 0);
+    assert.equal(stream.stats().fallbackReason, undefined);
+    await a.stop();
+  }
+});
+
+test('a transient Cluster probe failure is not cached for the rest of the session', async t => {
+  const file = indexedMovie();
+  let probes = 0;
+  const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/media',
+    windowParameter: 'extent', tracksParameter: 'retain' }, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+    async fetcher(input, init) {
+      const window = new URL(String(input)).searchParams.get('extent');
+      const range = window ?? new Headers(init?.headers).get('Range')!.slice(6);
+      const [start, end] = range.split('-').map(Number) as [number, number];
+      const span = 'bytes ' + range + '/' + file.length;
+      if (window) return new Response(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff, 0xe7, 0x81, 0), { headers: {
+        'X-Stream-Window-Range': span, 'X-Stream-Keep-Tracks': '1,3', 'X-Stream-Raw-Bytes': String(end - start + 1) } });
+      if (start && ++probes === 1) throw Error('Disconnected');
+      return new Response(file.slice(start, end + 1), { status: 206, headers: { 'Content-Range': span } });
+    } });
+  assert.ok(stream);
+  const io = stream.createLoader(class {}), bytes = new Uint8Array(8).fill(42);
+  await io.seek(70000n);
+  assert.equal(await io.read(bytes), -(1 << 20) + 3);
+  assert.equal(await io.read(bytes), 8);
+  assert.equal(probes, 2);
+  assert.deepEqual(bytes, new Uint8Array(8));
+  await io.stop();
+});
+
 test('a superseded raw read cancels HTTP without retiring the preferred route', { timeout: 5000 }, async t => {
   const file = indexedMovie();
   let started!: () => void, cancelled = false;
