@@ -4,14 +4,51 @@ type Candidate = { id: string; names: readonly string[]; product?: string; name?
 type Transport = (address: string, pluginId: string) => SourceFetch;
 export type ServerMatch = { id: string; address: string; serverName?: string };
 
+const maxProbeBytes = 65536;
+
 async function publicInfo(transport: SourceFetch, url: URL, signal: AbortSignal) {
-  const response = await transport(url.href, { method: 'GET', signal, credentials: 'omit', redirect: 'error',
-    cache: 'no-store', referrerPolicy: 'no-referrer', timeoutMs: 5000 });
-  if (!response.ok || response.redirected) return;
-  const text = (await response.text()).trim();
-  if (text.length > 65536) return;
-  // Some endpoints send a bare product name even with an application/json content type.
-  try { return JSON.parse(text) as unknown; } catch { return text; }
+  if (signal.aborted) return;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let stop!: () => void;
+  const cancelled = new Promise<undefined>(resolve => {
+    stop = () => {
+      resolve(undefined);
+      void reader?.cancel().catch(() => undefined);
+    };
+  });
+  async function load() {
+    const response = await transport(url.href, { method: 'GET', signal, credentials: 'omit', redirect: 'error',
+      cache: 'no-store', referrerPolicy: 'no-referrer', timeoutMs: 5000 });
+    if (signal.aborted || !response.ok || response.redirected || Number(response.headers.get('content-length')) > maxProbeBytes) {
+      void response.body?.cancel().catch(() => undefined);
+      return;
+    }
+    if (!response.body) return;
+    reader = response.body.getReader();
+    const bytes = new Uint8Array(maxProbeBytes);
+    let length = 0;
+    try {
+      while (!signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (length + value.byteLength > maxProbeBytes) {
+          void reader.cancel().catch(() => undefined);
+          return;
+        }
+        bytes.set(value, length);
+        length += value.byteLength;
+      }
+    } finally { reader.releaseLock(); }
+    if (signal.aborted) return;
+    const text = new TextDecoder().decode(bytes.subarray(0, length)).trim();
+    // Some endpoints send a bare product name even with an application/json content type.
+    try { return JSON.parse(text) as unknown; } catch { return text; }
+  }
+  // A native transport may ignore the abort signal while opening or while
+  // reading a body. Never let a late response select a source for credentials.
+  signal.addEventListener('abort', stop, { once: true });
+  try { return await Promise.race([cancelled, load()]); }
+  finally { signal.removeEventListener('abort', stop); }
 }
 
 function field(data: unknown, key: string) {

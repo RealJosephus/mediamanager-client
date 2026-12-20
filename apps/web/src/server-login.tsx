@@ -86,6 +86,9 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
     if (!node) return;
     // Let the parent dialog acquire the top layer before choosing its initial field.
     const frame = requestAnimationFrame(() => {
+      // WebKit can defer this frame until a background tab becomes visible.
+      // Preserve the field already chosen by the user or a password manager.
+      if (node.contains(node.ownerDocument.activeElement) && node.ownerDocument.activeElement?.matches('input, textarea')) return;
       if (renewing) {
         const field = node.querySelector<HTMLInputElement>('input[type=password]:enabled') ?? node.querySelector<HTMLInputElement>('input:enabled');
         field?.focus();

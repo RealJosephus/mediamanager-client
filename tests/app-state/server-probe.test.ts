@@ -63,6 +63,56 @@ test('unknown, ambiguous and disabled products cannot select a plugin', async ()
   assert.deepEqual(await probe(base, {}, []), { result: undefined, calls: [] });
 });
 
+test('detection releases stalled headers and bodies and never accepts a response after the deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const headers = Promise.withResolvers<Response>();
+  const calls: string[] = [];
+  const first = detectServer(base, plugins, () => async input => {
+    calls.push(String(input));
+    return headers.promise;
+  });
+  t.mock.timers.tick(5000);
+  assert.equal(await first, undefined);
+  const late = Promise.withResolvers<void>();
+  headers.resolve(new Response(new ReadableStream({ cancel() { late.resolve(); } })));
+  await late.promise;
+  const reading = Promise.withResolvers<void>();
+  let cancelled = false;
+  const second = detectServer(base, plugins, () => async input => {
+    calls.push(String(input));
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode('{"product":"Alpha"}')); },
+      pull() { reading.resolve(); },
+      cancel() { cancelled = true; },
+    }));
+  });
+  await reading.promise;
+  t.mock.timers.tick(5000);
+  assert.equal(await second, undefined);
+  assert.equal(cancelled, true);
+  assert.deepEqual(calls, [base + '/public', base + '/public']);
+});
+
+test('oversized anonymous replies are cancelled before trying a smaller advertised probe', async () => {
+  for (const declared of [true, false]) {
+    let cancelled = false;
+    const result = await detectServer(base, plugins, () => async input => {
+      if (String(input).endsWith('/ping')) {
+        assert.equal(cancelled, true);
+        return new Response('Beta');
+      }
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"product":"Alpha"}'));
+          controller.enqueue(new Uint8Array(65536).fill(32));
+        },
+        cancel() { cancelled = true; },
+      }), { headers: declared ? { 'Content-Length': '65555' } : {} });
+    });
+    assert.deepEqual(result, { id: 'second', address: base });
+  }
+});
+
 test('server probes reject unsafe endpoints and manifest paths', async () => {
   for (const address of [base + '?q=1', base + '#x', 'ftp://example.test', 'https://user@example.test']) {
     await assert.rejects(detectServer(address, plugins, () => { throw Error('unexpected network request'); }), /address/);

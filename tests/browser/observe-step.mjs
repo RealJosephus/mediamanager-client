@@ -21,6 +21,13 @@ function observe(page) {
         ready: body.ownerDocument.readyState,
         alerts: body.querySelectorAll('[role=alert]').length,
         busy: body.querySelectorAll('[aria-busy=true]').length,
+        ...(body.querySelector('.server-login') && {
+          submissions: Number(body.dataset.loginSubmissions ?? 0),
+          detecting: !!body.querySelector('.server-probing'),
+          identified: !!body.querySelector('.server-detection[data-matched]'),
+          submitting: !!body.querySelector('.login-actions button.primary:disabled'),
+          invalid: body.querySelectorAll('.server-login [aria-invalid=true]').length,
+        }),
         comments: body.querySelector('.danmaku-panel [role=switch]')?.getAttribute('aria-checked'),
         commentStatus: !!body.querySelector('.danmaku-status [role=status]'),
         canvas: !!body.querySelector('.danmaku-overlay canvas'),

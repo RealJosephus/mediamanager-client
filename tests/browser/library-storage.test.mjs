@@ -35,7 +35,7 @@ for (const [engine, secure, backend] of [
       Bob: { id: 'b'.repeat(32), token: 'd'.repeat(32), title: 'Bob’s movie' },
     };
     const signIns = [], logouts = [];
-    let programsChecked = 0, escaped = 0;
+    let programsChecked = 0, escaped = 0, probes = 0, authRequests = 0;
     const server = await createPlayerServer();
     const servePlayer = server.listeners('request')[0];
     server.off('request', servePlayer);
@@ -61,8 +61,12 @@ for (const [engine, secure, backend] of [
         return response.writeHead(request.method === 'POST' ? 204 : 205).end();
       }
       const auth = request.headers.authorization ?? '';
-      if (path === '/media/System/Info/Public') return json(200, { ProductName: 'MediaManager' });
+      if (path === '/media/System/Info/Public') {
+        probes++;
+        return json(200, { ProductName: 'MediaManager' });
+      }
       if (path === '/media/Users/AuthenticateByName' && request.method === 'POST') {
+        authRequests++;
         const parts = [];
         for await (const part of request) parts.push(part);
         const { Username, Pw } = JSON.parse(Buffer.concat(parts));
@@ -101,6 +105,12 @@ for (const [engine, secure, backend] of [
     const draft = persistent ? await context.newPage() : undefined;
     const forms = draft ? [...pages, draft] : pages;
     await Promise.all(forms.map(openLibrary));
+    await Promise.all(forms.map(page => page.evaluate(() => {
+      const state = document.body.dataset;
+      document.addEventListener('submit', event => {
+        if (event.target.matches('.server-login')) state.loginSubmissions = String(Number(state.loginSubmissions || 0) + 1);
+      }, true);
+    })));
     await Promise.all(forms.map(page => page.getByRole('button', { name: 'Media library', exact: true }).click()));
     await Promise.all(forms.map(async (page, index) => {
       await page.getByLabel('Server URL').fill(`${origin}/media`);
@@ -110,7 +120,8 @@ for (const [engine, secure, backend] of [
     await observeStep(t, 'concurrent sign-in', forms, async () => {
       await Promise.all(pages.map(page => page.getByRole('button', { name: 'Sign in', exact: true }).click()));
       await Promise.all(pages.map(page => librarySettings(page).waitFor()));
-    }, () => ({ engine: engine.name(), backend, signIns: signIns.length, programsChecked, escaped }));
+    }, () => ({ engine: engine.name(), backend, probes, authRequests, signIns: signIns.length, programsChecked, escaped }));
+    assert.equal(authRequests, 2);
     assert.equal(signIns.length, 2);
     assert.equal(new Set(signIns.map(item => item.deviceId)).size, 2);
     if (draft) {
