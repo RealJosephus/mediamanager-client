@@ -927,15 +927,27 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.ok(fields.at(-1).confirmMessageKey.endsWith('.' + key));
       assert.ok(validateUiSchema(task.schema).valid);
       assert.equal(task.values['trigger:new:type'], 'DailyTrigger');
-      const before = task.baselineSnapshot.record.Triggers;
+      assert.deepEqual(Object.keys(task.baselineSnapshot).sort(), ['page', 'revision']);
+      const readTriggers = async () => {
+        const response = await fetch(address + '/ScheduledTasks/' + page.value.slice(5), {
+          headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
+        });
+        assert.equal(response.status, 200);
+        assert.match(response.headers.get('etag'), /^"[a-f0-9]{64}"$/);
+        return (await response.json()).Triggers;
+      };
+      const before = await readTriggers();
       assert.ok(Array.isArray(before));
       const index = before.length;
-      await reopenedAdmin.performAdminAction('setTrigger:new', { 'trigger:new:type': 'StartupTrigger' }, task.baselineSnapshot);
+      const maximum = '256204778:48:05.4775807';
+      await reopenedAdmin.performAdminAction('setTrigger:new', { 'trigger:new:type': 'StartupTrigger', 'trigger:new:limit': maximum }, task.baselineSnapshot);
       const changed = await reopenedAdmin.loadAdminState(page.value);
       assert.equal(changed.values['trigger:' + index + ':type'], 'StartupTrigger');
+      assert.equal(changed.values['trigger:' + index + ':limit'], maximum);
       await reopenedAdmin.performAdminAction('removeTrigger:' + index, {}, changed.baselineSnapshot);
       const restored = await reopenedAdmin.loadAdminState(page.value);
-      assert.deepEqual(restored.baselineSnapshot.record.Triggers, before);
+      assert.equal(restored.values['trigger:' + index + ':type'], undefined);
+      assert.deepEqual(await readTriggers(), before);
     }
     await t.test('preserve the complete response threshold through a server name edit', async () => {
       const original = await readConfiguration();

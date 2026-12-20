@@ -293,6 +293,7 @@ export function adminOperations(request, root, options = {}) {
   /** @param {string} page */
   const slot = page => configurationPages.has(page) || page === 'repositories' || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
     : page === 'libraries' ? page : page.startsWith('library:') ? 'library'
+    : page.startsWith('task:') ? 'task'
     : page.startsWith('package:') ? 'catalog'
     : page.startsWith('user:') ? 'account'
     : page.startsWith('plugin:') || page.startsWith('html:') ? 'plugin' : undefined;
@@ -471,8 +472,9 @@ export function adminOperations(request, root, options = {}) {
           confirmMessageKey: (start ? 'server:runTask' : 'server:stopTask') + (taskType ? '.' + taskType : ''),
           confirmMessage: (start ? 'Run ' : 'Stop ') + record.Name + '?' });
       }
-      return { schema: { version: 1, sections: [section, ...schedule.controls(record.Triggers, values)] },
-        values, baselineSnapshot: { page, record } };
+      const triggers = schedule.controls(page, record.Triggers, values);
+      return { schema: { version: 1, sections: [section, ...triggers.sections] },
+        actionDraftKeys: triggers.actionDraftKeys, values, baselineSnapshot: { page, record } };
     } else throw new Error('forbidden');
     const editableFields = sections.flatMap(section => section.fields.filter(field =>
       field.kind !== 'status-card' && field.kind !== 'danger-action').map(field => field.id));
@@ -663,7 +665,7 @@ export function adminOperations(request, root, options = {}) {
       if (baseline?.page === 'live-sources') return live.act(action, values, baseline);
       if (typeof baseline?.page === 'string' && baseline.page.startsWith('live-map:')) return live.mappings.act(action, values, baseline);
       if (baseline?.page === 'system') return system.act(action, baseline);
-      if (typeof baseline?.page === 'string' && baseline.page.startsWith('task:')) return schedule.act(action, values, baseline);
+      if (typeof baseline?.page === 'string' && baseline.page.startsWith('task:')) return schedule.act(action, values, resolveForm(baseline));
       if (extension?.act && baseline?.storage && baseline.page === undefined) {
         const result = await extension.act(action, baseline.storage);
         if (result) return result;

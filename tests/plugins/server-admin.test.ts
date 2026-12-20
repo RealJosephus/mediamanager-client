@@ -1218,13 +1218,16 @@ test('task forms preserve existing trigger fields and subsecond times and reject
   assert.ok(validateUiSchema(first.schema).valid);
   assert.equal(first.values['trigger:0:time'], '00:00:00.0000001');
   assert.equal(first.values['trigger:1:interval'], '01:00');
-  const run = (action: string, inputs = {}, snapshot = first) => session.performAdminAction(action, inputs, snapshot.baselineSnapshot);
+  let current = first;
+  const run = (action: string, inputs = {}, snapshot = current) => session.performAdminAction(action, inputs, snapshot.baselineSnapshot);
   await assert.rejects(run('startTask:' + 'b'.repeat(32)), /forbidden/);
   await run('startTask:' + id);
   task.State = 'Running';
   await assert.rejects(run('startTask:' + id), /configuration-changed/);
   await run('stopTask:' + id, {}, await view());
   assert.deepEqual(commands, ['POST ScheduledTasks/Running/' + id, 'POST ScheduledTasks/Running/' + id + '/Delete']);
+  await assert.rejects(run('removeTrigger:0', {}, first), /configuration-changed/);
+  current = await view();
   await assert.rejects(run('setTrigger:new', { 'trigger:new:type': 'IntervalTrigger', 'trigger:new:interval': '00:00' }), /invalid-setting/);
   await assert.rejects(run('setTrigger:new', { 'trigger:new:type': 'DailyTrigger', 'trigger:new:time': '24:00' }), /invalid-setting/);
   await run('setTrigger:0', { 'trigger:0:type': 'WeeklyTrigger', 'trigger:0:weekday': 'Sunday',
@@ -1236,6 +1239,66 @@ test('task forms preserve existing trigger fields and subsecond times and reject
   await run('removeTrigger:0', {}, await view());
   assert.deepEqual(task.Triggers, [{ Type: 'IntervalTrigger', IntervalTicks: 36_000_000_000 },
     { Type: 'SystemEventTrigger', SystemEvent: 'WakeFromSleep' }]);
+});
+
+test('scheduled tasks preserve exact signed limits, compare adjacent long values and reject out-of-range edits', async () => {
+  const path = 'ScheduledTasks/' + id;
+  const tag = '"' + 'e'.repeat(64) + '"';
+  const maximum = '9223372036854775807', minimum = '-9223372036854775808';
+  let limit = maximum;
+  const writes: string[] = [];
+  const request = async (target: string, init?: RequestInit) => {
+    if (target === path) return new Response('{"Id":"' + id + '","Name":"Refresh","State":"Idle","Triggers":['
+      + '{"Type":"IntervalTrigger","IntervalTicks":' + maximum + ',"MaxRuntimeTicks":' + minimum + ','
+      + '"Extension":{"MaxRuntimeTicks":"external","literal":"\\"IntervalTicks\\":1"}},'
+      + '{"Type":"StartupTrigger","MaxRuntime\\u0054icks":' + limit + '}]}', { headers: { ETag: tag } });
+    assert.equal(target, path + '/Triggers');
+    assert.equal(new Headers(init?.headers).get('if-match'), tag);
+    writes.push(String(init?.body));
+    if (writes.length === 2) throw Object.assign(new Error('request'), { status: 412 });
+    return new Response(null, { status: 204 });
+  };
+  const session = adminOperations(request, address, { reviewConfiguration: configurationEditor(request) });
+  const view = await session.loadAdminState('task:' + id);
+  assert.deepEqual(Object.keys(view.baselineSnapshot).sort(), ['page', 'revision']);
+  assert.equal(view.values['trigger:0:interval'], '256204778:48:05.4775807');
+  assert.equal(view.values['trigger:0:limit'], '-256204778:48:05.4775808');
+  assert.equal(view.values['trigger:1:limit'], '256204778:48:05.4775807');
+  const edit = (value: string) => session.performAdminAction('setTrigger:1', {
+    'trigger:1:type': 'StartupTrigger', 'trigger:1:limit': value,
+  }, view.baselineSnapshot);
+  await assert.rejects(edit('256204778:48:05.4775808'), /invalid-setting/);
+  await assert.rejects(edit('-256204778:48:05.4775809'), /invalid-setting/);
+  limit = '9223372036854775806';
+  await assert.rejects(edit('00:01'), /configuration-changed/);
+  assert.deepEqual(writes, []);
+  limit = maximum;
+  await edit('256204778:48:05.4775806');
+  assert.match(writes[0]!, /"IntervalTicks":9223372036854775807,"MaxRuntimeTicks":-9223372036854775808/);
+  assert.match(writes[0]!, /"MaxRuntimeTicks":9223372036854775806/);
+  assert.deepEqual(JSON.parse(writes[0]!)[0].Extension, { MaxRuntimeTicks: 'external', literal: '"IntervalTicks":1' });
+  await assert.rejects(edit('00:00:00.0000001'), /configuration-changed/);
+  assert.equal(writes.length, 2);
+  assert.match(writes[1]!, /"MaxRuntimeTicks":1\}/);
+});
+
+test('task drafts follow only unambiguous original triggers across list changes', async () => {
+  const daily = { Type: 'DailyTrigger', TimeOfDayTicks: 1 };
+  const start = { Type: 'StartupTrigger' };
+  const task = { Id: id, Name: 'Refresh', State: 'Idle', Triggers: [daily, start] };
+  const session = adminOperations(async () => Response.json(task), address);
+  const view = async () => (await session.loadAdminState('task:' + id)).actionDraftKeys!;
+  const first = await view();
+  task.Triggers.reverse();
+  const second = await view();
+  assert.ok(first['trigger:0:time']);
+  assert.equal(second['trigger:1:time'], first['trigger:0:time']);
+  assert.equal(second['trigger:new:type'], first['trigger:new:type']);
+  task.Triggers.push(daily);
+  const ambiguous = await view();
+  assert.notEqual(ambiguous['trigger:1:time'], second['trigger:1:time']);
+  assert.notEqual(ambiguous['trigger:1:time'], ambiguous['trigger:2:time']);
+  assert.notEqual((await view())['trigger:2:time'], ambiguous['trigger:2:time']);
 });
 
 test('device administration scopes revocation to one exact device and preserves the current connection', async () => {

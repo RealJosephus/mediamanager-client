@@ -6,15 +6,67 @@
 const threshold = 'SlowResponseThresholdMs';
 
 /** @param {string} literal */
-function validThreshold(literal) {
+export function validInt64(literal) {
   if (!/^-?(?:0|[1-9]\d{0,18})$/.test(literal)) return false;
   const negative = literal.startsWith('-');
   const digits = negative ? literal.slice(1) : literal;
   return digits.length < 19 || digits <= (negative ? '9223372036854775808' : '9223372036854775807');
 }
 
+const tickFields = new Set(['IntervalTicks', 'TimeOfDayTicks', 'MaxRuntimeTicks']);
+
+// Keep the signed integer tokens of direct trigger properties as decimal
+// text. Hermes does not expose the original token to a JSON reviver.
+/** @param {string} source */
+function readTask(source) {
+  const tokens = /"(?:\\.|[^"\\])*"|[{}\[\]]/g;
+  const array = /\s*:\s*\[/y;
+  const integer = /\s*:\s*(-?(?:0|[1-9]\d*))(?=\s*[,}])/y;
+  let depth = 0, triggers = false, offset = 0;
+  const parts = [];
+  for (let match; (match = tokens.exec(source));) {
+    const token = match[0];
+    if (token === '{' || token === '[') depth++;
+    else if (token === '}' || token === ']') {
+      if (--depth < 2) triggers = false;
+    } else if (depth === 1 && JSON.parse(token) === 'Triggers') {
+      array.lastIndex = tokens.lastIndex;
+      triggers = array.test(source);
+    } else if (triggers && depth === 3 && tickFields.has(JSON.parse(token))) {
+      integer.lastIndex = tokens.lastIndex;
+      const literal = integer.exec(source)?.[1];
+      if (literal === undefined) continue;
+      if (!validInt64(literal)) throw new Error('response');
+      parts.push(source.slice(offset, integer.lastIndex - literal.length), '"', literal, '"');
+      offset = integer.lastIndex;
+    }
+  }
+  const task = JSON.parse(parts.join('') + source.slice(offset));
+  if (Array.isArray(task?.Triggers)) {
+    for (const row of task.Triggers) {
+      if (!row || typeof row.Type !== 'string') throw new Error('response');
+      for (const name of tickFields) {
+        const value = row[name];
+        if (value != null && (typeof value !== 'string' || !validInt64(value))) throw new Error('response');
+      }
+    }
+  }
+  return task;
+}
+
+/** @param {readonly Record<string, unknown>[]} rows */
+export function writeTaskTriggers(rows) {
+  return '[' + rows.map(row => '{' + Object.entries(row).map(([key, value]) => {
+    const field = JSON.stringify(key) + ':';
+    if (!tickFields.has(key) || value == null) return field + JSON.stringify(value);
+    if (typeof value !== 'string' || !validInt64(value)) throw new Error('invalid-setting');
+    return field + value;
+  }).join(',') + '}').join(',') + ']';
+}
+
 /** @param {string} path @param {Response} response */
 export async function readConfiguration(path, response) {
+  if (/^ScheduledTasks\/[^/]+$/.test(path)) return readTask(await response.text());
   if (path !== 'System/Configuration') return response.json();
   const source = await response.text();
   const record = JSON.parse(source);
@@ -36,7 +88,7 @@ export async function readConfiguration(path, response) {
       if (field) literal = field[1];
     }
   }
-  if (!literal || !validThreshold(literal)) throw new Error('response');
+  if (!literal || !validInt64(literal)) throw new Error('response');
   record[threshold] = literal;
   return record;
 }
@@ -46,7 +98,7 @@ export function writeConfiguration(path, document) {
   if (path !== 'System/Configuration' || !document || typeof document !== 'object'
     || !Object.prototype.hasOwnProperty.call(document, threshold)) return JSON.stringify(document);
   const { [threshold]: value, ...rest } = /** @type {Record<string, unknown>} */ (document);
-  if (typeof value !== 'string' || !validThreshold(value)) throw new Error('invalid-setting');
+  if (typeof value !== 'string' || !validInt64(value)) throw new Error('invalid-setting');
   const others = JSON.stringify(rest);
   return '{"SlowResponseThresholdMs":' + value + (others === '{}' ? '}' : ',' + others.slice(1));
 }
