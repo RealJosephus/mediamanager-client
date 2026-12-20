@@ -101,8 +101,11 @@ export function searchLayout(entries: readonly CatalogCard[], group?: SourceSear
   const shapes = group ? [] : entries.map(({ card }) => catalogShape(card.kind));
   const shape = shapes[0] ?? catalogShape(group, group && ['albums', 'artists', 'songs', 'channels'].includes(group) ? 'square' : 'poster');
   if (!shapes.some(value => value !== shape)) return { shape, mixed: [] };
-  // A list row needs the whole width. Give it a tile when it shares a row with other results.
-  const mixed = shapes.map(value => value === 'list' ? 'square' : value);
+  // Folders alongside films often share the film's poster. Keep that image intact.
+  const posters = shapes.includes('poster');
+  const mixed = shapes.map((value, i) => value !== 'list' ? value
+    : posters && entries[i]?.card.kind === 'folder' ? 'poster' : 'square');
+  if (mixed.every(value => value === 'poster')) return { shape: 'poster', mixed: [] };
   return { shape: mixed[0]!, mixed };
 }
 

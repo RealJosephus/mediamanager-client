@@ -980,8 +980,11 @@ dialog.modal.home-settings[open][data-short] {
 /* Never let a skipped sibling set the height of the row we measure. */
 .catalog-grid > [data-first-row] { content-visibility: visible; }
 .catalog-grid > [data-card] { container: catalog-card / inline-size; }
-/* Center square art against a 2:3 poster independently of caption height. */
-.catalog-grid > [data-center-art] > .media-card { margin-block-start: 25%; }
+/* Center square art in the poster slot without moving the caption or overflowing the row. */
+.catalog-grid > [data-center-art] > .media-card[data-tile] { margin-block-start: 25%; }
+.catalog-grid > [data-center-art] > .media-card:not([data-tile]) .card-art { margin-block: 25%; }
+.catalog-grid > [data-center-art] > .media-card:not([data-tile]) > .card-shortcuts { margin-block-start: 25%; }
+.card-art > .search-kind { left: var(--mm-space-sm); right: auto; }
 @container catalog-card (max-width: 232px) {
   .media-card:has(.episode-caption) .card-caption { padding-inline-end: 0; }
   .card-caption .episode-caption {

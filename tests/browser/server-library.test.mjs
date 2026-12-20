@@ -2937,6 +2937,30 @@ test('retrying a catalog page retains focus until new results arrive or the user
   }
 });
 
+test('search distinguishes folders and collections from films with the same title', async t => {
+  const { page } = await openSearchCatalog(t, { async readSearch(term) {
+    const items = ['Folder', 'Movie', 'BoxSet'].map((Type, index) => ({
+      Id: String(index + 5).repeat(32), Name: term, Type, IsFolder: Type !== 'Movie',
+      ProductionYear: Type === 'Movie' ? 2025 : undefined, UserData: { IsFavorite: false },
+    }));
+    return { Items: items, TotalRecordCount: items.length };
+  } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
+  await page.getByRole('searchbox').fill('Voyage');
+  const cards = page.locator('.catalog-grid:visible .media-card');
+  await cards.nth(2).waitFor();
+  assert.deepEqual(await cards.locator('.card-caption small').allTextContents(), ['Folder', '2025', 'Collection']);
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.ok(await cards.evaluateAll(cards => {
+      const top = (card, selector) => card.querySelector(selector).getBoundingClientRect().top;
+      return cards.length === 3 && cards.every(card => card.dataset.shape === 'poster' &&
+        ['.card-art', '.card-caption', '.card-actions'].every(selector => Math.abs(top(card, selector) - top(cards[0], selector)) <= 1));
+    }), 'Same-title cards share the same cover and caption baselines at ' + width);
+  }
+});
+
 test('search keeps profile tiles aligned and offers a way out of empty filters', async t => {
   const { page, button } = await openSearchCatalog(t);
   await page.setViewportSize({ width: 320, height: 640 });

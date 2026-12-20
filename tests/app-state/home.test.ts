@@ -156,6 +156,9 @@ test('search shares library shapes without forcing a mixed page into a list', ()
   assert.equal(searchLayout([], 'persons').shape, catalogShape('persons'));
   assert.equal(searchLayout([entry('person')]).shape, 'square');
   assert.equal(searchLayout([], 'episodes').shape, catalogShape('episodes'));
+  assert.equal(searchLayout([entry('folder')]).shape, 'list');
+  assert.deepEqual(searchLayout([entry('folder'), entry('movie')]), { shape: 'poster', mixed: [] });
+  assert.deepEqual(searchLayout([entry('folder'), entry('movie'), entry('person')]).mixed, ['poster', 'poster', 'square']);
   assert.deepEqual(searchLayout([entry('studio'), entry('movie'), entry('person')]).mixed, ['square', 'poster', 'square']);
 });
 

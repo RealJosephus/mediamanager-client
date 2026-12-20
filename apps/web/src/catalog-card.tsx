@@ -205,8 +205,11 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
   const resumeTime = resume ? remainingTime(card) ??
     (!card.duration && card.position > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(card.position) }) : undefined) : undefined;
   const timeOnArt = !!resumeTime && !compact && shape === 'landscape';
+  const containerLabel = search && (card.kind === 'folder' ? t('catalog:folder')
+    : card.kind === 'collection' ? t('home:collection') : card.kind === 'playlist' ? t('home:playlist') : undefined);
   const context = seasonOf ? seasonCaption(card, t) : folderItemCount(card, t) || subtitle ||
-    (year ?? (!resumeTime && card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined));
+    (containerLabel ? [containerLabel, year].filter(Boolean).join(' · ')
+      : year ?? (!resumeTime && card.duration && card.kind !== 'series' ? formatPlaybackTime(card.duration) : undefined));
   const menuContext = lib ? [t(`catalog:${lib.view.kind}` as const), lib.sourceLabel].filter(Boolean).join(' · ') : context;
   const canShuffleLibrary = !!lib && !['live-tv', 'playlists', 'collections'].includes(lib.view.kind);
   const unplayed = card.kind === 'series' || card.kind === 'season' ? card.unplayedCount : undefined;
@@ -302,6 +305,8 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
         progress={progress} badge={badge || undefined}
         fallback={icon}>
         <CardFlag played={progress > 0 ? undefined : card.played} unplayedCount={unplayed} />
+        {containerLabel && url && url !== broken && shape !== 'list' &&
+          <span className="card-flag search-kind" aria-hidden="true" title={containerLabel}><Icon name={icon} size={15} /></span>}
         {timeOnArt && <span className="resume-caption">{resumeTime}</span>}
       </CardArtwork>}
       {compact && <span className="tile-icon-box">
@@ -332,7 +337,8 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
           <Icon name={card.favorite ? 'heart-filled' : 'heart'} size={18} />
         </button>}
       </div>}
-    {options && <button ref={moreTrigger} className="card-actions" aria-label={t('home:moreActions', { name: actionTitle })}
+    {options && <button ref={moreTrigger} className="card-actions" aria-description={containerLabel || undefined}
+      aria-label={t('home:moreActions', { name: actionTitle })}
       title={t('home:moreActions', { name: actionTitle })} disabled={busy || saving}
       aria-haspopup="dialog" aria-expanded={!!dialog} type="button" onClick={() => show()}><Icon name="more-v" size={18} /></button>}
     {dialog === 'actions' && (
