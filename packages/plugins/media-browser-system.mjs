@@ -8,6 +8,10 @@ import { privateLogText } from './media-browser-logs.mjs';
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
 
 const activityLimit = 50;
+const driveLabels = new Map([
+  ['Fixed', 'Fixed drive'], ['Network', 'Network drive'], ['Ram', 'RAM disk'], ['CDRom', 'Optical drive'],
+  ['Removable', 'Removable drive'], ['NoRootDirectory', 'No root directory'], ['Unknown', 'Unknown'],
+]);
 const paths = new Map([
   ['ProgramData', 'Program data'], ['Cache', 'Cache'], ['ImageCache', 'Image cache'],
   ['InternalMetadata', 'Internal metadata'], ['TranscodingTemp', 'Transcoding'],
@@ -117,7 +121,9 @@ export function systemAdmin(tr, request, { storageInfo = true } = {}) {
       const id = 'storage:' + folders.length;
       const known = folder && (folder.FreeSpace >= 0 || folder.UsedSpace >= 0);
       folders.push({ id, label, kind: 'status-card' });
-      values[id] = [location, folder?.StorageType, known ? tr('Free {free} · Used {used}', { free: bytes(tr, folder.FreeSpace), used: bytes(tr, folder.UsedSpace) }) : '']
+      const type = typeof folder?.StorageType === 'string' ? folder.StorageType : '';
+      const drive = driveLabels.get(type);
+      values[id] = [location, drive ? tr(drive) : type, known ? tr('Free {free} · Used {used}', { free: bytes(tr, folder.FreeSpace), used: bytes(tr, folder.UsedSpace) }) : '']
         .filter(Boolean).join('\n');
     }
     for (const [key, title] of paths) add(tr(title), capacity?.[key + 'Folder'], server[key + 'Path']);

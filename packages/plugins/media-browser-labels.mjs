@@ -1,6 +1,12 @@
 // Columns follow the language order in localize.mjs. Only plugin-owned literals are keys.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Fixed drive": ["Fixed drive", "固定磁盘", "固定磁碟機", "固定磁碟機", "固定ドライブ", "고정 드라이브", "Lokales Laufwerk", "Disque fixe", "Unidad fija", "قرص ثابت", "כונן קבוע"],
+  "Network drive": ["Network drive", "网络驱动器", "網路磁碟機", "網絡磁碟機", "ネットワークドライブ", "네트워크 드라이브", "Netzlaufwerk", "Lecteur réseau", "Unidad de red", "محرك أقراص شبكي", "כונן רשת"],
+  "Removable drive": ["Removable drive", "可移动磁盘", "卸除式磁碟機", "卸除式磁碟機", "リムーバブルドライブ", "이동식 드라이브", "Wechseldatenträger", "Disque amovible", "Unidad extraíble", "قرص قابل للإزالة", "כונן נשלף"],
+  "Optical drive": ["Optical drive", "光驱", "光碟機", "光碟機", "光学ドライブ", "광학 드라이브", "Optisches Laufwerk", "Lecteur optique", "Unidad óptica", "محرك أقراص ضوئية", "כונן אופטי"],
+  "RAM disk": ["RAM disk", "内存盘", "記憶體磁碟", "記憶體磁碟", "RAM ディスク", "RAM 디스크", "RAM-Disk", "Disque en mémoire vive", "Disco RAM", "قرص في الذاكرة", "כונן זיכרון"],
+  "No root directory": ["No root directory", "没有根目录", "沒有根目錄", "沒有根目錄", "ルートディレクトリなし", "루트 디렉터리 없음", "Kein Stammverzeichnis", "Aucun répertoire racine", "Sin directorio raíz", "لا يوجد مجلد جذر", "אין תיקיית שורש"],
   "Installation cancelled.": ["Installation cancelled.", "安装已取消。", "已取消安裝。", "已取消安裝。", "インストールをキャンセルしました。", "설치가 취소되었습니다.", "Installation abgebrochen.", "Installation annulée.", "Instalación cancelada.", "أُلغي التثبيت.", "ההתקנה בוטלה."],
   "Server {version}": ["Server {version}", "服务器 {version}", "伺服器 {version}", "伺服器 {version}", "サーバー {version}", "서버 {version}", "Server {version}", "Serveur {version}", "Servidor {version}", "الخادم {version}", "שרת {version}"],
   "Backup engine {version}": ["Backup engine {version}", "备份引擎 {version}", "備份引擎 {version}", "備份引擎 {version}", "バックアップエンジン {version}", "백업 엔진 {version}", "Sicherungsmodul {version}", "Moteur de sauvegarde {version}", "Motor de copias de seguridad {version}", "محرك النسخ الاحتياطي {version}", "מנוע גיבוי {version}"],

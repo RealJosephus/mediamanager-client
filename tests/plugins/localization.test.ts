@@ -26,6 +26,9 @@ test('shared administrator translations preserve placeholders, user data and ser
   for (const module of ['accounts', 'admin', 'backups', 'clients', 'keys', 'libraries', 'live', 'logs', 'mappings', 'packages', 'schedules', 'system']) {
     const code = await readFile(new URL('../../packages/plugins/media-browser-' + module + '.mjs', import.meta.url), 'utf8');
     for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(dictionary[match[1]!], module + ' ' + match[1]);
+    if (['system', 'packages', 'schedules'].includes(module)) for (const map of code.matchAll(/new Map\(\[([\s\S]*?)\]\)/g)) {
+      for (const match of map[1]!.matchAll(/\['[\w-]+', '([^']+)'\]/g)) assert.ok(dictionary[match[1]!], match[1]);
+    }
   }
   const manager = { ...dictionary, ...managerLabels };
   for (const module of ['account', 'node', 'storage']) {
@@ -137,8 +140,9 @@ test('administrator display formats follow device preferences while server times
     { AccessToken: 'other', AppName: 'Travel', DateCreated: '2025-03-26' }];
   const source = adminOperations(async path => {
     if (path === 'System/Info') return Response.json({ Id: 's1', ServerName: 'Library' });
-    if (path === 'System/Info/Storage') return Response.json({ Libraries: [],
-      CacheFolder: { Path: '/cache', FreeSpace: 1536, UsedSpace: 512 } });
+    if (path === 'System/Info/Storage') return Response.json({ Libraries: [
+      { Name: 'Fixed', Folders: [{ Path: '/Network', StorageType: 'Network' }, { Path: '/vendor', StorageType: 'Daily' }] },
+    ], CacheFolder: { Path: '/cache', FreeSpace: 1536, UsedSpace: 512, StorageType: 'Ram' } });
     if (path === 'Library/VirtualFolders') return Response.json([{ Name: 'Films', Locations: [], RefreshProgress: 22.5 }]);
     if (path === 'Auth/Keys') return Response.json({ Items: keys });
     throw Error('unexpected path');
@@ -148,6 +152,9 @@ test('administrator display formats follow device preferences while server times
     const system = await source.loadAdminState('system', undefined, 'zh-CN', formats);
     assert.equal(system.schema.sections[0]?.title, '服务器信息');
     assert.ok(String(system.values['storage:0']).includes('1,5 KiB'));
+    assert.ok(String(system.values['storage:0']).includes('内存盘'));
+    assert.equal(system.values['storage:1'], '/Network\n网络驱动器');
+    assert.equal(system.values['storage:2'], '/vendor\nDaily');
     const lib = await source.loadAdminState('library:Films', undefined, 'zh-CN', formats);
     assert.ok(String(lib.values.scanStatus).includes((0.225).toLocaleString('de-DE', { style: 'percent', minimumFractionDigits: 1 })));
     const view = await source.loadAdminState('keys', undefined, 'zh-CN', formats);
