@@ -18,6 +18,9 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
   };
   useBackAction(layer, visible ? input => close(input === 'system') : undefined, depth);
   const dismiss = useEffectEvent(() => close(true));
+  // A responsive toolbar can replace its trigger while the dialog is open.
+  // Reopening the dialog on that change would discard the focused row.
+  const currentTrigger = useEffectEvent(() => trigger?.current);
   useLayoutEffect(() => {
     if (visible && ref.current && layer !== 'confirmation') return bindSheetGesture(ref.current, dismiss);
   }, [ref, visible, layer, depth]);
@@ -27,7 +30,7 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
     const doc = dialog.ownerDocument;
     const win = doc.defaultView!, width = win.innerWidth, height = visibleHeight(win);
     const byPad = doc.documentElement.hasAttribute('data-gamepad');
-    const origin = byPad && doc.activeElement !== doc.body ? doc.activeElement : trigger?.current ?? doc.activeElement;
+    const origin = byPad && doc.activeElement !== doc.body ? doc.activeElement : currentTrigger() ?? doc.activeElement;
     // Measure before the first dialog locks scrolling. Nested menus share its gutter.
     if (!doc.querySelector('dialog[open]')) {
       doc.documentElement.toggleAttribute('data-preserve-gutter', (doc.defaultView?.innerWidth ?? 0) > doc.documentElement.clientWidth);
@@ -49,7 +52,7 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
       dialog.close();
       if (!doc.querySelector('dialog[open]')) doc.documentElement.removeAttribute('data-preserve-gutter');
       // The toolbar may have moved the same action into another row while the dialog was open.
-      const opener = origin?.isConnected ? origin : trigger?.current;
+      const opener = origin?.isConnected && origin.getClientRects().length ? origin : currentTrigger() ?? origin;
       if (!(opener instanceof HTMLElement) || !opener.isConnected) return;
       // On a pointer press WebKit may restore the parent dialog itself instead of its trigger.
       const parent = opener.closest('dialog');
@@ -70,7 +73,7 @@ export function useModal(ref: RefObject<HTMLDialogElement | null>, trigger?: Ref
         if (doc.activeElement === opener && (width !== win.innerWidth || height !== visibleHeight(win))) focusAndReveal(opener);
       });
     };
-  }, [ref, trigger, visible]);
+  }, [ref, visible]);
 }
 
 /** Keep a connection error with its input when the keyboard leaves only part of the form visible. */

@@ -1,5 +1,5 @@
 import { dialogHeight, visibleHeight } from './window-appearance';
-import { observePanelSize } from './element-observers';
+import { observePanelSize, observeScrollEdges } from './element-observers';
 export { observePanelSize, observeScrollEdges } from './element-observers';
 
 /** Scroll just this list, even during a scaled popover transition. */
@@ -23,6 +23,13 @@ export function centerOnResize(pane: HTMLElement, current: () => Element | null)
   return observePanelSize(center, pane);
 }
 
+/** Keep the focused command in view when a menu changes size, including above a fixed footer. */
+export function observeMenuScroll(pane: HTMLElement) {
+  const stop = observeScrollEdges(pane);
+  const release = centerOnResize(pane, () => pane.querySelector('button:focus'));
+  return () => { release(); stop(); };
+}
+
 /** A shortcut can move between bars or collapse into settings while its panel is open. */
 export function playerPanelButton(stage: HTMLElement, group?: string) {
   const shortcut = group && stage.querySelector<HTMLElement>('[data-panel="' + group + '"]');
@@ -32,7 +39,7 @@ export function playerPanelButton(stage: HTMLElement, group?: string) {
 /** Place a fixed panel in the visible part of its viewport, including after panning or opening a keyboard. */
 export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
   player?: HTMLElement; width: number | ((trigger: HTMLElement) => number); height?: number; align?: 'start' | 'end';
-  point?: { x: number; y: number };
+  point?: { x: number; y: number }; minAnchoredHeight?: number;
 }) {
   const stage = options.player;
   const controls = stage?.querySelector<HTMLElement>('.controls');
@@ -93,7 +100,7 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
     let centeredTop: number | undefined;
     // In landscape a keyboard can leave less than a row under the trigger.
     // Borrow the controls' space for the title, field and its feedback.
-    const short = drawer && height < 156 && panel.hasAttribute('data-short');
+    const short = height < (options.minAnchoredHeight ?? 0) || drawer && height < 156 && panel.hasAttribute('data-short');
     const shortTop = `max(${y + 4}px, env(safe-area-inset-top, 0px), var(--host-top, 0px))`;
     if (drawer) panel.toggleAttribute('data-over-bars', short);
     if (episodes) {
@@ -122,7 +129,7 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
         : (box.left + panelWidth > right && box.right - panelWidth >= left ? box.right - panelWidth : box.left))
       : (box.left + box.right - panelWidth) / 2;
     const anchoredLeft = Math.max(left, Math.min(right - panelWidth, align));
-    panel.style.left = (centeredTop === undefined && !short ? anchoredLeft : rtl ? left : right - width) + 'px';
+    panel.style.left = (centeredTop === undefined && !(drawer && short) ? anchoredLeft : rtl ? left : right - width) + 'px';
     panel.style.top = short ? shortTop
       : (centeredTop ?? Math.max(top, Math.min(bottom - panel.offsetHeight, upwards ? box.top - 8 - panel.offsetHeight : box.bottom + 8))) + 'px';
     panel.dataset.side = upwards ? 'above' : 'below';

@@ -5,7 +5,7 @@ import {
   Fragment, useId, useLayoutEffect, useRef, useState,
   type ComponentProps, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
 } from 'react';
-import { anchorPanel, centerOnResize, observePanelSize, observeScrollEdges } from './anchored-panel';
+import { anchorPanel, centerOnResize, observeMenuScroll, observePanelSize, observeScrollEdges } from './anchored-panel';
 import { focusAndReveal, moveInGrid } from './gamepad-navigation';
 import { isStationaryPointer } from './transport-gestures';
 import { Icon, PlayerIcon } from './icon';
@@ -504,9 +504,7 @@ export function AnchoredPopover({ title, subtitle, header, headerAction, footer,
     const pane = body.current;
     if (!visible || !pane) return;
     if (!choiceGrid && !pane.firstElementChild?.matches('.mm-scope-menu')) return;
-    const stop = observeScrollEdges(pane);
-    const release = centerOnResize(pane, () => pane.querySelector('button:focus'));
-    return () => { release(); stop(); };
+    return observeMenuScroll(pane);
   }, [visible, choiceGrid]);
   // Let showModal focus the active destination directly, without flashing the first row.
   useLayoutEffect(() => {

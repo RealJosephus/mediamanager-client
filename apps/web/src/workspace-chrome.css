@@ -393,14 +393,21 @@ html[data-window-caption] .workspace .browser-tab-bar + .space-bar { padding-inl
 .workspace[data-short] .space-footer .history-undo:not(:only-child) { padding: 0; }
 .workspace[data-short] .space-footer .history-undo:not(:only-child) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .workspace .space-sheet:has(.space-footer) > header { min-height: 40px; }
+.workspace[data-short] .space-sheet:has(.space-footer) > .choice-handle { display: none; }
+.workspace[data-short] .space-sheet:has(.space-footer) > header { padding-block: 0; }
+.workspace[data-short] .space-sheet .space-footer { padding-block: 1px; }
+.workspace[data-short] .space-grid.recent-tabs .recent-restore { padding-block: 4px; }
 .workspace .space-sheet:has(.space-footer) > [data-scroll] {
   padding-block: 0 5px; scroll-padding-block: 18px;
 }
+.workspace[data-short] .space-sheet:has(.space-footer) > [data-scroll] { scroll-padding-block: 6px; }
 .space-sheet > [data-above], .bookmark-summary[data-above] { --fade-top: 18px; }
 .space-sheet > [data-below], .bookmark-summary[data-below] { --fade-bottom: 18px; }
 .space-sheet:has(.space-footer) > :is([data-above], [data-below]), .bookmark-summary:is([data-above], [data-below]) {
   mask-image: linear-gradient(transparent, black var(--fade-top, 0px), black calc(100% - var(--fade-bottom, 0px)), transparent);
 }
+.workspace[data-short] .space-sheet > [data-above] { --fade-top: 6px; }
+.workspace[data-short] .space-sheet > [data-below] { --fade-bottom: 6px; }
 .workspace .space-sheet[data-sheet=true] .space-grid button { font-size: 15px; }
 .workspace .space-sheet[data-sheet=true] .space-grid button svg { width: 19px; height: 19px; }
 .workspace .space-grid button {

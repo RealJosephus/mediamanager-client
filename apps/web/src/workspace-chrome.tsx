@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { FolioSymbol } from './brand';
 import { Icon } from './icon';
 import { ChoiceMenu, followMenuPointer, menuButton, moveMenuFocus, useMenuFocus, type MenuFocus } from './selection-controls';
-import { anchorPanel, observePanelSize, observeScrollEdges } from './anchored-panel';
+import { anchorPanel, observeMenuScroll, observePanelSize } from './anchored-panel';
 import { BrowserSettings } from './browser-settings';
 import { BrowserTabs, RecentlyClosedTabs } from './browser-tabs';
 import { browserLink, linkActions, RecordMenu, useRecordFocus } from './browser-records';
@@ -74,14 +74,7 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
   const [centerEditor, setCenterEditor] = useState(false);
   const dismiss = () => (guard && dirty.current) || ref.current?.querySelector('.filter-settings[data-edited]') ? ask(true) : close();
   useModal(ref, anchor, !suspended, 'drawer');
-  // Only soften the edge of a long menu when more actions lie beyond it.
   const hasFooter = !!footer;
-  useLayoutEffect(() => {
-    if (!hasFooter || suspended) return;
-    const list = ref.current?.querySelector<HTMLElement>(':scope > [data-scroll]');
-    if (!list) return;
-    return observeScrollEdges(list);
-  }, [hasFooter, suspended]);
   useLayoutEffect(() => {
     const node = ref.current!;
     if (!suspended) {
@@ -108,11 +101,19 @@ export function Sheet({ title, children, close, suspended, error, guard, anchor,
       node.removeAttribute('data-short');
       const release = anchorPanel(node, anchor.current, {
         width: 368, align: anchor.current.closest('.mm-brand-capsule') ? 'start' : 'end', height: 684,
+        // Keep room for the header, one complete record and the pinned commands.
+        minAnchoredHeight: hasFooter ? 156 : undefined,
       });
       return () => { release(); delete node.dataset.anchored; };
     }
     return fitDialog(node, 640);
-  }, [suspended, anchor, placement, centerEditor]);
+  }, [suspended, anchor, placement, centerEditor, hasFooter]);
+  // Changing toolbar anchors can reset the scroll position even at the same final size.
+  useLayoutEffect(() => {
+    if (!hasFooter || suspended) return;
+    const list = ref.current?.querySelector<HTMLElement>(':scope > [data-scroll]');
+    if (list) return observeMenuScroll(list);
+  }, [hasFooter, suspended, anchor, placement]);
   useMenuFocus(ref, suspended ? undefined : menuFocus);
   return <dialog ref={ref} aria-labelledby={hideHeader ? undefined : id} aria-label={hideHeader ? title : undefined}
     aria-modal="true" className="space-sheet"

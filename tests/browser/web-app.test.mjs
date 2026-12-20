@@ -4332,12 +4332,27 @@ test('browser recently closed keeps same-title tabs distinct and focus follows r
   await rows.first().and(focused).waitFor();
   await page.keyboard.press('ArrowDown');
   assert.equal(await focused.getAttribute('aria-description'), urls[1]);
+  const visible = () => page.waitForFunction(() => {
+    const item = document.querySelector('.recent-restore:focus');
+    const bounds = item?.closest('[data-scroll]').getBoundingClientRect();
+    const box = item?.getBoundingClientRect();
+    return box && box.top >= bounds.top - 1 && box.bottom <= bounds.bottom + 1 && bounds.bottom <= innerHeight;
+  });
+  await page.setViewportSize({ width: 720, height: 168 });
+  await visible();
+  await page.setViewportSize({ width: 1150, height: 168 });
+  await visible();
+  await page.setViewportSize({ width: 568, height: 168 });
+  await visible();
   await page.keyboard.press('Delete');
   await undo.waitFor();
   assert.equal(await focused.getAttribute('aria-description'), urls[0]);
+  await visible();
   await page.keyboard.press('Control+z');
   await undo.waitFor({ state: 'detached' });
   assert.equal(await focused.getAttribute('aria-description'), urls[1]);
+  await visible();
+  await page.setViewportSize({ width: 1180, height: 720 });
   for (let count = 3; count; count--) {
     await page.keyboard.press('Delete');
     await rows.nth(count - 1).waitFor({ state: 'detached' });
