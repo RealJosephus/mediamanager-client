@@ -31,9 +31,10 @@ export function systemPage(page) {
   return page === 'system' || page === 'activity' || /^activity:[1-9]\d{0,9}$/.test(page);
 }
 
-/** @param {import('./media-browser-admin.mjs').AdminRequest} request
+/** @param {import('./media-browser-admin.mjs').Translate} tr
+ * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {{ storageInfo?: boolean }} [options] */
-export function systemAdmin(request, { storageInfo = true } = {}) {
+export function systemAdmin(tr, request, { storageInfo = true } = {}) {
   async function info() {
     const data = await (await request('System/Info')).json();
     if (typeof data?.Id !== 'string' || !data.Id || typeof data.ServerName !== 'string') throw Error('response');
@@ -60,16 +61,17 @@ export function systemAdmin(request, { storageInfo = true } = {}) {
     for (const [i, event] of Items.entries()) {
       if (!event || typeof event.Name !== 'string') throw Error('response');
       const id = 'event:' + i;
-      fields.push({ id, label: line([event.Date, event.Severity]) || event.Type || 'Activity', kind: 'status-card' });
+      const severity = ['Information', 'Warning', 'Error', 'Critical'].includes(event.Severity) ? tr(event.Severity) : event.Severity;
+      fields.push({ id, label: line([event.Date, severity]) || event.Type || tr('Activity'), kind: 'status-card' });
       values[id] = privateLogText([...new Set([event.Name, event.ShortOverview, event.Overview].filter(item => typeof item === 'string' && item))].join('\n'));
     }
     if (!fields.length) {
-      fields.push({ id: 'empty', label: 'Activity', kind: 'status-card', statusKey: 'server:noEntries' });
+      fields.push({ id: 'empty', label: tr('Activity'), kind: 'status-card', statusKey: 'server:noEntries' });
       values.empty = 'No entries available.';
     }
     const next = offset + Items.length;
-    return { schema: { version: 1, sections: [{ id: 'activity', title: 'Activity', fields }] },
-      pages: Items.length && next < TotalRecordCount ? [{ value: 'activity:' + next, label: 'Older activity' }] : [],
+    return { schema: { version: 1, sections: [{ id: 'activity', title: tr('Activity'), fields }] },
+      pages: Items.length && next < TotalRecordCount ? [{ value: 'activity:' + next, label: tr('Older activity') }] : [],
       values, baselineSnapshot: { page } };
   }
 
@@ -97,15 +99,15 @@ export function systemAdmin(request, { storageInfo = true } = {}) {
     /** @type {Field[]} */
     const details = [{ id: 'server', label: name, kind: 'status-card' }];
     if (server.HasPendingRestart || server.IsShuttingDown) {
-      details.push({ id: 'state', label: 'Server status', kind: 'status-card' });
-      values.state = server.IsShuttingDown ? 'Shutting down' : 'Restart required';
+      details.push({ id: 'state', label: tr('Server status'), kind: 'status-card' });
+      values.state = server.IsShuttingDown ? tr('Shutting down') : tr('Restart required');
     }
     if (!server.IsShuttingDown) {
-      if (server.CanSelfRestart === true) details.push(action('restart', 'Restart server', 'Restart ' + name + ' and interrupt active streams?'));
-      details.push(action('shutdown', 'Shut down server', 'Stop ' + name + '? You will need to start it again from the host.'));
+      if (server.CanSelfRestart === true) details.push(action('restart', tr('Restart server'), tr('Restart {name} and interrupt active streams?', { name })));
+      details.push(action('shutdown', tr('Shut down server'), tr('Stop {name}? You will need to start it again from the host.', { name })));
     }
     /** @type {Section[]} */
-    const sections = [{ id: 'system', title: 'Server information', fields: details }];
+    const sections = [{ id: 'system', title: tr('Server information'), fields: details }];
     /** @type {Field[]} */
     const folders = [];
     /** @param {string} label @param {any} folder @param {unknown} [path] */
@@ -115,15 +117,15 @@ export function systemAdmin(request, { storageInfo = true } = {}) {
       const id = 'storage:' + folders.length;
       const known = folder && (folder.FreeSpace >= 0 || folder.UsedSpace >= 0);
       folders.push({ id, label, kind: 'status-card' });
-      values[id] = [location, folder?.StorageType, known ? 'Free ' + bytes(folder.FreeSpace) + ' · Used ' + bytes(folder.UsedSpace) : '']
+      values[id] = [location, folder?.StorageType, known ? tr('Free {free} · Used {used}', { free: bytes(folder.FreeSpace), used: bytes(folder.UsedSpace) }) : '']
         .filter(Boolean).join('\n');
     }
-    for (const [key, title] of paths) add(title, capacity?.[key + 'Folder'], server[key + 'Path']);
+    for (const [key, title] of paths) add(tr(title), capacity?.[key + 'Folder'], server[key + 'Path']);
     for (const library of capacity?.Libraries ?? []) {
       if (!Array.isArray(library?.Folders)) throw Error('response');
-      for (const folder of library.Folders) add(library.Name || 'Media library', folder);
+      for (const folder of library.Folders) add(library.Name || tr('Media library'), folder);
     }
-    if (folders.length) sections.push({ id: 'storage', title: 'Storage', fields: folders });
+    if (folders.length) sections.push({ id: 'storage', title: tr('Storage'), fields: folders });
     return { schema: { version: 1, sections }, values, baselineSnapshot: { page, id: server.Id, name } };
   }
 
@@ -136,7 +138,7 @@ export function systemAdmin(request, { storageInfo = true } = {}) {
     if (server.Id !== baseline.id || (server.ServerName || server.Id) !== baseline.name || server.IsShuttingDown) throw Error('configuration-changed');
     if (id === 'restart' && server.CanSelfRestart !== true) throw Error('forbidden');
     await request(id === 'restart' ? 'System/Restart' : 'System/Shutdown', { method: 'POST' });
-    return { outcome: 'completed', refresh: false, message: id === 'restart' ? 'Server restart requested.' : 'Server shutdown requested.' };
+    return { outcome: 'completed', refresh: false, message: id === 'restart' ? tr('Server restart requested.') : tr('Server shutdown requested.') };
   }
 
   return { load, act };

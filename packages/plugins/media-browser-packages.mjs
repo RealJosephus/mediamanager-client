@@ -14,6 +14,10 @@ const navigation = [
   { value: 'packages', label: 'Install or update plugins' },
   { value: 'repositories', label: 'Plugin repositories' },
 ];
+const statuses = new Map([
+  ['Active', 'Active'], ['Disabled', 'Disabled'], ['Restart', 'Restart required'], ['NotSupported', 'Unsupported version'],
+  ['Malfunctioned', 'Failed to load'], ['Superseded', 'Superseded'], ['Superceded', 'Superseded'], ['Deleted', 'Pending deletion'],
+]);
 
 /** @param {string} id */
 function key(id) { return id.replace(/-/g, '').toLowerCase(); }
@@ -36,10 +40,11 @@ function operations(plugin) {
 
 /**
  * Repository and archive addresses are data for the server. All authenticated requests stay on the original connection.
+ * @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {{ localRepositories?: boolean, bundledRepository?: string, pinRepository?: boolean }} [options]
  */
-export function packageAdmin(request, { localRepositories = false, bundledRepository, pinRepository = false } = {}) {
+export function packageAdmin(tr, request, { localRepositories = false, bundledRepository, pinRepository = false } = {}) {
   /** @param {string} path @returns {Promise<any[]>} */
   async function list(path) {
     const rows = await (await request(path, { timeoutMs: 120_000 })).json();
@@ -57,7 +62,7 @@ export function packageAdmin(request, { localRepositories = false, bundledReposi
   /** @returns {Promise<State>} */
   async function installed() {
     const rows = await plugins();
-    if (!rows.length) return menu('installed', 'Installed plugins', []);
+    if (!rows.length) return menu('installed', tr('Installed plugins'), []);
     /** @type {Record<string, unknown>} */
     const values = {};
     /** @type {Section[]} */
@@ -65,10 +70,11 @@ export function packageAdmin(request, { localRepositories = false, bundledReposi
       if (!numericVersion.test(row.Version) || !text(row.Status)) throw new Error('response');
       const title = row.Name + ' ' + row.Version;
       const id = 'status:' + i;
-      values[id] = row.Status;
+      const status = statuses.get(row.Status);
+      values[id] = status ? tr(status) : row.Status;
       return { id: 'installed:' + i, title, fields: [
-        { id, kind: 'status-card', label: 'Status' },
-        ...operations(row).map(verb => action('plugin:' + verb + ':' + i, verb, verb + ' ' + title + '?')),
+        { id, kind: 'status-card', label: tr('Status') },
+        ...operations(row).map(verb => action('plugin:' + verb + ':' + i, tr(verb), tr(verb + ' {name}?', { name: title }))),
       ] };
     });
     return { schema: { version: 1, sections }, values, baselineSnapshot: { page: 'installed', rows } };
@@ -98,7 +104,7 @@ export function packageAdmin(request, { localRepositories = false, bundledReposi
   /** @param {string} page @returns {Promise<State>} */
   async function catalog(page) {
     const rows = await packages();
-    if (page === 'packages') return menu(page, 'Plugin catalog', rows.map(row => ({
+    if (page === 'packages') return menu(page, tr('Plugin catalog'), rows.map(row => ({
       value: 'package:' + row.guid, label: row.name + (text(row.owner) ? ' · ' + row.owner : ''),
     })));
     const pkg = rows.find(row => 'package:' + row.guid === page);
@@ -107,7 +113,7 @@ export function packageAdmin(request, { localRepositories = false, bundledReposi
     const values = { description: text(pkg.description) || text(pkg.overview) || pkg.name };
     /** @type {Section[]} */
     const sections = [{ id: 'overview', title: pkg.name, fields: [
-      { id: 'description', kind: 'status-card', label: text(pkg.owner) || 'Description' },
+      { id: 'description', kind: 'status-card', label: text(pkg.owner) || tr('Description') },
     ] }];
     for (const [i, release] of pkg.versions.entries()) {
       if (!release || !text(release.version)) throw new Error('response');
@@ -116,11 +122,11 @@ export function packageAdmin(request, { localRepositories = false, bundledReposi
       const available = selectable(pkg, release);
       values[id] = [text(release.repositoryUrl), text(release.targetAbi) && 'ABI ' + release.targetAbi,
         text(release.sourceUrl), text(release.checksum), text(release.changelog),
-        !available && 'This version cannot be selected uniquely. Check the enabled repositories.'].filter(Boolean).join('\n');
+        !available && tr('This version cannot be selected uniquely. Check the enabled repositories.')].filter(Boolean).join('\n');
       sections.push({ id, title, fields: [
-        { id, kind: 'status-card', label: text(release.repositoryName) || 'Repository' },
-        ...(available ? [action('install:' + i, 'Install ' + release.version,
-          'Install ' + title + ' from ' + release.repositoryUrl + '? Only install trusted plugins. They run on your server.')] : []),
+        { id, kind: 'status-card', label: text(release.repositoryName) || tr('Repository') },
+        ...(available ? [action('install:' + i, tr('Install {version}', { version: release.version }),
+          tr('Install {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: release.repositoryUrl }))] : []),
       ] });
     }
     return { schema: { version: 1, sections }, values, baselineSnapshot: { page, pkg } };
@@ -146,20 +152,20 @@ export function packageAdmin(request, { localRepositories = false, bundledReposi
       values['name:' + i] = row.Name ?? '';
       values['enabled:' + i] = row.Enabled;
       return { id: 'repository:' + i, title, fields: [
-        { id: 'url:' + i, kind: 'status-card', label: 'Manifest URL' },
-        { id: 'name:' + i, kind: 'text', label: 'Repository name' },
-        { id: 'enabled:' + i, kind: 'switch', label: 'Enabled' },
-        action('repository:update:' + i, 'Update repository', 'Update ' + row.Url + '?'),
+        { id: 'url:' + i, kind: 'status-card', label: tr('Manifest URL') },
+        { id: 'name:' + i, kind: 'text', label: tr('Repository name') },
+        { id: 'enabled:' + i, kind: 'switch', label: tr('Enabled') },
+        action('repository:update:' + i, tr('Update repository'), tr('Update {url}?', { url: row.Url })),
         ...(row.Url === bundledRepository ? []
-          : [action('repository:remove:' + i, 'Remove repository', 'Remove ' + row.Url + ' from this server?')]),
+          : [action('repository:remove:' + i, tr('Remove repository'), tr('Remove {name} from this server?', { name: row.Url }))]),
       ] };
     });
-    sections.push({ id: 'add', title: 'Add repository', fields: [
-      { id: 'newName', kind: 'text', label: 'Repository name', required: true },
-      { id: 'newUrl', kind: 'text', label: 'Manifest URL', required: true,
-        description: localRepositories ? 'HTTP or HTTPS manifest, or a file URL for a directory on the server.' : 'HTTP or HTTPS manifest.' },
-      { id: 'newEnabled', kind: 'switch', label: 'Enabled' },
-      action('repository:add', 'Add repository', 'Add this plugin repository to the server? Use only trusted sources.'),
+    sections.push({ id: 'add', title: tr('Add repository'), fields: [
+      { id: 'newName', kind: 'text', label: tr('Repository name'), required: true },
+      { id: 'newUrl', kind: 'text', label: tr('Manifest URL'), required: true,
+        description: localRepositories ? tr('HTTP or HTTPS manifest, or a file URL for a directory on the server.') : tr('HTTP or HTTPS manifest.') },
+      { id: 'newEnabled', kind: 'switch', label: tr('Enabled') },
+      action('repository:add', tr('Add repository'), tr('Add this plugin repository to the server? Use only trusted sources.')),
     ] });
     return { schema: { version: 1, sections }, values, baselineSnapshot: { page: 'repositories', rows } };
   }
@@ -172,7 +178,7 @@ export function packageAdmin(request, { localRepositories = false, bundledReposi
       for (const row of await plugins()) {
         entries.set(key(row.Id), { value: 'plugin:' + row.Id, label: row.Name });
       }
-      return menu(page, 'Server plugins', [...navigation, ...entries.values()]);
+      return menu(page, 'Server plugins', [...navigation.map(item => ({ ...item, label: tr(item.label) })), ...entries.values()]);
     }
     if (page === 'installed') return installed();
     if (page === 'repositories') return sources();
@@ -243,9 +249,9 @@ export function packageAdmin(request, { localRepositories = false, bundledReposi
     else if (/^install:\d+$/.test(id)) await install(Number(verb), baseline);
     else if (id === 'repository:add' || /^repository:(update|remove):\d+$/.test(id)) {
       await editRepositories(verb, Number(index), inputs, baseline);
-      return { outcome: 'completed', message: 'Plugin repositories updated.' };
+      return { outcome: 'completed', message: tr('Plugin repositories updated.') };
     } else throw new Error('forbidden');
-    return { outcome: 'completed', message: 'Plugin change accepted. Check the installed versions for restart requirements.' };
+    return { outcome: 'completed', message: tr('Plugin change accepted. Check the installed versions for restart requirements.') };
   }
 
   return { load, act, owns: (/** @type {string} */ page) =>

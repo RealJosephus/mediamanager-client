@@ -36,11 +36,12 @@ function paths(folder) {
 }
 
 /**
+ * @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {(title: string, record: Record<string, unknown>, prefix: string, values: Record<string, unknown>) => Section} fields
  * @param {boolean} postDeletes
  */
-export function libraryAdmin(request, fields, postDeletes) {
+export function libraryAdmin(tr, request, fields, postDeletes) {
   /** @returns {Promise<Folder[]>} */
   async function folders() {
     const data = await (await request(endpoint)).json();
@@ -57,25 +58,25 @@ export function libraryAdmin(request, fields, postDeletes) {
     const values = { libraryName: '', collection: 'movies', libraryPath: '', scanAfterCreate: true };
     /** @type {Section[]} */
     const sections = [
-      { id: 'scan', title: 'Library scans', fields: [
-        action('scanLibraries', 'Scan all libraries', 'Scan all media libraries on this server?'),
+      { id: 'scan', title: tr('Library scans'), fields: [
+        action('scanLibraries', tr('Scan all libraries'), tr('Scan all media libraries on this server?')),
       ] },
-      { id: 'createLibrary', title: 'Add a library', fields: [
-        { id: 'libraryName', kind: 'text', label: 'Library name', required: true },
-        { id: 'collection', kind: 'select', label: 'Content type', required: true, options: types },
-        { id: 'libraryPath', kind: 'directory-picker', label: 'Media folder', required: true },
-        { id: 'scanAfterCreate', kind: 'switch', label: 'Scan after adding' },
-        action('createLibrary', 'Add library', 'Create this library using the selected folder on the server?'),
+      { id: 'createLibrary', title: tr('Add a library'), fields: [
+        { id: 'libraryName', kind: 'text', label: tr('Library name'), required: true },
+        { id: 'collection', kind: 'select', label: tr('Content type'), required: true, options: types.map(({ value, label }) => ({ value, label: tr(label) })) },
+        { id: 'libraryPath', kind: 'directory-picker', label: tr('Media folder'), required: true },
+        { id: 'scanAfterCreate', kind: 'switch', label: tr('Scan after adding') },
+        action('createLibrary', tr('Add library'), tr('Create this library using the selected folder on the server?')),
       ] },
     ];
     for (const [i, folder] of rows.entries()) {
-      values['locations:' + i] = paths(folder).join('\n') || 'No media folders';
+      values['locations:' + i] = paths(folder).join('\n') || tr('No media folders');
       values['rename:' + i] = folder.Name;
-      sections.push({ id: 'library:' + i, title: folder.Name + ' · Rename or remove', fields: [
-        { id: 'locations:' + i, kind: 'status-card', label: folder.CollectionType || 'Media folders' },
-        { id: 'rename:' + i, kind: 'text', label: 'Library name', required: true },
-        action('renameLibrary:' + i, 'Rename library', 'Rename ' + folder.Name + ' on the server?'),
-        action('removeLibrary:' + i, 'Remove library', 'Remove ' + folder.Name + ' and its library settings from the server?'),
+      sections.push({ id: 'library:' + i, title: folder.Name + ' · ' + tr('Rename or remove'), fields: [
+        { id: 'locations:' + i, kind: 'status-card', label: tr(types.find(option => option.value === folder.CollectionType)?.label ?? 'Media folders') },
+        { id: 'rename:' + i, kind: 'text', label: tr('Library name'), required: true },
+        action('renameLibrary:' + i, tr('Rename library'), tr('Rename {name} on this server?', { name: folder.Name })),
+        action('removeLibrary:' + i, tr('Remove library'), tr('Remove {name} and its library settings from the server?', { name: folder.Name })),
       ] });
     }
     return { schema: { version: 1, sections }, values, pages: rows.map(folder => ({ value: folderPage(folder), label: folder.Name })),
@@ -92,29 +93,30 @@ export function libraryAdmin(request, fields, postDeletes) {
     const locations = paths(folder);
     const progress = typeof folder.RefreshProgress === 'number' ? ' ' + folder.RefreshProgress.toFixed(1) + '%' : '';
     /** @type {Record<string, unknown>} */
-    const values = { scanStatus: (folder.RefreshStatus || 'Unknown') + progress, libraryPath: '', scanAfterAdd: true };
+    const values = { scanStatus: (folder.RefreshStatus && ['Idle', 'Running', 'Completed', 'Failed', 'Cancelled', 'Stopping'].includes(folder.RefreshStatus)
+      ? tr(folder.RefreshStatus) : folder.RefreshStatus || tr('Unknown')) + progress, libraryPath: '', scanAfterAdd: true };
     /** @type {Section[]} */
     const sections = [{ id: 'status', title: folder.Name, fields: [
-      { id: 'scanStatus', kind: 'status-card', label: 'Scan status' },
+      { id: 'scanStatus', kind: 'status-card', label: tr('Scan status') },
     ] }];
     for (const [i, path] of locations.entries()) {
       values['path:' + i] = path;
-      sections.push({ id: 'location:' + i, title: 'Media folder', fields: [
-        { id: 'path:' + i, kind: 'status-card', label: 'Path' },
-        action('removePath:' + i, 'Remove folder', 'Remove ' + path + ' from ' + folder.Name + '?'),
+      sections.push({ id: 'location:' + i, title: tr('Media folder'), fields: [
+        { id: 'path:' + i, kind: 'status-card', label: tr('Path') },
+        action('removePath:' + i, tr('Remove folder'), tr('Remove {path} from {name}?', { path, name: folder.Name })),
       ] });
     }
-    sections.push({ id: 'addPath', title: 'Add a media folder', fields: [
-      { id: 'libraryPath', kind: 'directory-picker', label: 'Media folder', required: true },
-      { id: 'scanAfterAdd', kind: 'switch', label: 'Scan after adding' },
-      action('addPath', 'Add folder', 'Add the selected folder to ' + folder.Name + '?'),
+    sections.push({ id: 'addPath', title: tr('Add a media folder'), fields: [
+      { id: 'libraryPath', kind: 'directory-picker', label: tr('Media folder'), required: true },
+      { id: 'scanAfterAdd', kind: 'switch', label: tr('Scan after adding') },
+      action('addPath', tr('Add folder'), tr('Add the selected folder to {name}?', { name: folder.Name })),
     ] });
     const record = folder.LibraryOptions ?? {};
     // Paths have their own endpoints. A generic JSON editor must never bypass the directory grants.
     const options = Object.fromEntries(Object.entries(record).filter(([name]) => !/^(?:pathinfos|paths|locations)$/i.test(name)));
     const editableFields = [];
     if (target.id && Object.keys(options).length) {
-      const section = fields('Library options', options, 'options.', values);
+      const section = fields(tr('Library options'), options, 'options.', values);
       sections.push(section);
       editableFields.push(...section.fields.map(field => field.id));
     }
@@ -133,7 +135,7 @@ export function libraryAdmin(request, fields, postDeletes) {
     const root = baseline.page === 'libraries';
     if (root && operation === 'scanLibraries') {
       await request('Library/Refresh', { method: 'POST' });
-      return { outcome: 'completed', message: 'Library scan requested.' };
+      return { outcome: 'completed', message: tr('Library scan requested.') };
     }
     const rows = await folders();
     const path = inputs.libraryPath;
@@ -175,7 +177,7 @@ export function libraryAdmin(request, fields, postDeletes) {
         await remove('/Paths', query);
       }
     } else throw new Error('forbidden');
-    return { outcome: 'completed', message: 'Library updated.' };
+    return { outcome: 'completed', message: tr('Library updated.') };
   }
 
   /** @param {Snapshot} before @param {Snapshot} latest @param {Snapshot} options */

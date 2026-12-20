@@ -34,10 +34,11 @@ function sessionIdentity(row) {
 }
 
 /**
+ * @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {{ currentUser?: string, deviceId?: string, postDeletes?: boolean, deviceNames?: boolean }} options
  */
-export function connectedClients(request, { currentUser, deviceId, postDeletes = false, deviceNames = true }) {
+export function connectedClients(tr, request, { currentUser, deviceId, postDeletes = false, deviceNames = true }) {
   /** @returns {Promise<Device[]>} */
   async function devices() {
     const data = await (await request('Devices')).json();
@@ -62,16 +63,16 @@ export function connectedClients(request, { currentUser, deviceId, postDeletes =
       const id = 'info:' + i;
       values[id] = [row.Id, line([row.AppName, row.AppVersion]), line([row.LastUserName, row.DateLastActivity])].filter(Boolean).join('\n');
       /** @type {Field[]} */
-      const fields = [{ id, kind: 'status-card', label: 'Device details' }];
+      const fields = [{ id, kind: 'status-card', label: tr('Device details') }];
       if (deviceNames) {
         values['name:' + i] = row.CustomName ?? '';
-        fields.push({ id: 'name:' + i, kind: 'text', label: 'Custom name (leave blank for the original name)' },
-          action('renameDevice:' + i, 'Save name', 'Change the display name for ' + title + '?'));
+        fields.push({ id: 'name:' + i, kind: 'text', label: tr('Custom name (leave blank for the original name)') },
+          action('renameDevice:' + i, tr('Save name'), tr('Change the display name for {name}?', { name: title })));
       }
-      if (removable(row)) fields.push(action('removeDevice:' + i, 'Remove device', 'Revoke the sign-ins for ' + title + ' (' + row.Id + ')?'));
+      if (removable(row)) fields.push(action('removeDevice:' + i, tr('Remove device'), tr('Revoke the sign-ins for {name}?', { name: title + ' (' + row.Id + ')' })));
       return { id: 'device:' + i, title, fields };
     });
-    return state('devices', 'Registered devices', sections, values, rows.map(deviceIdentity));
+    return state('devices', tr('Registered devices'), sections, values, rows.map(deviceIdentity));
   }
 
   /** @returns {Promise<{ rows: Session[], permitted: Set<string> }>} */
@@ -101,25 +102,29 @@ export function connectedClients(request, { currentUser, deviceId, postDeletes =
       const ticks = row.PlayState?.PositionTicks;
       const position = typeof ticks === 'number' && Number.isFinite(ticks) ? Math.floor(ticks / 10_000_000) + ' s' : '';
       const id = 'session:' + i;
+      const method = row.PlayState?.PlayMethod;
+      const stream = method === 'DirectPlay' ? tr('Direct play') : method === 'DirectStream' ? tr('Direct stream')
+        : method === 'Transcode' ? tr('Transcoding') : method;
       values[id] = [line([row.Client, row.ApplicationVersion, row.LastActivityDate]),
-        line([row.NowPlayingItem?.Name, row.PlayState?.PlayMethod, position])].filter(Boolean).join('\n') || row.Id;
+        line([row.NowPlayingItem?.Name, stream, position])].filter(Boolean).join('\n') || row.Id;
       /** @type {Field[]} */
-      const fields = [{ id, kind: 'status-card', label: !target.item ? 'Session' : target.paused ? 'Paused' : 'Playing' }];
+      const fields = [{ id, kind: 'status-card', label: !target.item ? tr('Session') : target.paused ? tr('Paused') : tr('Playing') }];
       if (target.item && permitted.has(row.Id)) {
         const verb = target.paused ? 'Resume' : 'Pause';
-        fields.push(action((target.paused ? 'resume:' : 'pause:') + i, verb, verb + ' playback on ' + title + '?'),
-          action('stop:' + i, 'Stop', 'Stop playback on ' + title + '?'));
+        fields.push(action((target.paused ? 'resume:' : 'pause:') + i, tr(verb),
+          tr(target.paused ? 'Resume playback on {name}?' : 'Pause playback on {name}?', { name: title })),
+          action('stop:' + i, tr('Stop'), tr('Stop playback on {name}?', { name: title })));
       }
       sections.push({ id: 'client:' + i, title, fields });
       if (permitted.has(row.Id) && row.SupportedCommands?.includes('DisplayMessage')) {
         values['message:' + i] = '';
-        sections.push({ id: 'send:' + i, title: 'Message · ' + title, fields: [
-          { id: 'message:' + i, kind: 'text', label: 'Message', required: true },
-          action('notify:' + i, 'Send message', 'Display this message on ' + title + '?'),
+        sections.push({ id: 'send:' + i, title: tr('Message') + ' · ' + title, fields: [
+          { id: 'message:' + i, kind: 'text', label: tr('Message'), required: true },
+          action('notify:' + i, tr('Send message'), tr('Display this message on {name}?', { name: title })),
         ] });
       }
     }
-    return state('sessions', 'Sessions', sections, values, rows.map(sessionIdentity));
+    return state('sessions', tr('Sessions'), sections, values, rows.map(sessionIdentity));
   }
 
   /** @param {string} id @param {Snapshot} inputs @param {Snapshot} baseline
@@ -137,12 +142,12 @@ export function connectedClients(request, { currentUser, deviceId, postDeletes =
       if (command === 'removeDevice') {
         if (!removable(row)) throw Error('forbidden');
         await request((postDeletes ? 'Devices/Delete?' : 'Devices?') + query, { method: postDeletes ? 'POST' : 'DELETE' });
-        return { outcome: 'completed', message: 'Device removed.' };
+        return { outcome: 'completed', message: tr('Device removed.') };
       }
       const custom = inputs['name:' + index];
       if (!deviceNames || typeof custom !== 'string') throw Error('forbidden');
       await request('Devices/Options?' + query, { method: 'POST', body: JSON.stringify({ CustomName: custom.trim() || null }) });
-      return { outcome: 'completed', message: 'Device name saved.' };
+      return { outcome: 'completed', message: tr('Device name saved.') };
     }
     if (baseline.page !== 'sessions') throw Error('forbidden');
     const { rows, permitted } = await sessions();
@@ -154,12 +159,12 @@ export function connectedClients(request, { currentUser, deviceId, postDeletes =
       const message = inputs['message:' + index];
       if (typeof message !== 'string' || !message.trim()) throw Error('invalid-setting');
       await request('Sessions/' + encodeURIComponent(row.Id) + '/Message', { method: 'POST', body: JSON.stringify({ Text: message.trim() }) });
-      return { outcome: 'completed', message: 'Message sent.' };
+      return { outcome: 'completed', message: tr('Message sent.') };
     }
     if (!prior.item || (command !== 'stop' && command !== 'resume' && command !== 'pause')
       || (command === 'pause' && prior.paused) || (command === 'resume' && !prior.paused)) throw Error('forbidden');
     await request(playstatePath(row.Id, command), { method: 'POST' });
-    return { outcome: 'completed', message: 'Playback command sent.' };
+    return { outcome: 'completed', message: tr('Playback command sent.') };
   }
 
   return { devicePage, sessionPage, act };

@@ -54,9 +54,10 @@ function valid(name) {
   return typeof name === 'string' && !/[\\/\x00-\x1f\x7f]/.test(name) && /\.(?:txt|log)$/i.test(name);
 }
 
-/** @param {import('./media-browser-admin.mjs').AdminRequest} request
+/** @param {import('./media-browser-admin.mjs').Translate} tr
+ * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {{ linePages?: boolean, queryLogs?: boolean }} options */
-export function logAdmin(request, { linePages = false, queryLogs = false }) {
+export function logAdmin(tr, request, { linePages = false, queryLogs = false }) {
   /** @returns {Promise<Log[]>} */
   async function inventory() {
     const data = await (await request(queryLogs ? 'System/Logs/Query' : 'System/Logs')).json();
@@ -90,8 +91,8 @@ export function logAdmin(request, { linePages = false, queryLogs = false }) {
   async function load(page) {
     const entries = await inventory();
     if (page === 'logs') {
-      return { schema: { version: 1, sections: [{ id: 'logs', title: 'Server logs', fields: entries.length ? [] : [
-        { id: 'empty', kind: 'status-card', label: 'Server logs', statusKey: 'server:noEntries' },
+      return { schema: { version: 1, sections: [{ id: 'logs', title: tr('Server logs'), fields: entries.length ? [] : [
+        { id: 'empty', kind: 'status-card', label: tr('Server logs'), statusKey: 'server:noEntries' },
       ] }] }, pages: entries.map(item => ({ label: item.Name, value: link(item.Name, 0) })),
         values: entries.length ? {} : { empty: 'No entries available.' }, baselineSnapshot: { page } };
     }
@@ -104,7 +105,7 @@ export function logAdmin(request, { linePages = false, queryLogs = false }) {
     return { schema: { version: 1, sections: [{ id: 'log', title: entry.Name, fields: [
       { id: 'content', kind: 'status-card', label: [entry.Name, entry.DateModified, lines.length && (offset + 1) + '–' + end].filter(Boolean).join(' · '),
         ...!lines.length && { statusKey: 'server:noEntries' } },
-    ] }] }, pages: more ? [{ label: 'Next lines', value: link(entry.Name, end) }] : [],
+    ] }] }, pages: more ? [{ label: tr('Next lines'), value: link(entry.Name, end) }] : [],
       values: { content: lines.length ? lines.map(privateLogText).join('\n') : 'No entries available.' }, baselineSnapshot: { page } };
   }
   return { load };

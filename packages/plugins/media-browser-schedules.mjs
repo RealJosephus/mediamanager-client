@@ -33,9 +33,10 @@ function parseClock(value, time = false) {
   return ticks;
 }
 
-/** @param {import('./media-browser-admin.mjs').AdminRequest} request
+/** @param {import('./media-browser-admin.mjs').Translate} tr
+ * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {{ postDeletes?: boolean, wakeTrigger?: boolean }} options */
-export function taskSchedule(request, { postDeletes = false, wakeTrigger = false }) {
+export function taskSchedule(tr, request, { postDeletes = false, wakeTrigger = false }) {
   const choices = Array.from(frequency, ([value, label]) => ({ value, label }))
     .filter(option => wakeTrigger || option.value !== 'SystemEventTrigger');
 
@@ -46,7 +47,7 @@ export function taskSchedule(request, { postDeletes = false, wakeTrigger = false
       const prefix = 'trigger:' + index + ':';
       const type = row?.Type ?? 'DailyTrigger';
       const kind = prefix + 'type';
-      const title = row ? (i + 1) + ' · ' + (frequency.get(type) ?? type) : 'Add trigger';
+      const title = row ? (i + 1) + ' · ' + (frequency.has(type) ? tr(frequency.get(type) ?? '') : type) : tr('Add trigger');
       /** @type {Field[]} */
       const fields = [];
       if (choices.some(option => option.value === type) && (type !== 'SystemEventTrigger' || row?.SystemEvent === 'WakeFromSleep')) {
@@ -55,21 +56,21 @@ export function taskSchedule(request, { postDeletes = false, wakeTrigger = false
         values[prefix + 'weekday'] = row?.DayOfWeek ?? 'Monday';
         values[prefix + 'interval'] = clock(row?.IntervalTicks ?? 24 * 3600 * second);
         values[prefix + 'limit'] = row?.MaxRuntimeTicks ? clock(row.MaxRuntimeTicks) : '';
-        fields.push({ id: kind, kind: 'select', label: 'Frequency', options: choices, required: true },
-          { id: prefix + 'weekday', kind: 'select', label: 'Day of week', required: true,
-            options: weekdays.map(value => ({ value, label: value })), visibleWhen: { fieldId: kind, equals: 'WeeklyTrigger' } },
-          { id: prefix + 'time', kind: 'text', label: 'Server time (HH:MM)', required: true, conditions: choices
+        fields.push({ id: kind, kind: 'select', label: tr('Frequency'), options: choices.map(({ value, label }) => ({ value, label: tr(label) })), required: true },
+          { id: prefix + 'weekday', kind: 'select', label: tr('Day of week'), required: true,
+            options: weekdays.map(value => ({ value, label: tr(value) })), visibleWhen: { fieldId: kind, equals: 'WeeklyTrigger' } },
+          { id: prefix + 'time', kind: 'text', label: tr('Server time (HH:MM)'), required: true, conditions: choices
             .filter(option => option.value !== 'DailyTrigger' && option.value !== 'WeeklyTrigger')
             .map(option => ({ effect: 'visible', fieldId: kind, operator: 'notEqual', value: option.value })) },
-          { id: prefix + 'interval', kind: 'text', label: 'Interval (hours:minutes)', required: true,
+          { id: prefix + 'interval', kind: 'text', label: tr('Interval (hours:minutes)'), required: true,
             visibleWhen: { fieldId: kind, equals: 'IntervalTrigger' } },
-          { id: prefix + 'limit', kind: 'text', label: 'Time limit (hours:minutes, blank for unlimited)' },
-          action('setTrigger:' + index, row ? 'Save trigger' : 'Add trigger', row ? 'Replace this scheduled trigger?' : 'Add this trigger to the schedule?'));
+          { id: prefix + 'limit', kind: 'text', label: tr('Time limit (hours:minutes, blank for unlimited)') },
+          action('setTrigger:' + index, row ? tr('Save trigger') : tr('Add trigger'), row ? tr('Replace this scheduled trigger?') : tr('Add this trigger to the schedule?')));
       } else {
         values[prefix + 'details'] = JSON.stringify(row, null, 2);
-        fields.push({ id: prefix + 'details', kind: 'status-card', label: 'Trigger details' });
+        fields.push({ id: prefix + 'details', kind: 'status-card', label: tr('Trigger details') });
       }
-      if (row) fields.push(action('removeTrigger:' + index, 'Remove trigger', 'Remove this scheduled trigger?'));
+      if (row) fields.push(action('removeTrigger:' + index, tr('Remove trigger'), tr('Remove this scheduled trigger?')));
       return { id: 'trigger:' + index, title, fields };
     });
   }
@@ -134,7 +135,7 @@ export function taskSchedule(request, { postDeletes = false, wakeTrigger = false
       else rows[position] = trigger(inputs, index, rows[position]);
     }
     await request(path + '/Triggers', { method: 'POST', body: JSON.stringify(rows) });
-    return { outcome: 'completed', message: remove ? 'Trigger removed.' : 'Trigger saved.' };
+    return { outcome: 'completed', message: remove ? tr('Trigger removed.') : tr('Trigger saved.') };
   }
 
   return { controls, act };

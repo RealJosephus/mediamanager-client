@@ -100,7 +100,7 @@ function options(pages) {
 /** @param {Request} request @param {string} userId @param {string} serverId @param {string} locale @param {string} root @param {string} [deviceId] @returns {Admin} */
 export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, storageInfo: false, linePages: true, queryLogs: true, wakeTrigger: true, backups: 'none', postDeletes: true, initialPassword: false });
-  const sharedPages = settingsPages().filter(page => ['system', 'activity', 'logs', 'users', 'libraries', 'sessions', 'devices', 'keys', 'tasks', 'server', 'network', 'LiveTv', 'Branding'].includes(page.value));
+  const sharedPages = () => settingsPages(clientLocale).filter(page => ['system', 'activity', 'logs', 'users', 'libraries', 'sessions', 'devices', 'keys', 'tasks', 'server', 'network', 'LiveTv', 'Branding'].includes(page.value));
   /** @type {SourceAdminState | undefined} */
   let settings;
   let clientLocale = /^[a-z\d-]{1,48}$/i.test(locale) ? locale : 'en-US';
@@ -159,7 +159,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     pages.clear();
     for (const [key, page] of available) pages.set(key, page);
     return notice(tr('Server settings'), messages.join(' ') || tr('Choose a settings page.'),
-      [...options(available.values()), ...sharedPages]);
+      [...options(available.values()), ...sharedPages()]);
   }
   /** @param {string} id */
   async function view(id) {
@@ -278,8 +278,8 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         tr = localize(adminLabels, clientLocale);
       }
       if (page === undefined) return publish(await index());
-      if (sharedPages.some(item => item.value === page) || page.startsWith('log:') || page.startsWith('activity:') || page.startsWith('user:') || page.startsWith('task:') || page.startsWith('library:')) {
-        return publish(await shared.loadAdminState(page), undefined, true);
+      if (sharedPages().some(item => item.value === page) || page.startsWith('log:') || page.startsWith('activity:') || page.startsWith('user:') || page.startsWith('task:') || page.startsWith('library:')) {
+        return publish(await shared.loadAdminState(page, undefined, clientLocale), undefined, true);
       }
       const target = pages.get(page);
       if (!target) throw new Error('forbidden');

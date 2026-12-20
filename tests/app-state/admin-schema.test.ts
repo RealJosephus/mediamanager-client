@@ -74,6 +74,8 @@ test('server vocabulary is opt-in and survives task detail, account selection an
   await session.saveAdminState!({ [permission.id]: true }, form.baselineSnapshot);
   assert.deepEqual(user, { Configuration: { SubtitleMode: 'OnlyForced' }, Policy: { IsAdministrator: true } });
   assert.equal(serverSchemaText('server:rules', '', { path: '/{name}/id' }), chinese.rules.replace('{path}', '/{name}/id'));
+  assert.equal(serverSchemaText('server:setting_EnableRealtimeMonitor', 'Monitor file changes'), chinese.setting_EnableRealtimeMonitor);
+  assert.equal(serverSchemaText('server:json/TypeOptions', 'Type options (JSON)'), chinese.setting_TypeOptions + ' (JSON)');
   assert.equal(serverSchemaText('server:setting_UnknownOption', 'Unknown option'), 'Unknown option');
 });
 

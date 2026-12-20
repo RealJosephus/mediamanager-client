@@ -1,4 +1,7 @@
 // @ts-check
+import { localize } from './localize.mjs';
+import adminLabels from './media-browser-labels.mjs';
+/** @typedef {ReturnType<typeof localize>} Translate */
 import { adminGuid } from './media-browser-controls.mjs';
 import { accountAdmin } from './media-browser-accounts.mjs';
 import { connectedClients } from './media-browser-clients.mjs';
@@ -46,16 +49,18 @@ const configurationPages = new Map([
   ['Branding', { label: 'Branding', labelKey: 'server:branding' }],
 ]);
 
-export function settingsPages() {
+/** @param {string} [locale] */
+export function settingsPages(locale) {
+  const tr = localize(adminLabels, locale ?? 'en-US');
   return [
-    { value: 'system', label: 'Server information' },
-    { value: 'activity', label: 'Activity' },
-    { value: 'logs', label: 'Server logs' },
+    { value: 'system', label: tr('Server information') },
+    { value: 'activity', label: tr('Activity') },
+    { value: 'logs', label: tr('Server logs') },
     { value: 'users', label: 'User accounts', labelKey: 'server:users' },
-    { value: 'libraries', label: 'Media libraries' },
-    { value: 'sessions', label: 'Sessions' },
-    { value: 'devices', label: 'Registered devices' },
-    { value: 'keys', label: 'API keys' },
+    { value: 'libraries', label: tr('Media libraries') },
+    { value: 'sessions', label: tr('Sessions') },
+    { value: 'devices', label: tr('Registered devices') },
+    { value: 'keys', label: tr('API keys') },
     { value: 'tasks', label: 'Scheduled tasks', labelKey: 'server:tasks' },
     { value: 'plugins', label: 'Server plugins', labelKey: 'server:plugins' },
     ...Array.from(configurationPages, ([value, option]) => ({ value, ...option })),
@@ -206,19 +211,22 @@ function taskLabel(key) {
 }
 
 /** @param {AdminRequest} request @param {string} root
- * @param {{ extension?: AdminExtension, backups?: 'required' | 'optional' | 'none', packages?: Parameters<typeof packageAdmin>[1], storageInfo?: boolean }
- *   & Parameters<typeof accountAdmin>[1] & Parameters<typeof connectedClients>[1] & Parameters<typeof accessKeys>[1]
- *   & Parameters<typeof logAdmin>[1] & Parameters<typeof taskSchedule>[1]} [options] */
+ * @param {{ extension?: AdminExtension, backups?: 'required' | 'optional' | 'none', packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean }
+ *   & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
+ *   & Parameters<typeof logAdmin>[2] & Parameters<typeof taskSchedule>[2]} [options] */
 export function adminOperations(request, root, options = {}) {
   const { extension, backups: backupSupport = 'optional', packages, postDeletes = false } = options;
-  const accounts = accountAdmin(request, options);
-  const clients = connectedClients(request, options);
-  const keys = accessKeys(request, options);
-  const logs = logAdmin(request, options);
-  const system = systemAdmin(request, options);
-  const schedule = taskSchedule(request, options);
-  const manager = packageAdmin(request, packages);
-  const libraries = libraryAdmin(request, settingsSection, postDeletes);
+  let locale = 'en-US', translate = localize(adminLabels, locale);
+  /** @type {Translate} */
+  const tr = (key, values) => translate(key, values);
+  const accounts = accountAdmin(tr, request, options);
+  const clients = connectedClients(tr, request, options);
+  const keys = accessKeys(tr, request, options);
+  const logs = logAdmin(tr, request, options);
+  const system = systemAdmin(tr, request, options);
+  const schedule = taskSchedule(tr, request, options);
+  const manager = packageAdmin(tr, request, packages);
+  const libraries = libraryAdmin(tr, request, settingsSection, postDeletes);
   /** @param {string} resource */
   async function get(resource) {
     return (await request(resource)).json();
@@ -344,8 +352,12 @@ export function adminOperations(request, root, options = {}) {
     return { schema: { version: 1, sections }, values, editableFields, baselineSnapshot: { page, record } };
   }
 
-  /** @param {string} [page] @param {'form'} [presentation] @returns {Promise<AdminState>} */
-  async function loadAdminState(page, presentation) {
+  /** @param {string} [page] @param {'form'} [presentation] @param {string} [uiLocale] @returns {Promise<AdminState>} */
+  async function loadAdminState(page, presentation, uiLocale) {
+    if (uiLocale && locale !== uiLocale) {
+      locale = uiLocale;
+      translate = localize(adminLabels, locale);
+    }
     if (page !== undefined) return loadPage(page, presentation);
     // Older servers do not expose the backup API. Never suppress account or transport errors.
     const [configuration, extra, backups] = await Promise.all([
@@ -383,7 +395,7 @@ export function adminOperations(request, root, options = {}) {
         ] });
       }
     }
-    return { schema: { version: 1, sections }, values, editableFields, pages: settingsPages(),
+    return { schema: { version: 1, sections }, values, editableFields, pages: settingsPages(locale),
       baselineSnapshot: { configuration, ...(extra && { storage: extra.baseline }) } };
   }
 

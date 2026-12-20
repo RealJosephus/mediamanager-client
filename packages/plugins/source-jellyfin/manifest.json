@@ -68,13 +68,16 @@
             "options": [
               {
                 "value": "password",
-                "label": "Server account"
+                "label": "Server account",
+                "labelKey": "choice.loginMethod.password"
               },
               {
                 "value": "api-key",
-                "label": "Administrator API key"
+                "label": "Administrator API key",
+                "labelKey": "choice.loginMethod.api-key"
               }
-            ]
+            ],
+            "labelKey": "label.loginMethod"
           },
           {
             "id": "username",
@@ -107,12 +110,16 @@
             "visibleWhen": {
               "fieldId": "loginMethod",
               "equals": "api-key"
-            }
+            },
+            "labelKey": "label.apiKey"
           },
           {
             "id": "externalProxy",
             "kind": "switch",
-            "visibleWhen": { "fieldId": "loginMethod", "equals": "password" },
+            "visibleWhen": {
+              "fieldId": "loginMethod",
+              "equals": "password"
+            },
             "label": "Use an operator-approved MKV proxy for Web playback on this account",
             "defaultValue": false,
             "labelKey": "label.externalProxy"
@@ -132,7 +139,10 @@
           {
             "id": "danmuProbe",
             "kind": "switch",
-            "visibleWhen": { "fieldId": "loginMethod", "equals": "password" },
+            "visibleWhen": {
+              "fieldId": "loginMethod",
+              "equals": "password"
+            },
             "label": "Enable jellyfin-plugin-danmu lookup",
             "defaultValue": false,
             "labelKey": "label.danmuProbe"
@@ -149,7 +159,11 @@
         "label.password": "Password",
         "label.externalProxy": "Use an operator-approved MKV proxy for Web playback on this account",
         "label.externalProxyUrl": "Proxy stream base URL",
-        "label.danmuProbe": "Enable jellyfin-plugin-danmu lookup"
+        "label.danmuProbe": "Enable jellyfin-plugin-danmu lookup",
+        "label.loginMethod": "Sign-in method",
+        "choice.loginMethod.password": "Server account",
+        "choice.loginMethod.api-key": "Administrator API key",
+        "label.apiKey": "API key"
       },
       "zh-CN": {
         "title.connection": "Jellyfin 连接",
@@ -158,7 +172,11 @@
         "label.password": "密码",
         "label.externalProxy": "此账号在网页播放时使用运营方批准的 MKV 代理",
         "label.externalProxyUrl": "代理串流基础网址",
-        "label.danmuProbe": "启用 jellyfin-plugin-danmu 查找"
+        "label.danmuProbe": "启用 jellyfin-plugin-danmu 查找",
+        "label.loginMethod": "登录方式",
+        "choice.loginMethod.password": "服务器账号",
+        "choice.loginMethod.api-key": "管理员 API 密钥",
+        "label.apiKey": "API 密钥"
       },
       "zh-TW": {
         "title.connection": "Jellyfin 連線",
@@ -167,7 +185,11 @@
         "label.password": "密碼",
         "label.externalProxy": "此帳號在網頁播放時使用營運方批准的 MKV 代理伺服器",
         "label.externalProxyUrl": "代理伺服器串串流基本網址",
-        "label.danmuProbe": "啟用 jellyfin-plugin-danmu 查詢"
+        "label.danmuProbe": "啟用 jellyfin-plugin-danmu 查詢",
+        "label.loginMethod": "登入方式",
+        "choice.loginMethod.password": "伺服器帳號",
+        "choice.loginMethod.api-key": "管理員 API 金鑰",
+        "label.apiKey": "API 金鑰"
       },
       "zh-HK": {
         "title.connection": "Jellyfin 連接",
@@ -176,7 +198,11 @@
         "label.password": "密碼",
         "label.externalProxy": "此帳戶在網頁播放時使用營運方批准的 MKV 代理伺服器",
         "label.externalProxyUrl": "代理伺服器串串流基本網址",
-        "label.danmuProbe": "啓用 jellyfin-plugin-danmu 查找"
+        "label.danmuProbe": "啓用 jellyfin-plugin-danmu 查找",
+        "label.loginMethod": "登入方式",
+        "choice.loginMethod.password": "伺服器帳戶",
+        "choice.loginMethod.api-key": "管理員 API 密鑰",
+        "label.apiKey": "API 密鑰"
       },
       "ja-JP": {
         "title.connection": "Jellyfin 接続",
@@ -185,7 +211,11 @@
         "label.password": "パスワード",
         "label.externalProxy": "このアカウントのウェブ再生に運営者承認の MKV プロキシを使用",
         "label.externalProxyUrl": "プロキシ配信のベース URL",
-        "label.danmuProbe": "jellyfin-plugin-danmu での検索を有効化"
+        "label.danmuProbe": "jellyfin-plugin-danmu での検索を有効化",
+        "label.loginMethod": "ログイン方法",
+        "choice.loginMethod.password": "サーバーアカウント",
+        "choice.loginMethod.api-key": "管理者 API キー",
+        "label.apiKey": "API キー"
       },
       "ko-KR": {
         "title.connection": "Jellyfin 연결",
@@ -194,7 +224,11 @@
         "label.password": "비밀번호",
         "label.externalProxy": "이 계정의 웹 재생에 운영자가 승인한 MKV 프록시 사용",
         "label.externalProxyUrl": "프록시 스트림 기본 URL",
-        "label.danmuProbe": "jellyfin-plugin-danmu 검색 사용"
+        "label.danmuProbe": "jellyfin-plugin-danmu 검색 사용",
+        "label.loginMethod": "로그인 방식",
+        "choice.loginMethod.password": "서버 계정",
+        "choice.loginMethod.api-key": "관리자 API 키",
+        "label.apiKey": "API 키"
       },
       "de-DE": {
         "title.connection": "Jellyfin-Verbindung",
@@ -203,7 +237,11 @@
         "label.password": "Passwort",
         "label.externalProxy": "Freigegebenen MKV-Proxy für die Webwiedergabe mit diesem Konto verwenden",
         "label.externalProxyUrl": "Basis-URL für Proxy-Streams",
-        "label.danmuProbe": "Suche mit jellyfin-plugin-danmu aktivieren"
+        "label.danmuProbe": "Suche mit jellyfin-plugin-danmu aktivieren",
+        "label.loginMethod": "Anmeldemethode",
+        "choice.loginMethod.password": "Serverkonto",
+        "choice.loginMethod.api-key": "API-Schlüssel für die Verwaltung",
+        "label.apiKey": "API-Schlüssel"
       },
       "fr-FR": {
         "title.connection": "Connexion à Jellyfin",
@@ -212,7 +250,11 @@
         "label.password": "Mot de passe",
         "label.externalProxy": "Utiliser un proxy MKV approuvé par l’opérateur pour la lecture web de ce compte",
         "label.externalProxyUrl": "URL de base du flux proxy",
-        "label.danmuProbe": "Activer la recherche avec jellyfin-plugin-danmu"
+        "label.danmuProbe": "Activer la recherche avec jellyfin-plugin-danmu",
+        "label.loginMethod": "Méthode de connexion",
+        "choice.loginMethod.password": "Compte du serveur",
+        "choice.loginMethod.api-key": "Clé API d’administration",
+        "label.apiKey": "Clé API"
       },
       "es-ES": {
         "title.connection": "Conexión a Jellyfin",
@@ -221,7 +263,11 @@
         "label.password": "Contraseña",
         "label.externalProxy": "Usar un proxy MKV aprobado por el operador para la reproducción web de esta cuenta",
         "label.externalProxyUrl": "URL base del flujo proxy",
-        "label.danmuProbe": "Activar búsqueda con jellyfin-plugin-danmu"
+        "label.danmuProbe": "Activar búsqueda con jellyfin-plugin-danmu",
+        "label.loginMethod": "Método de acceso",
+        "choice.loginMethod.password": "Cuenta del servidor",
+        "choice.loginMethod.api-key": "Clave API de administrador",
+        "label.apiKey": "Clave API"
       },
       "ar-EG": {
         "title.connection": "الاتصال بـ Jellyfin",
@@ -230,7 +276,11 @@
         "label.password": "كلمة المرور",
         "label.externalProxy": "استخدام وكيل MKV معتمد من المشغّل للتشغيل على الويب لهذا الحساب",
         "label.externalProxyUrl": "عنوان بث الوكيل الأساسي",
-        "label.danmuProbe": "تفعيل البحث باستخدام jellyfin-plugin-danmu"
+        "label.danmuProbe": "تفعيل البحث باستخدام jellyfin-plugin-danmu",
+        "label.loginMethod": "طريقة تسجيل الدخول",
+        "choice.loginMethod.password": "حساب الخادم",
+        "choice.loginMethod.api-key": "مفتاح API للمسؤول",
+        "label.apiKey": "مفتاح API"
       },
       "he-IL": {
         "title.connection": "חיבור ל־Jellyfin",
@@ -239,7 +289,11 @@
         "label.password": "סיסמה",
         "label.externalProxy": "שימוש במתווך MKV באישור המפעיל להפעלה בדפדפן בחשבון זה",
         "label.externalProxyUrl": "כתובת בסיס להזרמה דרך מתווך",
-        "label.danmuProbe": "הפעלת חיפוש באמצעות jellyfin-plugin-danmu"
+        "label.danmuProbe": "הפעלת חיפוש באמצעות jellyfin-plugin-danmu",
+        "label.loginMethod": "שיטת כניסה",
+        "choice.loginMethod.password": "חשבון שרת",
+        "choice.loginMethod.api-key": "מפתח API למנהל",
+        "label.apiKey": "מפתח API"
       }
     }
   }

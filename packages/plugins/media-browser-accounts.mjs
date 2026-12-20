@@ -19,10 +19,11 @@ function username(name) {
 function secret(id, label, required) { return { id, label, kind: 'secret', required }; }
 
 /**
+ * @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {{ currentUser?: string, postDeletes?: boolean, initialPassword?: boolean }} options
  */
-export function accountAdmin(request, { currentUser, postDeletes = false, initialPassword = true }) {
+export function accountAdmin(tr, request, { currentUser, postDeletes = false, initialPassword = true }) {
   /** @param {string} id */
   function self(id) { return currentUser !== undefined && key(currentUser) === key(id); }
 
@@ -36,19 +37,19 @@ export function accountAdmin(request, { currentUser, postDeletes = false, initia
     /** @type {Record<string, unknown>} */
     const values = { newUsername: '', ...(initialPassword && { initialPassword: '' }) };
     /** @type {Section[]} */
-    const sections = [{ id: 'create', title: 'Create account', fields: [
-      { id: 'newUsername', kind: 'text', label: 'New username', required: true },
-      ...(initialPassword ? [secret('initialPassword', 'Initial password (optional)', false)] : []),
-      action('createUser', 'Create account', initialPassword
-        ? 'Create this account? A blank password permits sign-in without a password.'
-        : 'Create a passwordless account? Set a password on the account page after creation.'),
+    const sections = [{ id: 'create', title: tr('Create account'), fields: [
+      { id: 'newUsername', kind: 'text', label: tr('New username'), required: true },
+      ...(initialPassword ? [secret('initialPassword', tr('Initial password (optional)'), false)] : []),
+      action('createUser', tr('Create account'), initialPassword
+        ? tr('Create this account? A blank password permits sign-in without a password.')
+        : tr('Create a passwordless account? Set a password on the account page after creation.')),
     ] }];
     if (removable.length) {
       Object.assign(values, { deletedUser: removable[0]?.value, confirmName: '' });
-      sections.push({ id: 'delete', title: 'Remove an account', fields: [
-        { id: 'deletedUser', kind: 'select', label: 'Account to remove', required: true, options: removable },
-        { id: 'confirmName', kind: 'text', label: 'Type the username to confirm', required: true },
-        action('deleteUser', 'Delete account', 'Permanently remove the selected account and its personal data?'),
+      sections.push({ id: 'delete', title: tr('Remove an account'), fields: [
+        { id: 'deletedUser', kind: 'select', label: tr('Account to remove'), required: true, options: removable },
+        { id: 'confirmName', kind: 'text', label: tr('Type the username to confirm'), required: true },
+        action('deleteUser', tr('Delete account'), tr('Permanently remove the selected account and its personal data?')),
       ] });
     }
     return { schema: { version: 1, sections }, pages, values, baselineSnapshot: { page: 'users', removable } };
@@ -58,17 +59,17 @@ export function accountAdmin(request, { currentUser, postDeletes = false, initia
   function controls(id, name, values) {
     Object.assign(values, { accountName: name, newPassword: '', repeatPassword: '', ...(self(id) && { currentPassword: '' }) });
     return [
-      { id: 'identity', title: 'Account name', fields: [
-        { id: 'accountName', kind: 'text', label: 'Username', required: true },
-        action('renameUser', 'Rename account', 'Rename ' + name + ' on this server?'),
+      { id: 'identity', title: tr('Account name'), fields: [
+        { id: 'accountName', kind: 'text', label: tr('Username'), required: true },
+        action('renameUser', tr('Rename account'), tr('Rename {name} on this server?', { name })),
       ] },
-      { id: 'password', title: 'Change password', fields: [
-        ...(self(id) ? [secret('currentPassword', 'Current password', false)] : []),
-        secret('newPassword', 'New password', true), secret('repeatPassword', 'Repeat new password', true),
-        action('changePassword', 'Change password', 'Change the password for ' + name + '? Other sessions may be signed out.'),
+      { id: 'password', title: tr('Change password'), fields: [
+        ...(self(id) ? [secret('currentPassword', tr('Current password'), false)] : []),
+        secret('newPassword', tr('New password'), true), secret('repeatPassword', tr('Repeat new password'), true),
+        action('changePassword', tr('Change password'), tr('Change the password for {name}? Other sessions may be signed out.', { name })),
       ] },
-      { id: 'reset', title: 'Passwordless sign-in', fields: [
-        action('resetPassword', 'Remove password', 'Remove the password for ' + name + '? This permits sign-in without a password.'),
+      { id: 'reset', title: tr('Passwordless sign-in'), fields: [
+        action('resetPassword', tr('Remove password'), tr('Remove the password for {name}? This permits sign-in without a password.', { name })),
       ] },
     ];
   }
@@ -91,9 +92,9 @@ export function accountAdmin(request, { currentUser, postDeletes = false, initia
       const user = await (await request('Users/New', { method: 'POST', body: JSON.stringify(body) })).json();
       if (typeof user?.Id !== 'string' || !adminGuid.test(user.Id) || user.Name !== Name) throw new Error('response');
       if (body.Password && user.HasPassword === false) return {
-        outcome: 'blocked', message: 'The server created the account without the requested password. Set a password on the account page.', refresh: true,
+        outcome: 'blocked', message: tr('The server created the account without the requested password. Set a password on the account page.'), refresh: true,
       };
-      return { outcome: 'completed', message: 'Account created.' };
+      return { outcome: 'completed', message: tr('Account created.') };
     }
     if (baseline.page === 'users' && operation === 'deleteUser') {
       const id = inputs.deletedUser;
@@ -102,7 +103,7 @@ export function accountAdmin(request, { currentUser, postDeletes = false, initia
       if (inputs.confirmName !== option.label) throw new Error('invalid-setting');
       await current(id, option.label);
       await request('Users/' + id + (postDeletes ? '/Delete' : ''), { method: postDeletes ? 'POST' : 'DELETE' });
-      return { outcome: 'completed', message: 'Account deleted.' };
+      return { outcome: 'completed', message: tr('Account deleted.') };
     }
     if (typeof baseline.page !== 'string' || !baseline.page.startsWith('user:')
       || !['renameUser', 'changePassword', 'resetPassword'].includes(operation)) throw new Error('forbidden');
@@ -119,7 +120,7 @@ export function accountAdmin(request, { currentUser, postDeletes = false, initia
         Id: user.Id, Name, Configuration: user.Configuration, Policy: user.Policy ?? null,
       }) });
       await current(id, Name);
-      return { outcome: 'completed', message: 'Account renamed.' };
+      return { outcome: 'completed', message: tr('Account renamed.') };
     }
     if (original.HasPassword !== user.HasPassword) throw new Error('configuration-changed');
     const reset = operation === 'resetPassword';
@@ -129,7 +130,7 @@ export function accountAdmin(request, { currentUser, postDeletes = false, initia
       NewPw: inputs.newPassword, ...(self(id) && { CurrentPw: inputs.currentPassword ?? '' }),
     };
     await request(path + '/Password', { method: 'POST', body: JSON.stringify(body) });
-    return { outcome: 'completed', message: reset ? 'Password removed.' : 'Password changed.' };
+    return { outcome: 'completed', message: reset ? tr('Password removed.') : tr('Password changed.') };
   }
 
   return { index, controls, act };
