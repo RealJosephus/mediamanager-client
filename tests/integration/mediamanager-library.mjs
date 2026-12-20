@@ -643,6 +643,33 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.doesNotMatch(last.values.content, /private|internal\.example\.test/);
       assert.match(last.values.content, /\nLast event$/);
     });
+    await t.test('a concurrent repository save wins after the client has finished its preflight', async () => {
+      const read = async () => (await fetch(address + '/Repositories', {
+        headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
+      })).json();
+      const original = await read();
+      const winner = [...original, { Name: 'Concurrent', Url: 'https://other.invalid/catalog.json', Enabled: false }];
+      let writes = 0;
+      const editor = await restoreSource({ ...adminContext, async fetch(input, init) {
+        if (new URL(String(input)).pathname === '/Repositories' && init?.method === 'POST') {
+          assert.match(new Headers(init.headers).get('if-match'), /^"[a-f0-9]{64}"$/);
+          await provision('/Repositories', winner);
+          writes++;
+        }
+        return fetch(input, init);
+      } });
+      try {
+        const view = await editor.loadAdminState('repositories');
+        await assert.rejects(editor.performAdminAction('repository:add', {
+          newName: 'Stale', newUrl: 'https://stale.invalid/catalog.json', newEnabled: false,
+        }, view.baselineSnapshot), /configuration-changed/);
+        assert.equal(writes, 1);
+        assert.deepEqual(await read(), winner);
+      } finally {
+        editor.dispose?.();
+        await provision('/Repositories', original);
+      }
+    });
     await t.test('manage a third-party plugin and its independent dashboard page through the restored connection', async () => {
       const directory = join(root, 'plugin repository');
       const source = join(directory, 'fixture');

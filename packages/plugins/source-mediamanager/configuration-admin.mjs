@@ -4,17 +4,17 @@
  * @returns {import('../media-browser-admin.mjs').ReviewConfiguration} */
 export function configurationEditor(request) {
   return async path => {
-    const snapshot = await (await request(path + '?includeRevision=true')).json();
-    const revision = snapshot?.Revision;
-    if (typeof revision !== 'string' || !/^[0-9a-f]{64}$/.test(revision)
-      || !snapshot.Configuration || typeof snapshot.Configuration !== 'object') throw new Error('response');
+    const response = await request(path);
+    const tag = response.headers.get('etag');
+    const document = await response.json();
+    if (!tag || !/^"[0-9a-f]{64}"$/.test(tag) || !document || typeof document !== 'object') throw new Error('response');
     return {
-      document: snapshot.Configuration,
+      document,
       async commit(value) {
         try {
-          await request(path + '?configurationRevision=' + revision, { method: 'POST', body: JSON.stringify(value) });
+          await request(path, { method: 'POST', headers: { 'If-Match': tag }, body: JSON.stringify(value) });
         } catch (error) {
-          if (/** @type {{status?: number}} */ (error)?.status === 409) throw new Error('configuration-changed');
+          if (/** @type {{status?: number}} */ (error)?.status === 412) throw new Error('configuration-changed');
           throw error;
         }
       },

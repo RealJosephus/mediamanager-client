@@ -539,14 +539,13 @@ test('a live settings write includes the latest private sources and cannot commi
   const stored = { TunerHosts: [{ Url: 'https://guide.test/?key=private-value' }], ListingProviders: [], GuideDays: 5 };
   let version = 1;
   const request = async (resource: string, init?: RequestInit) => {
-    if (resource === path) return Response.json(stored);
-    if (resource === path + '?includeRevision=true') {
-      return Response.json({ Configuration: stored, Revision: String(version).repeat(64) });
-    }
-    assert.equal(resource, path + '?configurationRevision=' + String(version).repeat(64));
+    assert.equal(resource, path);
+    const tag = '"' + String(version).repeat(64) + '"';
+    if (!init?.method) return Response.json(stored, { headers: { ETag: tag } });
+    assert.equal(new Headers(init.headers).get('if-match'), tag);
     const data = JSON.parse(String(init?.body));
     assert.deepEqual(data, { ...stored, GuideDays: 9 });
-    if (version++ === 1) throw Object.assign(new Error('request'), { status: 409 });
+    if (version++ === 1) throw Object.assign(new Error('request'), { status: 412 });
     stored.GuideDays = data.GuideDays;
     return new Response(null, { status: 204 });
   };
@@ -564,16 +563,16 @@ test('a live settings write includes the latest private sources and cannot commi
 test('reviewed repository writes keep signed URLs private and surface changes during the final request', async () => {
   const url = 'https://account:secret@repo.example/catalog.json?key=private-value';
   const rows = [{ Name: url, Url: url, Enabled: true }];
-  const revision = 'e'.repeat(64);
+  const tag = '"' + 'e'.repeat(64) + '"';
   let commits = 0;
   const request = async (path: string, init?: RequestInit) => {
-    if (path === 'Repositories') return Response.json(rows);
-    if (path === 'Repositories?includeRevision=true') return Response.json({ Configuration: rows, Revision: revision });
-    assert.equal(path, 'Repositories?configurationRevision=' + revision);
+    assert.equal(path, 'Repositories');
+    if (!init?.method) return Response.json(rows, { headers: { ETag: tag } });
+    assert.equal(new Headers(init.headers).get('if-match'), tag);
     assert.equal(init?.method, 'POST');
     assert.deepEqual(JSON.parse(String(init?.body)), [{ ...rows[0], Enabled: false }]);
     commits++;
-    throw Object.assign(new Error('request'), { status: 409 });
+    throw Object.assign(new Error('request'), { status: 412 });
   };
   const admin = adminOperations(request, address, { reviewConfiguration: configurationEditor(request) });
   const initial = await admin.loadAdminState('repositories');

@@ -374,7 +374,8 @@ async function editAdminSchema(t, engine) {
   const browsed = [];
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
-    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, if-match');
+    res.setHeader('Access-Control-Expose-Headers', 'ETag');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
@@ -407,14 +408,14 @@ async function editAdminSchema(t, engine) {
         storage.revision = 'second';
         return json(200, storage);
       case '/System/Configuration/encoding': {
-        const Revision = String(encoding.Concurrent).repeat(64);
+        const tag = '"' + String(encoding.Concurrent).repeat(64) + '"';
         if (body) {
-          assert.equal(url.searchParams.get('configurationRevision'), Revision);
+          assert.equal(req.headers['if-match'], tag);
           encoding = body;
         }
         // Let the save observe the conflict, then fail the first refresh.
         if (!body && encoding.Concurrent === 7 && ++conflictReads === 2) return json(400, {});
-        if (url.searchParams.get('includeRevision') === 'true') return json(200, { Configuration: encoding, Revision });
+        if (!body) res.setHeader('ETag', tag);
         return json(200, encoding);
       }
       case '/Environment/Drives': browsed.push('roots'); return json(200, [{ Type: 'Directory', Name: 'Media volume', Path: '/media' }]);

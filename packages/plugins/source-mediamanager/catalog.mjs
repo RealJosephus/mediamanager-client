@@ -272,6 +272,8 @@ function createRequest(root, authorization, transport, currentToken = () => '') 
     const token = currentToken();
     const headers = new Headers({ 'Authorization': token ? authorization + ', Token="' + token + '"' : authorization });
     if (options?.body) headers.set('Content-Type', 'application/json');
+    const condition = options?.headers && new Headers(options.headers).get('if-match');
+    if (condition) headers.set('If-Match', condition);
     let response;
     try {
       response = await transport(new URL(path, root), {
