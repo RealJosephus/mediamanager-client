@@ -232,9 +232,9 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
       color-mix(in srgb, var(--mm-surface-modal) 24%, transparent) 100%),
     linear-gradient(var(--scrim, 90deg),
       color-mix(in srgb, var(--mm-surface-modal) 30%, transparent),
-      color-mix(in srgb, var(--mm-surface-modal) 62%, transparent) 32%,
-      color-mix(in srgb, var(--mm-surface-modal) 42%, transparent) 70%,
-      transparent);
+      color-mix(in srgb, var(--mm-surface-modal) 76%, transparent) 32%,
+      color-mix(in srgb, var(--mm-surface-modal) 54%, transparent) 70%,
+      color-mix(in srgb, var(--mm-surface-modal) 28%, transparent));
 }
 :where([data-theme="light"], [data-polarity="light"]) .detail-scroll:has(> .detail-backdrop)::before {
   background:
@@ -279,8 +279,16 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
 .detail-body { flex: 1; min-width: 0; }
 .detail-summary:has(.detail-poster-frame) .detail-body { align-self: center; }
 .detail-title { min-width: 0; display: grid; gap: var(--mm-space-sm); color: var(--mm-ink); font-size: 14px; margin-block-end: var(--panel-gap); }
-.detail-title .library-context { margin: 0; color: var(--mm-ink); }
-.detail-facts, .detail-progress { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-xs) var(--panel-gap); }
+.detail-body .detail-title {
+  container: detail-heading / inline-size;
+  --detail-muted: color-mix(in srgb, var(--mm-ink) 70%, var(--mm-ink-secondary));
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--mm-space-md);
+}
+.detail-title .library-context { margin: 0; color: var(--detail-muted); font-weight: 500; }
+.detail-meta, .detail-facts, .detail-progress { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-xs) var(--panel-gap); }
+.detail-meta { gap: var(--mm-space-sm) var(--mm-space-lg); }
+.detail-meta .detail-facts { color: var(--detail-muted); }
 .detail-facts { font-weight: 500; color: var(--mm-ink); font-variant-numeric: tabular-nums; }
 .detail-rating { display: inline-flex; gap: 4px; align-items: center; }
 .detail-summary:has(.detail-playing > .stage[hidden]) .detail-end-time { display: none; }
@@ -302,14 +310,25 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
 .detail-term:focus-visible { outline: 2px solid var(--mm-ink); outline-offset: 0; }
 .detail-term:active { background-color: color-mix(in srgb, var(--mm-ink) 22%, var(--mm-surface-modal)); }
 .detail-progress { font-size: 13px; font-variant-numeric: tabular-nums; }
-.detail-progress progress { width: clamp(80px, 32%, 180px); }
+.detail-progress progress { width: clamp(80px, 32%, 200px); }
+.detail-end-time { display: inline-flex; align-items: center; gap: var(--mm-space-xs); color: var(--detail-muted); }
+.detail-end-time svg { flex: none; }
+@container detail-heading (max-width: 24rem) {
+  .detail-progress:has(progress) { justify-content: space-between; row-gap: var(--mm-space-sm); }
+  .detail-progress progress { width: 100%; }
+}
 .detail-title img { width: auto; max-width: min(340px,100%); max-height: 120px; object-fit: contain; }
 .detail-title img[data-logo-shape="tall"] { max-height: 152px; }
 .detail-sheet .detail-title h1 { font-size: clamp(24px, 2.8vw, 36px); font-weight: 600; line-height: 1.2; letter-spacing: -.02em; text-wrap: balance;
   color: var(--mm-ink); outline: none; margin: 0; }
 .technical-badges, .detail-controls, .detail-start, .detail-options { display: flex; align-items: center; flex-wrap: wrap; gap: var(--mm-space-sm); min-width: 0; }
-.technical-badges span { font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--mm-ink);
-  border: 1px solid var(--mm-outline-subtle); line-height: 1.35; border-radius: 4px; padding: 2px 7px; }
+.detail-meta .technical-badges { gap: 5px; }
+.technical-badges .mm-spec-tag {
+  height: auto; min-height: 20px; max-width: 100%; padding: 2px 6px; white-space: normal;
+  background: color-mix(in srgb, var(--mm-surface-modal) 56%, transparent);
+  color: var(--detail-muted); border-color: color-mix(in srgb, var(--mm-ink) 28%, transparent);
+  letter-spacing: .015em; line-height: 1.2;
+}
 .detail-controls { margin-block-end: var(--mm-space-md); }
 .detail-controls:not(:has(button, .edition-label, .choice-static, .choice-menu, .detail-playing)) { display: none; }
 .detail-icons {
@@ -754,12 +773,12 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
       color-mix(in srgb, var(--mm-surface-modal) 15%, transparent) min(165px, 72%),
       transparent 90%);
   }
-  .detail-title { gap: 6px; font-size: 13px; }
+  .detail-title, .detail-body .detail-title { gap: var(--mm-space-sm); font-size: 13px; }
+  .detail-meta { column-gap: var(--mm-space-md); }
   .detail-credits { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .detail-credits > div { gap: 2px; }
   .detail-term { min-width: 44px; padding-inline: 8px; }
-  .detail-sheet .detail-title h1 { font-size: 24px; text-shadow: 0 1px 5px color-mix(in srgb, var(--mm-surface-modal) 80%, transparent); }
-  .detail-progress progress { flex: 1; min-width: 56px; }
+  .detail-sheet .detail-title h1 { font-size: clamp(24px, 6.8vw, 29px); text-shadow: 0 1px 5px color-mix(in srgb, var(--mm-surface-modal) 80%, transparent); }
   .detail-sheet .library-detail-actions { gap: 6px; }
   .detail-controls { justify-content: center; gap: var(--mm-space-xs) var(--mm-space-sm); }
   .episode-info :is(.detail-options, .detail-tracks), .episode-info + .detail-start { justify-content: center; }
@@ -800,8 +819,9 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
   .detail-summary > .episode-artwork { width: 100%; }
   .episode-artwork + .detail-body:has(.episode-info) { display: contents; }
   .episode-artwork + .detail-body > .episode-info {
-    grid-area: 1 / 2 / 3 / 3; align-self: stretch; display: flex; flex-direction: column; justify-content: space-between;
+    grid-area: 1 / 2 / 3 / 3; align-self: stretch; display: flex; flex-direction: column;
   }
+  .episode-artwork + .detail-body .detail-title { flex: 1; align-content: center; }
   .episode-artwork + .detail-body > .detail-start { grid-area: 2 / 1; align-self: end; width: 100%; }
   .episode-info ~ :not(.detail-start) { grid-column: 1 / -1; }
 }

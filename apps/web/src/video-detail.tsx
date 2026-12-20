@@ -216,16 +216,20 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, c
       <h1 ref={heading} tabIndex={-1} lang={'titleLanguage' in item ? item.titleLanguage : undefined} dir="auto">
         <Artwork url={settings?.logoAsTitle ? item.logoUrl : undefined} variant="logo" alt={item.title} fallback={item.title} />
       </h1>
-      {!!(info.length || rating) && <div className="detail-facts">
-        {info.map((value, i) => <bdi key={i}>{value}</bdi>)}
-        {rating && <bdi className="detail-rating"><span aria-hidden="true">★</span>
-          <span className="sr-only">{t('catalog:rating')} </span>{rating}</bdi>}
+      {!!(info.length || rating || badges.length) && <div className="detail-meta">
+        {!!(info.length || rating) && <div className="detail-facts">
+          {info.map((value, i) => <bdi key={i}>{value}</bdi>)}
+          {rating && <bdi className="detail-rating"><span aria-hidden="true">★</span>
+            <span className="sr-only">{t('catalog:rating')} </span>{rating}</bdi>}
+        </div>}
+        {!!badges.length && <div className="technical-badges">
+          {badges.map(badge => <bdi key={badge} className="mm-spec-tag">{badge}</bdi>)}
+        </div>}
       </div>}
-      {!!badges.length && <div className="technical-badges">{badges.map(badge => <span key={badge} className="mm-spec-tag">{badge}</span>)}</div>}
       {movie && (remaining || ends || movie.positionKnown === false) && <div className="detail-progress">
         {remaining && <><MediaProgress value={movie.position ?? 0} total={movie.duration} label={remaining} /><span>{remaining}</span></>}
         {movie.positionKnown === false && <span>{t('library:progressUnknown')}</span>}
-        {ends && <span className="detail-end-time">{t('library:endsAt', { time: ends })}</span>}
+        {ends && <span className="detail-end-time"><Icon name="clock" size={14} />{t('library:endsAt', { time: ends })}</span>}
       </div>}
     </header>
     {playback && <div className="detail-controls">

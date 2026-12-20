@@ -5361,6 +5361,12 @@ test('restores a filtered home, browses the selected library and renews an expir
       box.left >= 0 && box.right <= innerWidth;
   })));
   await page.setViewportSize({ width: 320, height: 640 });
+  assert.ok(await sheet.locator('.detail-progress').evaluate(row => {
+    const track = row.querySelector('progress').getBoundingClientRect();
+    const [remaining, ends] = Array.from(row.querySelectorAll(':scope > span'), span => span.getBoundingClientRect());
+    return Math.abs(track.width - row.clientWidth) <= 1 && track.bottom <= remaining.top &&
+      Math.abs(remaining.top - ends.top) <= 1 && remaining.right <= ends.left;
+  }), 'The timeline spans the phone detail above the remaining time and estimated finish');
   assert.ok(await playback.evaluateAll(([resume, restart]) => {
     const text = resume.querySelector('span');
     return text.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(text).lineHeight)) &&
