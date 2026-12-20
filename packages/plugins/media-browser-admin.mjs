@@ -21,6 +21,7 @@ import { backupAdmin } from './media-browser-backups.mjs';
 /** @typedef {Map<string, Pick<AdminField, 'kind' | 'options' | 'description' | 'statusKey'>>} PolicyControls */
 /** @typedef {{
  * read(id: string): Promise<{record: Record<string, unknown>, controls: PolicyControls}>,
+ * rename(id: string, previous: string, name: string): Promise<void>,
  * save(id: string, part: 'Policy' | 'Configuration', record: Record<string, unknown>, values: Record<string, unknown>): Promise<void>
  * }} AccountEditor */
 /** @typedef {(path: string, options?: import('../plugin-sdk/src/index.ts').SourceRequestInit) => Promise<Response>} AdminRequest */
@@ -287,7 +288,7 @@ export function adminOperations(request, root, options = {}) {
   const forms = new Map();
   /** @param {string} page */
   const slot = page => configurationPages.has(page) || page === packages?.local?.link.value ? page
-    : options.accountEditor && page.startsWith('user:') ? 'account'
+    : page.startsWith('user:') ? 'account'
     : page.startsWith('plugin:') || page.startsWith('html:') ? 'plugin' : undefined;
   /** @param {AdminState} state @returns {AdminState} */
   function publish(state) {
@@ -438,8 +439,8 @@ export function adminOperations(request, root, options = {}) {
       const editor = await options.accountEditor?.read(page.slice(5));
       record = editor ? editor.record : await get('Users/' + page.slice(5));
       if (!record?.Configuration || !record.Policy) throw new Error('response');
-      sections.push({ ...settingsSection('Account settings', record.Configuration, 'preferences.', values), titleKey: 'server:account' },
-        { ...settingsSection('Account permissions', record.Policy, 'policy.', values, undefined, undefined, editor?.controls), titleKey: 'server:permissions' });
+      sections.push({ ...settingsSection('Account settings', record.Configuration, 'preferences.', values, undefined, tr), titleKey: 'server:account' },
+        { ...settingsSection('Account permissions', record.Policy, 'policy.', values, undefined, tr, editor?.controls), titleKey: 'server:permissions' });
     } else if (page.startsWith('task:') && adminGuid.test(page.slice(5))) {
       record = await get('ScheduledTasks/' + page.slice(5));
       if (!Array.isArray(record?.Triggers)) throw new Error('response');
@@ -544,14 +545,14 @@ export function adminOperations(request, root, options = {}) {
     for (const field of section.fields) {
       if (!Object.prototype.hasOwnProperty.call(changes, field.id)) continue;
       const clear = field.id.startsWith(clearPrefix);
-      const key = clear ? field.id.slice(clearPrefix.length)
-        : user || libraries.owns(page) ? field.id.slice(section.id.length) : field.id;
+      const id = clear ? field.id.slice(clearPrefix.length) : field.id;
+      const key = user || libraries.owns(page) ? id.slice(section.id.length) : id;
       if (!Object.prototype.hasOwnProperty.call(before, key) || JSON.stringify(before[key]) !== JSON.stringify(target[key])) throw new Error('configuration-changed');
       if (clear) {
-        if (changes[field.id] !== true || Object.hasOwn(changes, key)) throw new Error('invalid-setting');
+        if (changes[field.id] !== true || Object.hasOwn(changes, id)) throw new Error('invalid-setting');
         target[key] = '';
       } else {
-        if (field.kind === 'secret' && slot(page) && (changes[key] === '' || Object.hasOwn(changes, clearPrefix + key))) throw new Error('invalid-setting');
+        if (field.kind === 'secret' && slot(page) && (changes[id] === '' || Object.hasOwn(changes, clearPrefix + id))) throw new Error('invalid-setting');
         target[key] = settingValue(field, changes[field.id], before[key]);
       }
     }

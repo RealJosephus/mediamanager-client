@@ -21,9 +21,10 @@ function secret(id, label, required) { return { id, label, kind: 'secret', requi
 /**
  * @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{ currentUser?: string, postDeletes?: boolean, initialPassword?: boolean }} options
+ * @param {{ currentUser?: string, postDeletes?: boolean, initialPassword?: boolean,
+ *   accountEditor?: import('./media-browser-admin.mjs').AccountEditor }} options
  */
-export function accountAdmin(tr, request, { currentUser, postDeletes = false, initialPassword = true }) {
+export function accountAdmin(tr, request, { currentUser, postDeletes = false, initialPassword = true, accountEditor }) {
   /** @param {string} id */
   function self(id) { return currentUser !== undefined && key(currentUser) === key(id); }
 
@@ -111,19 +112,24 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
       || !['renameUser', 'changePassword', 'resetPassword'].includes(operation)) throw new Error('forbidden');
     const id = baseline.page.slice(5);
     const original = /** @type {User} */ (baseline.record);
-    const user = await current(id, original?.Name);
     const path = 'Users/' + id;
     if (operation === 'renameUser') {
       const Name = username(inputs.accountName);
-      if (Name === user.Name || !user.Configuration) throw new Error('invalid-setting');
-      // The rename route replaces preferences and validates both provider IDs on the user policy.
-      // Supply the current DTO fields without applying any pending edits from the permissions form.
-      await request(path, { method: 'POST', body: JSON.stringify({
-        Id: user.Id, Name, Configuration: user.Configuration, Policy: user.Policy ?? null,
-      }) });
+      if (!adminGuid.test(id) || !original?.Name || Name === original.Name) throw new Error('invalid-setting');
+      if (accountEditor) await accountEditor.rename(id, original.Name, Name);
+      else {
+        const user = await current(id, original.Name);
+        if (!user.Configuration) throw new Error('invalid-setting');
+        // The rename route replaces preferences and validates both provider IDs on the user policy.
+        // Supply the current DTO fields without applying pending edits from the permissions form.
+        await request(path, { method: 'POST', body: JSON.stringify({
+          Id: user.Id, Name, Configuration: user.Configuration, Policy: user.Policy ?? null,
+        }) });
+      }
       await current(id, Name);
       return { outcome: 'completed', message: tr('Account renamed.') };
     }
+    const user = await current(id, original?.Name);
     if (original.HasPassword !== user.HasPassword) throw new Error('configuration-changed');
     const reset = operation === 'resetPassword';
     if (!reset && (typeof inputs.newPassword !== 'string' || !inputs.newPassword || inputs.newPassword !== inputs.repeatPassword

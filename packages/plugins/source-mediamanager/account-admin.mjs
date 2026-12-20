@@ -42,15 +42,30 @@ function revision(revisions, part) {
 export function accountEditor(request) {
   /** @param {string} path */
   async function get(path) { return (await request(path)).json(); }
+  /** @param {string} id */
+  async function account(id) {
+    const record = await get('Users/' + id + '?includeRevisions=true');
+    if (typeof record?.Id !== 'string' || key(record.Id) !== key(id) || typeof record.Policy?.EnableLyricManagement !== 'boolean'
+      || !record.Configuration || typeof record.Name !== 'string') throw new Error('response');
+    revision(record.Revisions, 'Policy');
+    revision(record.Revisions, 'Configuration');
+    return record;
+  }
+  /** @param {string} path @param {string} expected @param {Record<string, unknown>} values */
+  async function write(path, expected, values) {
+    const query = new URLSearchParams({ administrationRevision: expected });
+    try {
+      await request(path + '?' + query, { method: 'POST', body: JSON.stringify(values) });
+    } catch (error) {
+      if (/** @type {{status?: number}} */ (error)?.status === 409) throw new Error('configuration-changed');
+      throw error;
+    }
+  }
   return {
     async read(id) {
       const [record, libraries, channels] = await Promise.all([
-        get('Users/' + id + '?includeRevisions=true'), get('Library/SelectableMediaFolders'), get('Channels'),
+        account(id), get('Library/SelectableMediaFolders'), get('Channels'),
       ]);
-      if (typeof record?.Id !== 'string' || key(record.Id) !== key(id) || typeof record.Policy?.EnableLyricManagement !== 'boolean')
-        throw new Error('response');
-      revision(record.Revisions, 'Policy');
-      revision(record.Revisions, 'Configuration');
       /** @type {import('../media-browser-admin.mjs').PolicyControls} */
       const controls = new Map();
       controls.set('EnableLyricManagement', { kind: 'switch' });
@@ -63,14 +78,13 @@ export function accountEditor(request) {
       }
       return { record, controls };
     },
-    async save(id, part, record, values) {
-      const query = new URLSearchParams({ administrationRevision: revision(record.Revisions, part) });
-      try {
-        await request('Users/' + id + '/' + part + '?' + query, { method: 'POST', body: JSON.stringify(values) });
-      } catch (error) {
-        if (/** @type {{status?: number}} */ (error)?.status === 409) throw new Error('configuration-changed');
-        throw error;
-      }
+    async rename(id, previous, Name) {
+      const { Id, Name: current, Configuration, Policy, Revisions } = await account(id);
+      if (current !== previous) throw new Error('configuration-changed');
+      await write('Users/' + id, revision(Revisions, 'Configuration'), { Id, Name, Configuration, Policy });
+    },
+    save(id, part, record, values) {
+      return write('Users/' + id + '/' + part, revision(record.Revisions, part), values);
     },
   };
 }

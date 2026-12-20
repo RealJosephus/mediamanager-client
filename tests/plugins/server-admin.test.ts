@@ -592,6 +592,34 @@ test('account actions keep the current preferences, protect the active admin and
   assert.deepEqual(writes, [{ Id: id, Name: 'Listener', Configuration: { AudioLanguagePreference: 'fra' }, Policy: policy }]);
 });
 
+test('account settings keep private fields in the source and resolve prefixed secret changes against the matching section', async () => {
+  const record = { Id: id, Name: 'Listener', Private: 'internal-only', Policy: { EnableMediaPlayback: true },
+    Configuration: { AudioLanguagePreference: 'eng', ServiceToken: 'original-credential' } };
+  const session = adminOperations(async (path, init) => {
+    if (path === 'Users/' + id) return Response.json(record);
+    assert.equal(path, 'Users/' + id + '/Configuration');
+    assert.equal(init?.method, 'POST');
+    record.Configuration = JSON.parse(String(init.body));
+    return new Response(null, { status: 204 });
+  }, address);
+  const key = 'preferences.ServiceToken', clear = 'clearSecret:' + key;
+  const form = await session.loadAdminState('user:' + id);
+  assert.deepEqual(Object.keys(form.baselineSnapshot).sort(), ['page', 'revision']);
+  assert.doesNotMatch(JSON.stringify(form), /internal-only|original-credential/);
+  assert.equal(form.values[key], '');
+  const save = (changes: Record<string, unknown>) => session.saveAdminState(changes, form.baselineSnapshot);
+  await assert.rejects(save({ [key]: '' }), /invalid-setting/);
+  await assert.rejects(save({ [clear]: true, [key]: 'ambiguous' }), /invalid-setting/);
+  const next = await save({ 'preferences.AudioLanguagePreference': 'ita' });
+  assert.equal(record.Configuration.ServiceToken, 'original-credential');
+  await assert.rejects(save({ [clear]: true }), /configuration-changed/);
+  const replaced = await session.saveAdminState({ [key]: 'new-credential' }, next.baselineSnapshot);
+  assert.equal(record.Configuration.ServiceToken, 'new-credential');
+  assert.ok(!JSON.stringify(replaced).includes('new-credential'));
+  await session.saveAdminState({ [clear]: true }, replaced.baselineSnapshot);
+  assert.deepEqual(record.Configuration, { AudioLanguagePreference: 'ita', ServiceToken: '' });
+});
+
 test('session commands follow current server grants and cannot affect a replacement playback', async () => {
   const receiver = { DeviceId: 'desk', Id: 'receiver', UserId: id, DeviceName: 'Office', UserName: 'Owner',
     SupportsRemoteControl: true, SupportedCommands: ['DisplayMessage'], AccessToken: 'hidden-token',
@@ -664,6 +692,13 @@ test('only a stored policy editor exposes saved lyric rights and named folder an
   const request = async (url: string, init?: RequestInit) => {
     if (url === path) return Response.json({ ...record, Policy: { ...policy, EnableLyricManagement: false } });
     if (url === path + '?includeRevisions=true') return Response.json(record);
+    if (url === path + '?administrationRevision=' + record.Revisions.Configuration) {
+      assert.equal(init?.method, 'POST');
+      assert.deepEqual(JSON.parse(String(init.body)), { Id: id, Name: 'Renamed', Policy: policy, Configuration: record.Configuration });
+      if (conflict) throw Object.assign(new Error('request'), { status: 409 });
+      record.Name = 'Renamed';
+      return new Response(null, { status: 204 });
+    }
     if (url === 'Library/SelectableMediaFolders') return Response.json([{ Id: folder, Name: 'News' }]);
     if (url === 'Channels') return Response.json({ Items: [{ Id: channel, Name: 'Radio' }] });
     assert.equal(url, path + '/Policy?administrationRevision=' + record.Revisions.Policy);
@@ -702,6 +737,15 @@ test('only a stored policy editor exposes saved lyric rights and named folder an
   assert.equal(policy.EnableLyricManagement, true);
   await assert.rejects(save([]), /configuration-changed/);
   assert.deepEqual(writes, [policy]);
+  const rename = () => admin.performAdminAction('renameUser', { accountName: 'Renamed' }, changed.baselineSnapshot);
+  record.Configuration.PlayDefaultAudioTrack = false;
+  record.Revisions.Configuration = 'f'.repeat(64);
+  conflict = true;
+  await assert.rejects(rename(), /configuration-changed/);
+  conflict = false;
+  await rename();
+  assert.equal(record.Name, 'Renamed');
+  await assert.rejects(rename(), /configuration-changed/);
 });
 
 test('upstream restore submits only the selected filename after checking the latest manifest', async () => {
