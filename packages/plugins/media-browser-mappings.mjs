@@ -54,7 +54,7 @@ export function channelMappings(tr, request, validate) {
   }
 
   /** @param {Target} guide */
-  async function options(guide) {
+  async function readMappings(guide) {
     const source = await validate(guide);
     const query = new URLSearchParams({ ProviderId: guide.id });
     const data = await (await request('LiveTv/ChannelMappingOptions?' + query, { timeoutMs: 120000 })).json();
@@ -70,7 +70,7 @@ export function channelMappings(tr, request, validate) {
     const link = pages.get(page);
     if (!link) throw Error('configuration-changed');
     const { guide, tuner } = link;
-    const { source, pairs, tuners, providers } = await options(guide);
+    const { source, pairs, tuners, providers } = await readMappings(guide);
     const index = tuners.findIndex(item => item.Id === tuner);
     const channel = tuners[index];
     if (!channel || pages.get(page) !== link) throw Error('configuration-changed');
@@ -86,7 +86,7 @@ export function channelMappings(tr, request, validate) {
     active = undefined;
     const guide = guides.get(page);
     if (guide) {
-      const { tuners } = await options(guide);
+      const { tuners } = await readMappings(guide);
       if (grant !== revision || guides.get(page) !== guide) throw Error('configuration-changed');
       pages.clear();
       const links = tuners.map((channel, index) => {
