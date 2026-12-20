@@ -1,0 +1,499 @@
+// @ts-check
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} AdminState */
+/** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} AdminField */
+/** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} AdminSection */
+/** @typedef {(path: string, options?: import('../plugin-sdk/src/index.ts').SourceRequestInit) => Promise<Response>} AdminRequest */
+/**
+ * @typedef {{
+ *   load(): Promise<{ section: AdminSection, values: Record<string, unknown>, editableFields: string[], baseline: unknown }>,
+ *   accepts(key: string): boolean,
+ *   save(changes: Readonly<Record<string, unknown>>, baseline: unknown): Promise<void>
+ * }} AdminExtension
+ */
+
+/** @type {AdminField[]} */
+const serverFields = [
+  { id: 'ServerName', kind: 'text', label: 'Server name', labelKey: 'server:name', required: true },
+  { id: 'EnableMetrics', kind: 'switch', label: 'Expose server metrics', labelKey: 'server:metrics' },
+  { id: 'QuickConnectAvailable', kind: 'switch', label: 'Allow device code sign-in', labelKey: 'server:quickConnect' },
+];
+/** @type {AdminField[]} */
+const backupFields = [
+  { id: 'Database', kind: 'switch', label: 'Database', labelKey: 'server:database' },
+  { id: 'Metadata', kind: 'switch', label: 'Metadata', labelKey: 'server:metadata' },
+  { id: 'Subtitles', kind: 'switch', label: 'Subtitles', labelKey: 'server:subtitles' },
+  { id: 'Trickplay', kind: 'switch', label: 'Timeline previews', labelKey: 'server:trickplay' },
+  { id: 'createBackup', kind: 'danger-action', label: 'Create backup', labelKey: 'server:create',
+    confirmMessage: 'Create a backup with the selected contents?', confirmMessageKey: 'server:confirmCreate' },
+];
+
+const configurationPages = new Map([
+  ['server', { label: 'All server settings', labelKey: 'server:all' }],
+  ['encoding', { label: 'Transcoding', labelKey: 'server:encoding' }],
+  ['network', { label: 'Network', labelKey: 'server:network' }],
+  ['metadata', { label: 'Metadata', labelKey: 'server:metadata' }],
+  ['xbmcmetadata', { label: 'NFO metadata', labelKey: 'server:xbmcmetadata' }],
+  ['LiveTv', { label: 'Live TV settings', labelKey: 'server:liveTv' }],
+  ['Branding', { label: 'Branding', labelKey: 'server:branding' }],
+]);
+
+export function settingsPages() {
+  return [
+    { value: 'users', label: 'User accounts', labelKey: 'server:users' },
+    { value: 'tasks', label: 'Scheduled tasks', labelKey: 'server:tasks' },
+    { value: 'plugins', label: 'Server plugins', labelKey: 'server:plugins' },
+    ...Array.from(configurationPages, ([value, option]) => ({ value, ...option })),
+  ];
+}
+const fieldOptions = new Map(Object.entries({
+  ImageSavingConvention: ['Legacy', 'Compatible'],
+  ChapterImageResolution: ['MatchSource', 'P144', 'P240', 'P360', 'P480', 'P720', 'P1080', 'P1440', 'P2160'],
+  DownMixStereoAlgorithm: ['None', 'Dave750', 'NightmodeDialogue', 'Rfc7845', 'Ac4'],
+  HardwareAccelerationType: ['none', 'amf', 'qsv', 'nvenc', 'v4l2m2m', 'vaapi', 'videotoolbox', 'rkmpp'],
+  TonemappingAlgorithm: ['none', 'clip', 'linear', 'gamma', 'reinhard', 'hable', 'mobius', 'bt2390'],
+  TonemappingMode: ['auto', 'max', 'rgb', 'lum', 'itp'], TonemappingRange: ['auto', 'tv', 'pc'],
+  EncoderPreset: ['auto', 'placebo', 'veryslow', 'slower', 'slow', 'medium', 'fast', 'faster', 'veryfast', 'superfast', 'ultrafast'],
+  DeinterlaceMethod: ['yadif', 'bwdif'], HlsAudioSeekStrategy: ['TrimCopiedAudio', 'TranscodeAudio'],
+  SubtitleMode: ['Default', 'Always', 'OnlyForced', 'None', 'Smart'], SyncPlayAccess: ['CreateAndJoinGroups', 'JoinGroups', 'None'],
+}));
+const adminGuid = /^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+const directorySettings = new Map([
+  ['server', ['MetadataPath', 'CachePath']], ['encoding', ['TranscodingTempPath']],
+  ['LiveTv', ['RecordingPath', 'MovieRecordingPath', 'SeriesRecordingPath']],
+]);
+
+/** @param {string} name */
+function settingLabel(name) {
+  return name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+}
+
+/** @param {unknown} value @returns {Record<string, unknown>} */
+function settingsRecord(value) {
+  if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error('response');
+  return /** @type {Record<string, unknown>} */ (value);
+}
+
+/** @param {string} name @param {Record<string, unknown>} record @param {string} prefix @param {Record<string, unknown>} values @param {string} [page] */
+function settingsSection(name, record, prefix, values, page) {
+  /** @type {AdminField[]} */
+  const fields = [];
+  for (const [key, value] of Object.entries(record)) {
+    const id = prefix + key, label = settingLabel(key);
+    const labelKey = page || prefix ? 'server:setting_' + key : undefined;
+    if (prefix === 'policy.' && (key === 'BlockedChannels' || key === 'BlockedMediaFolders')) {
+      fields.push({ id, label: label + ' (read only)', labelKey: 'server:readOnly/' + key, kind: 'status-card',
+        statusKey: Array.isArray(value) && value.length ? undefined : 'server:choice_None' });
+      values[id] = Array.isArray(value) && value.length ? value.join(', ') : 'None';
+    } else if (prefix === 'policy.' && key === 'EnableLyricManagement') {
+      fields.push({ id: 'lyricPolicyNotice', kind: 'status-card', label: 'Lyric management permission', labelKey: 'server:lyricPermission', statusKey: 'server:lyricWarning' },
+        { id, label: 'Allow this account to manage lyrics', labelKey, kind: 'select', required: true, options: [
+          { value: 'choose', label: 'Choose permission', labelKey: 'server:choose' }, { value: 'allow', label: 'Allow', labelKey: 'server:allow' }, { value: 'deny', label: 'Deny', labelKey: 'server:deny' },
+        ] });
+      values.lyricPolicyNotice = 'The server does not report the stored lyric permission. Choose its intended value before applying a policy change.';
+      values[id] = 'choose';
+    } else if (page && directorySettings.get(page)?.includes(key) && (value == null || typeof value === 'string')) {
+      fields.push({ id, label, labelKey, kind: 'directory-picker' });
+      values[id] = value ?? '';
+    } else if (page === 'encoding' && key === 'HardwareDecodingCodecs' && Array.isArray(value) && value.every(codec => typeof codec === 'string' && codec)) {
+      const codecs = new Set(['h264', 'hevc', 'mpeg2video', 'mpeg4', 'vc1', 'vp8', 'vp9', 'av1', ...value]);
+      fields.push({ id, label, labelKey, kind: 'multiselect', options: Array.from(codecs, value => ({ value, label: value })) });
+      values[id] = value;
+    } else if (value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every(item => typeof item === 'string')) {
+      fields.push({ id, label, labelKey, kind: 'key-value-table' });
+      values[id] = value;
+    } else if (fieldOptions.get(key)?.includes(String(value))) {
+      fields.push({ id, label, labelKey, kind: 'select', options: fieldOptions.get(key)?.map(value => ({ value, label: settingLabel(value), labelKey: labelKey ? 'server:choice_' + value : undefined })) });
+      values[id] = value;
+    } else if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') {
+      const kind = typeof value === 'boolean' ? 'switch' : typeof value === 'number' ? 'number' : /password|secret|token/i.test(key) ? 'secret' : 'text';
+      fields.push({ id, label, labelKey, kind });
+      values[id] = value;
+    } else {
+      fields.push({ id, label: label + ' (JSON)', labelKey: labelKey ? 'server:json/' + key : undefined, kind: 'rule-io' });
+      values[id] = JSON.stringify(value, null, 2);
+    }
+  }
+  return { id: prefix || 'settings', title: name, fields };
+}
+
+/** @param {AdminField} field @param {unknown} value @param {unknown} before */
+function settingValue(field, value, before) {
+  if (field.id === 'policy.EnableLyricManagement') {
+    if (value !== 'allow' && value !== 'deny') throw new Error('lyric-permission-required');
+    return value === 'allow';
+  }
+  if (field.kind === 'rule-io' && typeof value === 'string') {
+    let parsed;
+    try { parsed = JSON.parse(value); } catch { throw new Error('invalid-setting'); }
+    if (before === null || (parsed !== null && typeof parsed === 'object' && Array.isArray(parsed) === Array.isArray(before))) return parsed;
+  }
+  if (field.kind === 'key-value-table' && value && typeof value === 'object' && !Array.isArray(value)
+    && Object.entries(value).every(([key, item]) => key.trim() && typeof item === 'string')) return value;
+  if (field.kind === 'multiselect' && Array.isArray(value) && new Set(value).size === value.length
+    && value.every(item => field.options?.some(option => option.value === item))) return value;
+  if (field.kind === 'directory-picker' && typeof value === 'string') return value;
+  if (field.kind === 'select' && field.options?.some(option => option.value === value)
+    || field.kind === 'switch' && typeof value === 'boolean'
+    || field.kind === 'number' && typeof value === 'number' && Number.isFinite(value)
+    || (field.kind === 'text' || field.kind === 'secret') && typeof value === 'string') return value;
+  throw new Error('invalid-setting');
+}
+
+/** @param {string} id */
+function configurationPageAdapter(id) {
+  return [
+    'const owner = ' + JSON.stringify(id.replace(/-/g, '').toLowerCase()) + ';',
+    'function check(id) { if (typeof id !== "string" || id.replace(/-/g, "").toLowerCase() !== owner) throw new Error("Permission denied"); }',
+    'window.ApiClient = Object.freeze({',
+    '  async getPluginConfiguration(id) { check(id); return window.settingsDocument.read(); },',
+    '  async updatePluginConfiguration(id, value) { check(id); await window.settingsDocument.save(value); }',
+    '});',
+    'const busy = value => document.body.setAttribute("aria-busy", String(value));',
+    'window.Dashboard = Object.freeze({ showLoadingMsg: () => busy(true), hideLoadingMsg: () => busy(false),',
+    '  processPluginConfigurationUpdateResult: () => busy(false) });',
+    'document.addEventListener("settings-ready", () => {',
+    '  const views = document.querySelectorAll("[data-role=page], .type-interior");',
+    '  for (const view of views.length ? views : [document]) {',
+    '    for (const type of ["viewbeforeshow", "pageshow", "viewshow"]) view.dispatchEvent(new Event(type, { bubbles: true }));',
+    '  }',
+    '}, { once: true });',
+  ].join('\n');
+}
+
+// A task's wire key survives resource changes and a different server UI language.
+// Only known built-in tasks opt into standard contract terms.
+/** @type {Map<string, [string, string]>} */
+const taskVocabulary = new Map([
+  ['RefreshLibrary', ['TaskRefreshLibrary', 'TasksLibraryCategory']],
+  ['RefreshPeople', ['TaskRefreshPeople', 'TasksLibraryCategory']],
+  ['RefreshChapterImages', ['TaskRefreshChapterImages', 'TasksLibraryCategory']],
+  ['RefreshTrickplayImages', ['TaskRefreshTrickplayImages', 'TasksLibraryCategory']],
+  ['AudioNormalization', ['TaskAudioNormalization', 'TasksLibraryCategory']],
+  ['KeyframeExtraction', ['TaskKeyframeExtractor', 'TasksLibraryCategory']],
+  ['TaskExtractMediaSegments', ['TaskExtractMediaSegments', 'TasksLibraryCategory']],
+  ['DownloadLyrics', ['TaskDownloadMissingLyrics', 'TasksLibraryCategory']],
+  ['DownloadSubtitles', ['TaskDownloadMissingSubtitles', 'TasksLibraryCategory']],
+  ['RefreshInternetChannels', ['TaskRefreshChannels', 'TasksChannelsCategory']],
+  ['RefreshGuide', ['TaskRefreshGuide', 'TasksLiveTvCategory']],
+  ['CleanActivityLog', ['TaskCleanActivityLog', 'TasksMaintenanceCategory']],
+  ['CleanLogFiles', ['TaskCleanLogs', 'TasksMaintenanceCategory']],
+  ['DeleteCacheFiles', ['TaskCleanCache', 'TasksMaintenanceCategory']],
+  ['DeleteTranscodeFiles', ['TaskCleanTranscode', 'TasksMaintenanceCategory']],
+  ['MoveTrickplayImages', ['TaskMoveTrickplayImages', 'TasksMaintenanceCategory']],
+  ['CleanupUserDataTask', ['CleanupUserDataTask', 'TasksMaintenanceCategory']],
+]);
+/** @param {string | undefined} key */
+function taskLabel(key) {
+  const terms = key && taskVocabulary.get(key);
+  return terms ? { labelKey: 'server:' + terms[0] } : key ? {} : { labelKey: 'server:task' };
+}
+
+/** @param {AdminRequest} request @param {string} root
+ * @param {{ extension?: AdminExtension, backups?: 'required' | 'optional' | 'none' }} [options] */
+export function adminOperations(request, root, { extension, backups: backupSupport = 'optional' } = {}) {
+  /** @param {string} resource */
+  async function get(resource) {
+    return (await request(resource)).json();
+  }
+  /** @param {string} resource @param {unknown} body @param {number} [timeoutMs] */
+  async function post(resource, body, timeoutMs) {
+    return request(resource, { method: 'POST', body: JSON.stringify(body), timeoutMs });
+  }
+
+  /** @param {string} page @param {'form'} [presentation] @returns {Promise<AdminState>} */
+  async function loadPage(page, presentation) {
+    const configuration = configurationPages.get(page);
+    if (page === 'users' || page === 'tasks' || page === 'plugins') {
+      const users = page === 'users', plugins = page === 'plugins';
+      const title = users ? 'User accounts' : plugins ? 'Server plugins' : 'Scheduled tasks';
+      const items = await get(users ? 'Users' : plugins ? 'Plugins' : 'ScheduledTasks');
+      if (!Array.isArray(items)) throw new Error('response');
+      const pages = items.map(entry => {
+        if (typeof entry?.Name !== 'string' || typeof entry.Id !== 'string' || !adminGuid.test(entry.Id)) throw new Error('response');
+        return { value: (users ? 'user:' : plugins ? 'plugin:' : 'task:') + entry.Id, label: entry.Name,
+          ...(page === 'tasks' ? taskLabel(entry.Key) : {}) };
+      });
+      return { schema: { version: 1, sections: [{ id: page, title, titleKey: 'server:' + page, fields: pages.length ? [] : [
+        { id: 'empty', kind: 'status-card', label: title, labelKey: 'server:' + page, statusKey: 'server:noEntries' },
+      ] }] }, pages, values: pages.length ? {} : { empty: 'No entries available.' }, baselineSnapshot: { page } };
+    }
+    if (page.startsWith('plugin:') || page.startsWith('html:')) {
+      const [type, id, name] = page.split(':');
+      if (!id || !adminGuid.test(id) || page !== [type, id, ...(name ? [name] : [])].join(':')) throw new Error('forbidden');
+      const resources = await get('web/ConfigurationPages');
+      if (!Array.isArray(resources)) throw new Error('response');
+      const owned = resources.filter(entry => typeof entry?.PluginId === 'string' && typeof entry.Name === 'string'
+        && entry.PluginId.replace(/-/g, '').toLowerCase() === id.replace(/-/g, '').toLowerCase());
+      const record = settingsRecord(await get('Plugins/' + id + '/Configuration'));
+      if (type === 'html') {
+        const resource = owned.find(entry => encodeURIComponent(entry.Name) === name && !/\.(?:m?js|css)$/i.test(entry.Name));
+        if (!resource) throw new Error('forbidden');
+        if (presentation === 'form') {
+          /** @type {Record<string, unknown>} */
+          const values = {};
+          const section = settingsSection(resource.DisplayName || resource.Name, record, '', values);
+          return { schema: { version: 1, sections: [section] }, values, editableFields: section.fields.map(field => field.id),
+            baselineSnapshot: { page, presentation, record } };
+        }
+        const response = await request('web/ConfigurationPage?' + new URLSearchParams({ name: resource.Name, pluginId: id }));
+        if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'text/html') {
+          await response.body?.cancel();
+          throw new Error('unsupported');
+        }
+        const title = resource.DisplayName || resource.Name;
+        return { schema: { version: 1, sections: [{ id: 'editor', title, fields: [
+          { id: 'configuration', kind: 'rule-io', label: 'Plugin configuration', labelKey: 'server:pluginSettings' },
+        ] }] }, document: { title, valueField: 'configuration', origin: new URL(root).origin,
+          adapterScript: configurationPageAdapter(id), html: await response.text() },
+        values: { configuration: JSON.stringify(record, null, 2) }, editableFields: ['configuration'],
+        baselineSnapshot: { page, record, pluginId: id, resources: owned.map(entry => entry.Name) } };
+      }
+      if (name) throw new Error('forbidden');
+      /** @type {Record<string, unknown>} */
+      const values = {};
+      const section = { ...settingsSection('Plugin configuration', record, '', values), titleKey: 'server:pluginSettings' };
+      const pages = owned.filter(entry => !/\.(?:m?js|css)$/i.test(entry.Name)).map(entry => ({
+          value: 'html:' + id + ':' + encodeURIComponent(entry.Name), label: entry.DisplayName || entry.Name, requiresHtml: true,
+        }));
+      const editableFields = section.fields.map(field => field.id);
+      for (const entry of pages) {
+        let fieldId = entry.value;
+        while (Object.prototype.hasOwnProperty.call(values, fieldId)) fieldId = '_' + fieldId;
+        section.fields.push({ id: fieldId, kind: 'sandbox-html-link', label: entry.label });
+        values[fieldId] = entry.value;
+      }
+      return { schema: { version: 1, sections: [section] }, values, editableFields, pages, baselineSnapshot: { page, record } };
+    }
+    /** @type {Record<string, unknown>} */
+    const values = {};
+    /** @type {AdminSection[]} */
+    const sections = [];
+    let record;
+    if (configuration) {
+      record = await get('System/Configuration' + (page === 'server' ? '' : '/' + page));
+      sections.push({ ...settingsSection(configuration.label, settingsRecord(record), '', values, page), titleKey: configuration.labelKey });
+    } else if (page.startsWith('user:') && adminGuid.test(page.slice(5))) {
+      record = await get('Users/' + page.slice(5));
+      if (!record?.Configuration || !record.Policy) throw new Error('response');
+      sections.push({ ...settingsSection('Account settings', record.Configuration, 'preferences.', values), titleKey: 'server:account' },
+        { ...settingsSection('Account permissions', record.Policy, 'policy.', values), titleKey: 'server:permissions' });
+    } else if (page.startsWith('task:') && adminGuid.test(page.slice(5))) {
+      record = await get('ScheduledTasks/' + page.slice(5));
+      if (!Array.isArray(record?.Triggers)) throw new Error('response');
+      const section = { ...settingsSection('Schedule', { Triggers: record.Triggers }, '', values, 'tasks'), titleKey: 'server:schedule' };
+      const terms = taskVocabulary.get(record.Key);
+      const taskType = terms?.[0] ?? (record.Key ? 'custom' : '');
+      const status = { category: String(record.Category ?? ''), state: String(record.State ?? ''),
+        description: String(record.Description ?? ''), result: String(record.LastExecutionResult?.Status ?? '') };
+      section.fields.unshift({ id: 'taskState', label: record.Name, kind: 'status-card', ...taskLabel(record.Key),
+        statusKey: 'server:taskStatus' + (terms ? '.' + terms[0] + '.' + terms[1] : taskType ? '.custom' : ''),
+        textParameters: status });
+      values.taskState = Object.values(status).filter(Boolean).join('\n');
+      if (record.State === 'Running' || record.State === 'Idle') {
+        const start = record.State === 'Idle';
+        section.fields.push({ id: (start ? 'startTask:' : 'stopTask:') + page.slice(5),
+          label: start ? 'Run task now' : 'Stop task', kind: 'danger-action',
+          labelKey: start ? 'server:start' : 'server:stop', textParameters: { name: record.Name },
+          confirmMessageKey: (start ? 'server:runTask' : 'server:stopTask') + (taskType ? '.' + taskType : ''),
+          confirmMessage: (start ? 'Run ' : 'Stop ') + record.Name + '?' });
+      }
+      sections.push(section);
+    } else throw new Error('forbidden');
+    const editableFields = sections.flatMap(section => section.fields.filter(field =>
+      field.kind !== 'status-card' && field.kind !== 'danger-action').map(field => field.id));
+    return { schema: { version: 1, sections }, values, editableFields, baselineSnapshot: { page, record } };
+  }
+
+  /** @param {string} [page] @param {'form'} [presentation] @returns {Promise<AdminState>} */
+  async function loadAdminState(page, presentation) {
+    if (page !== undefined) return loadPage(page, presentation);
+    // Older servers do not expose the backup API. Never suppress account or transport errors.
+    const [configuration, extra, backups] = await Promise.all([
+      get('System/Configuration'), extension?.load(),
+      backupSupport === 'none' ? undefined : get('Backup').catch(error => {
+        if (backupSupport === 'optional' && [404, 405, 501].includes(error?.status)) return undefined;
+        throw error;
+      }),
+    ]);
+    settingsRecord(configuration);
+    if (backups !== undefined && !Array.isArray(backups)) throw new Error('response');
+    /** @type {Record<string, unknown>} */
+    const values = {};
+    const fields = serverFields.filter(field => Object.prototype.hasOwnProperty.call(configuration, field.id));
+    for (const field of fields) values[field.id] = configuration[field.id] ?? (field.kind === 'switch' ? true : '');
+    const editableFields = fields.map(field => field.id);
+    /** @type {AdminSection[]} */
+    const sections = fields.length ? [{ id: 'configuration', title: 'Server settings', titleKey: 'server:settings', fields }] : [];
+    if (extra) {
+      sections.push(extra.section);
+      editableFields.push(...extra.editableFields);
+      Object.assign(values, extra.values);
+    }
+    if (backups !== undefined) {
+      Object.assign(values, { Database: true, Metadata: false, Subtitles: false, Trickplay: false });
+      sections.push({ id: 'create', title: 'Create a backup', titleKey: 'server:createBackup', fields: backupFields });
+      const filenames = [...new Set(backups.flatMap(entry => typeof entry?.Path === 'string' ? [entry.Path.split(/[\\/]/).pop()] : []))]
+        .filter(name => typeof name === 'string' && /\.zip$/i.test(name));
+      if (filenames.length) {
+        values.archive = filenames[0];
+        sections.push({ id: 'restore', title: 'Restore a backup', titleKey: 'server:restoreBackup', fields: [
+          { id: 'archive', kind: 'select', label: 'Backup archive', labelKey: 'server:archive', options: filenames.map(value => ({ value, label: value })) },
+          { id: 'restoreBackup', kind: 'danger-action', label: 'Restore backup', labelKey: 'server:restore',
+            confirmMessage: 'Replace the selected server data from this backup and reload the server?', confirmMessageKey: 'server:confirmRestore' },
+        ] });
+      }
+    }
+    return { schema: { version: 1, sections }, values, editableFields, pages: settingsPages(),
+      baselineSnapshot: { configuration, ...(extra && { storage: extra.baseline }) } };
+  }
+
+  /** @param {string} page @param {Record<string, unknown>} original @param {Readonly<Record<string, unknown>>} changes @param {'form'} [presentation] */
+  async function savePage(page, original, changes, presentation) {
+    const latest = await loadPage(page, presentation);
+    const record = settingsRecord(latest.baselineSnapshot.record);
+    const keys = Object.keys(changes);
+    if (!keys.length) return latest;
+    const section = latest.schema.sections.find(group => keys.every(key => group.fields.some(field => field.id === key)));
+    if (!section || !keys.every(key => latest.editableFields?.includes(key))) throw new Error('forbidden');
+    if (latest.document) {
+      if (typeof changes.configuration !== 'string') throw new Error('invalid-setting');
+      const next = settingsRecord(JSON.parse(changes.configuration));
+      const merged = new Map(Object.entries(record));
+      for (const key of new Set([...Object.keys(original), ...Object.keys(next)])) {
+        if (JSON.stringify(original[key]) === JSON.stringify(next[key])) continue;
+        if (JSON.stringify(original[key]) !== JSON.stringify(record[key])) throw new Error('configuration-changed');
+        if (Object.prototype.hasOwnProperty.call(next, key)) merged.set(key, next[key]);
+        else merged.delete(key);
+      }
+      await post('Plugins/' + page.split(':')[1] + '/Configuration', Object.fromEntries(merged));
+      return loadPage(page);
+    }
+    const user = page.startsWith('user:'), schedule = page.startsWith('task:');
+    const policy = user && section.id === 'policy.';
+    const part = policy ? 'Policy' : 'Configuration';
+    const target = user ? settingsRecord(record[part]) : record, before = user ? settingsRecord(original[part]) : original;
+    if (policy && Object.prototype.hasOwnProperty.call(target, 'EnableLyricManagement') && !Object.prototype.hasOwnProperty.call(changes, 'policy.EnableLyricManagement')) {
+      throw new Error('lyric-permission-required');
+    }
+    for (const field of section.fields) {
+      if (!Object.prototype.hasOwnProperty.call(changes, field.id)) continue;
+      const key = user ? field.id.slice(section.id.length) : field.id;
+      if (!Object.prototype.hasOwnProperty.call(before, key) || JSON.stringify(before[key]) !== JSON.stringify(target[key])) throw new Error('configuration-changed');
+      target[key] = settingValue(field, changes[field.id], before[key]);
+    }
+    if (user) await post('Users/' + page.slice(5) + '/' + part, target);
+    else if (schedule) await post('ScheduledTasks/' + page.slice(5) + '/Triggers', target.Triggers);
+    else if (page.startsWith('plugin:') || page.startsWith('html:')) await post('Plugins/' + page.split(':')[1] + '/Configuration', target);
+    else await post('System/Configuration' + (page === 'server' ? '' : '/' + page), target);
+    return loadPage(page, presentation);
+  }
+
+  return {
+    loadAdminState,
+    /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['browseAdminDirectory']>} */
+    async browseAdminDirectory(baseline, fieldId, parent) {
+      if (typeof baseline.page !== 'string' || !directorySettings.get(baseline.page)?.includes(fieldId)
+        || !Object.prototype.hasOwnProperty.call(settingsRecord(baseline.record), fieldId)) throw new Error('forbidden');
+      const entries = await get(parent === undefined ? 'Environment/Drives' : 'Environment/DirectoryContents?' +
+        new URLSearchParams({ path: parent, includeFiles: 'false', includeDirectories: 'true' }));
+      if (!Array.isArray(entries)) throw new Error('response');
+      return entries.filter(entry => entry?.Type === 'Directory' && typeof entry.Path === 'string' && entry.Path)
+        .map(entry => ({ value: entry.Path, label: typeof entry.Name === 'string' && entry.Name || entry.Path }));
+    },
+    /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['readAdminResource']>} */
+    async readAdminResource(baseline, reference, kind) {
+      const endpoint = new URL('web/ConfigurationPage', root);
+      const target = new URL(reference, endpoint);
+      const name = target.searchParams.get('name');
+      if (!name || target.origin !== endpoint.origin || target.pathname.toLowerCase() !== endpoint.pathname.toLowerCase()
+        || typeof baseline.pluginId !== 'string' || !Array.isArray(baseline.resources) || !baseline.resources.includes(name)) throw new Error('forbidden');
+      const response = await request('web/ConfigurationPage?' + new URLSearchParams({ name, pluginId: baseline.pluginId }));
+      const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+      if (kind === 'style' ? mime !== 'text/css' : !/^(?:text|application)\/(?:x-)?javascript$/.test(mime ?? '')) {
+        await response.body?.cancel();
+        throw new Error('unsupported');
+      }
+      return response.text();
+    },
+    /** @param {Readonly<Record<string, unknown>>} changes @param {Readonly<Record<string, unknown>>} baseline */
+    async saveAdminState(changes, baseline) {
+      if (typeof baseline.page === 'string') return savePage(baseline.page, settingsRecord(baseline.record), changes,
+        baseline.presentation === 'form' ? 'form' : undefined);
+      const keys = Object.keys(changes);
+      if (!keys.length) return loadAdminState();
+      if (extension && keys.some(extension.accepts)) {
+        if (!keys.every(extension.accepts)) throw new Error('forbidden');
+        await extension.save(changes, baseline.storage);
+      } else {
+        const latest = await get('System/Configuration');
+        const original = /** @type {Readonly<Record<string, unknown>>} */ (baseline.configuration);
+        for (const key of keys) {
+          const field = serverFields.find(field => field.id === key);
+          if (!field || !Object.prototype.hasOwnProperty.call(original, key) || !Object.prototype.hasOwnProperty.call(latest, key)) throw new Error('forbidden');
+          if (JSON.stringify(original[key]) !== JSON.stringify(latest[key])) throw new Error('configuration-changed');
+          const value = changes[key];
+          if (field.kind === 'switch' ? typeof value !== 'boolean' : typeof value !== 'string' || !value.trim()) throw new Error('response');
+          latest[key] = value;
+        }
+        await post('System/Configuration', latest);
+      }
+      return loadAdminState();
+    },
+    /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['performAdminAction']>} */
+    async performAdminAction(action, values) {
+      if (action.startsWith('startTask:') || action.startsWith('stopTask:')) {
+        const [operation, id] = action.split(':');
+        if (!id || !adminGuid.test(id) || action !== operation + ':' + id) throw new Error('forbidden');
+        const start = operation === 'startTask';
+        await request('ScheduledTasks/Running/' + id, { method: start ? 'POST' : 'DELETE' });
+        return { outcome: 'completed', messageCode: start ? 'task.start' : 'task.stop',
+          message: start ? 'Task start requested.' : 'Task cancellation requested.' };
+      }
+      if (backupSupport === 'none') throw new Error('forbidden');
+      const timeoutMs = 15 * 60_000;
+      const create = action === 'createBackup';
+      const archive = values.archive;
+      if (!create && (action !== 'restoreBackup' || typeof archive !== 'string' || !/\.zip$/i.test(archive) || /[\\/]/.test(archive))) {
+        throw new Error('forbidden');
+      }
+      const payload = create ? { Database: values.Database === true, Metadata: values.Metadata === true,
+        Subtitles: values.Subtitles === true, Trickplay: values.Trickplay === true } : { ArchiveFileName: archive };
+      try { await post(create ? 'Backup/Create' : 'Backup/Restore', payload, timeoutMs); }
+      catch (error) {
+        const status = /** @type {{ status?: number }} */ (error)?.status;
+        if (status === 422) return { outcome: 'blocked',
+          messageCode: 'backup.' + (/** @type {{ reason?: string }} */ (error)?.reason || 'invalid_backup'),
+          message: 'The server rejected the backup archive or its storage volume (HTTP 422).' };
+        if (status === 409) return { outcome: 'blocked', messageCode: 'backup.conflict', refresh: true,
+          message: 'The backup conflicts with another operation or a changed source file (HTTP 409).' };
+        throw error;
+      }
+      return { outcome: 'completed', messageCode: create ? 'backup.created' : 'backup.restore_accepted',
+        message: create ? 'Backup created.' : 'Restore accepted. Reloading the server.' };
+    },
+  };
+}
+
+/**
+ * @param {string} name
+ * @param {string} address
+ * @param {string} token
+ * @param {import('../plugin-sdk/src/index.ts').ScopedStorage} storage
+ * @param {AdminRequest} request
+ * @param {ReturnType<typeof adminOperations>} admin
+ * @param {string} [storedServerId]
+ * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceSession>}
+ */
+export async function connectAdminKey(name, address, token, storage, request, admin, storedServerId) {
+  let serverId = storedServerId;
+  if (!serverId) {
+    const permitted = await request('Auth/Keys');
+    await permitted.body?.cancel();
+    const info = await (await request('System/Info/Public')).json();
+    if (typeof info?.Id !== 'string' || !info.Id) throw new Error('response');
+    serverId = info.Id;
+    await storage.set('admin-key', JSON.stringify({ address, token, serverId }));
+  }
+  return { serverId: serverId ?? address, serverName: name + ' (' + new URL(address).host + ')', address,
+    accountKind: 'admin-api-key', playable: false, ...admin, async signOut() {} };
+}

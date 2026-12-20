@@ -360,7 +360,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
   }
   const admin = serverId && policy?.IsAdministrator === true &&
     (!restored || await currentAdmin(adminRequest, userId, serverId).catch(() => false))
-    ? embyAdmin(adminRequest, userId, serverId, locale) : undefined;
+    ? embyAdmin(adminRequest, userId, serverId, locale, root) : undefined;
   const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
   /** @type {Pick<import('../../plugin-sdk/src/index.ts').SourceSession, 'profileLockEnabled' | 'setProfileLock' | 'verifyProfilePin'> | undefined} */
   const profileLock = proxyStorage && !isManagementIdentity(userId) ? {

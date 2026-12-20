@@ -4,6 +4,7 @@
 /** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaOption} UiSchemaOption */
 import { isUiFieldEnabled, isUiFieldVisible } from '../../plugin-sdk/src/ui-values.ts';
 import { localize } from '../localize.mjs';
+import { adminOperations, settingsPages } from '../media-browser-admin.mjs';
 import adminLabels from './admin-labels.mjs';
 import { applyEdits, display, needsPremiere, record, rows, translateEditor } from './generic-edit.mjs';
 /** @typedef {import('./generic-edit.mjs').EditForm} EditForm */
@@ -96,8 +97,12 @@ function options(pages) {
 }
 
 /** @typedef {Required<Pick<SourceSession, 'loadAdminState' | 'saveAdminState' | 'performAdminAction' | 'browseAdminDirectory'>>} Admin */
-/** @param {Request} request @param {string} userId @param {string} serverId @param {string} locale @returns {Admin} */
-export function embyAdmin(request, userId, serverId, locale) {
+/** @param {Request} request @param {string} userId @param {string} serverId @param {string} locale @param {string} root @returns {Admin} */
+export function embyAdmin(request, userId, serverId, locale, root) {
+  const shared = adminOperations(request, root, { backups: 'none' });
+  const sharedPages = settingsPages().filter(page => ['users', 'tasks', 'server', 'network', 'LiveTv', 'Branding'].includes(page.value));
+  /** @type {SourceAdminState | undefined} */
+  let settings;
   let clientLocale = /^[a-z\d-]{1,48}$/i.test(locale) ? locale : 'en-US';
   let tr = localize(adminLabels, clientLocale);
   const pages = /** @type {Map<string, Page>} */ (new Map());
@@ -153,7 +158,8 @@ export function embyAdmin(request, userId, serverId, locale) {
     }
     pages.clear();
     for (const [key, page] of available) pages.set(key, page);
-    return notice(tr('Server settings'), messages.join(' ') || tr('Choose a settings page.'), options(available.values()));
+    return notice(tr('Server settings'), messages.join(' ') || tr('Choose a settings page.'),
+      [...options(available.values()), ...sharedPages]);
   }
   /** @param {string} id */
   async function view(id) {
@@ -226,9 +232,10 @@ export function embyAdmin(request, userId, serverId, locale) {
     ] }, pages: options(children), values: form.values, editableFields: [...form.editable], baselineSnapshot: {} });
     return { page, form, type: String(container.TypeName ?? ''), save, stage, etag, state };
   }
-  /** @param {SourceAdminState} state @param {Editor} [editor] @returns {SourceAdminState} */
-  function publish(state, editor) {
+  /** @param {SourceAdminState} state @param {Editor} [editor] @param {boolean} [sharedPage] @returns {SourceAdminState} */
+  function publish(state, editor, sharedPage = false) {
     current = editor;
+    settings = sharedPage ? state : undefined;
     directoryGrants.clear();
     // RPC transports copy their results. Ensure in-process callers also receive a detached view.
     return JSON.parse(JSON.stringify({ ...state, baselineSnapshot: { revision: sessionId + '/' + ++revision } }));
@@ -237,6 +244,12 @@ export function embyAdmin(request, userId, serverId, locale) {
   function baseline(snapshot) {
     if (!current || snapshot?.revision !== sessionId + '/' + revision) throw new Error('configuration-changed');
     return current;
+  }
+  /** @param {Readonly<WireObject>} [snapshot] */
+  async function settingsBaseline(snapshot) {
+    if (!settings || snapshot?.revision !== sessionId + '/' + revision) throw new Error('configuration-changed');
+    await authorize();
+    return settings;
   }
   /** @param {Editor} prior */
   async function latestFor(prior) {
@@ -265,6 +278,9 @@ export function embyAdmin(request, userId, serverId, locale) {
         tr = localize(adminLabels, clientLocale);
       }
       if (page === undefined) return publish(await index());
+      if (sharedPages.some(item => item.value === page) || page.startsWith('user:') || page.startsWith('task:')) {
+        return publish(await shared.loadAdminState(page), undefined, true);
+      }
       const target = pages.get(page);
       if (!target) throw new Error('forbidden');
       try {
@@ -276,6 +292,16 @@ export function embyAdmin(request, userId, serverId, locale) {
       }
     }),
     saveAdminState: (changes, snapshot) => serialized(async () => {
+      if (settings) {
+        const state = await settingsBaseline(snapshot);
+        for (const [id, value] of Object.entries(changes)) {
+          if (value && value !== state.values[id] && state.schema.sections.some(section => section.fields.some(field =>
+            field.id === id && field.kind === 'directory-picker')) && !directoryGrants.get(id)?.has(String(value))) {
+            throw new Error('forbidden');
+          }
+        }
+        return publish(await shared.saveAdminState(changes, state.baselineSnapshot), undefined, true);
+      }
       const prior = baseline(snapshot), editor = await latestFor(prior);
       if (!record(changes) || !editor.save) throw new Error('forbidden');
       for (const [id, value] of Object.entries(changes)) {
@@ -301,6 +327,14 @@ export function embyAdmin(request, userId, serverId, locale) {
       return publish(refreshed.state, refreshed);
     }),
     performAdminAction: (id, values, snapshot) => serialized(async () => {
+      if (settings) {
+        const state = await settingsBaseline(snapshot);
+        if (!state.schema.sections.some(section => section.fields.some(field => field.id === id && field.kind === 'danger-action'))) {
+          throw new Error('forbidden');
+        }
+        settings = undefined;
+        return shared.performAdminAction(id, values, state.baselineSnapshot);
+      }
       const prior = baseline(snapshot);
       if (!record(values) || Object.keys(values).length || !prior.form.commands.has(id)) throw new Error('forbidden');
       const editor = await latestFor(prior), action = editor.form.commands.get(id);
@@ -315,11 +349,17 @@ export function embyAdmin(request, userId, serverId, locale) {
       return { outcome: 'completed', message: action.id === 'DialogCancel' ? tr('Dialog closed.') : tr('Settings opened.') };
     }),
     browseAdminDirectory: (snapshot, id, parent) => serialized(async () => {
-      const prior = baseline(snapshot);
-      const editor = await latestFor(prior), field = editor.form.fields.find(f => f.id === id);
-      if (!prior.form.editable.has(id) || !editor.form.editable.has(id) || field?.kind !== 'directory-picker' ||
-        !isUiFieldVisible(field, editor.form.values) || !isUiFieldEnabled(field, editor.form.values) ||
-        parent !== undefined && !directoryGrants.get(id)?.has(parent)) throw new Error('forbidden');
+      if (parent !== undefined && !directoryGrants.get(id)?.has(parent)) throw new Error('forbidden');
+      if (settings) {
+        const state = await settingsBaseline(snapshot);
+        if (!state.editableFields?.includes(id) || !state.schema.sections.some(section => section.fields.some(field =>
+          field.id === id && field.kind === 'directory-picker'))) throw new Error('forbidden');
+      } else {
+        const prior = baseline(snapshot);
+        const editor = await latestFor(prior), field = editor.form.fields.find(f => f.id === id);
+        if (!prior.form.editable.has(id) || !editor.form.editable.has(id) || field?.kind !== 'directory-picker' ||
+          !isUiFieldVisible(field, editor.form.values) || !isUiFieldEnabled(field, editor.form.values)) throw new Error('forbidden');
+      }
       const entries = parent === undefined ? await get('Environment/Drives') :
         await json(await request('Environment/DirectoryContents', { method: 'POST', body: JSON.stringify({
           path: parent, includeFiles: false, includeDirectories: true,

@@ -1,4 +1,5 @@
 // @ts-check
+import { adminOperations, connectAdminKey } from '../media-browser-admin.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { subtitleTracks, videoLibrary } from '../video-library.mjs';
@@ -230,7 +231,7 @@ function readTrickplay(data, itemId, version, root, token) {
  * @param {() => string} [currentToken]
  */
 function createRequest(root, authBase, transport, currentToken = () => '') {
-  /** @param {string} path @param {RequestInit} [options] */
+  /** @param {string} path @param {import('../../plugin-sdk/src/index.ts').SourceRequestInit} [options] */
   return async function request(path, options) {
     const token = currentToken();
     const headers = new Headers({ Authorization: token ? authBase + ', Token="' + token + '"' : authBase });
@@ -239,7 +240,7 @@ function createRequest(root, authBase, transport, currentToken = () => '') {
     try {
       response = await transport(new URL(path, root), {
         ...options, headers, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
-        signal: options?.signal ?? AbortSignal.timeout(20000),
+        signal: options?.signal ?? AbortSignal.timeout(options?.timeoutMs ?? 20000),
       });
     } catch {
       throw new Error('request');
@@ -293,6 +294,10 @@ export async function connectJellyfin({ address, username, password, deviceId, v
   /** @type {Promise<void>} */
   let lifecycleLock = Promise.resolve();
   const policy = login.User.Policy;
+  const admin = policy?.IsAdministrator === true ? adminOperations(async (path, options) => {
+    if (!token) throw new Error('unauthorized');
+    return request(path, options);
+  }, root) : undefined;
   const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
   const liveTv = liveTelevision({ request, userId: login.User.Id, token: () => token,
     resolveUrl: path => resolveServerUrl(path, root),
@@ -621,6 +626,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     isId: id => guid.test(id), isSourceId: validSourceId, preferItemSource: true, chapters: extractChapters, spatial: videoMetadata,
     segments: readMediaSegments, preview: readTrickplay });
   return {
+    admin,
     matroskaProxyBase: proxy?.proxyBase,
     renewMatroskaWindows: proxy?.renew,
     /** @param {{ set(k: string, v: string): Promise<void> }} storage */
@@ -991,7 +997,16 @@ export async function connectJellyfin({ address, username, password, deviceId, v
  * @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context
  */
 export async function connectSource(values, context) {
+  if (values.loginMethod === 'api-key') return openAdminKey(String(values.address ?? '').trim(), values.apiKey, context);
   return openSource(values, context);
+}
+
+/** @param {string} address @param {unknown} token @param {Parameters<typeof connectSource>[1]} context @param {string} [serverId] */
+function openAdminKey(address, token, context, serverId) {
+  if (typeof token !== 'string' || !/^[\w.-]+$/.test(token)) throw new Error('unauthorized');
+  const root = serverRoot(address);
+  const request = createRequest(root, sourceAuthorization(context), context.fetch ?? fetch, () => token);
+  return connectAdminKey('Jellyfin', address, token, context.storage, request, adminOperations(request, root), serverId);
 }
 
 /** @param {Parameters<typeof connectSource>[1]} context */
@@ -1037,6 +1052,11 @@ export async function beginDeviceSignIn(values, context) {
 
 /** @param {Parameters<typeof connectSource>[1]} context */
 export async function restoreSource(context) {
+  const adminKey = await context.storage.get('admin-key');
+  if (adminKey) {
+    const saved = JSON.parse(adminKey);
+    return openAdminKey(saved.address, saved.token, context, saved.serverId);
+  }
   const serialized = await context.storage.get('session');
   if (!serialized) throw new Error('unauthorized');
   const saved = /** @type {{ address?: unknown, login?: CatalogLogin } | null} */ (JSON.parse(serialized));
@@ -1099,13 +1119,14 @@ async function openSource(values, context, loginSnapshot, restored = false) {
   if (isManagementIdentity(client.userId)) {
     /** @type {import('../../plugin-sdk/src/index.ts').SourceSession & { accountKind: 'admin-api-key' }} */
     const management = { ...identity, accountKind: 'admin-api-key', playable: false,
-      signOut: () => client.signOut() };
+      ...client.admin, signOut: () => client.signOut() };
     return management;
   }
   return {
     ...identity,
     accountKind: /** @type {const} */ ('user'),
     playable: true,
+    ...client.admin,
     ...client.bookReader(context.storage),
     realtime: client.realtime,
     ...client.devicePlayback,

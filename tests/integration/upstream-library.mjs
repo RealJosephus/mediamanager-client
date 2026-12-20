@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture } from './library-audio-fixture.mjs';
 import { makeMusicFixture, verifyMusicQuality } from './music-quality.mjs';
 import { verifyUpstreamAudio } from './upstream-audio.mjs';
@@ -200,6 +200,46 @@ test('upstream source plays real media and persists per-account sessions', { tim
       } finally { await restored.update(stream.id, 'stop', position, true); }
     });
   }
+  await t.test('the restored administrator edits an account through the common settings forms', async child => {
+    assert.equal(reader.loadAdminState, undefined);
+    const transport = {
+      appVersion: '1.0', locale: 'en-US', deviceId: randomUUID(),
+      storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'admin'),
+      async fetch(input, options) {
+        const url = new URL(input);
+        assert.equal(url.origin, root.origin);
+        assert.doesNotMatch(url.pathname, /\/Storage\//i);
+        const response = await fetch(url, options);
+        child.diagnostic([options.method ?? 'GET', url.pathname, response.status].join(' '));
+        return response;
+      },
+    };
+    const opened = await plugin.connectSource({ address, username, password }, transport);
+    const account = await plugin.restoreSource(transport);
+    child.after(() => account.signOut());
+    assert.equal(account.userId, opened.userId);
+    const index = await account.loadAdminState();
+    assert.ok(validateUiSchema(index.schema).valid);
+    assert.ok(index.pages.some(entry => entry.value === 'users'));
+    assert.ok(index.pages.some(entry => entry.value === 'tasks'));
+    const tasks = await account.loadAdminState('tasks');
+    assert.ok(tasks.pages.length > 0);
+    const list = await account.loadAdminState('users');
+    const selected = list.pages.find(item => item.label === guest);
+    assert.equal(selected.value, 'user:' + reader.userId);
+    const settings = await account.loadAdminState(selected.value);
+    assert.ok(validateUiSchema(settings.schema).valid);
+    const key = 'preferences.EnableNextEpisodeAutoPlay';
+    const before = settings.values[key];
+    assert.equal(typeof before, 'boolean');
+    const changed = await account.saveAdminState({ [key]: !before }, settings.baselineSnapshot);
+    assert.equal(changed.values[key], !before);
+    const actual = await (await admin('Users/' + reader.userId)).json();
+    assert.equal(actual.Configuration.EnableNextEpisodeAutoPlay, !before);
+    assert.equal(actual.Policy.IsAdministrator, false);
+    const reverted = await account.saveAdminState({ [key]: before }, changed.baselineSnapshot);
+    assert.equal(reverted.values[key], before);
+  });
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
     verifyEmbyAdmin(child, { root, admin, eventually, username, password, guest }));
   if (process.env.SOURCE_BOOKS) {

@@ -107,9 +107,11 @@ test('Emby scopes confirmed commands and editor revisions to the issuing adminis
       default: throw new Error('Unexpected request');
     }
   };
-  const a = embyAdmin(request, 'user', 'server', 'en-US'), b = embyAdmin(request, 'user', 'server', 'en-US');
+  const root = 'https://server.example/emby/';
+  const a = embyAdmin(request, 'user', 'server', 'en-US', root), b = embyAdmin(request, 'user', 'server', 'en-US', root);
   const index = await a.loadAdminState();
-  assert.equal(index.pages?.length, 1);
+  assert.equal(index.pages?.filter(page => page.value.startsWith('ui:')).length, 1);
+  assert.deepEqual(index.pages?.slice(1).map(page => page.value), ['users', 'tasks', 'server', 'network', 'LiveTv', 'Branding']);
   const translated = await b.loadAdminState(undefined, 'form', 'de-DE');
   assert.equal(translated.schema.sections[0]!.title, 'Servereinstellungen');
   assert.deepEqual(translated.pages, index.pages);
