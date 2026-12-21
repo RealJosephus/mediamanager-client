@@ -5,6 +5,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -134,7 +135,11 @@ fn revision(path: &Path, meta: &fs::Metadata) -> Result<String, String> {
         digest.update(meta.last_write_time().to_le_bytes());
     }
     digest.update(name.as_bytes());
-    Ok(format!("{:x}", digest.finalize()))
+    let mut revision = String::with_capacity(64);
+    for byte in digest.finalize().iter() {
+        write!(&mut revision, "{byte:02x}").expect("writing to a string cannot fail");
+    }
+    Ok(revision)
 }
 
 pub(super) fn selected(
@@ -585,6 +590,11 @@ mod tests {
         let list = files(&root, vec![id.clone()]).unwrap();
         let current = list["items"][0]["revision"].as_str().unwrap();
         assert_eq!(current.len(), 64);
+        assert!(
+            current
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        );
         assert_eq!(selected(&root, &id, current, true).unwrap(), movie);
         fs::write(&movie, [1, 2, 3, 4, 5]).unwrap();
         assert!(selected(&root, &id, current, true).is_err());
