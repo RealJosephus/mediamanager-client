@@ -1038,6 +1038,58 @@ test('opening a discovery card searches only missing accounts even with a visibl
   await hub.signOut();
 });
 
+test('discovery retries only failed accounts, preserving confirmed identifiers, hits and empty replies', async t => {
+  const reads: string[] = [];
+  let unavailable = true, conflict = true;
+  const work = { id: 'index', title: 'The lagoon', overview: 'Coast', position: 0, duration: 0, providerIds: { tmdb: '91' } };
+  const source = (name: string): SourcePlugin => {
+    const playable = name !== 'index';
+    return {
+      manifest: { id: 'source-' + name, name, version: '1.0.0', slot: 'source', entry: 'source.mjs',
+        sourceCapabilities: playable ? ['catalog', 'playback'] : ['catalog', 'metadata'] },
+      async connect() {
+        return { serverId: name, serverName: name, playable, username: 'River',
+          async catalogDetails() { reads.push('detail'); return work; },
+          async browseMovies(search) {
+            if (!playable) return { entries: [work], next: null };
+            if (!search) return { entries: [], next: null };
+            reads.push(name);
+            if (name === 'empty') return { entries: [], next: null };
+            if (name === 'first' && unavailable) throw new Error('request');
+            return { entries: [{ ...work, id: name, providerIds: { tmdb: '91',
+              imdb: name === 'first' && conflict ? 'tt01' : 'tt91' } }], next: null };
+          },
+          async signOut() {},
+        };
+      },
+    };
+  };
+  const plugins = ['index', 'first', 'second', 'empty'].map(source);
+  const hub = createLibraryHub(plugins, '1.0.0');
+  t.after(() => hub.signOut());
+  for (const { manifest } of plugins) await hub.connectSlot({ pluginId: manifest.id, values: {}, deviceId: 'player' });
+  const [card] = (await hub.browseMerged('movie')).entries;
+  assert.ok(card);
+  const partial = await hub.resolveMergedEntry(card);
+  assert.equal(partial.targetItemId, 'second');
+  assert.equal(partial.providerIds.imdb, 'tt91');
+  assert.deepEqual(partial.unavailableSources?.map(row => row.label), ['first · River']);
+  assert.deepEqual(reads.splice(0), ['detail', 'first', 'second', 'empty']);
+  const again = await hub.resolveMergedEntry(partial);
+  assert.deepEqual(again.unavailableSources, partial.unavailableSources);
+  assert.deepEqual(reads.splice(0), ['first']);
+  unavailable = false;
+  const different = await hub.resolveMergedEntry(again);
+  assert.equal(different.unavailableSources, undefined);
+  assert.deepEqual(different.playableSources.map(row => row.itemId), ['second']);
+  assert.deepEqual(reads.splice(0), ['first']);
+  conflict = false;
+  const recovered = await hub.resolveMergedEntry(partial);
+  assert.deepEqual(recovered.playableSources.map(row => row.itemId), ['first', 'second']);
+  assert.equal(recovered.unavailableSources, undefined);
+  assert.deepEqual(reads, ['first']);
+});
+
 test('a discovery lookup preserves only the episode layout across cache hits, updates and late pages', async t => {
   const db = await libraryDatabase(t);
   const mediaStore = new ClientMediaStore(db);

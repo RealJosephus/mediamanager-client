@@ -744,8 +744,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     });
   }
 
-  function openDiscovery(entry: MergedCatalogEntry, trigger: HTMLButtonElement, signal?: AbortSignal) {
-    if (!metadataOnlyItem) rememberCard(trigger);
+  function openDiscovery(entry: MergedCatalogEntry, trigger?: HTMLButtonElement, signal?: AbortSignal) {
+    if (!metadataOnlyItem && trigger) rememberCard(trigger);
     if (entry.allSources.some(source => !source.playable)) {
       void run(async active => {
         const updatedEntry = await active.call('resolveMergedEntry', entry);
@@ -759,7 +759,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         const detail = await active.call('details', primary.itemId, undefined, primary.slotId);
         return { entry: updatedEntry, resolved: { kind: 'movie' as const, detail } };
       }, ({ entry: nextEntry, resolved }) => {
-        if (metadataOnlyItem) setTrail(stack => [...stack, { merged: metadataOnlyItem }]);
+        if (metadataOnlyItem && trigger) setTrail(stack => [...stack, { merged: metadataOnlyItem }]);
         setActiveMergedEntry(nextEntry);
         if (!resolved) { setMetadataOnlyItem(nextEntry); return; }
         setMetadataOnlyItem(undefined);
@@ -768,7 +768,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         } else {
           setMovie(resolved.detail);
         }
-      }, signal);
+      }, signal, trigger ? undefined : 'detail');
       return;
     }
     if (entry.domain === 'series') {
@@ -977,7 +977,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           <bdi title={home.sourceName(detailSlot)}>{home.sourceName(detailSlot, 'compact')}</bdi></span>;
     }
     const menu = playbackSourceChoices(activeMergedEntry.playableSources, item, locales.formatLocale);
-    return <fieldset className="audio-options library-version" disabled={busy}>
+    return <fieldset className="audio-options library-version" data-playable-source="" disabled={busy}>
       <legend>{t('library:playableSource')}</legend>
       <ChoiceMenu<string> label={t('library:playableSource')} hideLabel triggerIcon="layers" value={menu.selected} disabled={busy}
         choices={menu.choices.map(option => {
@@ -1196,6 +1196,14 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     </section>;
   }
   const detail = !!movie || !!series || !!metadataOnlyItem;
+  const missingSources = activeMergedEntry?.unavailableSources;
+  function retrySources() {
+    if (!activeMergedEntry) return;
+    if (metadataOnlyItem) openDiscovery(metadataOnlyItem);
+    // Keep an open player, edition and episode in place. A recovered
+    // higher-ranked copy becomes a choice, not a forced source switch.
+    else readDetail(active => active.call('resolveMergedEntry', activeMergedEntry), setActiveMergedEntry);
+  }
   const detailVisible = detail && !downloadSlot;
   const expanded = foreground && musicOpen && musicSlots.length > 0 && !musicPriority.occupied;
   const panel = foreground && secondary();
@@ -1600,6 +1608,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           select: () => setCredits(undefined), remember: visit => setCredits({ ...credits, visit }),
         }} />}
       {!covered && detail && <DetailSheet suspended={!detailVisible} dismiss={dismissDetail} depth={detailDepth} name={movie?.title ?? series?.title ?? metadataOnlyItem?.title ?? ''} busy={busy}
+        sourceFailure={missingSources?.length ? { names: missingSources.map(source => source.label).join(', '), retry: retrySources } : undefined}
         error={error && !sourcesOpen ? t(error) : undefined} retry={detailRetry} clearError={() => { setError(undefined); setDetailRetry(undefined); }}
         item={movie ?? (metadataOnlyItem?.domain !== 'series' ? discoveryArt : undefined)}
         series={series ?? (metadataOnlyItem?.domain === 'series' ? discoveryArt : undefined)}

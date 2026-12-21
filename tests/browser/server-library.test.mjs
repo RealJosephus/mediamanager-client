@@ -4561,6 +4561,9 @@ test('one personal account can combine a discovery catalog or browse it in isola
   const player = await listen(t, await createPlayerServer());
   const user = 'a'.repeat(32), reads = [], catalogChecks = [];
   const discovery = { id: 88, title: 'The lagoon', release_date: '2021-01-02', overview: 'A marine expedition.' };
+  const found = { Id: 'c'.repeat(32), Name: 'Restored library edition', Type: 'Movie', ProviderIds: { Tmdb: '88' },
+    RunTimeTicks: 3800000000, UserData: { PlaybackPositionTicks: 1400000000 }, Overview: 'The library synopsis.' };
+  let lookup = 'empty', metadataReads = 0;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
@@ -4575,9 +4578,14 @@ test('one personal account can combine a discovery catalog or browse it in isola
       return json({ total_pages: 1, results: [discovery] });
     if (url.pathname === '/metadata/trending/all/day' || url.pathname === '/metadata/tv/popular')
       return json({ total_pages: 1, results: [] });
-    if (url.pathname === '/metadata/movie/88') return json(discovery);
+    if (url.pathname === '/metadata/movie/88') { metadataReads++; return json(discovery); }
+    if (url.pathname === '/Users/' + user + '/Items/' + found.Id) return json(found);
     if (url.pathname === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Movie') {
       reads.push(url.searchParams.get('SearchTerm'));
+      if (url.searchParams.get('SearchTerm') === discovery.title) {
+        if (lookup === 'offline') return res.writeHead(503).end();
+        if (lookup === 'restored') return json({ Items: [found], TotalRecordCount: 1 });
+      }
       return json({ Items: [{ Id: 'b'.repeat(32), Name: 'Family album', Type: 'Movie', ProviderIds: { Tmdb: '731' } }], TotalRecordCount: 1 });
     }
     return res.writeHead(404).end();
@@ -4653,6 +4661,25 @@ test('one personal account can combine a discovery catalog or browse it in isola
   await cards.first().click();
   await page.getByText(discovery.overview, { exact: true }).waitFor();
   assert.deepEqual(reads.slice(before), [discovery.title]);
+  const sheet = page.locator('.detail-sheet');
+  const warning = sheet.getByRole('alert').filter({ hasText: 'Some sources did not respond' });
+  assert.equal(await warning.count(), 0);
+  await sheet.locator('.detail-back').click();
+  lookup = 'offline';
+  await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === '/metadata/movie/88'), cards.first().click()]);
+  await page.getByText(discovery.overview, { exact: true }).waitFor();
+  const retry = warning.getByRole('button', { name: 'Retry' });
+  await retry.waitFor();
+  assert.equal(metadataReads, 2);
+  lookup = 'restored';
+  await retry.press('Enter');
+  await sheet.getByText(found.Overview, { exact: true }).waitFor();
+  assert.equal(await warning.count(), 0);
+  assert.equal(metadataReads, 2, 'retrying a missing account does not refetch discovery metadata');
+  assert.deepEqual(reads.slice(before), [discovery.title, discovery.title, discovery.title]);
+  await sheet.locator('.detail-back').click();
+  await sheet.waitFor({ state: 'hidden' });
+  await cards.first().and(page.locator(':focus')).waitFor();
 });
 
 test('changes the server for a merged series before selecting an episode', async t => {

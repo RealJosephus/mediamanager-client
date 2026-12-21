@@ -32,6 +32,7 @@ type Common = {
   insets: { paddingHorizontal: number; paddingVertical: number }; name?: string; related: Open;
   work?: TVWork; selectWork(visit?: TVWork): void;
   alternatives?: MergedSourceRef[]; switchSource(source: MergedSourceRef): void;
+  sourceFailure?: { names: string; retry(): void };
   sourceName: import('@mediamanager/app-state/accounts').SourceName;
   prefs: import('@mediamanager/app-state/home').LibraryHome['videoPrefs'];
   formatLocale?: string; hourCycle?: 'auto' | 'h23' | 'h12';
@@ -447,6 +448,12 @@ export function TVVideoDetail(props: Common & (MovieProps | ShowProps | Discover
   const preferred = show?.show.episodes.find(row => !row.missing && row.id === show.selected)
     ?? show?.show.episodes.find(row => !row.missing);
   const header = <View className="gap-5" style={{ padding: 10, paddingTop: art ? Math.min(148, height * 0.15) : 10 }}>
+    {props.sourceFailure && <View className="flex-row items-center gap-4">
+      <Text accessibilityRole="alert" className="flex-1 text-secondary text-lg">
+        {t('library:sourceUnavailable', { names: props.sourceFailure.names })}
+      </Text>
+      <Action label={t('common:retry')} disabled={busy} press={props.sourceFailure.retry} />
+    </View>}
     <Summary item={item} context={context} poster={prefs.poster.value === 'true' || !art} end={prefs.showFinish.value === 'true'}
       formatLocale={props.formatLocale} hourCycle={props.hourCycle} audioIndex={tracks.audio} />
     {'movie' in props ? <Controls props={props} inline={prefs.showMedia.value === 'true'} values={tracks}

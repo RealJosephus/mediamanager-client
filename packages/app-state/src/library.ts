@@ -137,6 +137,7 @@ export interface MergedSourceRef {
 export interface MergedCatalogEntry {
   mediaCard?: SourceMediaCard;
   discoveryDetail?: SourceCatalogDetail;
+  unavailableSources?: { slotId: string; label: string }[];
   key: string;
   domain: 'movie' | 'series';
   title: string;
@@ -1060,6 +1061,83 @@ export function createLibraryHub(
     const key = 'reader:' + encodeURIComponent(item);
     return bookPreferences(store, key, slotId !== undefined);
   }
+  type DiscoveryLookup = Pick<MergedCatalogEntry, 'domain' | 'title' | 'providerIds'> &
+    Partial<Pick<MergedCatalogEntry, 'playableSources' | 'unavailableSources'>>;
+  // A retry is scoped to the accounts that failed. Preserve the positive
+  // matches and the external identifiers that ruled out conflicting editions.
+  async function lookupSources(entry: DiscoveryLookup) {
+    const known = entry.playableSources ?? [];
+    const retry = entry.unavailableSources?.length ? new Set(entry.unavailableSources.map(row => row.slotId)) : undefined;
+    const unavailable: NonNullable<MergedCatalogEntry['unavailableSources']> = [];
+    const playableRuntimes = priorityOrder
+      .filter(id => !retry || retry.has(id) || known.some(row => row.slotId === id))
+      .map(id => runtimes.get(id))
+      .filter((rt): rt is SlotRuntime => Boolean(rt && isPersonalMediaSlot(rt.slot)));
+    const ids = normalizeProviderIds(entry.providerIds);
+    if (!playableRuntimes.length || !Object.keys(ids).length) return { matches: [], unavailable, ids };
+    const cached = playableRuntimes.every(rt => known.some(source => source.slotId === rt.slot.slotId)) ? []
+      : await mediaStore?.findCatalog(entry.domain, ids, Date.now()) ?? [];
+
+    const seed: CatalogCandidate = {
+      slotId: '__seed__',
+      itemId: '__seed__',
+      domain: entry.domain,
+      playable: false,
+      title: entry.title,
+      providerIds: ids,
+    };
+    const candidates: CatalogCandidate[] = [seed];
+    const settled = await Promise.allSettled(playableRuntimes.map(async rt => {
+      const present = known.filter(source => source.slotId === rt.slot.slotId);
+      if (present.length) return present.map((source): CatalogCandidate => ({
+        slotId: source.slotId, itemId: source.itemId, title: source.title ?? entry.title,
+        domain: entry.domain, playable: true, providerIds: ids, episodeOrder: source.episodeOrder,
+      }));
+      const hits = cached.filter(row => row.slotId === rt.slot.slotId && providerIdsCompatible(ids, row.providerIds));
+      if (hits.length) return hits.map((row): CatalogCandidate => ({ ...row, domain: entry.domain, playable: true }));
+      const loader = entry.domain === 'movie' ? rt.session.browseMovies : rt.session.browseSeries;
+      if (!loader) return [];
+      const page = await catalogPage(rt, entry.domain, entry.title, 0);
+      return page.entries.map((item): CatalogCandidate => ({
+        slotId: rt.slot.slotId,
+        itemId: item.id,
+        domain: entry.domain,
+        playable: true,
+        title: item.title,
+        episodeOrder: entry.domain === 'series' ? catalogOrder(item.episodeOrder) : undefined,
+        year: item.year,
+        premiereDate: item.premiereDate,
+        overview: item.overview,
+        providerIds: item.providerIds,
+      }));
+    }));
+    for (const [index, outcome] of settled.entries()) {
+      const runtime = playableRuntimes[index]!;
+      if (runtimes.get(runtime.slot.slotId) !== runtime) continue;
+      if (outcome.status === 'fulfilled') candidates.push(...outcome.value);
+      else unavailable.push({ slotId: runtime.slot.slotId, label: slotLabel(runtime.slot) });
+    }
+
+    const { groups } = mergeCatalogEntries(candidates);
+    const matched = groups.find(group => group.sources.some(src => src.slotId === '__seed__'));
+    if (!matched) return { matches: [], unavailable, ids };
+    const resolved = resolveDetailTarget(matched, priorityOrder);
+    const matches = resolved.playableAlternatives.map(source => {
+      const rt = runtimes.get(source.slotId);
+      return {
+        slotId: source.slotId,
+        pluginId: rt?.slot.pluginId ?? '',
+        serverName: rt?.slot.serverName ?? source.slotId,
+        username: rt?.slot.username,
+        title: source.title,
+        ...source.episodeOrder && { episodeOrder: catalogOrder(source.episodeOrder) },
+        itemId: source.itemId,
+        playable: true,
+      };
+    });
+    return { matches, unavailable, ids: matched.providerIds };
+  }
+
   const hub = {
     ...searchGroupStore(() => mediaStore?.scopedPluginStorage('client-search', 'groups') ?? createScopedStorage(storageBackend, 'client-search', 'groups'), orderedSlots),
     localBookState(item: string, format: SourceBookManifest['format']) {
@@ -2201,7 +2279,8 @@ export function createLibraryHub(
       if (!entry.allSources.some(source => !source.playable)) return entry;
       const runtime = runtimes.get(entry.targetSlotId);
       if (!runtime || runtime.slot.playable !== entry.playable || !runtime.slot.enabled || runtime.slot.isApiKeyAdmin) throw new Error('forbidden');
-      const read = runtime.slot.playable ? undefined : runtime.session.catalogDetails;
+      const read = runtime.slot.playable || entry.unavailableSources?.length && entry.discoveryDetail
+        ? undefined : runtime.session.catalogDetails;
       if (read) {
         const detail = await read(entry.domain, entry.targetItemId, metadataLocale);
         if (runtimes.get(entry.targetSlotId) !== runtime) throw new Error('unauthorized');
@@ -2215,84 +2294,17 @@ export function createLibraryHub(
           premiereDate: detail.premiereDate ?? entry.premiereDate, latestEpisodeAiredAt: detail.latestEpisodeAiredAt ?? entry.latestEpisodeAiredAt,
           providerIds: { ...entry.providerIds, ...ids } };
       }
-      const matches = await hub.resolvePlayableSources(entry);
+      const { matches, unavailable, ids } = await lookupSources(entry);
       if (runtimes.get(entry.targetSlotId) !== runtime) throw new Error('unauthorized');
+      entry = { ...entry, providerIds: ids, unavailableSources: unavailable.length ? unavailable : undefined };
       const primary = matches[0];
       if (!primary) return entry;
       return { ...entry, playable: true, metadataOnlyFallback: false, targetSlotId: primary.slotId, targetItemId: primary.itemId,
         playableSources: matches, allSources: [...entry.allSources.filter(item => !item.playable), ...matches] };
     },
 
-    /**
-     * Discovery cards can already have a lower-ranked playable source in the
-     * loaded window. Query only missing accounts and keep every known edition.
-     */
-    async resolvePlayableSources(entry: Pick<MergedCatalogEntry, 'domain' | 'title' | 'providerIds'> &
-      Partial<Pick<MergedCatalogEntry, 'playableSources'>>): Promise<MergedSourceRef[]> {
-      const playableRuntimes = priorityOrder
-        .map(id => runtimes.get(id))
-        .filter((rt): rt is SlotRuntime => Boolean(rt && isPersonalMediaSlot(rt.slot)));
-      const ids = normalizeProviderIds(entry.providerIds);
-      if (!playableRuntimes.length || !Object.keys(ids).length) return [];
-      const known = entry.playableSources ?? [];
-      const cached = playableRuntimes.every(rt => known.some(source => source.slotId === rt.slot.slotId)) ? []
-        : await mediaStore?.findCatalog(entry.domain, ids, Date.now()) ?? [];
-
-      const seed: CatalogCandidate = {
-        slotId: '__seed__',
-        itemId: '__seed__',
-        domain: entry.domain,
-        playable: false,
-        title: entry.title,
-        providerIds: ids,
-      };
-      const candidates: CatalogCandidate[] = [seed];
-      const settled = await Promise.allSettled(playableRuntimes.map(async rt => {
-        const present = known.filter(source => source.slotId === rt.slot.slotId);
-        if (present.length) return present.map((source): CatalogCandidate => ({
-          slotId: source.slotId, itemId: source.itemId, title: source.title ?? entry.title,
-          domain: entry.domain, playable: true, providerIds: ids, episodeOrder: source.episodeOrder,
-        }));
-        const hits = cached.filter(row => row.slotId === rt.slot.slotId && providerIdsCompatible(ids, row.providerIds));
-        if (hits.length) return hits.map((row): CatalogCandidate => ({ ...row, domain: entry.domain, playable: true }));
-        const loader = entry.domain === 'movie' ? rt.session.browseMovies : rt.session.browseSeries;
-        if (!loader) return [];
-        const page = await catalogPage(rt, entry.domain, entry.title, 0);
-        return page.entries.map((item): CatalogCandidate => ({
-          slotId: rt.slot.slotId,
-          itemId: item.id,
-          domain: entry.domain,
-          playable: true,
-          title: item.title,
-          episodeOrder: entry.domain === 'series' ? catalogOrder(item.episodeOrder) : undefined,
-          year: item.year,
-          premiereDate: item.premiereDate,
-          overview: item.overview,
-          providerIds: item.providerIds,
-        }));
-      }));
-      for (const [index, outcome] of settled.entries()) {
-        const runtime = playableRuntimes[index]!;
-        if (outcome.status === 'fulfilled' && runtimes.get(runtime.slot.slotId) === runtime) candidates.push(...outcome.value);
-      }
-
-      const { groups } = mergeCatalogEntries(candidates);
-      const matched = groups.find(group => group.sources.some(src => src.slotId === '__seed__'));
-      if (!matched) return [];
-      const resolved = resolveDetailTarget(matched, priorityOrder);
-      return resolved.playableAlternatives.map(source => {
-        const rt = runtimes.get(source.slotId);
-        return {
-          slotId: source.slotId,
-          pluginId: rt?.slot.pluginId ?? '',
-          serverName: rt?.slot.serverName ?? source.slotId,
-          username: rt?.slot.username,
-          title: source.title,
-          ...source.episodeOrder && { episodeOrder: catalogOrder(source.episodeOrder) },
-          itemId: source.itemId,
-          playable: true,
-        };
-      });
+    async resolvePlayableSources(entry: DiscoveryLookup): Promise<MergedSourceRef[]> {
+      return (await lookupSources(entry)).matches;
     },
   };
   return hub;

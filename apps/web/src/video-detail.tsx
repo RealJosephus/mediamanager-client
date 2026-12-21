@@ -67,8 +67,9 @@ function restorePosition(scroll: HTMLElement, saved: DetailPosition | undefined,
   return target;
 }
 
-export function DetailSheet({ children, name, tools, busy, suspended, error, retry, clearError, depth, dismiss, item, series, season }: {
+export function DetailSheet({ children, name, tools, busy, suspended, error, retry, clearError, depth, dismiss, item, series, season, sourceFailure }: {
   error?: string; retry?(): void; clearError(): void; suspended?: boolean;
+  sourceFailure?: { names: string; retry(): void };
   item?: LibraryMovie | SourceCatalogDetail; series?: LibrarySeries | SourceCatalogDetail; season?: SourceSeasonEntry;
   depth: number; children: ReactNode; name: string; tools: ReactNode; busy: boolean; dismiss(): void | Promise<void>;
 }) {
@@ -93,12 +94,23 @@ export function DetailSheet({ children, name, tools, busy, suspended, error, ret
   const seasonPage = !item ? season?.id : undefined;
   const episode = item && 'type' in item && item.type === 'episode' && (series || item.seriesId) ? item.id : undefined;
   const notice = useRef<HTMLButtonElement>(null);
+  const recovering = useRef(false);
   const [retrying, setRetrying] = useState<string>();
   const issue = busy ? retrying : error;
   useLayoutEffect(() => {
     if (!busy) setRetrying(undefined);
     if (error && !suspended) notice.current?.focus({ preventScroll: true });
   }, [busy, error, suspended]);
+  useLayoutEffect(() => {
+    if (busy || suspended || !recovering.current) return;
+    recovering.current = false;
+    if (error || sourceFailure) notice.current?.focus();
+    else {
+      const sheet = panel.current;
+      (sheet?.querySelector<HTMLElement>('[data-playable-source] button') ??
+        sheet?.querySelector<HTMLElement>('h1') ?? sheet?.querySelector<HTMLElement>('.detail-back'))?.focus();
+    }
+  }, [busy, error, sourceFailure, suspended]);
   useLayoutEffect(() => {
     const scroll = screen.host.current;
     if (!scroll || suspended) return;
@@ -150,7 +162,12 @@ export function DetailSheet({ children, name, tools, busy, suspended, error, ret
       <EpisodeScreen.Provider value={screen}>
         <WorkNavigation.Provider value={{ rows, visit, select, remember, busy, error, clearError }}>{children}</WorkNavigation.Provider>
       </EpisodeScreen.Provider>
-      {!visit && busy && !issue && <p role="status">{t('library:loading')}</p>}
+      {!visit && !issue && sourceFailure && !screen.active && <RetryNotice ref={notice} pending={busy}
+        message={t('library:sourceUnavailable', { names: sourceFailure.names })} retry={() => {
+          recovering.current = true;
+          sourceFailure.retry();
+        }} />}
+      {!visit && busy && !issue && !sourceFailure && <p role="status">{t('library:loading')}</p>}
       {!visit && issue && (busy || retry
         ? <RetryNotice ref={notice} message={issue} pending={busy} retry={() => {
           setRetrying(issue);

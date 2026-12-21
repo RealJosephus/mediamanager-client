@@ -394,7 +394,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
 
   function open(entry: Card, options: { explicitSource?: boolean; related?: SourceMediaCard; visit?: TVWork } = {}) {
     if (!hub) return;
-    if (!options.related && !options.explicitSource) focus.current = entry.key;
+    if (!options.related && !options.explicitSource && !entry.merged?.unavailableSources?.length) focus.current = entry.key;
     void run(async () => {
       let target = entry;
       if (!options.explicitSource && entry.merged?.allSources.some(source => !source.playable)) {
@@ -906,12 +906,26 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     initialBook={targetCard?.card.id} currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setBooksOpen(false); setTargetCard(undefined); }} />);
 
   if (hub && !sources && !login && (movie || series || discovery)) {
+    const choices = discovery ?? alternatives ?? series?.alternatives;
+    const sourceFailure = choices?.unavailableSources?.length ? {
+      names: choices.unavailableSources.map(source => source.label).join(', '),
+      retry() {
+        if (discovery) {
+          open({ key: discovery.key, id: discovery.targetItemId, title: discovery.title, kind: discovery.domain,
+            slotId: discovery.targetSlotId, merged: discovery });
+        } else {
+          void run(() => hub.resolveMergedEntry(choices), updated => {
+            if (alternatives) setAlternatives(updated);
+            else if (series) setSeries({ ...series, alternatives: updated });
+          });
+        }
+      },
+    } : undefined;
     const navigation = { hub, busy, error, insets, work, selectWork, prefs: home.videoPrefs, sourceName: home.sourceName, switchSource, related, close: closeDetail,
-      formatLocale: locales.formatLocale, hourCycle: locales.hourCycle };
+      sourceFailure, formatLocale: locales.formatLocale, hourCycle: locales.hourCycle };
     if (discovery) return withMusic(<TVDiscoveryDetail key={discovery.key} entry={discovery} {...navigation} />);
     const item = movie ?? series!.detail;
     const slot = slots.find(row => row.slotId === item.slotId);
-    const choices = alternatives ?? series?.alternatives;
     const shared = { ...navigation, context: displayFor(item), name: [slot?.serverName, slot?.username].filter(Boolean).join(' · '),
       alternatives: choices?.playableSources };
     const next = series && movie ? series.episodes.findIndex(row => row.id === movie.id) : -1;
