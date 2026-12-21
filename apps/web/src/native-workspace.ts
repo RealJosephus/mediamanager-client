@@ -8,7 +8,7 @@ import { viewportMedia, type PagePresentation } from './viewport-media';
 import { createWebEngine, type WebPresentation } from '@mediamanager/host-core/web-engine';
 import type { ScriptServices } from '@mediamanager/host-core/web-scripts';
 import { scriptHttp } from './native-script-http';
-import type { ScopedStorage, SourceFetch, WebDataRemoval, WebViewportMatchRule, WorkspacePlugin, WorkspaceSession } from '@mediamanager/plugin-sdk';
+import type { ScopedStorage, SourceFetch, WebDataRemoval, WebViewportMatchRule, WorkspaceDownloadFile, WorkspaceDownloadItem, WorkspacePlugin, WorkspaceSession } from '@mediamanager/plugin-sdk';
 import type { ViewportPolicy } from '@mediamanager/host-core/web-viewport';
 import type { LibraryHost } from './library-host-port';
 import { openPluginWorker } from './library-source';
@@ -20,6 +20,7 @@ import type { WorkspaceStart } from './workspace-worker';
 
 declare const __MM_SITE_PLAYER__: string;
 export type PageTool = 'print' | 'screenshot' | 'devtools';
+export type SelectedDownload = Readonly<Pick<WorkspaceDownloadItem, 'profileId' | 'id' | 'fileName' | 'receivedBytes'> & { revision: string }>;
 
 function load(file: string): WorkspacePlugin['openWorkspace'] {
   return async (values, context) => {
@@ -340,29 +341,43 @@ export async function nativeWorkspaces(host: LibraryHost) {
             const { stage } = downloadOwner(profileId, id);
             await stage.request<void>({ operation: 'openDownloadFolder', profileId, id });
           } : undefined,
-          async download(profileId: string, id: string, operation: 'play' | 'read' | 'delete') {
+          async inspectDownload(row: WorkspaceDownloadItem, operation: 'play' | 'read' | 'delete'): Promise<SelectedDownload> {
+            const { id, profileId, fileName, receivedBytes } = row;
+            const { stage } = downloadOwner(profileId, id);
+            const { items } = await stage.request<{ items: (WorkspaceDownloadFile & { revision: string })[] }>({
+              operation: 'downloadFiles', profileId, ids: [id],
+            });
+            signal.throwIfAborted();
+            const file = items.find(item => item.id === id);
+            if (row.status !== 'completed' || !file || file.fileName !== fileName || file.receivedBytes !== receivedBytes ||
+              !Number.isSafeInteger(receivedBytes) || receivedBytes < 0 || !/^[a-f0-9]{64}$/.test(file.revision) ||
+              (operation === 'play' && !file.playableInClient) || (operation === 'read' && !file.readableInClient)) {
+              throw Error('Download changed');
+            }
+            return { profileId, id, fileName, receivedBytes, revision: file.revision };
+          },
+          async download(file: SelectedDownload, operation: 'play' | 'read' | 'delete') {
+            const { profileId, id, revision } = file;
             const { stage, engine } = downloadOwner(profileId, id);
             if (operation === 'read') {
-              const files = await engine.controller.downloadFiles?.(profileId, [id]);
-              const file = files?.find(row => row.id === id);
-              const format = file && bookFormat(file.fileName);
-              if (!file?.readableInClient || !format || !Number.isSafeInteger(file.receivedBytes) || file.receivedBytes <= 0) {
+              const format = bookFormat(file.fileName);
+              if (!format || file.receivedBytes <= 0) {
                 throw Error('Book no longer available');
               }
               const state = bookPreferences(engine.readerStorage(profileId, id), 'position');
               signal.throwIfAborted();
               if (media) await media.present({ pauseMedia: true, occluded: true }, () => engine.present());
               else await engine.present();
-              const bytes = await stage.readBook(profileId, id, file.fileName, file.receivedBytes);
+              const bytes = await stage.readBook(profileId, id, file.fileName, file.receivedBytes, revision);
               return { id, name: file.fileName, format, bytes, state, resume: stage.resume };
             }
             if (operation === 'play') {
               if (media) await media.present({ pauseMedia: true, occluded: true }, () => engine.present());
               else await engine.present();
-              return stage.playDownload(profileId, id);
+              return stage.playDownload(profileId, id, revision);
             }
             if (operation !== 'delete') throw Error('Operation unavailable');
-            await stage.request({ operation: 'deleteDownload', profileId, id });
+            await stage.request({ operation: 'deleteDownload', profileId, id, revision });
             const state = bookPreferences(engine.readerStorage(profileId, id), 'position');
             await Promise.all([state.clear(), state.direction(undefined)]);
           },

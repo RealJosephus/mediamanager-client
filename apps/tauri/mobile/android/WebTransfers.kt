@@ -2,6 +2,10 @@ package dev.mediamanager.playback
 
 import android.app.Activity
 import android.os.Environment
+import android.os.Build
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructStat
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -12,6 +16,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Executors
 import org.json.JSONArray
@@ -27,6 +32,15 @@ internal class WebTransfers(host: Activity, key: String, private val profile: St
         private val books = setOf("epub", "pdf", "cbz", "cbr", "cb7", "cbt")
         fun readable(file: File) = file.extension.lowercase() in books
         fun playable(file: File) = file.extension.lowercase() in formats
+
+        fun revision(file: File, stat: StructStat = Os.lstat(file.path)): String {
+            check(OsConstants.S_ISREG(stat.st_mode))
+            val times = if (Build.VERSION.SDK_INT >= 27) {
+                "${stat.st_mtim.tv_nsec}:${stat.st_ctim.tv_nsec}"
+            } else file.lastModified().toString()
+            val key = "${stat.st_dev}:${stat.st_ino}:${stat.st_size}:${stat.st_mtime}:${stat.st_ctime}:$times:${file.name}"
+            return MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
+        }
     }
 
     private val root = File(host.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: host.filesDir, "Web/$key")
@@ -226,8 +240,15 @@ internal class WebTransfers(host: Activity, key: String, private val profile: St
         entries.remove(id)
     }
 
-    fun delete(id: String) {
+    fun selected(id: String, expected: String): File {
         val file = resolve(id)
+        check(revision(file) == expected)
+        return file
+    }
+
+    fun delete(id: String, expected: String) {
+        check(entries[id]?.status != "downloading")
+        val file = selected(id, expected)
         check(file.delete())
         file.parentFile?.delete()
         forget(id)

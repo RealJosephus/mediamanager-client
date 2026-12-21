@@ -908,7 +908,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                     length in 1..262144 && size >= length && offset >= 0L && offset <= size - length)
                 val section = ByteArray(length)
                 java.io.RandomAccessFile(book, "r").use { file ->
-                    check(file.length() == size)
+                    check(file.length() == size && WebTransfers.revision(book, android.system.Os.fstat(file.fd)) == data.getString("revision"))
                     file.seek(offset)
                     file.readFully(section)
                 }
@@ -922,16 +922,18 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 for (index in 0 until ids.length()) {
                     val id = ids.getString(index)
                     val file = runCatching { transfers.resolve(id) }.getOrNull() ?: continue
+                    val version = runCatching { WebTransfers.revision(file) }.getOrNull() ?: continue
                     items.put(JSONObject().put("id", id).put("fileName", file.name).put("receivedBytes", file.length())
+                        .put("revision", version)
                         .put("playableInClient", WebTransfers.playable(file)).put("readableInClient", WebTransfers.readable(file)))
                 }
                 response.put("items", items)
             }
             "downloads" -> response.put("items", transfers[profile]?.items() ?: JSONArray())
             "forgetDownload" -> transfers[profile]?.forget(id)
-            "deleteDownload" -> files(profile).delete(id)
+            "deleteDownload" -> files(profile).delete(id, data.getString("revision"))
             "playDownload" -> {
-                val media = files(profile).resolve(id)
+                val media = files(profile).selected(id, data.getString("revision"))
                 require(WebTransfers.playable(media))
                 present(null, null)
                 play(media)

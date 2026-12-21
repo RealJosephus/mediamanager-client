@@ -215,6 +215,7 @@ pub(super) enum Request {
         id: String,
         file_name: String,
         expected_bytes: u64,
+        revision: String,
         offset: u64,
         length: u32,
     },
@@ -232,6 +233,7 @@ pub(super) enum Request {
     PlayDownload {
         profile_id: String,
         id: String,
+        revision: String,
     },
     OpenDownloadFolder {
         profile_id: String,
@@ -240,6 +242,7 @@ pub(super) enum Request {
     DeleteDownload {
         profile_id: String,
         id: String,
+        revision: String,
     },
     Shutdown,
 }
@@ -1448,6 +1451,7 @@ impl SystemWebViewBackend {
                 id,
                 file_name,
                 expected_bytes,
+                revision,
                 offset,
                 length,
             } => {
@@ -1460,6 +1464,7 @@ impl SystemWebViewBackend {
                     &id,
                     &file_name,
                     expected_bytes,
+                    &revision,
                     offset,
                     length,
                 );
@@ -1480,9 +1485,13 @@ impl SystemWebViewBackend {
                     items.forget(&id)?;
                 }
             }
-            DeleteDownload { profile_id, id } => {
+            DeleteDownload {
+                profile_id,
+                id,
+                revision,
+            } => {
                 let root = downloads::directory(window, &self.key(&profile_id)?)?;
-                let file = downloads::resolve(&root, &id, false)?;
+                let file = downloads::selected(&root, &id, &revision, false)?;
                 std::fs::remove_file(file).map_err(error)?;
                 let _ = std::fs::remove_dir(root.join(&id));
                 if let Some(items) = self.transfers.get(&profile_id) {
@@ -1493,9 +1502,13 @@ impl SystemWebViewBackend {
                 let root = downloads::directory(window, &self.key(&profile_id)?)?;
                 tools::open_folder(&downloads::folder(&root, &id)?)?;
             }
-            PlayDownload { profile_id, id } => {
+            PlayDownload {
+                profile_id,
+                id,
+                revision,
+            } => {
                 let root = downloads::directory(window, &self.key(&profile_id)?)?;
-                let file = downloads::resolve(&root, &id, true)?;
+                let file = downloads::selected(&root, &id, &revision, true)?;
                 self.present(window, None, None, false)?;
                 super::open(&file)?;
             }

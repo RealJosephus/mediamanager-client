@@ -125,7 +125,7 @@ export function nativeWebStage(scope: string) {
       // while a page can navigate, crash or lose authorization.
       await request<void>({ ...data, operation: 'webHeadset' });
     },
-    readBook: (profileId: string, id: string, fileName: string, expectedBytes: number) => runNative(async () => {
+    readBook: (profileId: string, id: string, fileName: string, expectedBytes: number, revision: string) => runNative(async () => {
       if (stages.active !== owner || suspended) throw Error('This stage has closed');
       const reader: StageBackend = { kind: 'web-media' };
       await stopInline();
@@ -138,7 +138,7 @@ export function nativeWebStage(scope: string) {
           signal.throwIfAborted();
           if (reading !== reader || stages.active !== reader) throw Error('Book closed');
           const { data } = await request<{ data: string }>({
-            operation: 'readBookRange', profileId, id, fileName, expectedBytes, offset, length,
+            operation: 'readBookRange', profileId, id, fileName, expectedBytes, revision, offset, length,
           });
           signal.throwIfAborted();
           const raw = atob(data);
@@ -149,10 +149,10 @@ export function nativeWebStage(scope: string) {
         }),
       };
     }),
-    playDownload: (profileId: string, id: string) => runNative(async () => {
+    playDownload: (profileId: string, id: string, revision: string) => runNative(async () => {
       if (stages.active !== owner) throw Error('This stage has closed');
       await stopInline();
-      try { await request({ operation: 'playDownload', profileId, id }); }
+      try { await request({ operation: 'playDownload', profileId, id, revision }); }
       catch (reason) {
         // A failed native open may already have attached a decoder.
         await invoke('stop');

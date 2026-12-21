@@ -11,7 +11,7 @@ import { useHostAirspace } from './host-airspace';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { WorkspaceAction, WorkspaceControls, WorkspaceForm, WorkspaceSnapshot } from '@mediamanager/plugin-sdk';
 import type { ScriptPrompt, ScriptServices } from '@mediamanager/host-core/web-scripts';
-import type { ActiveWorkspace, WorkspaceCatalog } from './native-workspace';
+import type { ActiveWorkspace, SelectedDownload, WorkspaceCatalog } from './native-workspace';
 import { VideoShaderControls, WorkspaceVideoShaderControls } from './video-shader-controls';
 import './workspace.css';
 import { WorkspaceFilters } from './workspace-filters';
@@ -191,7 +191,8 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
 }) {
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot>();
   const [error, setError] = useState('');
-  const [confirm, setConfirm] = useState<{ action: WorkspaceAction; data?: Record<string, string> }>();
+  const [confirm, setConfirm] = useState<{ action: WorkspaceAction; data?: Record<string, string>; file?: SelectedDownload }>();
+  const filePrompt = useRef(0);
   const [shaderDrawer, openShaders] = useState<string>();
   const [leaving, setLeaving] = useState(false);
   const [prompts, setPrompts] = useState<{ prompt: ScriptPrompt; answer(value: boolean): void }[]>([]);
@@ -291,6 +292,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
   }, [suspended]);
   const run: Execute = (action, data) => {
     if (action.disabled) return;
+    const attempt = ++filePrompt.current;
     if (catalog.privateWindow && (action.id === 'exitPrivate' || (action.id === 'close' && snapshot?.tabs.length === 1))) {
       void leave();
       return;
@@ -314,8 +316,20 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
         label: localText('workspace:download'), confirmation: localText('workspace:downloadQuestion') }, data });
     } else if (action.download) {
       setError('');
-      if (action.download.operation !== 'delete') opener.current = document.activeElement as HTMLElement | null;
-      setConfirm({ action: { id: action.id, payload: action.payload, download: action.download, ...recordAction(action) }, data });
+      const { download } = action, active = owner.current;
+      const row = snapshot?.downloads.find(item => item.profileId === download.profileId && item.id === download.id);
+      if (!active || !row || row.status !== 'completed' || snapshot?.activeProfileId !== row.profileId) {
+        setError(localText('library:downloadError')); return;
+      }
+      if (download.operation !== 'delete') opener.current = document.activeElement as HTMLElement | null;
+      void active.inspectDownload(row, download.operation).then(file => {
+        if (attempt !== filePrompt.current || active !== owner.current) return;
+        setConfirm({ action: { id: action.id, payload: action.payload, download, ...recordAction(action) }, data, file });
+      }, () => {
+        if (attempt !== filePrompt.current || active !== owner.current) return;
+        setError(localText('library:downloadError'));
+        refresh.current();
+      });
     } else if (action.confirmation) {
       const clear = action.id === 'clearVisits' || action.id === 'clearWebData';
       setConfirm({ action: clear ? { ...action, danger: true, label: localText('catalog:clear') } :
@@ -344,7 +358,13 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
         const active = owner.current;
         if (!active) return;
         paused.current = file.operation !== 'delete';
-        const book = await active.download(file.profileId, file.id, file.operation);
+        const selected = confirm.file;
+        if (!selected || !snapshot || selected.profileId !== snapshot.activeProfileId || selected.id !== file.id
+          || !snapshot.downloads.some(row => row.id === selected.id && row.profileId === selected.profileId &&
+            row.status === 'completed' && row.fileName === selected.fileName && row.receivedBytes === selected.receivedBytes)) {
+          throw Error('Download changed');
+        }
+        const book = await active.download(selected, file.operation);
         if (active !== owner.current) return;
         if (book) { onRead(book); return; }
         if (file.operation === 'play') {
@@ -514,8 +534,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
       action={{ label: confirm.action.label, danger: confirm.action.danger, run: accept }}>
       {(confirm.action.copyAddress || confirm.action.pageDownload) &&
         <p dir="ltr" className="workspace-confirm-url">{confirm.action.copyAddress ?? confirm.action.pageDownload?.url}</p>}
-      {confirm.action.download && <p><bdi>{snapshot?.downloads.find(item =>
-        item.id === confirm.action.download?.id && item.profileId === confirm.action.download.profileId)?.fileName}</bdi></p>}
+      {confirm.file && <p><bdi>{confirm.file.fileName}</bdi></p>}
       {confirm.action.id === panel?.removal?.submit.id && <ul>
         {panel.rows.filter(row => {
           const kinds = confirm.action.payload?.kinds;

@@ -602,7 +602,9 @@ export async function createWebEngine(transport: WebEngineTransport) {
         throw Error('Invalid download selection');
       }
       const result = await transport.request<{ items: WorkspaceDownloadFile[] }>({ operation: 'downloadFiles', profileId, ids });
-      return result.items.filter(item => ids.includes(item.id));
+      // File revisions are for host-confirmed actions only.
+      return result.items.filter(item => ids.includes(item.id)).map(({ id, fileName, receivedBytes, playableInClient, readableInClient }) =>
+        ({ id, fileName, receivedBytes, playableInClient, ...(readableInClient !== undefined && { readableInClient }) }));
     };
   }
   if (!policy && transport.performance) {

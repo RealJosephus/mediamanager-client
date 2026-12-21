@@ -1447,10 +1447,14 @@ test('completed transfers are reconciled by handle, name and byte length after a
   await storage('web-default').set('downloads', JSON.stringify(files));
   transport.request = async <T>(command: Record<string, unknown>) => {
     if (command.operation === 'downloadFiles') return { items: [
-      files[0], { ...files[1], fileName: 'other.mp4' }, { ...files[2], receivedBytes: 1 },
+      { ...files[0], revision: 'd'.repeat(64), path: '/private/movie.mp4' },
+      { ...files[1], fileName: 'other.mp4' }, { ...files[2], receivedBytes: 1 },
     ] } as T;
     return send<T>(command);
   };
+  const { controller } = await createWebEngine(transport);
+  const verified = await controller.downloadFiles!('default', [files[0]!.id]);
+  assert.deepEqual(verified, [{ id: files[0]!.id, fileName: record.fileName, receivedBytes: 1200, playableInClient: true }]);
   const { session } = await packaged(transport);
   const menu = await session.executeAction('panel', { name: 'downloads' });
   assert.deepEqual(menu.downloads.map(row => row.status), ['completed', 'missing', 'missing', 'missing']);

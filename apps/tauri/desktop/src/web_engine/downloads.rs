@@ -2,6 +2,7 @@
 //! authenticated responses. Only scoped opaque handles leave the native process.
 use super::{Reply, error, key_valid, permitted_url};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
@@ -104,6 +105,51 @@ pub(super) fn readable(path: &Path) -> bool {
         })
 }
 
+// The folder can be edited in the system file manager while the confirmation
+// dialog is open. Bind actions to native file metadata without sharing paths.
+fn revision(path: &Path, meta: &fs::Metadata) -> Result<String, String> {
+    if !meta.is_file() {
+        return Err("Download changed".into());
+    }
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or("Invalid download name")?;
+    let mut digest = Sha256::new();
+    digest.update(meta.len().to_le_bytes());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        digest.update(meta.dev().to_le_bytes());
+        digest.update(meta.ino().to_le_bytes());
+        digest.update(meta.ctime().to_le_bytes());
+        digest.update(meta.ctime_nsec().to_le_bytes());
+        digest.update(meta.mtime().to_le_bytes());
+        digest.update(meta.mtime_nsec().to_le_bytes());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        digest.update(meta.creation_time().to_le_bytes());
+        digest.update(meta.last_write_time().to_le_bytes());
+    }
+    digest.update(name.as_bytes());
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+pub(super) fn selected(
+    root: &Path,
+    id: &str,
+    expected: &str,
+    media_only: bool,
+) -> Result<PathBuf, String> {
+    let file = resolve(root, id, media_only)?;
+    if revision(&file, &file.symlink_metadata().map_err(error)?)? != expected {
+        return Err("Download changed".into());
+    }
+    Ok(file)
+}
+
 pub(super) fn files(root: &Path, ids: Vec<String>) -> Reply {
     if ids.len() > 128 {
         return Err("Invalid download selection".into());
@@ -113,9 +159,11 @@ pub(super) fn files(root: &Path, ids: Vec<String>) -> Reply {
         .filter_map(|id| {
             let path = resolve(root, &id, false).ok()?;
             let file_name = path.file_name()?.to_str()?;
-            let bytes = path.symlink_metadata().ok()?.len();
+            let metadata = path.symlink_metadata().ok()?;
+            let version = revision(&path, &metadata).ok()?;
             Some(
-                serde_json::json!({"id": id, "fileName": file_name, "receivedBytes": bytes,
+                serde_json::json!({"id": id, "fileName": file_name, "receivedBytes": metadata.len(),
+            "revision": version,
             "playableInClient": playable(&path), "readableInClient": readable(&path)}),
             )
         })
@@ -128,6 +176,7 @@ pub(super) fn read_book(
     id: &str,
     name: &str,
     size: u64,
+    expected: &str,
     offset: u64,
     length: u32,
 ) -> Reply {
@@ -141,8 +190,9 @@ pub(super) fn read_book(
     {
         return Err("Invalid book range".into());
     }
-    let mut file = fs::File::open(path).map_err(error)?;
-    if file.metadata().map_err(error)?.len() != size {
+    let mut file = fs::File::open(&path).map_err(error)?;
+    let metadata = file.metadata().map_err(error)?;
+    if metadata.len() != size || revision(&path, &metadata)? != expected {
         return Err("Download changed".into());
     }
     let mut bytes = vec![0; length as usize];
@@ -511,8 +561,9 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("book.CBZ");
         fs::write(&path, [1, 2, 3, 4]).unwrap();
+        let version = revision(&path, &path.metadata().unwrap()).unwrap();
         assert_eq!(
-            read_book(&root, &id, "book.CBZ", 4, 1, 2).unwrap()["data"],
+            read_book(&root, &id, "book.CBZ", 4, &version, 1, 2).unwrap()["data"],
             "AgM="
         );
         for (size, offset, length) in [
@@ -522,13 +573,23 @@ mod tests {
             (4, u64::MAX, 1),
             (262_145, 0, 262_145),
         ] {
-            assert!(read_book(&root, &id, "book.CBZ", size, offset, length).is_err());
+            assert!(read_book(&root, &id, "book.CBZ", size, &version, offset, length).is_err());
         }
-        assert!(read_book(&root, "..", "book.CBZ", 4, 0, 1).is_err());
-        assert!(read_book(&root, &id, "other.CBZ", 4, 0, 1).is_err());
+        assert!(read_book(&root, "..", "book.CBZ", 4, &version, 0, 1).is_err());
+        assert!(read_book(&root, &id, "other.CBZ", 4, &version, 0, 1).is_err());
+        assert!(read_book(&root, &id, "book.CBZ", 4, "stale", 0, 1).is_err());
         let movie = dir.join("movie.mp4");
         fs::rename(path, &movie).unwrap();
-        assert!(read_book(&root, &id, "movie.mp4", 4, 0, 1).is_err());
+        assert!(read_book(&root, &id, "movie.mp4", 4, &version, 0, 1).is_err());
+        assert!(selected(&root, &id, &version, false).is_err());
+        let list = files(&root, vec![id.clone()]).unwrap();
+        let current = list["items"][0]["revision"].as_str().unwrap();
+        assert_eq!(current.len(), 64);
+        assert_eq!(selected(&root, &id, current, true).unwrap(), movie);
+        fs::write(&movie, [1, 2, 3, 4, 5]).unwrap();
+        assert!(selected(&root, &id, current, true).is_err());
+        assert!(selected(&root, &id, current, false).is_err());
+        assert_eq!(fs::read(&movie).unwrap(), [1, 2, 3, 4, 5]);
         fs::remove_file(movie).unwrap();
         fs::remove_dir(dir).unwrap();
         fs::remove_dir(root).unwrap();

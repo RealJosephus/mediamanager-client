@@ -3628,12 +3628,15 @@ async function openNativeWorkspace(t, visits = 0, { hasTouch = false, transfers,
           png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
         } : {};
         case 'webHeadset': return;
-        case 'downloadFiles': return { items: window.transfers
-          ? window.transfers.filter(file => r.ids.includes(file.id) && file.status === 'completed')
-          : r.ids.map(id => id === book.id ? book : { id, fileName: 'Sample.mp4', receivedBytes: 1200, playableInClient: true }) };
+        case 'downloadFiles': {
+          const files = window.transfers
+            ? window.transfers.filter(file => r.ids.includes(file.id) && file.status === 'completed')
+            : r.ids.map(id => id === book.id ? book : { id, fileName: 'Sample.mp4', receivedBytes: 1200, playableInClient: true });
+          return { items: files.map(file => ({ ...file, revision: window.downloadRevision ?? '1'.repeat(64) })) };
+        }
         case 'readBookRange': {
           if (r.id !== book.id || r.profileId !== book.profileId || r.fileName !== book.fileName ||
-              r.expectedBytes !== pdf.length || r.offset < 0 || r.length > 262144 ||
+              r.expectedBytes !== pdf.length || r.offset < 0 || r.length > 262144 || r.revision !== '1'.repeat(64) ||
               !entries.filter(call => call.operation === 'present').at(-1).pauseMedia) throw Error('Invalid read');
           return { data: btoa(pdf.slice(r.offset, r.offset + r.length)) };
         }
@@ -3668,7 +3671,13 @@ async function openNativeWorkspace(t, visits = 0, { hasTouch = false, transfers,
             contextMenu: window.menu?.shift(), canGoBack: index > 0, canGoForward: index + 1 < urls.length, popups: [] };
         }
         case 'close': pages.delete(r.tabId); return;
-        case 'playDownload': title = 'Sample.mp4'; return;
+        case 'playDownload':
+          if (r.revision !== (window.downloadRevision ?? '1'.repeat(64))) throw Error('Download changed');
+          title = 'Sample.mp4'; return;
+        case 'deleteDownload':
+          if (r.revision !== (window.downloadRevision ?? '1'.repeat(64))) throw Error('Download changed');
+          window.transfers = window.transfers.filter(item => item.id !== r.id || item.profileId !== r.profileId);
+          return;
         case 'openDownloadFolder':
           if (!downloadFolder || window.folderUnavailable) throw Error('Folder unavailable');
           return;
@@ -4495,6 +4504,36 @@ test('desktop browser opens only completed download folders by profile and handl
   await page.keyboard.press('Escape');
   await play.and(page.locator(':focus')).waitFor();
   assert.equal(await page.getByRole('alert').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('a replaced browser download needs a fresh confirmation even at the same name and size', async t => {
+  const file = { id: 'a'.repeat(32), profileId: 'default', fileName: 'Movie.mp4', status: 'completed',
+    receivedBytes: 1200, playableInClient: true, url: 'https://files.test/movie' };
+  const { page, button, errors } = await openNativeWorkspace(t, 0, { transfers: [file], downloadFolder: true });
+  await page.keyboard.press('Control+j');
+  const entry = button('Play in player');
+  const confirm = page.getByRole('alertdialog');
+  const choose = async () => {
+    await entry.press('Shift+F10');
+    await page.getByRole('dialog', { name: file.fileName, exact: true }).getByRole('button', { name: 'Delete file' }).click();
+    await confirm.getByText(file.fileName, { exact: true }).waitFor();
+    assert.ok(!(await confirm.innerText()).includes('1'.repeat(64)));
+  };
+  await choose();
+  await page.evaluate(() => { window.downloadRevision = '2'.repeat(64); });
+  await confirm.getByRole('button', { name: 'Delete file' }).click();
+  await page.getByRole('alert').getByText('The download could not be opened or updated.').waitFor();
+  assert.equal(await page.evaluate(() => window.operations.some(op => op.operation === 'forgetDownload')), false);
+  assert.equal(await page.evaluate(() => window.transfers.length), 1);
+  await choose();
+  await confirm.getByRole('button', { name: 'Delete file' }).click();
+  await entry.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.operations.some(op => op.operation === 'forgetDownload'));
+  const changes = await page.evaluate(() => window.operations.filter(op => op.operation === 'deleteDownload'));
+  assert.deepEqual(changes.map(op => op.revision), ['1'.repeat(64), '2'.repeat(64)]);
+  assert.ok(changes.every(op => op.id === file.id && op.profileId === file.profileId));
+  assert.equal(await page.evaluate(() => window.transfers.length), 0);
   assert.deepEqual(errors, []);
 });
 

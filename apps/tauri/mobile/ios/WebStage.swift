@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import UIKit
 import WebKit
 import Security
@@ -15,7 +16,7 @@ struct WebStageRequest: Decodable {
     let kind, site: String?
     let extensionLabels: [String: String]?
     let hosts, ids: [String]?
-    let page, fileName: String?
+    let page, fileName, revision: String?
     let offset, expectedBytes, length: Int?
     let compiled: String?
     let initialization: String?
@@ -886,7 +887,9 @@ private func siteOrigin(_ url: URL?) -> String? {
             }
             let handle = try FileHandle(forReadingFrom: file)
             defer { try? handle.close() }
-            guard try handle.seekToEnd() == UInt64(size) else { throw NativePlaybackError("Download changed") }
+            guard try handle.seekToEnd() == UInt64(size), try fileRevision(file, handle) == request.revision else {
+                throw NativePlaybackError("Download changed")
+            }
             try handle.seek(toOffset: UInt64(offset))
             guard let data = try handle.read(upToCount: length), data.count == length else {
                 throw NativePlaybackError("Incomplete book")
@@ -896,10 +899,10 @@ private func siteOrigin(_ url: URL?) -> String? {
         case "downloadFiles":
             guard let ids = request.ids, ids.count <= 128 else { throw NativePlaybackError("Invalid download selection") }
             let items = ids.compactMap { id -> [String: Any]? in
-                guard let file = try? finished(profile: profile, id: id),
+                guard let file = try? finished(profile: profile, id: id), let version = try? fileRevision(file),
                       let values = try? file.resourceValues(forKeys: [.fileSizeKey]), let bytes = values.fileSize else { return nil }
                 let name = file.lastPathComponent
-                return ["id": id, "fileName": name, "receivedBytes": bytes,
+                return ["id": id, "fileName": name, "receivedBytes": bytes, "revision": version,
                         "playableInClient": Self.playable(name), "readableInClient": Self.readable(name)]
             }
             completion(.success(["items": items]))
@@ -909,6 +912,7 @@ private func siteOrigin(_ url: URL?) -> String? {
             return
         case "playDownload":
             let file = try finished(profile: profile, id: id)
+            guard try fileRevision(file) == request.revision else { throw NativePlaybackError("Download changed") }
             guard Self.playable(file.lastPathComponent) else { throw NativePlaybackError("Unsupported media") }
             try present("", bounds: nil)
             try play(file)
@@ -918,12 +922,28 @@ private func siteOrigin(_ url: URL?) -> String? {
             }
             if request.operation == "deleteDownload" {
                 let file = try finished(profile: profile, id: id)
+                guard try fileRevision(file) == request.revision else { throw NativePlaybackError("Download changed") }
                 try FileManager.default.removeItem(at: file)
             }
             transfers = transfers.filter { $0.value.id != id || $0.value.profile != profile }
         default: throw NativePlaybackError("Unknown web operation")
         }
         completion(.success([:]))
+    }
+
+    private func fileRevision(_ file: URL, _ handle: FileHandle? = nil) throws -> String {
+        var metadata = stat()
+        let result: Int32
+        if let handle {
+            result = fstat(handle.fileDescriptor, &metadata)
+        } else {
+            result = file.path.withCString { lstat($0, &metadata) }
+        }
+        guard result == 0 else { throw NativePlaybackError("Download unavailable") }
+        let modified = metadata.st_mtimespec, changed = metadata.st_ctimespec
+        let identity = "\(metadata.st_dev):\(metadata.st_ino):\(metadata.st_size):\(modified.tv_sec):\(modified.tv_nsec)"
+            + ":\(changed.tv_sec):\(changed.tv_nsec):\(file.lastPathComponent)"
+        return SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     private func directory(profile: String, id: String) throws -> URL {
