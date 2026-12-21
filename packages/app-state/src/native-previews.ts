@@ -1,4 +1,4 @@
-export interface NativePreviewSource {
+interface NativePreviewReader {
   revision: number;
   read(revision: number, request: string): Promise<string>;
 }
@@ -8,7 +8,7 @@ const maxFrames = 64;
 
 // The decoder owns the packet cache, the index and all network decisions.
 // Only keep a short history of already scaled images on the presentation side.
-export function nativePreviews({ revision, read }: NativePreviewSource) {
+export function nativePreviews({ revision, read }: NativePreviewReader) {
   const history = new Map<number, string>();
   let stop: (() => void) | undefined;
   function cancel() {

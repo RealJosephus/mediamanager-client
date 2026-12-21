@@ -1,5 +1,6 @@
 import { maximumPlaybackRate, playbackLevels, type LevelController, type PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { alignMusicDecoder } from '@mediamanager/app-state/music-playback';
+import { nativePreviews } from '@mediamanager/app-state/native-previews';
 import { mediaFailureCode, serverStreamFallback } from '@mediamanager/app-state/video';
 import { invoke } from '@tauri-apps/api/core';
 import { nativeRenditions, separateVideoRenditions } from '@mediamanager/app-state/renditions';
@@ -44,8 +45,8 @@ export interface NativePlaybackStatus extends TransportState {
   safeAreaPixels?: { top: number; right: number; bottom: number; left: number };
 }
 
-export function readNativePreview(revision: number, request: string) {
-  return invoke<string>('timeline_preview', { revision, request });
+export function openNativePreview(revision: number) {
+  return nativePreviews({ revision, read: (id, request) => invoke<string>('timeline_preview', { revision: id, request }) });
 }
 
 export async function readNativeStatistics(): Promise<PlaybackStatistics> {
@@ -348,7 +349,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       get nativePreview() {
         const revision = status.trackRevision;
         return revision && !movie.protectedContent && !movie.isLive && !movie.hasTimelinePreview
-          ? { revision, read: readNativePreview } : undefined;
+          ? { revision, open: openNativePreview } : undefined;
       },
       get filterTarget() { return filterTarget; },
       get shaderTarget() { return shaderTarget; },

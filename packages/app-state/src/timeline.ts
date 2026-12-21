@@ -2,12 +2,20 @@ import type { SegmentSettings, SourceChapter, SourceMediaSegment, SourceTimeline
 import type { message } from '@mediamanager/i18n';
 import { formatPlaybackTime } from '@mediamanager/host-core/player-osd';
 import { useEffect, useMemo, useReducer, useState } from 'react';
-import { nativePreviews, type NativePreviewSource } from './native-previews.ts';
-export type { NativePreviewSource } from './native-previews.ts';
+
+// The shared scrubber only sees a frame provider. Keep the command protocol
+// and its transport out of the isolated site player.
+export interface NativePreviewSource {
+  revision: number;
+  open(revision: number): {
+    hover(seconds: number, show: (image: string) => void): void;
+    cancel(): void;
+  };
+}
 
 export function useNativePreview(source: NativePreviewSource | undefined, target: number | undefined) {
-  const revision = source?.revision, read = source?.read;
-  const channel = useMemo(() => revision && read ? nativePreviews({ revision, read }) : undefined, [revision, read]);
+  const revision = source?.revision, open = source?.open;
+  const channel = useMemo(() => revision && open ? open(revision) : undefined, [revision, open]);
   const [frame, setFrame] = useState<{ owner: typeof channel; seconds: number; image: string }>();
   useEffect(() => {
     if (!channel || target === undefined) { setFrame(undefined); return; }

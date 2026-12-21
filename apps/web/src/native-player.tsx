@@ -15,7 +15,7 @@ import { PlayerIcon } from './icon';
 import { Brand } from './brand';
 import { StatisticsPanel } from './playback-statistics';
 import { browserQualityNetwork } from '@mediamanager/app-state/quality-preferences';
-import { nativeLibraryPlayback, nativeMaskSource, readNativePreview, readNativeStatistics, type NativePlaybackStatus } from './native-library-playback';
+import { nativeLibraryPlayback, nativeMaskSource, openNativePreview, readNativeStatistics, type NativePlaybackStatus } from './native-library-playback';
 import { openLibrarySource } from './library-source';
 import { leaveLocalStage, panelCommand, readPanelStatus } from './native-stage';
 import type { LibraryHost } from './library-host-port';
@@ -410,7 +410,7 @@ export function NativePlayerApp() {
       quality={media?.manifest && <NativeDirectQuality key={media.revision} manifest={media.manifest} revision={media.revision} clock={state} />}
       playback={{
         hide: keepControlsVisible ? wake : hide, levels, state, mediaId: state.trackRevision || state.documentRevision || state.title,
-        nativePreview: !audioOnly && state.trackRevision ? { revision: state.trackRevision, read: readNativePreview } : undefined,
+        nativePreview: !audioOnly && state.trackRevision ? { revision: state.trackRevision, open: openNativePreview } : undefined,
         onPip: !audioOnly && state.pictureInPictureAvailable ? () => void command('picture_in_picture') : undefined,
         immersive, onToggle: () => void toggle(), onSeek: seconds => void command('seek', { seconds }),
         onFull: () => void full(!immersive), onStop: () => void stopOrReturn(),

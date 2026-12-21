@@ -10,6 +10,7 @@ import { matchingTier } from '@mediamanager/app-state/quality-preferences';
 import { alignMusicDecoder, musicTrackClock, type MusicOutput } from '@mediamanager/app-state/music-playback';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
 import { useSegmentSkip, skipSegmentLabel } from '@mediamanager/app-state/timeline';
+import { nativePreviews } from '@mediamanager/app-state/native-previews';
 import { nativeRenditions, qualityMenu, retainVideoQuality, separateVideoRenditions, type Renditions } from '@mediamanager/app-state/renditions';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
@@ -605,8 +606,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
   }, [t, wakeOsd]);
 
   const canSeek = !!state && !network?.stream.isLive && canSeekMedia(network?.reposition ? { ...state, seekable: true } : state);
-  const readPreview = useCallback(async (revision: number, request: string) =>
-    surface.current?.timelinePreview(revision, request) ?? 'empty', []);
+  const openPreview = useCallback((revision: number) => nativePreviews({
+    revision, read: async (id, request) => surface.current?.timelinePreview(id, request) ?? 'empty',
+  }), []);
   const dispatchFilter = useCallback(async (revision: number, request: string) => {
     if (!surface.current) throw new Error('Playback surface unavailable');
     return surface.current.playbackFilter(revision, request);
@@ -822,7 +824,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
             time={state?.ended ? duration : rawTime} duration={duration} seekable={canSeek}
             back={back} forward={forward} preview={network?.stream.protectedContent || network?.hideChapters ? undefined : network?.timelinePreview}
             peek={previewTime} nativePreview={canSeek && !network?.hideChapters && !network?.stream.protectedContent
-              && !network?.timelinePreview && state?.trackRevision ? { revision: state.trackRevision, read: readPreview } : undefined}
+              && !network?.timelinePreview && state?.trackRevision ? { revision: state.trackRevision, open: openPreview } : undefined}
             chapters={network?.hideChapters ? undefined : network?.chapters?.length ? network.chapters : localChapters}
             down={transportAnchor} onFocusChange={setScrubbing} seek={seekTo} returnFocus={returnToPlay} />}
           levels={<Action overlay iconOnly icon="info" ref={attachStats} nextFocusUp={timeline} primary={statistics}

@@ -46,6 +46,7 @@
     "./video": "./src/video.ts",
     "./rewind-subtitles": "./src/rewind-subtitles.ts",
     "./track-delay": "./src/track-delay.ts",
+    "./native-previews": "./src/native-previews.ts",
     "./timeline": "./src/timeline.ts"
   },
   "peerDependencies": {
