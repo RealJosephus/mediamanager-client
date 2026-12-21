@@ -147,7 +147,10 @@ apply_patch "$work/mpv" "$tools_dir/patches/mpv-mkv-subtitle-seek.patch"
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-file-track-selection.patch"
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-playback-filter-probes.patch"
 apply_patch "$work/mpv" "$tools_dir/patches/mpv-foreground-mask.patch"
+apply_patch "$work/mpv" "$tools_dir/patches/mpv-timeline-preview.patch"
 cp "$root/apps/tauri/playback/mask/"mask-{config.h,player.c,player.h,gpu.c,gpu.h,vo.c,vo.h} "$work/mpv/video/out/"
+cp "$root/apps/tauri/playback/preview/"{mm-timeline.h,timeline-cache.inc} "$work/mpv/demux/"
+cp "$root/apps/tauri/playback/preview/"{timeline-player.c,timeline-block.h,timeline-decode.c,timeline-decode.h} "$work/mpv/player/"
 cp "$root/apps/tauri/ios/"{vo_avsamplebuffer.m,ImageSample.h} "$work/mpv/video/out/"
 build_meson mpv -Dauto_features=disabled -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dgl=disabled \
   -Dvulkan=enabled -Dmoltenvk=enabled -Dvideotoolbox-pl=enabled -Daudiounit=enabled -Drubberband=enabled

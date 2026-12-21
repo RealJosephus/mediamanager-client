@@ -6,7 +6,7 @@ work=$(cd "$1" && pwd)
 abi=$2
 source "$(dirname "$0")/android-toolchain.sh"
 patches=$(cd "$(dirname "$0")/patches" && pwd)
-for patch in "$patches"/ffmpeg-android-{drain,decoder-color,mvc}.patch "$patches/ffmpeg-dash-seek.patch"; do
+for patch in "$patches"/ffmpeg-{android-drain,android-decoder-color,android-mvc,dash-seek,http-preview}.patch; do
   if ! git -C "$work/ffmpeg" apply --reverse --check "$patch" 2>/dev/null; then
     git -C "$work/ffmpeg" apply "$patch"
   fi

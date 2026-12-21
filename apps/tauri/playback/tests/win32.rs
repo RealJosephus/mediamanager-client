@@ -99,6 +99,7 @@ fn embeds_d3d11_video_resizes_and_releases_the_hwnd() -> Result<(), Box<dyn std:
     let path = std::env::var("NATIVE_MEDIA_FIXTURE")?;
     let surface = Surface::new();
     let mut player = NativePlayer::attach(surface.handle(), true)?;
+    common::timeline::check(&mut player)?;
     player.open(&path)?;
     let green = |p: [u8; 3]| p[1] > 170 && p[0] < 60 && p[2] < 60;
     until(

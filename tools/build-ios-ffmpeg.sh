@@ -16,7 +16,7 @@ cxx=$(xcrun --sdk "$sdk" --find clang++)
 deps=()
 if [[ ${3:-} == --with-player-libraries ]]; then
   patches=$(cd "$(dirname "$0")/patches" && pwd)
-  for patch in "$patches"/ffmpeg-{ios-rubberband-libcxx,dash-seek}.patch; do
+  for patch in "$patches"/ffmpeg-{ios-rubberband-libcxx,dash-seek,http-preview}.patch; do
     if ! git -C "$work/ffmpeg" apply --reverse --check "$patch" 2>/dev/null; then
       git -C "$work/ffmpeg" apply "$patch"
     fi

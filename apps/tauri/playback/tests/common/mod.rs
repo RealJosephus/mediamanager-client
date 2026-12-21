@@ -1,5 +1,7 @@
 use mediamanager_native_playback::NativePlayer;
 
+pub mod timeline;
+
 // The landscape portrait occupies the left of the original frame and the right after the cut.
 pub fn check_foreground_movie<S>(
     player: &mut NativePlayer<S>,

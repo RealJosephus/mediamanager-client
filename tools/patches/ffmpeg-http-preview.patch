@@ -1,0 +1,70 @@
+diff --git a/libavformat/http.c b/libavformat/http.c
+--- a/libavformat/http.c
++++ b/libavformat/http.c
+@@ -79,6 +79,8 @@
+     uint64_t chunksize;
+     int chunkend;
+     uint64_t off, end_off, filesize, range_end;
++    int64_t preview_size;
++    uint64_t preview_start;
+     char *uri;
+     char *location;
+     HTTPAuthState auth_state;
+@@ -192,6 +194,7 @@
+     { "location", "The actual location of the data received", OFFSET(location), AV_OPT_TYPE_STRING, { .str = NULL }, 0, 0, D | E },
+     { "offset", "initial byte offset", OFFSET(off), AV_OPT_TYPE_INT64, { .i64 = 0 }, 0, INT64_MAX, D },
+     { "end_offset", "try to limit the request to bytes preceding this offset", OFFSET(end_off), AV_OPT_TYPE_INT64, { .i64 = 0 }, 0, INT64_MAX, D },
++    { "mm_preview_size", "require one exact timeline range of a known file", OFFSET(preview_size), AV_OPT_TYPE_INT64, { .i64 = 0 }, 0, INT64_MAX, D },
+     { "method", "Override the HTTP method or set the expected HTTP method from a client", OFFSET(method), AV_OPT_TYPE_STRING, { .str = NULL }, 0, 0, D | E },
+     { "reconnect", "auto reconnect after disconnect before EOF", OFFSET(reconnect), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, D },
+     { "reconnect_at_eof", "auto reconnect at EOF", OFFSET(reconnect_at_eof), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, D },
+@@ -1379,6 +1382,27 @@
+         p++;
+         while (av_isspace(*p))
+             p++;
++        // A preview consumes a single byte window. Refuse representation
++        // changes before reading the body and never retry as a full download.
++        if (s->preview_size) {
++            char expected[96];
++            if (!av_strcasecmp(tag, "Content-Range")) {
++                snprintf(expected, sizeof(expected), "bytes %"PRIu64"-%"PRIu64"/%"PRId64,
++                         s->preview_start, s->end_off - 1, s->preview_size);
++                if (s->filesize_from_content_range != UINT64_MAX || strcmp(p, expected))
++                    return AVERROR_INVALIDDATA;
++            } else if (!av_strcasecmp(tag, "Content-Length")) {
++                snprintf(expected, sizeof(expected), "%"PRIu64, s->end_off - s->preview_start);
++                if (s->filesize != UINT64_MAX || s->chunksize != UINT64_MAX || strcmp(p, expected))
++                    return AVERROR_INVALIDDATA;
++            } else if ((!av_strcasecmp(tag, "Transfer-Encoding") &&
++                        (s->filesize != UINT64_MAX || s->chunksize != UINT64_MAX ||
++                         av_strcasecmp(p, "chunked"))) ||
++                       (!av_strcasecmp(tag, "Content-Encoding") && av_strcasecmp(p, "identity")) ||
++                       (!av_strcasecmp(tag, "Content-Type") && !av_strncasecmp(p, "multipart/", 10))) {
++                return AVERROR_INVALIDDATA;
++            }
++        }
+         if (!av_strcasecmp(tag, "Location")) {
+             if ((ret = parse_location(s, p)) < 0)
+                 return ret;
+@@ -1778,6 +1802,7 @@
+     s->buf_ptr          = s->buffer;
+     s->buf_end          = s->buffer;
+     s->line_count       = 0;
++    s->preview_start    = off;
+     s->off              = 0;
+     s->icy_data_read    = 0;
+     s->filesize         = UINT64_MAX;
+@@ -1807,6 +1832,13 @@
+     s->nb_requests++;
+     s->sum_latency += latency;
+     s->max_latency = FFMAX(s->max_latency, latency);
++
++    if (s->preview_size &&
++        (s->http_code != 206 || s->new_location || s->off != off ||
++         s->range_end != s->end_off || s->filesize_from_content_range != (uint64_t)s->preview_size)) {
++        err = AVERROR_INVALIDDATA;
++        goto done;
++    }
+ 
+     if (s->new_location)
+         s->off = off;

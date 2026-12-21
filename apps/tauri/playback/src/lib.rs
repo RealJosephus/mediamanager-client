@@ -13,6 +13,7 @@ mod music_queue;
 mod playback_filters;
 mod renditions;
 mod shaders;
+mod timeline;
 pub use levels::PlaybackLevels;
 pub use playback_filters::FilterKind;
 pub use renditions::Manifest;
@@ -28,6 +29,7 @@ struct PausedPicture {
 pub struct NativePlayer<S> {
     core: NonNull<mpv::mpv_handle>,
     track_revision: Cell<u64>,
+    previews: RefCell<timeline::Previews>,
     paused_audio_seek: Cell<Option<f64>>,
     paused_picture: Cell<Option<PausedPicture>>,
     playlist_entry: Cell<i64>,
@@ -342,6 +344,7 @@ impl<S> NativePlayer<S> {
         let player = Self {
             core,
             track_revision: Cell::new(0),
+            previews: RefCell::default(),
             paused_audio_seek: Cell::new(None),
             paused_picture: Cell::new(None),
             playlist_entry: Cell::new(-1),
@@ -1108,6 +1111,7 @@ impl<S> NativePlayer<S> {
     fn set_track_revision(&self, next: u64) {
         let previous = self.track_revision.replace(next);
         if previous != next {
+            self.reset_previews();
             self.paused_audio_seek.set(None);
             self.paused_picture.set(None);
             *self.filters.borrow_mut() = Default::default();
@@ -1133,6 +1137,10 @@ impl<S> NativePlayer<S> {
             }
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             self.read_shader_adapter(event);
+            if event.event_id == mpv::mpv_event_id_MPV_EVENT_COMMAND_REPLY {
+                self.read_preview(event);
+                continue;
+            }
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_LOG_MESSAGE
                 && self.track_revision.get() == 0
             {

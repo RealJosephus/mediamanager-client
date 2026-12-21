@@ -1,0 +1,146 @@
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -170,6 +170,8 @@
+     'player/audio.c',
+     'player/client.c',
+     'player/command.c',
++    'player/timeline-player.c',
++    'player/timeline-decode.c',
+     'player/configfiles.c',
+     'player/discnav.c',
+     'player/external_files.c',
+diff --git a/player/command.c b/player/command.c
+--- a/player/command.c
++++ b/player/command.c
+@@ -46,6 +46,7 @@
+ #include "common/stats.h"
+ #include "filters/f_decoder_wrapper.h"
+ #include "command.h"
++#include "demux/mm-timeline.h"
+ #include "osdep/als.h"
+ #include "osdep/threads.h"
+ #include "osdep/timer.h"
+@@ -7628,6 +7629,17 @@
+ 
+ const struct mp_cmd_def mp_cmds[] = {
+     { "ignore", cmd_ignore, .is_ignore = true, .is_noisy = true, },
++
++    { "timeline-preview", cmd_timeline_preview, {
++            {"playlist-entry-id", OPT_INT64(v.i64)},
++            {"seconds", OPT_DOUBLE(v.d)},
++            {"probe", OPT_BOOL(v.b)},
++        },
++        .spawn_thread = true,
++        .can_abort = true,
++        .abort_on_playback_end = true,
++        .is_noisy = true,
++    },
+ 
+     { "seek", cmd_seek,
+         {
+diff --git a/demux/demux.c b/demux/demux.c
+--- a/demux/demux.c
++++ b/demux/demux.c
+@@ -30,6 +30,7 @@
+ #include "cache.h"
+ #include "config.h"
+ #include "options/m_config.h"
++#include "options/options.h"
+ #include "options/m_option.h"
+ #include "mpv_talloc.h"
+ #include "common/av_common.h"
+@@ -46,6 +47,7 @@
+ #include "demux.h"
+ #include "packet_pool.h"
+ #include "timeline.h"
++#include "mm-timeline.h"
+ #include "stheader.h"
+ #include "cue.h"
+ 
+@@ -163,6 +165,7 @@
+ };
+ 
+ struct demux_internal {
++    struct timeline_cache timeline;
+     struct mp_log *log;
+     struct mpv_global *global;
+     struct demux_packet_pool *packet_pool;
+@@ -474,6 +477,8 @@
+ static MP_THREAD_VOID demux_thread(void *pctx);
+ static void update_cache(struct demux_internal *in);
+ static void add_packet_locked(struct sh_stream *stream, demux_packet_t *dp);
++static void preview_remember(struct demux_internal *in, struct sh_stream *stream,
++                             struct demux_packet *packet);
+ static struct demux_packet *advance_reader_head(struct demux_stream *ds);
+ static bool queue_seek(struct demux_internal *in, double seek_pts, int flags,
+                        bool clear_back_state);
+@@ -2207,6 +2212,7 @@
+     }
+ 
+     record_packet(in, dp);
++    preview_remember(in, stream, dp);
+ 
+     if (in->cache && in->d_user->opts->disk_cache && !dp->is_wrapped_avframe) {
+         int64_t pos = demux_cache_write(in->cache, dp);
+@@ -3602,6 +3608,10 @@
+     mp_mutex_init(&in->lock);
+     mp_cond_init(&in->wakeup);
+ 
++    struct MPOpts *preview_opts = mp_get_config_group(NULL, global, &mp_opt_root);
++    in->timeline.disabled = preview_opts->foreground_mask_protected;
++    talloc_free(preview_opts);
++
+     *in->d_thread = *demuxer;
+ 
+     in->d_thread->metadata = talloc_zero(in->d_thread, struct mp_tags);
+@@ -3964,6 +3974,8 @@
+     return res;
+ }
+ 
++#include "timeline-cache.inc"
++
+ // Adjust the seek target to the found video key frames. Otherwise the
+ // video will undershoot the seek target, while audio will be closer to it.
+ // The player frontend will play the additional video without audio, so
+diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
+--- a/demux/demux_mkv.c
++++ b/demux/demux_mkv.c
+@@ -62,6 +62,7 @@
+ #include "ebml.h"
+ #include "matroska.h"
+ #include "codec_tags.h"
++#include "mm-timeline.h"
+ 
+ #include "common/msg.h"
+ 
+@@ -171,12 +172,6 @@
+     bstr hvce;
+     struct mp_dovi_split *dovi_split;
+ } mkv_track_t;
+-
+-typedef struct mkv_index {
+-    int tnum;
+-    int64_t timecode, duration;
+-    uint64_t filepos; // position of the cluster which contains the packet
+-} mkv_index_t;
+ 
+ struct block_info {
+     uint64_t duration;
+@@ -1127,6 +1122,8 @@
+             uint64_t pos = mkv_d->segment_start + trackpos->cue_cluster_position;
+             cue_index_add(demuxer, trackpos->cue_track, pos,
+                           time, trackpos->cue_duration);
++            mkv_d->indexes[mkv_d->num_indexes - 1].relative =
++                trackpos->n_cue_relative_position ? trackpos->cue_relative_position : UINT64_MAX;
+             mkv_d->index_has_durations |= trackpos->n_cue_duration > 0;
+             MP_TRACE(demuxer, "|+ found cue point for track %"PRIu64": "
+                      "timecode %"PRIu64", filepos: %"PRIu64" "
+@@ -1138,6 +1135,7 @@
+ 
+     // Do not attempt to create index on the fly.
+     mkv_d->index_complete = true;
++    timeline_publish_cues(demuxer, mkv_d->indexes, mkv_d->num_indexes, mkv_d->tc_scale);
+ 
+ done:
+     if (!mkv_d->index_complete)

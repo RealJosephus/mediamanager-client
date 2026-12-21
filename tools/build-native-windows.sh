@@ -15,6 +15,7 @@ apply_patch() {
   fi
 }
 apply_patch "$work/ffmpeg" "$patches/ffmpeg-dash-seek.patch"
+apply_patch "$work/ffmpeg" "$patches/ffmpeg-http-preview.patch"
 (
   cd "$work/build-ffmpeg"
   "$work/ffmpeg/configure" --prefix="$prefix" --target-os=mingw32 --disable-static --enable-shared \
@@ -29,7 +30,10 @@ apply_patch "$work/mpv" "$patches/mpv-mkv-subtitle-seek.patch"
 apply_patch "$work/mpv" "$patches/mpv-file-track-selection.patch"
 apply_patch "$work/mpv" "$patches/mpv-playback-filter-probes.patch"
 apply_patch "$work/mpv" "$patches/mpv-foreground-mask.patch"
+apply_patch "$work/mpv" "$patches/mpv-timeline-preview.patch"
 cp "$(dirname "$patches")/../apps/tauri/playback/mask/"mask-{config.h,player.c,player.h,gpu.c,gpu.h,vo.c,vo.h} "$work/mpv/video/out/"
+cp "$(dirname "$patches")/../apps/tauri/playback/preview/"{mm-timeline.h,timeline-cache.inc} "$work/mpv/demux/"
+cp "$(dirname "$patches")/../apps/tauri/playback/preview/"{timeline-player.c,timeline-block.h,timeline-decode.c,timeline-decode.h} "$work/mpv/player/"
 meson setup "$work/build-mpv" "$work/mpv" --prefix "$(cygpath -m "$prefix")" --buildtype release --libdir lib \
   --wrap-mode nodownload -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dd3d11=enabled -Drubberband=enabled
 meson compile -C "$work/build-mpv" -j 4

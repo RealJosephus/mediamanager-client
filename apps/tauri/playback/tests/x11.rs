@@ -685,6 +685,7 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
     connection.flush()?;
     let surface = Surface { connection, id };
     let mut player = NativePlayer::attach(surface.handle(), true)?;
+    common::timeline::check(&mut player)?;
     let green = |p: &[u8]| p.len() >= 3 && p[1] > 160 && p[0] < 60 && p[2] < 60;
     let black = |p: &[u8]| p.len() >= 3 && p[..3].iter().all(|v| *v < 20);
     for _ in 0..2 {
