@@ -66,6 +66,7 @@ for (const index of [1, 2]) {
   }
 }
 assert.ok(requests.some(r => r.path === 'vod/movie.m3u8' && r.session === recorded[1].session));
+assert.ok(!requests.some(r => r.path.startsWith('captions/')), 'Searching subtitles must not fetch unselected files');
 assert.ok(requests.some(r => r.path === 'LiveTv/Recordings' && !r.active && requests.indexOf(r) > requests.indexOf(recorded[2])));
 const browse = requests.filter(r => /\/Items\/Resume$/.test(r.path) && r.type === 'Video');
 const works = requests.filter(r => /\/Items$/.test(r.path) && (r.type === 'Movie' || r.type === 'Series'));

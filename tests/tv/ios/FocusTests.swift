@@ -280,6 +280,22 @@ final class FocusTests: XCTestCase {
         selectButton("Audio and subtitles")
         selectButton("Commentary · French", type: .any)
         selectButton("Off", type: .any)
+        selectButton("Search · Subtitle track", type: .textField)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+        app.typeText("12")
+        remote.press(.menu)
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 8), .completed, app.debugDescription)
+        func row(_ label: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+        }
+        XCTAssertTrue(row("Clear search").waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(row("Director 12").exists, app.debugDescription)
+        XCTAssertFalse(row("Director 5").exists, app.debugDescription)
+        XCTAssertFalse(row("Off").exists, app.debugDescription)
+        remote.press(.menu)
+        selectButton("Audio and subtitles")
+        XCTAssertTrue(row("Off").waitForExistence(timeout: 8), app.debugDescription)
         remote.press(.menu)
         selectButton("Quality")
         selectButton("360p · 720 kbps", type: .any)

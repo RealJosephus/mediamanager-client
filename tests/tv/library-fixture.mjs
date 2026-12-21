@@ -33,6 +33,10 @@ const channel = { Id: '8'.repeat(32), Name: 'Studio TV', Number: '7' };
 const recording = { Id: 'a'.repeat(32), Name: 'Studio replay', Type: 'Episode', ChannelName: channel.Name,
   RunTimeTicks: 600_000_000, UserData: { PlaybackPositionTicks: 320_000_000 } };
 const recordedEdition = 'Studio-Mix-A';
+const translations = Array.from({ length: 8 }, (_, offset) => ({
+  Type: 'Subtitle', Index: 5 + offset, Codec: 'srt', IsExternal: true, DeliveryMethod: 'External',
+  Title: 'Director ' + (5 + offset), DeliveryUrl: '/captions/' + (5 + offset) + '.srt?ApiKey=' + token,
+}));
 const program = { Id: '9'.repeat(32), Name: 'Studio broadcast', ChannelId: channel.Id,
   StartDate: new Date(Date.now() - 1800_000).toISOString(), EndDate: new Date(Date.now() + 3600_000).toISOString() };
 const [playlistHeader, ...segments] = (await readFile(join(media, 'live.m3u8'), 'utf8')).replaceAll('\r\n', '\n').split('#EXTINF:');
@@ -63,6 +67,15 @@ const server = createServer(async (req, res) => {
     return res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
   };
   const query = url.searchParams;
+  const caption = /^captions\/([5-9]|1[0-2])\.srt$/.exec(path)?.[1];
+  if (caption) {
+    if (query.get('ApiKey') !== token) return json(401, {});
+    if (req.method !== 'GET' && req.method !== 'HEAD') return json(405, {});
+    const text = '1\n00:00:01,000 --> 00:00:03,000\nDirector ' + caption + '\n\n';
+    record();
+    return res.writeHead(200, { 'Content-Type': 'application/x-subrip', 'Content-Length': Buffer.byteLength(text) })
+      .end(req.method === 'GET' ? text : undefined);
+  }
   if (path.startsWith('api/v1/tv-local/api/v2/')) {
     if (req.headers.authorization || req.headers.cookie) return json(403, {});
     record();
@@ -202,7 +215,8 @@ const server = createServer(async (req, res) => {
         TranscodeReasons: ['ContainerBitrateExceedsLimit'] } : {}),
       MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' },
         { Type: 'Audio', Index: 1, Codec: 'flac' }, { Type: 'Audio', Index: 2, Codec: 'flac' },
-        { Type: 'Subtitle', Index: 3, Codec: 'ass' }, { Type: 'Subtitle', Index: 4, Codec: 'ass' }],
+        { Type: 'Subtitle', Index: 3, Codec: 'ass' }, { Type: 'Subtitle', Index: 4, Codec: 'ass' },
+        ...(recorded ? translations : [])],
     }] });
   }
   const track = [...tracks, spoken].find(track => path === `Items/${track.Id}/PlaybackInfo`);

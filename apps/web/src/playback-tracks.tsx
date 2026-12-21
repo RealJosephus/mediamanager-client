@@ -1,5 +1,6 @@
 import { delayLimitMs, useTrackDelay } from '@mediamanager/app-state/track-delay';
 import type { TrackLabel } from '@mediamanager/app-state/video';
+import { trackMenuOptions } from '@mediamanager/app-state/choice-search';
 import { mediaLanguageName, mediaLanguageTitle, mediaTrackLabel, orderMediaTracks } from '@mediamanager/i18n';
 import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
 import { audioTrackLabel, type FilePlayback } from './file-player';
@@ -24,19 +25,6 @@ export function TrackDelayField({ subtitle, value, write, changed }: {
 type SelectTrack = (change: () => Promise<void>) => void;
 
 type TrackChoice = ChoiceOption<number> & Pick<TrackLabel, 'shared' | 'note'> & { language?: string | null; title?: string | null };
-
-/** Automatic and Off are commands, not tracks. Keep them out of the threshold and format comparison. */
-export function trackMenuOptions(choices: readonly TrackChoice[], tracks: readonly TrackChoice[]) {
-  if (tracks.length < 10) return { choices };
-  const common = tracks[0]?.shared;
-  const panelHint = common && tracks.every(row => row.shared === common) ? common : undefined;
-  return {
-    panelHint,
-    choices: panelHint ? choices.map(row => row.shared ? { ...row, subtitle: row.note } : row) : choices,
-    searchKeywords: (row: TrackChoice) =>
-      [row.language, row.title, row.shared, mediaLanguageName(row.language, 'en')].filter(Boolean).join(' '),
-  };
-}
 
 export function PlaybackTrackMenu({ kind, tracks, value, disabled, off = -1, onChange }: {
   kind: 'audio' | 'subtitle'; tracks: readonly TrackChoice[]; value?: number; disabled?: boolean;

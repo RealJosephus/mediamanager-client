@@ -100,6 +100,13 @@ export function mediaLanguageName(value: unknown, locale = i18n.resolvedLanguage
   return languageDisplayName(value, locale);
 }
 
+/** Search by native name as well as by the language selected for the interface. */
+export function mediaLanguageEndonym(value?: string | null) {
+  const locale = value && parseMediaLanguage(value)?.language;
+  if (!locale || !/^[a-z]{2,3}$/.test(locale)) return;
+  return languageDisplayName(value, locale);
+}
+
 // Some servers supply a generic ISO code and put the script or region in the title.
 const trackVariants = [
   ['zh-Hans', /^(?:Chinese Simplified|Simplified(?: Chinese)?|(?:简体|簡體)(?:中文)?)$/i],

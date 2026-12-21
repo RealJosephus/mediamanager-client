@@ -1,6 +1,7 @@
 import { compactHeight, dialogHeight, observeViewport, visibleHeight } from './window-appearance';
 import { breakpoints, type IconName } from '@mediamanager/design-tokens';
 import { useMessages } from '@mediamanager/i18n/react';
+import { searchChoices } from '@mediamanager/app-state/choice-search';
 import {
   Fragment, useId, useLayoutEffect, useRef, useState,
   type ComponentProps, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
@@ -349,10 +350,6 @@ function usePanelPlacement(dialog: RefObject<HTMLDialogElement | null>, trigger:
   }, [dialog, trigger, touch, searchable]);
 }
 
-function foldChoice(text: string) {
-  return text.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
-}
-
 function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }: {
   source: MenuProps<T> & Selection<T>; id: string; trigger: RefObject<HTMLButtonElement | null>;
   opening: Opening; dismiss(): void;
@@ -362,13 +359,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
   const searchable = !!searchKeywords;
   const field = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
-  const terms = foldChoice(query).trim().split(/\s+/).filter(Boolean);
-  const results = terms.length && searchKeywords ? choices.filter(item => {
-    const text = foldChoice([item.label, item.subtitle, searchKeywords(item)].join(' '));
-    // A track number starting with 2 should not match recording 12.
-    return terms.every(term => /^\d+$/.test(term)
-      ? text.match(/\d+/g)?.some(number => number.startsWith(term)) : text.includes(term));
-  }) : choices;
+  const { results, searching } = searchChoices(choices, query, searchKeywords);
   const [draft, setDraft] = useState<readonly T[]>(() => source.multiple ? source.value : []);
   const search = useRef({ text: '', time: 0 });
   const enabled = results.filter(item => !item.disabled);
@@ -477,7 +468,7 @@ function ChoicePanel<T extends Value>({ source, id, trigger, opening, dismiss }:
           event.preventDefault(); event.stopPropagation();
           const rows = list.current?.querySelectorAll<HTMLButtonElement>('button:enabled');
           if (!rows?.length) return;
-          if (event.key === 'Enter' && terms.length && rows.length === 1) choose(enabled[0]!.value);
+          if (event.key === 'Enter' && searching && rows.length === 1) choose(enabled[0]!.value);
           else rows[event.key === 'ArrowUp' ? rows.length - 1 : 0]?.focus();
         }} />
     </div>}

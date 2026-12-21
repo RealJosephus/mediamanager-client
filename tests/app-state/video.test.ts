@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { accountChoices, sourceAlias, sourceBadge, sourceLabels, sourceNames, sourceRemovalReview } from '../../packages/app-state/src/accounts.ts';
 import test from 'node:test';
+import { searchChoices, trackMenuOptions } from '../../packages/app-state/src/choice-search.ts';
 import { audioTrackLabels, describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n, message } from '../../packages/i18n/src/index.ts';
 import { listMemberCaption } from '../../packages/app-state/src/playlists.ts';
@@ -142,6 +143,36 @@ test('technical details localize ISO languages while keeping track names and tra
     ['MKV · HEVC', '3840 × 2160', '2,5 Mbps', 'Begrenzt']);
   assert.equal(diagnosticValue('color', 'bt.2020'), 'bt.2020');
   assert.equal(diagnosticValue('delivery', 'client-proxy'), 'Externer Proxy · client-proxy');
+});
+
+test('only actual tracks unlock search, with localized names, titles, native digits and full format metadata', async t => {
+  const original = i18n.language;
+  t.after(async () => { await i18n.changeLanguage(original); });
+  await applyLocaleEnvironment({ uiLocale: 'zh-CN' });
+  const tracks = Array.from({ length: 10 }, (_, n) => ({
+    kind: 'subtitle' as const, index: n + 3, title: 'Narrátion ' + (n + 3),
+    language: n === 9 ? 'ger' : 'fre', codec: n === 9 ? 'subrip' : 'srt', default: n === 9,
+  }));
+  const small = mediaTrackGroups(tracks.slice(1))[0]!;
+  assert.equal(small.choices.length, 11);
+  assert.equal(trackMenuOptions(small.choices, small.rows).searchKeywords, undefined);
+  const group = mediaTrackGroups(tracks)[0]!;
+  const menu = trackMenuOptions(group.choices, group.rows);
+  assert.equal(menu.panelHint, 'SRT');
+  assert.equal(displayTrack(menu.choices.find(row => row.value === 12)!), 'Narrátion 12 · 德语 · 默认');
+  const hits = (query: string) => searchChoices(menu.choices, query, menu.searchKeywords).results.map(row => row.value);
+  for (const query of ['Narration １２', 'ger ١٢', 'German SRT', '德语 ۱۲', '默认']) assert.deepEqual(hits(query), [12], query);
+  assert.deepEqual(hits('2'), []);
+  assert.deepEqual(hits('français 3'), [3]);
+  assert.deepEqual(hits('French 3'), [3]);
+  assert.equal(searchChoices(menu.choices, '  ', menu.searchKeywords).searching, false);
+  assert.equal(searchChoices(menu.choices, '3').results, menu.choices);
+  const unknown = mediaTrackGroups(tracks.map(track => ({ ...track, language: 'ger', codec: undefined })))[0]!;
+  assert.equal(trackMenuOptions(unknown.choices, unknown.rows).panelHint, undefined);
+  const surround = mediaTrackGroups(tracks.map(track => ({ ...track, kind: 'audio', codec: 'aac', channels: 6 })))[0]!;
+  assert.equal(trackMenuOptions(surround.choices, surround.rows).panelHint, 'AAC · 6 声道');
+  const partial = mediaTrackGroups(tracks.map(track => ({ ...track, kind: 'audio', codec: 'aac' })))[0]!;
+  assert.equal(trackMenuOptions(partial.choices, partial.rows).panelHint, undefined);
 });
 
 test('track labels localize server defaults without losing named editions', async t => {

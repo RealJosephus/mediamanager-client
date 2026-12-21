@@ -14,6 +14,7 @@ import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, M
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { Action, NavigationAction, PanelHeading, focusBounds } from './Action';
 import { TVChoices } from './PluginFields';
+import { trackMenuOptions } from '@mediamanager/app-state/choice-search';
 import { Icon } from './Icon';
 import { styles } from './TVCard';
 import type { openLibrary } from './library';
@@ -326,9 +327,12 @@ function Controls({ props, inline, values, choose }: {
         if (kind === 'audio' && rows.length === 1) return <Text className="text-ink text-lg" key={kind}>
           {displayTrack(rows[0]!)}
         </Text>;
-        return <TVChoices key={kind} label={t(kind === 'audio' ? 'player:audioTrack' : 'player:subtitles')}
+        const menu = trackMenuOptions(choices, rows);
+        const search = menu.searchKeywords && { panelHint: menu.panelHint,
+          keywords: new Map(choices.map(row => [String(row.value), menu.searchKeywords!(row)])) };
+        return <TVChoices key={kind + '/' + version?.id} label={t(kind === 'audio' ? 'player:audioTrack' : 'player:subtitles')}
           disabled={busy} selected={[String(values[kind] ?? -2)]}
-          choices={choices.map(row => ({ value: String(row.value), label: displayTrack(row) }))}
+          search={search} choices={menu.choices.map(row => ({ value: String(row.value), label: displayTrack(row) }))}
           choose={id => choose({ [kind]: id === '-2' ? undefined : Number(id) })} />;
       })}
       {!movie.missing && movie.positionKnown === false && <Text className="text-secondary text-lg">{t('library:progressUnknown')}</Text>}

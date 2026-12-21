@@ -10,7 +10,7 @@ import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { TVPlaylists } from './TVPlaylists';
 import { discoveryWork, firstSeasonId, followingEpisode, hasWatchHistory, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
-  episodeHeading, mediaHeading, subtitleTrackLabels, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
+  editionFor, episodeHeading, mediaHeading, subtitleTrackLabels, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, WorkPanel, type TVWork, type VideoIssue } from './TVVideoDetail';
 import { catalogWork } from '@mediamanager/app-state/catalog';
 import { appendEntries, cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
@@ -593,6 +593,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           });
         },
         playbackSettings: target.playbackSettings, subtitleLabels: subtitleTrackLabels(target, stream),
+        edition: stream.mediaSourceId === target.versionId ? editionFor(target) : undefined,
         segments: stream.mediaSourceId === target.versionId ? target.segments : undefined,
         hideChapters: !!target.spoilerHidden,
         chapters: stream.mediaSourceId === target.versionId && !target.spoilerHidden ? target.chapters : undefined,

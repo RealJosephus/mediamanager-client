@@ -2,6 +2,8 @@ import { rateSteps, usePlaybackLevels, type LevelController } from '@mediamanage
 import { audioPanels, OsdMenuButtons, playerPanels, type OsdActions } from '@mediamanager/app-state/player-controls';
 import { qualityLabel } from '@mediamanager/app-state/renditions';
 import { audioTrackLabels, displayTrack, type TrackLabel } from '@mediamanager/app-state/video';
+import { trackMenuOptions } from '@mediamanager/app-state/choice-search';
+import { ChoiceResults } from './ChoiceResults';
 import { delayLimitMs, useTrackDelay, type TrackDelays } from '@mediamanager/app-state/track-delay';
 import { i18n, mediaLanguageName, mediaTrackLabel, orderMediaTracks } from '@mediamanager/i18n';
 import { chapterIndexAt, chapterOption } from '@mediamanager/app-state/timeline';
@@ -12,7 +14,7 @@ import { Text } from './LocalizedText';
 import { FlatList, ScrollView, StyleSheet, View } from 'react-native';
 import { PlaybackDelay } from './PlaybackDelay';
 import { Modal, type FocusButton } from './LocalizedModal';
-import type { PlaybackTrack, PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
+import type { PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
 import { sleepLabel, sleepPresets, type SleepPreset } from '@mediamanager/app-state/music';
 import type { SourceChapter, QualityOption, SourceAudioTrack, SourceExternalSubtitle } from '@mediamanager/plugin-sdk';
 import { Action, PanelHeading, actionListContent } from './Action';
@@ -60,7 +62,24 @@ function TrackDelay({ kind, revision, surface, delays }: {
 
 type Menu = 'tracks' | 'chapters' | 'quality' | 'sleep' | 'levels';
 
-export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, delays, expectTracks, temporary, manualSubtitle, bookChapters, onChapters, timeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles, stream, subtitleLabels }: {
+type TrackRow = Omit<TrackLabel, 'title' | 'language'> & {
+  title?: string | null; language?: string | null; key: string; selected: boolean; press(): void;
+};
+
+function TrackRows({ kind, rows, off }: { kind: TrackKind; rows: TrackRow[]; off?: TrackRow }) {
+  const t = useMessages(), label = t(kind === 'audio' ? 'player:audioTrack' : 'player:subtitleTrack');
+  const sorted = orderMediaTracks(rows, kind, deviceTrackPreferences());
+  const menu = trackMenuOptions(off ? [off, ...sorted] : sorted, rows);
+  return <>
+    <Text accessibilityRole="header" className="text-osd text-lg">{label}</Text>
+    <ChoiceResults<TrackRow> overlay label={label} {...menu}>
+      {(items, first) => items.map((item, index) => <Action key={item.key} overlay ref={index === 0 ? first : undefined}
+        label={displayTrack(item)} checked={item.selected} press={item.press} />)}
+    </ChoiceResults>
+  </>;
+}
+
+export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, delays, expectTracks, temporary, manualSubtitle, bookChapters, onChapters, timeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles, stream, edition, subtitleLabels }: {
   children?(actions: OsdActions): ReactNode;
   audioOnly?: boolean;
   sleep?: SleepMenu;
@@ -83,6 +102,7 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
   external?: readonly SourceExternalSubtitle[];
   attachedSubtitles?: ReadonlyMap<number, number>;
   stream?: import('@mediamanager/plugin-sdk').SourcePreparedStream;
+  edition?: import('@mediamanager/plugin-sdk').SourceMediaVersion;
   subtitleLabels?: ReadonlyMap<number, TrackLabel>;
   loadExternal?: (revision: number, entry: SourceExternalSubtitle) => Promise<number>;
 }) {
@@ -168,15 +188,16 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
   useLayoutEffect(() => { onOpenChange?.(open !== null); }, [open, onOpenChange]);
 
   const locale = i18n.resolvedLanguage ?? i18n.language;
-  const audioLabels = useMemo(() => audioTrackLabels(stream?.audioTracks ?? []), [stream, locale]);
+  const audioLabels = useMemo(() => audioTrackLabels(stream?.audioTracks ?? [],
+    edition?.id === stream?.mediaSourceId ? edition : undefined), [stream, edition, locale]);
   const labelled = useMemo(() => {
     const captions = new Map<number, TrackLabel>();
-    const names = new Map<number, string>();
+    const names = new Map<number, TrackLabel>();
     if (stream && list) {
       const { audio, subtitle } = sourceTracks(list, stream, attachedSubtitles ?? new Map());
       for (const [index, row] of audioLabels) {
         const id = audio.id(index);
-        if (id !== undefined) names.set(id, row.label);
+        if (id !== undefined) names.set(id, row);
       }
       for (const [index, row] of subtitleLabels ?? []) {
         const id = subtitle.id(index);
@@ -184,12 +205,10 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
       }
     }
     return (list?.tracks ?? []).map(track => {
-      const name = track.kind === 'audio' && names.get(track.id);
-      if (name) return { ...track, label: name };
+      const row = (track.kind === 'audio' ? names : captions).get(track.id);
+      if (row) return { ...track, ...row, language: row.language ?? track.language, title: row.title ?? track.title };
       let language = mediaLanguageName(track.language);
       if (language && language === track.language?.trim()) language = systemNames?.displayLanguage(language, locale) || language;
-      const row = track.kind === 'subtitle' && captions.get(track.id);
-      if (row) return { ...track, language: row.language ?? track.language, title: row.title ?? track.title, label: displayTrack(row) };
       return { ...track, label: mediaTrackLabel(track, track.id, language) };
     });
   }, [list, locale, audioLabels, subtitleLabels, stream, attachedSubtitles]);
@@ -226,21 +245,32 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
   if (!children && !Object.values(visible).some(Boolean) && !open) return null;
   const active = open === 'chapters' && chapterTime !== undefined ? chapterIndexAt(chapters, chapterTime) : -1;
   const menuTitle = open ? t(panels[open].label) : '';
-  const option = (track: PlaybackTrack & { label: string }) => <Action key={track.kind + track.id} overlay
-    label={temporary && track.kind === 'subtitle' && track.selected ? t('player:rewoundSubtitle', { track: track.label }) : track.label} checked={track.selected} press={() => { onInteract?.(); void load(track); }} />;
+  const option = (track: typeof labelled[number]): TrackRow => ({
+    ...track, key: track.kind + track.id,
+    label: temporary && track.kind === 'subtitle' && track.selected ? t('player:rewoundSubtitle', { track: track.label }) : track.label,
+    press() { onInteract?.(); void load(track); },
+  });
   const rewindTrack = temporary && current && subtitles.find(track => track.selected);
+  function audioOptions(): TrackRow[] {
+    if (!libraryAudio || !list) return audio.map(option);
+    const selected = libraryAudio.selected(list);
+    return libraryAudio.tracks.map((track, ordinal) => ({
+      ...track, ...audioLabels.get(track.index), key: 'library-' + track.index, selected: selected === track.index,
+      label: audioLabels.get(track.index)?.label ?? mediaTrackLabel(track, ordinal + 1),
+      press() { onInteract?.(); void load({ audioIndex: track.index }); },
+    }));
+  }
   function subtitleOptions() {
     const sidecars = (external ?? []).filter(track => !subtitles.some(subtitle => subtitle.id ===
       (attachedSubtitles?.get(track.index) ?? loadedExternal.current.get(track.index))))
       .map(track => {
         const row = subtitleLabels?.get(track.index);
-        return { ...track, title: track.title ?? row?.title, language: track.language ?? row?.language,
-          label: row ? displayTrack(row) : mediaTrackLabel(track, track.index) };
+        return { ...track, ...row, key: 'external-' + track.index, selected: false,
+          title: track.title ?? row?.title, language: track.language ?? row?.language,
+          label: row?.label ?? mediaTrackLabel(track, track.index),
+          press() { onInteract?.(); void load(track); } };
       });
-    return orderMediaTracks([...subtitles, ...sidecars], 'subtitle', deviceTrackPreferences()).map(track =>
-      'kind' in track ? option(track) :
-        <Action key={`external-${track.index}`} overlay label={track.label} checked={false}
-          press={() => { onInteract?.(); void load(track); }} />);
+    return [...subtitles.map(option), ...sidecars];
   }
   const button = (key: Menu) => visible[key] ? <Action {...trigger(key)} /> : null;
   const actions: OsdActions = {
@@ -305,24 +335,13 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
               <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text>
               <Action overlay label={t('common:retry')} press={() => void load()} />
             </View> : null}
-            {current && libraryAudio && list && <>
-              <Text accessibilityRole="header" className="text-osd text-lg">{t('player:audioTrack')}</Text>
-              {orderMediaTracks(libraryAudio.tracks.map((track, ordinal) => ({ ...track,
-                label: audioLabels.get(track.index)?.label ?? mediaTrackLabel(track, ordinal + 1),
-              })), 'audio', deviceTrackPreferences()).map(track => <Action key={track.index} overlay
-                label={track.label} checked={libraryAudio.selected(list) === track.index}
-                press={() => { onInteract?.(); void load({ audioIndex: track.index }); }} />)}
-            </>}
-            {current && !libraryAudio && audio.length > 0 && <>
-              <Text accessibilityRole="header" className="text-osd text-lg">{t('player:audioTrack')}</Text>
-              {orderMediaTracks(audio, 'audio', deviceTrackPreferences()).map(option)}
-            </>}
-            {current && (subtitles.length > 0 || !!external?.length) && <>
-              <Text accessibilityRole="header" className="text-osd text-lg">{t('player:subtitleTrack')}</Text>
-              <Action overlay label={t('common:off')} checked={!subtitles.some(track => track.selected)}
-                press={() => { onInteract?.(); void load({ kind: 'subtitle', id: 0 }); }} />
-              {subtitleOptions()}
-            </>}
+            {current && (libraryAudio && list || audio.length > 0) &&
+              <TrackRows key={'audio-options-' + revision} kind="audio" rows={audioOptions()} />}
+            {current && (subtitles.length > 0 || !!external?.length) &&
+              <TrackRows key={'subtitle-options-' + revision} kind="subtitle" rows={subtitleOptions()} off={{
+                key: 'off', label: t('common:off'), selected: !subtitles.some(track => track.selected),
+                press() { onInteract?.(); void load({ kind: 'subtitle', id: 0 }); },
+              }} />}
             {current && delays && (audio.length > 0 || !!libraryAudio) &&
               <TrackDelay key={'audio-' + revision} surface={surface} revision={revision} delays={delays} kind="audio" />}
             {current && delays && (subtitles.length > 0 || !!external?.length) &&

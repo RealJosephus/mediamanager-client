@@ -27,7 +27,7 @@ import { CatalogNotice, RetryNotice } from './empty-state';
 import type { EpisodePage } from './episode-page';
 import { Icon } from './icon';
 import { PlaybackStart } from './playback-buttons';
-import { trackMenuOptions } from './playback-tracks';
+import { trackMenuOptions } from '@mediamanager/app-state/choice-search';
 import './video-detail.css';
 
 type Source = ReturnType<typeof openLibrarySource>;

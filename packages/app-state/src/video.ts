@@ -202,7 +202,7 @@ function trackCodec(codec?: string) {
 
 // Servers often repeat the language, codec or flags in DisplayTitle. Only collapse
 // complete matches so a translator, edition or commentary name stays intact.
-export function describeTrack(track: SourceTrackSummary) {
+function trackParts(track: SourceTrackSummary) {
   const tag = track.language?.trim(), codec = trackCodec(track.codec);
   let language = mediaLanguageName(tag), title = track.title?.trim();
   if (title) {
@@ -230,8 +230,14 @@ export function describeTrack(track: SourceTrackSummary) {
   const main = named || language || title || (byFormat && format) || message('player:numberedTrack', { number: track.index });
   const label = [main, track.kind === 'audio' && title !== main && title, track.forced && message('library:forcedTrack'),
     track.hearingImpaired && 'SDH'].filter(Boolean).join(' · ');
-  const detail = [named && language && !main.toLowerCase().includes(language.toLowerCase()) && language, !byFormat && format]
-    .filter(Boolean).join(' · ');
+  const languageNote = named && language && !main.toLowerCase().includes(language.toLowerCase()) ? language : undefined;
+  const detail = [languageNote, !byFormat && format].filter(Boolean).join(' · ');
+  const shareable = !byFormat && codec && (track.kind === 'subtitle' || layout) ? format : undefined;
+  return { label, detail, languageNote, shareable };
+}
+
+export function describeTrack(track: SourceTrackSummary) {
+  const { label, detail } = trackParts(track);
   return { label, detail };
 }
 
@@ -253,18 +259,20 @@ export function mediaFacts(edition: SourceMediaVersion | undefined, locale?: str
 /** Keep track names and indexes identical in the picker and media information. */
 export function mediaTrackGroups(tracks: readonly SourceTrackSummary[] = [], preferences?: TrackPreferences) {
   return (['audio', 'subtitle'] as const).flatMap(kind => {
-    const items = tracks.filter(track => track.kind === kind).map(track => ({ track, ...describeTrack(track) }));
+    const items = tracks.filter(track => track.kind === kind).map(track => ({ track, ...trackParts(track) }));
     if (!items.length) return [];
     const counts = new Map<string, number>();
     for (const { label } of items) counts.set(label, (counts.get(label) ?? 0) + 1);
     const mixed = items.some(item => item.track.external) && items.some(item => !item.track.external);
-    const shared = items.length > 1 && items.every(item => item.detail === items[0]!.detail) ? items[0]!.detail : undefined;
-    const rows = items.map(({ track, label: name, detail }) => {
+    const shared = items.length > 1 && items.every(item => item.shareable === items[0]!.shareable)
+      ? items[0]!.shareable : undefined;
+    const rows = items.map(({ track, label: name, detail, languageNote }) => {
       const label = counts.get(name)! > 1 ? name + ' · ' + message('player:numberedTrack', { number: track.index }) : name;
       const flags = [mixed && track.external && message('library:externalTrack'), track.default && message('home:default')]
         .filter(Boolean).join(' · ');
       const subtitle = [detail, flags].filter(Boolean).join(' · ');
-      return { value: track.index, label, subtitle, shared, note: shared ? flags : subtitle, preferred: track.default,
+      const note = shared ? [languageNote, flags].filter(Boolean).join(' · ') : subtitle;
+      return { value: track.index, label, subtitle, shared, note, preferred: track.default,
         language: track.language, title: track.title };
     });
     // A server's default subtitle is not necessarily enabled by the player.

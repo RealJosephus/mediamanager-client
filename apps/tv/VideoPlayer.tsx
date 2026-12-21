@@ -82,6 +82,7 @@ export interface NetworkPlayback extends StreamPlayback<PlaybackState> {
   comments?: CommentMedia;
   group?: GroupPlayback;
   subtitleLabels?: ReadonlyMap<number, TrackLabel>;
+  edition?: import('@mediamanager/plugin-sdk').SourceMediaVersion;
   audioOnly?: boolean;
   advance?: MusicOutput['advance'];
   trackDuration?: number;
@@ -756,7 +757,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
         timeline={timeline} onChapters={setLocalChapters}
         bookChapters={network?.chapters} hideChapters={network?.hideChapters}
         libraryAudio={audioControls} external={network?.stream.externalSubtitles}
-        stream={network?.stream} subtitleLabels={network?.subtitleLabels}
+        stream={network?.stream} edition={network?.edition} subtitleLabels={network?.subtitleLabels}
         attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined}>
         {actions => <PlayerOsd {...transport}
           header={{

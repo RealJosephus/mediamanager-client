@@ -4,12 +4,13 @@ import { ruleFileLimit, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { requireOptionalNativeModule } from 'expo';
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
-import { createContext, useContext, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ComponentRef, type RefObject } from 'react';
 import { Text } from './LocalizedText';
 import { Platform, Pressable, ScrollView, TextInput, TVFocusGuideView, useTVEventHandler, View, type PressableInstance } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
 import { Action, actionListContent } from './Action';
+import { ChoiceResults } from './ChoiceResults';
 
 type NativeForm = {
   light?: boolean;
@@ -54,7 +55,10 @@ async function transferOnTV(field: UiSchemaField, text: string | null, recover: 
   } finally { signal?.removeEventListener('abort', cancel); }
 }
 
-const controls: FieldControls = {
+type ChoiceProps = ComponentProps<FieldControls['Choices']> & {
+  search?: { keywords: ReadonlyMap<string, string>; panelHint?: string };
+};
+const controls = {
   Group: function Group({ label, children }) {
     const { light } = useContext(FormContext);
     return <View className="gap-2">{label && <Text accessibilityRole="header" className={ink(light)}>{label}</Text>}{children}</View>;
@@ -74,7 +78,7 @@ const controls: FieldControls = {
     }} />;
   },
   Switch: function Switch(props) { return <Action light={useContext(FormContext).light} toggle {...props} />; },
-  Choices: function Choices(props) {
+  Choices: function Choices(props: ChoiceProps) {
     const { label, selected, choices, disabled } = props;
     const { light } = useContext(FormContext), t = useMessages();
     const [draft, setDraft] = useState<readonly string[]>();
@@ -114,11 +118,15 @@ const controls: FieldControls = {
           <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
             style={{ maxHeight: '80%', width: '50%', backgroundColor: light ? '#fff' : '#141416', padding: 24, borderRadius: 16, gap: 12 }}>
             <Text accessibilityRole="header" className={light ? 'text-black text-2xl' : 'text-white text-2xl'}>{label}</Text>
-            <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={actionListContent}>
-              {choices.map(option => <Action key={option.value} option label={option.label} light={light} multiple={props.multiple}
-                preferred={option.value === initial?.value} checked={draft.includes(option.value)} disabled={option.disabled}
-                press={() => toggle(option.value)} />)}
-            </ScrollView>
+            <ChoiceResults choices={choices} label={label} light={light} panelHint={props.search?.panelHint}
+              searchKeywords={props.search && (row => props.search?.keywords.get(row.value) ?? '')}>
+              {(results, first, searching) => <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={actionListContent}>
+                {results.map((option, index) => <Action key={option.value} ref={index === 0 ? first : undefined}
+                  option label={option.label} light={light} multiple={props.multiple}
+                  preferred={!searching && option.value === initial?.value} checked={draft.includes(option.value)} disabled={option.disabled}
+                  press={() => toggle(option.value)} />)}
+              </ScrollView>}
+            </ChoiceResults>
             <View className="flex-row gap-4">
               <Action label={t('common:cancel')} light={light} press={close} />
               {props.multiple && <Action label={t('common:apply')} light={light} primary press={() => {
@@ -219,7 +227,7 @@ const controls: FieldControls = {
     await file.write(text);
     return localText('player:rulesExported');
   },
-};
+} satisfies FieldControls;
 
 export const { importRules: importRuleFile, exportRules: exportRuleFile } = controls;
 
