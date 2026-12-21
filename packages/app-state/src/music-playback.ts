@@ -43,7 +43,7 @@ export async function alignMusicDecoder<T extends { trackRevision?: number; buff
   throw Error('playback');
 }
 
-type MusicSelection = { qualityId: string; mediaSourceId?: string };
+type MusicSelection = { qualityId?: string; mediaSourceId?: string };
 
 export type MusicDecoderClock = MusicClock & { trackRevision?: number; musicFrom?: number | null };
 export type QueueMusic = (revision: number, url: string, gainDb: number, upcoming?: QueuedTrack, sourcePluginId?: string) => Promise<void>;
@@ -85,7 +85,9 @@ export function createMusicSessions(api: Pick<MusicLibraryApi, 'prepareTrack' | 
     const ready = run(async () => {
       if (closed) return;
       const duration = entry.track.duration;
-      stream = await api.prepareTrack(entry.track.id, profiles, entry.slotId, { ...selection, ...(prefetch ? { prefetch: true } : {}), positionMs: position * 1000,
+      const edition = selection?.mediaSourceId ?? entry.mediaSourceId;
+      stream = await api.prepareTrack(entry.track.id, profiles, entry.slotId, { ...selection, ...edition && { mediaSourceId: edition },
+        ...(prefetch ? { prefetch: true } : {}), positionMs: position * 1000,
         trackDurationMs: duration > 0 && Number.isFinite(duration) ? duration * 1000 : undefined });
       return closed ? undefined : stream;
     });
@@ -255,9 +257,12 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 're
       api.retainPlaybackStop?.(stopped);
     }
     let cancelLease: (() => void) | undefined;
+    const saved = controls?.snapshot();
+    const selection = resume?.selection ?? (saved?.current === entry.key && saved.mediaSourceId
+      ? { mediaSourceId: saved.mediaSourceId } : undefined);
     const session = adopted?.session ?? open(entry, ended, () => {
       if (active) setAttempt(previous => previous && { ...previous, reportError: true });
-    }, startTime, resume?.selection);
+    }, startTime, selection);
     const failed = (reason?: unknown) => {
       if (!active) return;
       active = false;

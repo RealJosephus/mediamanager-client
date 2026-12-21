@@ -105,6 +105,7 @@ for (const { name, connect } of sources) {
     let response: 'direct' | 'transcode' | 'foreign' = 'direct';
     let expectedEncoderStart = 33125678;
     let expectedRate = 128000;
+    let requireSavedEdition = false;
     const client = await connect({ address: 'https://music.example/base', username: 'Listener', password: '' }, {
       locale: 'en-US', deviceId: 'music-device', appVersion: '1', storage: createScopedStorage(createMemoryBackend(), 'music', 'slot'),
       fetch: async (input, init) => {
@@ -151,6 +152,9 @@ for (const { name, connect } of sources) {
             assert.deepEqual(Object.keys(body), ['DeviceProfile']);
           } else assert.equal(body.UserId, user);
           const rate = profile.MusicStreamingTranscodingBitrate;
+          if (requireSavedEdition) {
+            assert.equal(name === 'Emby' ? params.get('MediaSourceId') : body.MediaSourceId, alternate);
+          }
           if (rate !== undefined) {
             const plan = name === 'Emby' ? Object.fromEntries(params) : body;
             assert.equal(rate, expectedRate);
@@ -215,8 +219,11 @@ for (const { name, connect } of sources) {
     await client.update!(stream.id, 'start', 0, false);
     await assert.rejects(client.prepareNextTrack!(song, musicProfiles), /response/);
     playbackId = second;
-    const queued = await client.prepareNextTrack!(song, musicProfiles);
+    requireSavedEdition = true;
+    const queued = await client.prepareNextTrack!(song, musicProfiles, { positionMs: 0, mediaSourceId: alternate });
+    requireSavedEdition = false;
     assert.equal(queued.id, second);
+    assert.equal(queued.mediaSourceId, alternate);
     assert.deepEqual(new URL(queued.url).searchParams.getAll(key), [token]);
     await assert.rejects(client.prepareNextTrack!(song, musicProfiles), /request/);
     await client.update!(stream.id, 'progress', 2, true);

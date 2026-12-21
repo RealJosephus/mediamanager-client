@@ -174,6 +174,41 @@ test('queue edits and account removal preserve a live decoder; suspend and resto
   assert.equal(reopened.snapshot().attached, false);
 });
 
+test('duplicate occurrences keep independent editions through suspension, edits and a cold launch', async () => {
+  let saved: SavedMusicQueue = { entries: collection, position: 0, current: 1, mediaSourceId: 'original' };
+  const storage = { async loadMusicQueue() { return readMusicQueue(saved, () => true); },
+    async saveMusicQueue(value: SavedMusicQueue) { saved = structuredClone(value); } };
+  const queue = createMusicQueue(storage);
+  await queue.restore();
+  queue.select(1);
+  assert.equal(queue.snapshot().mediaSourceId, 'original');
+  queue.select(3);
+  assert.equal(queue.snapshot().mediaSourceId, undefined);
+  const current = queue.snapshot().entries[2];
+  queue.bindEdition(3, 'remaster');
+  assert.equal(queue.snapshot().entries[2], current);
+  assert.equal(saved.entries[2]?.mediaSourceId, 'remaster');
+  queue.select(2);
+  queue.bindEdition(2, 'guest-mix');
+  queue.step(2, -1);
+  assert.equal(queue.snapshot().mediaSourceId, 'original');
+  queue.move(3, 1);
+  queue.suspend();
+  const reopened = createMusicQueue(storage);
+  await reopened.restore();
+  assert.deepEqual(reopened.snapshot().entries.map(row => row.mediaSourceId), ['original', 'remaster', 'guest-mix']);
+  reopened.select(1);
+  reopened.ended(1);
+  assert.equal(reopened.snapshot().mediaSourceId, 'remaster');
+  reopened.retain(new Set(['listener']));
+  assert.deepEqual(saved.entries.map(row => row.mediaSourceId), ['original', 'remaster']);
+  reopened.bindEdition(3, 'https://account.invalid/file?secret');
+  reopened.bindEdition(3, 'data:secret');
+  assert.doesNotMatch(JSON.stringify(saved), /secret/);
+  const corrupt = { ...saved, entries: saved.entries.map(row => ({ ...row, mediaSourceId: 'blob:secret' })) };
+  assert.doesNotMatch(JSON.stringify(readMusicQueue(corrupt, () => true)), /secret/);
+});
+
 test('moving an occurrence preserves the decoder and bookmark and changes the next track, even for duplicates', async () => {
   let saved: SavedMusicQueue = { entries: collection, position: 0 };
   const storage = { async loadMusicQueue() { return saved; },

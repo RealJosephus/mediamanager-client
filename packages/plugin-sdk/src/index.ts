@@ -408,6 +408,8 @@ export interface SourceTrackOptions {
   trackDurationMs?: number;
   preferredTier?: SourceQualityTier;
   positionMs: number;
+  /** Reauthorize this occurrence's stable edition on resume or prefetch.
+   * Never substitute another edition or use a delivery URL as its identity. */
   mediaSourceId?: string;
   qualityId?: string;
 }
@@ -848,7 +850,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   browseAudiobooks?(search: string, offset: number): Promise<SourceMusicPage<SourceTrackEntry>>;
   browseTracks?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceTrackEntry>>;
   albumTracks?(albumId: string): Promise<readonly SourceTrackEntry[]>;
-  /** Authorize one queued track without retiring the active stream. Its ID must be unique.
+  /** Authorize one queued track without retiring the active stream. Its session ID must be unique.
+   * Honor mediaSourceId when a queued occurrence has a saved edition.
    * The first start promotes the reservation. Stop without start cancels it. */
   prepareNextTrack?: SourceSession['prepareTrack'];
   prepareTrack?(trackId: string, profiles: readonly SourceDirectAudioProfile[], options?: SourceTrackOptions): Promise<SourcePreparedStream>;

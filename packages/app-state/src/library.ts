@@ -901,6 +901,7 @@ export function createLibraryHub(
   function preparePlayback(slotId: string, session: SourceSession, position: number,
     prepare: () => Promise<SourcePreparedStream>, options: {
       music?: boolean;
+      musicEdition?: string;
       watchFor?: (stream: SourcePreparedStream) => PlaybackBinding['watch'];
     } = {}) {
     if (closed || disconnecting.has(slotId) || disabling.has(runtimes.get(slotId)?.slot.pluginId ?? '')) throw new Error('closed');
@@ -917,6 +918,10 @@ export function createLibraryHub(
         || !currentStream(stream)) {
         await session.update?.(stream.id, 'stop', position, true);
         throw new Error('request');
+      }
+      if (options.musicEdition && stream.mediaSourceId !== options.musicEdition) {
+        await session.update?.(stream.id, 'stop', position, true);
+        throw new Error('response');
       }
       // The server's playback ID may be identical on two accounts.
       const id = createId();
@@ -1689,10 +1694,10 @@ export function createLibraryHub(
       if (!Number.isFinite(positionMs) || positionMs < 0 || positionMs > Number.MAX_SAFE_INTEGER / 10000 || qualityId === '' ||
         (trackDurationMs !== undefined && (!Number.isFinite(trackDurationMs) || trackDurationMs <= 0 || trackDurationMs > Number.MAX_SAFE_INTEGER / 10000)))
         throw new Error('request');
-      if (options.prefetch && (positionMs !== 0 || qualityId || mediaSourceId)) throw Error('request');
+      if (mediaSourceId === '' || options.prefetch && (positionMs !== 0 || qualityId)) throw Error('request');
       return preparePlayback(slotId, session, positionMs / 1000, async () => {
         if (options.prefetch) return session.prepareNextTrack!(trackId, profiles, {
-          positionMs: 0, trackDurationMs, preferredTier: await preferredTier('Music'),
+          positionMs: 0, trackDurationMs, ...mediaSourceId && { mediaSourceId }, preferredTier: await preferredTier('Music'),
         });
         if (qualityId && session.selectQuality) return session.selectQuality(qualityId, positionMs, {
           itemId: trackId, trackDurationMs, audioProfiles: profiles, supported: profiles.map(profile => profile.contentType),
@@ -1700,7 +1705,7 @@ export function createLibraryHub(
         });
         const tier = qualityId ? undefined : await preferredTier('Music');
         return session.prepareTrack!(trackId, profiles, tier ? { ...options, preferredTier: tier } : options);
-      }, { music: true });
+      }, { music: true, musicEdition: mediaSourceId });
     },
 
     async reportBookProgress(itemId: string, progress: SourceBookProgressInput, slotId: string) {

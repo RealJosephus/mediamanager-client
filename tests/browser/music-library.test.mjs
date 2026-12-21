@@ -603,6 +603,8 @@ for (const quality of [false, true]) test(quality
   await Promise.all([stopped(), button('Stop playback').click()]);
   await page.locator('.music-player').waitFor({ state: 'detached' });
   assert.deepEqual(opened, [intro, main, main, main]);
+  assert.deepEqual(fixture.plans.map(plan => plan.MediaSourceId), [undefined, undefined, main, main],
+    'Reload and foreground release must each obtain a new session for the saved edition');
   assert.deepEqual([...new Set(reads)], [intro, main]);
   assert.deepEqual(discReads, ['0', '0']);
   const stops = reports.filter(event => event.path === '/Sessions/Playing/Stopped');

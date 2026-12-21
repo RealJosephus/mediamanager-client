@@ -34,12 +34,13 @@ test('normalization bounds source gains and respects linear sample peaks', () =>
 
 test('native prefetch follows queue occurrences, retracts removed streams and hands over only on a matching revision', async () => {
   const song = (key: number) => ({ key, track, slotId: 'account-' + key });
-  const a = song(1), b = song(2), c = song(3);
+  const a = song(1), b = { ...song(2), mediaSourceId: 'live-edition' }, c = song(3);
   const state = { entries: [a, b, c], current: a.key, ready: true, position: 0, storageError: false, retryingStorage: false, attached: true };
   const writes: unknown[] = [], events: unknown[] = [];
   const open = createMusicSessions({
     async prepareTrack(_, __, slot, options) {
       assert.equal(options?.prefetch, true);
+      assert.equal(options?.mediaSourceId, slot === b.slotId ? 'live-edition' : undefined);
       events.push(['reserve', slot]);
       return { ...prepared, id: slot, url: 'https://example.test/' + slot,
         sourcePluginId: slot === b.slotId ? 'source-emby' : 'source-jellyfin' };
@@ -161,6 +162,46 @@ test('audiobook capabilities require the music session and a duplicate reservati
   await hub.update(playing.id, 'progress', 2, false);
   await hub.release();
   assert.deepEqual(events, [[prepared.id, 'start'], ['distinct', 'stop'], [prepared.id, 'progress'], [prepared.id, 'stop']]);
+});
+
+test('restoring and reserving music requests the saved edition and releases a substituted session only', async () => {
+  const calls: unknown[] = [];
+  let serial = 0;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'listening', slot: 'source', version: '1', name: 'Listening', sourceCapabilities: ['playback', 'music'] },
+    async connect() {
+      const empty = async () => ({ entries: [], next: null });
+      return { serverId: 's', serverName: 'Server', userId: 'person', playable: true,
+        browseArtists: empty, browseAlbums: empty, browseTracks: empty, async albumTracks() { return []; },
+        async prepareTrack(_, __, options) {
+          calls.push(['open', options?.mediaSourceId, options?.positionMs]);
+          return { ...prepared, id: 'active', mediaSourceId: 'studio' };
+        },
+        async prepareNextTrack(_, __, options) {
+          calls.push(['reserve', options?.mediaSourceId, options?.positionMs]);
+          return { ...prepared, id: 'reserved-' + ++serial, mediaSourceId: serial === 1 ? 'other' : 'live' };
+        },
+        async update(id, event) { calls.push([id, event]); }, async signOut() {} };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1');
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, values: {}, deviceId: 'player' });
+  const open = createMusicSessions(hub, musicProfiles);
+  const active = open({ key: 1, slotId, track, mediaSourceId: 'studio' }, () => assert.fail(), assert.fail, 2.5);
+  const first = (await active.ready)!;
+  await hub.update(first.id, 'start', 2.5, false);
+  const reserve = () => open({ key: 2, slotId, track, mediaSourceId: 'live' }, () => assert.fail(), assert.fail, 0, undefined, true);
+  await assert.rejects(reserve().ready, /response/);
+  await hub.update(first.id, 'progress', 3, false);
+  const successor = reserve();
+  assert.equal((await successor.ready)?.mediaSourceId, 'live');
+  await successor.stop();
+  await active.stop();
+  assert.deepEqual(calls, [
+    ['open', 'studio', 2500], ['active', 'start'], ['reserve', 'live', 0], ['reserved-1', 'stop'],
+    ['active', 'progress'], ['reserve', 'live', 0], ['reserved-2', 'stop'], ['active', 'stop'],
+  ]);
+  await hub.release();
 });
 
 test('music quality retains edition, position and pause across an ordered stop and trimmed stream open', async () => {

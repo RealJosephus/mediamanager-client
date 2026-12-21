@@ -10,6 +10,8 @@ export function sleepLabel(preset: SleepPreset, t: ReturnType<typeof import('@me
 export interface QueuedTrack {
   key: number;
   slotId: string;
+  /** Stable source edition for this occurrence, including repeated tracks. */
+  mediaSourceId?: string;
   /** A chapter selected before this occurrence yielded a playback clock. */
   exactCue?: boolean;
   track: SourceTrackEntry;
@@ -51,6 +53,11 @@ function nonnegative(value: unknown) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
+function edition(value: unknown) {
+  return typeof value === 'string' && value && !/[/\\?#\s\u0000-\u001f\u007f]/.test(value)
+    && !/^(?:data|blob|javascript|file|https?|content):/i.test(value) ? value : undefined;
+}
+
 /** Rebuild display metadata only. Stream URLs, tokens and negotiated session IDs never enter the queue store. */
 export function readMusicQueue(value: unknown, allowed: (slotId: string) => boolean): SavedMusicQueue {
   const entries: QueuedTrack[] = [];
@@ -62,7 +69,10 @@ export function readMusicQueue(value: unknown, allowed: (slotId: string) => bool
     const track = item.track;
     if (typeof track.id !== 'string' || !track.id || typeof track.title !== 'string') continue;
     keys.add(item.key);
+    // Older queues stored the current occurrence's edition at the top level only.
+    const mediaSourceId = (item.key === value.current && edition(value.mediaSourceId)) || edition(item.mediaSourceId);
     entries.push({ key: item.key, slotId: item.slotId,
+      ...mediaSourceId && { mediaSourceId },
       ...(track.isAudiobook === true && item.exactCue === true && item.key !== value.current ? { exactCue: true } : {}),
       track: {
       id: track.id, title: track.title, duration: nonnegative(track.duration), position: nonnegative(track.position),
@@ -82,8 +92,7 @@ export function readMusicQueue(value: unknown, allowed: (slotId: string) => bool
   }
   const current = entries.find(entry => entry.key === value.current);
   const position = current ? nonnegative(value.position) : 0;
-  const mediaSourceId = current && typeof value.mediaSourceId === 'string' && !/[/\\?#\s]/.test(value.mediaSourceId)
-    ? value.mediaSourceId : undefined;
+  const mediaSourceId = current?.mediaSourceId;
   return { entries, current: current?.key, mediaSourceId, ...(current?.track.isAudiobook && value.exactCue === true ? { exactCue: true } : {}),
     position: current && current.track.duration > 0 ? Math.min(position, current.track.duration) : position };
 }
@@ -113,13 +122,19 @@ export function createMusicQueue(storage: QueueStorage) {
     state = { ...state, storageError, retryingStorage };
     notify();
   }
+  // Keep the live entry's object identity stable while binding its negotiated
+  // edition. The decoder and its reserved successor are keyed by identity.
+  function withEdition(entry: QueuedTrack) {
+    return entry.key !== state.current || entry.mediaSourceId === state.mediaSourceId
+      ? entry : { ...entry, mediaSourceId: state.mediaSourceId };
+  }
   function flush() {
     if (!dirty) return;
     dirty = false;
     const saving = ++revision;
     lastSaved = Date.now();
     if (state.storageError) storageStatus('retrying');
-    void storage.saveMusicQueue({ entries: state.entries, current: state.current, mediaSourceId: state.mediaSourceId, exactCue: state.exactCue, position }).then(() => {
+    void storage.saveMusicQueue({ entries: state.entries.map(withEdition), current: state.current, mediaSourceId: state.mediaSourceId, exactCue: state.exactCue, position }).then(() => {
       if (saving === revision) storageStatus('ready');
     }, () => {
       if (saving === revision) { dirty = true; storageStatus('failed'); }
@@ -153,13 +168,13 @@ export function createMusicQueue(storage: QueueStorage) {
     // twice. Never replace the upcoming occurrence held by a live decoder.
     const entries = state.current === queue.current ? queue.entries : queue.entries.map(entry =>
       entry.key === state.current && entry.track.isAudiobook
-        ? { ...entry, exactCue: !completed && state.exactCue, track: { ...entry.track, position: completed ? 0 : position } } : entry);
+        ? { ...withEdition(entry), exactCue: !completed && state.exactCue, track: { ...entry.track, position: completed ? 0 : position } } : withEdition(entry));
     const current = entries.find(entry => entry.key === queue.current);
     const exactCue = current?.track.isAudiobook && (manual || (state.current === queue.current ? state.exactCue : current.exactCue));
     const duration = current?.track.duration;
     position = Math.min(nonnegative(bookmark), duration && duration > 0 ? duration : Infinity);
     opening = attached && current?.track.isAudiobook ? (exactCue ? position : musicResume(current.track, position)) : undefined;
-    state = { ...state, entries, exactCue, current: queue.current, mediaSourceId: queue.current === state.current ? state.mediaSourceId : undefined,
+    state = { ...state, entries, exactCue, current: queue.current, mediaSourceId: queue.current === state.current ? state.mediaSourceId : current?.mediaSourceId,
       attached: attached && queue.current !== undefined, position: opening ?? position };
     // A fresh play request must not inherit the previous decoder's pause while it opens.
     paused = !state.attached;
@@ -192,6 +207,7 @@ export function createMusicQueue(storage: QueueStorage) {
     snapshot: () => state,
     resumePosition: () => opening ?? position,
     bindEdition(key: number, mediaSourceId: string | undefined) {
+      mediaSourceId = edition(mediaSourceId);
       if (!state.attached || key !== state.current || state.mediaSourceId === mediaSourceId) return;
       state = { ...state, mediaSourceId };
       dirty = true;
@@ -204,7 +220,9 @@ export function createMusicQueue(storage: QueueStorage) {
       loading ??= storage.loadMusicQueue().then(saved => {
         for (const entry of saved.entries) serial = Math.max(serial, entry.key);
         position = saved.position;
-        state = { ...state, ...saved, ready: true, storageError: false, retryingStorage: false };
+        state = { ...state, ...saved, mediaSourceId: edition(saved.mediaSourceId)
+          ?? edition(saved.entries.find(entry => entry.key === saved.current)?.mediaSourceId),
+          ready: true, storageError: false, retryingStorage: false };
         notify();
       }, () => {
         loading = undefined;
