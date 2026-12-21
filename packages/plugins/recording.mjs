@@ -80,6 +80,9 @@ function mergeEdit(row, fresh, edit) {
       || !edit.days.every(day => weekdays.includes(day))) throw new Error('response');
     const next = dayKey(edit.days), previous = prior?.days && dayKey(prior.days);
     if (previous !== next) {
+      // A caller cannot edit a read-only field. Losing a capability that
+      // the original editor actually offered is a stale draft instead.
+      if (prior && !prior.editableDays) throw new Error('response');
       const current = fresh.days && dayKey(fresh.days);
       if (prior && (!fresh.editableDays || current !== previous && current !== next)) throw new Error('timer-changed');
       if (!fresh.editableDays) throw new Error('response');

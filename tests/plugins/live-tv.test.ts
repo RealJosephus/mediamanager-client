@@ -239,7 +239,11 @@ for (const profile of profiles) {
       await assert.rejects(write({ days: ['Monday'] }), /timer-changed/);
       await write();
       assert.deepEqual(requests.at(-1)?.body.Days, ['Wednesday']);
-    } else await assert.rejects(write({ days: ['Monday'] }), /response/);
+    } else {
+      await assert.rejects(write({ days: ['Monday'] }), /response/);
+      await assert.rejects(write({ expected: { ...expected, editableDays: true }, days: ['Monday'] }), /timer-changed/);
+      assert.equal(requests.filter(row => row.method === 'POST').length, 2);
+    }
   });
 
   test(profile.name + ' rechecks the confirmation and the latest recorder revision before cancelling a timer', async () => {
