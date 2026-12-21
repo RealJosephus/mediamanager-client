@@ -8,6 +8,8 @@ version = '0.1.0'
 
 android {
   namespace 'dev.mediamanager.tv.playback'
+  // AGP 9 creates the unit test component only for the tested build type.
+  testBuildType = 'release'
   buildFeatures { prefab true }
   packagingOptions { jniLibs.excludes += ['**/libjsi.so', '**/libhermesvm.so', '**/libc++_shared.so'] }
   externalNativeBuild { cmake { path file('CMakeLists.txt') } }

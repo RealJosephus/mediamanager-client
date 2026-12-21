@@ -164,6 +164,19 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
           (cd apps/tv/android && bash ../../../tools/retry-gradle-download.sh ./gradlew --no-daemon --info :media-player:testReleaseUnitTest :app:assembleRelease -PreactNativeArchitectures=x86_64)
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+          report = Path('apps/tv/modules/media-player/android/build/test-results/testReleaseUnitTest/TEST-dev.mediamanager.tv.playback.MediaDownloadTest.xml')
+          cases = ElementTree.parse(report).findall('testcase')
+          required = {'followsSecureRedirectWithoutCookiesAndStreamsChunkedData',
+                      'rejectsRangesErrorsDowngradesAndInterruptedTransfers',
+                      'cancellationAndDuplicateDestinationsCannotPublishOrOverwrite'}
+          passed = {case.attrib['name'] for case in cases if not any(case.find(tag) is not None for tag in ('failure', 'error', 'skipped'))}
+          if required - passed:
+              raise SystemExit(f'Missing successful release download tests: {sorted(required - passed)}')
+          print(f'Passed {len(passed)} release download tests')
+          PY
           apk=$(find apps/tv/android/app/build/outputs/apk/release -name '*.apk' -print -quit)
           unzip -p "$apk" assets/index.android.bundle > .test-output/tv-android.hbc
           node tests/tv/verify-bytecode.mjs .test-output/tv-android.hbc
