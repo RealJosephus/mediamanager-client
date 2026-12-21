@@ -39,15 +39,16 @@ test('host packages and apps remain strictly protocol-neutral with zero hardcode
     join(repoRoot, 'apps', 'tauri', 'mobile', 'android'),
     join(repoRoot, 'apps', 'tauri', 'mobile', 'ios'),
     join(repoRoot, 'apps', 'tauri', 'playback'),
+    join(repoRoot, 'apps', 'tauri', 'storage', 'src'),
   ];
 
   const plugins = await readdir(join(repoRoot, 'packages', 'plugins'), { withFileTypes: true });
   const ids = plugins.filter(entry => entry.isDirectory()).map(entry => entry.name.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&'));
   const forbiddenIds = new RegExp('\\b(?:' + ids.join('|') + ')\\b', 'i');
-  const forbiddenTokens = /\b(jellyfin|emby|bilibili|youtube|dandanplay|x-stream-strip-mode|x-connect-usertoken|misaka_danmu|serverKind|server_kind|sourceMediaManager|sourceJellyfin|sourceEmby|sourceTmdb|sourceBilibili|sourceYoutube)\b/i;
+  const forbiddenTokens = /\b(jellyfin|emby|bilibili|youtube|dandanplay|x-stream-strip-mode|x-connect-usertoken|misaka_danmu|serverKind|server_kind|sourceMediaManager|sourceJellyfin|sourceEmby|sourceTmdb|sourceBilibili|sourceYoutube|BlockedChannels|BlockedMediaFolders|EnableLyricManagement)\b/i;
   const forbiddenPluginImport = /packages\/plugins\/[a-z0-9-]+/i;
   const forbiddenNativeControls = /<select\b|type=['"]checkbox['"]/i;
-  const forbiddenPreReleaseMigration = /user_version|001-vertical|002-multi/i;
+  const forbiddenPreReleaseMigration = /user_version|001-vertical|002-multi|ALTER\s+TABLE/i;
 
   for (const root of hostRoots) {
     for (const file of await collectFiles(root)) {

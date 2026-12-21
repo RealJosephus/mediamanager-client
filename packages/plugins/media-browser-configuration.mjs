@@ -1,5 +1,12 @@
 // @ts-check
 
+/** @param {Response} response */
+export function strongETag(response) {
+  const tag = response.headers.get('etag');
+  if (!tag || !/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(tag)) throw new Error('response');
+  return tag;
+}
+
 // ServerConfigurationDto has one signed Int64 field. Keep its exact decimal
 // representation in the settings form, including on Hermes where the JSON
 // reviver does not supply the original token.

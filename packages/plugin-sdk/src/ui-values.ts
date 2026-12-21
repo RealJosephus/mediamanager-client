@@ -178,14 +178,7 @@ export function restoreSchemaValues(schema: UiSchemaDocument | undefined, saved:
   const record = saved as Readonly<Record<string, unknown>>;
   for (const section of schema?.sections ?? []) for (const field of section.fields) {
     if (!isInputField(field) || !Object.prototype.hasOwnProperty.call(record, field.id)) continue;
-    let value = record[field.id];
-    // Older option forms persisted multi-choice IDs as CSV and table drafts as text.
-    if (typeof value === 'string') {
-      if (field.kind === 'multiselect') value = field.options?.some(option => option.value === value) ? [value] : value.split(',').filter(Boolean);
-      else if (field.kind === 'key-value-table' || field.kind === 'path-rules') {
-        try { value = JSON.parse(value); } catch { continue; }
-      }
-    }
+    const value = record[field.id];
     if (value !== undefined && !fieldValueError({ ...field, required: false }, value)) values[field.id] = value as UiFieldValue;
   }
   return values;

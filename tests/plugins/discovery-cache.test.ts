@@ -23,6 +23,8 @@ test('discovery revalidates SQLite entries per connection, generation, request a
       return Response.json({ results: [row], total_pages: 2 });
     },
   };
+  await storage.set('settings', '{}');
+  await assert.rejects(restoreSource(context), /response/);
   const initial = await connectSource({}, context);
   assert.equal(reads, 0);
   assert.equal((await initial.browseMovies('')).entries[0]?.title, 'Release 1');

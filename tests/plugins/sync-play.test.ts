@@ -76,11 +76,7 @@ for (const [manifest, connect, restore] of [[managerManifest, manager, restoreMa
     assert.equal(await session.canCreateSyncGroup!(), false);
     await assert.rejects(restored.createSyncGroup!('Test'), /forbidden/);
     assert.ok(!calls.some(call => call.path === 'SyncPlay/New'));
-    const legacy = JSON.parse((await ctx.storage.get('session'))!);
-    delete legacy.login.User.Policy.SyncPlayAccess;
-    await ctx.storage.set('session', JSON.stringify(legacy));
-    assert.ok((await restore(ctx)).joinSyncGroup);
-    assert.equal(calls.at(-1)?.path, 'Users/Me');
+    assert.equal(JSON.parse((await ctx.storage.get('session'))!).login.User.Policy.SyncPlayAccess, 'JoinGroups');
   });
   test(manifest.name + ' rechecks group policy and searches playable episodes on the owning account', async () => {
     const policy = { SyncPlayAccess: 'JoinGroups' };

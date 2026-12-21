@@ -71,7 +71,7 @@
   "backup_directory_unavailable": "保存先のフォルダーを安全に作成して元に戻すことができません。",
   "backup_host_file_unavailable": "サーバーのローカルファイルを復元できません。",
   "backup_invalid_backup": "サーバーがバックアップまたは保存先のボリュームを拒否しました（HTTP 422）。",
-  "backup_conflict": "別の操作との競合または元ファイルの変更によりバックアップできません（HTTP 409）。",
+  "backup_conflict": "別の操作との競合または元ファイルの変更によりバックアップできません。",
   "backup_created": "バックアップを作成しました。",
   "backup_restore_accepted": "復元を受け付けました。サーバーを再読み込みしています。",
   "contract_backupSpace": "バックアップ先の空き容量が不足しています。",

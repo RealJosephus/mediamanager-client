@@ -1,8 +1,10 @@
 // @ts-check
+import { strongETag } from './media-browser-configuration.mjs';
+
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
-/** @typedef {{name: string, created: string, server: string, engine: string, includes: string[], revision?: string}} Archive */
+/** @typedef {{name: string, created: string, server: string, engine: string, includes: string[]}} Archive */
 
 /** @type {Field[]} */
 const contents = [
@@ -12,28 +14,26 @@ const contents = [
   { id: 'Trickplay', kind: 'switch', label: 'Timeline previews', labelKey: 'server:trickplay' },
 ];
 
-/** @param {any} entry @param {boolean} revisions @returns {Archive} */
-function manifest(entry, revisions) {
+/** @param {any} entry @returns {Archive} */
+function manifest(entry) {
   const name = typeof entry?.Path === 'string' && entry.Path.split(/[\\/]/).pop();
   if (!name || !/^[^:/\\\0\r\n]+\.zip$/i.test(name)
     || typeof entry.DateCreated !== 'string' || !Number.isFinite(Date.parse(entry.DateCreated))
     || typeof entry.ServerVersion !== 'string' || !entry.ServerVersion
     || typeof entry.BackupEngineVersion !== 'string' || !entry.BackupEngineVersion
-    || contents.some(field => typeof entry.Options?.[field.id] !== 'boolean')
-    || revisions && (typeof entry.ArchiveRevision !== 'string' || !/^[a-f0-9]{64}$/.test(entry.ArchiveRevision))) throw new Error('response');
+    || contents.some(field => typeof entry.Options?.[field.id] !== 'boolean')) throw new Error('response');
   return { name, created: entry.DateCreated, server: entry.ServerVersion, engine: entry.BackupEngineVersion,
-    includes: contents.filter(field => entry.Options[field.id]).map(field => field.id),
-    ...(revisions && { revision: entry.ArchiveRevision }) };
+    includes: contents.filter(field => entry.Options[field.id]).map(field => field.id) };
 }
 
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{backups?: 'required' | 'optional' | 'none', backupRevisions?: boolean}} options */
-export function backupAdmin(tr, request, { backups = 'optional', backupRevisions = false }) {
+ * @param {{backups?: 'required' | 'optional' | 'none'}} options */
+export function backupAdmin(tr, request, { backups = 'optional' }) {
   async function load() {
     if (backups === 'none') return;
     let response;
-    try { response = await request(backupRevisions ? 'Backup?includeRevision=true' : 'Backup'); }
+    try { response = await request('Backup'); }
     catch (error) {
       const { status } = /** @type {{status?: number}} */ (error);
       if (backups === 'optional' && status && [404, 405, 501].includes(status)) return;
@@ -41,7 +41,8 @@ export function backupAdmin(tr, request, { backups = 'optional', backupRevisions
     }
     const list = await response.json();
     if (!Array.isArray(list)) throw new Error('response');
-    const archives = list.map(entry => manifest(entry, backupRevisions));
+    const archives = list.map(manifest);
+    const tag = backups === 'required' ? strongETag(response) : undefined;
     if (new Set(archives.map(row => row.name)).size !== archives.length) throw new Error('response');
     /** @type {Record<string, unknown>} */
     const values = { Database: true, Metadata: false, Subtitles: false, Trickplay: false };
@@ -66,26 +67,23 @@ export function backupAdmin(tr, request, { backups = 'optional', backupRevisions
         confirmMessage: 'Replace the selected server data from this backup and reload the server?', confirmMessageKey: 'server:confirmRestore' });
       sections.push({ id: 'restore', title: 'Restore a backup', titleKey: 'server:restoreBackup', fields });
     }
-    return { sections, values, archives };
+    return { sections, values, archives, tag };
   }
 
   /** @param {string} name @param {Snapshot} [baseline] */
-  async function restoreRequest(name, baseline) {
+  async function restoreHeaders(name, baseline) {
     if (!/^[^:/\\\0\r\n]+\.zip$/i.test(name)) throw new Error('forbidden');
-    const body = { ArchiveFileName: name };
     // Direct SDK commands have no list view. A form must refer to a displayed archive.
-    if (!baseline) return body;
+    if (!baseline) return;
     const selected = Array.isArray(baseline.archives) && baseline.archives.find(entry => entry.name === name);
     if (!selected) throw new Error('forbidden');
-    if (backupRevisions) {
-      if (!/^[a-f0-9]{64}$/.test(selected.revision)) throw new Error('configuration-changed');
-      return { ...body, ArchiveRevision: selected.revision };
+    if (backups === 'required') {
+      if (typeof baseline.backupTag !== 'string') throw new Error('configuration-changed');
+      return { 'If-Match': baseline.backupTag };
     }
-    // Servers without conditional restore still expose the current manifest.
     const response = await request('Backup/Manifest?' + new URLSearchParams({ path: name }));
-    if (response.status === 204 || JSON.stringify(manifest(await response.json(), false)) !== JSON.stringify(selected))
+    if (response.status === 204 || JSON.stringify(manifest(await response.json())) !== JSON.stringify(selected))
       throw new Error('configuration-changed');
-    return body;
   }
 
   /** @param {string} id @param {Snapshot} values @param {Snapshot} [baseline]
@@ -94,20 +92,23 @@ export function backupAdmin(tr, request, { backups = 'optional', backupRevisions
     if (backups === 'none' || baseline && !Array.isArray(baseline.archives)) throw new Error('forbidden');
     const create = id === 'createBackup';
     try {
-      let payload;
+      let payload, headers;
       if (create) payload = Object.fromEntries(contents.map(item => [item.id, values[item.id] === true]));
-      else if (id === 'restoreBackup' && typeof values.archive === 'string') payload = await restoreRequest(values.archive, baseline);
+      else if (id === 'restoreBackup' && typeof values.archive === 'string') {
+        headers = await restoreHeaders(values.archive, baseline);
+        payload = { ArchiveFileName: values.archive };
+      }
       else throw new Error('forbidden');
       const response = await request(create ? 'Backup/Create' : 'Backup/Restore',
-        { method: 'POST', body: JSON.stringify(payload), timeoutMs: 15 * 60_000 });
+        { method: 'POST', headers, body: JSON.stringify(payload), timeoutMs: 15 * 60_000 });
       await response.body?.cancel();
     } catch (error) {
       const { status, reason } = /** @type {{ status?: number, reason?: string }} */ (error);
       if (!create && status === 404) throw new Error('configuration-changed');
       if (status === 422) return { outcome: 'blocked', messageCode: 'backup.' + (reason || 'invalid_backup'),
         message: 'The server rejected the backup archive or its storage volume (HTTP 422).' };
-      if (status === 409) return { outcome: 'blocked', messageCode: 'backup.conflict', refresh: true,
-        message: 'The backup conflicts with another operation or a changed source file (HTTP 409).' };
+      if (status === 409 || status === 412) return { outcome: 'blocked', messageCode: 'backup.conflict', refresh: true,
+        message: 'The backup conflicts with another operation or a changed source file.' };
       throw error;
     }
     return create ? { outcome: 'completed', messageCode: 'backup.created', message: 'Backup created.' }

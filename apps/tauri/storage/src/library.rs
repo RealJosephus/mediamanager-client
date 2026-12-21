@@ -966,11 +966,11 @@ mod tests {
             );
             execute(
                 &mut store,
-                json!({ "operation": "setPluginEnabled", "pluginId": "shader-pack", "enabled": false }),
+                json!({ "operation": "setPluginEnabled", "pluginId": "shader-fixture", "enabled": false }),
             );
             execute(
                 &mut store,
-                json!({ "operation": "resetPluginPreference", "pluginId": "shader-pack" }),
+                json!({ "operation": "resetPluginPreference", "pluginId": "shader-fixture" }),
             );
             execute(
                 &mut store,

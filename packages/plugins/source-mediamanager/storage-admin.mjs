@@ -5,7 +5,7 @@ import { action } from '../media-browser-controls.mjs';
 /** @typedef {{ path: string, instanceId: string, available: boolean, caseSensitive: boolean, writes: string[], streamDelivery: DeliveryRule[] }} StorageMount */
 /** @typedef {{ id: string, url: string, signingSecretRef: string, sealingSecretRef: string }} ProxyProfile */
 /** @typedef {{ selected: string, profiles: ProxyProfile[] }} StreamProxy */
-/** @typedef {{ revision: string, mounts: StorageMount[], streamProxy?: StreamProxy }} Delivery */
+/** @typedef {{ revision: string, mounts: StorageMount[], streamProxy: StreamProxy }} Delivery */
 const permissions = new Map([
   ['create', 'Create files'], ['replace', 'Replace files'], ['mkdir', 'Create directories'], ['delete', 'Delete'],
   ['rename', 'Rename'], ['conditionalWrite', 'Conditional writes'], ['atomicReplace', 'Atomic replacement'],
@@ -61,7 +61,7 @@ function delivery(data) {
   const { revision, mounts, streamProxy } = /** @type {Delivery} */ (data ?? {});
   if (typeof revision !== 'string' || !revision || !Array.isArray(mounts)) throw Error('response');
   const paths = new Set();
-  return { revision, ...(streamProxy !== undefined && { streamProxy: proxySettings(streamProxy) }), mounts: mounts.map(mount => {
+  return { revision, streamProxy: proxySettings(streamProxy), mounts: mounts.map(mount => {
     const { path, instanceId, available, caseSensitive, writes, streamDelivery } = mount ?? {};
     if (typeof path !== 'string' || !path.startsWith('/') || paths.has(path) || typeof instanceId !== 'string' || !instanceId
       || typeof available !== 'boolean' || typeof caseSensitive !== 'boolean'
@@ -103,28 +103,26 @@ export function storageAdmin(request) {
         statusKey: 'server:storageStatus', textParameters: { count: pending } }];
       values.storageStatus = pending ? `${pending} storage instances unavailable. All configured instances must be reachable to apply a storage change.`
         : 'All configured storage instances must be reachable to apply a storage change.';
-      if (storage.streamProxy) {
-        const { profiles, selected } = storage.streamProxy;
-        if (profiles.length) {
-          const defaultLabel = profiles.some(profile => profile.id === 'default') ? tr('Server default') : tr('Server default (disabled)');
-          const options = [{ value: 'default', label: defaultLabel }, { value: 'disabled', label: tr('Disabled') },
-            ...profiles.filter(entry => entry.id !== 'default').map(({ id, url }) => ({ value: id, label: id + ' · ' + url }))];
-          mountFields.push({ id: 'streamProxy', kind: 'select', label: tr('Streaming proxy'), required: true, options,
-            description: tr('Choose a server-provisioned proxy. If disabled, proxy requests use the server.') });
-          values.streamProxy = selected;
-          editableFields.push('streamProxy');
-          for (const profile of profiles) {
-            const name = profile.id === 'default' ? tr('Server default') : profile.id;
-            const id = 'proxyProfile.' + profile.id;
-            mountFields.push({ id, kind: 'status-card', label: name + ' · ' + profile.url });
-            values[id] = ['HMAC · ' + profile.signingSecretRef, tr('Encryption') + ' · ' + profile.sealingSecretRef].join('\n');
-            mountFields.push(action('checkProxy.' + profile.id, tr('Check proxy {name}', { name }),
-              tr('Verify signing and encryption at {url} without reading media?', { url: profile.url })));
-          }
-        } else {
-          mountFields.push({ id: 'proxySetup', kind: 'status-card', label: tr('Streaming proxy') });
-          values.proxySetup = tr('Configure a proxy URL and signing key on the server to enable proxy delivery.');
+      const { profiles, selected } = storage.streamProxy;
+      if (profiles.length) {
+        const defaultLabel = profiles.some(profile => profile.id === 'default') ? tr('Server default') : tr('Server default (disabled)');
+        const options = [{ value: 'default', label: defaultLabel }, { value: 'disabled', label: tr('Disabled') },
+          ...profiles.filter(entry => entry.id !== 'default').map(({ id, url }) => ({ value: id, label: id + ' · ' + url }))];
+        mountFields.push({ id: 'streamProxy', kind: 'select', label: tr('Streaming proxy'), required: true, options,
+          description: tr('Choose a server-provisioned proxy. If disabled, proxy requests use the server.') });
+        values.streamProxy = selected;
+        editableFields.push('streamProxy');
+        for (const profile of profiles) {
+          const name = profile.id === 'default' ? tr('Server default') : profile.id;
+          const id = 'proxyProfile.' + profile.id;
+          mountFields.push({ id, kind: 'status-card', label: name + ' · ' + profile.url });
+          values[id] = ['HMAC · ' + profile.signingSecretRef, tr('Encryption') + ' · ' + profile.sealingSecretRef].join('\n');
+          mountFields.push(action('checkProxy.' + profile.id, tr('Check proxy {name}', { name }),
+            tr('Verify signing and encryption at {url} without reading media?', { url: profile.url })));
         }
+      } else {
+        mountFields.push({ id: 'proxySetup', kind: 'status-card', label: tr('Streaming proxy') });
+        values.proxySetup = tr('Configure a proxy URL and signing key on the server to enable proxy delivery.');
       }
       for (const [index, mount] of (status.portableMountContract?.mounts ?? []).entries()) {
         const id = 'portableMountStatus.' + index;
@@ -142,7 +140,7 @@ export function storageAdmin(request) {
           tr('Read the root of {path} using the server’s storage account?', { path: mount.path })));
         mountFields.push({ id, kind: 'path-rules', label: 'Delivery rules for ' + mount.path, options: deliveryOptions,
           labelKey: 'server:rules', textParameters: { path: mount.path } });
-        values[id] = (mount.streamDelivery ?? []).map(rule => ({ path: rule.pathPrefix, value: rule.mode }));
+        values[id] = mount.streamDelivery.map(rule => ({ path: rule.pathPrefix, value: rule.mode }));
         editableFields.push(id);
       }
       return { section: { id: 'storage', title: 'Storage', titleKey: 'server:storage', fields: mountFields },
@@ -151,7 +149,7 @@ export function storageAdmin(request) {
     async act(id, baseline, tr) {
       if (id.startsWith('checkProxy.')) {
         const { revision, streamProxy } = delivery(baseline);
-        const profile = streamProxy?.profiles.find(entry => id === 'checkProxy.' + entry.id);
+        const profile = streamProxy.profiles.find(entry => id === 'checkProxy.' + entry.id);
         if (!profile) throw Error('forbidden');
         const query = new URLSearchParams({ checkProxy: profile.id, revision });
         const checked = await read('Storage/Status?' + query, { timeoutMs: 15000 });
@@ -177,7 +175,7 @@ export function storageAdmin(request) {
       const original = delivery(baseline);
       const { streamProxy } = changes;
       if (Object.prototype.hasOwnProperty.call(changes, 'streamProxy') && (typeof streamProxy !== 'string'
-        || !original.streamProxy?.profiles.length || !allowedSelection(original.streamProxy, streamProxy))) throw Error('forbidden');
+        || !original.streamProxy.profiles.length || !allowedSelection(original.streamProxy, streamProxy))) throw Error('forbidden');
       const mounts = Object.keys(changes).filter(key => key !== 'streamProxy').map(key => {
         const path = key.slice('streamDelivery.'.length);
         const mount = original.mounts.find(mount => mount.path === path);
@@ -200,7 +198,7 @@ export function storageAdmin(request) {
       });
       const saved = delivery(await read('Storage/Configuration', { method: 'PATCH',
         body: JSON.stringify({ revision: original.revision, mounts, streamProxy }), timeoutMs: 120000 }));
-      if (saved.revision === original.revision || saved.streamProxy?.selected !== (streamProxy ?? original.streamProxy?.selected)
+      if (saved.revision === original.revision || saved.streamProxy.selected !== (streamProxy ?? original.streamProxy.selected)
         || mounts.some(edit => JSON.stringify(edit.streamDelivery)
         !== JSON.stringify(saved.mounts.find(mount => mount.path === edit.path)?.streamDelivery))) throw Error('configuration-changed');
     },

@@ -87,12 +87,13 @@ const api = createServer(async (req, res) => {
       assert.equal(url.searchParams.get('MediaTypes'), 'Video');
       return json(200, { Items: [{ ...info, UserData: { PlaybackPositionTicks: savedPosition } }], TotalRecordCount: 1 });
     case 'System/Configuration': return json(200, { ServerName: 'Native fixture' });
-    case 'Storage/Status': return json(200, { instances: [], delivery: { revision: 'initial', mounts: [] } });
-    case 'Backup': return json(200, []);
-    case 'Plugins': return json(200, [{ Id: pluginId, Name: 'Native test plugin' }]);
+    case 'Storage/Status': return json(200, { instances: [], delivery: { revision: 'initial', mounts: [], streamProxy: { selected: 'default', profiles: [] } } });
+    case 'Backup': res.setHeader('ETag', '"archives"'); return json(200, []);
+    case 'Plugins': return json(200, [{ Id: pluginId, Name: 'Native test plugin',
+      ...(url.searchParams.has('includeNodeDetails') && { NodePackage: { id: 'test', version: '1.0.0', enabled: true, digest: 'a'.repeat(64) } }) }]);
     case 'web/ConfigurationPages': return json(200, [{ PluginId: pluginId, Name: 'Editor', DisplayName: 'Native editor' }]);
     case 'web/ConfigurationPage':
-      if (url.searchParams.get('name') !== 'Editor' || url.searchParams.get('pluginId') !== pluginId) return json(404, {});
+      if (url.search !== '?name=Editor') return json(404, {});
       return res.writeHead(200, { 'Content-Type': 'text/html' }).end(
         '<form><label>Title<input disabled></label><button>Submit title</button></form><script>' +
         'const input = document.querySelector("input");' +
@@ -101,12 +102,14 @@ const api = createServer(async (req, res) => {
         '</script>');
     case 'Plugins/' + pluginId + '/Configuration':
       if (req.method === 'POST') {
-        assert.equal(url.searchParams.get('configurationRevision'), 'c'.repeat(64));
+        assert.equal(url.search, '');
+        assert.equal(req.headers['if-match'], '"plugin,1"');
         pluginTitle = body.title;
         return res.writeHead(204).end();
       }
-      assert.equal(url.searchParams.get('includeRevision'), 'true');
-      return json(200, { Configuration: { title: pluginTitle }, PackageDigest: 'a'.repeat(64), Enabled: true, Revision: 'c'.repeat(64) });
+      assert.equal(url.search, '');
+      res.setHeader('ETag', '"plugin,1"');
+      return json(200, { title: pluginTitle });
   }
   if (path === `Users/${userId}/Items`) return json(200, { Items: [info], TotalRecordCount: 1 });
   if (path === `Users/${userId}/Items/${movieId}`) return json(200, { ...info, CanDownload: true, Container: 'mkv', HasSegments: true, UserData: { PlaybackPositionTicks: savedPosition } });

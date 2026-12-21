@@ -609,14 +609,15 @@ test('administrator API keys create backups through the native route and surface
   let allowed = false, creations = 0;
   const archives = ['new-backup.zip', 'older-backup.zip'].map((name, i) => ({
     Path: '/private/backups/' + name, ServerVersion: i ? '12.3.4' : '13.0.0', BackupEngineVersion: '1.0.0',
-    DateCreated: '2026-03-0' + (2 - i) + 'T09:30:00Z', ArchiveRevision: String(i).repeat(64),
+    DateCreated: '2026-03-0' + (2 - i) + 'T09:30:00Z',
     Options: { Database: !i, Metadata: !!i, Subtitles: false, Trickplay: !!i },
   }));
   const restoreRequests = [];
   const requests = [];
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
-    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, if-match');
+    res.setHeader('Access-Control-Expose-Headers', 'ETag');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     if (req.url === '/System/Ping') return res.end('MediaManager');
@@ -649,14 +650,16 @@ test('administrator API keys create backups through the native route and surface
       }] }]);
       case '/Auth/Keys': return json(200, { Items: [{ AppName: 'Kitchen receiver', AccessToken: 'receiver-private-key' }] });
       case '/Plugins': return json(200, [{ Id: pluginId, Name: 'Example plugin' }]);
+      case '/Plugins?includeNodeDetails=true': return json(200, [{ Id: pluginId, Name: 'Example plugin',
+        NodePackage: { id: 'example', version: '1.0.0', enabled: true, digest: 'a'.repeat(64) } }]);
       case '/web/ConfigurationPages': return json(200, [
         { PluginId: pluginId, Name: 'Example', DisplayName: 'Example editor' },
         { PluginId: pluginId, Name: 'Example.js', DisplayName: 'Controller' },
         { PluginId: pluginId, Name: 'Form.mjs', DisplayName: 'Module controller' },
       ]);
-      case '/web/ConfigurationPage?name=Example&pluginId=' + pluginId:
+      case '/web/ConfigurationPage?name=Example':
         return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<form data-role="page" data-controller="__plugin/Form.mjs"><label>Title<input id="title" disabled></label><button>Submit title</button></form><script src="configurationpage?name=Example.js"></script>');
-      case '/web/ConfigurationPage?name=Form.mjs&pluginId=' + pluginId:
+      case '/web/ConfigurationPage?name=Form.mjs':
         return res.writeHead(200, { 'Content-Type': 'application/x-javascript' }).end([
           'export default class Controller {',
           '  constructor(view, params) {',
@@ -669,7 +672,7 @@ test('administrator API keys create backups through the native route and surface
           '  }',
           '}',
         ].join('\n'));
-      case '/web/ConfigurationPage?name=Example.js&pluginId=' + pluginId:
+      case '/web/ConfigurationPage?name=Example.js':
         return res.writeHead(200, { 'Content-Type': 'application/javascript' }).end([
           'let configuration;',
           'document.querySelector("form").addEventListener("pageshow", async () => {',
@@ -681,11 +684,14 @@ test('administrator API keys create backups through the native route and surface
           '  await ApiClient.updatePluginConfiguration("' + pluginId + '", { ...configuration, title: document.querySelector("input").value });',
           '};',
         ].join('\n'));
-      case '/Plugins/' + pluginId + '/Configuration?includeRevision=true':
-        return json(200, { Configuration: pluginConfiguration, Enabled: true, PackageDigest: 'a'.repeat(64),
-          Revision: String(pluginConfiguration.preserve).repeat(64) });
-      case '/Plugins/' + pluginId + '/Configuration?configurationRevision=' + String(pluginConfiguration.preserve).repeat(64): {
+      case '/Plugins/' + pluginId + '/Configuration': {
+        const tag = '"plugin,' + pluginConfiguration.preserve + '"';
+        if (req.method === 'GET') {
+          res.setHeader('ETag', tag);
+          return json(200, pluginConfiguration);
+        }
         assert.equal(req.method, 'POST');
+        assert.equal(req.headers['if-match'], tag);
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         pluginConfiguration = JSON.parse(Buffer.concat(chunks).toString());
@@ -694,25 +700,30 @@ test('administrator API keys create backups through the native route and surface
       case '/Users': return json(200, [{ Name: 'Library viewer', Id: accountId }]);
       case '/Channels': return json(200, { Items: [] });
       case '/Library/SelectableMediaFolders': return json(200, [{ Id: 'e'.repeat(32), Name: 'Western movies' }]);
-      case '/Users/' + accountId + '?includeRevisions=true': return json(200, {
+      case '/Users/' + accountId:
+        res.setHeader('ETag', '"account"');
+        return json(200, {
         Id: accountId, Name: 'Library viewer', Configuration: configuration,
-        Revisions: { Policy: 'a'.repeat(64), Configuration: 'b'.repeat(64) },
         Policy: { EnableMediaPlayback: true, EnableLyricManagement: false, BlockedChannels: [],
           EnabledChannels: [], BlockedMediaFolders: [], EnabledFolders: [] } });
-      case '/Users/' + accountId + '/Configuration?administrationRevision=' + 'b'.repeat(64): {
+      case '/Users/' + accountId + '/Configuration': {
+        assert.equal(req.headers['if-match'], '"account"');
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         configuration = JSON.parse(Buffer.concat(chunks).toString());
         return res.writeHead(204).end();
       }
       case '/System/Configuration': return json(200, { ServerName: 'Backup server' });
-      case '/Storage/Status': return json(200, { instances: [], delivery: { revision: 'initial', mounts: [] },
+      case '/Storage/Status': return json(200, { instances: [], delivery: { revision: 'initial', mounts: [], streamProxy: { selected: 'default', profiles: [] } },
         portableMountContract: { mounts: [{ mountId: 'movies', accessRoot: '/movies', returnPolicy: 'required' }] } });
-      case '/Backup?includeRevision=true': return json(200, creations ? archives : []);
+      case '/Backup':
+        res.setHeader('ETag', '"archives,' + creations + '"');
+        return json(200, creations ? archives : []);
       case '/Backup/Create':
         if (!allowed) return json(422, {});
         creations++; return json(200, archives[0]);
       case '/Backup/Restore': {
+        assert.equal(req.headers['if-match'], '"archives,' + creations + '"');
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         restoreRequests.push(JSON.parse(Buffer.concat(chunks).toString()));
@@ -781,8 +792,8 @@ test('administrator API keys create backups through the native route and surface
   await page.getByRole('button', { name: 'Restore backup', exact: true }).click();
   assert.equal(restoreRequests.length, 0);
   await page.getByRole('alertdialog').getByRole('button', { name: 'Restore backup' }).click();
-  await page.getByRole('alert').filter({ hasText: /HTTP 409/ }).waitFor();
-  assert.deepEqual(restoreRequests, [{ ArchiveFileName: 'older-backup.zip', ArchiveRevision: archives[1].ArchiveRevision }]);
+  await page.getByRole('alert').filter({ hasText: /backup conflicts/ }).waitFor();
+  assert.deepEqual(restoreRequests, [{ ArchiveFileName: 'older-backup.zip' }]);
   await page.getByRole('button', { name: 'API keys', exact: true }).click();
   await page.getByRole('button', { name: 'Kitchen receiver', exact: true }).click();
   await page.getByRole('button', { name: 'Show API key' }).click();

@@ -101,13 +101,11 @@ export function packageGuard(request) {
       }
     },
     change(path, method, selected) { return write(path + '?' + selected, method); },
-    async configuration(id) {
-      const snapshot = await (await request('Plugins/' + id + '/Configuration?includeRevision=true')).json();
-      if (typeof snapshot?.Revision !== 'string' || !/^[a-f0-9]{64}$/.test(snapshot.Revision)) throw new Error('response');
-      return { record: snapshot.Configuration, selection: selection(snapshot.PackageDigest, snapshot.Enabled), revision: snapshot.Revision };
-    },
-    save(id, revision, values) {
-      return write('Plugins/' + id + '/Configuration?configurationRevision=' + revision, 'POST', values);
+    async selection(id) {
+      const guid = id.replaceAll('-', '').toLowerCase();
+      const row = (await installedPackages(request)).find(item => item.guid.replaceAll('-', '').toLowerCase() === guid);
+      if (!row) throw new Error('configuration-changed');
+      return selection(row.digest, row.enabled);
     },
   };
 }

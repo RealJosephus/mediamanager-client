@@ -1,4 +1,5 @@
 // @ts-check
+import { configurationEditor } from './configuration-admin.mjs';
 import { adminGuid } from '../media-browser-controls.mjs';
 
 /** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaOption} Option */
@@ -30,42 +31,24 @@ function retainSelections(selected, choices, tr) {
   return Array.from(options.values());
 }
 
-/** @param {unknown} revisions @param {'Policy' | 'Configuration'} part */
-function revision(revisions, part) {
-  const value = /** @type {Record<string, unknown> | undefined} */ (revisions)?.[part];
-  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw new Error('response');
-  return value;
-}
-
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request
  * @returns {import('../media-browser-admin.mjs').AccountEditor} */
 export function accountEditor(request) {
   /** @param {string} path */
   async function get(path) { return (await request(path)).json(); }
-  /** @param {string} id */
-  async function account(id) {
-    const record = await get('Users/' + id + '?includeRevisions=true');
+  const review = configurationEditor(request);
+  /** @param {string} id @param {any} record */
+  function validate(id, record) {
     if (typeof record?.Id !== 'string' || key(record.Id) !== key(id) || typeof record.Policy?.EnableLyricManagement !== 'boolean'
       || !record.Configuration || typeof record.Name !== 'string') throw new Error('response');
-    revision(record.Revisions, 'Policy');
-    revision(record.Revisions, 'Configuration');
     return record;
   }
-  /** @param {string} path @param {string} expected @param {Record<string, unknown>} values */
-  async function write(path, expected, values) {
-    const query = new URLSearchParams({ administrationRevision: expected });
-    try {
-      await request(path + '?' + query, { method: 'POST', body: JSON.stringify(values) });
-    } catch (error) {
-      if (/** @type {{status?: number}} */ (error)?.status === 409) throw new Error('configuration-changed');
-      throw error;
-    }
-  }
   return {
-    async read(id, tr) {
-      const [record, libraries, channels] = await Promise.all([
-        account(id), get('Library/SelectableMediaFolders'), get('Channels'),
+    async read(id, tr, document) {
+      const [user, libraries, channels] = await Promise.all([
+        document ?? get('Users/' + id), get('Library/SelectableMediaFolders'), get('Channels'),
       ]);
+      const record = validate(id, user);
       /** @type {import('../media-browser-admin.mjs').PolicyControls} */
       const controls = new Map();
       controls.set('EnableLyricManagement', { kind: 'switch' });
@@ -79,12 +62,10 @@ export function accountEditor(request) {
       return { record, controls };
     },
     async rename(id, previous, Name) {
-      const { Id, Name: current, Configuration, Policy, Revisions } = await account(id);
+      const { document, commit } = await review('Users/' + id);
+      const { Id, Name: current, Configuration, Policy } = validate(id, document);
       if (current !== previous) throw new Error('configuration-changed');
-      await write('Users/' + id, revision(Revisions, 'Configuration'), { Id, Name, Configuration, Policy });
-    },
-    save(id, part, record, values) {
-      return write('Users/' + id + '/' + part, revision(record.Revisions, part), values);
+      await commit({ Id, Name, Configuration, Policy });
     },
   };
 }

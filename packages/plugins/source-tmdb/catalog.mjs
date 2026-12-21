@@ -326,8 +326,9 @@ async function openSource(values, context, restoring) {
   const apiToken = String(values.apiToken ?? '').trim();
   const baseUrl = typeof values.baseUrl === 'string' && values.baseUrl.trim() ? values.baseUrl.trim() : undefined;
   const override = typeof values.locale === 'string' ? values.locale.trim() : '';
-  const generation = restoring ? String(values.cacheGeneration || 'legacy') :
+  const generation = restoring ? values.cacheGeneration :
     (globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36));
+  if (typeof generation !== 'string' || !generation.trim()) throw new Error('response');
   const cache = discoveryCache(context.storage, generation, apiToken || DEFAULT_API_KEY, context.signal);
   let current = override || context.locale;
   let client = createTmdbSource({ apiToken, baseUrl, locale: current, transport: context.fetch });

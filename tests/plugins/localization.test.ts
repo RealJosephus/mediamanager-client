@@ -97,9 +97,8 @@ test('switching languages updates source-specific forms and feedback without tra
     if (route === 'Storage/Status?checkProxy=EDGE&revision=one') return Response.json({ revision: 'one', id: 'EDGE', result: 'verified' });
     if (route === 'Plugins') return Response.json([{ Id: id, Name: name }]);
     if (route === 'Plugins?includeNodeDetails=true') return Response.json([]);
-    if (route === 'Users/' + id + '?includeRevisions=true') return Response.json({ Id: id, Name: name, Configuration: {},
-      Policy: { EnabledFolders: [], BlockedMediaFolders: [folder], EnabledChannels: [], BlockedChannels: [], EnableLyricManagement: true },
-      Revisions: { Policy: 'a'.repeat(64), Configuration: 'b'.repeat(64) } });
+    if (route === 'Users/' + id) return Response.json({ Id: id, Name: name, Configuration: {},
+      Policy: { EnabledFolders: [], BlockedMediaFolders: [folder], EnabledChannels: [], BlockedChannels: [], EnableLyricManagement: true } });
     if (route === 'Library/SelectableMediaFolders') return Response.json([{ Id: folder, Name: name }]);
     if (route === 'Channels') return Response.json({ Items: [] });
     throw Error('unexpected path ' + route);

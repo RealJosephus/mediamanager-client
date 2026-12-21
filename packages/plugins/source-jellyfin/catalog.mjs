@@ -1062,24 +1062,6 @@ export async function restoreSource(context) {
   if (!serialized) throw new Error('unauthorized');
   const saved = /** @type {{ address?: unknown, login?: CatalogLogin } | null} */ (JSON.parse(serialized));
   if (typeof saved?.address !== 'string' || !saved.login) throw new Error('response');
-  // Older session snapshots omitted group permissions. Recover only this account's policy.
-  if (saved.login.User?.Policy?.SyncPlayAccess === undefined && guid.test(saved.login.User?.Id) &&
-      !/^0{32}$/.test(syncId(saved.login.User.Id))) {
-    try {
-      const { AccessToken } = saved.login;
-      const request = createRequest(serverRoot(saved.address), sourceAuthorization(context),
-        context.fetch ?? fetch, () => AccessToken);
-      const user = await (await request('Users/Me', { signal: AbortSignal.timeout(2500) })).json();
-      if (syncId(user.Id) === syncId(saved.login.User.Id) && user.Policy) {
-        saved.login.User.Policy = { ...saved.login.User.Policy, SyncPlayAccess: user.Policy.SyncPlayAccess ?? 'None',
-          IsAdministrator: user.Policy.IsAdministrator === true, EnableMediaPlayback: user.Policy.EnableMediaPlayback,
-          EnableAudioPlaybackTranscoding: user.Policy.EnableAudioPlaybackTranscoding,
-          EnablePlaybackRemuxing: user.Policy.EnablePlaybackRemuxing,
-          EnableVideoPlaybackTranscoding: user.Policy.EnableVideoPlaybackTranscoding };
-        await context.storage.set('session', JSON.stringify(saved));
-      }
-    } catch { /* Offline restoration still serves the cached library. */ }
-  }
   return openSource({ address: saved.address }, context, saved.login, true);
 }
 

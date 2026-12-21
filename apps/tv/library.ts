@@ -1,7 +1,7 @@
 import { createLibraryHub } from '@mediamanager/app-state/library';
 import { systemLocale } from '@mediamanager/i18n';
 import type { ScopedStorage } from '@mediamanager/plugin-sdk';
-import { ClientMediaStore, ensureConnectionNames, playbackPluginStorage, type SqlExecutor, type SqlRow } from '@mediamanager/sqlite-engine';
+import { ClientMediaStore, playbackPluginStorage, type SqlExecutor, type SqlRow } from '@mediamanager/sqlite-engine';
 import { schema, sources } from '@mediamanager/tv-library-bundle';
 import { openAsync } from '@op-engineering/op-sqlite';
 import { requireOptionalNativeModule } from 'expo';
@@ -27,7 +27,6 @@ async function initializeStore() {
       async query(sql, values = []) { return (await connection.execute(sql, [...values])).rows as SqlRow[]; },
       async run(sql, values = []) { await connection.execute(sql, [...values]); },
     };
-    await ensureConnectionNames(db);
     return new ClientMediaStore(db);
   } catch (error) {
     await connection.closeAsync();

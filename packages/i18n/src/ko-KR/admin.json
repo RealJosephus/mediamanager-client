@@ -71,7 +71,7 @@
   "backup_directory_unavailable": "대상 폴더를 안전하게 만들고 되돌릴 수 없습니다.",
   "backup_host_file_unavailable": "서버의 로컬 파일을 복원할 수 없습니다.",
   "backup_invalid_backup": "서버에서 백업 파일 또는 저장 볼륨을 거부했습니다(HTTP 422).",
-  "backup_conflict": "백업이 다른 작업과 충돌하거나 원본 파일이 변경되었습니다(HTTP 409).",
+  "backup_conflict": "백업이 다른 작업과 충돌하거나 원본 파일이 변경되었습니다.",
   "backup_created": "백업이 생성되었습니다.",
   "backup_restore_accepted": "복원 요청을 수락했습니다. 서버를 다시 로드합니다.",
   "contract_backupSpace": "백업 볼륨의 여유 공간이 부족합니다.",

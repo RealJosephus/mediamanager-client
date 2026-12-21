@@ -966,7 +966,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
         });
         assert.equal(response.status, 200);
-        assert.match(response.headers.get('etag'), /^"[a-f0-9]{64}"$/);
+        assert.match(response.headers.get('etag'), /^"[^"]*"$/);
         return (await response.json()).Triggers;
       };
       const before = await readTriggers();

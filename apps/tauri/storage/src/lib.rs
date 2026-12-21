@@ -62,16 +62,6 @@ impl MediaStore {
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
         )?;
         connection.execute_batch(SCHEMA)?;
-        let has_original: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('connection_slot') WHERE name = 'reported_server_name')",
-            [],
-            |row| row.get(0),
-        )?;
-        if !has_original {
-            connection.execute_batch(
-                "ALTER TABLE connection_slot ADD COLUMN reported_server_name TEXT",
-            )?;
-        }
         let store = Self(connection);
         let _ = store.clean_downloads();
         Ok(store)

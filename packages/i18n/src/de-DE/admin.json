@@ -71,7 +71,7 @@
   "backup_directory_unavailable": "Der Zielordner lässt sich nicht sicher anlegen und zurücksetzen.",
   "backup_host_file_unavailable": "Eine lokale Serverdatei lässt sich nicht wiederherstellen.",
   "backup_invalid_backup": "Der Server hat das Sicherungsarchiv oder das Volume abgelehnt (HTTP 422).",
-  "backup_conflict": "Die Sicherung kollidiert mit einem anderen Vorgang oder einer geänderten Quelldatei (HTTP 409).",
+  "backup_conflict": "Die Sicherung kollidiert mit einem anderen Vorgang oder einer geänderten Quelldatei.",
   "backup_created": "Sicherung erstellt.",
   "backup_restore_accepted": "Wiederherstellung angenommen. Server wird neu geladen.",
   "contract_backupSpace": "Zu wenig freier Speicher auf dem Sicherungsvolume.",

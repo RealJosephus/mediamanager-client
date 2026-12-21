@@ -149,18 +149,6 @@ function assertFiniteNonNegative(value: number, field: string): void {
 
 export async function initializeSchema(db: SqlExecutor, schemaSql: string): Promise<void> {
   await db.exec(schemaSql);
-  await ensureConnectionNames(db);
-}
-
-/** Upgrade connections saved before aliases retained the original server name. */
-export async function ensureConnectionNames(db: Pick<SqlExecutor, 'query' | 'run'>): Promise<void> {
-  const ready = async () => (await db.query('PRAGMA table_info(connection_slot)')).some(row => row.name === 'reported_server_name');
-  if (await ready()) return;
-  try { await db.run('ALTER TABLE connection_slot ADD COLUMN reported_server_name TEXT'); }
-  catch (error) {
-    // Another tab can complete the upgrade between the check and ALTER TABLE.
-    if (!await ready()) throw error;
-  }
 }
 
 export class ClientMediaStore {

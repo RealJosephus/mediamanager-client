@@ -71,7 +71,7 @@
   "backup_directory_unavailable": "אי אפשר ליצור את תיקיית היעד ולבטל את יצירתה בבטחה.",
   "backup_host_file_unavailable": "לא ניתן לשחזר קובץ מקומי בשרת.",
   "backup_invalid_backup": "השרת דחה את ארכיון הגיבוי או את אמצעי האחסון שלו (HTTP 422).",
-  "backup_conflict": "הגיבוי מתנגש בפעולה אחרת או בקובץ מקור שהשתנה (HTTP 409).",
+  "backup_conflict": "הגיבוי מתנגש בפעולה אחרת או בקובץ מקור שהשתנה.",
   "backup_created": "הגיבוי נוצר.",
   "backup_restore_accepted": "בקשת השחזור התקבלה. השרת נטען מחדש.",
   "contract_backupSpace": "אין מספיק מקום פנוי באמצעי הגיבוי.",

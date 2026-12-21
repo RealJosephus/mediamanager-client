@@ -71,7 +71,7 @@
   "backup_directory_unavailable": "Impossible de créer le dossier cible et d’annuler sa création en toute sécurité.",
   "backup_host_file_unavailable": "Impossible de restaurer un fichier local du serveur.",
   "backup_invalid_backup": "Le serveur a refusé l’archive ou son volume de stockage (HTTP 422).",
-  "backup_conflict": "La sauvegarde est en conflit avec une autre opération ou un fichier source modifié (HTTP 409).",
+  "backup_conflict": "La sauvegarde est en conflit avec une autre opération ou un fichier source modifié.",
   "backup_created": "Sauvegarde créée.",
   "backup_restore_accepted": "Restauration acceptée. Rechargement du serveur.",
   "contract_backupSpace": "Espace libre insuffisant sur le volume de sauvegarde.",

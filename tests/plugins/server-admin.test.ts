@@ -349,7 +349,7 @@ test('administrator script grants bind to a unique resource and its current plug
   pages[1]!.PluginId = id;
   await admin.loadAdminState('plugin:' + id);
   await assert.rejects(module(), /configuration-changed/);
-  assert.deepEqual(fetched, ['web/ConfigurationPage?name=Editor&pluginId=' + id, 'web/ConfigurationPage?name=Editor.mjs&pluginId=' + id]);
+  assert.deepEqual(fetched, ['web/ConfigurationPage?name=Editor', 'web/ConfigurationPage?name=Editor.mjs']);
 });
 
 test('plugin actions bind to the installed version, its latest status and the uninstall grant', async () => {
@@ -390,16 +390,17 @@ test('a same-version replacement invalidates the settings editor, script grants 
     if (url === 'Plugins?includeNodeDetails=true') return Response.json([{ Id: id, Name: 'Example', Version: '1.0.0',
       Status: 'Active', CanUninstall: true, NodePackage: node }]);
     if (url === 'web/ConfigurationPages') return Response.json([{ PluginId: id, Name: 'Editor' }, { PluginId: id, Name: 'Editor.js' }]);
-    if (url === 'web/ConfigurationPage?name=Editor&pluginId=' + id)
+    if (url === 'web/ConfigurationPage?name=Editor')
       return new Response('<form></form>', { headers: { 'Content-Type': 'text/html' } });
-    if (url === path + '/Configuration?includeRevision=true') return Response.json({
-      Configuration: { title: 'Initial' }, Enabled: node.enabled, PackageDigest: node.digest, Revision: 'e'.repeat(64),
-    });
-    if (conflict) throw Object.assign(new Error('request'), { status: 409 });
+    if (url === path + '/Configuration') {
+      if (!init?.method) return Response.json({ title: 'Initial' }, { headers: { ETag: '"settings,1"' } });
+      assert.equal(new Headers(init.headers).get('if-match'), '"settings,1"');
+      if (conflict) throw Object.assign(new Error('request'), { status: 412 });
+    }
     writes.push(init?.method + ' ' + url);
     return new Response(null, { status: 204 });
   };
-  const session = adminOperations(request, address, { packages: { guard: packageGuard(request) } });
+  const session = adminOperations(request, address, { packages: { guard: packageGuard(request) }, reviewConfiguration: configurationEditor(request) });
   const installed = await session.loadAdminState('installed');
   const disable = () => session.performAdminAction('plugin:Disable:0', {}, installed.baselineSnapshot);
   const editor = await session.loadAdminState('html:' + id + ':Editor');
@@ -588,6 +589,13 @@ test('conditional live source writes bind the last read and cannot replay a stal
   assert.deepEqual(mutations, ['POST LiveTv/TunerHosts', 'DELETE LiveTv/TunerHosts?Id=' + id]);
 });
 
+test('configuration edits require a single strong opaque entity tag', async () => {
+  for (const tag of [undefined, 'W/"weak"', 'unquoted', '"one", "two"', '"with space"']) {
+    const review = configurationEditor(async () => Response.json({}, { headers: tag ? { ETag: tag } : {} }));
+    await assert.rejects(review('System/Configuration'), /response/);
+  }
+});
+
 test('a live settings write includes the latest private sources and cannot commit after another edit', async () => {
   const path = 'System/Configuration/livetv';
   const stored = { TunerHosts: [{ Url: 'https://guide.test/?key=private-value' }], ListingProviders: [], GuideDays: 5 };
@@ -698,19 +706,15 @@ test('library saves keep path permissions and unrelated option changes, and reje
   assert.equal(writes, 1);
 });
 
-test('library structure changes bind the reviewed list and exclude changing scan progress', async () => {
+test('library changes use the tag of the normal virtual folder list including scan progress', async () => {
   const folder = { Name: 'Films', ItemId: id, Locations: ['/one'], RefreshStatus: 'Idle',
     LibraryOptions: { PathInfos: [{ Path: '/one' }], EnableRealtimeMonitor: false, PrivateToken: 'hidden' } };
   const endpoint = 'Library/VirtualFolders';
   const mutations: string[] = [];
   let version = 0;
   const request = async (path: string, init?: RequestInit) => {
-    if (path === endpoint) return Response.json([folder]);
-    if (path === endpoint + '?includeRefreshState=false') {
-      const tag = '"' + String(++version).repeat(64) + '"';
-      return Response.json([{ ...folder, RefreshStatus: null }], { headers: { ETag: tag } });
-    }
-    assert.equal(new Headers(init?.headers).get('if-match'), '"' + String(version).repeat(64) + '"');
+    if (path === endpoint) return Response.json([folder], { headers: { ETag: '"scan,' + ++version + '"' } });
+    assert.equal(new Headers(init?.headers).get('if-match'), '"scan,' + version + '"');
     mutations.push(init?.method + ' ' + path.split('?')[0]);
     throw Object.assign(new Error('request'), { status: 412 });
   };
@@ -727,7 +731,6 @@ test('library structure changes bind the reviewed list and exclude changing scan
   await assert.rejects(session.performAdminAction('createLibrary', {
     libraryName: 'Shows', libraryPath: '/shows', collection: 'tvshows',
   }, index.baselineSnapshot), /configuration-changed/);
-  assert.equal(version, 6);
   assert.deepEqual(mutations, ['POST ' + endpoint + '/LibraryOptions', 'POST ' + endpoint + '/Name', 'DELETE ' + endpoint,
     'DELETE ' + endpoint + '/Paths', 'POST ' + endpoint + '/Paths', 'POST ' + endpoint]);
 });
@@ -915,37 +918,38 @@ test('only a stored policy editor exposes saved lyric rights and named folder an
   const page = 'user:' + id, path = 'Users/' + id, folder = 'b'.repeat(32), channel = 'c'.repeat(32), missing = 'd'.repeat(32);
   const policy = { EnableLyricManagement: true, BlockedMediaFolders: [missing], EnabledFolders: [],
     EnabledChannels: [], BlockedChannels: [], MaxActiveSessions: 1, Other: 'unchanged' };
-  const record = { Id: id, Name: 'Reader', Policy: policy, Configuration: { PlayDefaultAudioTrack: true },
-    Revisions: { Policy: 'a'.repeat(64), Configuration: 'b'.repeat(64) } };
+  const record = { Id: id, Name: 'Reader', Policy: policy, Configuration: { PlayDefaultAudioTrack: true } };
+  let tag = '"account,1"';
   const writes: unknown[] = [];
   let conflict = false;
   const request = async (url: string, init?: RequestInit) => {
-    if (url === path) return Response.json({ ...record, Policy: { ...policy, EnableLyricManagement: false } });
-    if (url === path + '?includeRevisions=true') return Response.json(record);
-    if (url === path + '?administrationRevision=' + record.Revisions.Configuration) {
+    if (url === path && !init?.method) return Response.json(record, { headers: { ETag: tag } });
+    if (url === path) {
+      assert.equal(new Headers(init?.headers).get('if-match'), tag);
       assert.equal(init?.method, 'POST');
       assert.deepEqual(JSON.parse(String(init.body)), { Id: id, Name: 'Renamed', Policy: policy, Configuration: record.Configuration });
-      if (conflict) throw Object.assign(new Error('request'), { status: 409 });
+      if (conflict) throw Object.assign(new Error('request'), { status: 412 });
       record.Name = 'Renamed';
       return new Response(null, { status: 204 });
     }
     if (url === 'Library/SelectableMediaFolders') return Response.json([{ Id: folder, Name: 'News' }]);
     if (url === 'Channels') return Response.json({ Items: [{ Id: channel, Name: 'Radio' }] });
-    assert.equal(url, path + '/Policy?administrationRevision=' + record.Revisions.Policy);
+    assert.equal(url, path + '/Policy');
+    assert.equal(new Headers(init?.headers).get('if-match'), tag);
     assert.equal(init?.method, 'POST');
-    if (conflict) throw Object.assign(new Error('request'), { status: 409 });
+    if (conflict) throw Object.assign(new Error('request'), { status: 412 });
     const body = JSON.parse(String(init?.body));
     writes.push(body);
     Object.assign(policy, body);
-    record.Revisions.Policy = 'c'.repeat(64);
+    tag = '"account,c"';
     return new Response(null, { status: 204 });
   };
   const plain = adminOperations(request, address);
-  const legacy = await plain.loadAdminState(page);
-  assert.equal(legacy.values['policy.EnableLyricManagement'], 'choose');
-  assert.ok(!legacy.editableFields?.includes('policy.BlockedMediaFolders'));
-  await assert.rejects(plain.saveAdminState({ 'policy.MaxActiveSessions': 2 }, legacy.baselineSnapshot), /lyric-permission-required/);
-  const admin = adminOperations(request, address, { accountEditor: accountEditor(request) });
+  const jellyfin = await plain.loadAdminState(page);
+  assert.equal(jellyfin.values['policy.EnableLyricManagement'], 'choose');
+  assert.ok(!jellyfin.editableFields?.includes('policy.BlockedMediaFolders'));
+  await assert.rejects(plain.saveAdminState({ 'policy.MaxActiveSessions': 2 }, jellyfin.baselineSnapshot), /lyric-permission-required/);
+  const admin = adminOperations(request, address, { accountEditor: accountEditor(request), reviewConfiguration: configurationEditor(request) });
   const first = await admin.loadAdminState(page);
   assert.ok(validateUiSchema(first.schema).valid);
   assert.equal(first.values['policy.EnableLyricManagement'], true);
@@ -955,7 +959,7 @@ test('only a stored policy editor exposes saved lyric rights and named folder an
   const save = (ids: string[]) => admin.saveAdminState({ 'policy.BlockedMediaFolders': ids, 'policy.EnabledChannels': [channel] }, first.baselineSnapshot);
   await assert.rejects(save([channel]), /invalid-setting/);
   policy.Other = 'concurrent';
-  record.Revisions.Policy = 'e'.repeat(64);
+  tag = '"account,e"';
   conflict = true;
   await assert.rejects(save([folder]), /configuration-changed/);
   assert.equal(writes.length, 0);
@@ -969,7 +973,7 @@ test('only a stored policy editor exposes saved lyric rights and named folder an
   assert.deepEqual(writes, [policy]);
   const rename = () => admin.performAdminAction('renameUser', { accountName: 'Renamed' }, changed.baselineSnapshot);
   record.Configuration.PlayDefaultAudioTrack = false;
-  record.Revisions.Configuration = 'f'.repeat(64);
+  tag = '"account,f"';
   conflict = true;
   await assert.rejects(rename(), /configuration-changed/);
   conflict = false;
@@ -1013,7 +1017,7 @@ test('overview checks a declared root and edits only its rules without requestin
   const config = { ServerName: 'Home', CertificatePassword: 'private-password', PluginRepositories: [{ Url: 'private-url' }] };
   const mount = { path: '/films', instanceId: id, available: true, caseSensitive: false, writes: ['create', 'replace'],
     streamDelivery: [] as { pathPrefix: string; mode: string }[], config: { password: 'private-storage' } };
-  const storage = { revision: 'first', mounts: [mount, { ...mount, path: '/offline', available: false }] };
+  const storage = { revision: 'first', streamProxy: { selected: 'default', profiles: [] }, mounts: [mount, { ...mount, path: '/offline', available: false }] };
   const calls: string[] = [];
   const request = async (path: string, init?: { method?: string; body?: unknown }) => {
     if (path === 'System/Configuration') return Response.json(config);

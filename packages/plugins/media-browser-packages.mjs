@@ -14,8 +14,7 @@ import { action, adminGuid } from './media-browser-controls.mjs';
  * installations(): Promise<Installed[]>,
  * install(path: string, guid: string, operation: import('../plugin-sdk/src/index.ts').SourceAdminOperation): Promise<boolean>,
  * change(path: string, method: 'DELETE' | 'POST', selection: string): Promise<void>,
- * configuration(id: string): Promise<{record: Record<string, unknown>, selection: string, revision: string}>,
- * save(id: string, revision: string, values: Record<string, unknown>): Promise<void>
+ * selection(id: string): Promise<string>
  * }} PackageGuard */
 /** @typedef {{ version: string, repositoryName: string, repositoryUrl: string, checksum: string, sourceUrl: string, changelog: string, targetAbi: string }} Release */
 /** @typedef {{ guid: string, name: string, owner: string, description: string, overview: string, versions: Release[] }} Package */

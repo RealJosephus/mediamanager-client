@@ -71,7 +71,7 @@
   "backup_directory_unavailable": "目標資料夾不支援安全建立和回滾。",
   "backup_host_file_unavailable": "無法恢復伺服器上的本地檔案。",
   "backup_invalid_backup": "伺服器拒絕了備份歸檔或其儲存卷（HTTP 422）。",
-  "backup_conflict": "備份與其他操作衝突，或原始檔已更改（HTTP 409）。",
+  "backup_conflict": "備份與其他操作衝突，或原始檔已更改。",
   "backup_created": "備份已建立。",
   "backup_restore_accepted": "已接受恢復請求，正在重新載入伺服器。",
   "contract_backupSpace": "備份卷可用空間不足。",

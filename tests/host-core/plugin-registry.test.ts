@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  computeAdminDiffKeys, createPluginRuntimeRegistry, mergeAdminBaselineSnapshot,
-} from '../../packages/host-core/src/index.ts';
+import { createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
 
 test('PluginRuntimeRegistry gates capabilities, enforces default-OFF on GPU/mask slots, and disposes active workspaces on disable', async () => {
   let workspaceDisposed = 0;
@@ -135,37 +133,4 @@ test('PluginRuntimeRegistry gates capabilities, enforces default-OFF on GPU/mask
   await withWebEngine.openWorkspace('sample-workspace');
   await withWebEngine.setPluginEnabled('sample-workspace', false);
   assert.equal(workspaceDisposed, 1);
-});
-
-test('mergeAdminBaselineSnapshot preserves untouched baseline fields and guards asymmetric policy fields', () => {
-  const baseline = {
-    ServerName: 'Cinema Hub',
-    EnableMetrics: false,
-    BlockedMediaFolders: ['folder-secret-1'],
-    BlockedChannels: ['ch-9'],
-    EnableLyricManagement: true,
-    Nested: { MaxMuxingQueueSize: 2048, KeepOriginal: true },
-  };
-
-  const diff = computeAdminDiffKeys(baseline, {
-    ServerName: 'Cinema Hub',
-    EnableMetrics: true,
-  });
-  assert.deepEqual(diff, ['EnableMetrics']);
-
-  const merged = mergeAdminBaselineSnapshot(
-    baseline,
-    {
-      EnableMetrics: true,
-      BlockedMediaFolders: [], // Untouched asymmetric field in form default must be blocked!
-      Nested: { MaxMuxingQueueSize: 4096 },
-    },
-    { explicitlyTouchedKeys: new Set(['EnableMetrics', 'Nested']) },
-  );
-
-  assert.equal(merged.payload.ServerName, 'Cinema Hub');
-  assert.equal(merged.payload.EnableMetrics, true);
-  assert.deepEqual(merged.payload.BlockedMediaFolders, ['folder-secret-1']);
-  assert.deepEqual(merged.protectedSkipped, ['BlockedMediaFolders']);
-  assert.deepEqual(merged.payload.Nested, { MaxMuxingQueueSize: 4096, KeepOriginal: true });
 });

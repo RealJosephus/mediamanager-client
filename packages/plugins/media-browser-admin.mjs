@@ -21,12 +21,11 @@ import { backupAdmin } from './media-browser-backups.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} AdminSection */
 /** @typedef {Map<string, Pick<AdminField, 'kind' | 'options' | 'description' | 'statusKey'>>} PolicyControls */
 /** @typedef {{
- * read(id: string, tr: Translate): Promise<{record: Record<string, unknown>, controls: PolicyControls}>,
+ * read(id: string, tr: Translate, document?: unknown): Promise<{record: Record<string, unknown>, controls: PolicyControls}>,
  * rename(id: string, previous: string, name: string): Promise<void>,
- * save(id: string, part: 'Policy' | 'Configuration', record: Record<string, unknown>, values: Record<string, unknown>): Promise<void>
  * }} AccountEditor */
 /** @typedef {(path: string, options?: import('../plugin-sdk/src/index.ts').SourceRequestInit) => Promise<Response>} AdminRequest */
-/** @typedef {{document: unknown, commit(value: unknown): Promise<void>, write?: AdminRequest}} ConfigurationReview */
+/** @typedef {{document: unknown, commit(value: unknown): Promise<void>, write: AdminRequest}} ConfigurationReview */
 /** @typedef {(path: string) => Promise<ConfigurationReview>} ReviewConfiguration */
 /**
  * @typedef {{
@@ -333,7 +332,7 @@ export function adminOperations(request, root, options = {}) {
   async function pageResources(id) {
     const resources = await get('web/ConfigurationPages');
     if (!Array.isArray(resources)) throw new Error('response');
-    // Some upstream servers resolve a resource by case-insensitive name alone.
+    // ConfigurationPage resolves resources by case-insensitive name alone.
     // A duplicate name must never give one plugin access to another's controller.
     const names = new Set(), duplicates = new Set();
     for (const resource of resources) {
@@ -380,9 +379,9 @@ export function adminOperations(request, root, options = {}) {
       const [type, id, name] = page.split(':');
       if (!id || !adminGuid.test(id) || page !== [type, id, ...(name ? [name] : [])].join(':')) throw new Error('forbidden');
       const owned = await pageResources(id);
-      const guarded = await packages?.guard?.configuration(id);
-      const record = settingsRecord(guarded ? guarded.record : await get('Plugins/' + id + '/Configuration'));
-      const snapshot = { page, record, ...(guarded && { selection: guarded.selection, configurationRevision: guarded.revision }) };
+      const record = settingsRecord(review ? review.document : await get('Plugins/' + id + '/Configuration'));
+      const selection = await packages?.guard?.selection(id);
+      const snapshot = { page, record, selection };
       if (type === 'html') {
         const resource = owned.find(entry => encodeURIComponent(entry.Name) === name && !/\.(?:m?js|css)$/i.test(entry.Name));
         if (!resource) throw new Error('forbidden');
@@ -393,7 +392,7 @@ export function adminOperations(request, root, options = {}) {
           return { schema: { version: 1, sections: [section] }, values, editableFields: section.fields.map(field => field.id),
             baselineSnapshot: { ...snapshot, presentation } };
         }
-        const response = await request('web/ConfigurationPage?' + new URLSearchParams({ name: resource.Name, pluginId: id }));
+        const response = await request('web/ConfigurationPage?' + new URLSearchParams({ name: resource.Name }));
         if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'text/html') {
           await response.body?.cancel();
           throw new Error('unsupported');
@@ -462,8 +461,8 @@ export function adminOperations(request, root, options = {}) {
         sections.push({ id: 'settings', title, titleKey, fields });
       } else sections.push({ ...settingsSection(title, record, '', values, page, tr), titleKey });
     } else if (page.startsWith('user:') && adminGuid.test(page.slice(5))) {
-      const editor = await options.accountEditor?.read(page.slice(5), tr);
-      record = editor ? editor.record : await get('Users/' + page.slice(5));
+      const editor = await options.accountEditor?.read(page.slice(5), tr, review?.document);
+      record = editor ? editor.record : review ? review.document : await get('Users/' + page.slice(5));
       if (!record?.Configuration || !record.Policy) throw new Error('response');
       sections.push({ ...settingsSection('Account settings', record.Configuration, 'preferences.', values, undefined, tr), titleKey: 'server:account' },
         { ...settingsSection('Account permissions', record.Policy, 'policy.', values, undefined, tr, editor?.controls), titleKey: 'server:permissions' });
@@ -531,14 +530,17 @@ export function adminOperations(request, root, options = {}) {
     }
     const selected = Object.fromEntries(fields.map(({ id }) => [id, configuration[id]]));
     return { schema: { version: 1, sections }, values, editableFields, pages: settingsPages(locale),
-      baselineSnapshot: { configuration: selected, ...(extra && { storage: extra.baseline }), ...(backups && { archives: backups.archives }) } };
+      baselineSnapshot: { configuration: selected, ...(extra && { storage: extra.baseline }), ...(backups && { archives: backups.archives, backupTag: backups.tag }) } };
   }
 
   /** @param {string} page @param {Readonly<Record<string, unknown>>} baseline @param {Readonly<Record<string, unknown>>} changes @param {'form'} [presentation] */
   async function savePage(page, baseline, changes, presentation) {
     const original = settingsRecord(baseline.record);
-    const review = configurationPages.has(page) ? await options.reviewConfiguration?.(configurationPath(page))
-      : libraries.owns(page) ? await libraries.review() : undefined;
+    const [type, id] = page.split(':');
+    const resource = configurationPages.has(page) ? configurationPath(page)
+      : id && adminGuid.test(id) && type === 'user' ? 'Users/' + id
+      : id && adminGuid.test(id) && (type === 'plugin' || type === 'html') ? 'Plugins/' + id + '/Configuration' : undefined;
+    const review = resource ? await options.reviewConfiguration?.(resource) : libraries.owns(page) ? await libraries.review() : undefined;
     const latest = await loadPage(page, presentation, review);
     const record = settingsRecord(latest.baselineSnapshot.record);
     const keys = Object.keys(changes);
@@ -547,14 +549,10 @@ export function adminOperations(request, root, options = {}) {
     if (!section || !keys.every(key => latest.editableFields?.includes(key))) throw new Error('forbidden');
     /** @param {Record<string, unknown>} values */
     async function savePlugin(values) {
-      const id = page.split(':')[1];
       if (!id || !adminGuid.test(id)) throw new Error('forbidden');
-      if (packages?.guard) {
-        const { selection, configurationRevision } = latest.baselineSnapshot;
-        if (!selection || selection !== baseline.selection || typeof configurationRevision !== 'string')
-          throw new Error('configuration-changed');
-        await packages.guard.save(id, configurationRevision, values);
-      } else await post('Plugins/' + id + '/Configuration', values);
+      if (packages?.guard && latest.baselineSnapshot.selection !== baseline.selection) throw new Error('configuration-changed');
+      if (review) await review.commit(values);
+      else await post('Plugins/' + id + '/Configuration', values);
     }
     if (latest.document) {
       if (typeof changes.configuration !== 'string') throw new Error('invalid-setting');
@@ -596,8 +594,7 @@ export function adminOperations(request, root, options = {}) {
         target[key] = settingValue(field, changes[field.id], before[key]);
       }
     }
-    if (user && options.accountEditor) await options.accountEditor.save(page.slice(5), part, record, target);
-    else if (user) await post('Users/' + page.slice(5) + '/' + part, target);
+    if (user) await (review?.write ?? request)('Users/' + id + '/' + part, { method: 'POST', body: JSON.stringify(target) });
     else if (libraries.owns(page)) await libraries.save(baseline, latest.baselineSnapshot, target, review);
     else if (page.startsWith('plugin:') || page.startsWith('html:')) await savePlugin(target);
     else if (review) await review.commit(target);
@@ -632,9 +629,9 @@ export function adminOperations(request, root, options = {}) {
         || typeof baseline.pluginId !== 'string' || !adminGuid.test(baseline.pluginId)
         || !Array.isArray(baseline.resources) || !baseline.resources.includes(name)
         || !(await pageResources(baseline.pluginId)).some(entry => entry.Name === name)) throw new Error('forbidden');
-      if (packages?.guard && (await packages.guard.configuration(baseline.pluginId)).selection !== baseline.selection)
+      if (packages?.guard && await packages.guard.selection(baseline.pluginId) !== baseline.selection)
         throw new Error('configuration-changed');
-      const response = await request('web/ConfigurationPage?' + new URLSearchParams({ name, pluginId: baseline.pluginId }));
+      const response = await request('web/ConfigurationPage?' + new URLSearchParams({ name }));
       const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
       if (kind === 'style' ? mime !== 'text/css' : !/^(?:text|application)\/(?:x-)?javascript$/.test(mime ?? '')) {
         await response.body?.cancel();

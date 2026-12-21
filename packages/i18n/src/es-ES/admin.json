@@ -71,7 +71,7 @@
   "backup_directory_unavailable": "No se puede crear y revertir la carpeta de destino de forma segura.",
   "backup_host_file_unavailable": "No se puede restaurar un archivo local del servidor.",
   "backup_invalid_backup": "El servidor rechazó la copia o su volumen de almacenamiento (HTTP 422).",
-  "backup_conflict": "La copia entra en conflicto con otra operación o con un archivo de origen modificado (HTTP 409).",
+  "backup_conflict": "La copia entra en conflicto con otra operación o con un archivo de origen modificado.",
   "backup_created": "Copia de seguridad creada.",
   "backup_restore_accepted": "Restauración aceptada. Recargando el servidor.",
   "contract_backupSpace": "No hay suficiente espacio libre en el volumen de copia.",

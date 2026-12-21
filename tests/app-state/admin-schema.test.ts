@@ -15,7 +15,7 @@ test('server vocabulary is opt-in and survives task detail, account selection an
   const external = { Id: 'c'.repeat(32), Key: 'custom-task', Name: name };
   const permissions = { EnableLyricManagement: true, EnabledFolders: [], BlockedMediaFolders: [], EnabledChannels: [], BlockedChannels: [] };
   const user = { Configuration: { SubtitleMode: 'OnlyForced' }, Policy: { IsAdministrator: false, ...permissions } };
-  const revisions = { Policy: 'a'.repeat(64), Configuration: 'b'.repeat(64) };
+  let tag = '"viewer,1"';
   const session = await connect({ address: 'https://server.example', loginMethod: 'api-key', apiKey: 'key' }, {
     appVersion: '1', deviceId: 'test', locale: 'en-US', storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'test'),
     fetch: async (url, init) => {
@@ -33,12 +33,13 @@ test('server vocabulary is opt-in and survives task detail, account selection an
         case '/Channels': return Response.json({ Items: [] });
         case '/Library/SelectableMediaFolders': return Response.json([]);
         case '/Users/' + id:
-          assert.equal(new URL(String(url)).searchParams.get('includeRevisions'), 'true');
-          return Response.json({ ...user, Id: id, Name: name, Revisions: revisions });
+          assert.equal(new URL(String(url)).search, '');
+          return Response.json({ ...user, Id: id, Name: name }, { headers: { ETag: tag } });
         case '/Users/' + id + '/Policy':
-          assert.equal(new URL(String(url)).searchParams.get('administrationRevision'), revisions.Policy);
+          assert.equal(new URL(String(url)).search, '');
+          assert.equal(new Headers(init?.headers).get('if-match'), tag);
           user.Policy = JSON.parse(String(init?.body));
-          revisions.Policy = 'c'.repeat(64);
+          tag = '"viewer,2"';
           return new Response(null, { status: 204 });
         default: throw new Error('Unexpected request');
       }
@@ -104,7 +105,7 @@ test('backup validation exposes stable reasons without copying server paths into
     Response.json({ status: 422, code: 'volume_mismatch', path: '/private/location' }, { status: 422 }),
     Response.json({ status: 422, code: 'newer_server_required' }, { status: 422 }),
     Response.json({ status: 422, code: '/private/location' }, { status: 422 }),
-    new Response('Error processing request.', { status: 422 }), new Response(null, { status: 409 }),
+    new Response('Error processing request.', { status: 422 }), new Response(null, { status: 409 }), new Response(null, { status: 412 }),
   ];
   const session = await connect({ address: 'https://server.example', loginMethod: 'api-key', apiKey: 'key' }, {
     appVersion: '1', deviceId: 'test', locale: 'en-US', storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'test'),
@@ -130,7 +131,11 @@ test('backup validation exposes stable reasons without copying server paths into
     assert.match(adminActionMessage(await restore()), /HTTP 422/);
     const conflict = await restore();
     assert.equal(conflict.refresh, true);
-    assert.match(adminActionMessage(conflict), /HTTP 409/);
+    assert.match(adminActionMessage(conflict), /backup conflicts/);
+    const stale = await restore();
+    assert.equal(stale.refresh, true);
+    assert.equal(adminActionMessage(stale), adminActionMessage(conflict));
+    assert.doesNotMatch(adminActionMessage(stale), /409/);
   } finally { await i18n.changeLanguage(original); }
 });
 
@@ -165,11 +170,12 @@ test('form values retain structured defaults and submit visible declared inputs 
   assert.equal(validRuleText('hello.*\n[abc]', 'regex'), true);
   assert.equal(validRuleText('hello\n[a', 'regex'), false);
   assert.equal(validRuleText('not JSON', undefined), false);
-  const saved = restoreSchemaValues(schema, { choices: 'c', aliases: '{"old":"label"}', paths: '[{"path":"/old","value":"x"}]', ready: true });
+  const saved = restoreSchemaValues(schema, { choices: ['c'], aliases: { one: 'label' }, paths: [{ path: '/dir', value: 'x' }], ready: true });
   assert.deepEqual(saved.choices, ['c']);
-  assert.deepEqual(saved.aliases, { old: 'label' });
-  assert.deepEqual(saved.paths, [{ path: '/old', value: 'x' }]);
+  assert.deepEqual(saved.aliases, { one: 'label' });
+  assert.deepEqual(saved.paths, [{ path: '/dir', value: 'x' }]);
   assert.equal(Object.hasOwn(saved, 'ready'), false);
+  assert.deepEqual(restoreSchemaValues(schema, { choices: 'c', aliases: '{}', paths: '[]' }), defaults);
 });
 
 test('native and web administrator views forward independent formatting preferences to the same source', async () => {
@@ -348,16 +354,16 @@ test('TV opens the authorized legacy document as native fields and merges an edi
       case '/Auth/Keys': return Response.json([]);
       case '/System/Info/Public': return Response.json({ Id: 'server' });
       case '/web/ConfigurationPages': return Response.json([{ PluginId: id, Name: 'example' }]);
+      case '/Plugins': return Response.json([{ Id: id, Name: 'Example', NodePackage: { id: 'example', version: '1.0.0', enabled: true, digest: 'a'.repeat(64) } }]);
       case '/Plugins/' + id + '/Configuration': {
-        const query = new URL(String(url)).searchParams;
-        const Revision = (configuration.Enabled ? 'b' : 'c').repeat(64);
+        assert.equal(new URL(String(url)).search, '');
+        const tag = configuration.Enabled ? '"active"' : '"off"';
         if (init?.method === 'POST') {
-          assert.equal(query.get('configurationRevision'), Revision);
+          assert.equal(new Headers(init.headers).get('if-match'), tag);
           configuration = JSON.parse(String(init.body));
           return new Response(null, { status: 204 });
         }
-        assert.equal(query.get('includeRevision'), 'true');
-        return Response.json({ Configuration: configuration, PackageDigest: 'a'.repeat(64), Enabled: true, Revision });
+        return Response.json(configuration, { headers: { ETag: tag } });
       }
       default: throw new Error('Unexpected request');
     }
