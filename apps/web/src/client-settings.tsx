@@ -354,7 +354,9 @@ export function ClientSettingsModal({
                               disabled={busy}
                               choices={[
                                 { value: '', label: t('common:off') },
-                                ...watchDestination.candidates.map(candidate => ({ value: candidate.slotId, label: candidate.label })),
+                                ...watchDestination.candidates.map(candidate => ({ value: candidate.slotId, label: candidate.label,
+                                  disabled: candidate.unavailable, badge: candidate.unavailable
+                                    ? t(profile.isLocked(candidate.slotId) ? 'library:profileLocked' : 'home:offline') : undefined })),
                               ]}
                               onChange={target => {
                                 void source.call('setWatchSyncDestination', slot.slotId, target || null)

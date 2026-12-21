@@ -637,6 +637,7 @@ test('playback and favorites reach only the originating service and the selected
   const uploads: { token: string; event: CrossSourceWatchEvent }[] = [];
   const originRequests: string[] = [];
   let online = false;
+  let changeDestination: (() => Promise<void>) | undefined;
   const json = (res: import('node:http').ServerResponse, status: number, data: unknown) =>
     res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
   const hubAddress = await listen(t, createServer(async (req, res) => {
@@ -648,6 +649,7 @@ test('playback and favorites reach only the originating service and the selected
     }
     const token = req.headers.authorization?.match(/Token="([^"]+)"/)?.[1] ?? '';
     if (url.pathname === '/Users/Me/ExternalWatchHistory' && req.method === 'GET' && token === alice) {
+      await changeDestination?.();
       const current = { domain: 'movie', originServerId: 'watch-origin', originProfileId: sourceUser, originItemId: movie,
         editionKey: cut, providerIds: { tmdb: '221' }, updatedAt: 123 };
       if (url.searchParams.get('StartIndex') === '0') return json(res, 200, { Items: [current], NextStartIndex: 1 });
@@ -657,6 +659,7 @@ test('playback and favorites reach only the originating service and the selected
     if (url.pathname === '/Users/Me/ExternalWatchHistory' && Array.isArray(body) && [alice, bob].includes(token)) {
       if (!online) return json(res, 503, {});
       for (const event of body as CrossSourceWatchEvent[]) uploads.push({ token, event });
+      await changeDestination?.();
       return json(res, 200, { Accepted: body.length });
     }
     return json(res, 404, {});
@@ -686,10 +689,36 @@ test('playback and favorites reach only the originating service and the selected
   const other = await connect('source-mediamanager', 'Bob', hubAddress);
   const detail = await hub.details(movie, undefined, origin.slotId);
   assert.equal((await hub.watchSyncDestinations())[0]?.targetSlotId, null);
-  await hub.setFavorite(detail, true);
+  const secondWindow = new ClientMediaStore(sqlite);
+  const partial = createLibraryHub(plugins.map((plugin): SourcePlugin => plugin.manifest.id !== receiver.pluginId ? plugin : {
+    ...plugin,
+    async restore(context) {
+      if (context.deviceId === receiver.deviceId) throw new Error('offline');
+      return plugin.restore!(context);
+    },
+  }), '0.1.0', { mediaStore: secondWindow });
+  await partial.restorePersistedState();
+  const choice = (await partial.watchSyncDestinations()).find(row => row.originSlotId === origin.slotId)!;
+  assert.equal(choice.targetSlotId, null, 'a failed restore must not silently choose another account');
+  assert.equal(choice.candidates.find(row => row.slotId === receiver.slotId)?.unavailable, true);
+  assert.ok(choice.candidates.some(row => row.slotId === other.slotId && !row.unavailable));
+  await assert.rejects(partial.setWatchSyncDestination(origin.slotId, receiver.slotId), /forbidden/);
+  online = true;
+  await partial.setFavorite(detail, true);
+  await partial.flushWatchQueue();
   assert.equal((await store.pendingWatchEvents(receiver.slotId)).length, 0);
+  assert.equal((await store.pendingWatchEvents(other.slotId)).length, 0);
+  assert.equal(uploads.length, 0);
   await hub.setWatchSyncDestination(origin.slotId, receiver.slotId);
-  await hub.setFavorite(detail, false);
+  await hub.flushWatchQueue();
+  assert.equal((await partial.watchSyncDestinations())[0]?.targetSlotId, receiver.slotId);
+  await partial.setFavorite(detail, false);
+  await partial.flushWatchQueue();
+  assert.equal((await store.pendingWatchEvents(receiver.slotId)).length, 1);
+  assert.equal(uploads.length, 0);
+  await assert.rejects(partial.listWatchStates(detail), /unsupported/);
+  await partial.release();
+  online = false;
   const prepared = await hub.prepare(movie, 0, HOST_PLAYBACK_MIME_TYPES, true,
     { slotId: origin.slotId, mediaSourceId: cut, watchItem: detail });
   await hub.update(prepared.id, 'start', 0, false);
@@ -726,6 +755,32 @@ test('playback and favorites reach only the originating service and the selected
   assert.equal(last.entries[0]?.sourceLabel, undefined);
   await assert.rejects(reopened.listWatchStates({ ...detail, providerIds: { musicbrainz: 'id' } }), /forbidden/);
   assert.ok(!originRequests.some(request => request.includes('ExternalWatchHistory')));
+
+  // Change the destination in a different window while the first request
+  // is in flight. Its acknowledgment cannot authorize the next 100 entries.
+  for (let index = 0; index < 101; ++index) {
+    await store.enqueueWatchEvent(receiver.slotId, origin.slotId, {
+      ...pending[0]!, eventId: 'offline-' + index, updatedAt: 1000 + index,
+    });
+  }
+  changeDestination = async () => {
+    changeDestination = undefined;
+    await secondWindow.setWatchSyncDestination(origin.slotId, other.slotId);
+  };
+  await reopened.flushWatchQueue();
+  await reopened.flushWatchQueue();
+  assert.equal(uploads.length, 103);
+  assert.deepEqual((await store.pendingWatchEvents(receiver.slotId)).map(row => row.eventId), ['offline-100']);
+  assert.equal((await store.pendingWatchEvents(other.slotId)).length, 0);
+  await reopened.setWatchSyncDestination(origin.slotId, receiver.slotId);
+  await reopened.flushWatchQueue();
+  assert.equal(uploads.length, 104);
+  assert.equal(uploads.at(-1)?.event.eventId, 'offline-100');
+  assert.ok(uploads.every(({ token }) => token === alice));
+  assert.equal((await store.pendingWatchEvents(receiver.slotId)).length, 0);
+  changeDestination = () => secondWindow.setWatchSyncDestination(origin.slotId, null);
+  await assert.rejects(reopened.listWatchStates(detail), /configuration-changed/);
+  await assert.rejects(reopened.listWatchStates(detail), /unsupported/);
 });
 
 test('library hub discovers plugins dynamically, enforces defaultEnabled=false, merges with two-level priority and isolates playback reporting', async t => {

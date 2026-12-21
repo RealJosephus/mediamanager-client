@@ -26,7 +26,8 @@ export interface WatchSyncTransport {
     slot: ConnectionSlot,
     record: { itemId: string; mediaSourceId: string; positionSeconds: number; durationSeconds: number; played: boolean },
   ): Promise<void>;
-  forwardCrossSourceEvents?(hubSlot: ConnectionSlot, events: readonly CrossSourceWatchEvent[]): Promise<{ accepted: number }>;
+  forwardCrossSourceEvents?(hubSlot: ConnectionSlot, events: readonly CrossSourceWatchEvent[],
+    originSlotIds?: readonly string[]): Promise<{ accepted: number }>;
 }
 
 type WatchSyncPersistence = Pick<ClientMediaStore, 'upsertWatchProgress' | 'markWatchProgressSynced' | 'listUnsyncedWatchProgress'
@@ -113,19 +114,19 @@ export class WatchSyncEngine {
       && canSyncCrossSourceStateToSlot(originSlot.slotId, slot));
     for (const hub of hubs) await this.#store.enqueueWatchEvent(hub.slotId, originSlot.slotId, crossSourceEvent);
     if (defer) return [];
-    const delivered = await Promise.all(hubs.map(hub => this.#sendPending(hub)));
+    const delivered = await Promise.all(hubs.map(hub => this.#sendPending(hub, [originSlot.slotId])));
     return hubs.filter((_hub, index) => delivered[index]?.includes(eventId)).map(hub => hub.slotId);
   }
 
   async #sendPending(target: ConnectionSlot, originSlotIds?: readonly string[]) {
     const forward = this.#transport.forwardCrossSourceEvents;
     const delivered: string[] = [];
-    if (!forward) return delivered;
+    if (!forward || originSlotIds?.length === 0) return delivered;
     try {
       for (;;) {
         const batch = await this.#store.pendingWatchEvents(target.slotId, originSlotIds);
         if (!batch.length) break;
-        const reply = await forward(target, batch);
+        const reply = await forward(target, batch, originSlotIds);
         if (reply.accepted !== batch.length) break;
         const eventIds = batch.map(event => event.eventId);
         await this.#store.acknowledgeWatchEvents(target.slotId, eventIds);

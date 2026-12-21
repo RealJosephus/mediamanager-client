@@ -559,7 +559,8 @@ export function hasWatchHistory(movie: LibraryMovie, slots: readonly { slotId: s
   const ids = movie.providerIds;
   return !!(ids?.imdb?.trim() || ids?.tmdb?.trim() || ids?.tvdb?.trim()) &&
     (slots.some(slot => slot.slotId === movie.slotId && slot.capabilities.includes('crossSourceSyncHub')) ||
-      destinations.some(destination => destination.originSlotId === movie.slotId && destination.targetSlotId));
+      destinations.some(destination => destination.originSlotId === movie.slotId && destination.targetSlotId &&
+        !destination.candidates.some(candidate => candidate.slotId === destination.targetSlotId && candidate.unavailable)));
 }
 
 export function useWatchHistory(read: (offset: number) => Promise<LibraryWatchStates>) {

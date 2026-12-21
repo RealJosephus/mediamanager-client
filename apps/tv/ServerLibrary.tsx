@@ -1105,8 +1105,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             && <ApproveDeviceCode approve={code => hub.approveDeviceSignIn(slot.slotId, code)} />}
           {destinations.filter(item => item.originSlotId === slot.slotId).map(item => <View className="gap-2" key={item.originSlotId}>
             <Text className="text-ink text-lg">{t('library:watchSyncTo')}</Text>
-            <View className="flex-row flex-wrap gap-2">{[{ slotId: null, label: t('common:off') }, ...item.candidates].map(candidate =>
-              <Action key={candidate.slotId ?? ''} label={candidate.label} checked={item.targetSlotId === candidate.slotId}
+            <View className="flex-row flex-wrap gap-2">{[{ slotId: null, label: t('common:off'), unavailable: false }, ...item.candidates].map(candidate =>
+              <Action key={candidate.slotId ?? ''} disabled={busy || !!candidate.unavailable}
+                label={candidate.unavailable && candidate.slotId ? candidate.label + ' · ' + t(profile.isLocked(candidate.slotId)
+                  ? 'library:profileLocked' : 'home:offline') : candidate.label} checked={item.targetSlotId === candidate.slotId}
                 press={() => void run(() => hub.setWatchSyncDestination(slot.slotId, candidate.slotId), setDestinations)} />)}</View>
           </View>)}
         </View>)}

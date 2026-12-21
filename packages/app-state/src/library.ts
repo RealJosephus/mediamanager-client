@@ -115,7 +115,7 @@ type WatchOptions = SourcePrepareOptions & { slotId?: string; watchItem?: WatchI
 export interface WatchSyncDestination {
   originSlotId: string;
   targetSlotId: string | null;
-  candidates: readonly { slotId: string; label: string }[];
+  candidates: readonly { slotId: string; label: string; unavailable?: boolean }[];
 }
 
 export interface LibraryWatchStates {
@@ -264,10 +264,17 @@ export function createLibraryHub(
   let watchFlush: Promise<unknown> | undefined;
   let watchFlushRequested = false;
   const watchSync = mediaStore && new WatchSyncEngine(mediaStore, {
-    async forwardCrossSourceEvents(hubSlot, events) {
-      const session = runtimes.get(hubSlot.slotId)?.session;
-      if (!session?.ingestCrossSourceWatchEvents) throw new Error('unsupported');
-      return session.ingestCrossSourceWatchEvents(events);
+    async forwardCrossSourceEvents(hubSlot, events, origins) {
+      // Reauthorize after each SQLite read, including the second batch of a
+      // long replay. The preference can be changed by another window.
+      const routes = await watchRoutes();
+      const target = runtimes.get(hubSlot.slotId);
+      if (!origins?.length || !target?.session.ingestCrossSourceWatchEvents || !sameWatchAccount(target.slot, hubSlot)
+        || !origins.every(id => {
+          const origin = runtimes.get(id);
+          return origin && routes.destination(origin.slot)?.slotId === hubSlot.slotId;
+        })) throw new Error('configuration-changed');
+      return target.session.ingestCrossSourceWatchEvents(events);
     },
   }, Date.now, createId);
 
@@ -394,6 +401,8 @@ export function createLibraryHub(
         .every(method => typeof method === 'function');
     return declared.filter(capability => {
       if (capability === 'syncPlay') return hasGroupPlayback(session);
+      if (capability === 'crossSourceSyncHub') return !!session.userId && session.playable
+        && !!session.ingestCrossSourceWatchEvents && !!session.listCrossSourceWatchStates;
       if (capability === 'devicePlayback') return hasDevicePlayback(session);
       if (capability === 'profileLock') return !!session.userId && session.accountKind === 'user'
         && !!session.verifyProfilePin && !!session.profileLockEnabled && !!session.setProfileLock;
@@ -563,17 +572,41 @@ export function createLibraryHub(
     return page;
   }
 
-  function watchHubCandidates(origin: ConnectionSlot) {
-    return orderedSlots().filter(slot => slot.serverId !== origin.serverId
-      && canSyncCrossSourceStateToSlot(origin.slotId, slot)
-      && !!runtimes.get(slot.slotId)?.session.ingestCrossSourceWatchEvents);
+  function sameWatchAccount(left: ConnectionSlot, right: ConnectionSlot) {
+    return left.slotId === right.slotId && left.pluginId === right.pluginId && left.deviceId === right.deviceId
+      && left.userId === right.userId && left.serverId === right.serverId;
   }
 
-  function selectedWatchHub(origin: ConnectionSlot, preferences: ReadonlyMap<string, string | null>) {
-    const candidates = watchHubCandidates(origin);
-    const preferred = preferences.get(origin.slotId);
-    return preferred === undefined && candidates.length === 1 ? candidates[0]
-      : candidates.find(slot => slot.slotId === preferred);
+  async function watchRoutes() {
+    const [saved, choices, plugins] = await Promise.all([
+      mediaStore?.listConnectionSlots(), mediaStore?.watchSyncDestinations(), mediaStore?.listPluginEnabledStates(),
+    ]);
+    const preferences = new Map(choices);
+    // Choose against saved accounts. A failed restore or a PIN lock must
+    // neither select a different recipient nor lose an offline upload.
+    const accounts = (saved ?? []).filter(slot => visibleSlot(slot) && isPersonalMediaSlot(slot)
+      && slot.userId && plugins?.get(slot.pluginId) !== false);
+    function eligible(slot: ConnectionSlot) {
+      return !closed && !disconnecting.has(slot.slotId) && !disabling.has(slot.pluginId);
+    }
+    function online(slot: ConnectionSlot) {
+      const runtime = runtimes.get(slot.slotId);
+      return eligible(slot) && !!runtime?.session.ingestCrossSourceWatchEvents && sameWatchAccount(runtime.slot, slot)
+        && runtime.slot.capabilities.includes('crossSourceSyncHub');
+    }
+    function candidates(origin: ConnectionSlot) {
+      if (!eligible(origin) || !accounts.some(account => sameWatchAccount(account, origin))) return [];
+      return accounts.filter(slot => slot.serverId !== origin.serverId
+        && canSyncCrossSourceStateToSlot(origin.slotId, slot)
+        && pluginMap.get(slot.pluginId)?.manifest.sourceCapabilities?.includes('crossSourceSyncHub'));
+    }
+    function destination(origin: ConnectionSlot, queueOffline = false) {
+      const options = candidates(origin), preferred = preferences.get(origin.slotId);
+      const target = preferred === undefined && options.length === 1 ? options[0]
+        : options.find(slot => slot.slotId === preferred);
+      if (target && eligible(target) && (queueOffline || online(target))) return target;
+    }
+    return { candidates, destination, online };
   }
 
   function slotLabel(slot: ConnectionSlot) {
@@ -586,11 +619,11 @@ export function createLibraryHub(
     watchFlush ??= (async () => {
       while (watchFlushRequested) {
         watchFlushRequested = false;
-        const preferences = new Map(await mediaStore.watchSyncDestinations());
+        const routes = await watchRoutes();
         const slots = orderedSlots();
         const originsByHub = new Map<string, string[]>();
         for (const origin of slots.filter(isPersonalMediaSlot)) {
-          const target = selectedWatchHub(origin, preferences);
+          const target = routes.destination(origin);
           if (!target) continue;
           const origins = originsByHub.get(target.slotId) ?? [];
           origins.push(origin.slotId);
@@ -602,8 +635,8 @@ export function createLibraryHub(
     return watchFlush;
   }
 
-  async function watchTargets(origin: ConnectionSlot) {
-    const target = selectedWatchHub(origin, new Map(await mediaStore?.watchSyncDestinations()));
+  async function watchTargets(origin: ConnectionSlot, queueOffline = false) {
+    const target = (await watchRoutes()).destination(origin, queueOffline);
     return target ? [target] : [];
   }
 
@@ -656,7 +689,7 @@ export function createLibraryHub(
     const { slot, session } = runtime;
     if (!isPersonalMediaSlot(slot) || !session.setFavorite) throw new Error('forbidden');
     const video = 'type' in item || item.kind === 'movie' || item.kind === 'episode';
-    const targets = watchSync && video ? await watchTargets(slot) : [];
+    const targets = watchSync && video ? await watchTargets(slot, true) : [];
     // Only cross-source video sync needs a resolved edition and provider IDs.
     const movie = 'type' in item ? item : targets.length ? await session.details?.(item.id, item.versionId) : undefined;
     if (requirePlayable(slot.slotId) !== runtime) throw new Error('configuration-changed');
@@ -1968,19 +2001,21 @@ export function createLibraryHub(
 
     async watchSyncDestinations(): Promise<readonly WatchSyncDestination[]> {
       if (!mediaStore) return [];
-      const preferences = new Map(await mediaStore.watchSyncDestinations());
+      const routes = await watchRoutes();
       return orderedSlots().filter(isPersonalMediaSlot).flatMap(origin => {
-        const candidates = watchHubCandidates(origin);
+        const candidates = routes.candidates(origin);
         return candidates.length ? [{ originSlotId: origin.slotId,
-          targetSlotId: selectedWatchHub(origin, preferences)?.slotId ?? null,
-          candidates: candidates.map(slot => ({ slotId: slot.slotId, label: slotLabel(slot) })) }] : [];
+          targetSlotId: routes.destination(origin, true)?.slotId ?? null,
+          candidates: candidates.map(slot => ({ slotId: slot.slotId, label: slotLabel(slot),
+            ...!routes.online(slot) && { unavailable: true } })) }] : [];
       });
     },
 
     async setWatchSyncDestination(originSlotId: string, targetSlotId: string | null) {
+      const routes = await watchRoutes();
       const { slot } = requirePlayable(originSlotId);
       if (!mediaStore || !isPersonalMediaSlot(slot)
-        || (targetSlotId !== null && !watchHubCandidates(slot).some(candidate => candidate.slotId === targetSlotId))) {
+        || (targetSlotId !== null && !routes.candidates(slot).some(candidate => candidate.slotId === targetSlotId && routes.online(candidate)))) {
         throw new Error('forbidden');
       }
       await mediaStore.setWatchSyncDestination(originSlotId, targetSlotId);
@@ -2023,7 +2058,9 @@ export function createLibraryHub(
         entries.push({ ...entry, sourceLabel: origin && runtimes.has(origin.slotId) ? slotLabel(origin) : undefined,
           editionLabel: edition?.name && edition.name !== entry.editionKey ? edition.name : undefined });
       }
-      if (runtimes.get(slot.slotId)?.session !== session || runtimes.get(target.slotId)?.session.listCrossSourceWatchStates !== list)
+      const current = target.slotId === slot.slotId ? slot : (await watchTargets(slot))[0];
+      if (!current || !sameWatchAccount(current, target) || runtimes.get(slot.slotId)?.session !== session
+        || runtimes.get(target.slotId)?.session.listCrossSourceWatchStates !== list)
         throw new Error('configuration-changed');
       return { next: page.next, entries };
     },
@@ -2145,7 +2182,7 @@ export function createLibraryHub(
         : undefined;
       const forward = event === 'stop' || event === 'progress' && updatedAt - (binding.lastForwardAt ?? 0) >= 30_000;
       const write = mutation && watchSync ? (async () => {
-        await watchSync.recordProgress(mutation, forward ? await watchTargets(runtime.slot) : [], { forward, defer: true });
+        await watchSync.recordProgress(mutation, forward ? await watchTargets(runtime.slot, true) : [], { forward, defer: true });
         if (forward) { binding.lastForwardAt = updatedAt; flushWatchQueue(); }
       })() : undefined;
       const report = (async () => {
