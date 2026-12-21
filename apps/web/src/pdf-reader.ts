@@ -1,5 +1,5 @@
 import type { Chapter } from '@mediamanager/app-state/reading';
-import { bookHttpReader, BookRangeUnavailable, bookUrl, type ReaderBook } from './book-reader-io';
+import { bookHttpReader, BookRangeUnavailable, completeBookBody, type ReaderBook } from './book-reader-io';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import './pdf-text-layer.css';
 
@@ -48,29 +48,29 @@ async function openDocument(book: ReaderBook, signal: AbortSignal, password: (wr
     pdfjs.GlobalWorkerOptions.workerSrc = new URL('readers/pdf/pdf.worker.mjs', document.baseURI).href;
   }
   const assets = (name: string) => new URL('readers/pdf/' + name + '/', document.baseURI).href;
-  const url = book.bytes ? undefined : bookUrl(book.url);
   const lifetime = new AbortController();
   const readSignal = AbortSignal.any([signal, lifetime.signal]);
   const failed = Promise.withResolvers<never>();
-  let range;
-  // PDF.js otherwise requires a CORS-exposed Accept-Ranges before it will request any slices.
-  if (!url || book.fetchRange || new URL(url).origin !== location.origin) {
-    const bytes = bookHttpReader(book, readSignal);
-    try {
-      await bytes.init?.();
-      const transport = new pdfjs.PDFDataRangeTransport(bytes.size, null, true);
-      transport.abort = () => lifetime.abort();
-      transport.requestDataRange = (begin, end) => {
-        void Promise.resolve(bytes.readUint8Array(begin, end - begin)).then(data => {
-          if (!readSignal.aborted) transport.onDataRange(begin, data);
-        }).catch(error => { if (!readSignal.aborted) fail(error); });
-      };
-      range = transport;
-    } catch (error) {
-      if (!(error instanceof BookRangeUnavailable)) throw error;
-    }
+  // Apply the same file identity, cancellation and range checks on every origin.
+  const bytes = bookHttpReader(book, readSignal);
+  let range, data;
+  try {
+    await bytes.init?.();
+    const transport = new pdfjs.PDFDataRangeTransport(bytes.size, null, true);
+    transport.abort = () => lifetime.abort();
+    transport.requestDataRange = (begin, end) => {
+      void Promise.resolve(bytes.readUint8Array(begin, end - begin)).then(chunk => {
+        if (!readSignal.aborted) transport.onDataRange(begin, chunk);
+      }).catch(error => { if (!readSignal.aborted) fail(error); });
+    };
+    range = transport;
+  } catch (error) {
+    if (!(error instanceof BookRangeUnavailable)) throw error;
+    const body = completeBookBody(error.response, readSignal, undefined, Number.MAX_SAFE_INTEGER);
+    data = new Uint8Array(await new Response(body).arrayBuffer());
+    readSignal.throwIfAborted();
   }
-  const options = { url, range, isEvalSupported: false, rangeChunkSize: 64 * 1024,
+  const options = { data, range, isEvalSupported: false, rangeChunkSize: 64 * 1024,
     disableAutoFetch: true, disableStream: true, enableXfa: false, cMapPacked: true, cMapUrl: assets('cmaps'),
     standardFontDataUrl: assets('standard_fonts'), wasmUrl: assets('wasm'), iccUrl: assets('iccs'),
   };

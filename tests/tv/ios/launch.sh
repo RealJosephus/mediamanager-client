@@ -63,7 +63,7 @@ node tests/tv/seed-library.mjs "$library_db" "http://127.0.0.1:$(cat "$out/netwo
 tls=$(mktemp -d "${RUNNER_TEMP:-$TMPDIR}/tv-tls.XXXXXXXX")
 bash tests/tv/ios/cache-certificates.sh "$device" "$tls"
 : > "$out/tv-cache-port.txt"
-node tests/tv/ios/cache-fixture.mjs "$tls" "$out/tv-cache-port.txt" "$data/Library/Caches/mediamanager-photos/Photo 001.png" &
+node tests/tv/ios/cache-fixture.mjs "$tls" "$out/tv-cache-port.txt" "$data/Library/Caches/mediamanager-photos/Photo 001.png" "$out/media/books/layout.pdf" &
 cache_pid=$!
 for _ in {1..100}; do
   [[ -s "$out/tv-cache-port.txt" ]] && break

@@ -1,7 +1,26 @@
+import CoreGraphics
 import Foundation
 import XCTest
 
 final class MediaDownloadTests: XCTestCase {
+    func testCoreGraphicsRequiresStableRangesEvenWithUnchangedLengthAndTimestamp() throws {
+        let resource = try XCTUnwrap(Bundle(for: MediaDownloadTests.self).url(forResource: "tv-cache-port", withExtension: "txt"))
+        let port = try String(contentsOf: resource, encoding: .utf8)
+        for path in ["stable.pdf", "changed.pdf", "lost.pdf", "multipart.pdf", "range", "complete"] {
+            let url = try XCTUnwrap(URL(string: "https://127.0.0.1:\(port)/\(path)"))
+            let source = try PDFRanges(url)
+            defer { source.cancel() }
+            if path == "stable.pdf" {
+                let document = try source.document()
+                XCTAssertEqual(document.numberOfPages, 2)
+                XCTAssertFalse(source.failed)
+            } else {
+                XCTAssertThrowsError(try source.document(), path)
+                XCTAssertEqual(source.unsupported, path == "complete", path)
+            }
+        }
+    }
+
     func testAnonymousFullResponseAndCancellation() throws {
         let resource = try XCTUnwrap(Bundle(for: MediaDownloadTests.self).url(forResource: "tv-cache-port", withExtension: "txt"))
         let port = try String(contentsOf: resource, encoding: .utf8)

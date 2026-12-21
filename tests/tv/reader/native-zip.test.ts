@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { readerSources } from '../../../apps/tv/reader/reader-sources.ts';
+import { attachResponseBody } from '../../../apps/tv/plugin-response.ts';
 
 test('Apple TV reuses both CBZ originals across layout changes and never waits on an abandoned page', async () => {
   const reads: number[] = [], discarded: number[] = [];
@@ -83,7 +84,7 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
   const { openBookZip } = await import('../../../apps/web/src/book-reader-io.ts');
   const book = { id: 'book', title: 'Book', url: 'https://reader.invalid/book', format: 'epub', durationKnown: true } as const;
   const requests: string[] = [];
-  const invalidRanges = ['ignored', 'missing-header', 'wrong-end', 'wrong-size', 'wrong-length'] as const;
+  const invalidRanges = ['ignored', 'missing-header', 'wrong-end', 'wrong-size', 'wrong-length', 'multipart', 'encoded'] as const;
   let mode: 'range' | typeof invalidRanges[number] = 'range';
   let version: string | undefined, modified: string | undefined, total = bytes.length;
   let lastBody: ReadableStream | null;
@@ -101,6 +102,8 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
       headers.set('Content-Range', `bytes ${start}-${mode === 'wrong-end' ? end + 1 : end}/${mode === 'wrong-size' ? end : total}`);
     }
     if (mode === 'wrong-length') headers.set('Content-Length', String(end - start + 2));
+    if (mode === 'encoded') headers.set('Content-Encoding', 'gzip');
+    if (mode === 'multipart') headers.set('Content-Type', 'multipart/byteranges; boundary=test');
     const response = new Response(bytes.slice(start, end + 1), { status: mode === 'ignored' ? 200 : 206, headers });
     lastBody = response.body;
     return response;
@@ -108,7 +111,7 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
   const signal = new AbortController().signal;
   for (let open = 0; open < 2; open++) {
     requests.length = 0;
-    const archive = await openBookZip(book, signal);
+    const archive = await openBookZip(open ? { ...book, rangeResponse: (body, init) => attachResponseBody(new Response(null, init), body) } : book, signal);
     try {
       const read = async (name: string) => {
         const entry = archive.entries.get(name)!;
@@ -124,12 +127,14 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
       assert.equal(requests.length, before);
     } finally { await archive.close(); }
   }
-  for (const change of ['etag', 'disappearance', 'timestamp', 'size']) {
+  for (const change of ['etag', 'disappearance', 'timestamp', 'weak', 'size']) {
     version = change === 'timestamp' || change === 'size' ? undefined : '"first"';
-    modified = change === 'timestamp' ? 'Mon, 01 Jan 2024 12:00:00 GMT' : undefined;
+    if (change === 'weak') version = 'W/"first"';
+    modified = change === 'timestamp' || change === 'weak' ? 'Mon, 01 Jan 2024 12:00:00 GMT' : undefined;
     const archive = await openBookZip(book, signal);
     try {
       if (change === 'etag') version = '"second"';
+      if (change === 'weak') version = 'W/"second"';
       if (change === 'disappearance') version = undefined;
       if (change === 'timestamp') modified = 'Tue, 02 Jan 2024 12:00:00 GMT';
       if (change === 'size') total++;
@@ -154,6 +159,65 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
     await assert.rejects(openBookZip(book, signal), /range/);
     assert.deepEqual(requests, ['bytes=0-0']);
   }
+});
+
+test('native ZIP reads cannot publish a short body or truncate an overrun that arrives in a later chunk', async () => {
+  const { bookHttpReader } = await import('../../../apps/web/src/book-reader-io.ts');
+  for (const kind of ['short', 'long', 'exact']) {
+    const controller = new AbortController();
+    const book = bookHttpReader({
+      id: 'book', title: 'Book', url: 'https://reader.invalid/book', format: 'cbz', durationKnown: true,
+      rangeResponse: (body, init) => attachResponseBody(new Response(null, init), body),
+      async fetchRange(_url, _signal, init) {
+        const range = new Headers(init?.headers).get('Range');
+        if (range === 'bytes=0-0') return new Response(new Uint8Array(1),
+          { status: 206, headers: { 'Content-Range': 'bytes 0-0/1000' } });
+        assert.equal(range, 'bytes=10-13');
+        const body = new ReadableStream<Uint8Array>({
+          start(stream) {
+            stream.enqueue(new Uint8Array([1, 2]));
+            if (kind !== 'short') stream.enqueue(new Uint8Array([3, 4]));
+            if (kind === 'long') stream.enqueue(new Uint8Array([5]));
+            stream.close();
+          },
+        });
+        return new Response(body, { status: 206, headers: { 'Content-Range': 'bytes 10-13/1000' } });
+      },
+    }, controller.signal);
+    await book.init?.();
+    const bytes = () => book.readUint8Array(10, 4);
+    const streamed = () => new Response(book.createReadable({ offset: 10, size: 4 })).arrayBuffer();
+    if (kind === 'exact') {
+      assert.deepEqual(await bytes(), new Uint8Array([1, 2, 3, 4]));
+      assert.deepEqual(new Uint8Array(await streamed()), new Uint8Array([1, 2, 3, 4]));
+    } else {
+      await assert.rejects(bytes, /Invalid book range/);
+      await assert.rejects(streamed, /Invalid book range/);
+    }
+    controller.abort();
+  }
+});
+
+test('complete book transfers require a full response and exact EOF, including archive and PDF fallback', async () => {
+  const { completeBookBody, bookHttpReader } = await import('../../../apps/web/src/book-reader-io.ts');
+  const signal = new AbortController().signal;
+  const read = async (response: Response) => new Response(completeBookBody(response, signal, undefined, 4)).text();
+  for (const response of [
+    new Response('body', { status: 206 }),
+    new Response('body', { headers: { 'Content-Range': 'bytes 0-3/4' } }),
+    new Response('body', { headers: { 'Content-Type': 'multipart/byteranges; boundary=test' } }),
+    new Response(''),
+    new Response('abc', { headers: { 'Content-Length': '4' } }),
+    new Response('abcd', { headers: { 'Content-Length': '3' } }),
+    new Response('abcd', { headers: { 'Content-Length': '4e0' } }),
+  ]) await assert.rejects(read(response), /book/);
+  await assert.rejects(read(new Response('whole')), /archive-limit/);
+  assert.equal(await read(new Response('body', { headers: { 'Content-Length': '4' } })), 'body');
+  assert.equal(await read(new Response('body')), 'body');
+  const owner = new AbortController();
+  const reader = bookHttpReader({ id: 'copy', title: 'Local', format: 'pdf', durationKnown: true,
+    bytes: { size: 4, async read() { owner.abort(); return new Uint8Array(4); } } }, owner.signal);
+  await assert.rejects(reader.readUint8Array(0, 4), { name: 'AbortError' });
 });
 
 test('a stalled cross-origin book length probe times out without cancelling the reader', async t => {

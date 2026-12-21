@@ -2,8 +2,6 @@ import CoreText
 import ImageIO
 import UIKit
 
-enum BookError: Error { case invalid, tooLarge, closed }
-
 struct TextRun: Decodable {
     var anchor: String?
     var text: String?

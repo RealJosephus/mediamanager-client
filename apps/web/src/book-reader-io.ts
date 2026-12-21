@@ -3,6 +3,7 @@ import { Reader, HttpReader, Uint8ArrayReader, ZipReader, type CreateReadableOpt
 import type { SourceBookManifest } from '@mediamanager/plugin-sdk';
 
 export const maxPageBytes = 64 * 1024 * 1024;
+const maxArchiveBytes = 256 * 1024 * 1024;
 const maxEntries = 65_536;
 const pages = new Map([
   ['png', 'image/png'], ['jpeg', 'image/jpeg'], ['jpg', 'image/jpeg'], ['webp', 'image/webp'],
@@ -27,13 +28,23 @@ export function fetchBook(url: string, signal: AbortSignal, init?: RequestInit) 
     signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal });
 }
 
-export class BookRangeUnavailable extends Error {}
+export class BookRangeUnavailable extends Error {
+  readonly response: Response;
+  constructor(response: Response) {
+    super('The server did not return a book range');
+    this.response = response;
+  }
+}
 
 export interface BookBytes {
   size: number;
   read(offset: number, length: number, signal: AbortSignal): Promise<Uint8Array<ArrayBuffer>>;
 }
-export type ReaderBook = Omit<SourceBookManifest, 'url'> & BookState & { fetchRange?: typeof fetchBook } & (
+export type ReaderBook = Omit<SourceBookManifest, 'url'> & BookState & {
+  fetchRange?: typeof fetchBook;
+  // Hermes needs its native response adapter for stream-backed bodies.
+  rangeResponse?: (body: ReadableStream<Uint8Array>, init: ResponseInit) => Response;
+} & (
   { url: string; bytes?: never } | { bytes: Blob | BookBytes; url?: never }
 );
 export type ReportPhase = (value: ReadingPhase) => void;
@@ -53,12 +64,18 @@ class FileReader extends Reader<Blob | BookBytes> {
     if (![offset, length].every(x => Number.isSafeInteger(x) && x >= 0)) throw Error('Invalid byte range');
     const count = Math.min(length, this.size - offset);
     if (count <= 0) return new Uint8Array(0);
-    if (this.file instanceof Blob) return new Uint8Array(await this.file.slice(offset, offset + count).arrayBuffer());
+    if (this.file instanceof Blob) {
+      const data = await this.file.slice(offset, offset + count).arrayBuffer();
+      this.signal.throwIfAborted();
+      if (data.byteLength !== count) throw Error('Incomplete file');
+      return new Uint8Array(data);
+    }
     const data = new Uint8Array(count);
     for (let cursor = 0; cursor < count; cursor += 262144) {
       this.signal.throwIfAborted();
       const requested = Math.min(count - cursor, 262144);
       const slice = await this.file.read(offset + cursor, requested, this.signal);
+      this.signal.throwIfAborted();
       if (slice.length !== requested) throw Error('Incomplete file');
       data.set(slice, cursor);
     }
@@ -121,21 +138,84 @@ class BookHttpReader extends HttpReader {
   }
 }
 
-function bookRangeSize(response: Response, range: string): number | undefined {
+function multipart(response: Response) {
+  return /^multipart\/byteranges(?:\s*;|$)/i.test(response.headers.get('Content-Type')?.trim() ?? '');
+}
+
+function encoded(response: Response) {
+  const encoding = response.headers.get('Content-Encoding');
+  return encoding !== null && encoding.trim().toLowerCase() !== 'identity';
+}
+
+function bookLength(response: Response) {
+  const value = response.headers.get('Content-Length');
+  if (value === null) return;
+  const size = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(size) || size < 1) throw Error('Invalid book range');
+  return size;
+}
+
+function bookRangeSize(response: Response, range: string, sizeOnly: boolean) {
+  if (multipart(response) || encoded(response)) throw new Error('Invalid book range');
+  const length = bookLength(response);
+  if (sizeOnly) {
+    if (length === undefined) throw new Error('Missing book length');
+    const extent = response.headers.get('Content-Range');
+    if (extent !== null && extent.trim().toLowerCase() !== 'bytes 0-' + (length - 1) + '/' + length) throw new Error('Invalid book range');
+    return { size: length, count: length };
+  }
   const bounds = /^bytes=(\d+)-(\d+)$/.exec(range);
   if (!bounds) throw new Error('Invalid book range');
   const start = Number(bounds[1]), end = Number(bounds[2]);
-  const length = response.headers.get('Content-Length');
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start
-    || (length !== null && Number(length) !== end - start + 1)) throw new Error('Invalid book range');
+  const count = end - start + 1;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || !Number.isSafeInteger(count) || count < 1
+    || (length !== undefined && length !== count)) throw new Error('Invalid book range');
   const extent = response.headers.get('Content-Range');
-  if (extent === null && response.type === 'cors' && length !== null) return;
+  if (extent === null && response.type === 'cors' && length !== undefined) return { count };
   const match = extent && /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(extent.trim());
   if (!match || Number(match[1]) !== start || Number(match[2]) !== end) throw new Error('Invalid book range');
-  if (match[3] === '*') return;
+  if (match[3] === '*') return { count };
   const size = Number(match[3]);
   if (!Number.isSafeInteger(size) || size <= end) throw new Error('Invalid book range');
-  return size;
+  return { size, count };
+}
+
+function checkedBody(response: Response, signal: AbortSignal, expected: number | undefined, limit: number, report?: ReportPhase) {
+  if (!response.body) throw Error('Missing book body');
+  let length = 0;
+  let last: Uint8Array | undefined;
+  return response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      signal.throwIfAborted();
+      if (!chunk.byteLength) return;
+      length += chunk.byteLength;
+      if (expected !== undefined && length > expected) throw Error('Invalid book range');
+      if (length > limit) throw Error('archive-limit');
+      report?.({ stage: 'loading', done: length, total: expected });
+      // zip.js cancels the stream as soon as it receives the requested count.
+      // Withhold the final chunk until EOF proves the source did not overrun.
+      if (length === expected) last = chunk;
+      else controller.enqueue(chunk);
+    },
+    flush(controller) {
+      signal.throwIfAborted();
+      if (!length || (expected !== undefined && length !== expected)) throw Error('Invalid book range');
+      if (last) controller.enqueue(last);
+    },
+  }), { signal });
+}
+
+export function completeBookBody(response: Response, signal: AbortSignal, report?: ReportPhase, limit = maxArchiveBytes) {
+  try {
+    signal.throwIfAborted();
+    if (response.status !== 200 || response.headers.has('Content-Range') || multipart(response)) throw Error('Incomplete book');
+    const length = encoded(response) ? undefined : bookLength(response);
+    if (length !== undefined && length > limit) throw Error('archive-limit');
+    return checkedBody(response, signal, length, limit, report);
+  } catch (reason) {
+    void response.body?.cancel().catch(() => undefined);
+    throw reason;
+  }
 }
 
 export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
@@ -144,7 +224,7 @@ export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
   const changed = new AbortController();
   const lifetime = AbortSignal.any([signal, changed.signal]);
   let total: number | undefined;
-  let version: string | null = null;
+  let version: string | null = null, modified: string | null = null;
   let probing = true;
   return new BookHttpReader(bookUrl(book.url), lifetime, book.format !== 'pdf', {
     maximumRangeSize: 8 * 1024 * 1024, forceRangeRequests: true,
@@ -159,34 +239,41 @@ export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
       const request = (owner: AbortSignal) => fetchRange(url, owner, { ...init, method: 'GET', headers });
       const probe = sizeOnly || probing;
       const response = await (probe ? probeLength(request, lifetime) : request(lifetime));
+      // Some original-file endpoints ignore Range. PDF.js can consume that
+      // same complete response without reissuing the signed request.
+      if (probing && book.format === 'pdf' && response.status === 200) throw new BookRangeUnavailable(response);
       probing = false;
       // With separate size and end-record requests, zip.js uses only the
       // headers of the initial one-byte probe. Release its body on native too.
       if (probe || response.status !== 206) void response.body?.cancel().catch(() => undefined);
       if (response.status !== 206) {
-        if (response.status === 200) throw new BookRangeUnavailable('The server did not return a book range');
+        if (response.status === 200) throw new Error('The server did not return a book range');
         throw new Error('Book range request failed with HTTP ' + response.status);
       }
       try {
         lifetime.throwIfAborted();
-        const size = sizeOnly ? Number(response.headers.get('Content-Length')) : bookRangeSize(response, range);
-        if (sizeOnly && (!size || !Number.isSafeInteger(size) || size < 1)) throw new Error('Missing book length');
+        const { size, count } = bookRangeSize(response, range, sizeOnly);
         // zip.js compares validators when present on both responses. Also
         // reject a lost validator and invalidate cached entries on change.
         const tag = response.headers.get('ETag');
-        const current = tag && !tag.startsWith('W/') ? tag : response.headers.get('Last-Modified') ?? tag;
-        if ((version && current !== version) || (total !== undefined && size !== undefined && size !== total)) {
+        const date = response.headers.get('Last-Modified');
+        if ((version && tag !== version) || (modified && date !== modified) ||
+          (total !== undefined && size !== undefined && size !== total)) {
           const error = new Error('Book changed during range read');
           changed.abort(error);
           throw error;
         }
-        version ??= current;
+        version ??= tag;
+        modified ??= date;
         total ??= size;
+        if (probe) return response;
+        const body = checkedBody(response, lifetime, count, count);
+        const init = { status: 206, headers: response.headers };
+        return book.rangeResponse?.(body, init) ?? new Response(body, init);
       } catch (error) {
         if (!probe) void response.body?.cancel().catch(() => undefined);
         throw error;
       }
-      return response;
     },
   });
 }
@@ -212,9 +299,10 @@ export async function openBookZip(book: ReaderBook, signal: AbortSignal) {
 }
 
 export async function solidBookFile(book: ReaderBook, signal: AbortSignal, report?: ReportPhase) {
-  const maxBytes = 256 * 1024 * 1024;
+  signal.throwIfAborted();
   if (book.bytes) {
-    if (book.bytes.size > maxBytes) throw Error('archive-limit');
+    if (book.bytes.size > maxArchiveBytes) throw Error('archive-limit');
+    if (!book.bytes.size) throw Error('Empty book');
     if (book.bytes instanceof Blob) return new File([book.bytes], 'book.' + book.format);
     const file = new FileReader(book.bytes, signal);
     const parts: BlobPart[] = [];
@@ -226,24 +314,15 @@ export async function solidBookFile(book: ReaderBook, signal: AbortSignal, repor
     return new File(parts, 'book.' + book.format);
   }
   const response = await fetchBook(book.url, signal);
-  const total = response.headers.get('Content-Encoding') ? undefined : Number(response.headers.get('Content-Length')) || undefined;
-  if (total && total > maxBytes) { await response.body?.cancel(); throw Error('archive-limit'); }
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
-    throw new Error('Cannot open this archive');
-  }
-  const reader = response.body.getReader();
+  const reader = completeBookBody(response, signal, report).getReader();
   const chunks: BlobPart[] = [];
-  let length = 0;
   try {
     for (;;) {
       const part = await reader.read();
       if (part.done) break;
-      length += part.value.byteLength;
-      if (length > maxBytes) throw Error('archive-limit');
-      report?.({ stage: 'loading', done: length, total });
       chunks.push(part.value as Uint8Array<ArrayBuffer>);
     }
+    signal.throwIfAborted();
     return new File(chunks, 'book.' + book.format);
   } finally {
     await reader.cancel().catch(() => undefined);

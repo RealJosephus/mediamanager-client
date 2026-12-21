@@ -1,7 +1,8 @@
 import { createServer } from 'node:https';
 import { readFileSync, writeFileSync } from 'node:fs';
 
-const [, , directory, portFile, picture] = process.argv;
+const [, , directory, portFile, picture, document] = process.argv;
+const pdf = readFileSync(document);
 const body = Buffer.alloc(512 * 1024, 97);
 const server = createServer({
   cert: readFileSync(directory + '/server.crt'),
@@ -13,6 +14,25 @@ const server = createServer({
     return;
   }
   switch (path) {
+    case '/stable.pdf':
+    case '/changed.pdf':
+    case '/lost.pdf':
+    case '/multipart.pdf': {
+      const bounds = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range ?? '');
+      const modified = 'Mon, 01 Jan 2024 12:00:00 GMT';
+      const probe = request.headers.range === 'bytes=0-0';
+      if (!bounds || !probe && request.headers['if-range'] !== modified) return response.writeHead(412).end();
+      const start = Number(bounds[1]), end = Number(bounds[2]);
+      if (start > end || end >= pdf.length) return response.writeHead(416).end();
+      response.writeHead(206, {
+        'Content-Range': 'bytes ' + start + '-' + end + '/' + pdf.length,
+        'Content-Length': end + 1 - start,
+        'Content-Type': path === '/multipart.pdf' ? 'multipart/byteranges; boundary=test' : 'application/pdf',
+        'Last-Modified': modified,
+        ...(probe || path !== '/lost.pdf' ? { ETag: !probe && path === '/changed.pdf' ? 'W/"rev2"' : 'W/"rev1"' } : {}),
+      }).end(pdf.subarray(start, end + 1));
+      return;
+    }
     case '/Cached.png':
       response.writeHead(200, { 'Content-Type': 'image/png' }).end(readFileSync(picture));
       return;

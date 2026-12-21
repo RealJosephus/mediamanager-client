@@ -13,7 +13,8 @@ final class PDFRanges: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private var size = 0
     private(set) var unsupported = false
     private(set) var failed = false
-    private var validator: String?
+    private var entityTag: String?
+    private var modified: String?
     private var requested = 0...0
     private var bytes = Data()
     private var valid = false
@@ -48,6 +49,7 @@ final class PDFRanges: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         var request = URLRequest(url: url)
         request.setValue("bytes=\(range.lowerBound)-\(range.upperBound)", forHTTPHeaderField: "Range")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let validator = entityTag?.hasPrefix("W/") == false ? entityTag : modified
         if let validator { request.setValue(validator, forHTTPHeaderField: "If-Range") }
         lifetime.lock()
         if closed { lifetime.unlock(); return nil }
@@ -62,16 +64,24 @@ final class PDFRanges: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        if size == 0 && (response as? HTTPURLResponse)?.statusCode == 200 { unsupported = true }
-        guard let http = response as? HTTPURLResponse, http.statusCode == 206,
-              let content = http.value(forHTTPHeaderField: "Content-Range")?.split(separator: "/"), content.count == 2,
+        guard let http = response as? HTTPURLResponse,
+              http.mimeType?.lowercased() != "multipart/byteranges" else { completionHandler(.cancel); return }
+        let extent = http.value(forHTTPHeaderField: "Content-Range")
+        if size == 0 && http.statusCode == 200 && extent == nil { unsupported = true }
+        guard http.statusCode == 206,
+              (http.value(forHTTPHeaderField: "Content-Encoding") ?? "identity").lowercased() == "identity",
+              let content = extent?.lowercased().split(separator: "/", omittingEmptySubsequences: false), content.count == 2,
               content[0] == "bytes \(requested.lowerBound)-\(requested.upperBound)", let total = Int(content[1]),
               total > requested.upperBound, size == 0 || size == total else { completionHandler(.cancel); return }
-        size = total
+        if let length = http.value(forHTTPHeaderField: "Content-Length"), Int(length) != requested.count {
+            completionHandler(.cancel); return
+        }
         let tag = http.value(forHTTPHeaderField: "ETag")
-        let current = tag?.hasPrefix("W/") == false ? tag : http.value(forHTTPHeaderField: "Last-Modified")
-        guard validator == nil || validator == current else { completionHandler(.cancel); return }
-        validator = current
+        let date = http.value(forHTTPHeaderField: "Last-Modified")
+        guard entityTag == nil || entityTag == tag, modified == nil || modified == date else { completionHandler(.cancel); return }
+        entityTag = tag
+        modified = date
+        size = total
         valid = true
         completionHandler(.allow)
     }
@@ -87,7 +97,7 @@ final class PDFRanges: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     private func copy(to buffer: UnsafeMutableRawPointer, at position: Int64, count: Int) -> Int {
         io.lock(); defer { io.unlock() }
-        guard position >= 0, position < size else { return 0 }
+        guard !failed, position >= 0, position < size else { return 0 }
         let offset = Int(position), length = min(count, size - offset)
         var copied = 0
         while copied < length {
@@ -122,7 +132,7 @@ final class PDFRanges: NSObject, URLSessionDataDelegate, @unchecked Sendable {
             Unmanaged<PDFRanges>.fromOpaque(info).release()
             throw BookError.invalid
         }
-        guard let doc = CGPDFDocument(provider) else { throw BookError.invalid }
+        guard let doc = CGPDFDocument(provider), !failed else { throw BookError.invalid }
         return doc
     }
 }

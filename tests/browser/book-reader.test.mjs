@@ -87,6 +87,8 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
     return [Id, { format, file, Id, Name, encrypted, bytes: await readFile(source), position: 0 }];
   })));
   const reads = [], saves = [];
+  const wholePdfRequests = [];
+  let ignorePdfRange = false, changePdfVersion = false, partialArchive = false;
   const server = await createPlayerServer(process.env.MM_WEB_DIST);
   const library = crossOrigin ? createServer() : server;
   let cancelledSizeReads = 0, offline = false, fileUnavailable = false;
@@ -117,13 +119,21 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
       if (fileUnavailable) return response.writeHead(503).end();
       if (crossOrigin && request.method === 'HEAD') return response.writeHead(405).end();
       const { bytes, format } = book;
+      if (partialArchive && format === 'cbr') {
+        return response.writeHead(206, { 'Content-Range': 'bytes 0-' + (bytes.length - 1) + '/' + bytes.length }).end(bytes);
+      }
+      if (ignorePdfRange && format === 'pdf') {
+        wholePdfRequests.push(request.headers.range);
+        return response.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': bytes.length }).end(bytes);
+      }
       const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
       const start = range ? Number(range[1]) : 0, end = range?.[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
       if (start > end) return response.writeHead(416, { 'Content-Range': 'bytes */' + bytes.length }).end();
       const sizeOnly = crossOrigin && request.headers.range === 'bytes=0-';
       reads.push({ format, method: request.method, range: Boolean(range), sizeOnly, length: end + 1 - start, size: bytes.length });
       if (range) response.setHeader('Content-Range', 'bytes ' + start + '-' + end + '/' + bytes.length);
-      response.writeHead(range ? 206 : 200, { 'Content-Length': end + 1 - start, 'Accept-Ranges': 'bytes', ETag: '"book-fixture"',
+      const changed = changePdfVersion && format === 'pdf' && request.headers.range !== 'bytes=0-0';
+      response.writeHead(range ? 206 : 200, { 'Content-Length': end + 1 - start, 'Accept-Ranges': 'bytes', ETag: changed ? '"new-edition"' : '"book-fixture"',
         'Content-Type': format === 'pdf' ? 'application/pdf' : 'application/octet-stream' });
       if (sizeOnly) {
         response.on('close', () => cancelledSizeReads++);
@@ -283,12 +293,14 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await back();
   for (const title of ['Ranged Comic', 'RAR Comic', 'Solid Archive Comic', 'TAR Comic']) {
     fileUnavailable = title === 'Ranged Comic' && !crossOrigin;
+    partialArchive = title === 'RAR Comic' && !crossOrigin;
     await open(title);
-    if (fileUnavailable) {
+    if (fileUnavailable || partialArchive) {
       const failure = volume.getByRole('alert');
       await failure.getByText(title, { exact: true }).waitFor();
       await checkRecovery(page, failure);
       fileUnavailable = false;
+      partialArchive = false;
       await failure.getByRole('button', { name: 'Retry' }).click();
       await failure.waitFor({ state: 'detached' });
     }
@@ -348,7 +360,16 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
     await content.getByRole('img', { name: 'Page 2', exact: true }).waitFor();
     await back();
   }
+  changePdfVersion = !crossOrigin;
   await open('Paged PDF');
+  if (changePdfVersion) {
+    const failure = volume.getByRole('alert');
+    await failure.getByText('Paged PDF', { exact: true }).waitFor();
+    assert.equal(await content.getByText('The first PDF page', { exact: true }).count(), 0);
+    changePdfVersion = false;
+    await failure.getByRole('button', { name: 'Retry' }).click();
+    await failure.waitFor({ state: 'detached' });
+  }
   await content.getByText('The first PDF page', { exact: true }).waitFor();
   await page.setViewportSize({ width: 354, height: 780 });
   assert.ok((await page.locator('.reader-controls').boundingBox()).height <= 56);
@@ -543,19 +564,19 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await next();
   await content.getByText('The second protected page', { exact: true }).waitFor();
   await back();
+  ignorePdfRange = true;
   await open('Protected PDF');
   await unlock();
   await content.getByText('The second protected page', { exact: true }).waitFor();
   await back();
+  assert.deepEqual(wholePdfRequests, ['bytes=0-0']);
+  assert.ok(reads.filter(entry => entry.format === 'pdf').every(entry => entry.range && entry.method === 'GET'));
   assert.ok(!saves.some(entry => contents.get(entry.id)?.encrypted));
   for (const format of ['epub', 'cbz']) {
     const requests = reads.filter(entry => entry.format === format && entry.method === 'GET' && !entry.sizeOnly);
     assert.ok(requests.length && requests.every(entry => entry.range && entry.length < entry.size), JSON.stringify(requests));
   }
-  if (crossOrigin) {
-    assert.ok(cancelledSizeReads > 0);
-    assert.ok(reads.filter(entry => entry.format === 'pdf').every(entry => entry.range && entry.method === 'GET'));
-  }
+  if (crossOrigin) assert.ok(cancelledSizeReads > 0);
 });
 
 test('local books use the same six decoders and restore a file position after a cold launch', { timeout: 90000 }, async t => {

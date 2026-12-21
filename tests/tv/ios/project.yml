@@ -22,6 +22,8 @@ targets:
       - RuleFileTests.swift
       - MediaDownloadTests.swift
       - ../../../apps/tv/modules/media-player/apple/MediaDownload.swift
+      - ../../../apps/tv/modules/book-reader/apple/BookError.swift
+      - ../../../apps/tv/modules/book-reader/apple/PDFRanges.swift
       - path: ../../../.test-output/tvos/tv-cache-port.txt
         buildPhase: resources
     dependencies:

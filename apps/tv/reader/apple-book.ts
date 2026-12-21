@@ -4,7 +4,8 @@ import { Uint8ArrayWriter } from '@zip.js/zip.js';
 import { requireNativeModule } from 'expo';
 import { Directory, File } from 'expo-file-system';
 import { readerSources } from './reader-sources';
-import { comicPageType, comparePageNames, fetchBook, maxPageBytes, openBookZip } from '../../web/src/book-reader-io';
+import { comicPageType, comparePageNames, completeBookBody, fetchBook, maxPageBytes, openBookZip } from '../../web/src/book-reader-io';
+import { attachResponseBody } from '../plugin-response';
 import { epubRuns, epubPublication, resumeSection, sectionPage, type EpubRun, type PublicationChapter, type SpineItem } from './epub';
 import { epubPagePosition, type Location, type ReaderEvent, type ReaderDisplay, type ReaderGo } from './session';
 
@@ -28,24 +29,9 @@ const files = requireNativeModule<{ Document: new (width: number, height: number
 type Zip = Awaited<ReturnType<typeof openBookZip>>;
 
 async function downloadDocument(url: string, file: File, signal: AbortSignal, report: (phase: ReadingPhase) => void) {
-  const maxBytes = 256 * 1024 * 1024;
-  const response = await fetchBook(url, signal);
-  const length = response.headers.get('Content-Encoding') ? undefined : Number(response.headers.get('Content-Length')) || undefined;
-  if (length && length > maxBytes) { await response.body?.cancel(); throw Error('archive-limit'); }
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
-    throw new Error('Cannot open this archive');
-  }
   file.create();
-  let total = 0;
-  await response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      total += chunk.byteLength;
-      if (total > maxBytes) throw Error('archive-limit');
-      report({ stage: 'loading', done: total, total: length });
-      controller.enqueue(chunk);
-    },
-  })).pipeTo(file.writableStream(), { signal });
+  const body = completeBookBody(await fetchBook(url, signal), signal, report);
+  await body.pipeTo(file.writableStream(), { signal });
 }
 
 export function appleBook(book: LibraryBook, width: number, height: number, initialDisplay: ReaderDisplay, display: (page: VisiblePage) => void, event: (value: ReaderEvent) => void) {
@@ -168,7 +154,7 @@ export function appleBook(book: LibraryBook, width: number, height: number, init
       return readyPdf();
     } else if (book.format === 'epub' || book.format === 'cbz') {
       report({ stage: 'unpacking' });
-      zip = await openBookZip(book, signal);
+      zip = await openBookZip({ ...book, rangeResponse: (body, init) => attachResponseBody(new Response(null, init), body) }, signal);
       if (book.format === 'epub') {
         const metadata = await epubPublication(zip.entries, readText);
         spine = metadata.spine;
