@@ -1,6 +1,7 @@
 import { boundedBody, parseContentRange, rangeValidator, readMediaRange as readMatroskaRange, type MediaVersion } from './media-range.ts';
 export { readMatroskaRange };
-import { CLUSTER_ID, matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex, validateClusterPayload } from './matroska-cues.ts';
+import { CLUSTER_ID, matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex, validateClusterPayload,
+  type IndexedBlock, type TrackClock } from './matroska-cues.ts';
 
 const readAheadBytes = 256 * 1024;
 const zeros = new Uint8Array(64 * 1024);
@@ -191,27 +192,34 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   const entries = parseMatroskaCues(cues, header.segmentDataOffset, header.timestampScaleNs);
   if (!entries.length) return;
   const keptTracks = new Set(keep);
-  const indexed = new Map<number, Map<number, number>>();
+  const indexed = new Map<number, Map<number, IndexedBlock>>();
   const timed = new Map<number, Map<number, Set<number>>>();
   const videoTracks = new Set(tracks.filter(track => track.type === 1).map(track => track.number));
+  const clocks = new Map<number, TrackClock>();
+  for (const track of tracks) if (track.timestampScale !== undefined || track.codecDelayNs) {
+    clocks.set(track.number, { scale: track.timestampScale ?? 1, delayTicks: (track.codecDelayNs ?? 0) / header.timestampScaleNs });
+  }
   for (const { clusterOffset, relativePosition, trackNumber, timeSeconds } of entries) {
     if (!keptTracks.has(trackNumber)) continue;
+    const time = videoTracks.has(trackNumber) ? Math.round(timeSeconds * 1e9 / header.timestampScaleNs) : undefined;
+    if (time !== undefined && !Number.isSafeInteger(time)) return;
     if (relativePosition === undefined) {
       // Without a relative offset, a truncated response may still end at a
       // valid element boundary. Require the indexed video frames by time.
-      if (videoTracks.has(trackNumber)) {
+      if (time !== undefined) {
         let byTrack = timed.get(clusterOffset);
         if (!byTrack) timed.set(clusterOffset, byTrack = new Map());
         let times = byTrack.get(trackNumber);
         if (!times) byTrack.set(trackNumber, times = new Set());
-        times.add(Math.round(timeSeconds * 1e9 / header.timestampScaleNs));
+        times.add(time);
       }
       continue;
     }
     let positions = indexed.get(clusterOffset);
     if (!positions) indexed.set(clusterOffset, positions = new Map());
-    if (positions.has(relativePosition) && positions.get(relativePosition) !== trackNumber) return;
-    positions.set(relativePosition, trackNumber);
+    const prior = positions.get(relativePosition);
+    if (prior && (prior.track !== trackNumber || prior.time !== time)) return;
+    positions.set(relativePosition, time === undefined ? { track: trackNumber } : { track: trackNumber, time });
   }
   const clusters = [...new Set(entries.map(cue => cue.clusterOffset).concat(header.firstCluster ?? []))]
     .filter(offset => offset >= header.segmentDataOffset && offset < prefix.size).sort((a, b) => a - b);
@@ -271,7 +279,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
         if (stripped?.id !== CLUSTER_ID || stripped.payloadLength !== Infinity) throw Error('Invalid compact Cluster');
         const payload = encoded.subarray(stripped.headerLength);
         const result = byteWindow(start, probe.bytes.subarray(0, header.headerLength));
-        const gaps = validateClusterPayload(payload, length - header.headerLength, positions, keptTracks, timed.get(start));
+        const gaps = validateClusterPayload(payload, length - header.headerLength, positions, keptTracks, timed.get(start), clocks);
         if (positions) {
           let from = 0;
           for (const gap of gaps) {
@@ -361,6 +369,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   }
 
   return {
+    trackClock(track: number) { return clocks.get(track); },
     // Attachments have absolute offsets in the original file. A font lookup
     // must use a raw range and must not retire the video route on failure.
     async readAttachmentRange(start: number, end: number, cursor: AbortSignal) {

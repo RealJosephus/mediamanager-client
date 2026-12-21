@@ -13,7 +13,10 @@ const TRACKS_ID = 0x1654ae6b;
 const TRACK_ENTRY_ID = 0xae;
 const TRACK_NUMBER_ID = 0xd7;
 const TRACK_TYPE_ID = 0x83;
+const TRACK_TIMESTAMP_SCALE_ID = 0x23314f;
+const CODEC_DELAY_ID = 0x56aa;
 export const CLUSTER_ID = 0x1f43b675;
+const clusterChildren = new Set([0xe7, 0x5854, 0xa7, 0xab, 0xa3, 0xa0]);
 const CUES_ID = 0x1c53bb6b;
 const segmentElements = new Set([EBML_HEADER_ID, SEGMENT_ID, SEEK_HEAD_ID, INFO_ID, TRACKS_ID, CLUSTER_ID, CUES_ID,
   0x1941a469, 0x1043a770, 0x1254c367]);
@@ -60,12 +63,19 @@ function readUint(data: Uint8Array, element: EbmlElement): number | undefined {
   return Number.isSafeInteger(value) ? value : undefined;
 }
 
+interface MatroskaTrack {
+  number: number;
+  type: number;
+  timestampScale?: number;
+  codecDelayNs?: number;
+}
+
 export interface MatroskaHeaderIndex {
   segmentDataOffset: number;
   timestampScaleNs: number;
   cuesOffset?: number;
   cuesInline?: Uint8Array;
-  tracks?: readonly { number: number; type: number }[];
+  tracks?: readonly MatroskaTrack[];
   firstCluster?: number;
   boundaries: readonly number[];
 }
@@ -89,7 +99,7 @@ export function parseMatroskaHeaderIndex(header: Uint8Array): MatroskaHeaderInde
     let cuesOffset: number | undefined;
     let cuesInline: Uint8Array | undefined;
     let firstCluster: number | undefined;
-    let tracks: { number: number; type: number }[] | undefined;
+    let tracks: MatroskaTrack[] | undefined;
     const boundaries = new Set<number>();
     if (Number.isSafeInteger(root.start + root.size)) boundaries.add(root.start + root.size);
     for (const child of ebmlElements(header, root)) {
@@ -97,7 +107,8 @@ export function parseMatroskaHeaderIndex(header: Uint8Array): MatroskaHeaderInde
         for (const field of ebmlElements(header, child)) {
           if (field.id === TIMESTAMP_SCALE_ID) {
             const parsed = readUint(header, field);
-            if (parsed && parsed > 0) timestampScaleNs = parsed;
+            if (!parsed) return;
+            timestampScaleNs = parsed;
           }
         }
       } else if (child.id === SEEK_HEAD_ID && child.complete) {
@@ -120,13 +131,32 @@ export function parseMatroskaHeaderIndex(header: Uint8Array): MatroskaHeaderInde
       } else if (child.id === TRACKS_ID && child.complete) {
         tracks = [];
         for (const entry of ebmlElements(header, child)) {
-          if (entry.id !== TRACK_ENTRY_ID || !entry.complete) continue;
+          if (entry.id !== TRACK_ENTRY_ID) continue;
+          if (!entry.complete) return;
           let number: number | undefined, type: number | undefined;
+          let timestampScale: number | undefined, codecDelayNs: number | undefined;
+          let end = entry.start;
           for (const field of ebmlElements(header, entry)) {
-            if (field.id === TRACK_NUMBER_ID) number = readUint(header, field);
-            if (field.id === TRACK_TYPE_ID) type = readUint(header, field);
+            if (!field.complete) return;
+            end = field.end;
+            if (field.id === TRACK_NUMBER_ID) {
+              if (number !== undefined || !(number = readUint(header, field))) return;
+            } else if (field.id === TRACK_TYPE_ID) {
+              if (type !== undefined || !(type = readUint(header, field))) return;
+            } else if (field.id === TRACK_TIMESTAMP_SCALE_ID) {
+              if (timestampScale !== undefined || (field.size !== 4 && field.size !== 8)) return;
+              const value = new DataView(header.buffer, header.byteOffset + field.start, field.size);
+              timestampScale = field.size === 4 ? value.getFloat32(0) : value.getFloat64(0);
+              if (!Number.isFinite(timestampScale) || timestampScale <= 0) return;
+            } else if (field.id === CODEC_DELAY_ID) {
+              if (codecDelayNs !== undefined) return;
+              codecDelayNs = readUint(header, field);
+              if (codecDelayNs === undefined) return;
+            }
           }
-          if (number && type) tracks.push({ number, type });
+          if (!number || !type || end !== entry.end) return;
+          tracks.push({ number, type, ...(timestampScale === undefined ? {} : { timestampScale }),
+            ...(codecDelayNs === undefined ? {} : { codecDelayNs }) });
         }
       } else if (child.id === CLUSTER_ID && firstCluster === undefined) {
         firstCluster = child.offset;
@@ -196,17 +226,42 @@ export interface CueByteRange {
   relativePosition?: number;
 }
 
+export interface IndexedBlock { track: number; time?: number }
+export interface TrackClock { scale: number; delayTicks: number }
+
+// The signed Block offset uses track ticks. Cluster timestamps and CueTime use Segment ticks.
+function segmentDelta(delta: number, clock?: TrackClock) {
+  return clock ? Math.round(delta * clock.scale - clock.delayTicks) : delta;
+}
+
+function invalidGroupChild(id: number) {
+  return id === 0xa2 || id === 0xaf || segmentElements.has(id) || clusterChildren.has(id);
+}
+
 /** Check the entire response before a decoder can observe a partial block or a different track. */
-export function validateClusterPayload(payload: Uint8Array, size: number, cues: ReadonlyMap<number, number> | undefined,
-  keep: ReadonlySet<number>, videoTimes?: ReadonlyMap<number, ReadonlySet<number>>) {
+export function validateClusterPayload(payload: Uint8Array, size: number, cues: ReadonlyMap<number, IndexedBlock> | undefined,
+  keep: ReadonlySet<number>, videoTimes?: ReadonlyMap<number, ReadonlySet<number>>, clocks?: ReadonlyMap<number, TrackClock>) {
   const remaining = new Map(cues);
   const gaps: { start: number; end: number; length: number }[] = [];
   let timestamp: number | undefined;
+  let requiredTimestamp: number | undefined;
   const deltas = new Map<number, Set<number>>();
   const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
   let encoded = 0, position = 0, count = 0;
+  function matchCue(at: number, track: number, delta: number) {
+    const cue = remaining.get(at);
+    if (!cue || cue.track !== track) return;
+    if (cue.time !== undefined) {
+      // The Cluster timestamp can follow its blocks. Every positioned cue must
+      // imply the same timestamp, even if other frames have the expected times.
+      requiredTimestamp ??= cue.time - delta;
+      if (requiredTimestamp !== cue.time - delta) throw Error('Mismatched indexed video frame');
+    }
+    remaining.delete(at);
+  }
   for (const element of ebmlElements(payload)) {
-    if (!element.complete || segmentElements.has(element.id) || ++count > 131072) throw Error('Invalid Cluster child');
+    if (!element.complete || segmentElements.has(element.id) || element.id === 0xa1 || element.id === 0xa2
+      || element.id === 0xaf || ++count > 131072) throw Error('Invalid Cluster child');
     encoded = element.end;
     if (cues && element.id === 0xec) {
       // Only direct children are gap records. A nested Void belongs to the retained block.
@@ -228,7 +283,7 @@ export function validateClusterPayload(payload: Uint8Array, size: number, cues: 
       else {
         let end = element.start;
         for (const child of ebmlElements(payload, element)) {
-          if (!child.complete || ++count > 131072 || (block && child.id === 0xa1)) throw Error('Invalid BlockGroup');
+          if (!child.complete || invalidGroupChild(child.id) || ++count > 131072 || (block && child.id === 0xa1)) throw Error('Invalid BlockGroup');
           if (child.id === 0xa1) block = child;
           end = child.end;
         }
@@ -236,19 +291,21 @@ export function validateClusterPayload(payload: Uint8Array, size: number, cues: 
       }
       const track = block && readVint(payload, block.start, block.end, 'number');
       if (!block || !track || track.next + 3 >= block.end || !keep.has(track.value)) throw Error('Unexpected Cluster track');
+      const delta = segmentDelta(view.getInt16(track.next), clocks?.get(track.value));
+      if (!Number.isSafeInteger(delta)) throw Error('Invalid Block timestamp');
       if (videoTimes?.has(track.value)) {
         let seen = deltas.get(track.value);
         if (!seen) deltas.set(track.value, seen = new Set());
-        seen.add(view.getInt16(track.next));
+        seen.add(delta);
       }
-      if (remaining.get(position) === track.value) remaining.delete(position);
-      const inner = position + block.offset - element.offset;
-      if (remaining.get(inner) === track.value) remaining.delete(inner);
+      matchCue(position, track.value, delta);
+      if (element !== block) matchCue(position + block.offset - element.offset, track.value, delta);
     }
     position += element.end - element.offset;
     if (position > size) throw Error('Cluster exceeded its source size');
   }
   if (timestamp === undefined || remaining.size || encoded !== payload.length || cues && position !== size) throw Error('Cluster does not match the source index');
+  if (requiredTimestamp !== undefined && timestamp !== requiredTimestamp) throw Error('Mismatched indexed video frame');
   if (videoTimes) for (const [track, times] of videoTimes) {
     const seen = deltas.get(track);
     for (const time of times) if (!seen?.has(time - timestamp)) throw Error('Missing indexed video frame');
@@ -260,7 +317,7 @@ function independentBlock(bytes: Uint8Array, group: EbmlElement) {
   let block: EbmlElement | undefined, end = group.start;
   for (const field of ebmlElements(bytes, group)) {
     // Both ReferenceBlock and CodecState can follow the Block payload.
-    if (!field.complete || field.id === 0xfb || field.id === 0xa4) return;
+    if (!field.complete || invalidGroupChild(field.id) || field.id === 0xfb || field.id === 0xa4) return;
     if (field.id === 0xa1) {
       if (block) return;
       block = field;
@@ -305,15 +362,23 @@ function firstBlockFrame<T extends ArrayBufferLike>(bytes: Uint8Array<T>, start:
 }
 
 /** Read one complete video keyframe from a possibly truncated Cluster. */
-export function matroskaCuePacket<T extends ArrayBufferLike>(bytes: Uint8Array<T>, range: CueByteRange, track: number, timestampScaleNs: number) {
+export function matroskaCuePacket<T extends ArrayBufferLike>(bytes: Uint8Array<T>, range: CueByteRange, track: number,
+  timestampScaleNs: number, clock?: TrackClock) {
   const cluster = ebmlElements(bytes).next().value;
   if (cluster?.id !== CLUSTER_ID) return;
   const position = range.relativePosition === undefined ? undefined : cluster.start + range.relativePosition;
   const cueTicks = Math.round(range.timeSeconds * 1e9 / timestampScaleNs);
   let timestamp: number | undefined;
   for (const element of ebmlElements(bytes, cluster)) {
-    if (!element.complete || element.id === CLUSTER_ID) break;
-    if (element.id === 0xe7) timestamp = readUint(bytes, element);
+    if (!element.complete || segmentElements.has(element.id)) return;
+    if (element.id === 0xe7) {
+      timestamp = readUint(bytes, element);
+      break;
+    }
+  }
+  if (timestamp === undefined) return;
+  for (const element of ebmlElements(bytes, cluster)) {
+    if (!element.complete || segmentElements.has(element.id)) break;
     if (element.id !== 0xa3 && element.id !== 0xa0) continue;
     if (position !== undefined && (position < element.offset || position >= element.end)) continue;
     const block = element.id === 0xa0 ? independentBlock(bytes, element) : element;
@@ -325,7 +390,7 @@ export function matroskaCuePacket<T extends ArrayBufferLike>(bytes: Uint8Array<T
     const flags = bytes[timeAt + 2]!;
     if (element.id === 0xa3 && !(flags & 0x80)) continue;
     const delta = new DataView(bytes.buffer, bytes.byteOffset + timeAt, 2).getInt16(0);
-    if (timestamp === undefined ? position === undefined : timestamp + delta !== cueTicks) continue;
+    if (timestamp + segmentDelta(delta, clock) !== cueTicks) continue;
     return firstBlockFrame(bytes, timeAt + 3, block.end, (flags >> 1) & 3);
   }
 }

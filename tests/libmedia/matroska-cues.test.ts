@@ -70,7 +70,7 @@ test('relative subtitle and video Cues survive sparse audio removal, arbitrary r
   const padding = ebmlElement([0xec], new Uint8Array(removed.length - 4));
   assert.equal(removed.length, padding.length);
   const expected = concat(cluster.subarray(0, headerSize), timestamp, padding, video, padding, subtitle);
-  for (const fault of ['', 'missing-layout', 'short', 'misplaced', 'oversize', 'truncated', 'track', 'invalid-header']) {
+  for (const fault of ['', 'missing-layout', 'short', 'misplaced', 'oversize', 'truncated', 'track', 'wrong-time', 'invalid-header']) {
     let filtered = 0, raw = 0;
     const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/media',
       windowParameter: 'extent', tracksParameter: 'retain', layoutParameter: 'layout' },
@@ -94,6 +94,7 @@ test('relative subtitle and video Cues survive sparse audio removal, arbitrary r
         if (fault === 'missing-layout') headers.delete('X-Stream-Window-Layout');
         const sample = video.slice();
         if (fault === 'track') sample[2] = 0x82;
+        if (fault === 'wrong-time') sample[4] = 1;
         const delta = fault === 'misplaced' ? 1 : 0;
         const first = gap(fault === 'oversize' ? 0xffffffff : removed.length - delta);
         if (fault === 'invalid-header') first[1] = 0xff;
@@ -139,6 +140,58 @@ test('compact validation matches every indexed video time by track, including ne
   assert.throws(() => check(concat(timestamp, early, early)), /indexed video/);
   assert.throws(() => check(concat(timestamp, early, late, timestamp)), /timestamp/);
   assert.deepEqual(check(concat(timestamp, early, late)), []);
+});
+
+test('sparse video cues bind each signed frame time to its own outer or inner position before a late Timestamp', () => {
+  const first = ebmlElement([0xa3], Uint8Array.of(0x81, 255, 246, 0x80, 11));
+  const block = ebmlElement([0xa1], Uint8Array.of(0x81, 0, 20, 0, 12));
+  const second = ebmlElement([0xa0], concat(ebmlElement([0xec], Uint8Array.of(0)), block));
+  const timestamp = ebmlElement([0xe7], ebmlUint(300));
+  const payload = concat(first, second, timestamp);
+  const keep = new Set([1]);
+  const clocks = new Map([[1, { scale: 1.5, delayTicks: 3 }]]);
+  const cluster = ebmlElement([0x1f, 0x43, 0xb6, 0x75], payload);
+  const check = (at: number, a: number, b: number) => validateClusterPayload(payload, payload.length, new Map([
+    [0, { track: 1, time: a }], [at, { track: 1, time: b }],
+  ]), keep, undefined, clocks);
+  for (const at of [first.length, first.length + second.length - block.length]) {
+    assert.deepEqual(check(at, 282, 327), []);
+    assert.throws(() => check(at, 327, 282), /indexed video/);
+    assert.throws(() => check(at, 281, 326), /indexed video/);
+    const range = { start: 0, end: cluster.length - 1, relativePosition: at, timeSeconds: 0.327 };
+    assert.deepEqual(matroskaCuePacket(cluster, range, 1, 1e6, clocks.get(1)), Uint8Array.of(12));
+    assert.equal(matroskaCuePacket(cluster, { ...range, timeSeconds: 0.282 }, 1, 1e6, clocks.get(1)), undefined);
+    assert.equal(matroskaCuePacket(cluster.subarray(0, -timestamp.length), range, 1, 1e6, clocks.get(1)), undefined);
+  }
+  assert.deepEqual(validateClusterPayload(payload, payload.length, undefined, keep, new Map([[1, new Set([282, 327])]]), clocks), []);
+  for (const bad of [first, second, timestamp, ebmlElement([0xaf], block), ebmlElement([0xa2], block)]) {
+    for (const children of [concat(bad, block), concat(block, bad)]) {
+      assert.throws(() => validateClusterPayload(concat(timestamp, ebmlElement([0xa0], children)), 256, undefined, keep), /BlockGroup/);
+    }
+  }
+  for (const bad of [block, ebmlElement([0xa2], block), ebmlElement([0xaf], block)]) {
+    assert.throws(() => validateClusterPayload(concat(timestamp, bad), 256, undefined, keep), /Cluster child/);
+  }
+});
+
+test('Matroska track clocks read finite positive big-endian floats and nanosecond codec delay', () => {
+  const header = (scale: Uint8Array) => concat(ebmlElement([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array()),
+    ebmlElement([0x18, 0x53, 0x80, 0x67], ebmlElement([0x16, 0x54, 0xae, 0x6b], ebmlElement([0xae], concat(
+      ebmlElement([0xd7], ebmlUint(1)), ebmlElement([0x83], ebmlUint(1)),
+      ebmlElement([0x23, 0x31, 0x4f], scale), ebmlElement([0x56, 0xaa], ebmlUint(3e6)))))));
+  for (const width of [4, 8]) {
+    const bytes = new Uint8Array(width);
+    for (const scale of [1.5, 0, -1, Infinity, NaN]) {
+      const view = new DataView(bytes.buffer);
+      if (width === 4) view.setFloat32(0, scale);
+      else view.setFloat64(0, scale);
+      const data = header(bytes);
+      const index = parseMatroskaHeaderIndex(concat(Uint8Array.of(12), data).subarray(1));
+      if (scale === 1.5) assert.deepEqual(index?.tracks, [{ number: 1, type: 1, timestampScale: scale, codecDelayNs: 3e6 }]);
+      else assert.equal(index, undefined);
+    }
+  }
+  assert.equal(parseMatroskaHeaderIndex(header(Uint8Array.of(1))), undefined);
 });
 
 test('unknown-size Clusters stop at indexed siblings and malformed compact responses fall back to source bytes', async t => {

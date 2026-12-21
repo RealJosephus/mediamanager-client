@@ -432,6 +432,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     const selected = player.getSelectedVideoStreamId();
     const index = player.getStreams().find(stream => stream.id === selected)?.matroskaPreview;
     if (index) return { url: media.cuePreviewUrl, index, signal,
+      trackClock: media.cluster?.trackClock,
       bufferedRange: media.cluster?.bufferedRange, previewRange: media.cluster?.previewRange,
       bufferedCue: player.bufferedCue.bind(player) };
   }

@@ -1,5 +1,5 @@
 import { readMatroskaRange } from './cluster-window.ts';
-import { createCuesThumbnailScheduler, matroskaCuePacket, type MatroskaCueEntry } from './matroska-cues.ts';
+import { createCuesThumbnailScheduler, matroskaCuePacket, type MatroskaCueEntry, type TrackClock } from './matroska-cues.ts';
 
 export interface MatroskaPreviewIndex {
   trackNumber: number;
@@ -11,6 +11,7 @@ export interface MatroskaPreviewIndex {
 
 export interface MatroskaPreviewSource {
   index: MatroskaPreviewIndex;
+  trackClock?(track: number): TrackClock | undefined;
   url: string;
   signal: AbortSignal;
   bufferedRange?(start: number, end: number): Uint8Array<ArrayBuffer> | undefined;
@@ -52,6 +53,7 @@ async function decodeKeyframe(config: VideoDecoderConfig, data: Uint8Array<Array
 export function watchMatroskaPreviews(source: MatroskaPreviewSource, isBuffered: (seconds: number) => boolean,
   onFrame: (targetSeconds: number, url: string) => void) {
   const { index } = source;
+  const clock = source.trackClock?.(index.trackNumber);
   let supported: Promise<boolean> | undefined;
   async function readRange(start: number, end: number, signal: AbortSignal) {
     if (source.previewRange) return source.previewRange(start, end, signal);
@@ -71,21 +73,21 @@ export function watchMatroskaPreviews(source: MatroskaPreviewSource, isBuffered:
       if (signal.aborted) return null;
       if (local && local !== 'buffered') {
         const packet = 'packet' in local ? local.packet
-          : matroskaCuePacket(local.cluster, range, index.trackNumber, index.timestampScaleNs);
+          : matroskaCuePacket(local.cluster, range, index.trackNumber, index.timestampScaleNs, clock);
         if (packet) return decodeKeyframe(index.config, packet, range.timeSeconds, signal);
       }
       // The demuxer's read-ahead may end inside the block. The playback
       // loader can already hold the complete Cluster in its window cache.
       const bytes = source.bufferedRange?.(range.start, range.end);
       if (!bytes) return local ? null : undefined;
-      const packet = matroskaCuePacket(bytes, range, index.trackNumber, index.timestampScaleNs);
+      const packet = matroskaCuePacket(bytes, range, index.trackNumber, index.timestampScaleNs, clock);
       return packet ? decodeKeyframe(index.config, packet, range.timeSeconds, signal) : null;
     },
     async fetchRange(range, signal) {
       const { start, end } = range;
       const { status, bytes } = await readRange(start, end, signal);
       signal.throwIfAborted();
-      const packet = matroskaCuePacket(bytes, range, index.trackNumber, index.timestampScaleNs);
+      const packet = matroskaCuePacket(bytes, range, index.trackNumber, index.timestampScaleNs, clock);
       const frame = packet ? await decodeKeyframe(index.config, packet, range.timeSeconds, signal) : null;
       return { status, frame };
     },
