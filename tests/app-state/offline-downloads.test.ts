@@ -175,7 +175,7 @@ test('resume verifies strong validators, range boundaries, totals and body lengt
     assert.equal(restart.append, false);
     assert.equal(restart.validator, '"second"');
     const writes: number[] = [];
-    await writeDownloadBody(restart.body, { ...restart, bytes: 0 }, signal, async block => {
+    await writeDownloadBody(restart, { ...restart, bytes: 0 }, signal, async block => {
       assert.ok(block.length <= 3);
       writes.push(...block);
     }, 3);
@@ -199,6 +199,116 @@ test('resume verifies strong validators, range boundaries, totals and body lengt
   await assert.rejects(openDownloadBody(async () => partial('bytes 3-7/8', '"first"', '4'), checkpoint, signal), /response/);
   await assert.rejects(openDownloadBody(async () => new Response('secret', { status: 403 }), checkpoint, signal), /forbidden/);
   await assert.rejects(openDownloadBody(async () => new Response('<html>Login</html>', { headers: { 'Content-Type': 'text/html' } }), checkpoint, signal), /response/);
+});
+
+function ranged(text: string, start: number, last: number, total: number, tag = '"first"') {
+  return new Response(text, { status: 206, headers: {
+    'Content-Range': 'bytes ' + start + '-' + last + '/' + total, ETag: tag, 'Content-Type': 'video/mp4',
+  } });
+}
+
+test('capped resume ranges assemble one version, coalesce disk chunks and restart once if the version changes', async t => {
+  const { worker, chunks } = await fixture(t);
+  const downloads = worker();
+  for (const change of ['none', 'full', 'changed-tag', 'changed-size', 'misaligned']) {
+    const saved = full('abc');
+    saved.headers.set('Content-Length', '8');
+    await downloads.start(item, async () => saved, item);
+    const offsets: (number | undefined)[] = [];
+    await downloads.start(item, async ({ resume }) => {
+      offsets.push(resume?.offset);
+      if (!resume) return full('new', '"second"');
+      assert.equal(resume.validator, '"first"');
+      if (resume.offset === 3) {
+        const piece = ranged('d', 3, 3, 8);
+        piece.headers.set('Content-Length', '1');
+        return piece;
+      }
+      if (resume.offset === 4) return ranged('ef', 4, 5, 8);
+      assert.equal(resume.offset, 6);
+      if (change === 'full') return full('new', '"second"');
+      if (change === 'changed-tag') return ranged('gh', 6, 7, 8, '"second"');
+      if (change === 'changed-size') return ranged('gh', 6, 7, 10);
+      if (change === 'misaligned') return ranged('fg', 5, 6, 8);
+      return ranged('gh', 6, 7, 8);
+    });
+    assert.deepEqual(offsets, change === 'none' || change === 'full' ? [3, 4, 6] : [3, 4, 6, undefined]);
+    assert.equal(await (await downloads.open(item)).file.text(), change === 'none' ? 'abcdefgh' : 'new');
+    assert.equal(chunks.size, change === 'none' ? 3 : 1);
+    await downloads.remove(item, (await downloads.list('alice'))[0]!.removalRevision);
+  }
+});
+
+test('truncated or overlong ranges cannot publish an offline edition or request the next range', async t => {
+  const { worker } = await fixture(t);
+  const downloads = worker();
+  for (const part of ['d', 'def']) {
+    const saved = full('abc');
+    saved.headers.set('Content-Length', '8');
+    await downloads.start(item, async () => saved, item);
+    const offsets: (number | undefined)[] = [];
+    await downloads.start(item, async ({ resume }) => {
+      offsets.push(resume?.offset);
+      return ranged(part, 3, 4, 8);
+    });
+    assert.deepEqual(offsets, [3]);
+    assert.equal((await downloads.list('alice'))[0]?.error, 'response');
+    await assert.rejects(downloads.open(item), /missing/);
+    await downloads.remove(item, (await downloads.list('alice'))[0]!.removalRevision);
+  }
+});
+
+test('cancellation stops a large network read between writes, including the last buffered block', async () => {
+  for (const blockSize of [2, 5]) {
+    const controller = new AbortController();
+    const checkpoint = { bytes: 0, total: 5, validator: null };
+    const body = await openDownloadBody(async () => full('large'), checkpoint, controller.signal);
+    const writes: number[] = [];
+    await assert.rejects(writeDownloadBody(body, checkpoint, controller.signal, async data => {
+      writes.push(data.byteLength);
+      controller.abort();
+    }, blockSize), { name: 'AbortError' });
+    assert.deepEqual(writes, [blockSize]);
+    assert.equal(body.body.locked, false);
+    await assert.rejects(openDownloadBody(async () => assert.fail('aborted before open'), checkpoint, controller.signal),
+      { name: 'AbortError' });
+  }
+  const signal = new AbortController().signal;
+  const checkpoint = { bytes: 0, total: 5, validator: null };
+  const body = await openDownloadBody(async () => full('large'), checkpoint, signal);
+  await assert.rejects(writeDownloadBody(body, checkpoint, signal, async () => assert.fail(), 0), RangeError);
+  await body.body.cancel();
+});
+
+test('a different tab can stop a pending range, then resume only the durable prefix', async t => {
+  const { worker } = await fixture(t);
+  const downloads = worker(), another = worker();
+  const saved = full('abc');
+  saved.headers.set('Content-Length', '8');
+  await downloads.start(item, async () => saved, item);
+  const waiting = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  let cancelled = false;
+  const active = downloads.start(item, async ({ resume }) => {
+    if (resume?.offset === 3) return ranged('d', 3, 3, 8);
+    if (resume?.offset === 4) return ranged('ef', 4, 5, 8);
+    waiting.resolve();
+    await finish.promise;
+    return new Response(new ReadableStream({ cancel() { cancelled = true; } }), { status: 206,
+      headers: { ETag: '"first"', 'Content-Range': 'bytes 6-7/8', 'Content-Type': 'video/mp4' } });
+  });
+  await waiting.promise;
+  await another.pause(item);
+  finish.resolve();
+  await active;
+  assert.equal(cancelled, true);
+  const [entry] = await downloads.list('alice');
+  assert.equal(entry?.state, 'paused');
+  assert.equal(entry?.bytes, 4);
+  await another.start(item, async ({ resume }) => {
+    assert.deepEqual(resume, { offset: 4, validator: '"first"' });
+    return ranged('efgh', 4, 7, 8);
+  });
+  assert.equal(await (await downloads.open(item)).file.text(), 'abcdefgh');
 });
 
 test('a full response replaces every old byte after an unvalidated or changed partial download', async t => {

@@ -160,6 +160,7 @@ export class OfflineDownloads {
     const checkpoint = (change: () => Promise<void> | void) => this.withSlot(slotId, async () => {
       signal.throwIfAborted();
       if ((await this.read(record.item))?.owner !== owner) throw new DOMException('Transfer stopped', 'AbortError');
+      signal.throwIfAborted();
       await change();
       await this.save(record);
     });
@@ -193,27 +194,32 @@ export class OfflineDownloads {
 
   private async receive(record: Manifest, saved: ByteCheckpoint, open: OpenDownload, signal: AbortSignal,
     checkpoint: (write: () => void | Promise<void>) => Promise<void>) {
-    const response = await openDownloadBody(open, saved, signal);
-    try {
-      await checkpoint(async () => {
-        if (!response.append) {
-          await this.files.remove(record.item.slotId, record.fileId);
-          record.chunks = 0;
-          record.bytes = 0;
-        }
-        record.phase = 'partial';
-        record.total = response.total;
-        record.validator = response.validator;
-        record.contentType = response.contentType;
-      });
-      await writeDownloadBody(response.body, record, signal, data => checkpoint(async () => {
-        await this.files.write(record.item.slotId, record.fileId, record.chunks, data);
-        record.chunks++;
-        record.bytes += data.byteLength;
-      }));
-      // EOF was verified. Retrying an interrupted decoder install can now reuse the complete original.
-      await checkpoint(() => { record.total = record.bytes; record.phase = 'stored'; });
-    } finally { await response.body.cancel().catch(() => undefined); }
+    let response = await openDownloadBody(open, saved, signal);
+    for (;;) {
+      const current = response;
+      try {
+        await checkpoint(async () => {
+          if (!current.append) {
+            await this.files.remove(record.item.slotId, record.fileId);
+            record.chunks = 0;
+            record.bytes = 0;
+          }
+          record.phase = 'partial';
+          record.total = current.total;
+          record.validator = current.validator;
+          record.contentType = current.contentType;
+        });
+        const replacement = await writeDownloadBody(current, record, signal, data => checkpoint(async () => {
+          await this.files.write(record.item.slotId, record.fileId, record.chunks, data);
+          record.chunks++;
+          record.bytes += data.byteLength;
+        }));
+        if (!replacement) break;
+        response = replacement;
+      } finally { await current.body.cancel().catch(() => undefined); }
+    }
+    // EOF was verified. Retrying an interrupted decoder install can now reuse the complete original.
+    await checkpoint(() => { record.total = record.bytes; record.phase = 'stored'; });
   }
 
   private async mediaFile(record: Manifest) {

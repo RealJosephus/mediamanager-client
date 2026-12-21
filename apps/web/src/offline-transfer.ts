@@ -24,80 +24,112 @@ function byteLength(value: string | null) {
   return size;
 }
 
-function matchesResume(response: Response, checkpoint: ByteCheckpoint) {
-  const range = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(response.headers.get('Content-Range') ?? '');
-  if (!range || byteValidator(response.headers) !== checkpoint.validator) return false;
-  const [start, end, size] = range.slice(1).map(Number);
-  return Number.isSafeInteger(size) && start === checkpoint.bytes && end !== undefined && end >= start
-    && end + 1 === size && (checkpoint.total === null || size === checkpoint.total);
+interface DownloadBody {
+  body: ReadableStream<Uint8Array>;
+  append: boolean;
+  total: number | null;
+  validator: string | null;
+  contentType: string;
+  /** Exclusive end of just this HTTP response, in original file coordinates. */
+  end: number | null;
+  next?: () => Promise<DownloadBody>;
 }
 
-export async function openDownloadBody(open: OpenDownload, checkpoint: ByteCheckpoint, signal: AbortSignal) {
+function resumeRange(response: Response, checkpoint: ByteCheckpoint) {
+  const range = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(response.headers.get('Content-Range') ?? '');
+  if (!range || !checkpoint.validator || byteValidator(response.headers) !== checkpoint.validator) return;
+  const start = Number(range[1]), last = Number(range[2]), total = Number(range[3]);
+  const length = byteLength(response.headers.get('Content-Length'));
+  if (!Number.isSafeInteger(total) || !Number.isSafeInteger(last) || !Number.isSafeInteger(start)
+    || start !== checkpoint.bytes || last < start || last >= total || (checkpoint.total !== null && total !== checkpoint.total)
+    || (length !== null && length !== last - start + 1)) return;
+  return { end: last + 1, total, validator: checkpoint.validator };
+}
+
+export async function openDownloadBody(open: OpenDownload, checkpoint: ByteCheckpoint, signal: AbortSignal): Promise<DownloadBody> {
+  signal.throwIfAborted();
   const resume = checkpoint.bytes > 0 && checkpoint.validator ? { offset: checkpoint.bytes, validator: checkpoint.validator } : undefined;
   let response = await open({ resume, signal });
   try {
+    signal.throwIfAborted();
+    const range = resume && response.status === 206 ? resumeRange(response, checkpoint) : undefined;
     // A changed file may return a full 200 directly, or invalidate the old range.
     // Never infer completion from a 416 or append an unverifiable 206.
     if (resume && (response.status === 416 || response.status === 412
-      || (response.status === 206 && !matchesResume(response, checkpoint)))) {
+      || (response.status === 206 && !range))) {
       await response.body?.cancel();
       signal.throwIfAborted();
       response = await open({ signal });
+      signal.throwIfAborted();
       if (response.status === 206) throw new Error('response');
     }
     if (response.status === 401 || response.status === 403 || response.status === 400) throw new Error('forbidden');
-    const append = response.status === 206 && !!resume;
-    if (!append && response.status !== 200) throw new Error('request');
+    if (!range && response.status !== 200) throw new Error('request');
     const encoding = response.headers.get('Content-Encoding');
     const contentType = response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() || 'application/octet-stream';
     if (!response.body || (encoding && encoding.toLowerCase() !== 'identity')
       || /^(text\/|application\/(?:[\w.+-]*\+)?(?:json|xml)$)/.test(contentType)
-      || (!append && response.headers.has('Content-Range'))) throw new Error('response');
-    const length = byteLength(response.headers.get('Content-Length'));
-    const total = append ? byteLength(response.headers.get('Content-Range')!.split('/')[1]!) : length;
-    if (total === 0 || (append && length !== null && checkpoint.bytes + length !== total)) throw new Error('response');
-    return { body: response.body, append, total, validator: byteValidator(response.headers), contentType };
+      || contentType.startsWith('multipart/') || (!range && response.headers.has('Content-Range'))) throw new Error('response');
+    const total = range?.total ?? byteLength(response.headers.get('Content-Length'));
+    if (total === 0) throw new Error('response');
+    const next = range && range.end < range.total
+      ? () => openDownloadBody(open, { bytes: range.end, total: range.total, validator: range.validator }, signal)
+      : undefined;
+    return { body: response.body, append: !!range, total, end: range?.end ?? total,
+      validator: byteValidator(response.headers), contentType, next };
   } catch (error) {
     await response.body?.cancel().catch(() => undefined);
     throw error;
   }
 }
 
-/** Bound memory and apply disk backpressure even if a transport delivers a very large body chunk. */
-export async function writeDownloadBody(body: ReadableStream<Uint8Array>, checkpoint: ByteCheckpoint,
-  signal: AbortSignal, commit: (chunk: Uint8Array<ArrayBuffer>) => Promise<void>, chunkSize = 4 * 1024 * 1024) {
-  const reader = body.getReader();
-  const abort = () => { void reader.cancel().catch(() => undefined); };
-  signal.addEventListener('abort', abort, { once: true });
+/** Coalesce capped ranges into the same bounded disk chunks. A full replacement
+ * is handed back untouched so the caller can reset the manifest and files. */
+export async function writeDownloadBody(response: DownloadBody, checkpoint: ByteCheckpoint,
+  signal: AbortSignal, commit: (chunk: Uint8Array<ArrayBuffer>) => Promise<void>, chunkSize = 4 * 1024 * 1024): Promise<DownloadBody | undefined> {
+  if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0) throw new RangeError('chunkSize');
   const buffer = new Uint8Array(chunkSize);
   let bytes = checkpoint.bytes, used = 0, first = true, lastCommit = performance.now();
-  try {
-    for (;;) {
-      signal.throwIfAborted();
-      const { done, value } = await reader.read();
-      signal.throwIfAborted();
-      if (done) break;
-      bytes += value.byteLength;
-      if (!Number.isSafeInteger(bytes) || (checkpoint.total !== null && bytes > checkpoint.total)) throw new Error('response');
-      for (let offset = 0; offset < value.length;) {
-        const take = Math.min(buffer.length - used, value.length - offset);
-        buffer.set(value.subarray(offset, offset + take), used);
-        used += take;
-        offset += take;
-        // Checkpoint the first network read promptly, then coalesce reads into larger OPFS files.
-        if (first || used === buffer.length || (used >= 65536 && performance.now() - lastCommit >= 2000)) {
-          await commit(buffer.subarray(0, used));
-          first = false;
-          lastCommit = performance.now();
-          used = 0;
+  async function flush() {
+    signal.throwIfAborted();
+    await commit(buffer.subarray(0, used));
+    signal.throwIfAborted();
+    first = false;
+    lastCommit = performance.now();
+    used = 0;
+  }
+  for (;;) {
+    const reader = response.body.getReader();
+    const abort = () => { void reader.cancel().catch(() => undefined); };
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      for (;;) {
+        signal.throwIfAborted();
+        const { done, value } = await reader.read();
+        signal.throwIfAborted();
+        if (done) break;
+        bytes += value.byteLength;
+        if (!Number.isSafeInteger(bytes) || (response.end !== null && bytes > response.end)) throw new Error('response');
+        for (let offset = 0; offset < value.length;) {
+          const take = Math.min(buffer.length - used, value.length - offset);
+          buffer.set(value.subarray(offset, offset + take), used);
+          used += take;
+          offset += take;
+          if (first || used === buffer.length || (used >= 65536 && performance.now() - lastCommit >= 2000)) await flush();
         }
       }
+      if (response.end !== null && bytes !== response.end) throw new Error('response');
+    } finally {
+      signal.removeEventListener('abort', abort);
+      await reader.cancel().catch(() => undefined);
+      reader.releaseLock();
     }
-    if (!bytes || (checkpoint.total !== null && bytes !== checkpoint.total)) throw new Error('response');
-    if (used) await commit(buffer.subarray(0, used));
-  } finally {
-    signal.removeEventListener('abort', abort);
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
+    signal.throwIfAborted();
+    if (!response.next) break;
+    response = await response.next();
+    if (!response.append) return response;
   }
+  if (!bytes || (checkpoint.total !== null && bytes !== checkpoint.total)) throw new Error('response');
+  if (used) await flush();
+  return undefined;
 }

@@ -23,6 +23,7 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
     '-an', '-c:v', decoder ? 'libx264' : 'libvpx', '-threads', '1', '-pix_fmt', 'yuv420p', file]);
   const bytes = await readFile(file), split = 2048;
   assert.ok(bytes.length > split);
+  const secondSplit = Math.floor((bytes.length + split) / 2);
   const installing = Promise.withResolvers(), installStopped = Promise.withResolvers();
   const app = await preview({ root: fileURLToPath(new URL('../../apps/web', import.meta.url)), logLevel: 'error',
     plugins: decoder ? [{ name: 'pause-offline-decoder-install', enforce: 'pre', configurePreviewServer(server) {
@@ -76,9 +77,13 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
         return res.write(bytes.subarray(0, split));
       }
       if (!decoder && downloads.length === 2) return res.writeHead(503).end();
-      res.writeHead(206, { 'Content-Type': contentType, ETag: '"cut-1"', 'Content-Length': bytes.length - split,
-        'Content-Range': `bytes ${split}-${bytes.length - 1}/${bytes.length}` });
-      return res.end(bytes.subarray(split));
+      const start = req.headers.range === 'bytes=' + split + '-' ? split
+        : req.headers.range === 'bytes=' + secondSplit + '-' ? secondSplit : undefined;
+      if (start === undefined || req.headers['if-range'] !== '"cut-1"') return res.writeHead(412).end();
+      const end = !decoder && start === split ? secondSplit : bytes.length;
+      res.writeHead(206, { 'Content-Type': contentType, ETag: '"cut-1"', 'Content-Length': end - start,
+        'Content-Range': `bytes ${start}-${end - 1}/${bytes.length}` });
+      return res.end(bytes.subarray(start, end));
     }
     if (path === '/sub/Sessions/Logout') return res.writeHead(204).end();
     unexpected.push(path);
@@ -208,7 +213,8 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   assert.equal(await second.evaluate(async () => (await caches.keys()).some(name => name.startsWith('mediamanager-download-decoder:'))), decoder);
   const first = { range: undefined, validator: undefined, search: '' };
   const resume = { range: 'bytes=' + split + '-', validator: '"cut-1"', search: '' };
-  assert.deepEqual(downloads, decoder ? [first, resume] : [first, resume, resume]);
+  const remainder = { ...resume, range: 'bytes=' + secondSplit + '-' };
+  assert.deepEqual(downloads, decoder ? [first, resume] : [first, resume, resume, remainder]);
   await button(second, 'Search').click();
   const search = second.getByRole('searchbox', { name: 'Search your library' });
   await search.fill('extended');
