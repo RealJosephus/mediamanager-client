@@ -61,10 +61,13 @@ async function verifyRecorder(recorder, first) {
   assert.deepEqual(episodes.map(row => [Date.parse(row.startIso), row.isSeries, row.indicators.repeat]),
     [[first, true, false], [first + 86400000, true, true]]);
   const [pilot] = episodes;
-  const input = { programId: pilot.id, channelId: pilot.channelId, recordAnyTime: true };
-  await recorder.scheduleRecording({ ...input, series: false });
+  const input = { programId: pilot.id, channelId: pilot.channelId, recordAnyTime: true, startIso: pilot.startIso, endIso: pilot.endIso };
+  const defaults = await recorder.recordingDefaults({ ...input, series: false });
+  await recorder.scheduleRecording({ ...input, series: false, options: { defaults,
+    changes: { prePaddingSeconds: 22, postPaddingSeconds: 72 } } });
   const solo = (await recorder.listRecordingTimers()).find(row => !row.series && row.programId === pilot.id);
   assert.equal(solo?.status, 'New');
+  assert.deepEqual([solo.prePaddingSeconds, solo.postPaddingSeconds], [22, 72]);
   await recorder.editRecordingTimer(solo.id, false, { expected: solo, prePaddingSeconds: 37, postPaddingSeconds: 95 });
   const changed = (await recorder.listRecordingTimers()).find(row => !row.series && row.id === solo.id);
   assert.deepEqual([changed?.prePaddingSeconds, changed?.postPaddingSeconds], [37, 95]);

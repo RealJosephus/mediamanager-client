@@ -34,7 +34,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
     if (target?.kind === 'channel' || target?.channelId) return { id: target.channelId ?? target.id, name: target.title };
     return undefined;
   });
-  const { channel, program, timer } = guide;
+  const { channel, program, timer, setup, settings } = guide;
   const canRecord = slot.capabilities.includes('manageRecordings');
   const selectedChannel = program && guide.channels.find(row => row.id === program.channelId);
   const back = () => {
@@ -69,21 +69,32 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
       <Text className="text-secondary text-xl">{[selectedChannel && channelLabel(selectedChannel), timer?.channelName,
         detail.startIso && guide.formats.date.format(new Date(detail.startIso)), programTime(guide, detail, true)].filter(Boolean).join(' · ')}</Text>
       {!!tags && <Text className="text-ink text-lg">{tags}</Text>}
-      {!!program?.overview && <Text className="text-ink text-lg">{program.overview}</Text>}
+      {!setup && !!program?.overview && <Text className="text-ink text-lg">{program.overview}</Text>}
       {!!timer?.status && <Text className="text-ink text-lg">{timer.status}</Text>}
       {timer?.series && <Text className="text-ink text-lg">{[t('library:seriesTimer'),
         timer.days && recordingDays(timer.days, guide.locale, t('library:everyDay'))].filter(Boolean).join(' · ')}</Text>}
-      {selectedChannel && program && supportsVideo && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
+      {!setup && selectedChannel && program && supportsVideo && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
         <Action label={t('library:watchChannel')} primary disabled={guide.saving} press={() => watch(selectedChannel)} />}
-      {canRecord && !guide.saving && program && Date.parse(program.endIso) > Date.now() && <>
-        {!program.timerId && !program.recording && <Action label={t('library:recordProgram')} press={() => void guide.schedule(false)} />}
+      {canRecord && !guide.saving && !setup && program && Date.parse(program.endIso) > Date.now() && <>
+        {!program.timerId && !program.recording && <>
+          <Action label={t('library:recordProgram')} press={() => void guide.schedule(false)} />
+          {guide.customize && <Action label={t('library:customizeTimer')} press={() => void guide.customize?.(false)} />}
+        </>}
         {program.isSeries && !program.seriesTimerId && <>
           <Airtime guide={guide} start={program.startIso} />
           <Action label={t('library:recordSeries')} press={() => void guide.schedule(true)} />
+          {guide.customize && <Action label={t('library:customizeSeries')} press={() => void guide.customize?.(true)} />}
         </>}
       </>}
-      {canRecord && !guide.saving && timer && <>
-        {timer.series && <SeriesRules guide={guide} />}
+      {setup && <>
+        <Text className="text-ink text-xl">{t(setup.request.series ? 'library:customizeSeries' : 'library:customizeTimer')}</Text>
+        {setup.error ? <>
+          <Text accessibilityRole="alert" className="text-ink text-lg">{t(setup.error)}</Text>
+          <Action label={t('common:retry')} press={() => void guide.customize?.(setup.request.series)} />
+        </> : !settings && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
+      </>}
+      {canRecord && !guide.saving && settings && <>
+        {settings.series && <SeriesRules guide={guide} />}
         {guide.fields.map(field => {
           const label = t(field.label);
           return <View key={field.label} className="gap-1">
@@ -97,11 +108,14 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
             {!field.valid && <Text accessibilityRole="alert" className="text-ink text-lg">{t('library:timerRange', { min: field.min })}</Text>}
           </View>;
         })}
-        <Action label={t('library:saveTimer')} disabled={!guide.canSave} press={() => void guide.save()} />
-        <Action label={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')} press={guide.requestCancel} />
+        {timer ? <>
+          <Action label={t('library:saveTimer')} disabled={!guide.canSave} press={() => void guide.save()} />
+          <Action label={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')} press={guide.requestCancel} />
+        </> : <Action label={t(settings.series ? 'library:recordSeries' : 'library:recordProgram')} primary
+          disabled={!guide.canSchedule} press={() => void guide.schedule(settings.series)} />}
         {guide.timerPrompt === 'discard' && <ConfirmationDialog title={t('workspace:discardQuestion')} label={t('catalog:discardChanges')}
           cancelLabel={t('admin:stay')} cancel={guide.dismissPrompt} confirm={guide.discard} />}
-        {guide.timerPrompt === 'cancel' && <ConfirmationDialog title={timer.title} label={t('library:confirmCancelTimer')}
+        {timer && guide.timerPrompt === 'cancel' && <ConfirmationDialog title={timer.title} label={t('library:confirmCancelTimer')}
           cancelLabel={t('library:keepTimer')} cancel={guide.dismissPrompt} confirm={guide.cancel}>
           <Text className="text-ink text-xl">{t(timer.series ? 'library:cancelSeriesNotice' : 'library:cancelOneNotice')}</Text>
         </ConfirmationDialog>}
@@ -166,7 +180,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
 function SeriesRules({ guide }: { guide: LiveGuide }) {
   const t = useMessages(), filter = guide.dayFilter;
   return <>
-    {guide.timer?.recordAnyTime !== undefined && <Airtime guide={guide} start={guide.timer.startIso} />}
+    {guide.settings?.recordAnyTime !== undefined && <Airtime guide={guide} start={guide.timer?.startIso ?? guide.program?.startIso} />}
     {filter && <>
       <Text className="text-secondary text-lg">{t('library:recordingDays')}</Text>
       <View className="flex-row flex-wrap gap-2">

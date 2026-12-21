@@ -89,6 +89,8 @@ const timerWrites = requests.filter(r => r.path.startsWith('LiveTv/Timers') && r
 assert.deepEqual(timerWrites.map(r => [r.method, r.path]), [['POST', 'LiveTv/Timers'], ['DELETE', 'LiveTv/Timers/studio-recording']]);
 const defaults = requests.findIndex(r => r.path === 'LiveTv/Timers/Defaults' && r.method === 'GET');
 assert.ok(defaults >= 0 && defaults < requests.indexOf(timerWrites[0]), 'Read recording defaults before scheduling');
+assert.equal(requests.slice(0, requests.indexOf(timerWrites[0])).filter(r => r.path === 'LiveTv/Timers/Defaults').length, 2,
+  'Load recording options and revalidate the programme immediately before scheduling');
 const timerLists = requests.filter(r => r.path === 'LiveTv/Timers' && r.method === 'GET');
 assert.ok(timerLists.some(r => r.count === 1 && requests.indexOf(r) > requests.indexOf(timerWrites[0])
   && requests.indexOf(r) < requests.indexOf(timerWrites[1])), 'Read the newly scheduled program from the recorder');

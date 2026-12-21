@@ -251,6 +251,7 @@ final class FocusTests: XCTestCase {
         XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label MATCHES %@", #"(Back|Forward) [0-9]+ s"#)).firstMatch.exists)
         remote.press(.menu)
+        selectButton("Program recording options")
         selectButton("Record this program")
         XCTAssertTrue(app.staticTexts["Recording scheduled."].waitForExistence(timeout: 10), app.debugDescription)
         selectButton("Recording timers", type: .any)

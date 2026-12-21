@@ -7,9 +7,11 @@ function seconds(value) {
   return value;
 }
 
-export const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceRecordingTimer} Timer */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceRecordingDefaults} Defaults */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceRecordingScheduleRequest} Schedule */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceRecordingEdit} Edit */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceSession} Session */
 
@@ -20,6 +22,13 @@ const dayKey = days => weekdays.filter(day => days.includes(day)).join(',');
 function assertTarget(prior, fresh) {
   if ((/** @type {const} */ (['id', 'series', 'channelId', 'programId', 'startIso', 'endIso']))
     .some(field => fresh[field] !== prior[field])) throw new Error('timer-changed');
+}
+
+/** @param {Defaults} prior @param {Defaults} fresh */
+function sameSettings(prior, fresh) {
+  return (/** @type {const} */ (['series', 'prePaddingSeconds', 'postPaddingSeconds', 'keepUpTo', 'minimumPaddingSeconds',
+    'editableDays', 'recordAnyTime', 'recordAnyChannel', 'recordNewOnly', 'skipEpisodesInLibrary']))
+    .every(field => fresh[field] === prior[field]) && dayKey(prior.days ?? []) === dayKey(fresh.days ?? []);
 }
 
 /** @param {unknown} reason @returns {never} */
@@ -33,12 +42,11 @@ function recorderFailure(reason) {
  * The HTTP writers replace the whole record. Start from the fresh DTO and apply only
  * changes the user made, including on retries after a lost response. Keep unrelated
  * edits and opaque provider fields. A reassigned timer is never a valid write target.
- * @param {Record<string, any>} row @param {Timer} fresh @param {Edit} edit
+ * @param {Record<string, any>} row @param {Defaults} fresh @param {Edit} edit
  */
 function mergeEdit(row, fresh, edit) {
   const prior = edit.expected;
-  if (prior) assertTarget(prior, fresh);
-  /** @param {keyof Edit & keyof Timer} field */
+  /** @param {keyof Edit & keyof Defaults} field */
   function changed(field) {
     const next = edit[field];
     if (next === undefined || prior && prior[field] === next) return false;
@@ -89,16 +97,13 @@ function mergeEdit(row, fresh, edit) {
  * }} options
  */
 export function recorderTimers({ request, timerPath, identifier, instant, minimumPaddingSeconds, weekdayFilter, channelList, conditional, remove }) {
-  /** @param {Record<string, any>} row @param {boolean} series @returns {Timer} */
-  function describe(row, series) {
+  /** @param {Record<string, any>} row @param {boolean} series @returns {Defaults} */
+  function settings(row, series) {
     const days = series && Array.isArray(row.Days)
       ? row.Days.filter(/** @param {string} day */ day => weekdays.includes(day)) : undefined;
     const channelId = row.ChannelId && !/^0{32}$/.test(row.ChannelId) ? identifier(row.ChannelId) : undefined;
     return {
-      id: identifier(row.Id), series, title: String(row.Name ?? row.ProgramInfo?.Name ?? row.ChannelName ?? row.Id),
-      programId: row.ProgramId ?? undefined, channelId, channelName: row.ChannelName ?? undefined,
-      startIso: row.StartDate ? instant(row.StartDate) : undefined, endIso: row.EndDate ? instant(row.EndDate) : undefined,
-      status: row.Status ?? undefined, days,
+      series, days,
       editableDays: weekdayFilter && days !== undefined && days.length === row.Days.length && new Set(days).size === days.length,
       recordAnyTime: series && typeof row.RecordAnyTime === 'boolean' ? row.RecordAnyTime : undefined,
       // A vector of selected stations cannot be represented by an any/single switch.
@@ -109,6 +114,46 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
       keepUpTo: series && Number.isInteger(row.KeepUpTo) && row.KeepUpTo >= 0 && row.KeepUpTo <= 2147483647 ? row.KeepUpTo : undefined,
     };
   }
+  /** @param {Record<string, any>} row @param {boolean} series @returns {Timer} */
+  function describe(row, series) {
+    return {
+      ...settings(row, series), id: identifier(row.Id), title: String(row.Name ?? row.ProgramInfo?.Name ?? row.ChannelName ?? row.Id),
+      programId: row.ProgramId ?? undefined, channelId: row.ChannelId ? identifier(row.ChannelId) : undefined,
+      channelName: row.ChannelName ?? undefined, status: row.Status ?? undefined,
+      startIso: row.StartDate ? instant(row.StartDate) : undefined, endIso: row.EndDate ? instant(row.EndDate) : undefined,
+    };
+  }
+  /** @param {Schedule} input */
+  async function template({ programId, channelId, series, recordAnyTime, startIso, endIso }) {
+    const response = await request('LiveTv/Timers/Defaults?' + new URLSearchParams({ ProgramId: identifier(programId) }));
+    const defaults = await response.json();
+    if (defaults?.ProgramId !== programId || defaults.ChannelId !== identifier(channelId)) throw new Error('response');
+    const start = instant(defaults.StartDate), end = instant(defaults.EndDate);
+    if (end <= start) throw new Error('response');
+    if (startIso && start !== instant(startIso) || endIso && end !== instant(endIso)) throw new Error('broadcast-changed');
+    // Retain original guide precision, provider identities and every opaque policy field.
+    const body = { ...defaults, Type: series ? 'SeriesTimer' : 'Timer' };
+    if (series) {
+      body.RecordAnyTime = recordAnyTime;
+      body.RecordAnyChannel = false;
+      if (channelList) body.ChannelIds = [channelId];
+      body.Days = weekdayFilter && !recordAnyTime ? [weekdays[new Date(start).getUTCDay()]] : weekdays;
+    }
+    return { body, values: settings(body, series) };
+  }
+  /** @type {NonNullable<Session['recordingDefaults']>} */
+  const recordingDefaults = async input => (await template(input)).values;
+  /** @type {NonNullable<Session['scheduleRecording']>} */
+  const scheduleRecording = async input => {
+    const { body, values } = await template(input);
+    if (input.options) {
+      if (!sameSettings(input.options.defaults, values)) throw new Error('broadcast-changed');
+      mergeEdit(body, values, { ...input.options.changes, expected: undefined });
+    }
+    await request(timerPath(input.series), { method: 'POST', body: JSON.stringify(body) });
+    // Creation may return 204. Timer identities come from a subsequent guide or timer list.
+    return { utcWindowNotice: weekdayFilter && input.series && !body.RecordAnyTime };
+  };
   /** @type {NonNullable<Session['listRecordingTimers']>} */
   const listRecordingTimers = async () => {
     const groups = await Promise.all([false, true].map(async series => {
@@ -131,6 +176,7 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
   const editRecordingTimer = async (id, series, edit) => {
     const path = timerPath(series) + '/' + encodeURIComponent(identifier(id));
     const { current, headers, fresh } = await reread(path, id, series);
+    if (edit.expected) assertTarget(edit.expected, fresh);
     mergeEdit(current, fresh, edit);
     await request(path, { method: 'POST', headers, body: JSON.stringify(current) }).catch(recorderFailure);
   };
@@ -141,15 +187,13 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
     if (state && expected) {
       const { fresh } = state;
       assertTarget(expected, fresh);
-      if ((/** @type {const} */ (['title', 'status', 'prePaddingSeconds', 'postPaddingSeconds', 'keepUpTo',
-        'recordAnyTime', 'recordAnyChannel', 'recordNewOnly', 'skipEpisodesInLibrary']))
-        .some(field => expected[field] !== fresh[field]) || dayKey(expected.days ?? []) !== dayKey(fresh.days ?? [])) {
+      if (expected.title !== fresh.title || expected.status !== fresh.status || !sameSettings(expected, fresh)) {
         throw new Error('timer-changed');
       }
     }
     await remove(path, state?.headers).catch(recorderFailure);
   };
-  return { listRecordingTimers, editRecordingTimer, cancelRecordingTimer };
+  return { recordingDefaults, scheduleRecording, listRecordingTimers, editRecordingTimer, cancelRecordingTimer };
 }
 
 /**

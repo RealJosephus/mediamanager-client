@@ -19,7 +19,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
   const capture = { Id: '8'.repeat(32), Name: 'Current recording', Type: 'Video', ChannelName: 'Studio TV' };
   const requests = [];
   const failures = new Map();
-  let rule, refreshRecordings, retryListings;
+  let rule, refreshRecordings, retryListings, pendingDefaults;
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=12', '-f', 'lavfi', '-i', 'sine=frequency=440',
     '-t', '12', '-threads', '1', '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'ultrafast', '-g', '12', '-sc_threshold', '0',
     '-c:a', 'aac', '-f', 'hls', '-hls_time', '1', '-hls_list_size', '0', '-hls_playlist_type', 'event', '-hls_flags', 'omit_endlist',
@@ -33,6 +33,11 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
         const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
         requests.push({ path, method: req.method, body });
         if (path === 'LiveTv/Programs' && retryListings) await retryListings.promise;
+        if (path === 'LiveTv/Timers/Defaults' && pendingDefaults) {
+          const held = pendingDefaults;
+          pendingDefaults = undefined;
+          await held.promise;
+        }
         const status = failures.get(req.method + ' ' + path);
         if (status) return res.writeHead(status).end();
         const json = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
@@ -253,6 +258,28 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
       assert.ok(message.y >= 48 && message.y + message.height <= (await page.locator('.home-bar nav').boundingBox()).y + 1);
     };
     await page.setViewportSize({ width: 274, height: 488 });
+    failures.set('GET LiveTv/Timers/Defaults', 503);
+    await button('Program recording options').click();
+    await button('Retry').waitFor();
+    assert.equal(await button('Record this program').count(), 0);
+    failures.clear();
+    await button('Retry').click();
+    const singleStart = page.getByRole('textbox', { name: 'Start early (seconds)' });
+    assert.equal(await singleStart.inputValue(), '-30');
+    assert.equal(await page.getByRole('textbox', { name: /Episodes to keep/ }).count(), 0);
+    await singleStart.fill('-120');
+    assert.ok(await button('Record this program').isDisabled());
+    await button('Back').click();
+    await button('Discard changes').click();
+    await button('Program recording options').and(page.locator(':focus')).waitFor();
+    const held = pendingDefaults = Promise.withResolvers();
+    try {
+      await Promise.all([page.waitForRequest(request => request.url().includes('LiveTv/Timers/Defaults')),
+        button('Program recording options').click()]);
+      await button('Back').click();
+      await button('Series recording options').click();
+      await page.getByRole('textbox', { name: /Episodes to keep/ }).fill('5');
+    } finally { held.resolve(); }
     failures.set('POST LiveTv/SeriesTimers', 503);
     await button('Record series').click();
     await expectWriteError('Record series');
@@ -262,6 +289,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await page.getByRole('status').filter({ hasText: 'Recording scheduled' }).waitFor();
     assert.equal(rule?.RecordAnyTime, true);
     assert.equal(rule?.PostPaddingSeconds, 90);
+    assert.equal(rule?.KeepUpTo, 5);
     await broadcast.click();
     await page.locator('.live-summary').getByText('Series recording', { exact: true }).waitFor();
     assert.equal(await button('Record series').count(), 0);
@@ -323,7 +351,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.equal(await newEpisodes.getAttribute('aria-checked'), 'false');
     assert.equal(await inLibrary.getAttribute('aria-checked'), 'false');
     assert.equal(await page.getByRole('textbox', { name: /Episodes to keep/ }).inputValue(), '11');
-    assert.equal(rule.KeepUpTo, 4);
+    assert.equal(rule.KeepUpTo, 5);
     failures.clear();
     await page.getByRole('textbox', { name: /Episodes to keep/ }).fill('12');
     assert.equal(await page.locator('.live-detail [role=alert]').count(), 0);

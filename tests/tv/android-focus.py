@@ -558,7 +558,8 @@ def test_live_guide():
     controls = [control_label(node) for node in window()]
     assert "Play" in controls and not any(re.fullmatch(r"(Back|Forward) \d+ s", label) for label in controls), controls
     remote("BACK")
-    select_button("Record this program")
+    select_button("Program recording options", scroll=True)
+    select_button("Record this program", scroll=True)
     wait_text(r"Recording scheduled\.")
     select_button("Recording timers")
     select_button(r"Studio broadcast · .+")

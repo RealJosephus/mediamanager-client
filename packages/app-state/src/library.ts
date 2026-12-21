@@ -1199,6 +1199,7 @@ export function createLibraryHub(
       const rows = await session.listChannels(offset, limit + 1);
       return { entries: rows.slice(0, limit), next: rows.length > limit ? offset + limit : null,
         recordingsAvailable: !!session.listRecordings, timersAvailable: !!session.listRecordingTimers,
+        recordingOptionsAvailable: !!session.recordingDefaults,
         seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
     },
     async livePrograms(slotId: string, startIso: string, endIso: string, channelIds: readonly string[]) {
@@ -1218,6 +1219,11 @@ export function createLibraryHub(
       const session = liveSession(slotId);
       if (!session.listRecordingTimers) throw new Error('unsupported');
       return { entries: await session.listRecordingTimers(), seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
+    },
+    async recordingDefaults(slotId: string, request: Omit<SourceRecordingScheduleRequest, 'options'>) {
+      const session = liveSession(slotId, true);
+      if (!session.recordingDefaults) throw new Error('unsupported');
+      return session.recordingDefaults(request);
     },
     async scheduleRecording(slotId: string, request: SourceRecordingScheduleRequest) {
       const session = liveSession(slotId, true);

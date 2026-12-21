@@ -624,6 +624,9 @@ export interface SourceRecordingScheduleRequest {
   channelId: string;
   series: boolean;
   recordAnyTime: boolean;
+  startIso?: string;
+  endIso?: string;
+  options?: { defaults: SourceRecordingDefaults; changes: Omit<SourceRecordingEdit, 'expected'> };
 }
 
 /** Omit a setting when the source cannot express it as a single switch. */
@@ -633,16 +636,8 @@ export interface SourceSeriesRecordingOptions {
   skipEpisodesInLibrary?: boolean;
 }
 
-export interface SourceRecordingTimer extends SourceSeriesRecordingOptions {
-  id: string;
+export interface SourceRecordingDefaults extends SourceSeriesRecordingOptions {
   series: boolean;
-  title: string;
-  channelId?: string;
-  channelName?: string;
-  programId?: string;
-  startIso?: string;
-  endIso?: string;
-  status?: string;
   days?: readonly string[];
   /** The recorder supports an independent day filter in its advertised time basis. */
   editableDays?: boolean;
@@ -651,6 +646,17 @@ export interface SourceRecordingTimer extends SourceSeriesRecordingOptions {
   keepUpTo?: number;
   prePaddingSeconds: number;
   postPaddingSeconds: number;
+}
+
+export interface SourceRecordingTimer extends SourceRecordingDefaults {
+  id: string;
+  title: string;
+  channelId?: string;
+  channelName?: string;
+  programId?: string;
+  startIso?: string;
+  endIso?: string;
+  status?: string;
 }
 
 export interface SourceRecordingEdit extends SourceSeriesRecordingOptions {
@@ -884,6 +890,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   prepareLiveChannel?(channelId: string, supported: readonly string[], useDecoder: boolean): Promise<SourcePreparedStream>;
   /** Called before the player first requests stream bytes, so teardown can also release a pending encoding. */
   beginLiveStreamRead?(sessionId: string): void | Promise<void>;
+  recordingDefaults?(request: Omit<SourceRecordingScheduleRequest, 'options'>): Promise<SourceRecordingDefaults>;
   scheduleRecording?(request: SourceRecordingScheduleRequest): Promise<{ timerId?: string; utcWindowNotice: boolean }>;
   listRecordings?(offset?: number, limit?: number): Promise<SourceRecordingsPage>;
   listRecordingTimers?(): Promise<readonly SourceRecordingTimer[]>;

@@ -32,6 +32,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
     livePrograms: (...args) => source.call('livePrograms', ...args),
     recordings: (...args) => source.call('recordings', ...args),
     recordingTimers: (...args) => source.call('recordingTimers', ...args),
+    recordingDefaults: (...args) => source.call('recordingDefaults', ...args),
     scheduleRecording: (...args) => source.call('scheduleRecording', ...args),
     editRecordingTimer: (...args) => source.call('editRecordingTimer', ...args),
     cancelRecordingTimer: (...args) => source.call('cancelRecordingTimer', ...args),
@@ -44,7 +45,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
     { ...target, inProgress: true, canPlay: target.playable } : undefined);
   const release = useRef<(() => Promise<boolean>) | null>(null);
   const canRecord = slot.capabilities.includes('manageRecordings');
-  const { program, timer, channel } = guide;
+  const { program, timer, channel, setup, settings } = guide;
   const detail = program ?? timer;
   const back = () => {
     if (target && (recording || watching)) { close(); return; }
@@ -52,7 +53,8 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
     else if (watching) watch(undefined);
     else if (!guide.back()) close();
   };
-  useBackAction('page', () => { if (!guide.saving) back(); }, 1 + Number(!!(program || timer || channel)) + Number(guide.timersOpen || guide.isRecordings));
+  useBackAction('page', () => { if (!guide.saving) back(); }, 1 + Number(!!setup)
+    + Number(!!(program || timer || channel)) + Number(guide.timersOpen || guide.isRecordings));
   const title = detail?.title ?? (channel ? channelLabel(channel) : t('library:liveTv'));
   const movie = recording ? { ...recording, type: 'recording' as const, slotId: slot.slotId,
     versionId: recording.id, versions: [], chapters: [] } : watching ?
@@ -61,7 +63,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
   const airing = onAir?.find(row => row.id === program?.id) ?? onAir?.[0];
   const selectedChannel = program && guide.channels.find(row => row.id === program.channelId);
   const station = selectedChannel ? channelLabel(selectedChannel) : timer?.channelName;
-  const screen = movie ? 'player' : detail ? 'detail' : channel ? 'schedule' : guide.section;
+  const screen = movie ? 'player' : setup ? 'setup' : detail ? 'detail' : channel ? 'schedule' : guide.section;
   const root = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const entries = useRef(new Map<string, { key: string; top?: number; left?: number }>());
@@ -129,27 +131,40 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
       {guide.notice && <p role="status">{t(guide.notice)}</p>}
       {detail ? <div className="live-detail">
         <LiveSummary guide={guide} title={station} program={program} timer={timer} />
-        {program?.overview && <p dir="auto">{program.overview}</p>}
-        {program && <div className="dialog-actions live-actions">
+        {!setup && program?.overview && <p dir="auto">{program.overview}</p>}
+        {!setup && program && <div className="dialog-actions live-actions">
           {selectedChannel && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
             <button className="primary" data-live-item="watch" disabled={guide.saving} onClick={() => watch(selectedChannel)}><span><Icon name="play" size={16} />{t('library:watchChannel')}</span></button>}
-          {!program.timerId && !program.recording && canRecord && Date.parse(program.endIso) > Date.now() &&
-            <RecordingAction guide={guide} action="program" label={t('library:recordProgram')} />}
+          {!program.timerId && !program.recording && canRecord && Date.parse(program.endIso) > Date.now() && <>
+            <RecordingAction guide={guide} action="program" label={t('library:recordProgram')} />
+            {guide.customize && <button className="secondary" data-live-item="customize-program" disabled={guide.saving}
+              onClick={() => void guide.customize?.(false)}>{t('library:customizeTimer')}</button>}
+          </>}
         </div>}
         <fieldset className="live-recording" disabled={guide.saving}>
-          {canRecord && program?.isSeries && !program.seriesTimerId && Date.parse(program.endIso) > Date.now() && <>
+          {canRecord && !setup && program?.isSeries && !program.seriesTimerId && Date.parse(program.endIso) > Date.now() && <>
             <Airtime guide={guide} start={program.startIso} />
             <RecordingAction guide={guide} action="series" label={t('library:recordSeries')} />
+            {guide.customize && <button className="secondary" data-live-item="customize-series"
+              onClick={() => void guide.customize?.(true)}>{t('library:customizeSeries')}</button>}
           </>}
-          {canRecord && timer && <>
-            {timer.series && <SeriesRules guide={guide} />}
+          {setup && <>
+            <h3>{t(setup.request.series ? 'library:customizeSeries' : 'library:customizeTimer')}</h3>
+            {setup.error ? <RetryNotice message={t(setup.error)} retry={() => void guide.customize?.(setup.request.series)} />
+              : !settings && <p role="status">{t('library:loading')}</p>}
+          </>}
+          {canRecord && settings && <>
+            {settings.series && <SeriesRules guide={guide} />}
             {guide.fields.map(field => <TimerField key={field.label} field={field} />)}
             <div className="dialog-actions live-save">
-              <RecordingAction guide={guide} action="save" label={t('library:saveTimer')} />
-              <RecordingAction guide={guide} action="cancel" label={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')} />
+              {timer ? <>
+                <RecordingAction guide={guide} action="save" label={t('library:saveTimer')} />
+                <RecordingAction guide={guide} action="cancel" label={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')} />
+              </> : <RecordingAction guide={guide} action={settings.series ? 'series' : 'program'}
+                label={t(settings.series ? 'library:recordSeries' : 'library:recordProgram')} />}
             </div>
             {guide.timerPrompt === 'discard' && <DiscardChanges onCancel={guide.dismissPrompt} discard={guide.discard} />}
-            {guide.timerPrompt === 'cancel' && <Confirmation title={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')}
+            {timer && guide.timerPrompt === 'cancel' && <Confirmation title={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')}
               onCancel={guide.dismissPrompt} cancelLabel={t('library:keepTimer')}
               action={{ label: t('library:confirmCancelTimer'), danger: true, run: guide.cancel }}>
               <strong dir="auto">{timer.title}</strong>
@@ -231,8 +246,9 @@ function RecordingAction({ guide, action, label }: {
   }, [submission, id]);
   // Reuse the original action after a failed write so edits and cancellation confirmation still apply.
   return <>
-    <button ref={button} className={action === 'save' ? 'primary' : 'secondary'} data-danger={action === 'cancel' || undefined}
-      disabled={guide.saving || action === 'save' && !guide.canSave} aria-busy={pending || undefined}
+    <button ref={button} className={action === 'save' || guide.setup ? 'primary' : 'secondary'} data-danger={action === 'cancel' || undefined}
+      disabled={guide.saving || action === 'save' && !guide.canSave || (action === 'program' || action === 'series') && !guide.canSchedule}
+      aria-busy={pending || undefined}
       aria-describedby={submission?.error ? id : undefined}
       onClick={() => action === 'cancel' ? guide.requestCancel() : action === 'save' ? void guide.save() : void guide.schedule(action === 'series')}>
       <span>{action === 'program' && <Icon name="clock" size={16} />}{pending ? t('library:loading') : label}</span>
@@ -265,7 +281,7 @@ function TimerField({ field }: { field: LiveGuide['fields'][number] }) {
 function SeriesRules({ guide }: { guide: LiveGuide }) {
   const t = useMessages(), filter = guide.dayFilter, dayError = useId();
   return <>
-    {guide.timer?.recordAnyTime !== undefined && <Airtime guide={guide} start={guide.timer.startIso} />}
+    {guide.settings?.recordAnyTime !== undefined && <Airtime guide={guide} start={guide.timer?.startIso ?? guide.program?.startIso} />}
     {filter && <MultiChoiceMenu label={t('library:recordingDays')} choices={filter.choices} value={filter.days} onChange={filter.set} />}
     {filter && !filter.days.length && <InlineError id={dayError}>{t('library:selectDay')}</InlineError>}
     {guide.switches.map(option => <SettingSwitch key={option.label} label={t(option.label)}

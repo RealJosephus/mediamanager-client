@@ -144,6 +144,52 @@ for (const profile of profiles) {
     assert.deepEqual(cancellations.map(row => row.match), profile.name === 'MediaManager' ? ['"schedule,1"', '"schedule,1"'] : [null, null]);
   });
 
+  test(profile.name + ' schedules from recorder defaults and refuses an altered broadcast or stale settings', async () => {
+    let defaults = { ...defaultTimer };
+    const { session, requests } = await fixture(profile, ({ path, method }) => {
+      if (path === 'LiveTv/Timers/Defaults') return Response.json(defaults);
+      if (method === 'POST' && path === 'LiveTv/SeriesTimers') return empty();
+      throw new Error('Unexpected request ' + path);
+    });
+    const input = { programId, channelId, series: true, recordAnyTime: false,
+      startIso: new Date(beforeDst).toISOString(), endIso: defaultTimer.EndDate };
+    const original = await session.recordingDefaults!(input);
+    assert.equal(original.prePaddingSeconds, 37);
+    assert.equal(original.postPaddingSeconds, 65);
+    assert.equal(original.recordNewOnly, true);
+    assert.equal(original.keepUpTo, 4);
+    assert.equal(original.recordAnyChannel, profile.name === 'Emby' ? undefined : false);
+    const options = { defaults: original, changes: { prePaddingSeconds: 30, postPaddingSeconds: 120, keepUpTo: 10,
+      recordAnyChannel: profile.name === 'Emby' ? undefined : true, recordNewOnly: false, skipEpisodesInLibrary: false,
+      days: original.editableDays ? ['Saturday', 'Sunday'] : undefined } };
+    const schedule = () => session.scheduleRecording!({ ...input, options });
+    defaults.StartDate = guideStart;
+    await assert.rejects(schedule(), /broadcast-changed/);
+    defaults = { ...defaultTimer, KeepUpTo: 8 };
+    await assert.rejects(schedule(), /broadcast-changed/);
+    defaults = { ...defaultTimer, PostPaddingSeconds: 70 };
+    await assert.rejects(schedule(), /broadcast-changed/);
+    defaults = { ...defaultTimer, ChannelId: 'stale' };
+    await assert.rejects(schedule(), /response/);
+    assert.ok(requests.every(row => row.method === 'GET'));
+    defaults = { ...defaultTimer, ServiceName: 'Latest provider metadata' };
+    await schedule();
+    const posted = requests.at(-1)!;
+    assert.equal(posted.method, 'POST');
+    assert.equal(posted.body.ServiceName, defaults.ServiceName);
+    assert.equal(posted.body.StartDate, beforeDst);
+    assert.equal(posted.body.PrePaddingSeconds, 30);
+    assert.equal(posted.body.PostPaddingSeconds, 120);
+    assert.equal(posted.body.RecordAnyTime, false);
+    assert.equal(posted.body.RecordAnyChannel, profile.name !== 'Emby');
+    assert.equal(posted.body.RecordNewOnly, false);
+    assert.equal(posted.body.SkipEpisodesInLibrary, false);
+    assert.equal(posted.body.KeepUpTo, 10);
+    if (profile.name === 'MediaManager') assert.deepEqual(posted.body.Days, ['Sunday', 'Saturday']);
+    else assert.equal(posted.body.Days.length, 7);
+    if (profile.name === 'Emby') assert.deepEqual(posted.body.ChannelIds, [channelId]);
+  });
+
   test(profile.name + ' merges a timer draft without replacing channel lists, weekdays or simultaneous edits', async () => {
     const saved = { ...defaultTimer, Id: 'timer', RecordAnyChannel: false, RecordAnyTime: false,
       Days: ['Tuesday', 'Thursday'], ProviderData: { key: 'original' },
@@ -400,9 +446,11 @@ test('live TV policy survives restore and the host rejects writes from a read-on
   const { session, context } = await fixture(profiles[0]!, () => { throw new Error('Unexpected network request'); },
     { EnableLiveTvAccess: true, EnableLiveTvManagement: false });
   assert.equal(session.scheduleRecording, undefined);
+  assert.equal(session.recordingDefaults, undefined);
   const restored = await restoreMediaManager(context);
   assert.ok(restored.listChannels);
   assert.equal(restored.scheduleRecording, undefined);
+  assert.equal(restored.recordingDefaults, undefined);
   const plugin: SourcePlugin = { manifest: { id: 'guide-test', name: 'Guide', version: '1.0.0', slot: 'source',
     sourceCapabilities: ['liveTvDvr', 'manageRecordings', 'playback'] }, connect: async () => restored };
   const hub = createLibraryHub([plugin], '1');
@@ -410,6 +458,7 @@ test('live TV policy survives restore and the host rejects writes from a read-on
   assert.ok(slot.capabilities.includes('liveTvDvr'));
   assert.ok(!slot.capabilities.includes('manageRecordings'));
   await assert.rejects(hub.cancelRecordingTimer(slot.slotId, 'test', true), /forbidden/);
+  await assert.rejects(hub.recordingDefaults(slot.slotId, { programId, channelId, series: true, recordAnyTime: true }), /forbidden/);
   const denied = await fixture(profiles[0]!, () => empty(), { EnableLiveTvAccess: false, EnableLiveTvManagement: false });
   assert.equal(denied.session.prepareLiveChannel, undefined);
   assert.equal(denied.session.listChannels, undefined);

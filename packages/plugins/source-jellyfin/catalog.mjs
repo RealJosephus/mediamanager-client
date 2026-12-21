@@ -3,7 +3,7 @@ import { adminOperations, connectAdminKey } from '../media-browser-admin.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { subtitleTracks, videoLibrary } from '../video-library.mjs';
-import { recordingList, recorderTimers, weekdays, programBadges } from '../recording.mjs';
+import { recordingList, recorderTimers, programBadges } from '../recording.mjs';
 import { buildQualities, matchVideoProfile, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
@@ -1383,28 +1383,10 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
     return [...programs.values()].sort((a, b) => a.startIso.localeCompare(b.startIso) || a.endIso.localeCompare(b.endIso) || a.id.localeCompare(b.id));
   };
 
-  const { listRecordingTimers, editRecordingTimer, cancelRecordingTimer } = recorderTimers({
+  const { recordingDefaults, scheduleRecording, listRecordingTimers, editRecordingTimer, cancelRecordingTimer } = recorderTimers({
     request, timerPath, identifier, instant, minimumPaddingSeconds: 0, weekdayFilter: false, channelList: false,
     conditional: false, remove: (path, headers) => request(path, { method: 'DELETE', headers }),
   });
-
-  /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['scheduleRecording']>} */
-  const scheduleRecording = async ({ programId, channelId, series, recordAnyTime }) => {
-    const defaults = await (await request('LiveTv/Timers/Defaults?' + new URLSearchParams({ ProgramId: identifier(programId) }))).json();
-    if (defaults?.ProgramId !== programId || defaults.ChannelId !== identifier(channelId)) throw new Error('response');
-    const start = instant(defaults.StartDate);
-    if (instant(defaults.EndDate) <= start) throw new Error('response');
-    // Keep provider identifiers, guide precision, recording padding and policy defaults supplied by the recorder.
-    const body = { ...defaults, Type: series ? 'SeriesTimer' : 'Timer' };
-    if (series) {
-      body.RecordAnyTime = recordAnyTime;
-      body.RecordAnyChannel = false;
-      body.Days = weekdays;
-    }
-    await request(timerPath(series), { method: 'POST', body: JSON.stringify(body) });
-    // Creation may return 204. Timer identities come from a subsequent guide or timer list.
-    return { utcWindowNotice: false };
-  };
 
   /** @param {string} channelId @param {readonly string[]} supported @param {boolean} useDecoder */
   async function tune(channelId, supported, useDecoder) {
@@ -1466,6 +1448,6 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
   }
   return { tune, closeTuner, guide: {
     seriesTimeBasis: /** @type {const} */ ('server'), listChannels, epgGrid, listRecordingTimers, listRecordings: recordingList(read, userId, identifier),
-    ...(canRecord ? { scheduleRecording, editRecordingTimer, cancelRecordingTimer } : {}),
+    ...(canRecord ? { recordingDefaults, scheduleRecording, editRecordingTimer, cancelRecordingTimer } : {}),
   } };
 }
