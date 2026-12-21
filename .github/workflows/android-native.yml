@@ -227,15 +227,8 @@ jobs:
           # A host crash can cut off logcat before the failing frame. Record
           # only the name of the faulting host module, without addresses.
           if [[ -s "$RUNNER_TEMP/phone-emulator.pid" ]]; then
-            pid=$(cat "$RUNNER_TEMP/phone-emulator.pid")
-            sudo -n dmesg --color=never 2>/dev/null | awk -v pid="$pid" '
-              /segfault/ && (index($0, "[" pid "]") || /qemu-system|swiftshader|VulkanWorker|RenderThread/) {
-                for (i=1; i<NF; ++i) if ($i=="in") {
-                  split($(i+1), parts, /\[/)
-                  if (parts[1] ~ /^[a-zA-Z0-9._+-]+$/) print "Host fault in " parts[1]
-                }
-              }' >> .test-output/android-emulator.log || true
-            python3 tests/native/android-host-fault.py "$RUNNER_TEMP/phone-emulator.pid" \
+            { sudo -n dmesg --color=never 2>/dev/null || true; } |
+              python3 tests/native/android-host-fault.py "$RUNNER_TEMP/phone-emulator.pid" \
               >> .test-output/android-emulator.log
           fi
       - name: Upload phone playback diagnostics

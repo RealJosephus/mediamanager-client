@@ -4,6 +4,7 @@ import mmap
 import pathlib
 import re
 import struct
+import subprocess
 import sys
 
 
@@ -41,9 +42,38 @@ def identify(data):
                 return f"{module}+0x{ip - base:x}"
 
 
+def host_faults(pid_file):
+    pid = pid_file.read_text().strip()
+    if not pid.isdecimal():
+        return
+    tids = {pid}
+    path = pid_file.with_suffix(".tids")
+    if path.exists():
+        tids.update(thread for thread in path.read_text().split() if thread.isdecimal())
+    # Kernel diagnostics often name the faulting render thread instead of
+    # the emulator's process leader. Match only this emulator's threads.
+    for line in sys.stdin:
+        fault = re.search(r"\[(\d+)\].*(?:segfault|general protection fault|invalid opcode).*?\bin ([\w.+-]{1,128})(?:\[|\s|$)", line, re.ASCII)
+        if fault and fault[1] in tids:
+            print("Host fault in", fault[2])
+    # When the kernel delegates to systemd, its journal may hold the first
+    # stack frame even if Crashpad did not complete its own report.
+    try:
+        result = subprocess.run(["sudo", "-n", "journalctl", "--no-pager", "-o", "cat",
+                                 "--since=@" + str(int(pid_file.stat().st_mtime)), "COREDUMP_PID=" + pid],
+                                capture_output=True, timeout=10)
+        match = re.search(rb"(?m)^\s*#0\s+.*?\(([\w.+-]{1,128})\s*\+\s*(0x[0-9a-f]{1,16})\)", result.stdout)
+        if match:
+            print("Host crash module", match[1].decode() + "+" + match[2].decode())
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def report():
     root = pathlib.Path("/tmp") / ("android-" + getpass.getuser())
-    since = pathlib.Path(sys.argv[1]).stat().st_mtime
+    pid_file = pathlib.Path(sys.argv[1])
+    host_faults(pid_file)
+    since = pid_file.stat().st_mtime
     found = False
     for dump in root.glob("emu-crash-*.db/**/*.dmp"):
         try:

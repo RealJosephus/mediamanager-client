@@ -1,4 +1,5 @@
 import io
+import os
 import re
 import shlex
 import subprocess
@@ -17,6 +18,30 @@ output.mkdir(parents=True, exist_ok=True)
 package = "dev.mediamanager.client"
 filename = "MediaManager Colors.mkv"
 hierarchy = "/data/local/tmp/mediamanager-tauri.xml"
+
+
+def emulator_status(stage):
+    """Correlate the host's Linux worker thread ids without publishing them."""
+    print("Phone checkpoint:", stage, flush=True)
+    if "RUNNER_TEMP" not in os.environ:
+        return
+    pid_file = Path(os.environ["RUNNER_TEMP"]) / "phone-emulator.pid"
+    try:
+        pid = pid_file.read_text().strip()
+        if not pid.isdecimal():
+            return
+        process = Path("/proc") / pid
+        if not process.exists():
+            return "exited"
+        status = (process / "status").read_text()
+        if re.search(r"^State:\s+[ZX]", status, re.M):
+            return "exited"
+        threads = [item.name for item in (process / "task").iterdir() if item.name.isdecimal()]
+        with pid_file.with_suffix(".tids").open("a") as out:
+            out.write(" ".join(threads) + "\n")
+        return "running"
+    except OSError:
+        return
 
 
 def adb(*args):
@@ -433,6 +458,7 @@ logger = subprocess.Popen(["adb", "logcat", "-T", "1", "-b", "all", "-s", "Activ
                            "am_proc_died:I", "libc:F", "DEBUG:F", "chromium:W", "cr_AccessibilityState:I", "Tauri:V", "Tauri/Plugin:V",
                            "MMPlayback:I", "MMControls:I"], stdout=log)
 checking_reader = False
+host_gone = False
 try:
     install_apk(apk, package)
     (output / "webview-provider.txt").write_bytes(adb("shell", "dumpsys", "webviewupdate"))
@@ -473,8 +499,13 @@ try:
     if not direct_tracks:
         tap(find("Playback settings"))
     tap(find("Audio and subtitles"))
-    tap(find("Expand panel"))
-    tap(find("Audio track Main · English"))
+    expand = find("Expand panel")
+    emulator_status("expanding the track panel")
+    tap(expand)
+    emulator_status("track panel expansion sent")
+    track = find("Audio track Main · English")
+    emulator_status("expanded track controls available")
+    tap(track)
     find("Commentary · French")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     # The system callback should dismiss just the listbox, keeping playback and the settings drawer.
@@ -516,6 +547,10 @@ except Exception:
     # Keep the triggering operation even if the device is no longer reachable
     # for post-failure dumps or the final force-stop.
     (output / "first-failure.txt").write_text(traceback.format_exc(), encoding="utf-8")
+    host_gone = emulator_status("phone interaction failed") == "exited"
+    if host_gone:
+        print("The emulator exited before device diagnostics", flush=True)
+        raise
     (output / "memory-after-failure.txt").write_bytes(adb("shell", "cat", "/proc/meminfo"))
     (output / "storage.txt").write_bytes(adb("shell", "df", "-h", "/data", "/data/local/tmp"))
     (output / "failure.png").write_bytes(adb("exec-out", "screencap", "-p"))
@@ -546,4 +581,5 @@ finally:
     logger.terminate()
     logger.wait(timeout=10)
     log.close()
-    adb("shell", "am", "force-stop", package)
+    if not host_gone:
+        adb("shell", "am", "force-stop", package)
