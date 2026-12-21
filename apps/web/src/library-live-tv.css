@@ -167,7 +167,7 @@
 .live-recording > .choice-menu > span:not(.sr-only) { max-width: 100%; }
 .live-recording .choice-trigger { max-width: 100%; white-space: normal; }
 @media (min-width: 640px) {
-  .live-recording > button { justify-self: start; }
+  .live-recording > button:not(.setting-switch) { justify-self: start; }
 }
 .live-recording p { color: var(--mm-ink-secondary); font-size: 14px; line-height: 1.5; }
 .live-field { display: grid; gap: var(--mm-space-xs); align-items: center; }

@@ -140,6 +140,57 @@ for (const profile of profiles) {
       ['LiveTv/SeriesTimers/timer', 'LiveTv/Timers/timer'].map(path => profile.name === 'Emby' ? ['POST', path + '/Delete'] : ['DELETE', path]));
   });
 
+  test(profile.name + ' merges a timer draft without replacing channel lists, weekdays or simultaneous edits', async () => {
+    const saved = { ...defaultTimer, Id: 'timer', RecordAnyChannel: false, RecordAnyTime: false,
+      Days: ['Tuesday', 'Thursday'], ProviderData: { key: 'original' },
+      ...profile.name === 'Emby' && { ChannelIds: [channelId, 'second-station'] } };
+    const { session, requests } = await fixture(profile, ({ path, method }) => {
+      if (path === 'LiveTv/Timers' || path === 'LiveTv/SeriesTimers') return Response.json({ Items: [saved] });
+      if (path.endsWith('/timer')) return method === 'POST' ? empty() : Response.json(saved);
+      throw new Error('Unexpected request ' + path);
+    });
+    const [single, expected] = await session.listRecordingTimers!();
+    assert.ok(expected?.series && single && !single.series);
+    assert.equal(single.recordNewOnly, undefined);
+    assert.equal(expected.channelId, channelId);
+    assert.equal(expected.recordAnyChannel, profile.name === 'Emby' ? undefined : false);
+    assert.equal(expected.recordNewOnly, true);
+    assert.equal(expected.skipEpisodesInLibrary, true);
+    assert.equal(expected.editableDays, profile.name === 'MediaManager');
+    const edit = { expected, prePaddingSeconds: 37, postPaddingSeconds: 65, keepUpTo: 9, recordAnyTime: true,
+      recordNewOnly: false, skipEpisodesInLibrary: false, recordAnyChannel: profile.name === 'Emby' ? undefined : true };
+    const write = (change = {}) => session.editRecordingTimer!('timer', true, { ...edit, ...change });
+    saved.PostPaddingSeconds = 120;
+    saved.ProviderData.key = 'later';
+    await write();
+    assert.deepEqual(requests.at(-1)?.body, { ...saved, KeepUpTo: 9, RecordAnyTime: true,
+      RecordNewOnly: false, SkipEpisodesInLibrary: false, RecordAnyChannel: profile.name !== 'Emby' });
+    saved.KeepUpTo = 9;
+    await write(); // Previous response lost.
+    saved.KeepUpTo = 11;
+    await assert.rejects(write(), /timer-changed/);
+    await assert.rejects(write({ postPaddingSeconds: 180, keepUpTo: 4 }), /timer-changed/);
+    saved.KeepUpTo = 4;
+    saved.ChannelId = 'changed-station';
+    await assert.rejects(write(), /timer-changed/);
+    saved.ChannelId = channelId;
+    await assert.rejects(write({ expected: single }), /timer-changed/);
+    await assert.rejects(write({ recordNewOnly: 'false' }), /response/);
+    await assert.rejects(write({ days: [] }), /response/);
+    await assert.rejects(write({ days: ['Funday'] }), /response/);
+    await assert.rejects(write({ days: ['Tuesday', 'Tuesday'] }), /response/);
+    if (profile.name === 'Emby') await assert.rejects(write({ recordAnyChannel: true }), /response/);
+    assert.equal(requests.filter(row => row.method === 'POST').length, 2);
+    if (profile.name === 'MediaManager') {
+      await write({ days: ['Thursday', 'Monday'] });
+      assert.deepEqual(requests.at(-1)?.body.Days, ['Monday', 'Thursday']);
+      saved.Days = ['Wednesday'];
+      await assert.rejects(write({ days: ['Monday'] }), /timer-changed/);
+      await write();
+      assert.deepEqual(requests.at(-1)?.body.Days, ['Wednesday']);
+    } else await assert.rejects(write({ days: ['Monday'] }), /response/);
+  });
+
   test(profile.name + ' preserves signed recorder padding and bounds edits by the current timer and provider', async () => {
     const saved = { ...defaultTimer, Id: 'timer', PrePaddingSeconds: -1200, PostPaddingSeconds: -90 };
     const { session, requests } = await fixture(profile, ({ path, method }) => {

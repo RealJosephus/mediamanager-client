@@ -93,6 +93,10 @@ const timerLists = requests.filter(r => r.path === 'LiveTv/Timers' && r.method =
 assert.ok(timerLists.some(r => r.count === 1 && requests.indexOf(r) > requests.indexOf(timerWrites[0])
   && requests.indexOf(r) < requests.indexOf(timerWrites[1])), 'Read the newly scheduled program from the recorder');
 assert.ok(timerLists.some(r => r.count === 0 && requests.indexOf(r) > requests.indexOf(timerWrites[1])), 'Refresh timers after confirmed cancellation');
+const seriesWrites = requests.filter(r => r.path === 'LiveTv/SeriesTimers/studio-series');
+assert.deepEqual(seriesWrites.map(r => r.method), ['GET', 'POST'], 'Re-read the rule before merging the remote-control edits');
+assert.ok(requests.slice(requests.indexOf(seriesWrites[1]) + 1).some(r => r.path === 'LiveTv/SeriesTimers' && r.anyChannel),
+  'Refresh the edited series rule from the recorder');
 const failures = requests.filter(r => r.status && /^(Audio\/|Sessions\/Playing|LiveTv\/|LiveStreams\/)/.test(r.path));
 assert.deepEqual(failures, [], 'The server rejected a playback or DVR request');
 

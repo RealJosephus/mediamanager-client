@@ -6,30 +6,113 @@ function seconds(value) {
   return value;
 }
 
-/** @param {Record<string, any>} row @param {boolean} series @param {number} minimumPaddingSeconds */
-export function timerLimits(row, series, minimumPaddingSeconds) {
-  return {
-    minimumPaddingSeconds, prePaddingSeconds: seconds(row.PrePaddingSeconds ?? 0), postPaddingSeconds: seconds(row.PostPaddingSeconds ?? 0),
-    keepUpTo: series && Number.isInteger(row.KeepUpTo) && row.KeepUpTo >= 0 && row.KeepUpTo <= 2147483647 ? row.KeepUpTo : undefined,
-  };
+export const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceRecordingTimer} Timer */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceRecordingEdit} Edit */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceSession} Session */
+
+/** @param {readonly string[]} days */
+const dayKey = days => weekdays.filter(day => days.includes(day)).join(',');
+
+/**
+ * The HTTP writers replace the whole record. Start from the fresh DTO and apply only
+ * changes the user made, including on retries after a lost response. Keep unrelated
+ * edits and opaque provider fields. A reassigned timer is never a valid write target.
+ * @param {Record<string, any>} row @param {Timer} fresh @param {Edit} edit
+ */
+function mergeEdit(row, fresh, edit) {
+  const prior = edit.expected;
+  if (prior && (/** @type {const} */ (['id', 'series', 'channelId', 'programId', 'startIso', 'endIso']))
+    .some(field => fresh[field] !== prior[field])) throw new Error('timer-changed');
+  /** @param {keyof Edit & keyof Timer} field */
+  function changed(field) {
+    const next = edit[field];
+    if (next === undefined || prior && prior[field] === next) return false;
+    if (prior && fresh[field] !== prior[field] && fresh[field] !== next) throw new Error('timer-changed');
+    return fresh[field] !== next;
+  }
+  for (const [field, key] of /** @type {const} */ ([
+    ['prePaddingSeconds', 'PrePaddingSeconds'], ['postPaddingSeconds', 'PostPaddingSeconds'],
+  ])) {
+    const value = seconds(edit[field]);
+    if (changed(field)) {
+      // Existing out-of-range values may be retained, never copied or restored.
+      if (value < (fresh.minimumPaddingSeconds ?? 0)) throw new Error('response');
+      row[key] = value;
+    }
+  }
+  if (edit.keepUpTo !== undefined && changed('keepUpTo')) {
+    if (fresh.keepUpTo === undefined || seconds(edit.keepUpTo) < 0) throw new Error('response');
+    row.KeepUpTo = edit.keepUpTo;
+  }
+  for (const [field, key] of /** @type {const} */ ([
+    ['recordAnyTime', 'RecordAnyTime'], ['recordAnyChannel', 'RecordAnyChannel'],
+    ['recordNewOnly', 'RecordNewOnly'], ['skipEpisodesInLibrary', 'SkipEpisodesInLibrary'],
+  ])) {
+    if (!changed(field)) continue;
+    if (!fresh.series || typeof fresh[field] !== 'boolean' || typeof edit[field] !== 'boolean') throw new Error('response');
+    row[key] = edit[field];
+  }
+  if (edit.days !== undefined) {
+    if (!Array.isArray(edit.days) || !edit.days.length || new Set(edit.days).size !== edit.days.length
+      || !edit.days.every(day => weekdays.includes(day))) throw new Error('response');
+    const next = dayKey(edit.days), previous = prior?.days && dayKey(prior.days);
+    if (previous !== next) {
+      const current = fresh.days && dayKey(fresh.days);
+      if (prior && (!fresh.editableDays || current !== previous && current !== next)) throw new Error('timer-changed');
+      if (!fresh.editableDays) throw new Error('response');
+      if (current !== next) row.Days = weekdays.filter(day => edit.days?.includes(day));
+    }
+  }
 }
 
 /**
- * Compare against the freshly read record. Negative legacy values can survive an unrelated edit,
- * but cannot be copied to another field or restored over an intervening change.
- * @param {Record<string, any>} current @param {boolean} series @param {number} minimum
- * @param {import('../plugin-sdk/src/index.ts').SourceRecordingEdit} edit
+ * @param {{
+ *   request(path: string, init?: RequestInit): Promise<Response>,
+ *   timerPath(series: boolean): string, identifier(value: unknown): string, instant(value: unknown): string,
+ *   minimumPaddingSeconds: number, weekdayFilter: boolean, channelList: boolean
+ * }} options
  */
-export function editTimerLimits(current, series, minimum, edit) {
-  const limits = timerLimits(current, series, minimum);
-  const pre = seconds(edit.prePaddingSeconds), post = seconds(edit.postPaddingSeconds);
-  if ((pre < minimum && pre !== limits.prePaddingSeconds) || (post < minimum && post !== limits.postPaddingSeconds)) throw new Error('response');
-  if (edit.keepUpTo !== undefined) {
-    if (limits.keepUpTo === undefined || seconds(edit.keepUpTo) < 0) throw new Error('response');
-    current.KeepUpTo = edit.keepUpTo;
+export function recorderTimers({ request, timerPath, identifier, instant, minimumPaddingSeconds, weekdayFilter, channelList }) {
+  /** @param {Record<string, any>} row @param {boolean} series @returns {Timer} */
+  function describe(row, series) {
+    const days = series && Array.isArray(row.Days)
+      ? row.Days.filter(/** @param {string} day */ day => weekdays.includes(day)) : undefined;
+    const channelId = row.ChannelId ? identifier(row.ChannelId) : undefined;
+    return {
+      id: identifier(row.Id), series, title: String(row.Name ?? row.ProgramInfo?.Name ?? row.ChannelName ?? row.Id),
+      programId: row.ProgramId ?? undefined, channelId, channelName: row.ChannelName ?? undefined,
+      startIso: row.StartDate ? instant(row.StartDate) : undefined, endIso: row.EndDate ? instant(row.EndDate) : undefined,
+      status: row.Status ?? undefined, days,
+      editableDays: weekdayFilter && days !== undefined && days.length === row.Days.length && new Set(days).size === days.length,
+      recordAnyTime: series && typeof row.RecordAnyTime === 'boolean' ? row.RecordAnyTime : undefined,
+      // A vector of selected stations cannot be represented by an any/single switch.
+      recordAnyChannel: series && !channelList && channelId && typeof row.RecordAnyChannel === 'boolean' ? row.RecordAnyChannel : undefined,
+      recordNewOnly: series && typeof row.RecordNewOnly === 'boolean' ? row.RecordNewOnly : undefined,
+      skipEpisodesInLibrary: series && typeof row.SkipEpisodesInLibrary === 'boolean' ? row.SkipEpisodesInLibrary : undefined,
+      minimumPaddingSeconds, prePaddingSeconds: seconds(row.PrePaddingSeconds ?? 0), postPaddingSeconds: seconds(row.PostPaddingSeconds ?? 0),
+      keepUpTo: series && Number.isInteger(row.KeepUpTo) && row.KeepUpTo >= 0 && row.KeepUpTo <= 2147483647 ? row.KeepUpTo : undefined,
+    };
   }
-  current.PrePaddingSeconds = pre;
-  current.PostPaddingSeconds = post;
+  /** @type {NonNullable<Session['listRecordingTimers']>} */
+  const listRecordingTimers = async () => {
+    const groups = await Promise.all([false, true].map(async series => {
+      const page = await (await request(timerPath(series))).json();
+      if (!Array.isArray(page?.Items)) throw new Error('response');
+      return page.Items.map(/** @param {Record<string, any>} row */ row => describe(row, series));
+    }));
+    return groups.flat();
+  };
+  /** @type {NonNullable<Session['editRecordingTimer']>} */
+  const editRecordingTimer = async (id, series, edit) => {
+    const path = timerPath(series) + '/' + encodeURIComponent(identifier(id));
+    const current = await (await request(path)).json();
+    if (current?.Id !== id) throw new Error('response');
+    mergeEdit(current, describe(current, series), edit);
+    await request(path, { method: 'POST', body: JSON.stringify(current) });
+  };
+  return { listRecordingTimers, editRecordingTimer };
 }
 
 /**

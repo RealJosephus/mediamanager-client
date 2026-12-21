@@ -41,6 +41,9 @@ const sessions = new Map([
   [channel.Id, { id: liveSession, source: 'studio-source', name: channel.Name }],
 ]);
 let tunedAt, timer;
+let seriesRule = { ...program, Name: 'Studio reruns', ProgramId: program.Id, Id: 'studio-series',
+  RecordAnyChannel: false, RecordNewOnly: true, RecordAnyTime: true, SkipEpisodesInLibrary: true,
+  Days: ['Monday', 'Thursday'], KeepUpTo: 4, PrePaddingSeconds: 30, PostPaddingSeconds: 90 };
 let movieRevision = 0, encoding;
 let position = 32 * 10_000_000;
 const server = createServer(async (req, res) => {
@@ -217,7 +220,25 @@ const server = createServer(async (req, res) => {
     return res.writeHead(204).end();
   }
   if (path === 'LiveTv/Timers' && req.method === 'GET') { record({ count: timer ? 1 : 0 }); return list(timer ? [timer] : []); }
-  if (path === 'LiveTv/SeriesTimers' && req.method === 'GET') return list([]);
+  if (path === 'LiveTv/SeriesTimers' && req.method === 'GET') {
+    record({ anyChannel: seriesRule.RecordAnyChannel });
+    return list([seriesRule]);
+  }
+  if (path === 'LiveTv/SeriesTimers/' + seriesRule.Id) {
+    if (req.method === 'GET') {
+      seriesRule.PostPaddingSeconds = 135;
+      record();
+      return json(200, seriesRule);
+    }
+    if (req.method === 'POST') {
+      if (body?.Id !== seriesRule.Id || body.RecordAnyChannel !== true || body.RecordNewOnly !== false ||
+          body.SkipEpisodesInLibrary !== true || body.PostPaddingSeconds !== 135 ||
+          body.Days?.join(',') !== 'Monday,Thursday') return json(400, {});
+      seriesRule = body;
+      record();
+      return res.writeHead(204).end();
+    }
+  }
   if (timer && path === 'LiveTv/Timers/' + timer.Id && req.method === 'DELETE') {
     timer = undefined;
     record();

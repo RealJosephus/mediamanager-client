@@ -12,7 +12,7 @@ import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { Confirmation, DiscardChanges, Modal } from './modal';
 import { IconButton, LibraryHeading } from './library-heading';
 import { bindRailDrag, CatalogTabs } from './catalog-rail';
-import { ChoiceMenu, NumberStepper } from './selection-controls';
+import { ChoiceMenu, MultiChoiceMenu, NumberStepper, SettingSwitch } from './selection-controls';
 import './library-live-tv.css';
 
 type Props = { source: ReturnType<typeof openLibrarySource>; slots: readonly ConnectionSlot[]; currentSlot?: string;
@@ -142,7 +142,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
             <RecordingAction guide={guide} action="series" label={t('library:recordSeries')} />
           </>}
           {canRecord && timer && <>
-            {timer.series && <Airtime guide={guide} start={timer.startIso} />}
+            {timer.series && <SeriesRules guide={guide} />}
             {guide.fields.map(field => <TimerField key={field.label} field={field} />)}
             <div className="dialog-actions live-save">
               <RecordingAction guide={guide} action="save" label={t('library:saveTimer')} />
@@ -262,14 +262,25 @@ function TimerField({ field }: { field: LiveGuide['fields'][number] }) {
   </div>;
 }
 
+function SeriesRules({ guide }: { guide: LiveGuide }) {
+  const t = useMessages(), filter = guide.dayFilter, dayError = useId();
+  return <>
+    {guide.timer?.recordAnyTime !== undefined && <Airtime guide={guide} start={guide.timer.startIso} />}
+    {filter && <MultiChoiceMenu label={t('library:recordingDays')} choices={filter.choices} value={filter.days} onChange={filter.set} />}
+    {filter && !filter.days.length && <InlineError id={dayError}>{t('library:selectDay')}</InlineError>}
+    {guide.switches.map(option => <SettingSwitch key={option.label} label={t(option.label)}
+      checked={option.checked} onChange={option.toggle} />)}
+  </>;
+}
+
 function Airtime({ guide, start }: { guide: LiveGuide; start?: string }) {
   const t = useMessages(), utc = guide.basis === 'utc';
   return <>
     <ChoiceMenu label={t('library:seriesTimer')} value={guide.anyTime ? 'any' : 'fixed'}
-      choices={[{ value: 'any', label: t('library:anyAirtime') }, { value: 'fixed', label: t(utc ? 'library:originalUtcAirtime' : 'library:originalAirtime') }]}
+      choices={[{ value: 'any', label: t('library:anyAirtime') }, { value: 'fixed', label: t(guide.fixedLabel) }]}
       onChange={value => guide.setAnyTime(value === 'any')} />
     {!guide.anyTime && <p>{utc && start && <strong>{guide.formats.utc.format(new Date(start))}. </strong>}
-      {t(utc ? 'library:fixedUtcNotice' : 'library:fixedServerNotice')}</p>}
+      {t(guide.fixedNotice)}</p>}
   </>;
 }
 

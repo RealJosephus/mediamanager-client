@@ -626,16 +626,26 @@ export interface SourceRecordingScheduleRequest {
   recordAnyTime: boolean;
 }
 
-export interface SourceRecordingTimer {
+/** Omit a setting when the source cannot express it as a single switch. */
+export interface SourceSeriesRecordingOptions {
+  recordAnyChannel?: boolean;
+  recordNewOnly?: boolean;
+  skipEpisodesInLibrary?: boolean;
+}
+
+export interface SourceRecordingTimer extends SourceSeriesRecordingOptions {
   id: string;
   series: boolean;
   title: string;
+  channelId?: string;
   channelName?: string;
   programId?: string;
   startIso?: string;
   endIso?: string;
   status?: string;
   days?: readonly string[];
+  /** The recorder supports an independent day filter in its advertised time basis. */
+  editableDays?: boolean;
   recordAnyTime?: boolean;
   minimumPaddingSeconds?: number;
   keepUpTo?: number;
@@ -643,7 +653,10 @@ export interface SourceRecordingTimer {
   postPaddingSeconds: number;
 }
 
-export interface SourceRecordingEdit {
+export interface SourceRecordingEdit extends SourceSeriesRecordingOptions {
+  /** The original values shown to the user. Re-read before writing and merge only changed fields. */
+  expected?: SourceRecordingTimer;
+  days?: readonly string[];
   keepUpTo?: number;
   prePaddingSeconds: number;
   postPaddingSeconds: number;

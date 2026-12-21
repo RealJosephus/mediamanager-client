@@ -68,7 +68,8 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
             TranscodingSubProtocol: 'hls', TranscodingUrl: '/media/live.m3u8', DefaultAudioStreamIndex: 1,
             MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }, { Type: 'Audio', Index: 1, Codec: 'aac', IsDefault: true }] }],
         });
-        if (path === 'LiveTv/Timers/Defaults') return json({ ...item, ProgramId: program, PrePaddingSeconds: -30, PostPaddingSeconds: 90, KeepUpTo: 4 });
+        if (path === 'LiveTv/Timers/Defaults') return json({ ...item, ProgramId: program, PrePaddingSeconds: -30, PostPaddingSeconds: 90,
+          KeepUpTo: 4, RecordNewOnly: true, SkipEpisodesInLibrary: true });
         if (path === 'LiveTv/SeriesTimers' && req.method === 'POST') { rule = { ...body, Id: 'series-rule' }; return res.writeHead(204).end(); }
         if (path === 'LiveTv/SeriesTimers') return json({ Items: rule ? [rule] : [] });
         if (path === 'LiveTv/Timers') return json({ Items: [] });
@@ -294,10 +295,29 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await page.getByRole('button', { name: /Studio broadcast/ }).and(page.locator(':focus')).waitFor();
     await page.getByRole('button', { name: /Studio broadcast/ }).click();
     assert.equal(await page.getByRole('textbox', { name: /Episodes to keep/ }).inputValue(), String(rule.KeepUpTo));
+    const changeRule = name => page.getByRole('switch', { name, exact: true });
+    const allChannels = changeRule('Record on any channel');
+    const newEpisodes = changeRule('Record new episodes only');
+    const inLibrary = changeRule('Skip episodes already in the library');
+    assert.equal(await allChannels.getAttribute('aria-checked'), 'false');
+    assert.equal(await newEpisodes.getAttribute('aria-checked'), 'true');
+    assert.equal(await inLibrary.getAttribute('aria-checked'), 'true');
+    await allChannels.press('Space');
+    assert.ok(await button('Save timer').isEnabled());
+    await newEpisodes.click();
+    await inLibrary.click();
+    await page.getByRole('button', { name: /Recording days/ }).click();
+    await page.getByRole('option', { name: 'Sunday', exact: true }).click();
+    await page.getByRole('option', { name: 'Saturday', exact: true }).click();
+    await button('Apply').click();
+    rule.PostPaddingSeconds = 135;
     failures.set('POST LiveTv/SeriesTimers/series-rule', 503);
     await page.getByRole('textbox', { name: /Episodes to keep/ }).fill('11');
     await button('Save timer').click();
     await expectWriteError('Save timer');
+    assert.equal(await allChannels.getAttribute('aria-checked'), 'true');
+    assert.equal(await newEpisodes.getAttribute('aria-checked'), 'false');
+    assert.equal(await inLibrary.getAttribute('aria-checked'), 'false');
     assert.equal(await page.getByRole('textbox', { name: /Episodes to keep/ }).inputValue(), '11');
     assert.equal(rule.KeepUpTo, 4);
     failures.clear();
@@ -307,7 +327,25 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await page.getByRole('status').filter({ hasText: 'Recording timer updated' }).waitFor();
     assert.equal(rule.PrePaddingSeconds, -30);
     assert.equal(rule.KeepUpTo, 12);
+    assert.equal(rule.PostPaddingSeconds, 135);
+    assert.equal(rule.RecordAnyChannel, true);
+    assert.equal(rule.RecordNewOnly, false);
+    assert.equal(rule.SkipEpisodesInLibrary, false);
+    assert.deepEqual(rule.Days, ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']);
     await page.getByRole('button', { name: /Studio broadcast/ }).click();
+    const keepCount = page.getByRole('textbox', { name: /Episodes to keep/ });
+    await keepCount.fill('16');
+    rule.KeepUpTo = 19;
+    const edits = () => requests.filter(req => req.method === 'POST' && req.path === 'LiveTv/SeriesTimers/series-rule').length;
+    const beforeConflict = edits();
+    await button('Save timer').click();
+    await page.getByRole('alert').filter({ hasText: 'This timer changed on the server.' }).waitFor();
+    assert.equal(edits(), beforeConflict);
+    assert.equal(await keepCount.inputValue(), '16');
+    await button('Back').click();
+    await button('Discard changes').click();
+    await page.getByRole('button', { name: /Studio broadcast/ }).click();
+    assert.equal(await keepCount.inputValue(), '19');
     await page.setViewportSize({ width: 320, height: 568 });
     await button('Cancel series recording').press('Enter');
     const keep = page.getByRole('alertdialog').getByRole('button', { name: 'Keep recording', exact: true });

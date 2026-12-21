@@ -83,7 +83,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
         </>}
       </>}
       {canRecord && !guide.saving && timer && <>
-        {timer.series && <Airtime guide={guide} start={timer.startIso} />}
+        {timer.series && <SeriesRules guide={guide} />}
         {guide.fields.map(field => {
           const label = t(field.label);
           return <View key={field.label} className="gap-1">
@@ -163,15 +163,35 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
   </View>;
 }
 
+function SeriesRules({ guide }: { guide: LiveGuide }) {
+  const t = useMessages(), filter = guide.dayFilter;
+  return <>
+    {guide.timer?.recordAnyTime !== undefined && <Airtime guide={guide} start={guide.timer.startIso} />}
+    {filter && <>
+      <Text className="text-secondary text-lg">{t('library:recordingDays')}</Text>
+      <View className="flex-row flex-wrap gap-2">
+        {filter.choices.map(({ label, value }) => {
+          const checked = filter.days.includes(value);
+          return <Action key={value} label={label} checked={checked} multiple
+            press={() => filter.set(checked ? filter.days.filter(day => day !== value) : [...filter.days, value])} />;
+        })}
+      </View>
+      {!filter.days.length && <Text accessibilityRole="alert" className="text-ink text-lg">{t('library:selectDay')}</Text>}
+    </>}
+    {guide.switches.map(option => <Action key={option.label} label={t(option.label)}
+      toggle checked={option.checked} press={option.toggle} />)}
+  </>;
+}
+
 function Airtime({ guide, start }: { guide: LiveGuide; start?: string }) {
   const t = useMessages(), utc = guide.basis === 'utc';
   return <>
     <View className="flex-row gap-2">
       <Action label={t('library:anyAirtime')} checked={guide.anyTime} press={() => guide.setAnyTime(true)} />
-      <Action label={t(utc ? 'library:originalUtcAirtime' : 'library:originalAirtime')} checked={!guide.anyTime} press={() => guide.setAnyTime(false)} />
+      <Action label={t(guide.fixedLabel)} checked={!guide.anyTime} press={() => guide.setAnyTime(false)} />
     </View>
     {!guide.anyTime && <Text className="text-secondary text-lg">{utc && start ? guide.formats.utc.format(new Date(start)) + '. ' : ''}
-      {t(utc ? 'library:fixedUtcNotice' : 'library:fixedServerNotice')}</Text>}
+      {t(guide.fixedNotice)}</Text>}
   </>;
 }
 

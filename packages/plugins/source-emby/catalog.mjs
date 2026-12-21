@@ -3,7 +3,7 @@ import { key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { atLeast } from '../presentation.mjs';
 import { subtitleTracks, videoLibrary } from '../video-library.mjs';
-import { recordingList, editTimerLimits, timerLimits, programBadges } from '../recording.mjs';
+import { recordingList, recorderTimers, weekdays, programBadges } from '../recording.mjs';
 import { buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
@@ -1274,7 +1274,6 @@ async function openSource(values, context, loginSnapshot, restored = false) {
   };
 }
 
-const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const hls = 'application/vnd.apple.mpegurl';
 
 /** @param {unknown} value */
@@ -1352,21 +1351,9 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
     return [...programs.values()].sort((a, b) => a.startIso.localeCompare(b.startIso) || a.endIso.localeCompare(b.endIso) || a.id.localeCompare(b.id));
   };
 
-  /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['listRecordingTimers']>} */
-  const listRecordingTimers = async () => {
-    const groups = await Promise.all([false, true].map(async series => {
-      const page = await read(timerPath(series), new URLSearchParams());
-      return page.Items.map(/** @param {Record<string, any>} row */ row => ({
-        id: identifier(row.Id), series, title: String(row.Name ?? row.ProgramInfo?.Name ?? row.ChannelName ?? row.Id),
-        programId: row.ProgramId ?? undefined, channelName: row.ChannelName ?? undefined,
-        startIso: row.StartDate ? instant(row.StartDate) : undefined, endIso: row.EndDate ? instant(row.EndDate) : undefined,
-        status: row.Status ?? undefined, recordAnyTime: series ? row.RecordAnyTime === true : undefined,
-        days: series && Array.isArray(row.Days) ? row.Days.filter(/** @param {string} day */ day => weekdays.includes(day)) : undefined,
-        ...timerLimits(row, series, -900),
-      }));
-    }));
-    return groups.flat();
-  };
+  const { listRecordingTimers, editRecordingTimer } = recorderTimers({
+    request, timerPath, identifier, instant, minimumPaddingSeconds: -900, weekdayFilter: false, channelList: true,
+  });
 
   /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['scheduleRecording']>} */
   const scheduleRecording = async ({ programId, channelId, series, recordAnyTime }) => {
@@ -1387,17 +1374,6 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
     return { utcWindowNotice: false };
   };
 
-  /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['editRecordingTimer']>} */
-  const editRecordingTimer = async (id, series, edit) => {
-    const path = timerPath(series) + '/' + encodeURIComponent(identifier(id));
-    const current = await (await request(path)).json();
-    if (current?.Id !== id) throw new Error('response');
-    editTimerLimits(current, series, -900, edit);
-    if (series && edit.recordAnyTime !== undefined && current.RecordAnyTime !== edit.recordAnyTime) {
-      current.RecordAnyTime = edit.recordAnyTime;
-    }
-    await request(path, { method: 'POST', body: JSON.stringify(current) });
-  };
   /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['cancelRecordingTimer']>} */
   const cancelRecordingTimer = async (id, series) => {
     await request(timerPath(series) + '/' + encodeURIComponent(identifier(id)) + '/Delete', { method: 'POST' });

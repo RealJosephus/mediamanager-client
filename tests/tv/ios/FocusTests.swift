@@ -263,6 +263,13 @@ final class FocusTests: XCTestCase {
         XCTAssertTrue(focused("Keep recording").waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Confirm cancellation")
         XCTAssertTrue(app.staticTexts["No recording timers."].waitForExistence(timeout: 10), app.debugDescription)
+        selectButton("Series timers", type: .any)
+        selectButton("Studio reruns · .+")
+        selectButton("Record on any channel", type: .any)
+        selectButton("Record new episodes only", type: .any)
+        selectButton("Save timer")
+        XCTAssertTrue(app.staticTexts["Recording timer updated."].waitForExistence(timeout: 10), app.debugDescription)
+        selectButton("Studio reruns · .+", activate: false)
         remote.press(.menu)
         let program = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Studio broadcast · '")).firstMatch
         XCTAssertTrue(program.waitForExistence(timeout: 10), app.debugDescription)
