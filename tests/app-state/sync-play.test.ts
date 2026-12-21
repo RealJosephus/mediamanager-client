@@ -197,6 +197,70 @@ test('a confirmed departure survives a lost HTTP response', async () => {
   await room.close();
 });
 
+test('a confirmed join survives a dropped response, but a permission denial closes the group', async t => {
+  const joins = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let index = 0;
+  const { room, frame, requests, owned } = fixture({ joinSyncGroup() { return joins[index++].promise; } });
+  t.after(() => room.close());
+  const joining = room.join(group.groupId);
+  await flush();
+  await frame({ type: 'joined', group });
+  await frame(queue);
+  joins[0].reject(new Error('request'));
+  await joining;
+  const playback = room.snapshot().playback;
+  assert.ok(playback?.active && owned());
+  assert.equal(room.snapshot().error, undefined);
+  assert.ok(!requests.includes('leave'));
+  const refreshing = room.refresh();
+  await flush();
+  await frame({ type: 'joined', group });
+  joins[1].reject(new Error('forbidden'));
+  await refreshing;
+  assert.equal(room.snapshot().error, 'denied');
+  assert.ok(!playback.active && !owned());
+  assert.equal(requests.filter(type => type === 'leave').length, 1);
+});
+
+test('socket confirmation is specific to the requested queue even for duplicate and shuffled items', async t => {
+  const sends = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let index = 0;
+  const { room, frame } = fixture({ async sendSyncAction(_, action) {
+    if (action.type !== 'ping') await sends[index++].promise;
+  } });
+  t.after(() => room.close());
+  await room.join(group.groupId);
+  await frame({ type: 'joined', group });
+  const replacement = room.request({ type: 'setQueue', itemIds: ['movie', 'movie', 'extra'], index: 0, position: 0 });
+  await flush();
+  const rows = [...queue.entries, { itemId: 'extra', queueId: 'extra-1' }];
+  for (const change of [queue, { ...queue, entries: rows, currentId: rows[1].queueId },
+    { ...queue, shuffled: true, entries: [entry, rows[2], { ...rows[2], queueId: 'extra-2' }] }]) {
+    await frame(change);
+    assert.equal(room.snapshot().awaiting, 'setQueue');
+  }
+  await frame({ ...queue, shuffled: true, entries: [...rows].reverse() });
+  assert.equal(room.snapshot().awaiting, undefined);
+  sends[0].reject(new Error('request'));
+  await replacement;
+  assert.equal(room.snapshot().error, undefined);
+  const seeking = room.request({ type: 'seek', position: 11 });
+  await flush();
+  await frame({ type: 'command', groupId: group.groupId, operation: 'seek', queueId: entry.queueId,
+    atMs: Date.now(), emittedAtMs: Date.now(), position: 40 });
+  sends[1].reject(new Error('request'));
+  await assert.rejects(seeking, /request/);
+  assert.equal(room.snapshot().error, 'request');
+  const shuffle = room.request({ type: 'shuffle', enabled: false });
+  await flush();
+  await frame({ ...queue, prepare: false, shuffled: false });
+  sends[2].reject(new Error('unauthorized'));
+  await assert.rejects(shuffle, /unauthorized/);
+  await flush();
+  assert.equal(room.snapshot().error, 'denied');
+  assert.equal(room.snapshot().group, undefined);
+});
+
 test('decoder readiness, clock-corrected starts, stale seeks and teardown', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
   const sent: SyncAction[] = [];

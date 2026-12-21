@@ -22,12 +22,21 @@ async function until(description, check) {
 }
 
 // Two independent authenticated devices. HTTP, socket ownership, decoding, clock correction and
-// scheduling are the production paths. Only the decoder clock and buffer gate are controlled.
+// scheduling are the production paths. Loss injection discards only an actual HTTP success
+// after its corresponding socket update, without synthesizing membership or queue frames.
 async function participant(t, address, username, password, manifest, connect) {
   const requests = [];
-  const hub = createLibraryHub([{ manifest, connect }], '1', { fetchSource: () => (url, init) => {
-    requests.push(new URL(url).pathname);
-    return fetch(url, init);
+  const losses = new Map(), lost = [];
+  const hub = createLibraryHub([{ manifest, connect }], '1', { fetchSource: () => async (url, init) => {
+    const path = new URL(url).pathname;
+    requests.push(path);
+    const response = await fetch(url, init);
+    const observed = losses.get(path);
+    if (!observed || response.status !== 204) return response;
+    losses.delete(path);
+    await until('confirmed on the socket before losing ' + path, observed);
+    lost.push(path);
+    throw new TypeError('Connection closed before the HTTP reply');
   } });
   const { slotId } = await hub.connectSlot({ pluginId: manifest.id, deviceId: randomUUID(), values: { address, username, password } });
   const room = new SyncPlayRoom(slotId, hub, async () => () => {});
@@ -36,7 +45,8 @@ async function participant(t, address, username, password, manifest, connect) {
   sockets.replace(slots);
   t.after(async () => { await room.close(); await sockets.close(); await hub.signOut(); });
   await until('socket connected', () => room.snapshot().connected);
-  return { room, hub, slotId, requests, connect: () => sockets.replace(slots), disconnect: () => sockets.close() };
+  return { room, hub, slotId, requests, lost, lose: (path, observed) => losses.set(path, observed),
+    connect: () => sockets.replace(slots), disconnect: () => sockets.close() };
 }
 
 function decoder(room, buffering) {
@@ -156,11 +166,20 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
       await until('socket restored', () => b.room.snapshot().connected);
       assert.equal(b.room.snapshot().group, undefined);
       assert.equal(b.requests.filter(path => path === '/SyncPlay/Join').length, 1);
+      b.lose('/SyncPlay/Join', () => b.room.snapshot().group?.groupId === id);
       await b.room.join(id);
       await until('explicit join restores the selected occurrence', () => b.room.snapshot().currentId === second.queueId);
+      assert.deepEqual(b.lost, ['/SyncPlay/Join']);
+      assert.equal(b.requests.filter(path => path === '/SyncPlay/Join').length, 2);
+      assert.equal(b.room.snapshot().error, undefined);
       decoder(b.room, false);
+      a.lose('/SyncPlay/RemoveFromPlaylist', () => a.room.snapshot().entries.length === 1);
       await a.room.request({ type: 'remove', queueId: first.queueId });
       await until('only one duplicate removed', () => b.room.snapshot().entries.length === 1 && b.room.snapshot().currentId === second.queueId);
+      assert.deepEqual(a.lost, ['/SyncPlay/RemoveFromPlaylist']);
+      assert.equal(a.requests.filter(path => path === '/SyncPlay/RemoveFromPlaylist').length, 1);
+      assert.equal(a.room.snapshot().error, undefined);
+      assert.equal(a.room.snapshot().awaiting, undefined);
       await a.room.leave();
       await b.disconnect();
       await until('last socket destroys the group', async () => !(await a.room.list()).groups.some(group => group.groupId === id));

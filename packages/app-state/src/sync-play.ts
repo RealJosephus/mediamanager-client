@@ -31,6 +31,12 @@ export interface SyncRoomState {
 }
 
 const empty: SyncRoomState = { connected: false, pending: false, entries: [], repeat: 'none', shuffled: false, ignoreWait: false };
+interface Confirmation {
+  action: SyncAction;
+  before: SyncRoomState;
+  timer: ReturnType<typeof setTimeout>;
+  observed?: boolean;
+}
 const errorCode = (reason: unknown): GroupError => reason instanceof Error && ['forbidden', 'unauthorized'].includes(reason.message)
   ? 'denied' : reason instanceof Error && reason.message === 'group-in-use' ? 'group-in-use' : 'request';
 
@@ -54,7 +60,20 @@ function confirms(action: SyncAction, before: SyncRoomState, event: SyncEvent) {
     case 'next': case 'previous': return event.prepare;
     case 'move': return event.entries[action.index]?.queueId === action.queueId;
     case 'remove': return !event.entries.some(item => item.queueId === action.queueId);
-    case 'setQueue': return event.prepare && event.entries.find(item => item.queueId === event.currentId)?.itemId === action.itemIds[action.index];
+    case 'setQueue': {
+      if (!event.prepare || event.entries.length !== action.itemIds.length ||
+        event.entries.find(item => item.queueId === event.currentId)?.itemId !== action.itemIds[action.index]) return false;
+      if (!event.shuffled) return event.entries[action.index]?.queueId === event.currentId &&
+        event.entries.every((entry, index) => entry.itemId === action.itemIds[index]);
+      const ids = new Map<string, number>();
+      for (const id of action.itemIds) ids.set(id, (ids.get(id) ?? 0) + 1);
+      for (const entry of event.entries) {
+        const remaining = ids.get(entry.itemId);
+        if (!remaining) return false;
+        ids.set(entry.itemId, remaining - 1);
+      }
+      return true;
+    }
     case 'append': {
       const known = new Set(before.entries.map(entry => entry.queueId));
       const ids = event.entries.filter(entry => !known.has(entry.queueId)).map(entry => entry.itemId);
@@ -94,7 +113,7 @@ export class SyncPlayRoom {
   #lastCommand = -Infinity;
   #groupRevision = 0;
   #directoryRevision = 0;
-  #confirmation?: { action: SyncAction; before: SyncRoomState; timer: ReturnType<typeof setTimeout> };
+  #confirmation?: Confirmation;
 
   constructor(slotId: string, api: SyncApi, claim: () => Promise<() => void>) {
     this.slotId = slotId;
@@ -186,6 +205,9 @@ export class SyncPlayRoom {
     } catch (reason) {
       if (this.#current(epoch)) {
         const error = errorCode(reason);
+        // Join can be confirmed on the socket before its HTTP response is
+        // lost. Creation still needs the ID assigned by the HTTP response.
+        if (error === 'request' && id && this.snapshot().group?.groupId === id && !this.#expect) return;
         await this.#reset(this.#issued && error !== 'denied', entryError(error, !id)).catch(() => {});
       }
     }
@@ -196,15 +218,17 @@ export class SyncPlayRoom {
     this.#confirmation = undefined;
     if (this.#state.awaiting) this.#set({ awaiting: undefined });
   }
-  #track(action: SyncAction) {
+  #track(action: SyncAction): Confirmation {
     this.#clearConfirmation();
     const before = this.#state;
-    this.#confirmation = { action, before, timer: setTimeout(() => {
+    const receipt: Confirmation = { action, before, timer: setTimeout(() => {
       if (this.#confirmation?.action !== action) return;
       this.#clearConfirmation();
       this.#set({ error: 'request' });
     }, 10000) };
+    this.#confirmation = receipt;
     this.#set({ awaiting: action.type, error: this.#state.error === 'request' ? undefined : this.#state.error });
+    return receipt;
   }
   async refresh() {
     const group = this.#state.group;
@@ -226,7 +250,7 @@ export class SyncPlayRoom {
         this.#set({ error: 'request', pending: false });
       }, 10000);
     } catch (reason) {
-      if (this.#current(epoch) && this.#state.pending) {
+      if (this.#current(epoch) && (this.#state.pending || errorCode(reason) === 'denied')) {
         this.#expect = undefined;
         if (errorCode(reason) === 'denied') await this.#reset(true, 'denied').catch(() => {});
         else this.#set({ error: 'request', pending: false });
@@ -256,9 +280,10 @@ export class SyncPlayRoom {
       if ('queueId' in action && !this.#state.entries.some(row => row.queueId === action.queueId)) return;
       if ((action.type === 'next' || action.type === 'previous') && action.queueId !== this.#state.currentId) return;
       if (action.type === 'move' && (!Number.isSafeInteger(action.index) || action.index < 0 || action.index >= this.#state.entries.length)) return;
+      let receipt: Confirmation | undefined;
       if (!['ping', 'buffering', 'ready'].includes(action.type)) {
         if (this.#confirmation && !playback && action.type !== 'stop') return;
-        this.#track(action);
+        receipt = this.#track(action);
       }
       try {
         await this.#api.sendSyncAction(this.slotId, action);
@@ -274,6 +299,7 @@ export class SyncPlayRoom {
         if (this.#current(epoch)) {
           if (this.#confirmation?.action === action) this.#clearConfirmation();
           const error = errorCode(reason);
+          if (error === 'request' && receipt?.observed) return;
           if (error === 'denied') void this.#reset(true, error).catch(() => {});
           else this.#set({ error });
         }
@@ -329,7 +355,14 @@ export class SyncPlayRoom {
     if (!group || event.groupId !== group.groupId) return;
     const confirm = () => {
       const pending = this.#confirmation;
-      if (pending && confirms(pending.action, pending.before, event)) this.#clearConfirmation();
+      if (pending && confirms(pending.action, pending.before, event)) {
+        // A server-selected seek or a concurrent navigation supersedes the
+        // pending UI operation, but cannot prove a particular write arrived.
+        const action = pending.action;
+        pending.observed = action.type !== 'next' && action.type !== 'previous' &&
+          (action.type !== 'seek' || event.type === 'command' && Math.abs(event.position - action.position) < 0.001);
+        this.#clearConfirmation();
+      }
     };
     switch (event.type) {
       case 'left': void this.#reset(false); break;
