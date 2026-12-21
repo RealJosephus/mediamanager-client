@@ -648,6 +648,14 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     await t.test('manage M3U and XMLTV sources and reject a late duplicate mapping with a restored key', async () => {
       const directory = join(root, 'program');
       const writes = [];
+      const username = 'DVR operator', password = randomUUID();
+      const operator = await (await provision('/Users/New', { Name: username, Password: password })).json();
+      await provision('/Users/' + operator.Id + '/Policy', { ...operator.Policy, IsAdministrator: false,
+        EnableLiveTvAccess: true, EnableLiveTvManagement: true });
+      const recorder = await connectSource({ address, username, password }, {
+        deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
+        storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'dvr-operator'),
+      });
       const editor = await restoreSource({ ...adminContext, async fetch(input, init) {
         const path = new URL(String(input)).pathname;
         if (path.startsWith('/LiveTv/') && ['POST', 'DELETE'].includes(init?.method)) {
@@ -660,10 +668,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         return fetch(input, init);
       } });
       try {
-        await verifyLiveSources(editor, () => readConfiguration('/LiveTv'), directory, directory, 'mediamanager', true);
+        await verifyLiveSources(editor, () => readConfiguration('/LiveTv'), directory, directory, 'mediamanager', true, recorder);
         assert.deepEqual(writes, ['TunerHosts', 'TunerHosts', 'ListingProviders', 'ListingProviders',
           'ChannelMappings', 'ChannelMappings', 'ListingProviders', 'TunerHosts'].map(name => '/LiveTv/' + name));
-      } finally { editor.dispose?.(); }
+      } finally { editor.dispose?.(); await recorder.signOut(); }
     });
     await t.test('replace and clear the certificate password without returning it to the settings view', async () => {
       const original = await readConfiguration('/network');

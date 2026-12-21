@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, isInputField, isUiFieldVisible, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 
 export async function verifyBranding(owner, read, restore) {
@@ -31,15 +32,79 @@ export async function verifyBranding(owner, read, restore) {
   }
 }
 
-export async function verifyLiveSources(owner, read, directory, serverDirectory, kind = 'mediamanager', competingMapping = false) {
+// Use future broadcasts so the real scheduler plans both episodes without
+// opening the placeholder stream or touching a recording library.
+function recordingListings() {
+  const first = Math.floor(Date.now() / 3600000) * 3600000 + 36 * 3600000;
+  const xmlDate = ms => new Date(ms).toISOString().replaceAll(/[-:T]/gu, '').slice(0, 14) + ' +0000';
+  const listings = [first, first + 86400000].map((start, index) =>
+    '<programme start="' + xmlDate(start) + '" stop="' + xmlDate(start + 3600000) + '" channel="c1">' +
+    '<title>Studio reports</title><sub-title>Report ' + (index + 1) + '</sub-title>' +
+    '<episode-num system="xmltv_ns">0.' + index + '.0</episode-num>' +
+    (index === 0 ? '<new />' : '<previously-shown />') + '</programme>');
+  return { first, xml: listings.join('') };
+}
+
+async function verifyRecorder(recorder, first) {
+  const start = new Date(first - 3600000).toISOString(), end = new Date(first + 26 * 3600000).toISOString();
+  const deadline = Date.now() + 90000;
+  let episodes = [];
+  do {
+    const stations = await recorder.listChannels();
+    const channel = stations.find(entry => entry.name === 'Local channel');
+    if (channel) {
+      episodes = (await recorder.epgGrid(start, end, [channel.id])).filter(row => row.title === 'Studio reports');
+      if (episodes.length === 2) break;
+    }
+    await delay(500);
+  } while (Date.now() < deadline);
+  assert.deepEqual(episodes.map(row => [Date.parse(row.startIso), row.isSeries, row.indicators.repeat]),
+    [[first, true, false], [first + 86400000, true, true]]);
+  const [pilot] = episodes;
+  const input = { programId: pilot.id, channelId: pilot.channelId, recordAnyTime: true };
+  await recorder.scheduleRecording({ ...input, series: false });
+  const solo = (await recorder.listRecordingTimers()).find(row => !row.series && row.programId === pilot.id);
+  assert.equal(solo?.status, 'New');
+  await recorder.editRecordingTimer(solo.id, false, { expected: solo, prePaddingSeconds: 37, postPaddingSeconds: 95 });
+  const changed = (await recorder.listRecordingTimers()).find(row => !row.series && row.id === solo.id);
+  assert.deepEqual([changed?.prePaddingSeconds, changed?.postPaddingSeconds], [37, 95]);
+  await assert.rejects(recorder.cancelRecordingTimer(solo.id, false, solo), /timer-changed/);
+  await recorder.cancelRecordingTimer(changed.id, false, changed);
+  assert.deepEqual(await recorder.listRecordingTimers(), []);
+
+  await recorder.scheduleRecording({ ...input, series: true });
+  const timers = await recorder.listRecordingTimers();
+  const rule = timers.find(row => row.series);
+  assert.equal(rule?.title, pilot.title);
+  assert.equal(rule.recordAnyChannel, false);
+  assert.equal(rule.recordNewOnly, true);
+  const occurrences = rows => rows.filter(row => !row.series).sort((a, b) => a.startIso.localeCompare(b.startIso));
+  assert.deepEqual(occurrences(timers).map(row => [row.programId, row.status]), [[pilot.id, 'New'], [episodes[1].id, 'Cancelled']]);
+  const edit = { expected: rule, prePaddingSeconds: 40, postPaddingSeconds: 100, keepUpTo: 4, recordNewOnly: false,
+    skipEpisodesInLibrary: false, recordAnyChannel: true };
+  await recorder.editRecordingTimer(rule.id, true, edit);
+  const refreshed = await recorder.listRecordingTimers();
+  const current = refreshed.find(row => row.series && row.id === rule.id);
+  assert.deepEqual([current.recordAnyChannel, current.recordNewOnly, current.skipEpisodesInLibrary, current.keepUpTo],
+    [true, false, false, 4]);
+  assert.deepEqual(occurrences(refreshed).map(row => [row.status, row.prePaddingSeconds, row.postPaddingSeconds]),
+    [['New', 40, 100], ['New', 40, 100]]);
+  await assert.rejects(recorder.editRecordingTimer(rule.id, true, { ...edit, keepUpTo: 7 }), /timer-changed/);
+  await recorder.cancelRecordingTimer(rule.id, true, current);
+  assert.deepEqual(await recorder.listRecordingTimers(), []);
+}
+
+export async function verifyLiveSources(owner, read, directory, serverDirectory, kind = 'mediamanager', competingMapping = false,
+  recorder = owner) {
   const playlist = 'controlled-source.m3u', guide = 'controlled-guide.xml';
   const file = name => serverDirectory.replace(/\/$/, '') + '/' + name;
   const initial = await read();
   assert.deepEqual(initial.TunerHosts, []);
   assert.deepEqual(initial.ListingProviders, []);
   await writeFile(join(directory, playlist), '#EXTM3U\n#EXTINF:-1 tvg-id="c1" tvg-chno="1",Local channel\nhttp://127.0.0.1:1/original.ts\n');
+  const listings = recordingListings();
   await writeFile(join(directory, guide), '<tv><channel id="c1"><display-name>Local channel</display-name></channel>' +
-    '<channel id="c2"><display-name>Alternative guide</display-name></channel></tv>');
+    '<channel id="c2"><display-name>Alternative guide</display-name></channel>' + listings.xml + '</tv>');
   const parent = await owner.loadAdminState('LiveTv');
   assert.ok(parent.pages.some(page => page.value === 'live-sources'));
   async function act(key, action, changes = {}) {
@@ -74,6 +139,7 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
   assert.equal(updated.EnableAllTuners, true);
   assert.equal(updated.Path, listing.Path);
   if (kind !== 'emby') {
+    await verifyRecorder(recorder, listings.first);
     const sources = await owner.loadAdminState('live-sources');
     const channels = await owner.loadAdminState(sources.pages.find(page => page.value.startsWith('live-map:')).value);
     assert.ok(validateUiSchema(channels.schema).valid);
