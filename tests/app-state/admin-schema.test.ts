@@ -341,6 +341,45 @@ test('directory grants and confirmed action inputs belong to one field, slot and
   assert.deepEqual(reads, ['/']);
 });
 
+test('TV renders a declared package through the shared form and returns only edits to its owning source', async () => {
+  const id = 'a'.repeat(32);
+  const plugin: SourcePlugin = { manifest: { id: 'source-mediamanager', name: 'Test', version: '1.0.0', slot: 'source',
+    sourceCapabilities: ['declarativeAdmin'] }, connect: connectSource };
+  let configuration = { Access: 'private-value', Include: false, PrivateOption: 'retained' };
+  const hub = createLibraryHub([plugin], '1', { fetchSource: () => async (url, init) => {
+    const path = new URL(String(url));
+    if (path.pathname === '/Auth/Keys') return Response.json([]);
+    if (path.pathname === '/System/Info/Public') return Response.json({ Id: 'server' });
+    if (path.pathname === '/Plugins') {
+      assert.equal(path.search, '?includeNodeDetails=true');
+      return Response.json([{ Id: id, Name: 'Example', Status: 'Active',
+        NodePackage: { id: 'example', version: '1.0.0', enabled: true, digest: 'c'.repeat(64), settings: [
+          { id: 'Access', label: 'Access', kind: 'secret' }, { id: 'Include', label: 'Include', kind: 'switch' },
+        ] } }]);
+    }
+    assert.equal(path.pathname + path.search, '/Plugins/' + id + '/Configuration');
+    const tag = configuration.Include ? '"on"' : '"off"';
+    if (init?.method === 'POST') {
+      assert.equal(new Headers(init.headers).get('if-match'), tag);
+      configuration = JSON.parse(String(init.body));
+      return new Response(null, { status: 204 });
+    }
+    return Response.json(configuration, { headers: { ETag: tag } });
+  } });
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test',
+    values: { address: 'https://server.example', loginMethod: 'api-key', apiKey: 'key' } });
+  const view = await hub.loadAdminView(slotId, 'plugin:' + id, 'form');
+  assert.equal(view.document, undefined);
+  assert.deepEqual(view.schema.sections[0]?.fields.map(f => f.kind), ['secret', 'switch', 'switch']);
+  assert.doesNotMatch(JSON.stringify(view), /private-value|PrivateOption|retained|cccccc/);
+  const saved = await hub.saveAdminView(slotId, view.revision, { Include: true });
+  assert.deepEqual(saved.values, { Access: '', 'clearSecret:Access': false, Include: true });
+  assert.deepEqual(configuration, { Access: 'private-value', Include: true, PrivateOption: 'retained' });
+  const cleared = await hub.saveAdminView(slotId, saved.revision, { 'clearSecret:Access': true });
+  assert.deepEqual(cleared.values, { Access: '', Include: true });
+  assert.equal(configuration.Access, '');
+});
+
 test('TV opens the authorized legacy document as native fields and merges an edit without fetching HTML', async () => {
   const id = 'd'.repeat(32), page = 'html:' + id + ':example';
   let configuration = { Name: 'Old', Enabled: true };

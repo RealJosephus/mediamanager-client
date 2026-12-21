@@ -582,7 +582,7 @@ export function adminOperations(request, root, options = {}) {
     const resource = configurationPages.has(page) ? configurationPath(page)
       : id && adminGuid.test(id) && type === 'user' ? 'Users/' + id
       : id && adminGuid.test(id) && (type === 'plugin' || type === 'html') ? 'Plugins/' + id + '/Configuration' : undefined;
-    const selected = resource && (type === 'plugin' || type === 'html')
+    const selected = id && resource && (type === 'plugin' || type === 'html')
       ? await packages?.guard?.configuration(id, locale, baseline.selection) : undefined;
     const review = selected?.review ?? (resource ? await options.reviewConfiguration?.(resource) : libraries.owns(page) ? await libraries.review() : undefined);
     const latest = await loadPage(page, presentation, review, selected);

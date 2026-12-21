@@ -466,7 +466,9 @@ test('declared settings keep private fields in the source, mask custom credentia
   assert.equal(form.document, undefined);
   assert.equal(form.pages, undefined);
   assert.doesNotMatch(JSON.stringify(form), /private-|untrusted-default|Internal|cccccc/);
-  const fields = form.schema.sections[0].fields;
+  const section = form.schema.sections[0];
+  assert.ok(section);
+  const fields = section.fields;
   assert.equal(fields.find(field => field.id === 'Note')?.label, '详情');
   assert.equal(fields.find(field => field.id === 'Note')?.multiline, true);
   assert.equal(fields.find(field => field.id === 'Limit')?.step, 1);
@@ -489,7 +491,7 @@ test('declared settings keep private fields in the source, mask custom credentia
   conflict = false;
   const changed = await save({ Active: false, Limit: 5, Note: 'Top\nBottom', Primary: 'green', Allowed: ['green', 'blue'], Rules: '[{"x":true}]' });
   assert.equal(writes, 1);
-  assert.deepEqual(stored, { Active: false, Limit: 5, Note: 'Top\nBottom', Primary: 'green', Allowed: ['green', 'blue'],
+  assert.deepEqual({ ...stored }, { Active: false, Limit: 5, Note: 'Top\nBottom', Primary: 'green', Allowed: ['green', 'blue'],
     Rules: [{ x: true }], Pass: 'private-rotated', ServerToken: 'private-service', Internal: 'private-concurrent' });
   const replaced = await session.saveAdminState({ Pass: 'private-new', Rules: 'null' }, changed.baselineSnapshot);
   assert.doesNotMatch(JSON.stringify(replaced), /private-/);
@@ -503,7 +505,7 @@ test('declared settings keep private fields in the source, mask custom credentia
   await assert.rejects(session.saveAdminState({ Limit: 2 }, cleared.baselineSnapshot), /configuration-changed/);
   replace = false;
   assert.equal(writes, 3);
-  node.settings = [...declarations, declarations[0]];
+  node.settings = declarations.concat(declarations.slice(0, 1));
   await assert.rejects(session.loadAdminState(page), /response/);
   node.settings = [{ id: 'Pass', label: 'Command', kind: 'danger-action' }];
   await assert.rejects(session.loadAdminState(page), /response/);
