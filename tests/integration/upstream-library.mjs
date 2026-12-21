@@ -16,7 +16,7 @@ import { verifyUpstreamAudio } from './upstream-audio.mjs';
 import { verifyUpstreamBooks } from './upstream-books.mjs';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
-import { verifyAccountOperations, verifyLiveSources } from './server-admin.mjs';
+import { verifyAccountOperations, verifyBranding, verifyLiveSources } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 
@@ -224,6 +224,9 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.ok(validateUiSchema(index.schema).valid);
     assert.ok(index.pages.some(entry => entry.value === 'users'));
     assert.ok(index.pages.some(entry => entry.value === 'tasks'));
+    await child.test('edit multiline branding and restore the original settings', () =>
+      verifyBranding(account, async () => (await admin('System/Configuration/branding')).json(),
+        original => admin('System/Configuration/branding', 'POST', original)));
     const tasks = await account.loadAdminState('tasks');
     assert.ok(tasks.pages.length > 0);
     const schedule = await account.loadAdminState(tasks.pages[0].value);

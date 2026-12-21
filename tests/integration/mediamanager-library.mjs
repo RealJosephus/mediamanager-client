@@ -15,7 +15,7 @@ import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
-import { verifyAccountOperations, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
+import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
 import { nativeDirectVideoProfiles } from '../../apps/tauri/playback/library-profiles.ts';
@@ -620,6 +620,31 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal(adminSession.realtime, undefined);
     const reopenedAdmin = await restoreSource(adminContext);
     assert.equal(reopenedAdmin.serverId, adminSession.serverId);
+    await t.test('publish branding and reject an edit overtaken after the conditional read', async () => {
+      const path = '/System/Configuration/branding';
+      const publicOptions = async () => (await fetch(address + '/Branding/Configuration')).json();
+      await verifyBranding(reopenedAdmin, publicOptions, original => provision(path, original));
+      const original = await readConfiguration('/branding');
+      const winner = { ...original, LoginDisclaimer: 'Other editor' };
+      let writes = 0;
+      const editor = await restoreSource({ ...adminContext, async fetch(input, init) {
+        if (new URL(String(input)).pathname === path && init?.method === 'POST') {
+          assert.match(new Headers(init.headers).get('if-match'), /^"[a-f0-9]{64}"$/);
+          await provision(path, winner);
+          writes++;
+        }
+        return fetch(input, init);
+      } });
+      try {
+        const view = await editor.loadAdminState('Branding');
+        await assert.rejects(editor.saveAdminState({ LoginDisclaimer: 'Late editor' }, view.baselineSnapshot), /configuration-changed/);
+        assert.equal(writes, 1);
+        assert.equal((await publicOptions()).LoginDisclaimer, winner.LoginDisclaimer);
+      } finally {
+        editor.dispose?.();
+        await provision(path, original);
+      }
+    });
     await t.test('manage M3U and XMLTV sources and reject a late duplicate mapping with a restored key', async () => {
       const directory = join(root, 'program');
       const writes = [];

@@ -121,6 +121,10 @@ function settingsSection(name, record, prefix, values, page, tr, controls) {
         fields.push({ id: clear, label: tr('Clear stored value'), kind: 'switch', visibleWhen: { fieldId: id, equals: '' } });
         values[clear] = false;
       }
+    } else if (page === 'Branding' && (key === 'LoginDisclaimer' || key === 'CustomCss')) {
+      if (value != null && typeof value !== 'string') throw new Error('response');
+      fields.push({ id, label, labelKey, kind: 'text', multiline: true });
+      values[id] = value ?? '';
     } else if (page === 'Branding' && key === 'SplashscreenLocation') {
       // The branding writer preserves the active image location independently.
       fields.push({ id, label, labelKey, kind: 'status-card', ...!value && { statusKey: 'server:noEntries' } });
@@ -426,6 +430,13 @@ export function adminOperations(request, root, options = {}) {
     let pages;
     if (configuration) {
       record = review ? { ...settingsRecord(review.document) } : settingsRecord(await get(configurationPath(page)));
+      // The native serializer omits null text. Leave absent fields undefined so
+      // unrelated edits do not turn an omitted setting into an empty string.
+      if (page === 'Branding') {
+        for (const key of ['LoginDisclaimer', 'CustomCss']) {
+          if (!Object.hasOwn(record, key)) record[key] = undefined;
+        }
+      }
       if (page === 'LiveTv') {
         if (Array.isArray(record.TunerHosts) || Array.isArray(record.ListingProviders)) {
           pages = [{ value: 'live-sources', label: tr('Live TV sources') }];

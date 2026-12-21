@@ -91,6 +91,34 @@ test('branding reads and writes the same named cache as the public branding cont
   assert.equal(saved.values.SplashscreenLocation, '/images/active.png');
 });
 
+test('branding text is editable from a fresh server and preserves missing, null and concurrent fields', async () => {
+  let config: Record<string, unknown> = { SplashscreenEnabled: false, CustomCss: null };
+  const writes: unknown[] = [];
+  const session = adminOperations(async (path, options) => {
+    assert.equal(path, 'System/Configuration/branding');
+    if (!options?.method) return Response.json(config);
+    config = JSON.parse(String(options.body));
+    writes.push(config);
+    return new Response(null, { status: 204 });
+  }, address);
+  const view = await session.loadAdminState('Branding');
+  for (const id of ['LoginDisclaimer', 'CustomCss']) {
+    const field = view.schema.sections[0]?.fields.find(item => item.id === id);
+    assert.equal(field?.kind, 'text');
+    assert.equal(field?.multiline, true);
+    assert.equal(view.values[id], '');
+  }
+  const enabled = await session.saveAdminState({ SplashscreenEnabled: true }, view.baselineSnapshot);
+  assert.deepEqual(writes, [{ SplashscreenEnabled: true, CustomCss: null }]);
+  config.LoginDisclaimer = 'Another editor';
+  await assert.rejects(session.saveAdminState({ LoginDisclaimer: 'Late edit' }, enabled.baselineSnapshot), /configuration-changed/);
+  const css = 'body {\n  color: green;\n}';
+  const result = await session.saveAdminState({ CustomCss: css }, enabled.baselineSnapshot);
+  assert.equal(result.values.CustomCss, css);
+  assert.equal(config.LoginDisclaimer, 'Another editor');
+  assert.equal(writes.length, 2);
+});
+
 test('live TV responds to provider activation and refuses to write through a disabled guide editor', async () => {
   let enabled = false;
   const listings = [{ Id: id, Type: 'xmltv', Path: 'hidden-file' }];

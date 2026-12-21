@@ -4,6 +4,33 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createMemoryBackend, createScopedStorage, isInputField, isUiFieldVisible, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 
+export async function verifyBranding(owner, read, restore) {
+  const original = await read();
+  const text = { LoginDisclaimer: 'Welcome\nPrivate library', CustomCss: 'body {\n  color: #333;\n}' };
+  try {
+    const view = await owner.loadAdminState('Branding');
+    assert.ok(validateUiSchema(view.schema).valid);
+    for (const key of Object.keys(text)) {
+      assert.equal(view.values[key], original[key] ?? '');
+      assert.ok(view.editableFields.includes(key));
+    }
+    const changed = await owner.saveAdminState(text, view.baselineSnapshot);
+    const actual = await read();
+    for (const [key, value] of Object.entries(text)) {
+      assert.equal(changed.values[key], value);
+      assert.equal(actual[key], value);
+    }
+    const cleared = await owner.saveAdminState({ CustomCss: '' }, changed.baselineSnapshot);
+    assert.equal(cleared.values.CustomCss, '');
+    assert.equal(cleared.values.LoginDisclaimer, text.LoginDisclaimer);
+    assert.equal((await read()).CustomCss ?? '', '');
+  } finally {
+    await restore(original);
+    const restored = await read();
+    for (const key of Object.keys(text)) assert.equal(restored[key] ?? '', original[key] ?? '');
+  }
+}
+
 export async function verifyLiveSources(owner, read, directory, serverDirectory, kind = 'mediamanager', competingMapping = false) {
   const playlist = 'controlled-source.m3u', guide = 'controlled-guide.xml';
   const file = name => serverDirectory.replace(/\/$/, '') + '/' + name;
