@@ -41,7 +41,9 @@ export interface BookBytes {
   read(offset: number, length: number, signal: AbortSignal): Promise<Uint8Array<ArrayBuffer>>;
 }
 export type ReaderBook = Omit<SourceBookManifest, 'url'> & BookState & {
-  fetchRange?: typeof fetchBook;
+  // An intercepted response must expose the source's status and metadata
+  // for both whole archives and individual byte ranges.
+  fetchFile?: typeof fetchBook;
   // Hermes needs its native response adapter for stream-backed bodies.
   rangeResponse?: (body: ReadableStream<Uint8Array>, init: ResponseInit) => Response;
 } & (
@@ -220,7 +222,7 @@ export function completeBookBody(response: Response, signal: AbortSignal, report
 
 export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
   if (book.bytes) return new FileReader(book.bytes, signal);
-  const fetchRange = book.fetchRange ?? fetchBook;
+  const fetchRange = book.fetchFile ?? fetchBook;
   const changed = new AbortController();
   const lifetime = AbortSignal.any([signal, changed.signal]);
   let total: number | undefined;
@@ -313,7 +315,7 @@ export async function solidBookFile(book: ReaderBook, signal: AbortSignal, repor
     }
     return new File(parts, 'book.' + book.format);
   }
-  const response = await fetchBook(book.url, signal);
+  const response = await (book.fetchFile ?? fetchBook)(book.url, signal);
   const reader = completeBookBody(response, signal, report).getReader();
   const chunks: BlobPart[] = [];
   try {

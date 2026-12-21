@@ -113,9 +113,9 @@ class TVBookView(context: Context, appContext: AppContext) : ExpoView(context, a
         val headers = mutableMapOf("Cache-Control" to "no-store")
         // WebView owns the length and position of the intercepted stream. Keep
         // the origin's range response separate, including its original validators.
-        if (range != null) headers["X-Reader-Status"] = response.code.toString()
-        for (name in listOf("Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified")) {
-            response.header(name)?.let { headers[if (range == null) name else "X-Reader-$name"] = it }
+        headers["X-Reader-Status"] = response.code.toString()
+        for (name in listOf("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified")) {
+            response.header(name)?.let { headers["X-Reader-$name"] = it }
         }
         return WebResourceResponse(if (format == "pdf") "application/pdf" else "application/octet-stream",
             null, 200, "OK", headers, stream.byteStream())

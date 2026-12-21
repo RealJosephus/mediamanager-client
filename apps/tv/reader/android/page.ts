@@ -40,7 +40,7 @@ async function run(work: () => Promise<void>) {
     // Error messages from a book or the network can include protected URLs.
     const message = reason instanceof Error ? reason.message : '';
     const stage = message === 'Invalid native book response' ? 'transport'
-      : message === 'Invalid book range' ? 'range'
+      : message === 'Invalid book range' || message === 'Incomplete book' ? 'range'
       : message === 'Book changed during range read' ? 'version'
       : message === 'Missing EPUB location' ? 'layout'
       : message === 'archive-limit' ? 'limit' : 'reader';
@@ -50,22 +50,24 @@ async function run(work: () => Promise<void>) {
 async function open(format: SourceBookManifest['format'], position: number) {
   // Only the native request handler knows the signed file URL.
   const book: ReaderBook = { id: 'book', title: '', format, position, durationKnown: true, url: new URL('/book', location.href).href,
-    async fetchRange(url, signal, init) {
+    async fetchFile(url, signal, init) {
       // WebView seeks Range offsets on intercepted InputStreams. The native bridge
       // already returns precisely those bytes, so it alone issues the HTTP Range.
       const headers = new Headers(init?.headers);
       const range = headers.get('Range');
-      if (!range) throw new Error('Missing book range');
-      headers.delete('Range');
-      headers.set('X-Reader-Range', range);
+      if (range) {
+        headers.delete('Range');
+        headers.set('X-Reader-Range', range);
+      } else if (format !== 'cbr' && format !== 'cb7' && format !== 'cbt') throw new Error('Missing book range');
       const local = await fetchBook(url, signal, { ...init, headers });
       const status = local.headers.get('X-Reader-Status');
-      if (local.status !== 200 || (status !== '206' && !(status === '200' && format === 'pdf'))) {
+      const allowed = range ? status === '206' || status === '200' && format === 'pdf' : status === '200';
+      if (local.status !== 200 || !allowed) {
         await local.body?.cancel().catch(() => undefined);
         throw new Error('Invalid native book response');
       }
       const original = new Headers();
-      for (const name of ['Content-Length', 'Content-Range', 'Accept-Ranges', 'ETag', 'Last-Modified']) {
+      for (const name of ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'ETag', 'Last-Modified']) {
         const value = local.headers.get('X-Reader-' + name);
         if (value !== null) original.set(name, value);
       }

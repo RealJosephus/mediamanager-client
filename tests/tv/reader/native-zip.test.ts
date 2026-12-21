@@ -168,7 +168,7 @@ test('native ZIP reads cannot publish a short body or truncate an overrun that a
     const book = bookHttpReader({
       id: 'book', title: 'Book', url: 'https://reader.invalid/book', format: 'cbz', durationKnown: true,
       rangeResponse: (body, init) => attachResponseBody(new Response(null, init), body),
-      async fetchRange(_url, _signal, init) {
+      async fetchFile(_url, _signal, init) {
         const range = new Headers(init?.headers).get('Range');
         if (range === 'bytes=0-0') return new Response(new Uint8Array(1),
           { status: 206, headers: { 'Content-Range': 'bytes 0-0/1000' } });
@@ -227,7 +227,7 @@ test('a stalled cross-origin book length probe times out without cancelling the 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const reader = bookHttpReader({
     id: 'book', title: 'Book', url: 'https://reader.invalid/book', format: 'cbz', durationKnown: true,
-    async fetchRange(_url, signal, init) {
+    async fetchFile(_url, signal, init) {
       if (new Headers(init?.headers).get('Range') === 'bytes=0-') {
         started.resolve(signal);
         return new Promise<Response>(() => {});

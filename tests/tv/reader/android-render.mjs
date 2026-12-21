@@ -27,13 +27,16 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
           for (const [name, value] of Object.entries(headers)) this.setHeader(name, value);
           if (rangeFault === 'missing') res.removeHeader('X-Reader-Content-Range');
           if (rangeFault === 'length') this.setHeader('Content-Length', '7');
+          if (rangeFault === 'multipart') this.setHeader('Content-Type', 'multipart/byteranges; boundary=broken');
+          if (rangeFault === 'unexpected') this.setHeader('Content-Range', 'bytes 0-225/400');
+          if (rangeFault === 'partial') this.setHeader('Status', '206');
           if (rangeFault === 'version' && range !== 'bytes=0-0') this.setHeader('ETag', '"new-edition"');
           // A stream offset relative to the WebView body must never become an archive offset.
           res.setHeader('Content-Range', 'bytes 0-0/1');
           return res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
         },
       };
-      serve({ req, res: range ? bridge : res, path: 'Items/' + id + '/File', query: new URLSearchParams({ ApiKey: 'file-token' }), record: row => records.push(row) });
+      serve({ req, res: bridge, path: 'Items/' + id + '/File', query: new URLSearchParams({ ApiKey: 'file-token' }), record: row => records.push(row) });
       return;
     }
     try {
@@ -139,7 +142,7 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
     assert.ok(reads.length && reads.every(r => r.range && r.end - r.start + 1 < r.size));
   }
   id = '10'.repeat(16);
-  for (rangeFault of ['missing', 'length', 'version']) {
+  for (rangeFault of ['missing', 'length', 'version', 'multipart']) {
     const before = records.length;
     await page.goto('http://127.0.0.1:' + server.address().port + '/index.html');
     await page.evaluate(() => window.tvBook.start('epub', 0, JSON.stringify({ paper: 'light', paired: false })));
@@ -147,5 +150,16 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
     assert.equal(failure.stage, rangeFault === 'version' ? 'version' : 'range');
     assert.equal(await page.evaluate(() => window.messages.some(message => message.kind === 'page')), false);
     assert.equal(records.length - before, rangeFault === 'version' ? 2 : 1);
+  }
+  id = '12'.repeat(16);
+  for (rangeFault of ['length', 'unexpected', 'multipart', 'partial']) {
+    const before = records.length;
+    await page.goto('http://127.0.0.1:' + server.address().port + '/index.html');
+    await page.evaluate(() => window.tvBook.start('cbr', 0, JSON.stringify({ paper: 'light', paired: false })));
+    const failure = await (await page.waitForFunction(() => window.messages.find(message => message.kind === 'error'))).jsonValue();
+    assert.equal(failure.stage, rangeFault === 'partial' ? 'transport' : 'range');
+    assert.equal(await page.evaluate(() => window.messages.some(message => message.kind === 'page')), false);
+    assert.equal(records.length - before, 1);
+    assert.equal(records.at(-1).range, false);
   }
 });
