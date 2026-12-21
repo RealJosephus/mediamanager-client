@@ -305,6 +305,26 @@ pub unsafe extern "C" fn mm_ios_playback_filter(
     revision: u64,
     request: *const c_char,
 ) -> *mut c_char {
+    unsafe { playback_request(player, revision, request, false) }
+}
+
+/// # Safety
+/// The caller serializes access to the live player and supplies a nul-terminated request.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_timeline_preview(
+    player: *mut IosPlayer,
+    revision: u64,
+    request: *const c_char,
+) -> *mut c_char {
+    unsafe { playback_request(player, revision, request, true) }
+}
+
+unsafe fn playback_request(
+    player: *mut IosPlayer,
+    revision: u64,
+    request: *const c_char,
+    preview: bool,
+) -> *mut c_char {
     let Some(player) = (unsafe { player.as_ref() }) else {
         return ptr::null_mut();
     };
@@ -314,7 +334,12 @@ pub unsafe extern "C" fn mm_ios_playback_filter(
     let Ok(data) = (unsafe { CStr::from_ptr(request) }).to_str() else {
         return ptr::null_mut();
     };
-    match player.0.playback_filter(revision, data) {
+    let response = if preview {
+        player.0.timeline_preview(revision, data)
+    } else {
+        player.0.playback_filter(revision, data)
+    };
+    match response {
         Ok(reply) => CString::new(reply).map_or(ptr::null_mut(), CString::into_raw),
         Err(error) => {
             eprintln!("Apple playback: {error}");

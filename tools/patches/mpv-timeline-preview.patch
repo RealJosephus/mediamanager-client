@@ -42,7 +42,7 @@ diff --git a/player/command.c b/player/command.c
 diff --git a/demux/demux.c b/demux/demux.c
 --- a/demux/demux.c
 +++ b/demux/demux.c
-@@ -30,6 +30,7 @@
+@@ -30,11 +30,13 @@
  #include "cache.h"
  #include "config.h"
  #include "options/m_config.h"
@@ -50,14 +50,12 @@ diff --git a/demux/demux.c b/demux/demux.c
  #include "options/m_option.h"
  #include "mpv_talloc.h"
  #include "common/av_common.h"
-@@ -46,6 +47,7 @@
- #include "demux.h"
- #include "packet_pool.h"
- #include "timeline.h"
+ #include "common/msg.h"
+ #include "common/global.h"
 +#include "mm-timeline.h"
- #include "stheader.h"
- #include "cue.h"
- 
+ #include "common/recorder.h"
+ #include "common/stats.h"
+ #include "misc/charset_conv.h"
 @@ -163,6 +165,7 @@
  };
  
@@ -144,3 +142,14 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
  
  done:
      if (!mkv_d->index_complete)
+@@ -2592,7 +2590,9 @@
+     }
+ 
+     // If there's only 1 needed element, and it's the cues, defer reading.
+-    if (only_cue == 1) {
++    // Local files can load a tail index alongside other opening metadata.
++    // Keep lazy network Cues exactly as they are for the main player.
++    if (only_cue == 1 && (!s->is_local_fs || s->streaming || s->is_network)) {
+         // Read cues when they are needed, to avoid seeking on opening.
+         MP_VERBOSE(demuxer, "Deferring reading cues.\n");
+     } else {

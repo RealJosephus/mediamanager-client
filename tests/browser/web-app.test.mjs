@@ -1162,6 +1162,63 @@ test('native direct playback switches only confirmed manifest tracks and retains
   assert.deepEqual(await page.evaluate(() => window.commands), [{ revision: 75, id: 43 }, { revision: 75, id: 43 }]);
 });
 
+test('native seek previews stay on the current video and abort a pending read when leaving the rail', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US' });
+  const png = new PNG({ width: 17, height: 11 });
+  png.data.fill(255);
+  await page.addInitScript(image => {
+    window.previews = [];
+    window.seeks = [];
+    window.revision = 8;
+    window.__TAURI_INTERNALS__ = { invoke: async (name, args) => {
+      if (name === 'playback_status') return { title: 'Movie.mkv', trackRevision: window.revision,
+        time: 12, duration: 96, displayAspect: 16 / 9, paused: true, ended: false };
+      if (name === 'playback_tracks') return { revision: window.revision, tracks: [], chapters: [] };
+      if (name === 'timeline_preview') {
+        const request = JSON.parse(args.request);
+        window.previews.push({ ...request, revision: args.revision });
+        if (request.action === 'cancel') return 'empty';
+        if (request.seconds < 30) return 'pending';
+        return request.action === 'cache' ? 'probe' : image;
+      }
+      if (name === 'seek') { window.seeks.push(args.seconds); return; }
+      throw Error('Unexpected native command ' + name);
+    } };
+  }, 'data:image/png;base64,' + PNG.sync.write(png).toString('base64'));
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
+  const slider = page.getByRole('slider', { name: 'Seek' });
+  const bounds = await slider.boundingBox();
+  const hover = fraction => page.mouse.move(bounds.x + bounds.width * fraction, bounds.y + bounds.height / 2);
+  const image = page.locator('.seek-preview img');
+  await hover(0.75);
+  await image.waitFor();
+  assert.equal(await image.evaluate(async el => { await el.decode(); return el.naturalWidth; }), 17);
+  const reads = await page.evaluate(() => window.previews);
+  assert.deepEqual(reads.map(row => row.action), ['cache', 'probe']);
+  assert.ok(reads.every(row => row.revision === 8 && row.id === reads[0].id && Math.abs(row.seconds - 72) < 1));
+  await hover(0.2);
+  await image.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.previews.some(row => row.seconds < 30));
+  await page.mouse.move(0, 0);
+  await page.waitForFunction(() => window.previews.some(row => row.action === 'cancel' && row.seconds < 30));
+  await hover(0.75);
+  await image.waitFor();
+  assert.equal(await page.evaluate(() => window.previews.filter(row => row.action === 'probe').length), 1);
+  await page.evaluate(() => { window.revision++; });
+  await page.locator('.seek-preview').waitFor({ state: 'detached' });
+  await page.mouse.move(0, 0);
+  await hover(0.75);
+  await image.waitFor();
+  assert.equal(await page.evaluate(() => window.previews.at(-1).revision), 9);
+  assert.deepEqual(await page.evaluate(() => window.seeks), []);
+  assert.equal(await slider.inputValue(), '12');
+});
+
 test('navigates chapters and unchaptered recordings from the native seek bar', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

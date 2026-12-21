@@ -629,15 +629,42 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_libraryAud
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_filterRequest(
-    mut env: JNIEnv,
+    env: JNIEnv,
     _: JClass,
     id: jlong,
     revision: jlong,
     request: JString,
 ) -> jstring {
+    playback_request(env, id, revision, request, false)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_previewRequest(
+    env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    revision: jlong,
+    request: JString,
+) -> jstring {
+    playback_request(env, id, revision, request, true)
+}
+
+fn playback_request(
+    mut env: JNIEnv,
+    id: jlong,
+    revision: jlong,
+    request: JString,
+    preview: bool,
+) -> jstring {
     let result = (|| {
         let request: String = env.get_string(&request).map_err(|e| e.to_string())?.into();
-        let reply = with_player(id, |p| p.playback_filter(revision as u64, &request))?;
+        let reply = with_player(id, |p| {
+            if preview {
+                p.timeline_preview(revision as u64, &request)
+            } else {
+                p.playback_filter(revision as u64, &request)
+            }
+        })?;
         env.new_string(reply)
             .map(|s| s.into_raw())
             .map_err(|e| e.to_string())

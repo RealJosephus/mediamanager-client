@@ -167,6 +167,24 @@ def wait_pixel(name, expected, point=(0.5, 0.5)):
     raise AssertionError(f"{name} expected {expected}, found {pixel}")
 
 
+def wait_seek_thumbnail(name):
+    # The paused main picture is lime. Only a separately decoded frame from
+    # the second half of the video can paint a magenta rectangle above Seek.
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        data = adb("exec-out", "screencap", "-p")
+        (out / (name + ".png")).write_bytes(data)
+        with Image.open(io.BytesIO(data)).convert("RGB") as image:
+            sample = image.resize((320, 180))
+        red, green, blue = sample.getpixel((80, 90))
+        area = sum(1 for x in range(110, 211) for y in range(22, 158)
+                   for r, g, b in [sample.getpixel((x, y))] if r > 200 and g < 45 and b > 200)
+        if red < 30 and green > 220 and blue < 30 and 48 <= area < 4000:
+            return
+        time.sleep(0.25)
+    raise AssertionError(f"{name} missing magenta seek thumbnail over lime main frame, area={area}")
+
+
 def press_track(name):
     remote("DPAD_CENTER")
     deadline = time.monotonic() + 10
@@ -717,7 +735,7 @@ def test_cached_media():
         for _ in range(6):
             remote("DPAD_RIGHT")
         wait_focus("Seek.*0:30.*Finale.*")
-        wait_pixel("seek-preview", green)
+        wait_seek_thumbnail("seek-preview-commit" if commit else "seek-preview-cancel")
         remote("DPAD_CENTER" if commit else "BACK")
         wait_focus("Play")
         wait_pixel("seek-commit" if commit else "seek-cancel", (255, 0, 254) if commit else green)

@@ -21,7 +21,7 @@ private struct NavigationArgs: Decodable { let enabled: Bool; let light: Bool; l
 }
 private struct NetworkMediaArgs: Decodable { let url: String; let title: String; let seconds: Double; let paused: Bool; let protectedContent: Bool?; let mediaReferrer: String?; let sourcePluginId: String?; let localRecovery: String? }
 private struct MaskArgs: Decodable { let revision: UInt64; let update: String }
-private struct FilterArgs: Decodable { let revision: UInt64; let request: String }
+private struct PlaybackRequestArgs: Decodable { let revision: UInt64; let request: String }
 private struct ShaderArgs: Decodable { let revision: UInt64; let selection: String }
 private struct LevelArgs: Decodable { let revision: UInt64; let key: String; let value: Double }
 private struct TrackDelayArgs: Decodable { let revision: UInt64; let subtitle: Bool; let milliseconds: Double }
@@ -307,8 +307,14 @@ final class PlaybackPlugin: Plugin {
     }
     @objc func playbackFilter(_ invoke: Invoke) {
         withPlayback(invoke) { player in
-            let args = try invoke.parseArgs(FilterArgs.self)
+            let args = try invoke.parseArgs(PlaybackRequestArgs.self)
             return ["value": try player.playbackFilter(revision: args.revision, request: args.request)]
+        }
+    }
+    @objc func timelinePreview(_ invoke: Invoke) {
+        withPlayback(invoke) { player in
+            let args = try invoke.parseArgs(PlaybackRequestArgs.self)
+            return ["value": player.timelinePreview(revision: args.revision, request: args.request)]
         }
     }
     @objc func setVideoShaders(_ invoke: Invoke) {

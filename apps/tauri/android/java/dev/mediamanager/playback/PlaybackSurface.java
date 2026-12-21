@@ -568,6 +568,14 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     private static native String filterRequest(long player, long revision, String request);
 
+    public String timelinePreview(long revision, String request) {
+        requireOpen();
+        if (protectedSource) return "empty";
+        return previewRequest(player, revision, request);
+    }
+
+    private static native String previewRequest(long player, long revision, String request);
+
     public void setVideoShaders(long revision, String selection) {
         requireOpen();
         if (protectedSource || directVideo) throw new IllegalStateException("Video shader surface unavailable");

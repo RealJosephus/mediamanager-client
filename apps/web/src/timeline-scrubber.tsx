@@ -1,4 +1,4 @@
-import { chapterTitleAt, timelineChapters, timelineFrame, type TimelineFrame } from '@mediamanager/app-state/timeline';
+import { chapterTitleAt, timelineChapters, timelineFrame, useNativePreview, type NativePreviewSource, type TimelineFrame } from '@mediamanager/app-state/timeline';
 import type { PadAction } from '@mediamanager/app-state/gamepad';
 import { formatPlaybackTime } from '@mediamanager/host-core/player-osd';
 import type { useMessages } from '@mediamanager/i18n/react';
@@ -18,6 +18,7 @@ export interface TimelineProps {
   chapters?: readonly PlaybackChapter[];
   timelinePreview?: SourceTimelinePreview;
   cuePreview?: MatroskaPreviewSource;
+  nativePreview?: NativePreviewSource;
   previewLoader?: typeof watchMatroskaPreviews;
   bufferedUntil?: number;
   liveLabel?: string;
@@ -134,7 +135,7 @@ function Thumbnail({ tile, eager, sheets }: { tile: TimelineFrame; eager: boolea
   </span>;
 }
 
-export function useTimelineScrubber({ state, settings, mediaId, video, chapters, timelinePreview, cuePreview, previewLoader,
+export function useTimelineScrubber({ state, settings, mediaId, video, chapters, timelinePreview, cuePreview, nativePreview, previewLoader,
   hidePreviews, onSeek, onSkipBack, swipeTime, bufferedUntil, liveLabel, t }:
   TimelineProps & { t: ReturnType<typeof useMessages>; swipeTime?: number }) {
   const frames = useRef<ReturnType<typeof watchPlayedFrames> | null>(null);
@@ -262,6 +263,8 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
   const currentChapter = chapterTitleAt(markers, display);
   const previewChapter = visible && chapterTitleAt(markers, visible.seconds);
   const tile = !hidePreviews && visible && timelineFrame(timelinePreview, visible.seconds);
+  const nativeFrame = useNativePreview(!hidePreviews && !timelinePreview && !cuePreview ? nativePreview : undefined, visible?.seconds);
+  const image = visible?.url ?? nativeFrame;
   const times = { position: formatPlaybackTime(display), duration: formatPlaybackTime(duration) };
   const valueText = currentChapter ? t('player:seekChapterPosition', { ...times, chapter: currentChapter }) : t('player:seekPosition', times);
   const progress = canSeek ? display / duration : 0;
@@ -346,7 +349,7 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
     {visible && <div className="seek-preview" data-touch={visible.touch || undefined} aria-hidden="true"
       style={{ '--preview-x': visible.x + 'px' } as CSSProperties}>
       {tile ? <Thumbnail tile={tile} eager={buffered(video, visible.seconds)} sheets={sheets} /> :
-        visible.url && !hidePreviews && <span className="seek-preview-frame"><img src={visible.url} alt="" /></span>}
+        image && !hidePreviews && <span className="seek-preview-frame"><img src={image} alt="" /></span>}
       {previewChapter && <span className="chapter" dir="auto">{previewChapter}</span>}
       <span className="time" dir="ltr">{formatPlaybackTime(visible.seconds)}</span>
     </div>}

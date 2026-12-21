@@ -204,19 +204,37 @@ async fn playback_filter(
     revision: u64,
     request: String,
 ) -> Result<String, String> {
+    playback_request(webview, revision, request, "playbackFilter").await
+}
+
+#[tauri::command]
+async fn timeline_preview(
+    webview: Webview,
+    revision: u64,
+    request: String,
+) -> Result<String, String> {
+    playback_request(webview, revision, request, "timelinePreview").await
+}
+
+async fn playback_request(
+    webview: Webview,
+    revision: u64,
+    request: String,
+    operation: &'static str,
+) -> Result<String, String> {
     if webview.label() != "player" {
         return Err("Player window required".into());
     }
     let reply = call(
         webview,
-        "playbackFilter",
+        operation,
         json!({ "revision": revision, "request": request }),
     )
     .await?;
     reply["value"]
         .as_str()
         .map(str::to_owned)
-        .ok_or_else(|| "Invalid playback filter reply".into())
+        .ok_or_else(|| "Invalid playback reply".into())
 }
 
 #[tauri::command]
@@ -528,6 +546,7 @@ pub fn run() {
             playback_statistics,
             playback_tracks,
             playback_filter,
+            timeline_preview,
             set_video_shaders,
             update_foreground_mask,
             playback_fingerprint,

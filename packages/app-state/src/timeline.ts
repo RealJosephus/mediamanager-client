@@ -1,7 +1,21 @@
 import type { SegmentSettings, SourceChapter, SourceMediaSegment, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import type { message } from '@mediamanager/i18n';
 import { formatPlaybackTime } from '@mediamanager/host-core/player-osd';
-import { useEffect, useMemo, useReducer } from 'react';
+import { useEffect, useMemo, useReducer, useState } from 'react';
+import { nativePreviews, type NativePreviewSource } from './native-previews.ts';
+export type { NativePreviewSource } from './native-previews.ts';
+
+export function useNativePreview(source: NativePreviewSource | undefined, target: number | undefined) {
+  const revision = source?.revision, read = source?.read;
+  const channel = useMemo(() => revision && read ? nativePreviews({ revision, read }) : undefined, [revision, read]);
+  const [frame, setFrame] = useState<{ owner: typeof channel; seconds: number; image: string }>();
+  useEffect(() => {
+    if (!channel || target === undefined) { setFrame(undefined); return; }
+    channel.hover(target, image => setFrame({ owner: channel, seconds: target, image }));
+    return channel.cancel;
+  }, [channel, target]);
+  return frame && frame.owner === channel && frame.seconds === target ? frame.image : undefined;
+}
 
 type Chapter = SourceChapter & { end?: number };
 

@@ -1,4 +1,4 @@
-import { chapterTitleAt, timelineChapters, timelineFrame, type TimelineFrame } from '@mediamanager/app-state/timeline';
+import { chapterTitleAt, timelineChapters, timelineFrame, useNativePreview, type NativePreviewSource, type TimelineFrame } from '@mediamanager/app-state/timeline';
 import { tvDesignTokens as tv } from '@mediamanager/design-tokens';
 import { formatPlaybackTime, inlineStep } from '@mediamanager/i18n';
 import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
@@ -60,6 +60,7 @@ function Thumbnail({ tile, sheets }: { tile: TimelineFrame; sheets: Map<string, 
 interface Props {
   time: number; duration: number; seekable: boolean; peek?: number;
   chapters?: readonly SourceChapter[]; preview?: SourceTimelinePreview;
+  nativePreview?: NativePreviewSource;
   back: number; forward: number; down?: number;
   onAnchor(handle?: number): void;
   onFocusChange(focused: boolean): void;
@@ -67,9 +68,14 @@ interface Props {
   returnFocus(): void;
 }
 
-export function TVTimeline({ time, duration, seekable, peek, chapters, preview, back, forward, down, onAnchor, onFocusChange, seek, returnFocus }: Props) {
+export function TVTimeline({ time, duration, seekable, peek, chapters, preview, nativePreview, back, forward, down, onAnchor, onFocusChange, seek, returnFocus }: Props) {
   const t = useMessages(), layout = useInterfaceDirection();
-  const active = useContext(TVControlsActive) && seekable;
+  const [foreground, setForeground] = useState(() => !AppState.currentState || AppState.currentState === 'active');
+  useEffect(() => {
+    const visibility = AppState.addEventListener('change', state => setForeground(state === 'active'));
+    return () => visibility.remove();
+  }, []);
+  const active = useContext(TVControlsActive) && seekable && foreground;
   const attach = useCallback((button: PressableInstance | null) => {
     onAnchor(button ? findNodeHandle(button) ?? undefined : undefined);
   }, [onAnchor]);
@@ -126,15 +132,15 @@ export function TVTimeline({ time, duration, seekable, peek, chapters, preview, 
       close(false);
       return true;
     });
-    const visibility = AppState.addEventListener('change', state => { if (state !== 'active') stop(); });
-    return () => { back.remove(); visibility.remove(); };
-  }, [focused, close, stop]);
+    return () => back.remove();
+  }, [focused, close]);
   useEffect(() => { if (!active) blur(); }, [active, blur]);
   useEffect(() => () => { stop(); onFocusChange(false); }, [stop, onFocusChange]);
   const current = Math.max(0, Math.min(duration, draft ?? time));
   const progress = (current / duration * 100 + '%') as `${number}%`;
   const target = draft ?? peek;
   const tile = target !== undefined ? timelineFrame(preview, target) : undefined;
+  const local = useNativePreview(active && !preview ? nativePreview : undefined, target);
   const markers = useMemo(() => timelineChapters(chapters), [chapters]);
   const title = chapterTitleAt(markers, target ?? current);
   const values = { position: formatPlaybackTime(current), duration: formatPlaybackTime(duration) };
@@ -168,6 +174,7 @@ export function TVTimeline({ time, duration, seekable, peek, chapters, preview, 
     {active && target !== undefined && width > 0 && <View pointerEvents="none" importantForAccessibility="no-hide-descendants"
       accessibilityElementsHidden style={[styles.bubble, { start: offset, width: size }]}>
       {tile && <Thumbnail key={tile.url} tile={tile} sheets={sheets} />}
+      {local && <Image key={target} source={{ uri: local }} style={styles.image} resizeMode="contain" accessible={false} />}
       <Text style={styles.time} numberOfLines={1}>{[title, formatPlaybackTime(target)].filter(Boolean).join(' · ')}</Text>
     </View>}
   </TVFocusGuideView>;

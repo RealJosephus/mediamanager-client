@@ -44,6 +44,10 @@ export interface NativePlaybackStatus extends TransportState {
   safeAreaPixels?: { top: number; right: number; bottom: number; left: number };
 }
 
+export function readNativePreview(revision: number, request: string) {
+  return invoke<string>('timeline_preview', { revision, request });
+}
+
 export async function readNativeStatistics(): Promise<PlaybackStatistics> {
   const { output, ...details } = await invoke<Omit<PlaybackStatistics, 'pipeline'> & { output: string | null }>('playback_statistics');
   return { ...details, pipeline: output ? 'libmpv · ' + output : 'libmpv' };
@@ -341,6 +345,11 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       get pictureInPicture() { return status.pictureInPictureAvailable ? async () => { await command(() => invoke('picture_in_picture')); return true; } : undefined; },
       get levels() { return levels; },
       get nativeDisplay() { return status; },
+      get nativePreview() {
+        const revision = status.trackRevision;
+        return revision && !movie.protectedContent && !movie.isLive && !movie.hasTimelinePreview
+          ? { revision, read: readNativePreview } : undefined;
+      },
       get filterTarget() { return filterTarget; },
       get shaderTarget() { return shaderTarget; },
       get maskSource() { return maskSource; },

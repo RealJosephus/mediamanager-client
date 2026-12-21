@@ -52,6 +52,7 @@ interface PlaybackHandle extends TrackControls, NetworkSurface {
   selectRendition(revision: number, id: number): Promise<void>;
   updateForegroundMask(revision: number, update: string): Promise<void>;
   playbackFilter(revision: number, request: string): Promise<string>;
+  timelinePreview(revision: number, request: string): Promise<string>;
   setVideoShaders(revision: number, selection: string): Promise<void>;
   loadLibraryAudio(revision: number, url: string): Promise<string>;
   loadRemoteSubtitle(revision: number, url: string, title: string, language: string): Promise<number>;
@@ -604,6 +605,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
   }, [t, wakeOsd]);
 
   const canSeek = !!state && !network?.stream.isLive && canSeekMedia(network?.reposition ? { ...state, seekable: true } : state);
+  const readPreview = useCallback(async (revision: number, request: string) =>
+    surface.current?.timelinePreview(revision, request) ?? 'empty', []);
   const dispatchFilter = useCallback(async (revision: number, request: string) => {
     if (!surface.current) throw new Error('Playback surface unavailable');
     return surface.current.playbackFilter(revision, request);
@@ -817,7 +820,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
           clock={<Text style={styles.tabularTime}>{formatPlaybackTime(displayTime)}{scrubbing && duration > 0 ? ' / ' + formatPlaybackTime(duration) : ''}</Text>}
           timeline={duration > 0 && <TVTimeline key={'timeline/' + item.uri} onAnchor={setTimelineAnchor}
             time={state?.ended ? duration : rawTime} duration={duration} seekable={canSeek}
-            back={back} forward={forward} preview={network?.timelinePreview} peek={previewTime}
+            back={back} forward={forward} preview={network?.stream.protectedContent || network?.hideChapters ? undefined : network?.timelinePreview}
+            peek={previewTime} nativePreview={canSeek && !network?.hideChapters && !network?.stream.protectedContent
+              && !network?.timelinePreview && state?.trackRevision ? { revision: state.trackRevision, read: readPreview } : undefined}
             chapters={network?.hideChapters ? undefined : network?.chapters?.length ? network.chapters : localChapters}
             down={transportAnchor} onFocusChange={setScrubbing} seek={seekTo} returnFocus={returnToPlay} />}
           levels={<Action overlay iconOnly icon="info" ref={attachStats} nextFocusUp={timeline} primary={statistics}

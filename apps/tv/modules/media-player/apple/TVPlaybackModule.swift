@@ -314,6 +314,13 @@ final class TVPlaybackView: ExpoView {
         return String(cString: reply)
     }
 
+    func timelinePreview(revision: Int, request: String) -> String {
+        guard !protectedSource, let player, let revision = UInt64(exactly: revision),
+              let reply = mm_ios_timeline_preview(player, revision, request) else { return "empty" }
+        defer { mm_ios_player_free_string(reply) }
+        return String(cString: reply)
+    }
+
     func setVideoShaders(revision: Int, selection: String) throws {
         guard !protectedSource, let player, let revision = UInt64(exactly: revision),
               mm_ios_player_set_video_shaders(player, revision, selection, NSTemporaryDirectory()) else {
@@ -398,6 +405,9 @@ public final class TVPlaybackModule: Module {
             }
             AsyncFunction("playbackFilter") { (view: TVPlaybackView, revision: Int, request: String) in
                 try view.playbackFilter(revision: revision, request: request)
+            }
+            AsyncFunction("timelinePreview") { (view: TVPlaybackView, revision: Int, request: String) in
+                view.timelinePreview(revision: revision, request: request)
             }
             AsyncFunction("setVideoShaders") { (view: TVPlaybackView, revision: Int, selection: String) in
                 try view.setVideoShaders(revision: revision, selection: selection)

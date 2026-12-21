@@ -264,6 +264,23 @@ fn playback_filter(
 }
 
 #[tauri::command]
+fn timeline_preview(
+    window: WebviewWindow,
+    revision: u64,
+    request: String,
+) -> Result<String, String> {
+    if window.label() != "player" {
+        return Err("Player window required".into());
+    }
+    with_player(|state| {
+        if state.protected_content {
+            return Ok("empty".into());
+        }
+        state.player.timeline_preview(revision, &request)
+    })
+}
+
+#[tauri::command]
 fn playback_statistics() -> Result<mediamanager_native_playback::PlaybackStatistics, String> {
     with_player(|state| Ok(state.player.statistics()))
 }
@@ -658,6 +675,7 @@ fn main() {
             playback_statistics,
             playback_tracks,
             playback_filter,
+            timeline_preview,
             set_video_shaders,
             update_foreground_mask,
             playback_fingerprint,

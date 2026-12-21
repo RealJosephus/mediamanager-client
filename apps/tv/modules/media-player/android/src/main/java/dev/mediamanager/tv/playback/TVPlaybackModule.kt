@@ -162,6 +162,9 @@ class TVPlaybackModule : Module() {
             AsyncFunction("playbackFilter") { view: TVPlaybackView, revision: Long, request: String ->
                 view.playback.playbackFilter(revision, request)
             }
+            AsyncFunction("timelinePreview") { view: TVPlaybackView, revision: Long, request: String ->
+                view.playback.timelinePreview(revision, request)
+            }
             AsyncFunction("setVideoShaders") { view: TVPlaybackView, revision: Long, selection: String ->
                 view.playback.setVideoShaders(revision, selection)
             }

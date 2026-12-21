@@ -30,6 +30,44 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
+    func checkSeekThumbnail() throws {
+        let context = CIContext()
+        let deadline = Date().addingTimeInterval(12)
+        var buffer = [UInt8](repeating: 0, count: 320 * 180 * 4)
+        var count = 0
+        repeat {
+            let screenshot = XCUIScreen.main.screenshot()
+            let image = try XCTUnwrap(screenshot.image.cgImage)
+            let sample = CIImage(cgImage: image).transformed(by: CGAffineTransform(
+                scaleX: 320 / CGFloat(image.width), y: 180 / CGFloat(image.height)))
+            buffer.withUnsafeMutableBytes {
+                context.render(sample, toBitmap: $0.baseAddress!, rowBytes: 320 * 4,
+                               bounds: CGRect(x: 0, y: 0, width: 320, height: 180),
+                               format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+            }
+            // Both the lime main movie and the magenta preview must be
+            // visible in this same frame before pressing Select or Menu.
+            count = 0
+            for y in 22..<158 {
+                for x in 110...210 {
+                    let i = (320 * y + x) * 4
+                    if buffer[i] > 200 && buffer[i + 1] < 45 && buffer[i + 2] > 200 { count += 1 }
+                }
+            }
+            let main = (320 * 90 + 80) * 4
+            if buffer[main] < 30 && buffer[main + 1] > 220 && buffer[main + 2] < 30 && (48..<4000).contains(count) {
+                let evidence = XCTAttachment(screenshot: screenshot)
+                evidence.name = "Paused movie and seek thumbnail"
+                evidence.lifetime = .keepAlways
+                add(evidence)
+                return
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        } while Date() < deadline
+        XCTFail("Missing magenta thumbnail on lime frame, area=\(count)")
+    }
+
+    @MainActor
     func openLibrary() {
         app.launch()
         XCTAssertTrue(focused("Network television").waitForExistence(timeout: 45), app.debugDescription)
@@ -424,7 +462,7 @@ final class FocusTests: XCTestCase {
             let preview = app.descendants(matching: .any).matching(NSPredicate(
                 format: "hasFocus == YES AND label == 'Seek' AND value CONTAINS 'Finale'")).firstMatch
             XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
-            _ = try pixel([0, 255, 0], name: "Seek preview")
+            try checkSeekThumbnail()
             remote.press(commit ? .select : .menu)
             XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
             _ = try pixel(commit ? [255, 0, 254] : [0, 255, 0], name: commit ? "Seek commit" : "Seek cancel")

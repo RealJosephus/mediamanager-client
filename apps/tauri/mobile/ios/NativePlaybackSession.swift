@@ -184,6 +184,13 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         return String(cString: reply)
     }
 
+    func timelinePreview(revision: UInt64, request: String) -> String {
+        guard !protectedSource, !usingMovieSamples, let player,
+              let reply = mm_ios_timeline_preview(player, revision, request) else { return "empty" }
+        defer { mm_ios_player_free_string(reply) }
+        return String(cString: reply)
+    }
+
     func setVideoShaders(revision: UInt64, selection: String) throws {
         guard !protectedSource, !usingMovieSamples, let player,
               mm_ios_player_set_video_shaders(player, revision, selection, NSTemporaryDirectory()) else {

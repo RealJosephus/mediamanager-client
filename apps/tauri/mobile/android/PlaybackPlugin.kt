@@ -1136,6 +1136,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val args = invoke.getArgs()
         JSObject().apply { put("value", surface.playbackFilter(args.getLong("revision"), args.getString("request"))) }
     }
+    @Command fun timelinePreview(invoke: Invoke) = withVideo(invoke) { surface ->
+        val args = invoke.getArgs()
+        JSObject().apply { put("value", surface.timelinePreview(args.getLong("revision"), args.getString("request"))) }
+    }
     @Command fun setVideoShaders(invoke: Invoke) = withVideo(invoke) { surface ->
         val args = invoke.getArgs()
         surface.setVideoShaders(args.getLong("revision"), args.getString("selection"))

@@ -41,6 +41,7 @@ export type LibraryPlayer = Omit<FilePlayback, 'statistics' | 'state'> & {
   statistics(): PlaybackStatistics | Promise<PlaybackStatistics>;
   state(): TransportState;
   nativeDisplay?: NativePlaybackStatus;
+  nativePreview?: import('@mediamanager/app-state/timeline').NativePreviewSource;
   sampleMusicClock?(): Promise<void>;
   queueMusic?: QueueMusic;
   headset?: { title: string; packing?: SourceSpatialVideo['packing']; enter(options: Record<string, unknown>): Promise<boolean>; save(layout: SavedHeadsetLayout | null): Promise<boolean> };
@@ -955,7 +956,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       hide: player.nativeDisplay?.keepControlsVisible ? wake : hide, settings: live ? undefined : movie.playbackSettings,
       levels: player.levels, state: live ? { ...state, seekable: false } : state, video: player.video,
       liveLabel: live ? t('library:programLive') : undefined,
-      onSkipBack: active?.rewind?.skip, cuePreview: player.cuePreview, hidePreviews: !live && movie.spoilerHidden,
+      onSkipBack: active?.rewind?.skip, cuePreview: player.cuePreview, nativePreview: player.nativePreview,
+      hidePreviews: !!stream?.protectedContent || !live && movie.spoilerHidden,
       mediaId: stream?.id, timelinePreview: matchingVersion ? movie.timelinePreview : undefined, immersive,
       onToggle: () => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause())),
       onSeek: seek,
