@@ -10,8 +10,10 @@ import { action, adminGuid } from './media-browser-controls.mjs';
  * }} PackagePage */
 /** @typedef {{ Name: string | null, Url: string, Enabled: boolean }} Repository */
 /** @typedef {{ Id: string, Name: string, Version: string, Status: string, CanUninstall: boolean, selection?: string }} Installed */
+/** @typedef {{ value: unknown, parse(input: unknown): unknown }} PackageEditor */
 /** @typedef {{
  * fields: import('./media-browser-admin.mjs').AdminField[],
+ * editors: ReadonlyMap<string, PackageEditor>,
  * accepts(id: string, value: unknown): boolean,
  * }} PackageSettings */
 /** @typedef {{

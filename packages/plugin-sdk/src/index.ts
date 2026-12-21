@@ -56,7 +56,7 @@ export type SourcePluginErrorCode = 'address' | 'unauthorized' | 'forbidden' | '
 /** Multi-choice values are option IDs, key-value tables are string maps and path rules preserve row order. */
 export type UiFieldValue = string | number | boolean | readonly string[] | Readonly<Record<string, string>> | readonly UiPathRule[];
 export type SourcePluginFieldValues = Readonly<Record<string, UiFieldValue | undefined>>;
-export { defaultValuesForSchema, restoreSchemaValues, isInputField, isUiFieldVisible, isUiFieldEnabled, schemaInputError, schemaInputIssue, pluginInputValues, fieldValueError, fieldValueIssue, type FieldValueIssue, validRuleText,
+export { defaultValuesForSchema, restoreSchemaValues, isInputField, isUiFieldVisible, isUiFieldEnabled, schemaInputError, schemaInputIssue, pluginInputValues, fieldValueError, fieldValueIssue, type FieldValueIssue, validRuleText, httpOrigins,
   isStringMap, isPathRuleList, ruleFileLimit } from './ui-values.ts';
 
 export interface SourceRequestInit extends RequestInit {
@@ -1503,7 +1503,8 @@ export interface UiSchemaField {
   description?: string;
   descriptionKey?: string;
   required?: boolean;
-  format?: 'url';
+  /** http-origins accepts one HTTP(S) origin per line in a multiline text field. */
+  format?: 'url' | 'http-origins';
   multiline?: boolean;
   /** rule-io exchanges JSON documents by default, or one regular expression per line. */
   ruleFormat?: 'json' | 'regex';
@@ -1687,7 +1688,8 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
             }
           }
         }
-        if (field.format !== undefined && field.format !== 'url') {
+        if (field.format !== undefined && field.format !== 'url'
+          && !(field.format === 'http-origins' && field.kind === 'text' && field.multiline === true)) {
           errors.push(`Unsupported field format: ${String(field.format)}`);
         }
         if (field.ruleFormat !== undefined && (field.kind !== 'rule-io' || !['json', 'regex'].includes(String(field.ruleFormat)))) {

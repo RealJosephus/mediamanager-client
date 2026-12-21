@@ -145,7 +145,8 @@ const controls: FieldControls = {
           : 'bg-stage text-ink border-2 border-secondary focus:border-white rounded-lg px-4 py-2 text-xl'}
         value={number ? numericDraft ?? value : value} editable={!disabled} focusable={!disabled} multiline={multiline}
         autoCapitalize="none" autoCorrect={false} autoComplete={field?.autocomplete} secureTextEntry={field?.kind === 'secret'}
-        keyboardType={number ? 'numeric' : field?.format === 'url' ? 'url' : 'default'}
+        keyboardType={number ? 'numeric' : field?.format === 'url' || field?.format === 'http-origins' ? 'url' : 'default'}
+        style={field?.format === 'http-origins' ? { writingDirection: 'ltr', textAlign: 'left' } : undefined}
         returnKeyType={advance ? id === lastInput ? 'go' : 'next' : undefined}
         submitBehavior={advance ? id === lastInput ? 'blurAndSubmit' : 'submit' : undefined}
         onSubmitEditing={advance ? () => submit(id!) : undefined}

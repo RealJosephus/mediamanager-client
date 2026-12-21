@@ -112,22 +112,26 @@ function addCredential(fields, values, field, value, tr) {
   }
 }
 
-/** @param {AdminField[]} controls @param {Record<string, unknown>} record @param {Translate} tr */
-function packageForm(controls, record, tr) {
+/** @param {NonNullable<PackageConfiguration['settings']>} settings @param {Record<string, unknown>} record @param {Translate} tr */
+function packageForm(settings, record, tr) {
   /** @type {AdminField[]} */
   const fields = [];
   /** @type {Record<string, unknown>} */
   const values = {};
-  for (const field of controls) {
+  for (const field of settings.fields) {
     const value = record[field.id];
-    if (field.kind === 'secret' || field.kind === 'text' && credentialName.test(field.id)) {
+    const editor = settings.editors.get(field.id);
+    if (editor) {
+      fields.push(field);
+      values[field.id] = editor.value;
+    } else if (field.kind === 'secret' || field.kind === 'text' && credentialName.test(field.id)) {
       addCredential(fields, values, field, value, tr);
     } else {
       fields.push(field);
       values[field.id] = field.kind === 'rule-io' ? JSON.stringify(value, null, 2) : value ?? '';
     }
   }
-  const editableFields = fields.map(field => field.id);
+  const editableFields = fields.filter(field => field.kind !== 'status-card').map(field => field.id);
   if (!fields.length) {
     fields.push({ id: 'empty', kind: 'status-card', label: 'Plugin configuration', labelKey: 'server:pluginSettings', statusKey: 'server:noEntries' });
     values.empty = 'No entries available.';
@@ -198,6 +202,12 @@ function settingsSection(name, record, prefix, values, page, tr, controls) {
 
 /** @param {AdminField} field @param {unknown} value @param {unknown} before @param {PackageConfiguration['settings']} [settings] */
 function settingValue(field, value, before, settings) {
+  const editor = settings?.editors.get(field.id);
+  if (editor) {
+    const parsed = editor.parse(value);
+    if (!settings?.accepts(field.id, parsed)) throw new Error('invalid-setting');
+    return parsed;
+  }
   if (field.id === 'policy.EnableLyricManagement' && field.kind === 'select') {
     if (value !== 'allow' && value !== 'deny') throw new Error('lyric-permission-required');
     return value === 'allow';
@@ -419,7 +429,7 @@ export function adminOperations(request, root, options = {}) {
       const snapshot = { page, record, selection: current?.selection };
       if (current?.settings) {
         if (type !== 'plugin' || name) throw new Error('forbidden');
-        const { fields, values, editableFields } = packageForm(current.settings.fields, record, tr);
+        const { fields, values, editableFields } = packageForm(current.settings, record, tr);
         const section = { id: 'settings', title: 'Plugin configuration', titleKey: 'server:pluginSettings', fields };
         return { schema: { version: 1, sections: [section] }, values, editableFields, baselineSnapshot: snapshot };
       }

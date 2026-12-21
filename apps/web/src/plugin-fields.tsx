@@ -48,8 +48,9 @@ const controls: FieldControls = {
     return <>
       <label>{label}{multiline
         ? <textarea {...invalid} className="schema-textarea" aria-label={label} rows={4} value={value} required={field?.required} disabled={disabled}
+          dir={field?.format === 'http-origins' ? 'ltr' : undefined} spellCheck={field?.format === 'http-origins' ? false : undefined}
           onChange={event => change(event.currentTarget.value)} />
-        : <input {...invalid} type={field?.format ?? 'text'} dir={field?.format === 'url' ? 'ltr' : undefined}
+        : <input {...invalid} type={field?.format === 'url' ? 'url' : 'text'} dir={field?.format === 'url' ? 'ltr' : undefined}
           required={field?.required} disabled={disabled} autoComplete={field?.autocomplete} autoCapitalize="none" spellCheck={false}
           value={value} onChange={event => change(event.currentTarget.value)} />}</label>
       {error}

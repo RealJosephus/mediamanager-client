@@ -840,28 +840,38 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         { id: 'count', label: 'Number of copies', kind: 'number', integer: true, min: 1, max: 10 },
         { id: 'quiet', label: 'Silent operation', kind: 'switch' },
         { id: 'layout', label: 'Layout', kind: 'json', shape: 'object', nullable: true },
+        { id: 'libraries', label: { 'en-US': 'Included libraries', 'en-GB': 'Selected libraries' },
+          kind: 'json', shape: 'array', editor: 'media-folders' },
       ];
       await writeFile(join(source, 'package.json'), JSON.stringify(manifest));
       await writeFile(join(source, 'index.js'), `export async function activate(context) {
         await context.register('configurationPage', {
           name: 'FixtureEditor', displayName: 'Fixture editor', content: '<div data-role="page">Legacy page</div>'
         });
-        return { configuration: { access: 'fixture-private-code', count: 3, quiet: true, layout: null,
+        return { configuration: { access: 'fixture-private-code', count: 3, quiet: true, layout: null, libraries: [],
           ...context.getConfiguration(), runtimeOnly: 'private-state' } };
       }`);
       await act(await inspect(), 'applyPackage');
       await assert.rejects(reopenedAdmin.saveAdminState({ configuration: '{}' }, previous.baselineSnapshot), /configuration-changed/);
       await assert.rejects(view(editor.value), /forbidden/);
       const declared = await view(page.value);
-      assert.deepEqual(declared.values, { retained: 'after-update', access: '', 'clearSecret:access': false, count: 3, quiet: true, layout: 'null' });
+      assert.deepEqual(declared.values, { retained: 'after-update', access: '', 'clearSecret:access': false, count: 3,
+        quiet: true, layout: 'null', libraries: [] });
+      const picker = declared.schema.sections[0].fields.find(field => field.id === 'libraries');
+      assert.equal(picker.kind, 'multiselect');
+      const selectedLibrary = picker.options.find(option => option.label === 'Movies');
+      assert.match(selectedLibrary.value, /^[a-f0-9]{32}$/);
       assert.equal(declared.document, undefined);
       assert.doesNotMatch(JSON.stringify(declared), /fixture-private-code|private-state|external|FixtureEditor/);
       await assert.rejects(reopenedAdmin.saveAdminState({ count: 11 }, declared.baselineSnapshot), /invalid-setting/);
       await assert.rejects(reopenedAdmin.saveAdminState({ external: 3 }, declared.baselineSnapshot), /forbidden/);
-      const next = await reopenedAdmin.saveAdminState({ retained: 'first\nsecond', count: 4, layout: '{"Rows":null}' }, declared.baselineSnapshot);
+      const next = await reopenedAdmin.saveAdminState({ retained: 'first\nsecond', count: 4, layout: '{"Rows":null}',
+        libraries: [selectedLibrary.value] }, declared.baselineSnapshot);
       assert.equal(next.values.count, 4);
       assert.equal(next.values.access, '');
-      assert.deepEqual(runtime.plugins.get(slug).configuration, { retained: 'first\nsecond', count: 4, layout: { Rows: null }, external: 2 });
+      assert.deepEqual(next.values.libraries, [selectedLibrary.value]);
+      assert.deepEqual(runtime.plugins.get(slug).configuration, { retained: 'first\nsecond', count: 4, layout: { Rows: null },
+        libraries: [selectedLibrary.value], external: 2 });
       const cleared = await reopenedAdmin.saveAdminState({ 'clearSecret:access': true }, next.baselineSnapshot);
       assert.ok(!Object.hasOwn(cleared.values, 'clearSecret:access'));
       assert.equal(runtime.plugins.get(slug).configuration.access, '');
@@ -873,8 +883,20 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       await manage('Uninstall', '1.1.0');
       const m3u = (await view('plugins')).pages.find(entry => entry.label === 'M3U Tuner');
       const tuner = await view(m3u.value);
-      assert.equal(tuner.schema.sections[0].fields.find(field => field.id === 'allowedPrivateOrigins').kind, 'rule-io');
-      assert.deepEqual(JSON.parse(tuner.values.allowedPrivateOrigins), []);
+      const origins = tuner.schema.sections[0].fields.find(field => field.id === 'allowedPrivateOrigins');
+      assert.equal(origins.kind, 'text');
+      assert.equal(origins.format, 'http-origins');
+      assert.equal(tuner.values.allowedPrivateOrigins, '');
+      await assert.rejects(reopenedAdmin.saveAdminState({ allowedPrivateOrigins: 'http://user:pass@localhost' },
+        tuner.baselineSnapshot), /invalid-setting/);
+      const changed = await reopenedAdmin.saveAdminState({
+        allowedPrivateOrigins: 'https://TV.EXAMPLE:443/\nhttp://[::1]:8554\nhttps://tv.example',
+      }, tuner.baselineSnapshot);
+      assert.equal(changed.values.allowedPrivateOrigins, 'https://tv.example\nhttp://[::1]:8554');
+      assert.deepEqual(runtime.plugins.get('m3u').effectiveConfiguration.allowedPrivateOrigins, ['https://tv.example', 'http://[::1]:8554']);
+      const reset = await reopenedAdmin.saveAdminState({ allowedPrivateOrigins: '' }, changed.baselineSnapshot);
+      assert.equal(reset.values.allowedPrivateOrigins, '');
+      assert.deepEqual(runtime.plugins.get('m3u').effectiveConfiguration.allowedPrivateOrigins, []);
     });
     const libraries = await reopenedAdmin.loadAdminState('libraries');
     const moviesPage = libraries.pages.find(page => page.label === 'Movies');

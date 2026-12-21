@@ -29,6 +29,10 @@ Use the requested interface locale for labels and confirmations. `formats.format
 
 ## Edit settings and perform actions
 
+For a list of HTTP or HTTPS origins, declare a `text` field with `multiline: true` and `format: 'http-origins'`. The host validates every line. Use the SDK's `httpOrigins(text)` to check the draft again when saving. It returns distinct normalized origins in input order, an empty array for a blank list or `undefined` for invalid input. Paths, credentials, query strings and fragments are rejected.
+
+Use `multiselect` for library choices. Fetch the current allowed options in the source plugin, keep private paths out of option labels, and refresh the list before accepting edits. Retain stored values outside the editor's scope when applying a full configuration update.
+
 | Operation | Plugin behavior |
 | --- | --- |
 | Save fields | List writable input IDs in `editableFields`. Implement `saveAdminState(changes, baselineSnapshot)` and return a freshly read `SourceAdminState`. Protect fields the server cannot round-trip with `asymmetricProtectedFields`. |

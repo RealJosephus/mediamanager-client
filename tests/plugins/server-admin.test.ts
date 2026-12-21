@@ -423,6 +423,74 @@ test('a same-version replacement invalidates the settings editor, script grants 
   assert.deepEqual(writes, ['DELETE ' + path + '/1.0.0?installedDigest=' + node.digest + '&enabled=true']);
 });
 
+test('package array editors preserve unknown library entries, validate available choices and normalize only edited origins', async () => {
+  const page = 'plugin:' + id;
+  const first = 'b'.repeat(32), second = 'c'.repeat(32), old = 'd'.repeat(32);
+  const node = { id: 'preferences', version: '1.0.0', enabled: true, digest: 'c'.repeat(64), settings: [
+    { id: 'Folders', label: 'Libraries', kind: 'json', shape: 'array', editor: 'media-folders' },
+    { id: 'More', label: 'Extra', kind: 'json', shape: 'array', editor: 'media-folders', nullable: true },
+    { id: 'Servers', label: 'Servers', kind: 'json', shape: 'array', editor: 'http-origins', nullable: true },
+  ] };
+  const stored = { Folders: [first.toUpperCase(), null, 'legacy', old], More: null, Servers: ['https://LOCAL.example:443/'] };
+  const movies = { Id: first, Name: 'Movies', Path: '/private/root' };
+  const music = { Id: 'cccccccc-cccc-cccc-cccc-cccccccccccc', Name: 'Music', Path: '/private/audio' };
+  let folders = [movies, music], reads = 0, writes = 0, swap = false;
+  const request = async (url: string, init?: RequestInit) => {
+    if (url === 'Plugins?includeNodeDetails=true') return Response.json([{ Id: id, Name: 'Preferences',
+      Version: '1.0.0', Status: 'Active', CanUninstall: true, NodePackage: node }]);
+    if (url === 'Library/MediaFolders') {
+      reads++;
+      if (swap) node.digest = 'b'.repeat(64);
+      return Response.json({ Items: folders });
+    }
+    assert.equal(url, 'Plugins/' + id + '/Configuration');
+    const tag = '"settings-' + writes + '"';
+    if (!init?.method) return Response.json(stored, { headers: { ETag: tag } });
+    assert.equal(init.method, 'POST');
+    assert.equal(new Headers(init.headers).get('if-match'), tag);
+    Object.assign(stored, JSON.parse(String(init.body)));
+    writes++;
+    return new Response(null, { status: 204 });
+  };
+  const session = adminOperations(request, address, { packages: { guard: packageGuard(request) } });
+  const form = await session.loadAdminState(page);
+  assert.ok(validateUiSchema(form.schema).valid);
+  assert.equal(reads, 1);
+  assert.doesNotMatch(JSON.stringify(form), /private|legacy/);
+  const [picker, extra, lines] = form.schema.sections[0]!.fields;
+  assert.deepEqual(picker?.options, [{ value: first, label: 'Movies' }, { value: second, label: 'Music' }, { value: old, label: old }]);
+  assert.equal(extra?.options?.length, 2);
+  assert.equal(lines?.format, 'http-origins');
+  assert.deepEqual(form.values, { Folders: [first, old], More: [], Servers: 'https://LOCAL.example:443/' });
+  const save = (changes: Record<string, unknown>) => session.saveAdminState(changes, form.baselineSnapshot);
+  for (const bad of ['https://user:pass@local', 'https://local/path', 'https://local/..', 'http://local?', 'https://local#',
+    'file://local', 'ftp://local', 'https://local\ninvalid', 'https://[::1]:99999']) {
+    await assert.rejects(save({ Servers: bad }), /invalid-setting/);
+  }
+  await assert.rejects(save({ Folders: [first, first] }), /invalid-setting/);
+  folders = [movies];
+  await assert.rejects(save({ Folders: [second] }), /invalid-setting/);
+  assert.equal(writes, 0);
+  folders = [movies, music];
+  const changed = await save({ Folders: [first, second] });
+  assert.deepEqual(stored, { Folders: [first.toUpperCase(), null, 'legacy', second], More: null, Servers: ['https://LOCAL.example:443/'] });
+  const origins = await session.saveAdminState({ Servers: 'https://EXAMPLE.org:443/\r\n\nhttp://[::1]:8080 \nhttps://example.org' },
+    changed.baselineSnapshot);
+  assert.deepEqual(stored.Servers, ['https://example.org', 'http://[::1]:8080']);
+  assert.equal(origins.values.Servers, 'https://example.org\nhttp://[::1]:8080');
+  folders = [];
+  const none = await session.loadAdminState(page);
+  assert.equal(none.schema.sections[0]?.fields[1]?.kind, 'status-card');
+  assert.ok(!none.editableFields?.includes('More'));
+  await assert.rejects(session.saveAdminState({ More: [first] }, none.baselineSnapshot), /forbidden/);
+  folders = [movies, movies];
+  await assert.rejects(session.loadAdminState(page), /response/);
+  folders = [movies];
+  swap = true;
+  await assert.rejects(session.loadAdminState(page), /configuration-changed/);
+  assert.equal(writes, 2);
+});
+
 test('declared settings keep private fields in the source, mask custom credentials and bind edits to the reviewed package', async () => {
   const options = [{ value: 'blue', label: 'Blue' }, { value: 'green', label: 'Green' }];
   const declarations = [

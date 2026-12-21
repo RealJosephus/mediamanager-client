@@ -1,7 +1,9 @@
 // @ts-check
-import { fieldValueIssue } from '../../plugin-sdk/src/ui-values.ts';
+import { fieldValueIssue, httpOrigins } from '../../plugin-sdk/src/ui-values.ts';
+import { adminGuid } from '../media-browser-controls.mjs';
 
 /** @typedef {import('../media-browser-admin.mjs').AdminField} Field */
+/** @typedef {import('../media-browser-packages.mjs').PackageEditor} Editor */
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 const record = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -54,14 +56,85 @@ function control(item, id, locale) {
   }
 }
 
+/** @param {unknown} response */
+function mediaFolders(response) {
+  if (!record(response) || !Array.isArray(response.Items)) throw new Error('response');
+  /** @type {Map<string, string>} */
+  const folders = new Map();
+  for (const row of response.Items) {
+    if (!record(row) || !text(row.Id) || !adminGuid.test(row.Id) || !text(row.Name)) throw new Error('response');
+    const id = row.Id.replace(/-/g, '').toLowerCase();
+    if (folders.has(id)) throw new Error('response');
+    folders.set(id, row.Name);
+  }
+  return folders;
+}
+
+/** @param {Field} original @param {unknown} saved @param {ReadonlyMap<string, string>} folders
+ * @returns {{field: Field, editor: Editor}} */
+function folderEditor(original, saved, folders) {
+  const { ruleFormat, ...base } = original;
+  const entries = saved ?? [];
+  if (!Array.isArray(entries) || entries.some(value => value !== null && typeof value !== 'string')) throw new Error('response');
+  const labels = new Map(folders);
+  /** @param {unknown} value */
+  const key = value => typeof value === 'string' && /^[a-f0-9]{32}$/i.test(value) ? value.toLowerCase() : undefined;
+  /** @type {Set<string>} */
+  const selected = new Set();
+  for (const value of entries) {
+    const id = key(value);
+    if (!id) continue;
+    selected.add(id);
+    if (!labels.has(id)) labels.set(id, id);
+  }
+  const options = Array.from(labels, ([value, label]) => ({ value, label }));
+  if (!options.length) return {
+    field: { ...base, kind: 'status-card', statusKey: 'server:noEntries' },
+    editor: { value: 'No entries available.', parse() { throw new Error('forbidden'); } },
+  };
+  /** @type {Field} */
+  const field = { ...base, kind: 'multiselect', options };
+  return { field, editor: { value: [...selected], parse(input) {
+    if (!Array.isArray(input) || fieldValueIssue(field, input)) throw new Error('invalid-setting');
+    // Keep unrecognized native entries, the case of existing IDs, and their
+    // order. Only additions are written in the current canonical spelling.
+    const next = new Set(input);
+    const kept = entries.filter(entry => {
+      const id = key(entry);
+      return !id || next.has(id);
+    });
+    for (const id of next) if (!selected.has(id)) kept.push(id);
+    return kept;
+  } } };
+}
+
+/** @param {Field} original @param {unknown} saved @returns {{field: Field, editor: Editor}} */
+function originEditor(original, saved) {
+  const { ruleFormat, ...base } = original;
+  const entries = saved ?? [];
+  if (!Array.isArray(entries) || entries.some(value => !text(value) || /[\r\n]/.test(value)
+    || httpOrigins(value)?.length !== 1)) throw new Error('response');
+  return { field: { ...base, kind: 'text', multiline: true, format: 'http-origins' },
+    editor: { value: entries.join('\n'), parse(input) {
+      const origins = typeof input === 'string' && httpOrigins(input);
+      if (!origins) throw new Error('invalid-setting');
+      return origins;
+    } } };
+}
+
 /** @param {unknown} declarations @param {unknown} document @param {boolean} active @param {string} locale
- * @returns {import('../media-browser-packages.mjs').PackageSettings} */
-export function packageSettings(declarations, document, active, locale) {
+ * @param {() => Promise<unknown>} readFolders
+ * @returns {Promise<import('../media-browser-packages.mjs').PackageSettings>} */
+export async function packageSettings(declarations, document, active, locale, readFolders) {
   if (!Array.isArray(declarations) || !declarations.length || !record(document)) throw new Error('response');
   /** @type {Field[]} */
   const fields = [];
   /** @type {Map<string, (value: unknown) => boolean>} */
   const validators = new Map();
+  /** @type {Map<string, Editor>} */
+  const editors = new Map();
+  /** @type {Map<string, string> | undefined} */
+  let folders;
   for (const item of declarations) {
     if (!record(item) || !text(item.id) || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(item.id)
       || ['constructor', 'prototype'].includes(item.id) || validators.has(item.id)
@@ -69,6 +142,8 @@ export function packageSettings(declarations, document, active, locale) {
       throw new Error('response');
     }
     const id = item.id, field = control(item, id, locale);
+    if (item.editor !== undefined && (field.kind !== 'rule-io' || item.shape !== 'array'
+      || (item.editor !== 'media-folders' && item.editor !== 'http-origins'))) throw new Error('response');
     /** @param {unknown} value */
     const valid = value => {
       if (value === null) return item.nullable === true;
@@ -81,7 +156,13 @@ export function packageSettings(declarations, document, active, locale) {
     // defaults and must yield a complete document for its declared controls.
     if (!active && !Object.hasOwn(document, id)) continue;
     if (!Object.hasOwn(document, id) || !valid(document[id])) throw new Error('response');
-    fields.push(field);
+    if (item.editor !== undefined) {
+      const typed = item.editor === 'media-folders'
+        ? folderEditor(field, document[id], folders ??= mediaFolders(await readFolders()))
+        : originEditor(field, document[id]);
+      fields.push(typed.field);
+      editors.set(id, typed.editor);
+    } else fields.push(field);
   }
-  return { fields, accepts: (id, value) => validators.get(id)?.(value) === true };
+  return { fields, editors, accepts: (id, value) => validators.get(id)?.(value) === true };
 }

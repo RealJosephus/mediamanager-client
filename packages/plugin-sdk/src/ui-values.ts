@@ -90,6 +90,22 @@ export function fieldValueError(field: UiSchemaField, value: unknown) {
   return issue && validationMessage(field, issue);
 }
 
+/** Parse only explicit origins. URL normalization must never erase a path, query or credentials. */
+export function httpOrigins(value: string) {
+  const origins = new Set<string>();
+  for (const raw of value.split(/\r\n?|\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (!/^https?:\/\/[^/\\@?#\s]+\/?$/i.test(line)) return;
+    try {
+      const url = new URL(line);
+      if (!url.hostname || url.username || url.password || url.pathname !== '/' || url.search || url.hash) return;
+      origins.add(url.origin);
+    } catch { return; }
+  }
+  return [...origins];
+}
+
 export function fieldValueIssue(field: UiSchemaField, value: unknown): FieldValueIssue | undefined {
   if (!isInputField(field)) return;
   if (value === undefined) return field.required ? 'required' : undefined;
@@ -102,6 +118,7 @@ export function fieldValueIssue(field: UiSchemaField, value: unknown): FieldValu
       if (field.format === 'url') {
         try { new URL(value); } catch { return 'url'; }
       }
+      if (field.format === 'http-origins' && !httpOrigins(value)) return 'url';
       break;
     case 'number': {
       if (typeof value !== 'number' || !Number.isFinite(value)) return 'number';
