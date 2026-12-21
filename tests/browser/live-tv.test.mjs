@@ -69,7 +69,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
             [capture, { Id: '9'.repeat(32), Name: 'Evening report', Type: 'Episode' }] });
         }
         if (path === 'Items/' + capture.Id + '/PlaybackInfo') return json({
-          PlaySessionId: 'b'.repeat(32), MediaSources: [{ Id: capture.Id, Container: 'ts', SupportsTranscoding: true,
+          PlaySessionId: 'b'.repeat(32), MediaSources: [{ Id: 'capture-Edition-A', Container: 'ts', SupportsTranscoding: true,
             TranscodingSubProtocol: 'hls', TranscodingUrl: '/media/live.m3u8', DefaultAudioStreamIndex: 1,
             MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }, { Type: 'Audio', Index: 1, Codec: 'aac', IsDefault: true }] }],
         });
@@ -467,6 +467,11 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('Play').waitFor();
     assert.ok(await page.evaluate(() => window.mediaKeys.has('pause') && window.mediaKeys.has('seekto')));
     assert.ok(requests.some(req => req.path === 'Sessions/Playing' && req.body.ItemId === capture.Id));
+    const playback = requests.filter(req => req.path === 'Items/' + capture.Id + '/PlaybackInfo');
+    assert.equal(playback.length, 1);
+    assert.equal(playback[0].body.MediaSourceId, undefined);
+    assert.equal(requests.find(req => req.path === 'Sessions/Playing' && req.body.ItemId === capture.Id).body.MediaSourceId,
+      'capture-Edition-A');
     const recording = page.getByRole('button', { name: /Current recording/ });
     refreshRecordings = Promise.withResolvers();
     try {
@@ -477,6 +482,8 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await recording.and(page.locator(':focus')).waitFor();
     assert.equal(requests.filter(req => req.path === 'LiveStreams/Open').length, 1);
     assert.equal(requests.filter(req => req.path === 'Sessions/Playing/Stopped' && req.body.ItemId === capture.Id).length, 1);
+    assert.equal(requests.find(req => req.path === 'Sessions/Playing/Stopped' && req.body.ItemId === capture.Id).body.MediaSourceId,
+      'capture-Edition-A');
   } catch (error) {
     t.diagnostic('Fixture requests: ' + requests.map(row => row.path).join(', '));
     throw error;

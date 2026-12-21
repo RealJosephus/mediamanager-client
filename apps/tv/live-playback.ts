@@ -1,0 +1,167 @@
+import { PlaybackRecovery } from '@mediamanager/app-state/playback-recovery';
+import { playbackFailure, retryTranscode } from '@mediamanager/app-state/video';
+import type { QualityOption, SourceChannelEntry, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
+import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles.ts';
+import type { createLibraryHub } from '@mediamanager/app-state/library';
+import type { StreamPlayback as NetworkPlayback, StreamClock as PlaybackState } from './stream-playback.ts';
+
+type Hub = Pick<ReturnType<typeof createLibraryHub>, 'prepare' | 'prepareLiveChannel' | 'update' | 'refreshStream'>;
+type Stream = NetworkPlayback['stream'];
+type Tracks = Parameters<NetworkPlayback['observe']>[1];
+type Restore = Pick<NetworkPlayback, 'levels' | 'delays' | 'restoreAudio' | 'restoreSubtitle' | 'paused' | 'position'> &
+  { quality?: QualityOption; mediaSourceId?: string };
+type Session = {
+  stream: Stream;
+  state?: PlaybackState;
+  read?: Tracks;
+  selected?: Awaited<ReturnType<Tracks>>;
+  started: boolean;
+  lastReport: number;
+  reports: Promise<void>;
+  stopping?: Promise<void>;
+};
+
+export type TelevisionPlayback =
+  | { kind: 'opening' }
+  | { kind: 'playing'; network: NetworkPlayback; revision: number }
+  | { kind: 'failed'; error: ReturnType<typeof playbackFailure> | 'library:recordingError'; retry(): void; transcode?: () => void };
+
+/** A tuner is opened once. A recording uses the ordinary video negotiation
+ * path. Only an explicit decoder retry may reuse a playback session. */
+export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntry | SourceRecordingEntry,
+  render: (view: TelevisionPlayback) => void, ended: () => void) {
+  const recording = 'inProgress' in item ? item : undefined;
+  const onDemand = !!recording && !recording.inProgress;
+  const supported = ['application/vnd.apple.mpegurl'];
+  let active: Session | undefined, revision = 0, closed = false;
+  let recovery = new PlaybackRecovery();
+  let restore: Restore = { position: recording?.position ?? 0 };
+
+  function report(session: Session, event: 'start' | 'progress' | 'stop') {
+    const { state, stream } = session;
+    const position = state?.ended && state.duration > 0 ? state.duration : state?.time ?? restore.position;
+    const tracks = session.read?.().catch(() => undefined);
+    const paused = state?.paused ?? true;
+    session.reports = session.reports.catch(() => {}).then(async () => {
+      session.selected = await tracks ?? session.selected;
+      return hub.update(stream.id, event, position, paused, session.selected, !!state?.ended);
+    });
+    return session.reports;
+  }
+  function stop(session: Session) {
+    session.stopping ??= report(session, 'stop');
+    return session.stopping;
+  }
+  function failed(reason: unknown, stream?: Stream) {
+    if (closed) return;
+    const generation = ++revision;
+    const error = playbackFailure(reason, !recording);
+    const fallback = stream && onDemand ? retryTranscode(stream, error) : undefined;
+    const retry = (quality = restore.quality) => {
+      if (closed || generation !== revision) return;
+      recovery = new PlaybackRecovery();
+      restore = { ...restore, quality };
+      void open();
+    };
+    render({ kind: 'failed', error: error === 'library:playError' && recording ? 'library:recordingError' : error,
+      retry: () => retry(), transcode: fallback && (() => retry(fallback)) });
+  }
+
+  async function open(from?: Stream, localRecovery?: NetworkPlayback['localRecovery']) {
+    const generation = ++revision;
+    const stale = () => closed || revision !== generation;
+    render({ kind: 'opening' });
+    try {
+      if (!localRecovery) {
+        const { position, mediaSourceId, quality, restoreAudio, restoreSubtitle } = restore;
+        const stream = recording ? await recovery.prepare(from, id => hub.prepare(item.id, position, supported, true, {
+          slotId, mediaSourceId, quality, preferredTier: quality ? undefined : from?.preferredTier, recoveryId: id,
+          audioStreamIndex: restoreAudio, subtitleStreamIndex: restoreSubtitle,
+          supportsExternalAudio: true, directVideoProfiles: nativeDirectVideoProfiles,
+        }), stale) : await hub.prepareLiveChannel(slotId, item.id, supported, true);
+        if (stale()) { await hub.update(stream.id, 'stop', position, true); return; }
+        active = { stream, started: false, lastReport: 0, reports: Promise.resolve() };
+        if (!recording) {
+          active.reports = hub.update(stream.id, 'opening', 0, true);
+          await active.reports;
+          if (stale()) return;
+        }
+      }
+      if (!active) throw Error('cancelled');
+      const session = active;
+      const { stream } = session;
+      let retiring = false;
+      const valid = () => !stale() && !retiring && active === session;
+      type Switch = Parameters<NonNullable<NetworkPlayback['switchStream']>>[0];
+      async function replace(reason: unknown, delays?: NetworkPlayback['delays'], levels?: NetworkPlayback['levels'], change?: Switch) {
+        if (!valid()) return;
+        const { state } = session;
+        if (change && !state) return;
+        const quality = stream.qualities.find(row => row.id === (change?.qualityId ?? stream.selectedQualityId));
+        if (change?.qualityId !== undefined && (!quality || quality.id === stream.selectedQualityId)) return;
+        retiring = true;
+        const retry = !change && onDemand ? recovery.next(stream, reason, true) : undefined;
+        const tracks = await session.read?.().catch(() => undefined) ?? session.selected;
+        if (stale()) return;
+        if (tracks) { session.selected = tracks; session.read = async () => tracks; }
+        restore = {
+          position: state?.time ?? restore.position, paused: state?.paused ?? restore.paused,
+          delays: delays ?? restore.delays, levels: levels ?? restore.levels,
+          mediaSourceId: stream.mediaSourceId ?? restore.mediaSourceId,
+          restoreAudio: change?.audioIndex ?? tracks?.audio ?? restore.restoreAudio ?? stream.audioIndex,
+          restoreSubtitle: tracks?.subtitle ?? restore.restoreSubtitle,
+          quality: change && (change.qualityId !== undefined || !quality?.original) ? quality : restore.quality,
+        };
+        if (retry?.kind === 'local') return open(stream, retry.mode);
+        try { await stop(session); }
+        catch (error) { if (!stale()) { active = undefined; failed(change ? error : reason, stream); } return; }
+        if (stale()) return;
+        active = undefined;
+        if (change) recovery = new PlaybackRecovery();
+        else if (!retry) { failed(reason, stream); return; }
+        await open(change ? undefined : stream);
+      }
+      render({ kind: 'playing', revision: generation, network: {
+        stream, localRecovery, refreshStream: hub.refreshStream, position: restore.position, paused: restore.paused,
+        restoreAudio: restore.restoreAudio, restoreSubtitle: restore.restoreSubtitle, delays: restore.delays, levels: restore.levels,
+        beginSeek: () => recovery.beginSeek(),
+        switchStream: onDemand && !stream.isLive && !stream.protectedContent
+          ? (change, delays, levels) => replace(undefined, delays, levels, change) : undefined,
+        failed: (reason, delays, levels) => { void replace(reason, delays, levels); },
+        observe(state, read) {
+          if (!valid()) return;
+          const now = performance.now(), changed = state.paused !== session.state?.paused;
+          session.state = state;
+          session.read = read;
+          if (state.ended) {
+            retiring = true;
+            void stop(session).catch(() => {}).then(() => { if (!stale()) ended(); });
+            return;
+          }
+          recovery.observe(state.time, state.paused || !!state.buffering, now, state.levels?.rate);
+          if (session.started && !changed && now - session.lastReport < 10000) return;
+          const update = report(session, session.started ? 'progress' : 'start');
+          session.started = true;
+          session.lastReport = now;
+          void update.catch(async reason => {
+            if (!valid()) return;
+            retiring = true;
+            await stop(session).catch(() => {});
+            if (!stale()) { active = undefined; failed(reason); }
+          });
+        },
+      } });
+    } catch (reason) {
+      if (stale()) return;
+      const previous = active;
+      if (previous) await stop(previous).catch(() => {});
+      if (!stale()) { active = undefined; failed(reason, previous?.stream ?? from); }
+    }
+  }
+
+  void open();
+  return () => {
+    closed = true;
+    if (active) void stop(active).catch(() => {});
+  };
+}

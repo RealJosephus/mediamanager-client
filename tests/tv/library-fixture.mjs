@@ -30,6 +30,9 @@ const spoken = { Id: 'b'.repeat(32), Name: 'Tidal Reading', Type: 'AudioBook', R
   Chapters: [{ Name: 'Arrival', StartPositionTicks: 0 }, { Name: 'Return', StartPositionTicks: 700_000_000 }] };
 audio.set(spoken.Id, await readFile(join(media, 'spoken.wav')));
 const channel = { Id: '8'.repeat(32), Name: 'Studio TV', Number: '7' };
+const recording = { Id: 'a'.repeat(32), Name: 'Studio replay', Type: 'Episode', ChannelName: channel.Name,
+  RunTimeTicks: 600_000_000, UserData: { PlaybackPositionTicks: 320_000_000 } };
+const recordedEdition = 'Studio-Mix-A';
 const program = { Id: '9'.repeat(32), Name: 'Studio broadcast', ChannelId: channel.Id,
   StartDate: new Date(Date.now() - 1800_000).toISOString(), EndDate: new Date(Date.now() + 3600_000).toISOString() };
 const [playlistHeader, ...segments] = (await readFile(join(media, 'live.m3u8'), 'utf8')).replaceAll('\r\n', '\n').split('#EXTINF:');
@@ -39,12 +42,13 @@ const sessions = new Map([
   [movieId, { id: playSessionId, source: movieId, name: title }],
   ...[...tracks, spoken].map(track => [track.Id, { id: 'music-' + track.Id, source: track.Id, name: track.Name }]),
   [channel.Id, { id: liveSession, source: 'studio-source', name: channel.Name }],
+  [recording.Id, { id: '', source: recordedEdition, name: recording.Name }],
 ]);
 let tunedAt, timer;
 let seriesRule = { ...program, Name: 'Studio reruns', ProgramId: program.Id, Id: 'studio-series',
   RecordAnyChannel: false, RecordNewOnly: true, RecordAnyTime: true, SkipEpisodesInLibrary: true,
   Days: ['Monday', 'Thursday'], KeepUpTo: 4, PrePaddingSeconds: 30, PostPaddingSeconds: 90 };
-let movieRevision = 0, encoding;
+let movieRevision = 0, recordingRevision = 0, encoding;
 let position = 32 * 10_000_000;
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
@@ -92,10 +96,13 @@ const server = createServer(async (req, res) => {
       AccessToken: token, ServerId: 'native-tv-library' });
   }
   const song = /^Audio\/([0-9a-f]{32})\/stream$/.exec(path)?.[1];
-  if (path === `Videos/${movieId}/stream` || audio.has(song)) {
+  const replay = path === `Videos/${recording.Id}/stream`;
+  if (path === `Videos/${movieId}/stream` || replay || audio.has(song)) {
     if (query.get('ApiKey') !== token) return json(401, {});
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(405, {});
-    if (!song && movieRevision === 1) return json(403, { Message: 'Private fixture reason' });
+    if (!song && !replay && movieRevision === 1) return json(403, { Message: 'Private fixture reason' });
+    if (replay && (query.get('Static') !== 'true' || query.get('MediaSourceId') !== recordedEdition ||
+        query.get('PlaySessionId') !== sessions.get(recording.Id).id)) return json(400, {});
     if (song && (query.get('Static') !== 'true' || query.get('MediaSourceId') !== song ||
         query.get('PlaySessionId') !== sessions.get(song).id)) return json(400, {});
     const bytes = audio.get(song) ?? video;
@@ -104,7 +111,7 @@ const server = createServer(async (req, res) => {
     const end = range?.[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
     if (start > end) return res.writeHead(416, { 'Content-Range': `bytes */${bytes.length}` }).end();
     if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${bytes.length}`);
-    record({ item: sessions.get(song ?? movieId).name, range: req.headers.range });
+    record({ item: sessions.get(replay ? recording.Id : song ?? movieId).name, range: req.headers.range });
     return res.writeHead(range ? 206 : 200, { 'Content-Type': song ? 'audio/wav' : 'video/x-matroska', 'Accept-Ranges': 'bytes',
       'Content-Length': end + 1 - start, 'X-Stream-Strip-Mode': 'server' }).end(req.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
   }
@@ -169,20 +176,28 @@ const server = createServer(async (req, res) => {
     return list([movie]);
   }
   if (path === `Users/${userId}/Items/${movieId}`) { record(); return json(200, movie); }
-  if (path === `Items/${movieId}/PlaybackInfo`) {
+  if (path === 'LiveTv/Recordings' && req.method === 'GET') {
+    const active = query.get('IsInProgress') === 'true';
+    record({ active });
+    return list(active ? [] : [recording]);
+  }
+  const recorded = path === `Items/${recording.Id}/PlaybackInfo`;
+  if (path === `Items/${movieId}/PlaybackInfo` || recorded) {
     const profiles = body?.DeviceProfile?.DirectPlayProfiles;
     if (!profiles?.some(profile => profile.Container.includes('mkv') && profile.VideoCodec.split(',').includes('ffv1'))) return json(400, {});
     const direct = body.EnableDirectPlay;
-    // The movie has no listed editions. Resolve once, then pin every retry and quality change.
-    const expectedSource = movieRevision === 0 ? undefined : movieId;
+    // Neither entry lists an edition. The recording deliberately has a non-item source ID.
+    const edition = recorded ? recordedEdition : movieId;
+    const expectedSource = (recorded ? recordingRevision : movieRevision) === 0 ? undefined : edition;
     if (encoding || body.MediaSourceId !== expectedSource || body.MaxStreamingBitrate !== body.DeviceProfile.MaxStreamingBitrate ||
         (!direct && (body.MaxStreamingBitrate !== 720000 || !body.EnableTranscoding || body.AudioStreamIndex !== 2))) return json(400, {});
-    const session = (++movieRevision).toString().padStart(32, '3');
-    sessions.get(movieId).id = session;
+    const session = recorded ? (++recordingRevision).toString().padStart(32, '4') : (++movieRevision).toString().padStart(32, '3');
+    sessions.get(recorded ? recording.Id : movieId).id = session;
     if (!direct) encoding = session;
-    record({ position: body.StartTimeTicks, audio: body.AudioStreamIndex, bitrate: body.MaxStreamingBitrate, session, direct });
+    record({ position: body.StartTimeTicks, audio: body.AudioStreamIndex, bitrate: body.MaxStreamingBitrate, session, direct,
+      source: body.MediaSourceId });
     return json(200, { PlaySessionId: session, MediaSources: [{
-      Id: movieId, Container: 'mkv', Bitrate: 1200000, SupportsDirectPlay: direct, SupportsTranscoding: true,
+      Id: edition, Container: 'mkv', Bitrate: 1200000, SupportsDirectPlay: direct, SupportsTranscoding: true,
       ...(!direct ? { TranscodingSubProtocol: 'hls', TranscodingUrl: '/vod/movie.m3u8?ApiKey=' + token + '&PlaySessionId=' + session,
         TranscodeReasons: ['ContainerBitrateExceedsLimit'] } : {}),
       MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' },

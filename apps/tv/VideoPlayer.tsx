@@ -4,7 +4,8 @@ import { osdScrims, skipSteps, skipTarget } from '@mediamanager/host-core/player
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { maximumPlaybackRate, playbackLevels, type PlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
-import type { LibraryMovie, LibraryStream } from '@mediamanager/app-state/library';
+import type { LibraryMovie } from '@mediamanager/app-state/library';
+import type { StreamClock, StreamPlayback } from './stream-playback';
 import { matchingTier } from '@mediamanager/app-state/quality-preferences';
 import { alignMusicDecoder, musicTrackClock, type MusicOutput } from '@mediamanager/app-state/music-playback';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
@@ -61,13 +62,11 @@ interface PlaybackHandle extends TrackControls, NetworkSurface {
   queueMusic(revision: number, url: string, gainDb: number, sourcePluginId: string): Promise<void>;
   setVideoOutputMode(mode: OutputMode): Promise<void>;
 }
-export interface PlaybackState extends TransportState {
-  levels?: PlaybackLevels;
+export interface PlaybackState extends TransportState, StreamClock {
   videoMaskProviders?: string[];
   playbackFilters?: PlaybackFilterKind[];
   videoShaderAvailable?: boolean;
   videoShaderTier?: ShaderTier;
-  buffering?: boolean;
   error?: string;
   trackRevision?: number;
   musicFrom?: number | null;
@@ -78,23 +77,11 @@ export interface PlaybackState extends TransportState {
     colorMatrix?: string; colorLevels?: string; colorPrimaries?: string;
     width?: number; height?: number; sourceFps?: number; dropped?: number; transfer?: string };
 }
-export interface NetworkPlayback {
+export interface NetworkPlayback extends StreamPlayback<PlaybackState> {
   bindTransport?(receive: (command: import('@mediamanager/app-state/library').DeviceTransport) => void): () => void;
   comments?: CommentMedia;
   group?: GroupPlayback;
-  failed?(reason?: unknown, delays?: TrackDelays, levels?: PlaybackLevels): void;
-  localRecovery?: import('@mediamanager/app-state/playback-recovery').LocalRecovery;
-  beginSeek?(): () => void;
-  stream: LibraryStream;
   subtitleLabels?: ReadonlyMap<number, TrackLabel>;
-  refreshStream?(id: string, deadline: number): Promise<LibraryStream>;
-  position: number;
-  paused?: boolean;
-  levels?: PlaybackLevels;
-  delays?: TrackDelays;
-  restoreAudio?: number;
-  restoreSubtitle?: number;
-  switchStream?(change: { qualityId: string; audioIndex?: never } | { audioIndex: number; qualityId?: never }, delays: TrackDelays, levels?: PlaybackLevels): Promise<void>;
   audioOnly?: boolean;
   advance?: MusicOutput['advance'];
   trackDuration?: number;
@@ -105,7 +92,6 @@ export interface NetworkPlayback {
   segments?: readonly SourceMediaSegment[];
   playbackSettings?: import('@mediamanager/plugin-sdk').SourcePlaybackSettings;
   timelinePreview?: SourceTimelinePreview;
-  observe(state: PlaybackState, tracks: () => Promise<{ audio?: number; subtitle?: number }>): void;
 }
 export const supportsVideo = requireOptionalNativeModule("TVPlayback") !== null;
 const Surface = supportsVideo ? requireNativeView<ViewProps & { ref?: Ref<PlaybackHandle>; source?: string; onSurfaceAttached(): void }>("TVPlayback") : null;

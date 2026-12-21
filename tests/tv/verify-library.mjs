@@ -42,9 +42,31 @@ const vod = requests.filter(r => r.path.startsWith('vod/') && r.session === deci
 assert.equal(vod[0]?.path, 'vod/movie.m3u8');
 assert.ok(vod.some(r => /^vod\/scene1[5-9]\.ts$/.test(r.path)), 'Read the requested scene of the VOD rendition');
 assert.ok(vod.some(r => /^vod\/small1[5-9]\.ts$/.test(r.path)), 'Read the matching scene of the locked rendition in the same session');
-const releases = requests.filter(r => r.path === 'Videos/ActiveEncodings');
-assert.deepEqual(releases.map(r => [r.method, r.session]), [['DELETE', decisions[1].session]]);
+const releases = requests.filter(r => r.path === 'Videos/ActiveEncodings').sort((a, b) => a.session.localeCompare(b.session));
+const recorded = requests.filter(r => r.path === 'Items/' + 'a'.repeat(32) + '/PlaybackInfo');
+assert.deepEqual(recorded.map(r => [r.direct, r.bitrate, r.source]), [
+  [true, 2147483647, undefined], [false, 720000, 'Studio-Mix-A'], [true, 2147483647, 'Studio-Mix-A'],
+]);
+assert.equal(new Set(recorded.map(r => r.session)).size, 3);
+assert.equal(recorded[0].position, 320000000);
+assert.deepEqual(releases.map(r => [r.method, r.session]), [['DELETE', decisions[1].session], ['DELETE', recorded[1].session]]);
 assert.ok(requests.indexOf(releases[0]) > requests.indexOf(vod[0]) && requests.indexOf(releases[0]) < requests.indexOf(decisions[2]));
+assert.ok(requests.indexOf(releases[1]) > requests.indexOf(recorded[1]) && requests.indexOf(releases[1]) < requests.indexOf(recorded[2]));
+const replay = recorded.map(r => session('Studio replay', r.session));
+assert.deepEqual(replay.map(items => items[0].methodName), ['DirectPlay', 'Transcode', 'DirectPlay']);
+for (const index of [1, 2]) {
+  const stopped = replay[index - 1].at(-1), next = recorded[index], resumed = replay[index][0];
+  assert.ok(requests.indexOf(stopped) < requests.indexOf(next) && requests.indexOf(next) < requests.indexOf(resumed));
+  assert.equal(stopped.position, next.position);
+  assert.equal(next.audio, 2);
+  for (const report of [stopped, resumed, replay[index].at(-1)]) {
+    assert.equal(report.audio, 2);
+    assert.equal(report.subtitle, -1);
+    assert.equal(report.paused, true);
+  }
+}
+assert.ok(requests.some(r => r.path === 'vod/movie.m3u8' && r.session === recorded[1].session));
+assert.ok(requests.some(r => r.path === 'LiveTv/Recordings' && !r.active && requests.indexOf(r) > requests.indexOf(recorded[2])));
 const browse = requests.filter(r => /\/Items\/Resume$/.test(r.path) && r.type === 'Video');
 const works = requests.filter(r => /\/Items$/.test(r.path) && (r.type === 'Movie' || r.type === 'Series'));
 const detail = requests.findIndex(r => r.path.endsWith('/Items/' + '2'.repeat(32)));

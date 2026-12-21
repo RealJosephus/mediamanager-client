@@ -1,7 +1,6 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
-import { PlaybackRecovery } from '@mediamanager/app-state/playback-recovery';
+import { tuneTelevision, type TelevisionPlayback } from './live-playback';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
-import { playbackFailure } from '@mediamanager/app-state/video';
 import { channelLabel, guideSections, programTags, programTime, recordingDays, recordingInfo, useLiveGuide, type LiveGuide } from '@mediamanager/app-state/live-tv';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { i18n } from '@mediamanager/i18n';
@@ -14,7 +13,7 @@ import { AppState, BackHandler, ScrollView, TextInput, TVFocusGuideView, View } 
 import { ProgramGrid } from './ProgramGrid';
 import { Action, CatalogTabs, ConfirmationDialog, LibraryHeading, NavigationAction, actionListContent } from './Action';
 import type { openLibrary } from './library';
-import { supportsVideo, VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
+import { supportsVideo, VideoPlayer } from './VideoPlayer';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 type Insets = { paddingHorizontal: number; paddingVertical: number };
@@ -212,94 +211,27 @@ function Airtime({ guide, start }: { guide: LiveGuide; start?: string }) {
 function LiveChannel({ hub, slotId, channel, insets, close }: { hub: Hub; slotId: string; channel: SourceChannelEntry | SourceRecordingEntry; insets: Insets; close(): void }) {
   useForegroundPlayback(true);
   const t = useMessages(), onClose = useRef(close);
-  const recording = 'inProgress' in channel ? channel : undefined;
-  const position = recording?.position ?? 0;
   onClose.current = close;
-  const [network, setNetwork] = useState<NetworkPlayback>();
-  const [error, setError] = useState<ReturnType<typeof playbackFailure> | 'library:recordingError'>();
+  const [view, show] = useState<TelevisionPlayback>({ kind: 'opening' });
   useEffect(() => {
-    const recovery = new PlaybackRecovery();
-    const supported = ['application/vnd.apple.mpegurl'];
-    let active = true, started = false, lastReport = 0, generation = 0;
-    let id: string | undefined, previous: PlaybackState | undefined;
-    let readTracks: Parameters<NetworkPlayback['observe']>[1] | undefined;
-    let reports = Promise.resolve();
-    function stop() {
-      if (!id) return reports;
-      const session = id, state = previous;
-      id = undefined;
-      reports = reports.catch(() => {}).then(() => hub.update(session, 'stop', state?.time ?? position, state?.paused ?? true)).catch(() => {});
-      return reports;
-    }
-    function failed(reason?: unknown) {
-      void stop();
-      if (active) {
-        ++generation;
-        setNetwork(undefined);
-        const problem = playbackFailure(reason, !recording);
-        setError(problem === 'library:playError' && recording ? 'library:recordingError' : problem);
-      }
-    }
-    type Restore = Pick<NetworkPlayback, 'levels' | 'delays' | 'restoreAudio' | 'restoreSubtitle' | 'localRecovery'>;
-    async function open(from?: NetworkPlayback['stream'], restore: Restore = {}) {
-      const current = ++generation;
-      const cancelled = () => !active || current !== generation;
-      const start = previous?.time ?? position;
-      const stream = restore.localRecovery && from ? from : recording
-        ? await recovery.prepare(from, recoveryId => hub.prepare(channel.id, start, supported, true, {
-          slotId, recoveryId, preferredTier: from?.preferredTier, mediaSourceId: from?.mediaSourceId,
-          audioStreamIndex: restore.restoreAudio, subtitleStreamIndex: restore.restoreSubtitle,
-        }), cancelled)
-        : await hub.prepareLiveChannel(slotId, channel.id, supported, true);
-      id = stream.id;
-      if (cancelled()) { await stop(); return; }
-      if (!recording) await hub.update(id, 'opening', start, true);
-      if (cancelled()) { await stop(); return; }
-      if (!restore.localRecovery) started = false;
-      readTracks = undefined;
-      let retiring = false;
-      setNetwork({ ...restore, stream, position: start, paused: previous?.paused, refreshStream: hub.refreshStream,
-        beginSeek: () => recovery.beginSeek(),
-        failed(reason, delays, levels) {
-          if (cancelled() || retiring) return;
-          retiring = true;
-          const retry = recording && !recording.inProgress ? recovery.next(stream, reason, true) : undefined;
-          if (!retry) { failed(reason); return; }
-          void (async () => {
-            const tracks = await readTracks?.().catch(() => undefined);
-            if (retry.kind === 'source') await stop();
-            if (cancelled()) return;
-            await open(stream, { levels: levels ?? restore.levels, delays: delays ?? restore.delays,
-              restoreAudio: tracks?.audio ?? restore.restoreAudio ?? stream.audioIndex,
-              restoreSubtitle: tracks?.subtitle ?? restore.restoreSubtitle,
-              localRecovery: retry.kind === 'local' ? retry.mode : undefined });
-          })().catch(failed);
-        },
-        observe(state, tracks) {
-          if (!id || cancelled() || retiring) return;
-          const now = Date.now(), changed = state.paused !== previous?.paused;
-          previous = state;
-          readTracks = tracks;
-          if (state.ended) { void stop(); onClose.current(); return; }
-          recovery.observe(state.time, state.paused || !!state.buffering, performance.now(), state.levels?.rate);
-          if (started && !changed && now - lastReport < 10000) return;
-          const event = started ? 'progress' : 'start';
-          started = true; lastReport = now;
-          reports = reports.then(() => hub.update(stream.id, event, state.time, state.paused));
-          void reports.catch(reason => { if (!cancelled() && !retiring) failed(reason); });
-        } });
-    }
-    void open().catch(failed);
+    const stop = tuneTelevision(hub, slotId, channel, show, () => onClose.current());
     const subscription = AppState.addEventListener('change', state => {
-      if (state === 'background') { active = false; stop(); onClose.current(); }
+      if (state === 'background') { stop(); onClose.current(); }
     });
-    return () => { active = false; subscription.remove(); stop(); };
-  }, [hub, slotId, channel.id, position, recording]);
-  if (network) return <VideoPlayer key={network.stream.id + '/' + (network.localRecovery ?? '')} item={{ uri: network.stream.url, name: 'name' in channel ? channel.name : channel.title }} network={network} insets={insets} close={close} />;
+    return () => { subscription.remove(); stop(); };
+  }, [hub, slotId, channel]);
+  if (view.kind === 'playing') return <VideoPlayer key={view.revision}
+    item={{ uri: view.network.stream.url, name: 'name' in channel ? channel.name : channel.title }}
+    network={view.network} insets={insets} close={close} />;
+  const error = view.kind === 'failed' ? view.error : undefined;
   return <View style={insets} className="flex-1 bg-canvas gap-3">
     <Text accessibilityRole={error ? 'alert' : 'header'} className="text-ink text-xl">
       {typeof error === 'object' ? t('diagnostics:mediaHttp', error) : t(error ?? 'library:loading')}
     </Text>
-    <NavigationAction preferred press={close} />
+    {view.kind === 'failed' && <>
+      <Action primary preferred label={t('common:retry')} press={view.retry} />
+      {view.transcode && <Action label={t('library:tryTranscode')} press={view.transcode} />}
+    </>}
+    <NavigationAction preferred={!error} press={close} />
   </View>;
 }

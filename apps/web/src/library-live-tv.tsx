@@ -57,7 +57,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
     + Number(!!(program || timer || channel)) + Number(guide.timersOpen || guide.isRecordings));
   const title = detail?.title ?? (channel ? channelLabel(channel) : t('library:liveTv'));
   const movie = recording ? { ...recording, type: 'recording' as const, slotId: slot.slotId,
-    versionId: recording.id, versions: [], chapters: [] } : watching ?
+    versionId: recording.id, versionIdIsPlaceholder: true, versions: [], chapters: [] } : watching ?
     { type: 'channel' as const, id: watching.id, title: channelLabel(watching), slotId: slot.slotId } : undefined;
   const onAir = watching && guide.airing(watching.id);
   const airing = onAir?.find(row => row.id === program?.id) ?? onAir?.[0];

@@ -411,7 +411,7 @@ async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, track
 
 export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled, onStopped, playback = browserPlayback, group,
   groupControls, selection, versionRecovery, onNext, renderEpisodes, receiverServer, seriesLogo, onSyncPlay }: {
-  movie: LibraryMovie | (Omit<LibraryMovie, 'type'> & { type: 'recording' }) | { type: 'channel'; id: string; title: string; slotId: string };
+  movie: LibraryMovie | (Omit<LibraryMovie, 'type'> & { type: 'recording'; inProgress: boolean }) | { type: 'channel'; id: string; title: string; slotId: string };
   source: ReturnType<typeof openLibrarySource>;
   release: RefObject<((continueEpisode?: boolean) => Promise<boolean>) | null>;
   disabled: boolean;
@@ -534,7 +534,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       const stream = active.stream ?? options.previous;
       const clock = active.player?.state();
       const time = live ? 0 : clock && Number.isFinite(clock.time) && clock.time > 0 ? clock.time : active.lastClock?.time ?? startPosition;
-      const canRetry = !group && !live && !movie.protectedContent;
+      const canRetry = !group && !live && !movie.protectedContent && !(movie.type === 'recording' && movie.inProgress);
       const retry = recover && active.stream && stream && canRetry && !active.player?.nativeDisplay?.immersiveActive
         ? active.recovery.next(stream, reason, !!playback.nativeSurface) : undefined;
       if (retry && stream) {
