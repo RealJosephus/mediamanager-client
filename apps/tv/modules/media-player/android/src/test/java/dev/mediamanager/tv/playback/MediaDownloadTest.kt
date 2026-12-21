@@ -1,6 +1,7 @@
 package dev.mediamanager.tv.playback
 
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -8,7 +9,6 @@ import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.*
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -16,6 +16,8 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 class MediaDownloadTest {
     @get:Rule val folder = TemporaryFolder()
@@ -23,9 +25,15 @@ class MediaDownloadTest {
     private val server = MockWebServer()
     private val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
     private val trust = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
-    private val client = mediaClient(OkHttpClient.Builder().sslSocketFactory(trust.sslSocketFactory(), trust.trustManager))
+    private val protocol = AtomicReference<Protocol>()
+    private val advertisedLength = AtomicLong(-2)
+    private val client = mediaClient(OkHttpClient.Builder().sslSocketFactory(trust.sslSocketFactory(), trust.trustManager)
+        .addNetworkInterceptor { chain ->
+            chain.proceed(chain.request()).also { protocol.set(it.protocol) }
+        })
 
-    @Before fun listen() {
+    private fun listen(http1Only: Boolean = false) {
+        if (http1Only) server.protocols = listOf(Protocol.HTTP_1_1)
         val keys = HandshakeCertificates.Builder().heldCertificate(certificate).build()
         server.useHttps(keys.sslSocketFactory(), false)
         server.start()
@@ -44,6 +52,7 @@ class MediaDownloadTest {
         var result: Long? = -1
         lateinit var download: MediaDownload
         download = MediaDownload(client, server.url("/movie.mkv?signature=test").toString(), pending, { written, total ->
+            advertisedLength.set(total)
             if (written > 0 && (total < 0 || total >= written)) updates.incrementAndGet()
             if (abort) download.cancel()
         }) {
@@ -56,9 +65,13 @@ class MediaDownloadTest {
     }
 
     @Test fun followsSecureRedirectWithoutCookiesAndStreamsChunkedData() {
+        // MockResponse writes literal chunk delimiters. They belong on HTTP/1.1 connections.
+        listen(http1Only = true)
         val payload = "0123456789".repeat(60_000)
         server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/actual.mkv").setHeader("Set-Cookie", "session=private"))
         val (size, progress) = get(MockResponse().setChunkedBody(payload, 4096))
+        assertEquals(Protocol.HTTP_1_1, protocol.get())
+        assertEquals(-1L, advertisedLength.get())
         assertEquals(payload.length.toLong(), size)
         assertTrue(progress > 0)
         assertEquals(payload, pending.readText())
@@ -70,7 +83,19 @@ class MediaDownloadTest {
         assertNull(redirected.getHeader("Cookie"))
     }
 
+    @Test fun streamsHttp2FramesWithoutDeclaredLength() {
+        listen()
+        val payload = "0123456789".repeat(60_000)
+        val (size, progress) = get(MockResponse().setBody(payload).removeHeader("Content-Length"))
+        assertEquals(Protocol.HTTP_2, protocol.get())
+        assertEquals(-1L, advertisedLength.get())
+        assertEquals(payload.length.toLong(), size)
+        assertTrue(progress > 0)
+        assertEquals(payload, pending.readText())
+    }
+
     @Test fun rejectsRangesErrorsDowngradesAndInterruptedTransfers() {
+        listen()
         for (response in listOf(
             MockResponse().setResponseCode(206).setBody("prefix"),
             MockResponse().setHeader("Content-Range", "bytes 0-5/100").setBody("prefix"),
@@ -86,6 +111,7 @@ class MediaDownloadTest {
     }
 
     @Test fun cancellationAndDuplicateDestinationsCannotPublishOrOverwrite() {
+        listen()
         val (size, updates) = get(MockResponse().setBody("1234".repeat(32_768)), abort = true)
         assertNull(size)
         assertTrue(updates > 0)

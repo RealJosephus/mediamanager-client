@@ -170,6 +170,7 @@ jobs:
           report = Path('apps/tv/modules/media-player/android/build/test-results/testReleaseUnitTest/TEST-dev.mediamanager.tv.playback.MediaDownloadTest.xml')
           cases = ElementTree.parse(report).findall('testcase')
           required = {'followsSecureRedirectWithoutCookiesAndStreamsChunkedData',
+                      'streamsHttp2FramesWithoutDeclaredLength',
                       'rejectsRangesErrorsDowngradesAndInterruptedTransfers',
                       'cancellationAndDuplicateDestinationsCannotPublishOrOverwrite'}
           passed = {case.attrib['name'] for case in cases if not any(case.find(tag) is not None for tag in ('failure', 'error', 'skipped'))}
