@@ -18,6 +18,123 @@ async function until(check) {
   assert.fail('Expected group request did not arrive');
 }
 
+test('a silent SharedWorker port releases its group lease and recovers one live connection', { timeout: 65000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'mm-realtime-'));
+  const sockets = new WebSocketServer({ noServer: true });
+  let browser, server, peak = 0, opened = 0;
+  t.after(async () => {
+    await browser?.close();
+    for (const socket of sockets.clients) socket.terminate();
+    sockets.close();
+    await server?.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  server = await createServer({ root: fileURLToPath(new URL('../../apps/web', import.meta.url)), logLevel: 'error',
+    cacheDir: join(directory, 'vite'), server: { host: '127.0.0.1', port: 0, hmr: false, watch: null }, plugins: [{
+      name: 'realtime-handoff', configureServer(vite) {
+        vite.middlewares.use('/transport', (_req, res) => res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><title>Transport</title>'));
+        vite.httpServer.on('upgrade', (req, stream, head) => {
+          if (req.url !== '/events') return;
+          sockets.handleUpgrade(req, stream, head, () => { opened++; peak = Math.max(peak, sockets.clients.size); });
+        });
+      },
+    }] });
+  await server.listen();
+  const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
+  browser = await chromium.launch();
+  const page = await browser.newPage();
+  await page.goto(origin + '/transport');
+  await page.evaluate(async () => {
+    const { openLibraryRealtime } = await import('/src/library-realtime.ts');
+    window.slot = { slotId: 'live', url: location.origin.replace('http:', 'ws:') + '/events',
+      messageTypeField: 'type', invalidationTypes: { change: 'catalog' }, syncMessageTypes: ['group'] };
+    // Keep the worker, browser locks and server real. Lose only the selected
+    // reply, as on a frozen page whose owner was evicted by the worker.
+    window.SharedWorker = class extends SharedWorker {
+      constructor(...args) {
+        super(...args);
+        this.port.addEventListener('message', event => {
+          window.replies.push(event.data.type);
+          if (event.data.type === window.drop) event.stopImmediatePropagation();
+        });
+      }
+    };
+    window.mount = () => {
+      window.replies = [];
+      window.events = [];
+      window.drop = undefined;
+      window.owner = openLibraryRealtime(notice => window.events.push(notice.type));
+      window.owner.replace([window.slot]);
+    };
+    window.mount();
+  });
+  await page.waitForFunction(() => window.owner.isConnected('live') && window.replies.includes('ready'));
+  await page.evaluate(async () => {
+    window.release = await window.owner.claim('live');
+    window.dispatchEvent(new Event('pageshow'));
+  });
+  await page.waitForFunction(() => window.replies.includes('pong'));
+  await page.evaluate(() => {
+    window.drop = 'pong';
+    window.dispatchEvent(new Event('pageshow'));
+  });
+  await page.waitForFunction(() => window.replies.filter(type => type === 'pong').length >= 2);
+  await page.waitForFunction(() => window.events.includes('disconnected') && window.owner.isConnected('live'));
+  await until(() => opened === 2 && sockets.clients.size === 1);
+  assert.equal(await page.evaluate(async () => {
+    const unlock = await window.owner.claim('live');
+    window.release();
+    const code = await window.owner.claim('live').then(() => 'duplicate', error => error.message);
+    unlock();
+    return code;
+  }), 'group-in-use');
+  const active = [...sockets.clients][0];
+  active.send(JSON.stringify({ type: 'group' }));
+  await page.waitForFunction(() => window.events.includes('group-frame'));
+  await page.evaluate(() => window.owner.replace([{ ...window.slot, syncMessageTypes: [] }]));
+  active.send(JSON.stringify({ type: 'group' }));
+  active.send(JSON.stringify({ type: 'change' }));
+  await page.waitForFunction(() => window.events.includes('catalog'));
+  assert.equal(await page.evaluate(() => window.events.filter(value => value === 'group-frame').length), 1);
+  assert.equal(await page.evaluate(() => window.owner.claim('live').then(() => 'granted', error => error.message)), 'forbidden');
+  assert.equal(await page.evaluate(() => {
+    window.owner.close();
+    window.owner.replace([window.slot]);
+    return window.owner.isConnected('live');
+  }), false);
+  await until(() => sockets.clients.size === 0);
+  await page.evaluate(() => window.mount());
+  await page.waitForFunction(() => window.owner.isConnected('live') && window.replies.includes('ready'));
+  assert.equal(await page.evaluate(async () => {
+    window.drop = 'claim';
+    return window.owner.claim('live').then(() => 'granted', error => error.message);
+  }), 'disconnected');
+  await page.waitForFunction(() => window.replies.includes('claim') && window.owner.isConnected('live'));
+  await until(() => opened === 4 && sockets.clients.size === 1);
+  await page.evaluate(async () => { (await window.owner.claim('live'))(); window.owner.close(); });
+  await until(() => sockets.clients.size === 0);
+  await page.evaluate(async () => {
+    const { createRealtimeSockets } = await import('/src/library-realtime-sockets.ts');
+    window.delivered = [];
+    window.receiver = createRealtimeSockets(notice => window.delivered.push(notice.type), undefined,
+      (_slot, command) => window.delivered.push(command.type));
+    window.receiver.replace([{ ...window.slot, deviceMessageTypes: ['play'] }]);
+  });
+  await page.waitForFunction(() => window.receiver.isConnected('live'));
+  const receiver = [...sockets.clients][0];
+  for (const type of ['play', 'group', 'change']) receiver.send(JSON.stringify({ type }));
+  await page.waitForFunction(() => window.delivered.includes('catalog'));
+  await page.evaluate(() => window.receiver.replace([{ ...window.slot, deviceMessageTypes: [], syncMessageTypes: [],
+    invalidationTypes: { updated: 'user-state' } }]));
+  for (const type of ['play', 'group', 'change', 'updated']) receiver.send(JSON.stringify({ type }));
+  await page.waitForFunction(() => window.delivered.includes('user-state'));
+  assert.deepEqual(await page.evaluate(() => window.delivered), ['connected', 'play', 'group-frame', 'catalog', 'user-state']);
+  await page.evaluate(() => window.receiver.close());
+  await until(() => sockets.clients.size === 0);
+  assert.equal(opened, 5);
+  assert.equal(peak, 1, 'Worker and page may never overlap connections to the same slot');
+});
+
 test('the movie player waits for scheduled socket commands, owns one tab and explicitly rejoins', { timeout: 90000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'mm-group-video-'));
   let browser, server;
@@ -482,7 +599,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       Object.defineProperty(window, 'SharedWorker', { value: undefined });
       Object.defineProperty(navigator, 'locks', { value: undefined });
       const { openLibraryRealtime } = await import('/src/library-realtime.ts');
-      const slot = { slotId: 'native', url, messageTypeField: 'MessageType', invalidationTypes: {} };
+      const slot = { slotId: 'native', url, messageTypeField: 'MessageType', invalidationTypes: {}, syncMessageTypes: ['GroupUpdate'] };
       async function mount(name) {
         const ready = Promise.withResolvers();
         const timer = setTimeout(() => ready.reject(Error(name + ' mount timed out while ' + document.visibilityState)), 5000);

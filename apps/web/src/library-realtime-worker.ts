@@ -29,16 +29,20 @@ self.addEventListener('connect', event => {
   if (!connection) return;
   const port = connection;
   let lease: ReturnType<typeof setTimeout>;
+  let stopped = false;
+  function abandon(slotId: string) {
+    groupOwners.delete(slotId);
+    // A vanished or revoked participant may be unable to confirm Leave.
+    // Retire its server session even while other tabs keep the slot open.
+    sockets.reconnect(slotId);
+    relay?.postMessage({ type: 'retire', slotId });
+  }
   function close() {
+    if (stopped) return;
+    stopped = true;
     clearTimeout(lease);
     if (owners.delete(port)) reconcile();
-    for (const [slotId, owner] of groupOwners) if (owner === port) {
-      groupOwners.delete(slotId);
-      // The participant vanished before confirming Leave. Other tabs can keep its socket
-      // alive, so retire it to end the abandoned server session.
-      sockets.reconnect(slotId);
-      relay?.postMessage({ type: 'retire', slotId });
-    }
+    for (const [slotId, owner] of groupOwners) if (owner === port) abandon(slotId);
     port.close();
   }
   function renewLease() {
@@ -49,18 +53,25 @@ self.addEventListener('connect', event => {
   port.addEventListener('close', close);
   port.onmessageerror = close;
   port.onmessage = ({ data }: MessageEvent<RealtimeRequest>) => {
+    if (stopped) return;
     if (data.type === 'close') { close(); return; }
     renewLease();
-    if (data.type === 'slots') {
+    if (data.type === 'ping') {
+      port.postMessage({ type: 'pong', sequence: data.sequence });
+    } else if (data.type === 'slots') {
       const previous = owners.get(port);
       owners.set(port, data.slots);
       reconcile();
+      for (const old of previous ?? []) {
+        if (groupOwners.get(old.slotId) === port && !data.slots.some(slot =>
+          slot.slotId === old.slotId && slot.url === old.url && slot.syncMessageTypes?.length)) abandon(old.slotId);
+      }
       for (const slot of data.slots) if (!previous?.some(entry => entry.slotId === slot.slotId)) {
         if (sockets.isConnected(slot.slotId)) port.postMessage({ type: 'connected', slotId: slot.slotId });
         else relay?.postMessage({ type: 'probe', slotId: slot.slotId });
       }
     } else if (data.type === 'claim') {
-      const granted = !groupOwners.has(data.slotId) && owners.get(port)?.some(slot => slot.slotId === data.slotId);
+      const granted = !groupOwners.has(data.slotId) && owners.get(port)?.some(slot => slot.slotId === data.slotId && slot.syncMessageTypes?.length);
       if (granted) groupOwners.set(data.slotId, port);
       port.postMessage({ type: 'claim', slotId: data.slotId, granted: !!granted });
     } else if (data.type === 'release' && groupOwners.get(data.slotId) === port) {

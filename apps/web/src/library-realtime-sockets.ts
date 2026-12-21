@@ -8,5 +8,7 @@ export type RealtimeRelay = LibraryRealtimeNotice | { type: 'probe'; slotId: str
 export type RealtimeRequest =
   | { type: 'slots'; slots: readonly RealtimeSlot[] }
   | { type: 'claim' | 'release'; slotId: string }
-  | { type: 'ping' | 'close' };
+  | { type: 'ping'; sequence: number }
+  | { type: 'close' };
 export type GroupClaim = { type: 'claim'; slotId: string; granted: boolean };
+export type WorkerReply = LibraryRealtimeNotice | GroupClaim | { type: 'ready' } | { type: 'pong'; sequence: number };

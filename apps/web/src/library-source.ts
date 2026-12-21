@@ -132,7 +132,12 @@ export function openLibrarySource(host?: LibraryHost) {
   function updateRealtime() {
     const revision = ++realtimeRevision;
     void call('realtimeSlots').then(slots => {
-      if (!closing && !closed && revision === realtimeRevision) realtime.replace(slots);
+      if (closing || closed || revision !== realtimeRevision) return;
+      for (const room of rooms) {
+        const current = slots.find(slot => slot.slotId === room.slotId);
+        if (current && !current.syncMessageTypes?.length) void room.disconnect(true);
+      }
+      realtime.replace(slots);
     }).catch(() => undefined);
   }
   updateRealtime();

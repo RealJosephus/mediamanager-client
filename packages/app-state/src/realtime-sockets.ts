@@ -7,9 +7,10 @@ export type LibraryRealtimeNotice =
 
 type DeviceListener = (slotId: string, message: unknown) => void;
 
-function openSocket(slot: RealtimeSlot, signal: AbortSignal, notify: (notice: LibraryRealtimeNotice) => void,
+function openSocket(current: () => RealtimeSlot, signal: AbortSignal, notify: (notice: LibraryRealtimeNotice) => void,
   receive?: DeviceListener): Promise<number> {
   return new Promise(resolve => {
+    const slot = current();
     let socket: WebSocket;
     try { socket = new WebSocket(slot.url); } catch { resolve(0); return; }
     let openedAt: number | undefined;
@@ -33,6 +34,8 @@ function openSocket(slot: RealtimeSlot, signal: AbortSignal, notify: (notice: Li
     }, { once: true });
     socket.addEventListener('message', ({ data }) => {
       if (signal.aborted || typeof data !== 'string' || data.length > 4 * 1024 * 1024) return;
+      // The session can lose receiver or group access without changing its socket URL.
+      const slot = current();
       let message: Record<string, unknown> | null;
       try { message = JSON.parse(data); } catch { return; }
       const type = message?.[slot.messageTypeField];
@@ -95,7 +98,11 @@ export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) =>
   function replace(slots: readonly RealtimeSlot[]) {
     const byId = new Map(slots.map(slot => [slot.slotId, slot]));
     for (const [id, connection] of active) {
-      if (byId.get(id)?.url !== connection.slot.url) remove(id);
+      const next = byId.get(id), previous = connection.slot;
+      if (!next || next.url !== previous.url || next.keepAlive?.requestType !== previous.keepAlive?.requestType
+        || next.keepAlive?.reply !== previous.keepAlive?.reply || next.keepAlive?.timeoutField !== previous.keepAlive?.timeoutField) {
+        remove(id);
+      } else connection.slot = next;
     }
     for (const slot of byId.values()) {
       if (active.has(slot.slotId)) continue;
@@ -104,7 +111,7 @@ export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) =>
       const run = async () => {
         let failures = 0;
         while (!signal.aborted) {
-          const uptime = await openSocket(slot, signal, notice => {
+          const uptime = await openSocket(() => active.get(slot.slotId)?.slot ?? slot, signal, notice => {
             if (notice.type === 'connected') connected.add(slot.slotId);
             if (notice.type === 'disconnected') connected.delete(slot.slotId);
             notify(notice);
