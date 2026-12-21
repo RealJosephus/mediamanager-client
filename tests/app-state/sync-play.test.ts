@@ -198,9 +198,9 @@ test('a confirmed departure survives a lost HTTP response', async () => {
 });
 
 test('a confirmed join survives a dropped response, but a permission denial closes the group', async t => {
-  const joins = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const joins = [Promise.withResolvers<void>(), Promise.withResolvers<void>()] as const;
   let index = 0;
-  const { room, frame, requests, owned } = fixture({ joinSyncGroup() { return joins[index++].promise; } });
+  const { room, frame, requests, owned } = fixture({ joinSyncGroup() { return joins[index++]!.promise; } });
   t.after(() => room.close());
   const joining = room.join(group.groupId);
   await flush();
@@ -223,19 +223,20 @@ test('a confirmed join survives a dropped response, but a permission denial clos
 });
 
 test('socket confirmation is specific to the requested queue even for duplicate and shuffled items', async t => {
-  const sends = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const sends = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()] as const;
   let index = 0;
   const { room, frame } = fixture({ async sendSyncAction(_, action) {
-    if (action.type !== 'ping') await sends[index++].promise;
+    if (action.type !== 'ping') await sends[index++]!.promise;
   } });
   t.after(() => room.close());
   await room.join(group.groupId);
   await frame({ type: 'joined', group });
   const replacement = room.request({ type: 'setQueue', itemIds: ['movie', 'movie', 'extra'], index: 0, position: 0 });
   await flush();
-  const rows = [...queue.entries, { itemId: 'extra', queueId: 'extra-1' }];
-  for (const change of [queue, { ...queue, entries: rows, currentId: rows[1].queueId },
-    { ...queue, shuffled: true, entries: [entry, rows[2], { ...rows[2], queueId: 'extra-2' }] }]) {
+  const extra = { itemId: 'extra', queueId: 'extra-1' };
+  const rows = [...queue.entries, extra];
+  for (const change of [queue, { ...queue, entries: rows, currentId: rows[1]!.queueId },
+    { ...queue, shuffled: true, entries: [entry, extra, { ...extra, queueId: 'extra-2' }] }]) {
     await frame(change);
     assert.equal(room.snapshot().awaiting, 'setQueue');
   }

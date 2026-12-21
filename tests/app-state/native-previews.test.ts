@@ -22,7 +22,7 @@ test('native hovers check the demuxer first and reuse the polled command and its
   t.mock.timers.tick(1); await flush();
   t.mock.timers.tick(32); await flush();
   assert.deepEqual(calls.map(c => c.action), ['cache', 'cache', 'probe', 'probe']);
-  assert.ok(calls.every(c => c.seconds === 135.5 && c.id === calls[0].id));
+  assert.ok(calls.every(c => c.seconds === 135.5 && c.id === calls[0]!.id));
   assert.deepEqual(shown, [image]);
   previews.hover(135.5, value => shown.push(value));
   assert.deepEqual(shown, [image, image]);
