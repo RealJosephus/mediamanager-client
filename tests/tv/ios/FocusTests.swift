@@ -271,6 +271,43 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
+    func testSavingAnHTTPSPhotoRejectsHTMLAndOpensTheDownloadedFile() throws {
+        continueAfterFailure = false
+        let resource = try XCTUnwrap(Bundle(for: FocusTests.self).url(forResource: "tv-cache-port", withExtension: "txt"))
+        let port = try String(contentsOf: resource, encoding: .utf8)
+        let remote = XCUIRemote.shared
+        openLibrary()
+        selectButton("Files")
+        for name in ["Login.png", "Cached.png"] {
+            XCTAssertTrue(focused("Photo 001.png").waitForExistence(timeout: 15), app.debugDescription)
+            selectButton("Add photo")
+            selectButton("Photo address", type: .textField)
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+            app.typeText("https://127.0.0.1:\(port)/\(name)")
+            remote.press(.menu)
+            let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+            XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 8), .completed, app.debugDescription)
+            selectButton("Save photo")
+            if name == "Login.png" {
+                let failed = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "The download failed.")).firstMatch
+                XCTAssertTrue(failed.waitForExistence(timeout: 15), app.debugDescription)
+                selectButton("Cancel")
+            }
+        }
+        XCTAssertTrue(focused("Cached.png").waitForExistence(timeout: 15), app.debugDescription)
+        remote.press(.select)
+        XCTAssertTrue(focused("Back to photos").waitForExistence(timeout: 10), app.debugDescription)
+        _ = try pixel([52, 64, 82], name: "Downloaded PNG")
+        remote.press(.menu)
+        XCTAssertTrue(focused("Cached.png").waitForExistence(timeout: 10), app.debugDescription)
+        selectButton("Manage files")
+        selectButton("Cached[.]png", type: .any)
+        selectButton("Delete")
+        XCTAssertTrue(focused("Photo 001.png").waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["Cached.png"].exists)
+    }
+
+    @MainActor
     func testRemoteNavigatesRecycledPhotosAndRestoresFocus() throws {
         continueAfterFailure = false
         app.launch()

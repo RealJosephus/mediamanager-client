@@ -1,5 +1,5 @@
 import { useDeviceFormats, useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
-import { formatNumber } from '@mediamanager/i18n';
+import { formatMeasurement, formatNumber } from '@mediamanager/i18n';
 import { tvDesignTokens as tv } from '@mediamanager/design-tokens';
 import "./global.css";
 import { FlashList, type ListRenderItemInfo } from "@shopify/flash-list";
@@ -13,8 +13,8 @@ import { TVPhotoLightbox } from "./TVPhotoLightbox";
 import { Action, LibraryHeading } from "./Action";
 import { VideoPlayer, supportsVideo } from "./VideoPlayer";
 import { ServerLibrary } from "./ServerLibrary";
-import { CachedFileExists, cacheMedia, cacheVersion, listMedia, removeCachedMedia } from "./media-cache";
-import { adjacentMedia, televisionStream, type CachedMedia, type CachedVersion, type MediaKind } from "./media-files";
+import { CachedFileExists, cacheMedia, cacheVersion, listMedia, removeCachedMedia, type CacheProgress } from "./media-cache";
+import { adjacentMedia, MediaAddressError, televisionStream, type CachedMedia, type CachedVersion, type MediaKind } from "./media-files";
 
 type Screen = { kind: "library" } | { kind: "server-library" } | { kind: "add" } | { kind: "detail"; item: CachedMedia }
   | { kind: "manage" } | { kind: "confirm"; version: CachedVersion; from: 'manage' | 'library' }
@@ -86,7 +86,10 @@ function Television() {
   const [address, setAddress] = useState("");
   const [error, setError] = useState("");
   const [duplicate, showDuplicate] = useState<CachedMedia>();
-  const [saving, setSaving] = useState(false);
+  const [progress, setProgress] = useState<CacheProgress>();
+  const saving = !!progress;
+  const percent = progress && progress.total > 0 ? Math.min(99, Math.floor(100 * progress.bytes / progress.total)) : undefined;
+  const received = progress ? t('player:cacheSize', { size: formatNumber(progress.bytes, formatLocale) }) : "";
   const returning = useRef<Record<MediaKind, string | null>>({ photo: null, video: null });
   const download = useRef<AbortController | null>(null);
   const refresh = useCallback(() => {
@@ -101,13 +104,18 @@ function Television() {
   useEffect(() => {
     refresh();
     const subscription = AppState.addEventListener("change", state => { if (state === "active") refresh(); });
-    return () => { subscription.remove(); download.current?.abort(); };
+    return () => subscription.remove();
   }, [refresh]);
+  useEffect(() => () => {
+    download.current?.abort();
+    download.current = null;
+  }, []);
 
   const back = useCallback(() => {
     download.current?.abort();
     download.current = null;
-    setSaving(false);
+    setAddress("");
+    setProgress(undefined);
     showDuplicate(undefined);
     setError("");
     setScreen({ kind: screen.kind === 'notices' ? noticesFrom.current : screen.kind === 'confirm' ? screen.from : 'library' });
@@ -157,11 +165,13 @@ function Television() {
     if (download.current) return;
     const transfer = new AbortController();
     download.current = transfer;
-    setSaving(true);
+    setProgress({ bytes: 0, total: -1 });
     showDuplicate(undefined);
     setError("");
     try {
-      const uri = await cacheMedia(address, kind, transfer.signal);
+      const uri = await cacheMedia(address, kind, transfer.signal, value => {
+        if (download.current === transfer) setProgress(value);
+      });
       if (download.current !== transfer || !uri) return;
       returning.current[kind] = uri;
       setAddress("");
@@ -173,9 +183,9 @@ function Television() {
         refresh();
         try { showDuplicate(listMedia(kind).find(item => item.uri === reason.uri)); } catch { setError(t('player:cacheUnavailable')); return; }
       }
-      setError(reason instanceof Error ? reason.message : t('player:downloadFailed'));
+      setError(reason instanceof CachedFileExists || reason instanceof MediaAddressError ? reason.message : t('player:downloadFailed'));
     } finally {
-      if (download.current === transfer) { download.current = null; setSaving(false); }
+      if (download.current === transfer) { download.current = null; setProgress(undefined); }
     }
   };
 
@@ -224,7 +234,9 @@ function Television() {
     {error ? <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">{error}</Text> : null}
     <View className="flex-row flex-wrap gap-4">
       {duplicate && <Action label={t('player:openExisting')} preferred press={() => { open(duplicate); showDuplicate(undefined); }} />}
-      {saving ? <Text className="text-secondary text-lg">{t('player:downloading')}</Text> : <>
+      {saving ? <Text accessibilityRole="progressbar" accessibilityLabel={t('player:downloading')}
+        accessibilityValue={percent === undefined ? { text: received } : { min: 0, max: 100, now: percent }}
+        className="text-secondary text-lg">{t('player:downloading')} {percent === undefined ? '' : formatMeasurement(percent / 100, formatLocale, 0, 'percent') + ' · '}{received}</Text> : <>
         <Action label={t(kind === 'photo' ? 'player:savePhoto' : 'player:saveVideo')} press={save} />
         {kind === "video" && supportsVideo && <Action label={t('home:playStream')} icon="play" press={playStream} />}
       </>}

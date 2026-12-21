@@ -1,6 +1,36 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { adjacentMedia, deviceVideoInput, mediaAddress, mediaLibrary, mediaName, sameCachedFile, televisionStream } from "../../apps/tv/media-files.ts";
+import { adjacentMedia, deviceVideoInput, mediaAddress, mediaLibrary, mediaName, mediaPrefix, sameCachedFile, televisionStream } from "../../apps/tv/media-files.ts";
+
+test("TV cache only publishes media with a recognized prefix and a consistent file length", () => {
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000a00000005a', 'hex');
+  const jpeg = Buffer.from('ffd8ffe000104a46494600010100000100010000', 'hex');
+  for (const header of [png, jpeg]) {
+    assert.ok(mediaPrefix('photo', header, 471));
+    assert.equal(mediaPrefix('video', header, 471), false);
+    assert.equal(mediaPrefix('photo', header, 0), false);
+  }
+  assert.equal(mediaPrefix('photo', png.subarray(0, 20), 20), false);
+  for (const period of [188, 192, 204, 208]) {
+    const blob = Buffer.alloc(512);
+    for (let offset = period === 192 ? 4 : 0; offset < blob.length; offset += period) blob[offset] = 0x47;
+    assert.ok(mediaPrefix('video', blob, 2 ** 34));
+    blob[period === 192 ? 4 : 0] = 0;
+    assert.equal(mediaPrefix('video', blob, 2 ** 34), false);
+  }
+  for (const hex of ['1a45dfa39f4286810142f78101', '524946466400000041564920', '000001ba440004000401000003',
+    '000000186674797069736f6d', '00000008776964650000001c', '000000016d6461740000000100000005']) {
+    const bytes = Buffer.from(hex, 'hex');
+    assert.ok(mediaPrefix('video', bytes, 2 ** 34));
+    assert.equal(mediaPrefix('photo', bytes, 2 ** 34), false);
+  }
+  assert.equal(mediaPrefix('video', Buffer.from('000000016d6461740000000100000005', 'hex'), 2 ** 32), false);
+  for (const body of ['', '<html>Sign in</html>', '{"error":"Expired signature"}', '<?xml version="1.0"?><Error/>', 'GIF89a image data']) {
+    for (const kind of ['photo', 'video'] as const) {
+      assert.equal(mediaPrefix(kind, Buffer.from(body), body.length), false);
+    }
+  }
+});
 
 test("anonymous streams use the native network command while cached movies use the restricted file property", async () => {
   const calls: unknown[][] = [];

@@ -1,6 +1,15 @@
 import { message as t } from '@mediamanager/i18n';
-import { Directory, File, Paths } from "expo-file-system";
-import { mediaAddress, mediaLibrary, mediaName, sameCachedFile, type CachedVersion, type MediaKind } from "./media-files";
+import { requireNativeModule } from 'expo';
+import { randomUUID } from 'expo-crypto';
+import { Directory, File, FileMode, Paths } from "expo-file-system";
+import { mediaAddress, mediaLibrary, mediaName, mediaPrefix, sameCachedFile, type CachedVersion, type MediaKind } from "./media-files";
+
+export type CacheProgress = { bytes: number; total: number };
+type CacheTransfers = {
+  addListener(name: 'onDownloadProgress', callback: (event: CacheProgress & { id: string }) => void): { remove(): void };
+  download(id: string, url: string, photo: boolean): Promise<number>;
+  cancel(id: string): Promise<void>;
+};
 
 export class CachedFileExists extends Error {
   readonly uri: string;
@@ -57,25 +66,40 @@ export function removeCachedMedia(version: CachedVersion) {
   return true;
 }
 
-export async function cacheMedia(address: string, kind: MediaKind, signal: AbortSignal) {
+export async function cacheMedia(address: string, kind: MediaKind, signal: AbortSignal, progress: (value: CacheProgress) => void) {
+  if (signal.aborted) return;
   const { url, name } = mediaAddress(address, kind);
   const dir = directory(kind);
   const target = new File(dir, name);
   if (target.exists) throw new CachedFileExists(target.uri);
   // Only completed downloads are visible. Concurrent moves cannot replace a cached file.
-  const pending = new File(dir, ".download-" + Date.now() + "-" + Math.random().toString(36).slice(2));
+  const id = randomUUID().replaceAll('-', '').toLowerCase();
+  const pending = new File(dir, ".download-" + id);
   const pendingUri = pending.uri;
+  const transfers = requireNativeModule<CacheTransfers>('TVMediaCache');
+  const subscription = transfers.addListener('onDownloadProgress', event => {
+    if (event.id === id && !signal.aborted) progress({ bytes: event.bytes, total: event.total });
+  });
+  const cancel = () => { void transfers.cancel(id).catch(() => {}); };
+  signal.addEventListener('abort', cancel, { once: true });
   activeDownloads.add(pendingUri);
   try {
-    await File.downloadFileAsync(url, pending, { signal });
+    const size = await transfers.download(id, url, kind === 'photo');
     if (signal.aborted) return;
+    if (size !== pending.size || !size) throw new Error('Incomplete transfer');
+    const file = pending.open(FileMode.ReadOnly);
+    try {
+      if (!mediaPrefix(kind, file.readBytesSync(Math.min(size, 512)), size)) throw new Error('Invalid media');
+    } finally { file.close(); }
     if (target.exists) throw new CachedFileExists(target.uri);
-    await pending.move(target);
+    pending.moveSync(target, { overwrite: false });
     return target.uri;
   } finally {
+    signal.removeEventListener('abort', cancel);
+    subscription.remove();
     activeDownloads.delete(pendingUri);
-    // move() updates the File instance to point at its destination.
+    // moveSync() updates the File instance to point at its destination.
     const partial = new File(pendingUri);
-    if (partial.exists) partial.delete();
+    try { if (partial.exists) partial.delete(); } catch { orphanCleaned.delete(kind); }
   }
 }

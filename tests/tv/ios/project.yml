@@ -15,7 +15,15 @@ targets:
   FocusTests:
     type: bundle.ui-testing
     platform: tvOS
-    sources: [FocusTests.swift, ReaderTests.swift, DanmakuTests.swift, RuleFileTests.swift]
+    sources:
+      - FocusTests.swift
+      - ReaderTests.swift
+      - DanmakuTests.swift
+      - RuleFileTests.swift
+      - MediaDownloadTests.swift
+      - ../../../apps/tv/modules/media-player/apple/MediaDownload.swift
+      - path: ../../../.test-output/tvos/tv-cache-port.txt
+        buildPhase: resources
     dependencies:
       - target: TestHost
     settings:

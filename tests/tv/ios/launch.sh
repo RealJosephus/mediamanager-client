@@ -8,7 +8,7 @@ type=$(xcrun simctl list devicetypes -j | jq -er '[.devicetypes[] | select(.name
 device=$(xcrun simctl create "MediaManager Television" "$type" "$runtime")
 xcrun simctl bootstatus "$device" -b
 cleanup() {
-  for pid in "${browser_pid:-}" "${fixture_pid:-}"; do
+  for pid in "${browser_pid:-}" "${fixture_pid:-}" "${cache_pid:-}"; do
     if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   done
   xcrun simctl shutdown "$device" || true
@@ -60,6 +60,17 @@ done
 test -s "$out/network/port"
 library_db="$data/Library/Caches/mediamanager-library.sqlite3"
 node tests/tv/seed-library.mjs "$library_db" "http://127.0.0.1:$(cat "$out/network/port")/library"
+tls=$(mktemp -d "${RUNNER_TEMP:-$TMPDIR}/tv-tls.XXXXXXXX")
+bash tests/tv/ios/cache-certificates.sh "$device" "$tls"
+: > "$out/tv-cache-port.txt"
+node tests/tv/ios/cache-fixture.mjs "$tls" "$out/tv-cache-port.txt" "$data/Library/Caches/mediamanager-photos/Photo 001.png" &
+cache_pid=$!
+for _ in {1..100}; do
+  [[ -s "$out/tv-cache-port.txt" ]] && break
+  kill -0 "$cache_pid"
+  sleep 0.1
+done
+test -s "$out/tv-cache-port.txt"
 xcodegen generate --spec tests/tv/ios/project.yml
 pnpm exec playwright install --only-shell chromium
 rules=$(mktemp -d "$out/rule-files.XXXXXXXX")
