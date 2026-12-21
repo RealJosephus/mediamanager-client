@@ -11,10 +11,20 @@ import { action, adminGuid } from './media-browser-controls.mjs';
 /** @typedef {{ Name: string | null, Url: string, Enabled: boolean }} Repository */
 /** @typedef {{ Id: string, Name: string, Version: string, Status: string, CanUninstall: boolean, selection?: string }} Installed */
 /** @typedef {{
+ * fields: import('./media-browser-admin.mjs').AdminField[],
+ * accepts(id: string, value: unknown): boolean,
+ * }} PackageSettings */
+/** @typedef {{
+ * selection: string,
+ * review: import('./media-browser-admin.mjs').ConfigurationReview,
+ * settings?: PackageSettings,
+ * }} PackageConfiguration */
+/** @typedef {{
  * installations(): Promise<Installed[]>,
  * install(path: string, guid: string, operation: import('../plugin-sdk/src/index.ts').SourceAdminOperation): Promise<boolean>,
  * change(path: string, method: 'DELETE' | 'POST', selection: string): Promise<void>,
- * selection(id: string): Promise<string>
+ * selection(id: string): Promise<string>,
+ * configuration(id: string, locale: string, expected?: unknown): Promise<PackageConfiguration>
  * }} PackageGuard */
 /** @typedef {{ version: string, repositoryName: string, repositoryUrl: string, checksum: string, sourceUrl: string, changelog: string, targetAbi: string }} Release */
 /** @typedef {{ guid: string, name: string, owner: string, description: string, overview: string, versions: Release[] }} Package */

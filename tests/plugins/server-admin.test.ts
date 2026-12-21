@@ -423,6 +423,97 @@ test('a same-version replacement invalidates the settings editor, script grants 
   assert.deepEqual(writes, ['DELETE ' + path + '/1.0.0?installedDigest=' + node.digest + '&enabled=true']);
 });
 
+test('declared settings keep private fields in the source, mask custom credentials and bind edits to the reviewed package', async () => {
+  const options = [{ value: 'blue', label: 'Blue' }, { value: 'green', label: 'Green' }];
+  const declarations = [
+    { id: 'Active', kind: 'switch', label: 'Enabled' },
+    { id: 'Pass', kind: 'secret', label: 'Entry code', description: 'For downloads.', defaultValue: 'untrusted-default' },
+    { id: 'ServerToken', kind: 'text', label: 'Service code' },
+    { id: 'Limit', kind: 'number', label: 'Concurrent operations', min: 1, max: 5, integer: true },
+    { id: 'Note', kind: 'text', label: { 'en-US': 'Details', 'zh-CN': '详情' }, nullable: true, multiline: true },
+    { id: 'Primary', kind: 'select', label: 'Primary palette', options },
+    { id: 'Allowed', kind: 'multiselect', label: 'Allowed palettes', options },
+    { id: 'Rules', kind: 'json', label: 'Overrides', shape: 'array', nullable: true },
+  ];
+  const node = { id: 'example', version: '1.0.0', enabled: true, digest: 'c'.repeat(64), settings: declarations };
+  const path = 'Plugins/' + id + '/Configuration', page = 'plugin:' + id;
+  const stored: Record<string, unknown> = { Active: true, Pass: 'private-original', ServerToken: 'private-service',
+    Limit: 4, Note: null, Primary: 'blue', Allowed: ['blue'], Rules: null, Internal: 'private-internal' };
+  let writes = 0, replace = false, conflict = false;
+  const request = async (url: string, init?: RequestInit) => {
+    if (url === 'Plugins?includeNodeDetails=true') return Response.json([{ Id: id, Name: 'Example', Version: '1.0.0',
+      Status: node.enabled ? 'Active' : 'Disabled', CanUninstall: true, NodePackage: node }]);
+    assert.equal(url, path, 'A declared editor must never fetch an HTML resource');
+    const tag = '"settings,' + writes + '"';
+    if (!init?.method) {
+      if (replace) node.digest = 'b'.repeat(64);
+      return Response.json(stored, { headers: { ETag: tag } });
+    }
+    assert.equal(init.method, 'POST');
+    assert.equal(new Headers(init.headers).get('if-match'), tag);
+    if (conflict) throw Object.assign(new Error('request'), { status: 412 });
+    writes++;
+    const body = JSON.parse(String(init.body));
+    assert.equal(body.Internal, stored.Internal);
+    assert.equal(body.ServerToken, stored.ServerToken);
+    Object.assign(stored, body);
+    return new Response(null, { status: 204 });
+  };
+  const session = adminOperations(request, address, { packages: { guard: packageGuard(request) } });
+  await assert.rejects(session.loadAdminState('html:' + id + ':Editor', 'form'), /forbidden/);
+  const form = await session.loadAdminState(page, 'form', 'zh-CN');
+  assert.ok(validateUiSchema(form.schema).valid);
+  assert.equal(form.document, undefined);
+  assert.equal(form.pages, undefined);
+  assert.doesNotMatch(JSON.stringify(form), /private-|untrusted-default|Internal|cccccc/);
+  const fields = form.schema.sections[0].fields;
+  assert.equal(fields.find(field => field.id === 'Note')?.label, '详情');
+  assert.equal(fields.find(field => field.id === 'Note')?.multiline, true);
+  assert.equal(fields.find(field => field.id === 'Limit')?.step, 1);
+  assert.deepEqual(fields.filter(field => field.kind === 'secret').map(field => field.id), ['Pass', 'ServerToken']);
+  assert.equal(form.values.Pass, '');
+  assert.equal(form.values.Note, '');
+  assert.equal(form.values.Rules, 'null');
+  const save = (changes: Record<string, unknown>) => session.saveAdminState(changes, form.baselineSnapshot);
+  await assert.rejects(save({ Internal: 0 }), /forbidden/);
+  for (const changes of [{ Limit: 0 }, { Limit: 1.5 }, { Limit: 6 }, { Active: 'true' }, { Allowed: ['blue', 'blue'] },
+    { Primary: 'red' }, { Rules: '{}' }, { Rules: 'invalid' }, { Pass: '' }, { Pass: 'code', 'clearSecret:Pass': true }]) {
+    await assert.rejects(save(changes), /invalid-setting/);
+  }
+  assert.equal(writes, 0);
+  stored.Internal = 'private-concurrent';
+  stored.Pass = 'private-rotated';
+  await assert.rejects(save({ 'clearSecret:Pass': true }), /configuration-changed/);
+  conflict = true;
+  await assert.rejects(save({ Note: 'stale' }), /configuration-changed/);
+  conflict = false;
+  const changed = await save({ Active: false, Limit: 5, Note: 'Top\nBottom', Primary: 'green', Allowed: ['green', 'blue'], Rules: '[{"x":true}]' });
+  assert.equal(writes, 1);
+  assert.deepEqual(stored, { Active: false, Limit: 5, Note: 'Top\nBottom', Primary: 'green', Allowed: ['green', 'blue'],
+    Rules: [{ x: true }], Pass: 'private-rotated', ServerToken: 'private-service', Internal: 'private-concurrent' });
+  const replaced = await session.saveAdminState({ Pass: 'private-new', Rules: 'null' }, changed.baselineSnapshot);
+  assert.doesNotMatch(JSON.stringify(replaced), /private-/);
+  assert.equal(stored.Pass, 'private-new');
+  assert.equal(stored.Rules, null);
+  const cleared = await session.saveAdminState({ 'clearSecret:Pass': true }, replaced.baselineSnapshot);
+  assert.equal(stored.Pass, '');
+  assert.ok(!Object.hasOwn(cleared.values, 'clearSecret:Pass'));
+  replace = true;
+  await assert.rejects(session.loadAdminState(page), /configuration-changed/);
+  await assert.rejects(session.saveAdminState({ Limit: 2 }, cleared.baselineSnapshot), /configuration-changed/);
+  replace = false;
+  assert.equal(writes, 3);
+  node.settings = [...declarations, declarations[0]];
+  await assert.rejects(session.loadAdminState(page), /response/);
+  node.settings = [{ id: 'Pass', label: 'Command', kind: 'danger-action' }];
+  await assert.rejects(session.loadAdminState(page), /response/);
+  node.settings = declarations;
+  delete stored.Primary;
+  await assert.rejects(session.loadAdminState(page), /response/);
+  node.enabled = false;
+  assert.ok(!Object.hasOwn((await session.loadAdminState(page)).values, 'Primary'));
+});
+
 test('a selected plugin release cannot change its checksum or silently cross repositories', async () => {
   const release = { version: '1.2.3', checksum: 'a'.repeat(64), sourceUrl: 'https://downloads.example/test.zip',
     repositoryUrl: 'https://repository.example/index.json?flavor=stable&v=1', repositoryName: 'Stable' };

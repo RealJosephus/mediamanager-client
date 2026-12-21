@@ -19,6 +19,7 @@ import { backupAdmin } from './media-browser-backups.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} AdminState */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} AdminField */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} AdminSection */
+/** @typedef {import('./media-browser-packages.mjs').PackageConfiguration} PackageConfiguration */
 /** @typedef {Map<string, Pick<AdminField, 'kind' | 'options' | 'description' | 'statusKey'>>} PolicyControls */
 /** @typedef {{
  * read(id: string, tr: Translate, document?: unknown): Promise<{record: Record<string, unknown>, controls: PolicyControls}>,
@@ -97,6 +98,43 @@ function settingsRecord(value) {
 }
 
 const clearPrefix = 'clearSecret:';
+const credentialName = /(?:password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key)$/i;
+/** @param {AdminField[]} fields @param {Record<string, unknown>} values @param {AdminField} field @param {unknown} value @param {Translate} tr */
+function addCredential(fields, values, field, value, tr) {
+  const { id } = field;
+  fields.push({ id, label: field.label, labelKey: field.labelKey, kind: 'secret',
+    description: [field.description, tr('Leave blank to keep the stored value.')].filter(Boolean).join(' ') });
+  values[id] = '';
+  if (value) {
+    const clear = clearPrefix + id;
+    fields.push({ id: clear, label: tr('Clear stored value'), kind: 'switch', visibleWhen: { fieldId: id, equals: '' } });
+    values[clear] = false;
+  }
+}
+
+/** @param {AdminField[]} controls @param {Record<string, unknown>} record @param {Translate} tr */
+function packageForm(controls, record, tr) {
+  /** @type {AdminField[]} */
+  const fields = [];
+  /** @type {Record<string, unknown>} */
+  const values = {};
+  for (const field of controls) {
+    const value = record[field.id];
+    if (field.kind === 'secret' || field.kind === 'text' && credentialName.test(field.id)) {
+      addCredential(fields, values, field, value, tr);
+    } else {
+      fields.push(field);
+      values[field.id] = field.kind === 'rule-io' ? JSON.stringify(value, null, 2) : value ?? '';
+    }
+  }
+  const editableFields = fields.map(field => field.id);
+  if (!fields.length) {
+    fields.push({ id: 'empty', kind: 'status-card', label: 'Plugin configuration', labelKey: 'server:pluginSettings', statusKey: 'server:noEntries' });
+    values.empty = 'No entries available.';
+  }
+  return { fields, values, editableFields };
+}
+
 /** @param {string} name @param {Record<string, unknown>} record @param {string} prefix @param {Record<string, unknown>} values
  * @param {string | undefined} page @param {Translate} tr @param {PolicyControls} [controls] */
 function settingsSection(name, record, prefix, values, page, tr, controls) {
@@ -112,14 +150,8 @@ function settingsSection(name, record, prefix, values, page, tr, controls) {
     if (control) {
       fields.push({ id, label, labelKey, ...control });
       values[id] = control.kind === 'status-card' ? 'No entries available.' : value;
-    } else if ((value == null || typeof value === 'string') && /(?:password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key)$/i.test(key)) {
-      const clear = clearPrefix + id;
-      fields.push({ id, label, labelKey, kind: 'secret', description: tr('Leave blank to keep the stored value.') });
-      values[id] = '';
-      if (value) {
-        fields.push({ id: clear, label: tr('Clear stored value'), kind: 'switch', visibleWhen: { fieldId: id, equals: '' } });
-        values[clear] = false;
-      }
+    } else if ((value == null || typeof value === 'string') && credentialName.test(key)) {
+      addCredential(fields, values, { id, label, labelKey, kind: 'secret' }, value, tr);
     } else if (page === 'Branding' && (key === 'LoginDisclaimer' || key === 'CustomCss')) {
       if (value != null && typeof value !== 'string') throw new Error('response');
       fields.push({ id, label, labelKey, kind: 'text', multiline: true });
@@ -164,8 +196,8 @@ function settingsSection(name, record, prefix, values, page, tr, controls) {
   return { id: prefix || 'settings', title: name, fields };
 }
 
-/** @param {AdminField} field @param {unknown} value @param {unknown} before */
-function settingValue(field, value, before) {
+/** @param {AdminField} field @param {unknown} value @param {unknown} before @param {PackageConfiguration['settings']} [settings] */
+function settingValue(field, value, before, settings) {
   if (field.id === 'policy.EnableLyricManagement' && field.kind === 'select') {
     if (value !== 'allow' && value !== 'deny') throw new Error('lyric-permission-required');
     return value === 'allow';
@@ -173,8 +205,10 @@ function settingValue(field, value, before) {
   if (field.kind === 'rule-io' && typeof value === 'string') {
     let parsed;
     try { parsed = JSON.parse(value); } catch { throw new Error('invalid-setting'); }
-    if (before === null || (parsed !== null && typeof parsed === 'object' && Array.isArray(parsed) === Array.isArray(before))) return parsed;
+    if (settings ? settings.accepts(field.id, parsed)
+      : before === null || (parsed !== null && typeof parsed === 'object' && Array.isArray(parsed) === Array.isArray(before))) return parsed;
   }
+  if (settings && !settings.accepts(field.id, value)) throw new Error('invalid-setting');
   if (field.kind === 'key-value-table' && value && typeof value === 'object' && !Array.isArray(value)
     && Object.entries(value).every(([key, item]) => key.trim() && typeof item === 'string')) return value;
   if (field.kind === 'multiselect' && Array.isArray(value) && new Set(value).size === value.length
@@ -350,8 +384,9 @@ export function adminOperations(request, root, options = {}) {
     return request(resource, { method: 'POST', body: writeConfiguration(resource, body), timeoutMs });
   }
 
-  /** @param {string} page @param {'form'} [presentation] @param {ConfigurationReview} [review] @returns {Promise<AdminState>} */
-  async function loadPage(page, presentation, review) {
+  /** @param {string} page @param {'form'} [presentation] @param {ConfigurationReview} [review]
+   * @param {PackageConfiguration} [selected] @returns {Promise<AdminState>} */
+  async function loadPage(page, presentation, review, selected) {
     const configuration = configurationPages.get(page);
     if (systemPage(page)) return system.load(page);
     if (page === 'logs' || page.startsWith('log:')) return logs.load(page);
@@ -378,10 +413,17 @@ export function adminOperations(request, root, options = {}) {
     if (page.startsWith('plugin:') || page.startsWith('html:')) {
       const [type, id, name] = page.split(':');
       if (!id || !adminGuid.test(id) || page !== [type, id, ...(name ? [name] : [])].join(':')) throw new Error('forbidden');
+      const current = selected ?? await packages?.guard?.configuration(id, locale);
+      const checked = current?.review ?? review;
+      const record = settingsRecord(checked ? checked.document : await get('Plugins/' + id + '/Configuration'));
+      const snapshot = { page, record, selection: current?.selection };
+      if (current?.settings) {
+        if (type !== 'plugin' || name) throw new Error('forbidden');
+        const { fields, values, editableFields } = packageForm(current.settings.fields, record, tr);
+        const section = { id: 'settings', title: 'Plugin configuration', titleKey: 'server:pluginSettings', fields };
+        return { schema: { version: 1, sections: [section] }, values, editableFields, baselineSnapshot: snapshot };
+      }
       const owned = await pageResources(id);
-      const record = settingsRecord(review ? review.document : await get('Plugins/' + id + '/Configuration'));
-      const selection = await packages?.guard?.selection(id);
-      const snapshot = { page, record, selection };
       if (type === 'html') {
         const resource = owned.find(entry => encodeURIComponent(entry.Name) === name && !/\.(?:m?js|css)$/i.test(entry.Name));
         if (!resource) throw new Error('forbidden');
@@ -540,8 +582,10 @@ export function adminOperations(request, root, options = {}) {
     const resource = configurationPages.has(page) ? configurationPath(page)
       : id && adminGuid.test(id) && type === 'user' ? 'Users/' + id
       : id && adminGuid.test(id) && (type === 'plugin' || type === 'html') ? 'Plugins/' + id + '/Configuration' : undefined;
-    const review = resource ? await options.reviewConfiguration?.(resource) : libraries.owns(page) ? await libraries.review() : undefined;
-    const latest = await loadPage(page, presentation, review);
+    const selected = resource && (type === 'plugin' || type === 'html')
+      ? await packages?.guard?.configuration(id, locale, baseline.selection) : undefined;
+    const review = selected?.review ?? (resource ? await options.reviewConfiguration?.(resource) : libraries.owns(page) ? await libraries.review() : undefined);
+    const latest = await loadPage(page, presentation, review, selected);
     const record = settingsRecord(latest.baselineSnapshot.record);
     const keys = Object.keys(changes);
     if (!keys.length) return latest;
@@ -591,7 +635,7 @@ export function adminOperations(request, root, options = {}) {
         target[key] = '';
       } else {
         if (field.kind === 'secret' && slot(page) && (changes[id] === '' || Object.hasOwn(changes, clearPrefix + id))) throw new Error('invalid-setting');
-        target[key] = settingValue(field, changes[field.id], before[key]);
+        target[key] = settingValue(field, changes[field.id], before[key], selected?.settings);
       }
     }
     if (user) await (review?.write ?? request)('Users/' + id + '/' + part, { method: 'POST', body: JSON.stringify(target) });

@@ -615,6 +615,9 @@ test('administrator API keys create backups through the native route and surface
   const token = 'isolated-admin-key';
   const accountId = 'c'.repeat(32);
   const pluginId = 'd'.repeat(32);
+  const declaredId = 'b'.repeat(32);
+  let declaredConfiguration = { Access: 'stored-access-code', Retained: 'internal-marker', Fetch: false, Limit: 2 };
+  let declaredWrites = 0;
   const installing = Promise.withResolvers(), cancelled = Promise.withResolvers();
   let installationId;
   let pluginConfiguration = { title: 'First title', preserve: 1 };
@@ -662,10 +665,31 @@ test('administrator API keys create backups through the native route and surface
         version: '1.0.0', checksum: 'a'.repeat(64), repositoryUrl: 'https://repository.example/index.json',
       }] }]);
       case '/Auth/Keys': return json(200, { Items: [{ AppName: 'Kitchen receiver', AccessToken: 'receiver-private-key' }] });
-      case '/Plugins': return json(200, [{ Id: pluginId, Name: 'Example plugin' }]);
+      case '/Plugins': return json(200, [{ Id: pluginId, Name: 'Example plugin' }, { Id: declaredId, Name: 'Artwork service' }]);
       case '/Plugins?includeNodeDetails=true': return json(200, [{ Id: pluginId, Name: 'Example plugin',
-        NodePackage: { id: 'example', version: '1.0.0', enabled: true, digest: 'a'.repeat(64) } }]);
+        NodePackage: { id: 'example', version: '1.0.0', enabled: true, digest: 'a'.repeat(64) } },
+      { Id: declaredId, Name: 'Artwork service', Status: 'Active',
+        NodePackage: { id: 'artwork', version: '1.0.0', enabled: true, digest: 'b'.repeat(64), settings: [
+          { id: 'Access', label: 'Access code', kind: 'secret' },
+          { id: 'Fetch', label: 'Download missing artwork', kind: 'switch' },
+          { id: 'Limit', label: 'Download limit', kind: 'number', integer: true, min: 1, max: 4 },
+        ] } }]);
+      case '/Plugins/' + declaredId + '/Configuration': {
+        const tag = '"artwork,' + declaredWrites + '"';
+        if (req.method === 'GET') {
+          res.setHeader('ETag', tag);
+          return json(200, declaredConfiguration);
+        }
+        assert.equal(req.method, 'POST');
+        assert.equal(req.headers['if-match'], tag);
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        declaredConfiguration = JSON.parse(Buffer.concat(chunks).toString());
+        declaredWrites++;
+        return res.writeHead(204).end();
+      }
       case '/web/ConfigurationPages': return json(200, [
+        { PluginId: declaredId, Name: 'OldEditor', DisplayName: 'Legacy artwork form' },
         { PluginId: pluginId, Name: 'Example', DisplayName: 'Example editor' },
         { PluginId: pluginId, Name: 'Example.js', DisplayName: 'Controller' },
         { PluginId: pluginId, Name: 'Form.mjs', DisplayName: 'Module controller' },
@@ -850,6 +874,28 @@ test('administrator API keys create backups through the native route and surface
   await adminButton('Cancel').click();
   await page.getByRole('alert').filter({ hasText: 'Installation cancelled.' }).waitFor();
   await adminButton('Back to Install or update plugins').click();
+  await adminButton('Back to Server plugins').click();
+  await adminButton('Artwork service').click();
+  const download = page.getByRole('switch', { name: 'Download missing artwork' });
+  await download.waitFor();
+  const code = page.locator('.admin-panel input[type=password]');
+  assert.equal(await code.inputValue(), '');
+  assert.equal(await adminButton('Legacy artwork form').count(), 0);
+  assert.equal(await page.locator('.admin-panel iframe').count(), 0);
+  assert.doesNotMatch(await page.locator('.admin-panel').innerHTML(), /stored-access-code|internal-marker/);
+  await download.click();
+  await code.fill('new-access-code');
+  await adminButton('Back to Server plugins').click();
+  await guard.waitFor();
+  assert.doesNotMatch(await guard.textContent(), /new-access-code|stored-access-code/);
+  await guard.getByRole('button', { name: 'Apply changes' }).click();
+  await adminButton('Artwork service').waitFor();
+  assert.equal(declaredWrites, 1);
+  assert.deepEqual(declaredConfiguration, { Access: 'new-access-code', Retained: 'internal-marker', Fetch: true, Limit: 2 });
+  await adminButton('Artwork service').click();
+  await download.waitFor();
+  assert.equal(await download.getAttribute('aria-checked'), 'true');
+  assert.equal(await code.inputValue(), '');
   await adminButton('Back to Server plugins').click();
   await page.getByRole('button', { name: 'Example plugin' }).click();
   await page.getByRole('button', { name: 'Example editor' }).click();

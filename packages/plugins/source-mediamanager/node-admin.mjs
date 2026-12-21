@@ -1,5 +1,7 @@
 // @ts-check
 import { action, adminGuid } from '../media-browser-controls.mjs';
+import { configurationEditor } from './configuration-admin.mjs';
+import { packageSettings } from './node-settings.mjs';
 
 /** @typedef {{id: string, version: string, digest: string}} Package */
 /** @typedef {Package & {name: string, guid: string, enabled: boolean}} Installed */
@@ -36,7 +38,7 @@ async function installedPackages(request) {
     slugs.add(pkg.id);
     guids.add(row.Id);
     return { id: pkg.id, version: pkg.version, digest: pkg.digest, enabled: pkg.enabled, name: row.Name, guid: row.Id,
-      versionNumber: row.Version, status: row.Status, uninstallable: row.CanUninstall === true };
+      versionNumber: row.Version, status: row.Status, uninstallable: row.CanUninstall === true, settings: pkg.settings };
   });
 }
 
@@ -49,6 +51,13 @@ function selection(digest, enabled) {
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request
  * @returns {import('../media-browser-packages.mjs').PackageGuard} */
 export function packageGuard(request) {
+  /** @param {string} id */
+  async function installed(id) {
+    const guid = id.replaceAll('-', '').toLowerCase();
+    const row = (await installedPackages(request)).find(item => item.guid.replaceAll('-', '').toLowerCase() === guid);
+    if (!row) throw new Error('configuration-changed');
+    return row;
+  }
   /** @param {string} path @param {'DELETE' | 'POST'} method @param {Record<string, unknown>} [values] */
   async function write(path, method, values) {
     try { await request(path, { method, ...(values && { body: JSON.stringify(values) }), timeoutMs: 120_000 }); }
@@ -102,10 +111,20 @@ export function packageGuard(request) {
     },
     change(path, method, selected) { return write(path + '?' + selected, method); },
     async selection(id) {
-      const guid = id.replaceAll('-', '').toLowerCase();
-      const row = (await installedPackages(request)).find(item => item.guid.replaceAll('-', '').toLowerCase() === guid);
-      if (!row) throw new Error('configuration-changed');
+      const row = await installed(id);
       return selection(row.digest, row.enabled);
+    },
+    async configuration(id, locale, expected) {
+      const row = await installed(id);
+      const selected = selection(row.digest, row.enabled);
+      if (expected !== undefined && expected !== selected) throw new Error('configuration-changed');
+      const review = await configurationEditor(request)('Plugins/' + id + '/Configuration');
+      // Only interpret the response using declarations from the same package.
+      // This also protects legacy HTML forms during a same-version upgrade.
+      if (!matches(row, await installed(id))) throw new Error('configuration-changed');
+      return { selection: selected, review, ...(row.settings !== undefined && {
+        settings: packageSettings(row.settings, review.document, row.enabled && row.status === 'Active', locale),
+      }) };
     },
   };
 }
