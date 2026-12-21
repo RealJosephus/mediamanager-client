@@ -3398,9 +3398,10 @@ test('opens local media online and offline and loads the prepared engine only fo
     await page.waitForFunction(() => document.querySelector('video').textTracks[0]?.activeCues?.[0]?.text === 'Opening caption');
     const delay = group.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
     await delay.fill('16000');
+    await page.waitForFunction(() => document.querySelector('video').textTracks[0].cues[0].startTime === 16);
     await page.waitForFunction(() => {
-      const track = document.querySelector('video').textTracks[0];
-      return track.cues[0].startTime === 16 && !track.activeCues.length;
+      const video = document.querySelector('video');
+      return video.currentTime < 16 && !video.textTracks[0].activeCues.length;
     });
     await delay.fill('-800');
     await page.waitForFunction(() => {
@@ -3450,7 +3451,16 @@ test('opens local media online and offline and loads the prepared engine only fo
   assert.equal(await page.evaluate(url => fetch(url).then(() => true, () => false), captionBlob), false);
   await openPanel(page, 'tracks');
   await chooseTrack(page.getByRole('group', { name: 'Audio source' }), 'Original audio');
-  await start(); await checkCaption(); await stop();
+  await start();
+  // The original audio may resume near the end of the 18-second sample.
+  // Also exercise retiming on a paused frame, with no timeupdates to help.
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.getByRole('slider', { name: 'Seek' }).press('Home');
+  await page.waitForFunction(() => {
+    const video = document.querySelector('video');
+    return video.paused && !video.seeking && video.currentTime < 0.1;
+  });
+  await checkCaption(); await stop();
   const secondFolder = join(work, 'Software folder');
   await mkdir(secondFolder);
   await copyFile(remux, join(secondFolder, 'Closing.mkv'));
