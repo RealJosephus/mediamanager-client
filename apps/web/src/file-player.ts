@@ -428,18 +428,21 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   if (shaderSignal.aborted) stopFilters();
   else shaderSignal.addEventListener('abort', stopFilters, { once: true, signal: filterLife.signal });
   function cuePreview(player?: EnginePlayer): MatroskaPreviewSource | undefined {
-    if (!media.cuePreviewUrl || !player) return;
+    if (!player || !collectCues) return;
     const selected = player.getSelectedVideoStreamId();
     const index = player.getStreams().find(stream => stream.id === selected)?.matroskaPreview;
-    if (index) return { url: media.cuePreviewUrl, index, signal,
+    if (!index) return;
+    if (file && file.size === index.fileSize) return { file, index, signal, bufferedCue: player.bufferedCue.bind(player) };
+    if (media.cuePreviewUrl) return { url: media.cuePreviewUrl, index, signal,
       trackClock: media.cluster?.trackClock,
-      bufferedRange: media.cluster?.bufferedRange, previewRange: media.cluster?.previewRange,
+      bufferedRange: media.cluster?.bufferedRange ?? direct?.bufferedRange, previewRange: media.cluster?.previewRange,
       bufferedCue: player.bufferedCue.bind(player) };
   }
   let direct: Awaited<ReturnType<typeof openDirectMatroska>>;
   const decoderInput = (Engine: EngineConstructor) => Engine.IOLoader?.CustomIOLoader
     ? (media.cluster ?? direct)?.createLoader(Engine.IOLoader.CustomIOLoader) ?? input : input;
   const file = typeof input === 'string' ? undefined : input;
+  const collectCues = Boolean(media.cuePreviewUrl || file && matroska) && typeof VideoDecoder === 'function';
   const format = media.isHls || media.extension === 'm3u8' ? 'HLS' : media.extension === 'mpd' ? 'DASH'
     : media.extension?.toUpperCase() ?? 'AV';
   const serverPipeline = media.playMethod === 'DirectStream' ? t('player:serverDirectStream', { format })
@@ -480,7 +483,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     const player = new Engine({ container: host, wasmBaseUrl: engineBase.href.replace(/\/$/, ''), checkUseMSE, ...software });
     try {
       await waitForMedia(player.load(decoderInput(Engine), { ...loadOptions,
-        formatOptions: { deferFontAttachments: true, collectCuePreviews: Boolean(media.cuePreviewUrl) }, externalSubtitles }), signal);
+        formatOptions: { deferFontAttachments: true, collectCuePreviews: collectCues }, externalSubtitles }), signal);
       signal.throwIfAborted();
       return { host, player };
     } catch (error) {

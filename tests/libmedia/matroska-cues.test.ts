@@ -900,6 +900,8 @@ test('motion inside a cue shares one local read, one range and the original dead
   const dispatch = timers.get(time)!;
   timers.delete(time);
   dispatch();
+  await Promise.resolve();
+  assert.equal(reads, 2);
   time = 500;
   scheduler.hover(4);
   assert.equal(signals.length, 1);
@@ -912,6 +914,36 @@ test('motion inside a cue shares one local read, one range and the original dead
   assert.equal(timers.size, 0);
   assert.equal(scheduler.getRequestCount(), 1);
   scheduler.close();
+});
+
+test('a packet reaching the decoder during the hover delay avoids a second transfer', async () => {
+  for (const result of ['frame', null] as const) {
+    let time = 0, reads = 0;
+    const timers = new Map<number, () => void>();
+    const delivered: string[] = [];
+    const scheduler = createCuesThumbnailScheduler<string>({
+      cues: [{ timeSeconds: 0, trackNumber: 1, clusterOffset: 500 }], fileSize: 1_000_000,
+      now: () => time,
+      schedule(fn, delay) { const due = time + delay; timers.set(due, fn); return due; },
+      cancelSchedule(id) { timers.delete(Number(id)); },
+      async readBuffered() { return ++reads === 1 ? undefined : result; },
+      async fetchRange() { throw new Error('Already buffered'); },
+      onFrame(_, frame) { delivered.push(frame); },
+    });
+    scheduler.hover(1);
+    await Promise.resolve();
+    time = 220;
+    const dispatch = timers.get(time)!;
+    timers.delete(time);
+    dispatch();
+    await Promise.resolve();
+    assert.equal(reads, 2);
+    assert.deepEqual(delivered, result ? [result] : []);
+    assert.equal(scheduler.getRequestCount(), 0);
+    assert.equal(scheduler.isCircuitBroken(), false);
+    assert.equal(timers.size, 0);
+    scheduler.close();
+  }
 });
 
 test('moving to a different cue in the same cluster discards a late buffered frame', async () => {

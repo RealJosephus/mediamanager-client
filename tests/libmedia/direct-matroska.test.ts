@@ -35,6 +35,42 @@ function network(size = length, seekable = true) {
   return { Input, ranges, reads, live };
 }
 
+test('direct previews take immutable contiguous bytes without moving the playback cursor or reading ahead', async t => {
+  const { Input, ranges, reads } = network();
+  const source = await openDirectMatroska(url, Input, t.signal);
+  assert.ok(source);
+  const decoder = source.createLoader(class {});
+  const readAt = async (position: number) => {
+    await decoder.seek(BigInt(position));
+    const sample = new Uint8Array(8);
+    assert.equal(await decoder.read(sample), 8);
+    assert.equal(sample[0], position % 251);
+  };
+  assert.equal(source.bufferedRange(0, 7), undefined);
+  // Start the right window first, then seek back to fill its left neighbor.
+  await readAt(5 * MiB);
+  await readAt(5 * MiB - 16_384);
+  await readAt(5 * MiB);
+  const count = reads.length;
+  const snapshot = source.bufferedRange(5 * MiB - 123, 5 * MiB + 4095);
+  assert.ok(snapshot);
+  assert.equal(snapshot.length, 123 + 4096);
+  for (let i = 0; i < snapshot.length; ++i) assert.equal(snapshot[i], (5 * MiB - 123 + i) % 251);
+  snapshot.fill(0);
+  assert.equal(source.bufferedRange(5 * MiB, 5 * MiB)![0], 5 * MiB % 251);
+  assert.equal(source.bufferedRange(5 * MiB - 1, 5 * MiB + 256 * 1024)?.length, 16_385);
+  assert.equal(source.bufferedRange(5 * MiB + 16_384, 5 * MiB + 256 * 1024), undefined);
+  for (const [start, end] of [[-1, 1], [1, 0], [1.5, 2], [0, NaN], [5 * MiB, 5 * MiB + 512 * 1024],
+    [length, length]] as const) assert.equal(source.bufferedRange(start, end), undefined);
+  const next = new Uint8Array(2);
+  assert.equal(await decoder.read(next), 2);
+  assert.equal(next[0], (5 * MiB + 8) % 251);
+  assert.equal(reads.length, count);
+  assert.equal(ranges.length, 3);
+  source.close();
+  assert.equal(source.bufferedRange(5 * MiB, 5 * MiB), undefined);
+});
+
 test('direct MKV shares the header, end index and resume range between independent decoders', async t => {
   const { Input, ranges, reads, live } = network();
   const source = await openDirectMatroska(url, Input, t.signal);

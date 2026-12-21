@@ -540,39 +540,50 @@ export function createCuesThumbnailScheduler<TFrame>(options: CuesThumbnailSched
       cache.set(key, frame);
       if (frame !== null) options.onFrame(key, frame, pending.target);
     }
+    async function request() {
+      try {
+        if (signal.aborted || !canFetch()) return;
+        pending.fetching = true;
+        lastRequest = now();
+        requestCount++;
+        deadline = schedule(() => { tripped = true; controller.abort(); done(); }, maxLatencyMs);
+        const result = await options.fetchRange(range, signal);
+        if (signal.aborted) return;
+        if (result.status !== 206 || now() - lastRequest > maxLatencyMs) { tripped = true; return; }
+        deliver(result.frame);
+      } catch {
+        if (!signal.aborted) tripped = true;
+      } finally { done(); }
+    }
     function remote() {
       if (signal.aborted || !canFetch()) { done(); return; }
-      timer = schedule(async () => {
+      timer = schedule(() => {
         timer = undefined;
-        try {
-          if (signal.aborted || !canFetch()) return;
-          pending.fetching = true;
-          lastRequest = now();
-          requestCount++;
-          deadline = schedule(() => { tripped = true; controller.abort(); done(); }, maxLatencyMs);
-          const result = await options.fetchRange(range, signal);
-          if (signal.aborted) return;
-          if (result.status !== 206 || now() - lastRequest > maxLatencyMs) { tripped = true; return; }
-          deliver(result.frame);
-        } catch {
-          if (!signal.aborted) tripped = true;
-        } finally { done(); }
+        if (signal.aborted) return;
+        // The demuxer can reach this Cluster while the pointer settles.
+        const due = pending.dispatchAfter;
+        void local(() => {
+          if (pending.dispatchAfter > due && now() < pending.dispatchAfter) remote();
+          else void request();
+        });
       }, Math.max(0, pending.dispatchAfter - now()));
     }
-    // A cached packet never waits behind the remote debounce or its rate limiter.
-    if (!options.readBuffered) remote();
-    else {
+    async function local(miss: () => void) {
+      if (!options.readBuffered) { miss(); return; }
       deadline = schedule(() => { controller.abort(); done(); }, maxLatencyMs);
-      void options.readBuffered(range, signal).then(frame => {
+      try {
+        const frame = await options.readBuffered(range, signal);
         if (signal.aborted) return;
         if (deadline !== undefined) cancelSchedule(deadline);
         deadline = undefined;
-        if (frame === undefined) { remote(); return; }
+        if (frame === undefined) { miss(); return; }
         // A null packet means this cluster is cached but has no decodable frame.
         if (frame !== null) deliver(frame);
         done();
-      }).catch(done);
+      } catch { done(); }
     }
+    // A cached packet never waits behind the remote debounce or its rate limiter.
+    void local(remote);
     return undefined;
   }
 

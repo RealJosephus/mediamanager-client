@@ -9,15 +9,32 @@ export interface MatroskaPreviewIndex {
   config: VideoDecoderConfig;
 }
 
-export interface MatroskaPreviewSource {
+export type MatroskaPreviewSource = {
   index: MatroskaPreviewIndex;
   trackClock?(track: number): TrackClock | undefined;
-  url: string;
   signal: AbortSignal;
   bufferedRange?(start: number, end: number): Uint8Array<ArrayBuffer> | undefined;
   previewRange?(start: number, end: number, signal: AbortSignal): Promise<{ status: number; bytes: Uint8Array<ArrayBuffer> }>;
   bufferedCue(seconds: number, clusterOffset: number, length: number):
     Promise<{ packet: Uint8Array<ArrayBuffer> } | { cluster: Uint8Array<ArrayBuffer> } | 'buffered' | undefined>;
+} & ({ file: File; url?: never } | { file?: never; url: string });
+
+function localCluster(file: File, start: number, end: number, signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 ||
+      end < start || end >= file.size || end - start >= 512 * 1024) return;
+  const reader = new FileReader();
+  const abort = () => reader.abort();
+  signal.addEventListener('abort', abort, { once: true });
+  return new Promise<Uint8Array<ArrayBuffer> | undefined>((resolve, reject) => {
+    reader.onload = () => {
+      const bytes = reader.result;
+      resolve(bytes instanceof ArrayBuffer && bytes.byteLength === end - start + 1 ? new Uint8Array(bytes) : undefined);
+    };
+    reader.onabort = () => reject(signal.reason);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(file.slice(start, end + 1));
+  }).finally(() => signal.removeEventListener('abort', abort));
 }
 
 async function decodeKeyframe(config: VideoDecoderConfig, data: Uint8Array<ArrayBuffer>, seconds: number, signal: AbortSignal) {
@@ -56,6 +73,7 @@ export function watchMatroskaPreviews(source: MatroskaPreviewSource, isBuffered:
   const clock = source.trackClock?.(index.trackNumber);
   let supported: Promise<boolean> | undefined;
   async function readRange(start: number, end: number, signal: AbortSignal) {
+    if (source.file) throw new Error('Local previews do not use the network');
     if (source.previewRange) return source.previewRange(start, end, signal);
     const response = await fetch(source.url, {
       headers: { Range: 'bytes=' + start + '-' + end },
@@ -65,7 +83,7 @@ export function watchMatroskaPreviews(source: MatroskaPreviewSource, isBuffered:
     return { status: response.status, bytes };
   }
   const scheduler = createCuesThumbnailScheduler<string>({
-    cues: index.cues, fileSize: index.fileSize, isBuffered,
+    cues: index.cues, fileSize: index.fileSize, isBuffered: source.file ? () => true : isBuffered,
     async readBuffered(range, signal) {
       supported ??= VideoDecoder.isConfigSupported(index.config).then(result => result.supported === true, () => false);
       if (!await supported || signal.aborted) return null;
@@ -78,8 +96,9 @@ export function watchMatroskaPreviews(source: MatroskaPreviewSource, isBuffered:
       }
       // The demuxer's read-ahead may end inside the block. The playback
       // loader can already hold the complete Cluster in its window cache.
-      const bytes = source.bufferedRange?.(range.start, range.end);
-      if (!bytes) return local ? null : undefined;
+      const bytes = source.file ? await localCluster(source.file, range.start, range.end, signal)
+        : source.bufferedRange?.(range.start, range.end);
+      if (signal.aborted || !bytes) return source.file || local ? null : undefined;
       const packet = matroskaCuePacket(bytes, range, index.trackNumber, index.timestampScaleNs, clock);
       return packet ? decodeKeyframe(index.config, packet, range.timeSeconds, signal) : null;
     },

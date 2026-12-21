@@ -62,6 +62,9 @@ export async function openDirectMatroska(url: string, FetchInput: FetchInputCons
     }
     return {
       close,
+      start,
+      get end() { return window.end; },
+      bytes,
       get pending() { return pending; },
       contains(position: number) {
         // A far forward seek must not download the unused part of a segment.
@@ -125,5 +128,26 @@ export async function openDirectMatroska(url: string, FetchInput: FetchInputCons
       return part.read(position, cursor);
     }
   }
-  return { createLoader: (Base: new () => object) => createMatroskaLoader(Base, size, signal, readWindow), close };
+  // Capture only the contiguous prefix already read by the movie. A partial
+  // Cluster may contain the entire keyframe. Never advance an input, expose
+  // unwritten bytes, or evict a decoder window on behalf of the timeline.
+  function bufferedRange(start: number, end: number) {
+    if (signal.aborted || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+      start < 0 || end < start || end >= size || end - start >= 512 * 1024) return;
+    let position = start;
+    let result: Uint8Array<ArrayBuffer> | undefined;
+    while (position <= end) {
+      let next: ReturnType<typeof segment> | undefined;
+      for (const part of segments) {
+        if (part.start <= position && part.end > position && (!next || part.end > next.end)) next = part;
+      }
+      if (!next) break;
+      const limit = Math.min(end + 1, next.end);
+      result ??= new Uint8Array(end - start + 1);
+      result.set(next.bytes.subarray(position - next.start, limit - next.start), position - start);
+      position = limit;
+    }
+    return result?.subarray(0, position - start);
+  }
+  return { createLoader: (Base: new () => object) => createMatroskaLoader(Base, size, signal, readWindow), bufferedRange, close };
 }

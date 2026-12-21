@@ -1536,6 +1536,68 @@ test('native web video orientation follows the active video even before a DOM fu
   assert.equal((await media.inspect('film')).orientation, undefined);
 });
 
+test('previews distant local Matroska keyframes offline without moving the paused movie', { timeout: 60000 }, async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US' });
+  const directory = await mkdtemp(join(tmpdir(), 'mm-local-cues-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const movie = join(directory, 'Rehearsal.mkv');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i',
+    "color=red:s=160x90:r=8,drawbox=w=iw:h=ih:color=blue:t=fill:enable='gte(t,90)'",
+    '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono', '-c:a', 'flac',
+    '-t', '180', '-c:v', 'libx264', '-profile:v', 'baseline', '-threads', '1', '-g', '8', '-sc_threshold', '0',
+    '-b:v', '500k', '-minrate', '500k', '-maxrate', '500k', '-bufsize', '500k', '-x264-params', 'nal-hrd=cbr', movie]);
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.getByLabel('Media files').setInputFiles(movie);
+  await button('Start playback').click();
+  await page.waitForFunction(() => document.querySelector('.surface video')?.currentTime > 0);
+  await button('Pause').press('Enter');
+  await button('Play').waitFor();
+  const video = page.locator('.surface video');
+  const paused = await video.evaluate(video => {
+    window.seeks = 0;
+    video.addEventListener('seeking', () => ++window.seeks);
+    window.localSlices = [];
+    const slice = File.prototype.slice;
+    File.prototype.slice = function (start, end, ...args) {
+      if (this.name === 'Rehearsal.mkv') window.localSlices.push([start, end]);
+      return slice.call(this, start, end, ...args);
+    };
+    return video.currentTime;
+  });
+  const probes = [];
+  page.on('request', request => { if (request.headers().range) probes.push(request.url()); });
+  await page.context().setOffline(true);
+  const box = await page.getByRole('slider', { name: 'Seek', exact: true }).boundingBox();
+  async function hover() {
+    await page.mouse.move(box.x + box.width * 0.8, box.y + box.height / 2);
+    await page.waitForFunction(() => {
+      const image = document.querySelector('.seek-preview img');
+      if (!image?.complete || image.naturalWidth !== 160) return false;
+      const context = document.createElement('canvas').getContext('2d');
+      context.drawImage(image, 0, 0, 1, 1);
+      const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+      return b > 175 && r < 50 && g < 50;
+    });
+  }
+  await hover();
+  const slices = await page.evaluate(() => window.localSlices.filter(([start]) => start > 8 * 1024 * 1024));
+  assert.equal(slices.length, 1);
+  assert.ok(slices[0][1] - slices[0][0] <= 512 * 1024);
+  await page.mouse.move(0, 0);
+  await page.locator('.seek-preview').waitFor({ state: 'detached' });
+  await hover();
+  assert.equal(await page.evaluate(() => window.localSlices.filter(([start]) => start > 8 * 1024 * 1024).length), 1);
+  assert.deepEqual(probes, []);
+  assert.equal(await video.evaluate(v => v.currentTime), paused);
+  assert.equal(await page.evaluate(() => window.seeks), 0);
+});
+
 test('touch fullscreen on an Apple tablet adjusts the decoded audio behind MSE video', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

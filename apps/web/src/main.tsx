@@ -407,6 +407,7 @@ function PlayerApp() {
             quality={phase === 'playing' && session.current?.renditions && <DirectQuality renditions={session.current.renditions} />}
             playback={phase === 'playing' ? {
               hide: audioOnly ? wake : hide, state, levels: session.current?.levels, video: session.current?.video, immersive,
+              cuePreview: session.current?.cuePreview,
               onToggle: () => void toggle(), onFull: full, onStop: stop,
               onNext: file && titles[index + 1] ? () => select(index + 1, true) : undefined,
               nextLabel: audioOnly ? t('library:nextTrack') : undefined,
