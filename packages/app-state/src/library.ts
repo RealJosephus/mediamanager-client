@@ -8,7 +8,7 @@ import { defaultQualitySettings, parseQualityDefaults, playbackTier, preferredSe
 import { readMusicQueue, type SavedMusicQueue } from './music-queue.ts';
 import { videoCandidate, videoGroup } from './catalog-merge.ts';
 import {
-  canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isPersonalMediaSlot, mergeCatalogEntries,
+  accessibleMediaSlots, canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isPersonalMediaSlot, mergeCatalogEntries,
   normalizeProviderIds, providerIdsCompatible,
   resolveDetailTarget, resolveStreamDeliveryRoute, sortByLatestRelease,
   type CatalogCandidate, type ConnectionSlot, type StreamRouteContext,
@@ -180,6 +180,7 @@ export interface MergedBrowseResult {
 interface SlotRuntime {
   slot: ConnectionSlot;
   session: SourceSession;
+  downloadEpoch?: number;
 }
 
 export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'actionDraftKeys' | 'asymmetricProtectedFields' | 'pages' | 'document'> & {
@@ -534,6 +535,7 @@ export function createLibraryHub(
 
   function suspendProfile(runtime: SlotRuntime) {
     const id = runtime.slot.slotId;
+    runtime.downloadEpoch = (runtime.downloadEpoch ?? 0) + 1;
     // Capture the active reports synchronously, then revoke access before any network wait.
     const stopping = stopPlayback(id);
     removeRuntime(id, true);
@@ -614,6 +616,36 @@ export function createLibraryHub(
     const runtime = id ? runtimes.get(id) : undefined;
     if (!runtime || !runtime.slot.playable) throw new Error('unauthorized');
     return runtime;
+  }
+
+  // OPFS assembly, native file lookup and source negotiation all run outside
+  // the account queue. Recheck both the durable identity and the live grant
+  // before publishing anything, including after a lock followed by an unlock.
+  async function readOffline<T>(slotId: string, read: () => Promise<T>, discard?: (result: T) => void): Promise<T> {
+    const runtime = runtimes.get(slotId), epoch = runtime?.downloadEpoch, generation = releaseGeneration;
+    async function authorized(previous?: ConnectionSlot) {
+      const [slots, preferences] = mediaStore
+        ? await Promise.all([mediaStore.listConnectionSlots(), mediaStore.listPluginEnabledStates()])
+        : [savedSlots(), undefined] as const;
+      const saved = slots.find(slot => slot.slotId === slotId);
+      if (!saved || closed || generation !== releaseGeneration || disconnecting.has(slotId) || locked.has(slotId)
+        || disabling.has(saved.pluginId) || preferences?.get(saved.pluginId) === false || !visibleSlot(saved)
+        || runtimes.get(slotId) !== runtime || epoch !== runtime?.downloadEpoch) throw new Error('forbidden');
+      for (const identity of [previous, runtime?.slot]) {
+        if (identity && (identity.pluginId !== saved.pluginId || identity.serverId !== saved.serverId
+          || identity.userId !== saved.userId || identity.deviceId !== saved.deviceId)) throw new Error('forbidden');
+      }
+      const candidates = runtime ? [saved, runtime.slot] : [saved];
+      if (accessibleMediaSlots({ slots: candidates, unavailable: runtime ? [] : [slotId] }, 'downloads').length !== candidates.length) {
+        throw new Error('forbidden');
+      }
+      return saved;
+    }
+    const account = await authorized();
+    const value = await read();
+    try { await authorized(account); }
+    catch (error) { discard?.(value); throw error; }
+    return value;
   }
 
   async function changeFavorite(slotId: string | undefined, item: LibraryMovie | Pick<SourceMediaCard, 'id' | 'kind' | 'versionId'>, favorite: boolean) {
@@ -1569,12 +1601,13 @@ export function createLibraryHub(
       return { ...book, ...local, slotId };
     },
 
+    readOffline,
     async downloadSource(slotId: string, itemId: string, versionId: string) {
       const { slot, session } = requirePlayable(slotId);
       if (!slot.userId || !isPersonalMediaSlot(slot) || !slot.capabilities.includes('offlineDownload') || !session.downloadSource) {
         throw new Error('forbidden');
       }
-      return session.downloadSource(itemId, versionId);
+      return readOffline(slotId, () => session.downloadSource!(itemId, versionId));
     },
 
     async openDownload(slotId: string, itemId: string, versionId: string, request: SourceDownloadRequest) {
@@ -1582,7 +1615,10 @@ export function createLibraryHub(
       if (!slot.userId || !isPersonalMediaSlot(slot) || !slot.capabilities.includes('offlineDownload') || !session.openDownload) {
         throw new Error('forbidden');
       }
-      return session.openDownload(itemId, versionId, request);
+      return readOffline(slotId, async () => {
+        request.signal.throwIfAborted();
+        return session.openDownload!(itemId, versionId, request);
+      }, response => { void response.body?.cancel().catch(() => undefined); });
     },
 
     async photo(slotId: string, id: string) {

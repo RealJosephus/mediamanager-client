@@ -92,12 +92,15 @@ async function execute(command: LibraryRequest) {
     hubReady = (servicesReady ??= openServices(false)).then(({ store }) => createLibraryHub([], version, { mediaStore: store }));
   }
   const hub = await (hubReady ??= initialize());
+  function manager() {
+    const active = native ?? downloads;
+    if (!active) throw new Error('unsupported');
+    return active;
+  }
   async function offline(slotId: string) {
-    const manager = native ?? downloads;
-    if (!manager) throw new Error('unsupported');
     const eligible = accessibleMediaSlots(await hub.connectionOverview(), 'downloads');
     if (!eligible.some(slot => slot.slotId === slotId)) throw new Error('forbidden');
-    return manager;
+    return manager();
   }
   switch (command.method) {
     case 'restorePersistedState': return hub.restorePersistedState();
@@ -187,7 +190,7 @@ async function execute(command: LibraryRequest) {
     case 'prepareTrack': return hub.prepareTrack(...command.args);
     case 'bookManifest': return hub.bookManifest(...command.args);
     case 'downloadsAvailable': return !!(downloads || native);
-    case 'listDownloads': return (await offline(command.args[0])).list(...command.args);
+    case 'listDownloads': return hub.readOffline(command.args[0], () => manager().list(...command.args));
     case 'startDownload':
     case 'resumeDownload': {
       const key = command.args[0];
@@ -201,7 +204,7 @@ async function execute(command: LibraryRequest) {
     }
     case 'pauseDownload': return (await offline(command.args[0].slotId)).pause(...command.args);
     case 'removeDownload': return (await offline(command.args[0].slotId)).remove(...command.args);
-    case 'openDownloadedFile': return (await offline(command.args[0].slotId)).open(...command.args);
+    case 'openDownloadedFile': return hub.readOffline(command.args[0].slotId, () => manager().open(...command.args));
     case 'saveOfflinePosition': return (await offline(command.args[0].slotId)).savePosition(...command.args);
     case 'reportBookProgress': return hub.reportBookProgress(...command.args);
     case 'selectSlot': return hub.selectSlot(...command.args);

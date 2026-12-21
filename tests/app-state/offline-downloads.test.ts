@@ -275,6 +275,93 @@ test('a failed OPFS unlink cannot keep a logged-out account alive, and the next 
   assert.equal(await (await downloads.open(bob)).file.text(), 'other account');
 });
 
+test('locking and unlocking a profile revokes pending media, directory, native URL and response reads for that profile only', async t => {
+  const { store, worker } = await fixture(t);
+  const downloads = worker();
+  await downloads.start(item, async () => full('local copy'), item);
+  for (const id of ['alice', 'bob']) await store.scopedPluginStorage('fixture', id).set('session', id);
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const cancelled = Promise.withResolvers<void>();
+  let pending = 0;
+  async function waitForLock() {
+    if (++pending === 4) entered.resolve();
+    await finish.promise;
+  }
+  const plugin: SourcePlugin = {
+    manifest: { id: 'fixture', name: 'Fixture', version: '1.0.0', slot: 'source', entry: 'source.mjs',
+      sourceCapabilities: ['playback', 'profileLock', 'offlineDownload'] },
+    async connect() { throw new Error('Unexpected sign-in'); },
+    async restore({ storage }) {
+      const userId = await storage.get('session');
+      assert.ok(userId);
+      return { userId, serverId: 'same-server', serverName: 'Server', accountKind: 'user', playable: true,
+        async profileLockEnabled() { return userId === 'alice'; },
+        async setProfileLock() {},
+        async verifyProfilePin(pin) { return pin === '7412' ? 'accepted' : 'rejected'; },
+        async openDownload() {
+          if (userId === 'bob') return full('bob');
+          await waitForLock();
+          return new Response(new ReadableStream({ cancel() { cancelled.resolve(); } }));
+        },
+        async downloadSource() {
+          await waitForLock();
+          return { url: 'https://media.example/original', headers: { Authorization: 'private' } };
+        },
+        async signOut() {} };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore: store });
+  t.after(() => hub.close());
+  await hub.restorePersistedState();
+  await assert.rejects(hub.readOffline('alice', async () => assert.fail('locked')), /forbidden/);
+  assert.equal(await hub.unlockProfile('alice', '7412'), 'accepted');
+  const stale = [
+    hub.readOffline('alice', async () => { const opened = await downloads.open(item); await waitForLock(); return opened; }),
+    hub.readOffline('alice', async () => { const entries = await downloads.list('alice'); await waitForLock(); return entries; }),
+    hub.downloadSource('alice', 'movie', 'cut'),
+    hub.openDownload('alice', 'movie', 'cut', { signal: t.signal }),
+  ];
+  const rejected = Promise.all(stale.map(read => assert.rejects(read, /forbidden/)));
+  await entered.promise;
+  await hub.lockProfiles();
+  assert.equal(await (await hub.openDownload('bob', 'movie', 'cut', { signal: t.signal })).text(), 'bob');
+  assert.equal(await hub.unlockProfile('alice', '7412'), 'accepted');
+  finish.resolve();
+  await rejected;
+  await cancelled.promise;
+  const restored = await hub.readOffline('alice', () => downloads.open(item));
+  assert.equal(await restored.file.text(), 'local copy');
+});
+
+test('disconnected personal profiles can open local copies until a different tab revokes access', async t => {
+  const { store, worker } = await fixture(t);
+  const downloads = worker();
+  await downloads.start(item, async () => full('offline'), item);
+  const plugin: SourcePlugin = {
+    manifest: { id: 'fixture', name: 'Fixture', version: '1.0.0', slot: 'source', entry: 'source.mjs',
+      sourceCapabilities: ['playback', 'offlineDownload'] },
+    async connect() { throw new Error('Unexpected sign-in'); },
+    async restore() { throw new Error('No network'); },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore: store });
+  t.after(() => hub.close());
+  await hub.restorePersistedState();
+  const opened = await hub.readOffline('alice', () => downloads.open(item));
+  assert.equal(await opened.file.text(), 'offline');
+  await assert.rejects(hub.readOffline('alice', async () => {
+    const result = await downloads.list('alice');
+    await store.setPluginEnabled('fixture', false);
+    return result;
+  }), /forbidden/);
+  await store.setPluginEnabled('fixture', true);
+  await assert.rejects(hub.readOffline('alice', async () => {
+    const result = await downloads.open(item);
+    await worker().disconnect('alice', () => store.deleteConnectionSlot('alice'));
+    return result;
+  }), /forbidden/);
+  await assert.rejects(hub.readOffline('alice', async () => assert.fail('deleted account')), /forbidden/);
+});
+
 test('upgrading a saved download capability in another tab cannot restore a signed-out account or its credentials', async t => {
   const { store, worker } = await fixture(t);
   const alice = (await store.listConnectionSlots()).find(slot => slot.slotId === 'alice')!;

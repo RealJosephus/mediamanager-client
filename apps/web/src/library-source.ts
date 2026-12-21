@@ -21,7 +21,7 @@ import type {
 } from '@mediamanager/app-state/library';
 
 type Hub = ReturnType<typeof createLibraryHub>;
-type Commands = Omit<Hub, 'openDownload' | 'downloadSource' | 'setPlaybackReceiver' | 'decodeDeviceCommand'> & {
+type Commands = Omit<Hub, 'readOffline' | 'openDownload' | 'downloadSource' | 'setPlaybackReceiver' | 'decodeDeviceCommand'> & {
   listPlaybackPlugins(): Promise<PlaybackPluginInfo[]>;
   setPlaybackPlugin(id: string, preference: PlaybackPluginPreference): Promise<PlaybackPluginInfo[]>;
   downloadsAvailable(): boolean;
