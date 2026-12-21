@@ -101,14 +101,21 @@ fn embeds_d3d11_video_resizes_and_releases_the_hwnd() -> Result<(), Box<dyn std:
     let mut player = NativePlayer::attach(surface.handle(), true)?;
     common::timeline::check(&mut player)?;
     player.open(&path)?;
+    let mut previous_position = None;
     let green = |p: [u8; 3]| p[1] > 170 && p[0] < 60 && p[2] < 60;
     until(
-        "The native desktop did not present decoded green pixels",
+        "The native desktop did not resume and present decoded green pixels",
         || {
             let s = player.status();
+            let advancing = previous_position
+                .zip(s.position)
+                .is_some_and(|(previous, current)| current > previous);
+            previous_position = s.position;
             s.video_output.as_deref() == Some("gpu-next")
                 && s.width == Some(128)
                 && s.height == Some(72)
+                && !s.paused
+                && advancing
                 && green(surface.pixel(160, 90))
         },
     );

@@ -450,6 +450,12 @@ impl<S> NativePlayer<S> {
             "aid=auto,sid=auto,audio-delay=0,sub-delay=0,speed=1,volume=100,mute=no",
         ])?;
         self.set_track_revision(0);
+        // mpv keeps pause across stop and playlist replacement. Open the new
+        // title before resuming so the previous title cannot play again.
+        if let Err(error) = self.set_paused(false) {
+            let _ = self.stop();
+            return Err(error);
+        }
         Ok(())
     }
 

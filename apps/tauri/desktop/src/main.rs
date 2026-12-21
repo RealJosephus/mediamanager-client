@@ -71,13 +71,9 @@ fn open(path: &Path) -> Result<(), String> {
     let mpv_path = mpv_path_string(&path)?;
     with_player(|state| {
         state.local_file = None;
+        state.title = None;
         state.player.open(&mpv_path)?;
         state.protected_content = false;
-        if let Err(error) = state.player.set_paused(false) {
-            let _ = state.player.stop();
-            state.title = None;
-            return Err(error);
-        }
         state.title = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());
