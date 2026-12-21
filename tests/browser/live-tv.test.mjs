@@ -73,7 +73,11 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
         if (path === 'LiveTv/SeriesTimers' && req.method === 'POST') { rule = { ...body, Id: 'series-rule' }; return res.writeHead(204).end(); }
         if (path === 'LiveTv/SeriesTimers') return json({ Items: rule ? [rule] : [] });
         if (path === 'LiveTv/Timers') return json({ Items: [] });
-        if (path === 'LiveTv/SeriesTimers/series-rule' && req.method === 'GET') return json(rule);
+        if (path === 'LiveTv/SeriesTimers/series-rule') {
+          const revision = '"series-' + rule.KeepUpTo + '-' + rule.PostPaddingSeconds + '"';
+          if (req.method === 'GET') { res.setHeader('ETag', revision); return json(rule); }
+          if (req.headers['if-match'] !== revision) return res.writeHead(412).end();
+        }
         if (path === 'LiveTv/SeriesTimers/series-rule' && req.method === 'POST') { rule = body; return res.writeHead(204).end(); }
         if (path === 'LiveTv/SeriesTimers/series-rule' && req.method === 'DELETE') { rule = undefined; return res.writeHead(204).end(); }
         if (path === 'Items/' + channel + '/PlaybackInfo') return json({ PlaySessionId: play,

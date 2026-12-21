@@ -1383,8 +1383,9 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
     return [...programs.values()].sort((a, b) => a.startIso.localeCompare(b.startIso) || a.endIso.localeCompare(b.endIso) || a.id.localeCompare(b.id));
   };
 
-  const { listRecordingTimers, editRecordingTimer } = recorderTimers({
+  const { listRecordingTimers, editRecordingTimer, cancelRecordingTimer } = recorderTimers({
     request, timerPath, identifier, instant, minimumPaddingSeconds: 0, weekdayFilter: false, channelList: false,
+    conditional: false, remove: (path, headers) => request(path, { method: 'DELETE', headers }),
   });
 
   /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['scheduleRecording']>} */
@@ -1403,11 +1404,6 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
     await request(timerPath(series), { method: 'POST', body: JSON.stringify(body) });
     // Creation may return 204. Timer identities come from a subsequent guide or timer list.
     return { utcWindowNotice: false };
-  };
-
-  /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['cancelRecordingTimer']>} */
-  const cancelRecordingTimer = async (id, series) => {
-    await request(timerPath(series) + '/' + encodeURIComponent(identifier(id)), { method: 'DELETE' });
   };
 
   /** @param {string} channelId @param {readonly string[]} supported @param {boolean} useDecoder */

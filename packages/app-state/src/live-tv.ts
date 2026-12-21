@@ -288,7 +288,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     }), 'library:recordingUpdated'),
     cancel: () => {
       setTimerPrompt(undefined);
-      return timer && write('cancel', () => api.cancelRecordingTimer(slotId, timer.id, timer.series), 'library:recordingCancelled');
+      return timer && write('cancel', () => api.cancelRecordingTimer(slotId, timer.id, timer.series, timer), 'library:recordingCancelled');
     },
   };
 }

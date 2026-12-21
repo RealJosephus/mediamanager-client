@@ -28,7 +28,7 @@ import { checkPreference, type LibraryPersistence, type PreferenceName } from '@
 import { searchGroupStore } from './search-scope.ts';
 import type { SourceItemRefreshRequest, SourcePlaylistEdit, SourcePresentationRequest, SourceHomeView, SourceSearchRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest, SourceLibrarySort } from '@mediamanager/plugin-sdk';
 import { libraryOrders, type LibraryOrders, type OrderedPresentation } from './library-orders.ts';
-import type { SourceRecordingEdit, SourceRecordingScheduleRequest } from '@mediamanager/plugin-sdk';
+import type { SourceRecordingEdit, SourceRecordingScheduleRequest, SourceRecordingTimer } from '@mediamanager/plugin-sdk';
 
 export interface RealtimeSlot extends SourceRealtimeConnection { slotId: string }
 
@@ -1229,10 +1229,10 @@ export function createLibraryHub(
       if (!session.editRecordingTimer) throw new Error('unsupported');
       await session.editRecordingTimer(id, series, edit);
     },
-    async cancelRecordingTimer(slotId: string, id: string, series: boolean) {
+    async cancelRecordingTimer(slotId: string, id: string, series: boolean, expected?: SourceRecordingTimer) {
       const session = liveSession(slotId, true);
       if (!session.cancelRecordingTimer) throw new Error('unsupported');
-      await session.cancelRecordingTimer(id, series);
+      await session.cancelRecordingTimer(id, series, expected);
     },
     async prepareLiveChannel(slotId: string, channelId: string, supported: readonly string[], useDecoder: boolean): Promise<LibraryStream> {
       const session = liveSession(slotId);

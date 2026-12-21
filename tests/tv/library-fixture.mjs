@@ -228,9 +228,11 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET') {
       seriesRule.PostPaddingSeconds = 135;
       record();
+      res.setHeader('ETag', '"series-v2"');
       return json(200, seriesRule);
     }
     if (req.method === 'POST') {
+      if (req.headers['if-match'] !== '"series-v2"') return json(412, {});
       if (body?.Id !== seriesRule.Id || body.RecordAnyChannel !== true || body.RecordNewOnly !== false ||
           body.SkipEpisodesInLibrary !== true || body.PostPaddingSeconds !== 135 ||
           body.Days?.join(',') !== 'Monday,Thursday') return json(400, {});
@@ -239,7 +241,13 @@ const server = createServer(async (req, res) => {
       return res.writeHead(204).end();
     }
   }
+  if (timer && path === 'LiveTv/Timers/' + timer.Id && req.method === 'GET') {
+    res.setHeader('ETag', '"single-v1"');
+    record();
+    return json(200, timer);
+  }
   if (timer && path === 'LiveTv/Timers/' + timer.Id && req.method === 'DELETE') {
+    if (req.headers['if-match'] !== '"single-v1"') return json(412, {});
     timer = undefined;
     record();
     return res.writeHead(204).end();

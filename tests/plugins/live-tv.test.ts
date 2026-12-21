@@ -17,7 +17,8 @@ const defaultTimer = { Id: 'default', ProgramId: programId, ChannelId: channelId
   Days: ['Sunday'], KeepUpTo: 4, RecordNewOnly: true, SkipEpisodesInLibrary: true };
 const empty = () => new Response(null, { status: 204 });
 
-type WireRequest = { path: string; url: URL; method: string; body: Record<string, any> };
+type WireRequest = { path: string; url: URL; method: string; body: Record<string, any>; match: string | null };
+const timerResponse = (record: object, tag = '"schedule,1"') => Response.json(record, { headers: { ETag: tag } });
 async function fixture(profile: typeof profiles[number], handler: (input: WireRequest) => Response | Promise<Response>,
   policy = { EnableLiveTvAccess: true, EnableLiveTvManagement: true }) {
   const address = 'https://guide.invalid/proxy', prefix = '/proxy/' + (profile.name === 'Emby' ? 'emby/' : '');
@@ -32,7 +33,7 @@ async function fixture(profile: typeof profiles[number], handler: (input: WireRe
     if (path === 'Users/AuthenticateByName') return Response.json({ AccessToken: 'test-token', ServerId: 'guide-server',
       User: { Id: userId, Name: 'Viewer', Policy: policy } });
     assert.match(auth ?? '', /Token="test-token"/);
-    const request = { url, path, method: init?.method ?? 'GET', body: JSON.parse(String(init?.body ?? '{}')) };
+    const request = { url, path, method: init?.method ?? 'GET', body: JSON.parse(String(init?.body ?? '{}')), match: headers.get('If-Match') };
     requests.push(request);
     return handler(request);
   };
@@ -99,7 +100,8 @@ for (const profile of profiles) {
       if (path === 'LiveTv/Timers' || path === 'LiveTv/SeriesTimers') {
         return method === 'POST' ? empty() : Response.json({ Items: [{ ...defaultTimer, Id: 'timer', Status: 'New' }] });
       }
-      if (path === 'LiveTv/SeriesTimers/timer' && method === 'GET') return Response.json({ ...defaultTimer,
+      if (path === 'LiveTv/Timers/timer' && method === 'GET') return timerResponse({ ...defaultTimer, Id: 'timer' });
+      if (path === 'LiveTv/SeriesTimers/timer' && method === 'GET') return timerResponse({ ...defaultTimer,
         Id: 'timer', RecordAnyTime: false, Days: ['Tuesday', 'Thursday'] });
       if (path.startsWith('LiveTv/SeriesTimers/timer') || path.startsWith('LiveTv/Timers/timer')) return empty();
       throw new Error('Unexpected request ' + path);
@@ -136,8 +138,10 @@ for (const profile of profiles) {
     assert.equal(requests.at(-1)?.body.PostPaddingSeconds, 3);
     await session.cancelRecordingTimer!('timer', true);
     await session.cancelRecordingTimer!('timer', false);
-    assert.deepEqual(requests.slice(-2).map(row => [row.method, row.path]),
+    const cancellations = requests.filter(row => row.method !== 'GET').slice(-2);
+    assert.deepEqual(cancellations.map(row => [row.method, row.path]),
       ['LiveTv/SeriesTimers/timer', 'LiveTv/Timers/timer'].map(path => profile.name === 'Emby' ? ['POST', path + '/Delete'] : ['DELETE', path]));
+    assert.deepEqual(cancellations.map(row => row.match), profile.name === 'MediaManager' ? ['"schedule,1"', '"schedule,1"'] : [null, null]);
   });
 
   test(profile.name + ' merges a timer draft without replacing channel lists, weekdays or simultaneous edits', async () => {
@@ -146,7 +150,7 @@ for (const profile of profiles) {
       ...profile.name === 'Emby' && { ChannelIds: [channelId, 'second-station'] } };
     const { session, requests } = await fixture(profile, ({ path, method }) => {
       if (path === 'LiveTv/Timers' || path === 'LiveTv/SeriesTimers') return Response.json({ Items: [saved] });
-      if (path.endsWith('/timer')) return method === 'POST' ? empty() : Response.json(saved);
+      if (path.endsWith('/timer')) return method === 'POST' ? empty() : timerResponse(saved);
       throw new Error('Unexpected request ' + path);
     });
     const [single, expected] = await session.listRecordingTimers!();
@@ -163,6 +167,7 @@ for (const profile of profiles) {
     saved.PostPaddingSeconds = 120;
     saved.ProviderData.key = 'later';
     await write();
+    assert.equal(requests.at(-1)?.match, profile.name === 'MediaManager' ? '"schedule,1"' : null);
     assert.deepEqual(requests.at(-1)?.body, { ...saved, KeepUpTo: 9, RecordAnyTime: true,
       RecordNewOnly: false, SkipEpisodesInLibrary: false, RecordAnyChannel: profile.name !== 'Emby' });
     saved.KeepUpTo = 9;
@@ -191,11 +196,44 @@ for (const profile of profiles) {
     } else await assert.rejects(write({ days: ['Monday'] }), /response/);
   });
 
+  test(profile.name + ' rechecks the confirmation and the latest recorder revision before cancelling a timer', async () => {
+    let tag = '"schedule,1"', reject = false;
+    const saved = { ...defaultTimer, Id: 'timer', RecordAnyTime: true, RecordAnyChannel: false };
+    const { session, requests } = await fixture(profile, ({ path, method, match }) => {
+      if (path === 'LiveTv/Timers' || path === 'LiveTv/SeriesTimers') return Response.json({ Items: [saved] });
+      if (method === 'GET') return tag ? timerResponse(saved, tag) : Response.json(saved);
+      assert.equal(match, profile.name === 'MediaManager' ? tag : null);
+      return reject ? new Response(null, { status: 412 }) : empty();
+    });
+    const [, expected] = await session.listRecordingTimers!();
+    assert.ok(expected?.series);
+    const cancel = () => session.cancelRecordingTimer!('timer', true, expected);
+    const edit = () => session.editRecordingTimer!('timer', true, { expected, prePaddingSeconds: 30, postPaddingSeconds: 65 });
+    saved.RecordNewOnly = false;
+    await assert.rejects(cancel(), /timer-changed/);
+    saved.RecordNewOnly = true;
+    if (profile.name === 'MediaManager') {
+      for (tag of ['', 'W/"weak"', '*']) {
+        await assert.rejects(edit(), /response/);
+        await assert.rejects(cancel(), /response/);
+      }
+      tag = '"current,1"'; reject = true;
+      assert.equal(requests.filter(row => row.method !== 'GET').length, 0);
+      await assert.rejects(edit(), /timer-changed/);
+      await assert.rejects(cancel(), /timer-changed/);
+      assert.equal(requests.filter(row => row.method !== 'GET').length, 2);
+      tag = '"new,2"'; reject = false;
+    }
+    await cancel();
+    assert.equal(requests.at(-1)?.path, 'LiveTv/SeriesTimers/timer' + (profile.name === 'Emby' ? '/Delete' : ''));
+    assert.equal(requests.at(-1)?.method, profile.name === 'Emby' ? 'POST' : 'DELETE');
+  });
+
   test(profile.name + ' preserves signed recorder padding and bounds edits by the current timer and provider', async () => {
     const saved = { ...defaultTimer, Id: 'timer', PrePaddingSeconds: -1200, PostPaddingSeconds: -90 };
     const { session, requests } = await fixture(profile, ({ path, method }) => {
       if (path === 'LiveTv/Timers' || path === 'LiveTv/SeriesTimers') return Response.json({ Items: [saved] });
-      if (path.endsWith('/timer')) return method === 'POST' ? empty() : Response.json(saved);
+      if (path.endsWith('/timer')) return method === 'POST' ? empty() : timerResponse(saved);
       throw new Error('Unexpected request ' + path);
     });
     const [single, series] = await session.listRecordingTimers!();

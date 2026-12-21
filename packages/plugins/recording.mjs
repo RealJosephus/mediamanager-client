@@ -1,4 +1,5 @@
 // @ts-check
+import { strongETag } from './media-browser-configuration.mjs';
 
 /** @param {unknown} value */
 function seconds(value) {
@@ -15,6 +16,19 @@ export const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday',
 /** @param {readonly string[]} days */
 const dayKey = days => weekdays.filter(day => days.includes(day)).join(',');
 
+/** @param {Timer} prior @param {Timer} fresh */
+function assertTarget(prior, fresh) {
+  if ((/** @type {const} */ (['id', 'series', 'channelId', 'programId', 'startIso', 'endIso']))
+    .some(field => fresh[field] !== prior[field])) throw new Error('timer-changed');
+}
+
+/** @param {unknown} reason @returns {never} */
+function recorderFailure(reason) {
+  const status = /** @type {{status?: number}} */ (reason)?.status;
+  if (status === 412 || status === 404) throw new Error('timer-changed');
+  throw reason;
+}
+
 /**
  * The HTTP writers replace the whole record. Start from the fresh DTO and apply only
  * changes the user made, including on retries after a lost response. Keep unrelated
@@ -23,8 +37,7 @@ const dayKey = days => weekdays.filter(day => days.includes(day)).join(',');
  */
 function mergeEdit(row, fresh, edit) {
   const prior = edit.expected;
-  if (prior && (/** @type {const} */ (['id', 'series', 'channelId', 'programId', 'startIso', 'endIso']))
-    .some(field => fresh[field] !== prior[field])) throw new Error('timer-changed');
+  if (prior) assertTarget(prior, fresh);
   /** @param {keyof Edit & keyof Timer} field */
   function changed(field) {
     const next = edit[field];
@@ -71,15 +84,16 @@ function mergeEdit(row, fresh, edit) {
  * @param {{
  *   request(path: string, init?: RequestInit): Promise<Response>,
  *   timerPath(series: boolean): string, identifier(value: unknown): string, instant(value: unknown): string,
- *   minimumPaddingSeconds: number, weekdayFilter: boolean, channelList: boolean
+ *   minimumPaddingSeconds: number, weekdayFilter: boolean, channelList: boolean, conditional: boolean,
+ *   remove(path: string, headers?: Record<string, string>): Promise<Response>
  * }} options
  */
-export function recorderTimers({ request, timerPath, identifier, instant, minimumPaddingSeconds, weekdayFilter, channelList }) {
+export function recorderTimers({ request, timerPath, identifier, instant, minimumPaddingSeconds, weekdayFilter, channelList, conditional, remove }) {
   /** @param {Record<string, any>} row @param {boolean} series @returns {Timer} */
   function describe(row, series) {
     const days = series && Array.isArray(row.Days)
       ? row.Days.filter(/** @param {string} day */ day => weekdays.includes(day)) : undefined;
-    const channelId = row.ChannelId ? identifier(row.ChannelId) : undefined;
+    const channelId = row.ChannelId && !/^0{32}$/.test(row.ChannelId) ? identifier(row.ChannelId) : undefined;
     return {
       id: identifier(row.Id), series, title: String(row.Name ?? row.ProgramInfo?.Name ?? row.ChannelName ?? row.Id),
       programId: row.ProgramId ?? undefined, channelId, channelName: row.ChannelName ?? undefined,
@@ -104,15 +118,38 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
     }));
     return groups.flat();
   };
+  /** @param {string} path @param {string} id @param {boolean} series */
+  async function reread(path, id, series) {
+    const response = await request(path).catch(recorderFailure);
+    const current = await response.json();
+    if (!current) throw new Error('timer-changed');
+    if (current.Id !== id) throw new Error('response');
+    const headers = conditional ? { 'If-Match': strongETag(response) } : undefined;
+    return { current, headers, fresh: describe(current, series) };
+  }
   /** @type {NonNullable<Session['editRecordingTimer']>} */
   const editRecordingTimer = async (id, series, edit) => {
     const path = timerPath(series) + '/' + encodeURIComponent(identifier(id));
-    const current = await (await request(path)).json();
-    if (current?.Id !== id) throw new Error('response');
-    mergeEdit(current, describe(current, series), edit);
-    await request(path, { method: 'POST', body: JSON.stringify(current) });
+    const { current, headers, fresh } = await reread(path, id, series);
+    mergeEdit(current, fresh, edit);
+    await request(path, { method: 'POST', headers, body: JSON.stringify(current) }).catch(recorderFailure);
   };
-  return { listRecordingTimers, editRecordingTimer };
+  /** @type {NonNullable<Session['cancelRecordingTimer']>} */
+  const cancelRecordingTimer = async (id, series, expected) => {
+    const path = timerPath(series) + '/' + encodeURIComponent(identifier(id));
+    const state = expected || conditional ? await reread(path, id, series) : undefined;
+    if (state && expected) {
+      const { fresh } = state;
+      assertTarget(expected, fresh);
+      if ((/** @type {const} */ (['title', 'status', 'prePaddingSeconds', 'postPaddingSeconds', 'keepUpTo',
+        'recordAnyTime', 'recordAnyChannel', 'recordNewOnly', 'skipEpisodesInLibrary']))
+        .some(field => expected[field] !== fresh[field]) || dayKey(expected.days ?? []) !== dayKey(fresh.days ?? [])) {
+        throw new Error('timer-changed');
+      }
+    }
+    await remove(path, state?.headers).catch(recorderFailure);
+  };
+  return { listRecordingTimers, editRecordingTimer, cancelRecordingTimer };
 }
 
 /**

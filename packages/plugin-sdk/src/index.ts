@@ -888,7 +888,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   listRecordings?(offset?: number, limit?: number): Promise<SourceRecordingsPage>;
   listRecordingTimers?(): Promise<readonly SourceRecordingTimer[]>;
   editRecordingTimer?(id: string, series: boolean, edit: SourceRecordingEdit): Promise<void>;
-  cancelRecordingTimer?(id: string, series: boolean): Promise<void>;
+  cancelRecordingTimer?(id: string, series: boolean, expected?: SourceRecordingTimer): Promise<void>;
   searchSyncItems?(term: string, offset: number, seriesId?: string): Promise<import('./presentation.ts').SourceCardPage>;
   canCreateSyncGroup?(): Promise<boolean>;
   listSyncGroups?(): Promise<readonly SourceSyncGroup[]>;
