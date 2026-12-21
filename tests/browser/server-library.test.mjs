@@ -366,6 +366,7 @@ for (const engine of [chromium, firefox, webkit]) {
 async function editAdminSchema(t, engine) {
   const player = await listen(t, await createPlayerServer());
   const token = 'schema-admin';
+  let exposeArchiveTag = false;
   let conflictReads = 0;
   const liveWrites = [];
   const tuners = ['First', 'Second'].map((FriendlyName, index) => ({
@@ -399,7 +400,11 @@ async function editAdminSchema(t, engine) {
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
     switch (url.pathname) {
       case '/Auth/Keys': return json(200, { Items: [] });
-      case '/Backup': return json(200, []);
+      case '/Backup':
+        assert.equal(req.method, 'GET');
+        assert.equal(url.search, '');
+        if (exposeArchiveTag) res.setHeader('ETag', '"archives,empty"');
+        return json(200, []);
       case '/System/Configuration': return json(200, { ServerName: 'Schema server' });
       case '/Storage/Status':
         if (url.searchParams.has('checkProxy')) {
@@ -472,7 +477,15 @@ async function editAdminSchema(t, engine) {
   await option('Administrator API key').click();
   await page.getByLabel('API key', { exact: true }).fill(token);
   await button('Sign in').click();
-  await page.getByRole('navigation', { name: 'Administration pages' }).getByRole('button', { name: 'Storage', exact: true }).click();
+  // An incomplete snapshot must not expose any editable sections. Recover in
+  // the same session when the server supplies the validator on a fresh read.
+  const retry = page.getByRole('alert').getByRole('button', { name: 'Retry', exact: true });
+  await retry.waitFor();
+  const navigation = page.getByRole('navigation', { name: 'Administration pages' });
+  assert.equal(await navigation.getByRole('button').count(), 0);
+  exposeArchiveTag = true;
+  await retry.click();
+  await navigation.getByRole('button', { name: 'Storage', exact: true }).click();
   await page.getByText('movies · Read only · Case sensitive', { exact: true }).waitFor();
   await button('Check access to /media').click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Check access to /media' }).click();
