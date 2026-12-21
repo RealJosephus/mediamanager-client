@@ -16,6 +16,12 @@ type Stream = Pick<SourcePreparedStream, 'recovery' | 'protectedContent' | 'isLi
 
 const stableMs = 30_000;
 
+function httpFailureStatus(reason: unknown) {
+  if (!reason || typeof reason !== 'object' || !('status' in reason)) return;
+  const status = reason.status;
+  if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status < 600) return status;
+}
+
 /** One instance per user playback request, shared by its replacement decoders
  * and source sessions. No plugin code, addresses or error text cross this boundary. */
 export class PlaybackRecovery {
@@ -24,16 +30,32 @@ export class PlaybackRecovery {
   private refreshed = false;
   private recoveryId?: string;
   private stable = 0;
-  private last?: { time: number; now: number };
+  private last?: { time: number; now: number; rate: number };
+  private seeking = new Set<symbol>();
 
-  observe(time: number, paused: boolean, now: number) {
+  /** A delayed acknowledgement of an older seek cannot resume accounting
+   * while a newer seek is still in flight, even across a decoder change. */
+  beginSeek() {
+    const token = Symbol();
+    this.seeking.add(token);
+    this.last = undefined;
+    return () => { this.seeking.delete(token); };
+  }
+
+  observe(time: number, paused: boolean, now: number, rate = 1) {
     const last = this.last;
-    if (paused || !Number.isFinite(time)) { this.last = undefined; return; }
-    if (last && time === last.time) return;
-    this.last = { time, now };
-    if (!last || time < last.time || now <= last.now || now - last.now > 2000) return;
-    // A seek, a stalled clock or a slow open must never replenish the budget.
-    this.stable += Math.min(now - last.now, (time - last.time) * 1000);
+    if (paused || this.seeking.size || !Number.isFinite(time) || !Number.isFinite(now) || !Number.isFinite(rate) || rate <= 0) {
+      this.last = undefined;
+      return;
+    }
+    if (last && time === last.time && rate === last.rate && now >= last.now) return;
+    this.last = { time, now, rate };
+    if (!last || last.rate !== rate || time <= last.time || now <= last.now || now - last.now > 2000) return;
+    const elapsed = now - last.now, played = (time - last.time) * 1000 / rate;
+    // Platform media keys and native controls can move the decoder without
+    // passing through the app. Allow clock quantization but reject jumps.
+    if (played > elapsed + 250) return;
+    this.stable += Math.min(elapsed, played);
     if (this.stable < stableMs) return;
     this.stable = 0;
     this.local.clear();
@@ -43,15 +65,21 @@ export class PlaybackRecovery {
 
   next(stream: Stream, reason: unknown, native: boolean): Retry | undefined {
     if (!Array.isArray(stream.recovery?.alternatives) || stream.isLive || stream.protectedContent) return;
-    if (reason && typeof reason === 'object' && 'status' in reason && typeof reason.status === 'number'
-      && reason.status >= 400 && reason.status < 500 && reason.status !== 408) return;
+    const status = httpFailureStatus(reason);
+    if (status !== undefined && status < 500 && status !== 408) return;
     const code = mediaFailureCode(reason) ?? (reason instanceof Error ? reason.message : reason);
     if (typeof code !== 'string') return;
     const transient = /^(?:media-http-(?:408|5\d\d)|expired|request)$/.test(code);
     if (!transient && !['media-open', 'media-format', 'media-decoder', 'media-audio-output', 'media-video-output',
       'unsupported', 'playback'].includes(code)) return;
     this.last = undefined;
+    this.seeking.clear();
     this.stable = 0;
+    if (status !== undefined) {
+      if (this.refreshed) return;
+      this.refreshed = true;
+      return { kind: 'source' };
+    }
     let mode: LocalRecovery | undefined;
     if (code === 'media-decoder' || code === 'media-video-output') mode = 'software';
     if (code === 'media-audio-output' && native) mode = 'stereo';
@@ -75,7 +103,7 @@ export class PlaybackRecovery {
       if (cancelled()) throw Error('cancelled');
       try { return await open(this.recoveryId); }
       catch (reason) {
-        if (!previous || (reason instanceof Error ? reason.message : reason) !== 'unsupported' || cancelled()
+        if (!previous || httpFailureStatus(reason) !== undefined || (reason instanceof Error ? reason.message : reason) !== 'unsupported' || cancelled()
           || !this.alternative(previous)) throw reason;
       }
     }

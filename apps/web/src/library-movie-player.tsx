@@ -739,7 +739,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         if (!video) return;
         events = new AbortController();
         const options = { signal: events.signal };
-        for (const event of ['play', 'pause', 'timeupdate', 'durationchange', 'seeked'])
+        for (const event of ['play', 'pause', 'timeupdate', 'durationchange', 'seeking', 'seeked'])
           video.addEventListener(event, () => { if (video === player.video) sample(event === 'seeked'); }, options);
         video.addEventListener('ended', () => { if (video === player.video) complete(); }, options);
         video.addEventListener('error', () => {
@@ -757,8 +757,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         const snapshot = player.state();
         if (snapshot.ended) { complete(); return; }
         if (!player.video?.error && (snapshot.time > 0 || !active.lastClock?.time || immediate)) active.lastClock = snapshot;
-        active.recovery.observe(snapshot.time, snapshot.paused, performance.now());
         const display = player.nativeDisplay;
+        active.recovery.observe(snapshot.time, snapshot.paused || !!display?.buffering || !!player.video?.seeking,
+          performance.now(), player.levels?.read().rate ?? player.video?.playbackRate);
         const headsetOptions = display?.immersiveActive ? 'active' : display?.immersiveAvailable
           ? JSON.stringify([display.documentRevision, display.stereoMode, display.projectionMode, display.displayAspect,
             display.hasSubtitles, display.spatialDepthAvailable, display.layoutPending, display.savedLayout]) : undefined;
@@ -840,7 +841,15 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const prompt = useSegmentSkip(sessionKey,
     matchingVersion && phase === 'playing' && !player?.nativeDisplay?.immersiveActive && (!group || group.active)
       ? movie.segments : undefined, state, live ? undefined : movie.playbackSettings,
-    seconds => { if (player && active === attempt.current) control(Promise.resolve((controls ?? player).seek(seconds))); });
+    seek);
+  function seek(seconds: number) {
+    if (!active || active !== attempt.current || !player) return;
+    const done = active.recovery.beginSeek();
+    control((async () => {
+      try { await (controls ?? player).seek(seconds); }
+      finally { done(); }
+    })());
+  }
   function control(operation: Promise<void>) {
     void operation.then(() => active?.sample?.()).catch(() => { if (active === attempt.current) setError('library:playError'); });
   }
@@ -949,7 +958,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       onSkipBack: active?.rewind?.skip, cuePreview: player.cuePreview, hidePreviews: !live && movie.spoilerHidden,
       mediaId: stream?.id, timelinePreview: matchingVersion ? movie.timelinePreview : undefined, immersive,
       onToggle: () => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause())),
-      onSeek: seconds => control(Promise.resolve((controls ?? player).seek(seconds))),
+      onSeek: seek,
       onPip: !group && player.pictureInPicture ? () => void player.pictureInPicture?.().catch(() => {
         if (active === attempt.current) setError('library:outputError');
       }) : undefined,

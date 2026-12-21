@@ -76,6 +76,48 @@ test('only sustained playback resets retries, and a fresh prepare retains the wo
   assert.equal(recovery.next(terminal, 'playback', true), undefined);
 });
 
+test('HTTP refusals never select another decoder or transport even when a plugin reports unsupported', async () => {
+  for (const status of [401, 403, 408, 429, 500, 503]) {
+    const recovery = new PlaybackRecovery();
+    const failure = Object.assign(Error('media-decoder'), { status });
+    const transient = status === 408 || status >= 500;
+    assert.deepEqual(recovery.next(original, failure, true), transient ? { kind: 'source' } : undefined);
+    assert.equal(recovery.next(original, failure, true), undefined);
+    const stages: (string | undefined)[] = [];
+    const refused = Object.assign(Error('unsupported'), { status });
+    await assert.rejects(recovery.prepare(original, async stage => { stages.push(stage); throw refused; }, alive), error => error === refused);
+    assert.deepEqual(stages, [undefined]);
+    assert.equal(await recovery.prepare(original, id, alive), undefined);
+  }
+});
+
+test('forward jumps, overlapping seeks and buffered time cannot refill the recovery budget', () => {
+  for (const rate of [0.5, 1, 2, 4]) {
+    const recovery = new PlaybackRecovery();
+    assert.deepEqual(recovery.next(terminal, 'playback', true), { kind: 'source' });
+    for (let i = 0; i <= 80; i++) recovery.observe(i * 10, false, i * 1000, rate);
+    const first = recovery.beginSeek(), second = recovery.beginSeek();
+    first();
+    for (let i = 0; i <= 40; i++) recovery.observe(900 + i * rate, false, 81000 + i * 1000, rate);
+    second();
+    for (let i = 0; i <= 40; i++) recovery.observe(1024 + i * rate, true, 122000 + i * 1000, rate);
+    for (let i = 0; i <= 29; i++) recovery.observe(2048 + i * rate, false, 163000 + i * 1000, rate);
+    assert.equal(recovery.next(terminal, 'playback', true), undefined);
+
+    const old = recovery.beginSeek();
+    assert.equal(recovery.next(terminal, 'playback', true), undefined);
+    const pending = recovery.beginSeek();
+    old();
+    for (let i = 0; i <= 30; i++) recovery.observe(i * rate, false, 200000 + i * 1000, rate);
+    pending();
+    assert.equal(recovery.next(terminal, 'playback', true), undefined);
+    for (let i = 0; i <= 15; i++) recovery.observe(i * rate, false, 231000 + i * 1000, rate);
+    recovery.observe(15 * rate, true, 247000, rate);
+    for (let i = 0; i <= 15; i++) recovery.observe(4096 + i * rate, false, 250000 + i * 1000, rate);
+    assert.deepEqual(recovery.next(terminal, 'playback', true), { kind: 'source' });
+  }
+});
+
 test('HLS recovery inspects only the prefix and propagates concrete HTTP denials', async () => {
   const signal = new AbortController().signal;
   const url = 'https://media.invalid/stream';

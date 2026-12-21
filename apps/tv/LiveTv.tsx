@@ -259,6 +259,7 @@ function LiveChannel({ hub, slotId, channel, insets, close }: { hub: Hub; slotId
       readTracks = undefined;
       let retiring = false;
       setNetwork({ ...restore, stream, position: start, paused: previous?.paused, refreshStream: hub.refreshStream,
+        beginSeek: () => recovery.beginSeek(),
         failed(reason, delays, levels) {
           if (cancelled() || retiring) return;
           retiring = true;
@@ -280,7 +281,7 @@ function LiveChannel({ hub, slotId, channel, insets, close }: { hub: Hub; slotId
           previous = state;
           readTracks = tracks;
           if (state.ended) { void stop(); onClose.current(); return; }
-          recovery.observe(state.time, state.paused, now);
+          recovery.observe(state.time, state.paused || !!state.buffering, performance.now(), state.levels?.rate);
           if (started && !changed && now - lastReport < 10000) return;
           const event = started ? 'progress' : 'start';
           started = true; lastReport = now;

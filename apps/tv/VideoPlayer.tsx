@@ -84,6 +84,7 @@ export interface NetworkPlayback {
   group?: GroupPlayback;
   failed?(reason?: unknown, delays?: TrackDelays, levels?: PlaybackLevels): void;
   localRecovery?: import('@mediamanager/app-state/playback-recovery').LocalRecovery;
+  beginSeek?(): () => void;
   stream: LibraryStream;
   subtitleLabels?: ReadonlyMap<number, TrackLabel>;
   refreshStream?(id: string, deadline: number): Promise<LibraryStream>;
@@ -631,7 +632,11 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
     if (!canSeek) return;
     pendingSeek.current = skip ?? skipTarget(null, rawTime, duration, seconds - rawTime, Date.now());
     if (network?.reposition) return network.reposition(seconds);
-    command(handle => group ? group.request({ type: 'seek', position: seconds }) : handle.seek(seconds));
+    command(async handle => {
+      const done = network?.beginSeek?.();
+      try { await (group ? group.request({ type: 'seek', position: seconds }) : handle.seek(seconds)); }
+      finally { done?.(); }
+    });
   }, [command, group, network, canSeek, rawTime, duration]);
   const step = useCallback((delta: number) => skipTarget(pendingSeek.current, rawTime, duration, delta, Date.now()), [rawTime, duration]);
   const seekBy = useCallback((delta: number) => {

@@ -530,6 +530,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           return () => { if (session.transport === receive) session.transport = undefined; };
         } : undefined,
         restoreAudio: resume.audioStreamIndex, restoreSubtitle: resume.subtitleStreamIndex,
+        beginSeek: () => recovery.beginSeek(),
         failed(reason, delays, levels) {
           if (session.stopped || playerRef.current !== session || !mounted.current) return;
           session.stopped = true;
@@ -601,7 +602,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           const previous = session.seen;
           session.seen = state; session.readTracks = tracks;
           const now = Date.now();
-          recovery.observe(state.time, state.paused, now);
+          recovery.observe(state.time, state.paused || !!state.buffering, performance.now(), state.levels?.rate);
           if (!session.started || (state.paused !== previous?.paused || now - session.reportedAt >= (receiver ? 3000 : 10000))) {
             void report(hub, session, session.started ? 'progress' : 'start', state);
             session.started = true; session.reportedAt = now;
