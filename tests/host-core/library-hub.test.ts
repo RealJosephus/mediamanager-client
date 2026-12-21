@@ -1038,6 +1038,45 @@ test('opening a discovery card searches only missing accounts even with a visibl
   await hub.signOut();
 });
 
+test('a discovery lookup preserves only the episode layout across cache hits, updates and late pages', async t => {
+  const db = await libraryDatabase(t);
+  const mediaStore = new ClientMediaStore(db);
+  const group = { kind: 'group' as const, id: 'alternate' };
+  const reads: string[] = [];
+  const plugin: SourcePlugin = {
+    manifest: { id: 'source-layout', name: 'Shows', version: '1.0.0', slot: 'source', sourceCapabilities: ['catalog', 'playback'] },
+    async connect() {
+      return { serverId: 's', serverName: 'Media', userId: 'a', playable: true, async signOut() {},
+        async browseSeries(search) {
+          reads.push(search);
+          const episodeOrder = { ...group, debug: 'private' };
+          return { entries: [{ id: 'first', title: 'Season', overview: 'description', providerIds: { tvdb: '81' },
+            episodeOrder, duration: 0, position: 0, posterUrl: 'https://image.test/signed' }], next: null };
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: {} });
+  const query = { domain: 'series' as const, title: 'Season', providerIds: { tvdb: '81' } };
+  const fresh = await hub.resolvePlayableSources(query);
+  assert.deepEqual(fresh[0]?.episodeOrder, group);
+  assert.deepEqual(await hub.resolvePlayableSources(query), fresh);
+  const reopened = new ClientMediaStore(db);
+  const [stored] = await reopened.listCachedMedia('series');
+  assert.deepEqual(stored?.payload, { episodeOrder: group });
+  const identity = { itemId: 'first', title: 'Season', providerIds: query.providerIds };
+  const now = Date.now() + 1;
+  await reopened.upsertCachedMedia({ ...stored!, cachedAt: now, payload: { unrelated: 'kept', episodeOrder: group } });
+  await reopened.rememberCatalog(slotId, 'series', [{ ...identity, episodeOrder: { kind: 'dvd' } }], now + 2, 60_000);
+  await reopened.rememberCatalog(slotId, 'series', [{ ...identity, episodeOrder: group }], now + 1, 60_000);
+  assert.deepEqual((await hub.resolvePlayableSources(query))[0]?.episodeOrder, { kind: 'dvd' });
+  await reopened.rememberCatalog(slotId, 'series', [identity], now + 3, 60_000);
+  assert.equal((await hub.resolvePlayableSources(query))[0]?.episodeOrder, undefined);
+  assert.deepEqual((await reopened.listCachedMedia('series'))[0]?.payload, { unrelated: 'kept' });
+  assert.deepEqual(reads, ['Season']);
+  await hub.signOut();
+});
+
 test('merged windows page each plugin independently and reassess provider conflicts across page boundaries', async () => {
   const reads: Record<string, number[]> = {};
   const film = (id: string, tmdb: string, year: number, imdb?: string) => ({

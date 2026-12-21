@@ -8,11 +8,21 @@ import type { CatalogCard } from './home.ts';
 
 type VideoDomain = MergedCatalogEntry['domain'];
 
+// Project only layout data into the catalog index, even for an untyped plugin.
+export function catalogOrder(order: SourceCatalogEntry['episodeOrder']): SourceCatalogEntry['episodeOrder'] {
+  switch (order?.kind) {
+    case 'group': return typeof order.id === 'string' && order.id.trim() ? { kind: 'group', id: order.id.trim() } : undefined;
+    case 'aired': case 'absolute': case 'dvd': case 'digital': case 'storyArc': case 'production': case 'tv':
+      return { kind: order.kind };
+    default: return undefined;
+  }
+}
+
 export function videoCandidate(entry: SourceCatalogEntry | SourceMediaCard, domain: VideoDomain, slot: Pick<ConnectionSlot, 'slotId' | 'playable'>): CatalogCandidate {
   return {
     slotId: slot.slotId, itemId: entry.id, domain, playable: slot.playable,
     ...slot.playable && 'kind' in entry && entry.kind === domain && { mediaCard: entry },
-    title: entry.title, episodeOrder: entry.episodeOrder, titleLanguage: entry.titleLanguage,
+    title: entry.title, episodeOrder: domain === 'series' ? catalogOrder(entry.episodeOrder) : undefined, titleLanguage: entry.titleLanguage,
     overviewLanguage: entry.overviewLanguage, year: entry.year, premiereDate: entry.premiereDate,
     latestEpisodeAiredAt: entry.latestEpisodeAiredAt, overview: entry.overview, posterUrl: entry.posterUrl,
     providerIds: entry.providerIds,

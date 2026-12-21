@@ -385,8 +385,8 @@ test('episode transitions skip unavailable files and resolve the target season b
   const client = {
     seriesSeasons: async () => show,
     seasonEpisodes: async (_: string, season?: string) => season === 'second'
-      ? [{ ...entry, seasonNumber: 2, id: 'next' }] : [{ ...entry, id: 'copy' }],
-    details: async (id: string, _: string | undefined, slotId?: string) => ({ ...movie, id, slotId }),
+      ? [{ ...entry, seriesId: show.id, seasonNumber: 2, id: 'next' }] : [{ ...entry, seriesId: show.id, id: 'copy' }],
+    details: async (id: string, _: string | undefined, slotId?: string) => ({ ...movie, id, slotId, seriesId: show.id }),
   };
   const target = { itemId: show.id, slotId: 'other', pluginId: 'test', serverName: 'Two', playable: true };
   const resolved = await resolveEpisodeSource(client, movie, target);
@@ -429,7 +429,8 @@ test('switching episode order follows a unique external ID and the target editio
     },
     details: async (id: string, _: string | undefined, slotId?: string) => {
       requests.push(id);
-      return { ...movie, id, slotId, position: 58, versionId: 'target-cut' };
+      return { ...movie, id, slotId, seriesId: show.id, providerIds: rows.find(row => row.id === id)?.providerIds,
+        position: 58, versionId: 'target-cut' };
     },
   };
   const result = await resolveEpisodeSource(client, movie, target);
@@ -448,6 +449,13 @@ test('switching episode order follows a unique external ID and the target editio
   const changedOrder = await resolveEpisodeSource(client, episode, dvd, { kind: 'absolute' });
   assert.equal(changedOrder.movie, undefined);
   assert.equal(changedOrder.episodes[0]?.id, conflicting.id);
+  assert.equal((await resolveEpisodeSource(client, episode, dvd)).movie, undefined);
+  assert.equal((await resolveEpisodeSource(client, episode, target, { kind: 'dvd' })).movie, undefined);
+  const origin = { ...dvd, slotId: 'first', itemId: 'origin' };
+  const from = { ...episode, slotId: origin.slotId };
+  assert.equal((await resolveEpisodeSource(client, from, dvd, undefined, [origin])).movie?.id, conflicting.id);
+  assert.equal((await resolveEpisodeSource(client, from, dvd, undefined, [{ ...origin, itemId: 'different' }])).movie, undefined);
+  assert.equal((await resolveEpisodeSource(client, from, dvd, { kind: 'absolute' }, [origin])).movie, undefined);
   assert.equal((await resolveEpisodeSource(client, movie, { ...target, episodeOrder: { kind: 'group', id: 'other' } },
     { kind: 'group', id: 'mine' })).movie, undefined);
   const combined = { ...conflicting, episodeNumber: 2, episodeNumberEnd: 3, id: 'double' };
@@ -457,4 +465,17 @@ test('switching episode order follows a unique external ID and the target editio
   assert.equal((await resolveEpisodeSource(client, { ...episode, episodeNumber: 2, episodeNumberEnd: 3 }, target)).movie?.id, 'first-half');
   rows = [conflicting, combined];
   assert.equal((await resolveEpisodeSource(client, episode, target)).movie?.id, 'same-number');
+  const changed = await resolveEpisodeSource({ ...client, details: async (...args: Parameters<typeof client.details>) =>
+    ({ ...await client.details(...args), providerIds: { imdb: 'tt97' } }) }, episode, target);
+  assert.equal(changed.movie, undefined);
+  assert.equal(changed.episodes[0]?.id, 'same-number');
+  const transferred = await resolveEpisodeSource({ ...client, details: async (...args: Parameters<typeof client.details>) =>
+    ({ ...await client.details(...args), seriesId: 'another-series' }) }, episode, target);
+  assert.equal(transferred.movie, undefined);
+  rows = [grouped];
+  const refreshed = await resolveEpisodeSource({ ...client, seasonEpisodes: async (_: string, season?: string) =>
+    season ? [{ ...grouped, providerIds: { tmdb: '31' } }] : rows }, movie, target);
+  assert.equal(refreshed.movie, undefined);
+  assert.equal(refreshed.seasonId, 'arc');
+  assert.equal(refreshed.episodes[0]?.providerIds?.tmdb, '31');
 });

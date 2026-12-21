@@ -6,7 +6,7 @@ import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
 import { defaultQualitySettings, parseQualityDefaults, playbackTier, preferredSeparateVideo,
   type QualityDefaults, type QualityNetwork } from './quality-preferences.ts';
 import { readMusicQueue, type SavedMusicQueue } from './music-queue.ts';
-import { videoCandidate, videoGroup } from './catalog-merge.ts';
+import { catalogOrder, videoCandidate, videoGroup } from './catalog-merge.ts';
 import {
   accessibleMediaSlots, canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isPersonalMediaSlot, mergeCatalogEntries,
   normalizeProviderIds, providerIdsCompatible,
@@ -553,7 +553,9 @@ export function createLibraryHub(
       : runtime.session.browseSeries?.(search, offset, language, order));
     if (!page) throw new Error('unsupported');
     if (mediaStore && runtime.slot.playable && page.entries.length && runtimes.get(runtime.slot.slotId) === runtime) {
-      const entries = page.entries.map(entry => ({ itemId: entry.id, title: entry.title, providerIds: normalizeProviderIds(entry.providerIds) }));
+      const entries = page.entries.map(entry => ({ itemId: entry.id, title: entry.title,
+        ...domain === 'series' && { episodeOrder: catalogOrder(entry.episodeOrder) },
+        providerIds: normalizeProviderIds(entry.providerIds) }));
       // List membership is short-lived. Never store signed posters or the user's watch state here.
       await mediaStore.rememberCatalog(runtime.slot.slotId, domain, entries, cachedAt, 15 * 60_000);
     }
@@ -2251,7 +2253,7 @@ export function createLibraryHub(
           domain: entry.domain,
           playable: true,
           title: item.title,
-          episodeOrder: item.episodeOrder,
+          episodeOrder: entry.domain === 'series' ? catalogOrder(item.episodeOrder) : undefined,
           year: item.year,
           premiereDate: item.premiereDate,
           overview: item.overview,
@@ -2275,7 +2277,7 @@ export function createLibraryHub(
           serverName: rt?.slot.serverName ?? source.slotId,
           username: rt?.slot.username,
           title: source.title,
-          ...source.episodeOrder && { episodeOrder: source.episodeOrder },
+          ...source.episodeOrder && { episodeOrder: catalogOrder(source.episodeOrder) },
           itemId: source.itemId,
           playable: true,
         };

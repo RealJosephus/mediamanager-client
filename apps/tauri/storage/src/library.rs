@@ -406,10 +406,13 @@ impl MediaStore {
                 }
                 self.0.execute(
                     "INSERT INTO media_cache (slot_id, domain, item_id, title, provider_ids_json, payload_json, cached_at, ttl_ms)
-                     SELECT ?1, ?2, json_extract(value, '$.itemId'), json_extract(value, '$.title'), json_extract(value, '$.providerIds'), '{}', ?4, ?5
+                     SELECT ?1, ?2, json_extract(value, '$.itemId'), json_extract(value, '$.title'), json_extract(value, '$.providerIds'),
+                       CASE WHEN ?2 = 'series' AND json_type(value, '$.episodeOrder') = 'object'
+                         THEN json_object('episodeOrder', json_extract(value, '$.episodeOrder')) ELSE '{}' END, ?4, ?5
                      FROM json_each(?3)
                      WHERE EXISTS (SELECT 1 FROM connection_slot WHERE slot_id = ?1 AND playable AND enabled AND NOT is_api_key_admin)
                      ON CONFLICT(slot_id, domain, item_id) DO UPDATE SET title = excluded.title,
+                       payload_json = json_patch(json_remove(media_cache.payload_json, '$.episodeOrder'), excluded.payload_json),
                        provider_ids_json = excluded.provider_ids_json, cached_at = excluded.cached_at, ttl_ms = excluded.ttl_ms
                      WHERE excluded.cached_at >= media_cache.cached_at",
                     params![slot_id, domain, json!(entries).to_string(), cached_at, ttl_ms],
@@ -421,22 +424,31 @@ impl MediaStore {
                     return Err(Error::InvalidParameterName("Invalid catalog lookup".into()));
                 }
                 let mut statement = self.0.prepare(
-                    "SELECT c.slot_id, c.item_id, c.title, c.provider_ids_json
+                    "SELECT c.slot_id, c.item_id, c.title, c.provider_ids_json,
+                       CASE WHEN c.domain = 'series' AND json_type(c.payload_json, '$.episodeOrder') = 'object'
+                         THEN json_extract(c.payload_json, '$.episodeOrder') END
                      FROM media_cache c JOIN connection_slot s ON s.slot_id = c.slot_id
                      WHERE c.domain = ?1 AND c.cached_at + c.ttl_ms > ?3 AND s.playable AND s.enabled AND NOT s.is_api_key_admin
-                       AND EXISTS (SELECT 1 FROM json_each(?2) k WHERE json_extract(c.provider_ids_json, '$.' || k.key) = k.value)",
+                       AND EXISTS (SELECT 1 FROM json_each(?2) k WHERE json_extract(c.provider_ids_json, '$.' || k.key) = k.value)
+                     ORDER BY c.slot_id, c.item_id",
                 )?;
                 let rows = statement.query_map(params![domain, ids.to_string(), now], |row| {
                     let raw: String = row.get(3)?;
                     let ids: Value = serde_json::from_str(&raw).map_err(|error| {
                         Error::FromSqlConversionFailure(3, Type::Text, Box::new(error))
                     })?;
-                    Ok(json!({
+                    let mut hit = json!({
                         "slotId": row.get::<_, String>(0)?,
                         "itemId": row.get::<_, String>(1)?,
                         "title": row.get::<_, String>(2)?,
                         "providerIds": ids
-                    }))
+                    });
+                    if let Some(raw) = row.get::<_, Option<String>>(4)? {
+                        hit["episodeOrder"] = serde_json::from_str(&raw).map_err(|error| {
+                            Error::FromSqlConversionFailure(4, Type::Text, Box::new(error))
+                        })?;
+                    }
+                    Ok(hit)
                 })?;
                 Ok(Value::Array(rows.collect::<Result<Vec<_>>>()?))
             }
@@ -834,6 +846,28 @@ mod tests {
         assert_eq!(find("movie", 14)[0]["itemId"], "film");
         assert_eq!(find("series", 14), json!([]));
         assert_eq!(find("movie", 15), json!([]));
+        let mut series = page.clone();
+        series["domain"] = json!("series");
+        let group = json!({ "kind": "group", "id": "arc-seven" });
+        series["entries"][0]["episodeOrder"] = group.clone();
+        execute(series.clone());
+        assert_eq!(find("series", 14)[0]["episodeOrder"], group);
+        let older = series.clone();
+        series["cachedAt"] = json!(6);
+        series["entries"][0]["episodeOrder"] = json!({ "kind": "dvd" });
+        execute(series.clone());
+        execute(older);
+        assert_eq!(
+            find("series", 14)[0]["episodeOrder"],
+            json!({ "kind": "dvd" })
+        );
+        series["cachedAt"] = json!(7);
+        series["entries"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("episodeOrder");
+        execute(series);
+        assert!(find("series", 14)[0].get("episodeOrder").is_none());
         execute(json!({ "operation": "deleteSlot", "slotId": "one" }));
         execute(page);
         assert_eq!(find("movie", 14), json!([]));

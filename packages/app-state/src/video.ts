@@ -2,7 +2,7 @@ import type { QualityOption, SourceAudioTrack, SourceCatalogDetail, SourceVideoF
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, mediaLanguageName, mediaLanguageTitle, message, orderMediaTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { mergeCatalogEntries, normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
-import { videoCandidate, videoGroup } from './catalog-merge.ts';
+import { catalogOrder, videoCandidate, videoGroup } from './catalog-merge.ts';
 import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedCatalogEntry, MergedSourceRef } from './library.ts';
 import { mediaFailureCode } from './playback-recovery.ts';
 import { sourceLabels } from './accounts.ts';
@@ -625,11 +625,16 @@ function correspondingEpisode(movie: LibraryMovie, entries: readonly LibraryEpis
 }
 
 export async function resolveEpisodeSource(client: Pick<ReturnType<typeof createLibraryHub>, 'seriesSeasons' | 'seasonEpisodes' | 'details'>,
-  movie: LibraryMovie, target: MergedSourceRef, originOrder?: LibrarySeries['episodeOrder']): Promise<EpisodeContext & { movie?: LibraryMovie }> {
+  movie: LibraryMovie, target: MergedSourceRef, originOrder?: LibrarySeries['episodeOrder'],
+  sources: readonly MergedSourceRef[] = []): Promise<EpisodeContext & { movie?: LibraryMovie }> {
   const detail = await client.seriesSeasons(target.itemId, target.slotId);
-  const order = detail.episodeOrder ?? target.episodeOrder;
-  const sameOrder = !originOrder || !order || originOrder.kind === order.kind &&
-    (originOrder.kind !== 'group' || order.kind === 'group' && originOrder.id === order.id);
+  if (detail.id !== target.itemId || detail.slotId && detail.slotId !== target.slotId) throw new Error('response');
+  // The detail endpoint can omit a layout supplied on the original catalog card.
+  const origin = catalogOrder(originOrder) ?? catalogOrder(sources.find(source =>
+    source.slotId === movie.slotId && source.itemId === movie.seriesId)?.episodeOrder);
+  const order = catalogOrder(detail.episodeOrder) ?? catalogOrder(target.episodeOrder);
+  const sameOrder = origin?.kind === order?.kind &&
+    (origin?.kind !== 'group' || order?.kind === 'group' && origin.id === order.id);
   const seasonFor = (number?: number) => number === undefined ? undefined : detail.seasons.find(item => item.number === number)?.id;
   const flat = detail.display === 'episodes';
   // Episode groups and absolute order may put the same episode in another season.
@@ -642,12 +647,20 @@ export async function resolveEpisodeSource(client: Pick<ReturnType<typeof create
   const episodes = seasonId === requested ? rows : await client.seasonEpisodes(detail.id, seasonId, target.slotId);
   const context = { detail, episodes, seasonId };
   // Ambiguous or missing files still allow the viewer to choose from the target server's real list.
-  if (!match || !episodes.some(entry => entry.id === match.id && !entry.missing)) return context;
+  if (!match) return context;
+  const current = episodes === rows ? match : correspondingEpisode(movie, episodes, sameOrder);
+  if (!current || current.id !== match.id || current.seriesId && current.seriesId !== detail.id ||
+    match.seriesId && match.seriesId !== detail.id) return context;
   const next = await client.details(match.id, undefined, target.slotId);
-  if (next.type !== 'episode' || next.id !== match.id) throw new Error('response');
+  if (next.type !== 'episode' || next.id !== match.id || next.slotId && next.slotId !== target.slotId) throw new Error('response');
+  if (next.seriesId && next.seriesId !== detail.id) return context;
+  // A refresh between the series, season and detail requests can reassign an item.
   const expected = normalizeProviderIds(movie.providerIds);
-  const actual = normalizeProviderIds(next.providerIds);
-  if (Object.keys(expected).some(key => actual[key as keyof typeof expected]) && !providerIdsCompatible(expected, actual)) return context;
+  for (const candidate of [match, current, next]) {
+    const actual = normalizeProviderIds(candidate.providerIds);
+    if (Object.keys(expected).some(key => actual[key as keyof typeof expected]) && !providerIdsCompatible(expected, actual)) return context;
+    Object.assign(expected, actual);
+  }
   return { ...context, movie: next };
 }
 

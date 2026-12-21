@@ -1,5 +1,5 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
-import type { CrossSourceWatchEvent, MediaDomain, ProviderIds, ScopedStorage, SourceDomainCapability } from '@mediamanager/plugin-sdk';
+import type { CrossSourceWatchEvent, MediaDomain, ProviderIds, ScopedStorage, SourceDomainCapability, SourceEpisodeOrder } from '@mediamanager/plugin-sdk';
 
 const preferenceChoices = {
   preferred_slot: null,
@@ -118,7 +118,7 @@ export interface ListCachedMediaOptions {
   nowMs?: number;
 }
 
-export type CatalogIdentity = Pick<CachedMediaRecord, 'itemId' | 'title' | 'providerIds'>;
+export type CatalogIdentity = Pick<CachedMediaRecord, 'itemId' | 'title' | 'providerIds'> & { episodeOrder?: SourceEpisodeOrder };
 export type CatalogDomain = 'movie' | 'series';
 export type CatalogHit = CatalogIdentity & { slotId: string };
 
@@ -474,21 +474,28 @@ export class ClientMediaStore {
     assertFiniteNonNegative(cachedAt, 'cachedAt');
     assertFiniteNonNegative(ttlMs, 'ttlMs');
     await this.#db.run(`INSERT INTO media_cache (slot_id, domain, item_id, title, provider_ids_json, payload_json, cached_at, ttl_ms)
-      SELECT ?1, ?2, json_extract(value, '$.itemId'), json_extract(value, '$.title'), json_extract(value, '$.providerIds'), '{}', ?4, ?5
+      SELECT ?1, ?2, json_extract(value, '$.itemId'), json_extract(value, '$.title'), json_extract(value, '$.providerIds'),
+        CASE WHEN ?2 = 'series' AND json_type(value, '$.episodeOrder') = 'object'
+          THEN json_object('episodeOrder', json_extract(value, '$.episodeOrder')) ELSE '{}' END, ?4, ?5
       FROM json_each(?3)
       WHERE EXISTS (SELECT 1 FROM connection_slot WHERE slot_id = ?1 AND playable AND enabled AND NOT is_api_key_admin)
       ON CONFLICT(slot_id, domain, item_id) DO UPDATE SET title = excluded.title,
+        payload_json = json_patch(json_remove(media_cache.payload_json, '$.episodeOrder'), excluded.payload_json),
         provider_ids_json = excluded.provider_ids_json, cached_at = excluded.cached_at, ttl_ms = excluded.ttl_ms
       WHERE excluded.cached_at >= media_cache.cached_at`, [slotId, domain, JSON.stringify(entries), cachedAt, ttlMs]);
   }
 
   async findCatalog(domain: CatalogDomain, ids: ProviderIds, now: number): Promise<CatalogHit[]> {
-    const rows = await this.#db.query(`SELECT c.slot_id, c.item_id, c.title, c.provider_ids_json
+    const rows = await this.#db.query(`SELECT c.slot_id, c.item_id, c.title, c.provider_ids_json,
+        CASE WHEN c.domain = 'series' AND json_type(c.payload_json, '$.episodeOrder') = 'object'
+          THEN json_extract(c.payload_json, '$.episodeOrder') END AS episode_order
       FROM media_cache c JOIN connection_slot s ON s.slot_id = c.slot_id
       WHERE c.domain = ?1 AND c.cached_at + c.ttl_ms > ?3 AND s.playable AND s.enabled AND NOT s.is_api_key_admin
-        AND EXISTS (SELECT 1 FROM json_each(?2) k WHERE json_extract(c.provider_ids_json, '$.' || k.key) = k.value)`,
+        AND EXISTS (SELECT 1 FROM json_each(?2) k WHERE json_extract(c.provider_ids_json, '$.' || k.key) = k.value)
+      ORDER BY c.slot_id, c.item_id`,
       [domain, JSON.stringify(ids), now]);
     return rows.map(row => ({ slotId: String(row.slot_id), itemId: String(row.item_id), title: String(row.title),
+      ...row.episode_order != null && { episodeOrder: parseJsonColumn<SourceEpisodeOrder>(row.episode_order, 'episode_order', isPlainObj) },
       providerIds: parseJsonColumn<ProviderIds>(row.provider_ids_json, 'provider_ids_json', isPlainObj) }));
   }
 
