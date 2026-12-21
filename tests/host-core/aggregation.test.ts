@@ -99,6 +99,53 @@ test('merges ProviderIds conservatively within the same domain without transitiv
   assert.deepEqual(merged.groups[2]?.sources.map(s => s.itemId), ['tv1']);
 });
 
+test('a later bridge unites both compatible catalogs without absorbing a conflicting edition', () => {
+  const work = { domain: 'movie', title: 'Reef', playable: true } as const;
+  const inputs = [
+    { ...work, slotId: 'one', itemId: 'a', providerIds: { tmdb: '1', tvdb: '20', anilist: '3' } },
+    { ...work, slotId: 'two', itemId: 'b', providerIds: { imdb: 'tt1', musicbrainz: 'b' } },
+    { ...work, slotId: 'three', itemId: 'c', providerIds: { tmdb: '1', imdb: 'TT1' } },
+    { ...work, slotId: 'four', itemId: 'd', providerIds: { tmdb: '1', tvdb: '99' } },
+  ];
+  function* permutations<T>(values: T[]): Generator<T[]> {
+    if (!values.length) yield [];
+    for (const [i, first] of values.entries()) {
+      for (const rest of permutations(values.filter((_, n) => n !== i))) yield [first, ...rest];
+    }
+  }
+  const keys = new Set<string>();
+  for (const ordered of permutations(inputs)) {
+    const { groups } = mergeCatalogEntries(ordered);
+    assert.equal(groups.length, 2);
+    assert.equal(groups[0]?.sources[0]?.itemId, ordered[0]?.itemId);
+    const unified = groups.find(group => group.providerIds.tvdb === '20')!;
+    assert.deepEqual(unified.sources.map(entry => entry.itemId),
+      ordered.filter(entry => entry.itemId !== 'd').map(entry => entry.itemId));
+    assert.deepEqual(unified.providerIds, { tmdb: '1', tvdb: '20', anilist: '3', imdb: 'tt1', musicbrainz: 'b' });
+    keys.add(unified.key);
+  }
+  assert.equal(keys.size, 1);
+});
+
+test('slot, item and provider identifiers cannot supply delimiters for another card', () => {
+  const work = { domain: 'movie', title: 'Reef', playable: true } as const;
+  const items = [
+    { ...work, slotId: 's:one', itemId: 'two' },
+    { ...work, slotId: 's', itemId: 'one:two' },
+    { ...work, slotId: 's%3aone', itemId: 'two' },
+    { ...work, slotId: 's\0one', itemId: 'two' },
+    { ...work, slotId: 's', itemId: 'one\0two' },
+    { ...work, slotId: 's', itemId: 'three', providerIds: { tmdb: '1,imdb=tt2' } },
+    { ...work, slotId: 's', itemId: 'four', providerIds: { tmdb: '1', imdb: 'tt2' } },
+    { ...work, slotId: 'tmdb=1', itemId: 'movie' },
+    { ...work, slotId: 's', itemId: 'movie', providerIds: { tmdb: '1:movie' } },
+  ];
+  const { groups } = mergeCatalogEntries([...items, ...items]);
+  assert.equal(groups.length, items.length);
+  assert.equal(new Set(groups.map(group => group.key)).size, items.length);
+  assert.ok(groups.every(group => group.sources.length === 1));
+});
+
 test('applies two-level source priority: card layer honors TMDB rank while detail layer binds playable server', () => {
   const { groups } = mergeCatalogEntries([
     { slotId: 'curated-mm', itemId: 'a', domain: 'series', playable: true, title: 'Curated Title', providerIds: { tmdb: '55' } },

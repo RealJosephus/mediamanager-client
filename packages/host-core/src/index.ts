@@ -152,8 +152,16 @@ export interface MergeCatalogOptions {
   hasMorePages?: boolean;
 }
 
+function catalogKeyPart(value: string): string {
+  return value.replace(/[%,=:\u0000]/g, c => '%' + c.charCodeAt(0).toString(16).padStart(2, '0'));
+}
+
+function compareCatalogPart(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function canonicalProviderKey(domain: CatalogCandidate['domain'], ids: ProviderIds): string {
-  return `${domain}:${AUTHORITATIVE_KEYS.filter(k => ids[k]).map(k => `${k}=${ids[k]}`).join(',')}`;
+  return `${domain}:${AUTHORITATIVE_KEYS.filter(k => ids[k]).map(k => `${k}=${catalogKeyPart(ids[k]!)}`).join(',')}`;
 }
 
 function providerIdCount(ids: ProviderIds): number {
@@ -162,19 +170,6 @@ function providerIdCount(ids: ProviderIds): number {
     if (ids[key]) count++;
   }
   return count;
-}
-
-function mergeProviderIdSets(items: readonly { ids: ProviderIds }[]): ProviderIds | null {
-  const merged: ProviderIds = {};
-  for (const item of items) {
-    for (const key of AUTHORITATIVE_KEYS) {
-      const value = item.ids[key];
-      if (!value) continue;
-      if (merged[key] && merged[key] !== value) return null;
-      merged[key] = value;
-    }
-  }
-  return merged;
 }
 
 /**
@@ -194,7 +189,8 @@ export function mergeCatalogEntries(
     index: number;
     candidate: CatalogCandidate;
     ids: ProviderIds;
-    hasAuthority: boolean;
+    count: number;
+    key: string;
   }
 
   const distinctSlots = new Set<string>();
@@ -204,23 +200,25 @@ export function mergeCatalogEntries(
   for (let i = 0; i < candidates.length; i++) {
     const raw = candidates[i]!;
     distinctSlots.add(raw.slotId);
-    const dedupKey = `${raw.domain}\0${raw.slotId}\0${raw.itemId}`;
+    const dedupKey = JSON.stringify([raw.domain, raw.slotId, raw.itemId]);
     if (seenKey.has(dedupKey)) continue;
     seenKey.add(dedupKey);
     const ids = normalizeProviderIds(raw.providerIds);
-    const hasAuthority = AUTHORITATIVE_KEYS.some(key => Boolean(ids[key]));
-    normalized.push({ index: i, candidate: { ...raw, providerIds: ids }, ids, hasAuthority });
+    normalized.push({
+      index: i, candidate: { ...raw, providerIds: ids }, ids, count: providerIdCount(ids),
+      key: canonicalProviderKey(raw.domain, ids),
+    });
   }
 
   const grouped: { firstIndex: number; group: MergedMediaGroup }[] = [];
   const byDomain = new Map<CatalogCandidate['domain'], IndexedCandidate[]>();
 
   for (const entry of normalized) {
-    if (!entry.hasAuthority) {
+    if (!entry.count) {
       grouped.push({
         firstIndex: entry.index,
         group: {
-          key: `${entry.candidate.domain}:${entry.candidate.slotId}:${entry.candidate.itemId}`,
+          key: `${entry.candidate.domain}:${catalogKeyPart(entry.candidate.slotId)}:${catalogKeyPart(entry.candidate.itemId)}`,
           domain: entry.candidate.domain,
           providerIds: {},
           sources: [entry.candidate],
@@ -234,101 +232,69 @@ export function mergeCatalogEntries(
   }
 
   for (const [domain, items] of byDomain) {
-    // Build compatibility adjacency via inverted index of (providerKey, value).
-    const buckets = new Map<string, number[]>();
-    for (let i = 0; i < items.length; i++) {
-      const ids = items[i]!.ids;
+    // Process the most specific records first, using a locale-independent
+    // order to decide between incompatible matches for a partial record.
+    items.sort((a, b) => b.count - a.count || compareCatalogPart(a.key, b.key)
+      || compareCatalogPart(a.candidate.slotId, b.candidate.slotId)
+      || compareCatalogPart(a.candidate.itemId, b.candidate.itemId));
+    interface Cluster {
+      rank: number;
+      ids: ProviderIds;
+      entries: IndexedCandidate[];
+    }
+    const clusters = new Set<Cluster>();
+    const buckets = new Map<string, Set<Cluster>>();
+    for (const [rank, entry] of items.entries()) {
+      const neighbors = new Set<Cluster>();
+      for (const key of AUTHORITATIVE_KEYS) {
+        const value = entry.ids[key];
+        if (!value) continue;
+        const matches = buckets.get(key + '=' + value);
+        if (matches) for (const group of matches) neighbors.add(group);
+      }
+      const ids = { ...entry.ids };
+      let target: Cluster | undefined;
+      // A record can bridge several previously disjoint groups. Compare with
+      // the entire union after every join, even in a component with conflicts.
+      for (const group of [...neighbors].sort((a, b) => a.rank - b.rank)) {
+        if (!providerIdsCompatible(ids, group.ids)) continue;
+        Object.assign(ids, group.ids);
+        if (!target) {
+          target = group;
+        } else {
+          for (const member of group.entries) target.entries.push(member);
+          clusters.delete(group);
+          for (const key of AUTHORITATIVE_KEYS) {
+            if (group.ids[key]) buckets.get(key + '=' + group.ids[key])?.delete(group);
+          }
+        }
+      }
+      if (!target) {
+        target = { rank, ids, entries: [] };
+        clusters.add(target);
+      }
+      target.ids = ids;
+      target.entries.push(entry);
       for (const key of AUTHORITATIVE_KEYS) {
         const value = ids[key];
         if (!value) continue;
-        const token = `${key}=${value}`;
-        const bucket = buckets.get(token) ?? [];
-        bucket.push(i);
+        const token = key + '=' + value;
+        const bucket = buckets.get(token) ?? new Set<Cluster>();
+        bucket.add(target);
         buckets.set(token, bucket);
       }
     }
-
-    const visited = new Uint8Array(items.length);
-    for (let start = 0; start < items.length; start++) {
-      if (visited[start]) continue;
-      const component: IndexedCandidate[] = [];
-      const queue = [start];
-      visited[start] = 1;
-      while (queue.length) {
-        const idx = queue.pop()!;
-        const current = items[idx]!;
-        component.push(current);
-        for (const key of AUTHORITATIVE_KEYS) {
-          const value = current.ids[key];
-          if (!value) continue;
-          const neighbors = buckets.get(`${key}=${value}`);
-          if (!neighbors) continue;
-          for (const nextIdx of neighbors) {
-            if (visited[nextIdx]) continue;
-            if (providerIdsCompatible(current.ids, items[nextIdx]!.ids)) {
-              visited[nextIdx] = 1;
-              queue.push(nextIdx);
-            }
-          }
-        }
-      }
-
-      const unifiedIds = mergeProviderIdSets(component);
-      if (unifiedIds) {
-        // Conflict-free connected component: order-independent single merged group!
-        component.sort((a, b) => a.index - b.index);
-        grouped.push({
-          firstIndex: component[0]!.index,
-          group: {
-            key: canonicalProviderKey(domain, unifiedIds),
-            domain,
-            providerIds: unifiedIds,
-            sources: component.map(entry => entry.candidate),
-          },
-        });
-        continue;
-      }
-
-      // Component contains an internal ID conflict: sort canonically so partitioning
-      // is invariant to input order, then assign each member to the first compatible subgroup.
-      const canonical = [...component].sort((a, b) => {
-        const countDiff = providerIdCount(b.ids) - providerIdCount(a.ids);
-        if (countDiff !== 0) return countDiff;
-        const keyDiff = canonicalProviderKey(domain, a.ids).localeCompare(canonicalProviderKey(domain, b.ids));
-        if (keyDiff !== 0) return keyDiff;
-        const slotDiff = a.candidate.slotId.localeCompare(b.candidate.slotId);
-        if (slotDiff !== 0) return slotDiff;
-        return a.candidate.itemId.localeCompare(b.candidate.itemId);
+    for (const group of clusters) {
+      group.entries.sort((a, b) => a.index - b.index);
+      grouped.push({
+        firstIndex: group.entries[0]!.index,
+        group: {
+          key: canonicalProviderKey(domain, group.ids),
+          domain,
+          providerIds: group.ids,
+          sources: group.entries.map(entry => entry.candidate),
+        },
       });
-
-      const subGroups: { entries: IndexedCandidate[]; providerIds: ProviderIds }[] = [];
-      for (const entry of canonical) {
-        const target = subGroups.find(sub =>
-          providerIdsCompatible(sub.providerIds, entry.ids)
-          && sub.entries.every(existing =>
-            AUTHORITATIVE_KEYS.every(key => !existing.ids[key] || !entry.ids[key] || existing.ids[key] === entry.ids[key])));
-        if (target) {
-          target.entries.push(entry);
-          for (const key of AUTHORITATIVE_KEYS) {
-            if (!target.providerIds[key] && entry.ids[key]) target.providerIds[key] = entry.ids[key];
-          }
-        } else {
-          subGroups.push({ entries: [entry], providerIds: { ...entry.ids } });
-        }
-      }
-
-      for (const sub of subGroups) {
-        sub.entries.sort((a, b) => a.index - b.index);
-        grouped.push({
-          firstIndex: sub.entries[0]!.index,
-          group: {
-            key: canonicalProviderKey(domain, sub.providerIds),
-            domain,
-            providerIds: sub.providerIds,
-            sources: sub.entries.map(entry => entry.candidate),
-          },
-        });
-      }
     }
   }
 
