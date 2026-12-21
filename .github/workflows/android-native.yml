@@ -235,6 +235,8 @@ jobs:
                   if (parts[1] ~ /^[a-zA-Z0-9._+-]+$/) print "Host fault in " parts[1]
                 }
               }' >> .test-output/android-emulator.log || true
+            python3 tests/native/android-host-fault.py "$RUNNER_TEMP/phone-emulator.pid" \
+              >> .test-output/android-emulator.log
           fi
       - name: Upload phone playback diagnostics
         if: ${{ !cancelled() && steps.phone.outcome == 'failure' }}
