@@ -58,7 +58,7 @@ export function mediaPrefix(kind: MediaKind, head: Uint8Array, size: number): bo
     const start = period === 192 ? 4 : 0;
     if (head[start] === 0x47 && head[start + period] === 0x47 && head[start + 2 * period] === 0x47) return true;
   }
-  const type = String.fromCharCode(head[4], head[5], head[6], head[7]);
+  const type = String.fromCharCode(view.getUint8(4), view.getUint8(5), view.getUint8(6), view.getUint8(7));
   if (!['ftyp', 'wide', 'free', 'moov', 'mdat', 'skip', 'uuid'].includes(type)) return false;
   const length = magic === 1 && head.length >= 16 ? view.getUint32(8) * 2 ** 32 + view.getUint32(12) : magic || size;
   return length >= (magic === 1 ? 16 : 8) && length <= size && (type !== 'ftyp' || length < size);
