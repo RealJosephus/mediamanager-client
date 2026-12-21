@@ -2167,9 +2167,10 @@ test('keeps native controls reachable with a long title and a track list on a na
     color.fillStyle = style.backgroundColor;
     color.fillRect(0, 0, 1, 1);
     return { blur: style.backdropFilter || style.webkitBackdropFilter || 'none',
+      boundedEdge: style.boxShadow === 'none' && style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) > 0,
       opaque: color.getImageData(0, 0, 1, 1).data[3] === 255 };
   };
-  assert.deepEqual(await drawer.evaluate(nativePanel), { blur: 'none', opaque: true });
+  assert.deepEqual(await drawer.evaluate(nativePanel), { blur: 'none', boundedEdge: true, opaque: true });
   assert.ok(Math.abs(expanded.y - compact.y) <= 1 && expanded.y + expanded.height <= 488);
   assert.ok(expanded.height > folded.height && expanded.y + expanded.height <= transportEdge);
   assert.ok(await page.locator('.controls').isHidden());
@@ -2199,7 +2200,7 @@ test('keeps native controls reachable with a long title and a track list on a na
     await page.keyboard.press('End');
     const sheet = page.getByRole('dialog', { name: 'Audio track' });
     assert.equal(await sheet.getAttribute('data-side'), 'below');
-    assert.deepEqual(await sheet.evaluate(nativePanel), { blur: 'none', opaque: true });
+    assert.deepEqual(await sheet.evaluate(nativePanel), { blur: 'none', boundedEdge: true, opaque: true });
     const box = await sheet.boundingBox();
     assert.ok(box.width <= 274 - 28 && box.height <= 368 && box.y + box.height < 488);
     const last = page.getByRole('option', { name: 'Commentary recording 20', exact: true });

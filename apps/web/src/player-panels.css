@@ -77,6 +77,13 @@
 :is(.player-drawer, .choice-panel[data-player])[data-side=above] { transform-origin: bottom center; }
 @media (pointer: coarse) {
   .player-drawer, .choice-panel[open][data-player] { --control-height: 44px; }
+  /* The 60px elevated shadow extends well outside the native phone viewport.
+     Use the existing light hairline and a dark outer edge over bright video
+     without rerasterizing a full-screen blur as the panel changes height. */
+  .native-stage :is(.player-drawer, .choice-panel[open][data-player]) {
+    box-shadow: none;
+    outline: 1px solid rgb(0 0 0 / 32%);
+  }
 }
 .player-drawer[data-player-drawer=closed] { visibility: hidden; pointer-events: none; opacity: 0; }
 .player-drawer-title { display: flex; flex: none; align-items: center; gap: 0; padding: 0 var(--mm-space-xs);

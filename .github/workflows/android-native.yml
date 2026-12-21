@@ -192,6 +192,7 @@ jobs:
           emulator @codecs -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader -feature Vulkan -cores 4 \
             -skin 720x1280 -dpi-device 320 -memory 6144 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
+          echo "$emulator_pid" > "$RUNNER_TEMP/phone-emulator.pid"
           trap 'kill "$emulator_pid" 2>/dev/null || true; wait "$emulator_pid" || true' EXIT
           timeout 160 adb wait-for-device || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
           timeout 280 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
@@ -222,6 +223,18 @@ jobs:
             # without publishing ADB or gRPC authentication material.
             awk 'tolower($0) !~ /auth|key|token|password|credential|secret|jwt|bearer/' \
               "$RUNNER_TEMP/emulator.log" > .test-output/android-emulator.log
+          fi
+          # A host crash can cut off logcat before the failing frame. Record
+          # only the name of the faulting host module, without addresses.
+          if [[ -s "$RUNNER_TEMP/phone-emulator.pid" ]]; then
+            pid=$(cat "$RUNNER_TEMP/phone-emulator.pid")
+            sudo -n dmesg --color=never 2>/dev/null | awk -v pid="$pid" '
+              /segfault/ && (index($0, "[" pid "]") || /qemu-system|swiftshader|VulkanWorker|RenderThread/) {
+                for (i=1; i<NF; ++i) if ($i=="in") {
+                  split($(i+1), parts, /\[/)
+                  if (parts[1] ~ /^[a-zA-Z0-9._+-]+$/) print "Host fault in " parts[1]
+                }
+              }' >> .test-output/android-emulator.log || true
           fi
       - name: Upload phone playback diagnostics
         if: ${{ !cancelled() && steps.phone.outcome == 'failure' }}
