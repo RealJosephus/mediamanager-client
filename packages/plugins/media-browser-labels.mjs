@@ -2,6 +2,7 @@ import metadataLabels from './metadata-labels.mjs';
 import subtitleLabels from './subtitle-labels.mjs';
 import lyricLabels from './lyric-labels.mjs';
 import identificationLabels from './identification-labels.mjs';
+import versionLabels from './version-labels.mjs';
 
 // Columns follow the language order in localize.mjs. Only plugin-owned literals are keys.
 /** @type {Record<string, readonly string[]>} */
@@ -10,6 +11,7 @@ export default {
   ...subtitleLabels,
   ...lyricLabels,
   ...identificationLabels,
+  ...versionLabels,
   "Fixed drive": ["Fixed drive", "固定磁盘", "固定磁碟機", "固定磁碟機", "固定ドライブ", "고정 드라이브", "Lokales Laufwerk", "Disque fixe", "Unidad fija", "قرص ثابت", "כונן קבוע"],
   "Network drive": ["Network drive", "网络驱动器", "網路磁碟機", "網絡磁碟機", "ネットワークドライブ", "네트워크 드라이브", "Netzlaufwerk", "Lecteur réseau", "Unidad de red", "محرك أقراص شبكي", "כונן רשת"],
   "Removable drive": ["Removable drive", "可移动磁盘", "卸除式磁碟機", "卸除式磁碟機", "リムーバブルドライブ", "이동식 드라이브", "Wechseldatenträger", "Disque amovible", "Unidad extraíble", "قرص قابل للإزالة", "כונן נשלף"],
