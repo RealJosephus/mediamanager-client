@@ -155,8 +155,12 @@ async fn quality_network(webview: Webview) -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn playback_status(webview: Webview) -> Result<Value, String> {
-    call(webview, "status", json!({})).await
+async fn playback_status(webview: Webview, mounted_controls: Option<u64>) -> Result<Value, String> {
+    let args = match mounted_controls {
+        Some(revision) if webview.label() == "player" => json!({ "mountedControls": revision }),
+        _ => json!({}),
+    };
+    call(webview, "status", args).await
 }
 
 #[tauri::command]

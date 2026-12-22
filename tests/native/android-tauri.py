@@ -555,6 +555,12 @@ try:
     find(filename)
     find("Open file")
     find("Playback settings")
+    # Attach a persistent reader after the new renderer and its paused controls
+    # are already visible. Keep UIAutomator disconnected during this check.
+    with playback_screen_reader():
+        result = check_controls(activate=False)
+        assert result == "OK", f"Late screen reader could not focus the restored controls: {result}"
+    wait_for_touch_exploration(False)
     stop_by_touch("restored")
 
     checking_reader = True
@@ -573,6 +579,7 @@ except Exception:
     (output / "memory-after-failure.txt").write_bytes(adb("shell", "cat", "/proc/meminfo"))
     (output / "storage.txt").write_bytes(adb("shell", "df", "-h", "/data", "/data/local/tmp"))
     (output / "failure.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    (output / "failure-accessibility.txt").write_bytes(adb("shell", "dumpsys", "accessibility"))
     (output / "display.txt").write_bytes(adb("shell", "dumpsys", "window", "displays"))
     (output / "input.txt").write_bytes(adb("shell", "dumpsys", "input"))
     last_anr = adb("shell", "dumpsys", "activity", "lastanr")

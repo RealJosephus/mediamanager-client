@@ -37,6 +37,7 @@ import { localAudio } from '@mediamanager/libmedia-custom/local-library';
 import type { SavedHeadsetLayout } from './headset-layout';
 
 interface Status extends NativePlaybackStatus {
+  restoredDocument?: number;
   windowFullscreen?: boolean | null;
   immersiveActive?: boolean;
   headsetPanel?: boolean;
@@ -197,13 +198,23 @@ export function NativePlayerApp() {
   const audioOnly = !!state.title && !state.displayAspect && !download && localAudio({ name: state.title, type: '' });
   const keepControlsVisible = state.keepControlsVisible || audioOnly;
   const { stage, inactive, wake, hide } = useIdleControls(!state.paused && !state.ended && !error && !state.notice && !state.buffering && !keepControlsVisible ? state.title : null);
+  // A restored surface can report playable tracks before the workspace catalog
+  // resolves. Acknowledge only the transport committed in this document.
+  const mountedControls = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (state.restoredDocument === undefined || !state.title || !state.trackRevision || state.immersiveActive ||
+      !workspacesReady || libraryOpen !== false || workspaceVisible || reading || download || !stage.current) return;
+    mountedControls.current = state.restoredDocument;
+    return () => { mountedControls.current = undefined; };
+  }, [state.restoredDocument, state.title, state.trackRevision, state.immersiveActive, workspacesReady,
+    libraryOpen, workspaceVisible, reading, download, stage]);
   useEffect(() => {
     if (workspaceVisible || reading) return;
     let active = true;
     let timer: number;
     const poll = async () => {
       try {
-        const next = await readPanelStatus<Status>();
+        const next = await readPanelStatus<Status>(mountedControls.current);
         if (active && next) {
           document.documentElement.toggleAttribute('data-headset-panel', !!next.headsetPanel);
           setUnavailable(false);

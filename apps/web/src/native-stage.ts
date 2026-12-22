@@ -18,8 +18,8 @@ interface PanelState { title: string | null; immersiveActive?: boolean; libraryM
 
 const panelOwnsStage = () => !stages.active || stages.active === local || stages.active === headset;
 
-async function observe<T extends PanelState>() {
-  let status = await invoke<T>('playback_status');
+async function observe<T extends PanelState>(mountedControls?: number) {
+  let status = await invoke<T>('playback_status', mountedControls === undefined ? undefined : { mountedControls });
   if (status.libraryMovieActive) {
     // A replacement WebView cannot adopt the previous library worker's source session.
     await invoke('stop');
@@ -30,8 +30,8 @@ async function observe<T extends PanelState>() {
   return status;
 }
 
-export function readPanelStatus<T extends PanelState>() {
-  return runNative(async () => panelOwnsStage() ? observe<T>() : undefined);
+export function readPanelStatus<T extends PanelState>(mountedControls?: number) {
+  return runNative(async () => panelOwnsStage() ? observe<T>(mountedControls) : undefined);
 }
 
 export function panelCommand<T extends PanelState>(name: string, args?: Record<string, unknown>) {

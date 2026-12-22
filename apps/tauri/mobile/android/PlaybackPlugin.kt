@@ -237,8 +237,11 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private val accessibility by lazy { host.getSystemService(AccessibilityManager::class.java) }
     private var restoredPanel: WebView? = null
     private var restoredRevision = -1L
-    private var restoredStatusSamples = 0
+    private var restoredControlsReady = false
     private val readerChanged = AccessibilityManager.AccessibilityStateChangeListener { enabled ->
+        if (enabled) announceRestoredControls()
+    }
+    private val explorationChanged = AccessibilityManager.TouchExplorationStateChangeListener { enabled ->
         if (enabled) announceRestoredControls()
     }
 
@@ -247,15 +250,17 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val reader = accessibility ?: return
         if (view !== panel || !reader.isEnabled || !view.isAttachedToWindow || host.isDestroyed) return
         val revision = restoredRevision
-        if (revision != documentRevision) return
+        if (revision != documentRevision || !restoredControlsReady) return
+        // Start building the virtual tree while the attaching service is
+        // connected, before waiting for a frame from the replacement renderer.
+        view.accessibilityNodeProvider
         view.postVisualStateCallback(revision, object : WebView.VisualStateCallback() {
             override fun onComplete(requestId: Long) {
                 if (requestId != documentRevision || view !== restoredPanel || view !== panel ||
                     !view.isAttachedToWindow || host.isDestroyed || !reader.isEnabled) return
                 val parent = view.parent as? ViewGroup ?: return
                 if (reader.isTouchExplorationEnabled && !view.hasFocus()) view.requestFocus()
-                // A service may attach after the replacement renderer's first
-                // paint. Initialize the provider and invalidate its virtual tree.
+                // Chromium can finish initializing the provider with this frame.
                 view.accessibilityNodeProvider
                 parent.notifySubtreeAccessibilityStateChanged(view, view, AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE)
             }
@@ -263,10 +268,13 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     }
 
     private fun clearRestoredPanel() {
-        if (restoredPanel != null) accessibility?.removeAccessibilityStateChangeListener(readerChanged)
+        if (restoredPanel != null) {
+            accessibility?.removeAccessibilityStateChangeListener(readerChanged)
+            accessibility?.removeTouchExplorationStateChangeListener(explorationChanged)
+        }
         restoredPanel = null
         restoredRevision = -1L
-        restoredStatusSamples = 0
+        restoredControlsReady = false
     }
     private var stereoMode: String? = null
     private var projectionMode: String? = null
@@ -359,7 +367,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 restoredPanel = webView
                 restoredRevision = documentRevision
                 accessibility?.addAccessibilityStateChangeListener(readerChanged)
-                announceRestoredControls()
+                accessibility?.addTouchExplorationStateChangeListener(explorationChanged)
             }
             registry.registerSavedStateProvider(savedDocumentKey) {
                 Bundle().apply {
@@ -659,11 +667,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         }
         if (restoredPanel != null) {
             if (restoredRevision != documentRevision) clearRestoredPanel()
-            else if (flat.optLong("trackRevision") > 0 && restoredStatusSamples < 2) {
-                // The first status response mounts the transport. Announce the
-                // committed frame on the next poll, after React has presented it.
-                restoredStatusSamples++
-                if (restoredStatusSamples == 2) announceRestoredControls()
+            else if (!restoredControlsReady && flat.optLong("trackRevision") > 0 &&
+                invoke.getArgs().optLong("mountedControls", -1L) == restoredRevision) {
+                restoredControlsReady = true
+                announceRestoredControls()
             }
         }
         if (networkView == null && movie != null && !movie.failed && movie.clock?.ended == false && flat.optLong("trackRevision") > 0) {
@@ -690,6 +697,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 (movie != null && networkView == null && !movie.failed && !movie.expired() && optLong("trackRevision") > 0 && optBoolean("seekable")))
             safeAreaPixels?.let { area -> put("safeAreaPixels", area) }
             put("keepControlsVisible", accessibility?.isTouchExplorationEnabled == true)
+            if (restoredPanel != null && !restoredControlsReady) put("restoredDocument", restoredRevision)
             put("immersiveAvailable", available)
             put("immersiveActive", sentToHeadset != null || networkView != null)
             if (available) {

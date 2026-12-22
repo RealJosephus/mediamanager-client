@@ -1162,6 +1162,38 @@ test('native direct playback switches only confirmed manifest tracks and retains
   assert.deepEqual(await page.evaluate(() => window.commands), [{ revision: 75, id: 43 }, { revision: 75, id: 43 }]);
 });
 
+test('a restored player acknowledges only the mounted transport of the current document', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 402, height: 874 } });
+  await page.addInitScript(() => {
+    window.samples = 0;
+    window.mounted = [];
+    window.__TAURI_INTERNALS__ = { invoke: async (method, args) => {
+      if (method === 'playback_tracks') return { revision: 75, tracks: [], chapters: [] };
+      if (method !== 'playback_status') throw Error('Unexpected native command ' + method);
+      window.samples++;
+      if (args?.mountedControls !== undefined) {
+        const bounds = selector => document.querySelector('.native-stage ' + selector)?.getBoundingClientRect();
+        window.mounted.push([args.mountedControls, bounds('.transport-play')?.width > 0,
+          bounds('.timeline-scrubber input')?.width > 0]);
+      } else if (window.mounted.length) window.acknowledged = true;
+      return { title: 'Movie.mkv', time: 12, duration: 96, paused: true, ended: false,
+        restoredDocument: window.mounted.length ? undefined : 31, trackRevision: window.loaded ? 75 : 0 };
+    } };
+  });
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
+  await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+  await page.waitForFunction(() => window.samples >= 4);
+  assert.deepEqual(await page.evaluate(() => window.mounted), []);
+  await page.evaluate(() => { window.loaded = true; });
+  await page.waitForFunction(() => window.acknowledged);
+  assert.deepEqual(await page.evaluate(() => window.mounted), [[31, true, true]]);
+});
+
 test('native seek previews stay on the current video and abort a pending read when leaving the rail', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
