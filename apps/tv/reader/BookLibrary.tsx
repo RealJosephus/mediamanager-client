@@ -55,9 +55,19 @@ function Shelf({ hub, initialBook, slot, slots, insets, close, choose }: Props &
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => { close(); return true; });
     return () => subscription.remove();
   }, [book, close]);
-  if (book) return <BookReader preferences={hub} key={book.id} book={book} insets={insets} close={initialBook ? close : () => setBook(undefined)}
-    rememberDirection={value => hub.setReadingDirection(book.id, value, slotId)}
-    save={progress => hub.reportBookProgress(book.id, progress, slotId)} />;
+  useEffect(() => {
+    if (!book) return;
+    const revoke = () => {
+      setBook(current => current === book ? undefined : current);
+      if (initialBook) close();
+    };
+    if (book.signal.aborted) { revoke(); return; }
+    book.signal.addEventListener('abort', revoke);
+    return () => book.signal.removeEventListener('abort', revoke);
+  }, [book, close, initialBook]);
+  if (book && !book.signal.aborted) return <BookReader preferences={hub} key={book.readingId} book={book} insets={insets} close={initialBook ? close : () => setBook(undefined)}
+    rememberDirection={value => hub.setReadingDirection(book.id, value, slotId, book.readingId)}
+    save={progress => hub.reportBookProgress(book.id, progress, slotId, book.readingId)} />;
 
   const index = Math.max(0, page?.entries.findIndex(entry => entry.id === returning.current) ?? 0);
   return <View style={insets} className="flex-1 gap-3 bg-canvas">

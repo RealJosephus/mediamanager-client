@@ -5,7 +5,7 @@ import { playbackPluginPolicy } from '@mediamanager/app-state/playback-plugins';
 import { createPlaybackFilterCatalog } from '@mediamanager/host-core/playback-filters';
 import { createVideoShaderCatalog, type ShaderBackend } from '@mediamanager/host-core/video-shaders';
 import { browserQualityNetwork } from '@mediamanager/app-state/quality-preferences';
-import { createLibraryHub } from '@mediamanager/app-state/library';
+import { createLibraryHub, type LibraryBook } from '@mediamanager/app-state/library';
 import { accessibleMediaSlots } from '@mediamanager/host-core';
 import type { LibraryRequest } from './library-source';
 import { playbackPluginStorage } from '@mediamanager/sqlite-engine';
@@ -259,7 +259,15 @@ let playbackLane = Promise.resolve();
 
 function respond(data: LibraryRequest, run: () => Promise<unknown>) {
   void run().then(
-    value => self.postMessage({ id: data.id, value }),
+    value => {
+      if (data.method !== 'bookManifest') return self.postMessage({ id: data.id, value });
+      // AbortSignal is local to this worker. Install the notification before
+      // publishing the signed URL so an immediate relock cannot race delivery.
+      const { signal, ...book } = value as LibraryBook;
+      if (signal.aborted) return self.postMessage({ id: data.id, error: 'forbidden' });
+      signal.addEventListener('abort', () => self.postMessage({ readingRevoked: book.readingId }), { once: true });
+      self.postMessage({ id: data.id, value: book, readingId: book.readingId });
+    },
     reason => self.postMessage({ id: data.id, error: reason instanceof Error ? reason.message : 'request' }),
   );
 }

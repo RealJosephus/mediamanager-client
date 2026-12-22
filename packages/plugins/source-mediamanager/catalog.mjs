@@ -679,22 +679,50 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       const next = offset + entries.length;
       return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
     },
-    /** @param {string} itemId @returns {Promise<import('../../plugin-sdk/src/index.ts').SourceBookManifest>} */
-    async bookManifest(itemId) {
+    /** @param {string} itemId @param {AbortSignal} [signal] @returns {Promise<import('../../plugin-sdk/src/index.ts').SourceBookManifest>} */
+    async bookManifest(itemId, signal) {
+      if (signal?.aborted) throw new Error('forbidden');
+      if (!token) throw new Error('unauthorized');
       if (!guid.test(itemId)) throw new Error('response');
-      const data = await (await request(items + '/' + encodeURIComponent(itemId) + '?Fields=Path,MediaSources')).json();
+      books.delete(itemId);
+      const data = await (await request(items + '/' + encodeURIComponent(itemId) + '?Fields=Path,MediaSources',
+        { signal: signal && AbortSignal.any([signal, AbortSignal.timeout(20_000)]) })).json();
+      if (signal?.aborted) throw new Error('forbidden');
       if (data?.Type !== 'Book' || !sameId(String(data.Id ?? ''), itemId) || typeof data.Name !== 'string') throw new Error('response');
       const format = String(data.Container || data.MediaSources?.[0]?.Container || /\.([a-z0-9]+)$/i.exec(data.Path ?? '')?.[1] || '').toLowerCase();
       if (format !== 'epub' && format !== 'cbz' && format !== 'cbr' && format !== 'cb7' && format !== 'cbt' && format !== 'pdf') throw new Error('unsupported');
       const runtime = Number(data.RunTimeTicks);
       const durationKnown = Number.isSafeInteger(runtime) && runtime > 0;
       const ticks = Math.max(0, Number(data.UserData?.PlaybackPositionTicks) || 0);
-      const position = format === 'epub' ? Math.min(1, ticks / 10000000) : Math.floor(ticks / 10000);
+      let position = format === 'epub' ? Math.min(1, ticks / 10000000) : Math.floor(ticks / 10000);
+      let finished = data.UserData?.Played === true;
+      if (!durationKnown && deviceStorage) {
+        const key = 'book-position:' + itemId, current = key + ':' + format;
+        try {
+          const [saved, completion, legacy] = await Promise.all([deviceStorage.get(current), deviceStorage.get(current + ':finished'), deviceStorage.get(key)]);
+          // Previous versions stored one untyped JSON record per item.
+          let original;
+          try { original = JSON.parse(legacy ?? 'null'); } catch { /* Ignore damaged legacy entries only. */ }
+          const prior = format === 'epub' ? original?.fraction : original?.page;
+          const valid = typeof prior === 'number' && prior >= 0 && (format === 'epub' ? prior <= 1 : Number.isSafeInteger(prior))
+            && (original.format === undefined || original.format === format);
+          const value = Number(saved);
+          if (saved === String(value) && value >= 0 && (format === 'epub' ? value <= 1 : Number.isSafeInteger(value))) position = value;
+          else if (valid) position = prior;
+          finished = finished || completion === 'true' || (valid && original.finished === true);
+          if (valid && original.format === undefined && !signal?.aborted && token) {
+            // Associate the old value once, without touching newer position or completion records.
+            await deviceStorage.set(key, JSON.stringify({ ...original, format }));
+          }
+        } catch { /* An unavailable local copy must not prevent reopening the source. */ }
+      }
+      if (signal?.aborted) throw new Error('forbidden');
+      if (!token) throw new Error('unauthorized');
       books.set(itemId, { format, runtime: durationKnown ? runtime : 0 });
       const direction = String(data.ReadingDirection ?? data.readingDirection ?? '').toLowerCase();
       return { id: itemId, title: data.Name, format, durationKnown, position,
         readingDirection: direction === 'rtl' || direction === 'ltr' ? direction : undefined,
-        finished: data.UserData?.Played === true, url: authorizedFile('Items/' + encodeURIComponent(itemId) + '/File') };
+        finished, url: authorizedFile('Items/' + encodeURIComponent(itemId) + '/File') };
     },
     /** @param {string} itemId @param {string} versionId @param {import('../../plugin-sdk/src/index.ts').SourceDownloadRequest} input */
     async openDownload(itemId, versionId, { resume, signal }) {
@@ -709,11 +737,12 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         headers, signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
       });
     },
-    /** @param {string} itemId @param {import('../../plugin-sdk/src/index.ts').SourceBookProgressInput} progress */
-    async reportBookProgress(itemId, progress) {
+    /** @param {string} itemId @param {import('../../plugin-sdk/src/index.ts').SourceBookProgressInput} progress @param {AbortSignal} [signal] */
+    async reportBookProgress(itemId, progress, signal) {
+      if (signal?.aborted) throw new Error('forbidden');
+      if (!token) throw new Error('unauthorized');
       const book = books.get(itemId);
       if (!book) throw new Error('response');
-      if (!book.runtime) return false;
       let ticks;
       if (book.format === 'epub') {
         const fraction = progress.fraction;
@@ -721,12 +750,23 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         ticks = Math.round(fraction * 10000000);
       } else {
         const page = progress.page;
-        if (page === undefined || !Number.isSafeInteger(page) || page < 0 || page * 10000 >= book.runtime) throw new Error('response');
+        if (page === undefined || !Number.isSafeInteger(page) || page < 0 || (book.runtime && page * 10000 >= book.runtime)) throw new Error('response');
         ticks = page * 10000;
       }
+      if (!book.runtime) {
+        if (!deviceStorage) return false;
+        const key = 'book-position:' + itemId + ':' + book.format;
+        await deviceStorage.set(key, String(book.format === 'epub' ? progress.fraction : progress.page));
+        if (signal?.aborted) throw new Error('forbidden');
+        // A position report in another window must never undo completion.
+        if (progress.finished === true) await deviceStorage.set(key + ':finished', 'true');
+        return false;
+      }
       await request('UserItems/' + encodeURIComponent(itemId) + '/UserData', { method: 'POST', keepalive: true,
+        signal: signal && AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
         body: JSON.stringify({ PlaybackPositionTicks: ticks, LastPlayedDate: new Date().toISOString(),
           ...(progress.finished ? { Played: true } : {}) }) });
+      if (signal?.aborted) throw new Error('forbidden');
       return true;
     },
     /** @param {string} itemId @param {boolean} favorite */
@@ -1159,24 +1199,10 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     lyrics: client.lyrics,
     prepareTrack: client.prepareTrack, prepareNextTrack: client.prepareNextTrack,
     photo: client.photo, browsePhotos: client.browsePhotos,
-    /** @param {string} itemId */
-    async bookManifest(itemId) {
-      const book = await client.bookManifest(itemId);
-      if (book.durationKnown) return book;
-      try {
-        const saved = JSON.parse(await context.storage.get('book-position:' + itemId) ?? 'null');
-        const position = book.format === 'epub' ? saved?.fraction : saved?.page;
-        if (typeof position === 'number' && Number.isFinite(position) && position >= 0) {
-          return { ...book, position, finished: book.finished || saved.finished === true };
-        }
-      } catch { /* Invalid local book state does not prevent reopening the source. */ }
-      return book;
-    },
-    /** @param {string} itemId @param {import('../../plugin-sdk/src/index.ts').SourceBookProgressInput} progress */
-    async reportBookProgress(itemId, progress) {
-      if (!await client.reportBookProgress(itemId, progress)) {
-        await context.storage.set('book-position:' + itemId, JSON.stringify(progress));
-      }
+    bookManifest: client.bookManifest,
+    /** @param {string} itemId @param {import('../../plugin-sdk/src/index.ts').SourceBookProgressInput} progress @param {AbortSignal} [signal] */
+    async reportBookProgress(itemId, progress, signal) {
+      await client.reportBookProgress(itemId, progress, signal);
     },
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),

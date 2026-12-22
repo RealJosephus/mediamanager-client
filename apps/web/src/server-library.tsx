@@ -1264,8 +1264,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
 
     if (book && source.current) return (<section className="server-library">
       <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
-        <BookReader key={book.slotId + ':' + book.id} book={book} source={source.current} release={release}
-          back={() => setBook(undefined)} />
+        <BookReader key={book.readingId} book={book} source={source.current} release={release}
+          back={() => setBook(current => current === book ? undefined : current)} />
       </Suspense>
     </section>);
 

@@ -99,7 +99,7 @@ type Reader = { mode: 'epub'; book: EpubReader } | { mode: 'pdf'; book: PdfReade
 interface PasswordPrompt { wrong: boolean; resolve(value: string): void; reject(reason: Error): void }
 
 export default function BookReader({ book, source, release, back }: {
-  book: ReaderBook & { slotId: string };
+  book: ReaderBook & { slotId: string; readingId: string; signal?: AbortSignal };
   source: Pick<ReturnType<typeof openLibrarySource>, 'readPreference' | 'writePreference' | 'reportBookProgress' | 'setReadingDirection'>;
   release: RefObject<(() => Promise<boolean>) | null>;
   back(): void;
@@ -116,7 +116,7 @@ export default function BookReader({ book, source, release, back }: {
   const [settings, setSettings] = useState(false);
   const preferences = useRef<HTMLButtonElement>(null), outline = useRef<HTMLButtonElement>(null);
   const [phase, setPhase] = useState<ReadingPhase>({ stage: 'loading' });
-  const progress = useReaderProgress(book, value => source.reportBookProgress(book.id, value, book.slotId));
+  const progress = useReaderProgress(book, value => source.reportBookProgress(book.id, value, book.slotId, book.readingId));
   const { accept, exiting, feedback } = progress;
   const retrySave = useRef<HTMLButtonElement>(null);
   const [override, setOverride] = useState(book.directionOverride);
@@ -187,13 +187,21 @@ export default function BookReader({ book, source, release, back }: {
       window.removeEventListener('pagehide', leaving);
       document.removeEventListener('visibilitychange', hidden);
     };
-  }, [source, book.id, book.slotId, progress.flush, progress.exit]);
+  }, [source, book.readingId, progress.flush, progress.exit]);
+
+  useLayoutEffect(() => {
+    if (!book.signal) return;
+    const revoke = () => { void closeReader.current?.().catch(() => undefined); back(); };
+    if (book.signal.aborted) { revoke(); return; }
+    book.signal.addEventListener('abort', revoke);
+    return () => book.signal?.removeEventListener('abort', revoke);
+  }, [book.signal, back]);
 
   useEffect(() => {
     const controller = new AbortController();
-    const signal = controller.signal;
+    const signal = book.signal ? AbortSignal.any([controller.signal, book.signal]) : controller.signal;
     const host = surface.current;
-    if (!host) return;
+    if (!host || signal.aborted) return;
     const resize = new ResizeObserver(entries => {
       const area = entries[0]?.contentRect;
       setWidth(Math.floor(area?.width ?? 0));
@@ -378,7 +386,7 @@ export default function BookReader({ book, source, release, back }: {
     const next = value === 'auto' ? undefined : value;
     setOverride(next);
     setDirectionError(false);
-    void source.setReadingDirection(book.id, next, book.slotId).catch(() => setDirectionError(true));
+    void source.setReadingDirection(book.id, next, book.slotId, book.readingId).catch(() => setDirectionError(true));
   }
   useBackAction('stage', () => !exiting ? exit() : undefined);
   useBackAction('immersive', explicit ? toggle : undefined);

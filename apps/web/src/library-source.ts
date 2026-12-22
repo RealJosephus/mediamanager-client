@@ -63,6 +63,7 @@ export function openPluginWorker(host?: LibraryHost, onClosed?: () => void) {
     worker.postMessage({ hostPort: channel.port2 }, [channel.port2]);
   }
   const pending = new Map<number, { resolve(value: unknown): void; reject(reason: Error): void }>();
+  const books = new Map<string, AbortController>();
   let serial = 0, closed = false;
   function terminate() {
     if (closed) return;
@@ -71,17 +72,30 @@ export function openPluginWorker(host?: LibraryHost, onClosed?: () => void) {
     closeHost?.();
     for (const caller of pending.values()) caller.reject(new Error('request'));
     pending.clear();
+    for (const controller of books.values()) controller.abort();
+    books.clear();
     worker.terminate();
     onClosed?.();
   }
   worker.onerror = worker.onmessageerror = terminate;
-  worker.onmessage = ({ data }: MessageEvent<{ id: number; error?: string; value?: unknown } | OfflinePlayerRequest | ProviderRequest>) => {
+  worker.onmessage = ({ data }: MessageEvent<{ id: number; error?: string; value?: unknown; readingId?: string }
+    | { readingRevoked: string } | OfflinePlayerRequest | ProviderRequest>) => {
     if ('providerPort' in data) { providers.start(data); return; }
     if ('offlinePlayerPort' in data) { void forwardOfflinePlayerRequest(data); return; }
+    if ('readingRevoked' in data) {
+      books.get(data.readingRevoked)?.abort();
+      books.delete(data.readingRevoked);
+      return;
+    }
     const caller = pending.get(data.id);
     if (!caller) return;
     pending.delete(data.id);
     if (data.error) caller.reject(new Error(data.error));
+    else if (data.readingId) {
+      const controller = new AbortController();
+      books.set(data.readingId, controller);
+      caller.resolve({ ...data.value as Omit<LibraryBook, 'signal'>, signal: controller.signal });
+    }
     else caller.resolve(data.value);
   };
   function call<K extends keyof WorkerCommands>(method: K, ...args: Parameters<WorkerCommands[K]>) {

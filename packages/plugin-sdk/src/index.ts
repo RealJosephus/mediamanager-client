@@ -876,12 +876,13 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   prepareTrack?(trackId: string, profiles: readonly SourceDirectAudioProfile[], options?: SourceTrackOptions): Promise<SourcePreparedStream>;
   lyrics?(trackId: string, mediaSourceId?: string): Promise<readonly SourceLyricLine[]>;
   browseBooks?(search: string, offset: number): Promise<SourceCatalogPage>;
-  bookManifest?(itemId: string): Promise<SourceBookManifest>;
+  /** One open owns the manifest and its progress. Honor revocation before publishing local state. */
+  bookManifest?(itemId: string, signal?: AbortSignal): Promise<SourceBookManifest>;
   /** Open the authorized original for this edition, preserving status, byte headers and streaming body. */
   /** One short-lived request for a native transfer. Never persist these transport credentials. */
   downloadSource?(itemId: string, versionId: string): Promise<{ url: string; headers: Record<string, string> }>;
   openDownload?(itemId: string, versionId: string, request: SourceDownloadRequest): Promise<Response>;
-  reportBookProgress?(itemId: string, progress: SourceBookProgressInput): Promise<void>;
+  reportBookProgress?(itemId: string, progress: SourceBookProgressInput, signal?: AbortSignal): Promise<void>;
   photo?(id: string): Promise<SourcePhotoEntry>;
   browsePhotos?(search: string, offset: number, albumId?: string): Promise<SourcePhotoPage>;
   readonly seriesTimeBasis?: 'utc' | 'server';

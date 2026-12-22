@@ -36,7 +36,7 @@ async function downloadDocument(url: string, file: File, signal: AbortSignal, re
 
 export function appleBook(book: LibraryBook, width: number, height: number, initialDisplay: ReaderDisplay, display: (page: VisiblePage) => void, event: (value: ReaderEvent) => void) {
   const doc = new files.Document(width, height), dir = new Directory(doc.directory);
-  const controller = new AbortController(), { signal } = controller;
+  const controller = new AbortController(), signal = AbortSignal.any([controller.signal, book.signal]);
   let zip: Zip | undefined, spine: SpineItem[] = [], chapter = -1;
   let comic: { name: string; file?: string }[] = [], count = 0, page = 0, sequence = 0;
   let chapterAssets: File[] = [];

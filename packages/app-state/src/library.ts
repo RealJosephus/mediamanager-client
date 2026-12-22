@@ -108,7 +108,7 @@ export type LibraryNextUpPage = SourceNextUpPage;
 export type LibraryMovie = SourceVideoDetail & { slotId?: string; canReadDanmakuSidecar?: boolean };
 export type LibraryStream = SourcePreparedStream & { slotId?: string; renewable?: boolean; mediaReferrer?: string; sourcePluginId?: string;
   preferredTier?: SourcePrepareOptions['preferredTier'] };
-export type LibraryBook = SourceBookManifest & BookState & { slotId: string };
+export type LibraryBook = SourceBookManifest & BookState & { slotId: string; readingId: string; signal: AbortSignal };
 type WatchItem = Pick<SourceVideoDetail, 'type' | 'providerIds' | 'duration' | 'played'>;
 type WatchOptions = SourcePrepareOptions & { slotId?: string; watchItem?: WatchItem; quality?: QualityOption };
 
@@ -254,6 +254,7 @@ export function createLibraryHub(
   const adminAccess = new Map<string, symbol>();
   const adminPending = new WeakMap<SourceSession, Promise<void>>();
   const listEdits = new Map<string, AbortController>();
+  const readingGrants = new Map<string, { readingId: string; controller: AbortController; book?: Pick<SourceBookManifest, 'id' | 'format'> }>();
   // The settings list includes locked and temporarily unavailable accounts.
   // Preserve their rank without making their sessions available to readers.
   const priorityOrder: string[] = [];
@@ -380,7 +381,7 @@ export function createLibraryHub(
   }
 
   function removeRuntime(slotId: string, retainPriority = false) {
-    revokeListEdit(slotId);
+    revokePersonalAccess(slotId);
     locked.delete(slotId);
     protectedSlots.delete(slotId);
     revokeAdmin(slotId);
@@ -672,7 +673,7 @@ export function createLibraryHub(
     return runtime;
   }
 
-  // File access, source negotiation and list edits run outside the account
+  // File access, reading, source negotiation and list edits run outside the account
   // queue. Recheck both the durable identity and the live grant
   // before publishing anything, including after a lock followed by an unlock.
   async function withPersonalAccess<T>(slotId: string, purpose: 'online' | 'downloads',
@@ -707,7 +708,14 @@ export function createLibraryHub(
     return withPersonalAccess(slotId, 'downloads', read, discard);
   }
 
-  function revokeListEdit(slotId: string) {
+  function revokeReader(slotId: string) {
+    const active = readingGrants.get(slotId);
+    readingGrants.delete(slotId);
+    active?.controller.abort();
+  }
+
+  function revokePersonalAccess(slotId: string) {
+    revokeReader(slotId);
     const active = listEdits.get(slotId);
     listEdits.delete(slotId);
     active?.abort();
@@ -844,9 +852,28 @@ export function createLibraryHub(
   async function browseSlotBooks(slotId: string, search: string, offset: number) {
     const session = readerSession(slotId);
     if (!session.browseBooks) throw new Error('unsupported');
-    const page = await session.browseBooks(search, offset);
-    if (readerSession(slotId) !== session) throw new Error('forbidden');
+    const page = await withPersonalAccess(slotId, 'online', () => session.browseBooks!(search, offset));
     return { ...page, slotId };
+  }
+
+  // The slot and source session can both survive a PIN lock. Each open
+  // owns its URL, pending writes and local recovery state until revoked.
+  async function withBook<T>(slotId: string, readingId: string | undefined, item: string,
+    action: (session: SourceSession, signal: AbortSignal, format: SourceBookManifest['format']) => Promise<T>) {
+    const active = readingGrants.get(slotId);
+    if (!active?.book || active.readingId !== readingId || active.book.id !== item) throw new Error('forbidden');
+    const { format } = active.book, { signal } = active.controller;
+    try {
+      const value = await withPersonalAccess(slotId, 'online', () => {
+        if (signal.aborted) throw new Error('forbidden');
+        return action(readerSession(slotId), signal, format);
+      });
+      if (signal.aborted) throw new Error('forbidden');
+      return value;
+    } catch (reason) {
+      if (reason instanceof Error && reason.message === 'forbidden' && readingGrants.get(slotId) === active) revokeReader(slotId);
+      throw reason;
+    }
   }
 
   function publishAdminView(slotId: string, state: SourceAdminState, session: SourceSession, presentation?: 'form'): AdminView {
@@ -888,7 +915,7 @@ export function createLibraryHub(
   }
 
   async function disconnect(slotId: string) {
-    revokeListEdit(slotId);
+    revokePersonalAccess(slotId);
     starting.get(slotId)?.controller.abort();
     for (const [id, pending] of reauthenticating) if (pending.target.slotId === slotId) {
       starting.get(id)?.controller.abort();
@@ -1060,7 +1087,7 @@ export function createLibraryHub(
         const refreshed = { ...target, capabilities: slot.capabilities, address: slot.address,
           ...savedConnectionName(target, session) };
         revokeAdmin(target.slotId);
-        revokeListEdit(target.slotId);
+        revokePersonalAccess(target.slotId);
         if (closed || signal?.aborted || disconnecting.has(target.slotId)) {
           // The saved account already owns these credentials. Only release the local handle.
           transferred = true;
@@ -1078,7 +1105,7 @@ export function createLibraryHub(
           locked.set(target.slotId, { slot: refreshed, session });
         } else {
           locked.delete(target.slotId);
-          revokeListEdit(target.slotId);
+          revokePersonalAccess(target.slotId);
           runtimes.set(target.slotId, { slot: refreshed, session });
           if (!priorityOrder.includes(target.slotId)) priorityOrder.push(target.slotId);
           activeSlotId ??= target.slotId;
@@ -1225,9 +1252,9 @@ export function createLibraryHub(
     saveLocalBook(item: string, progress: SourceBookProgressInput) {
       return bookStore(item).write(progress);
     },
-    setReadingDirection(item: string, value: ReadingDirection | undefined, slotId?: string) {
-      if (slotId !== undefined) readerSession(slotId);
-      return bookStore(item, slotId).direction(value);
+    setReadingDirection(item: string, value: ReadingDirection | undefined, slotId?: string, readingId?: string) {
+      if (slotId === undefined) return bookStore(item).direction(value);
+      return withBook(slotId, readingId, item, () => bookStore(item, slotId).direction(value));
     },
     async readPreference(name: PreferenceName) {
       checkPreference(name);
@@ -1452,7 +1479,7 @@ export function createLibraryHub(
       } else {
         disabling.add(pluginId);
         try {
-          for (const [id, runtime] of runtimes) if (runtime.slot.pluginId === pluginId) revokeListEdit(id);
+          for (const [id, runtime] of runtimes) if (runtime.slot.pluginId === pluginId) revokePersonalAccess(id);
           for (const start of starting.values()) if (start.pluginId === pluginId) start.controller.abort();
           await Promise.all(Array.from(pendingDeviceSignIns, ([id, pending]) =>
             pending.plugin.manifest.id === pluginId ? cancelDeviceSignIn(id) : undefined));
@@ -1779,11 +1806,25 @@ export function createLibraryHub(
     async bookManifest(itemId: string, slotId: string): Promise<LibraryBook> {
       const session = readerSession(slotId);
       if (!session.bookManifest) throw new Error('unsupported');
-      const book = await session.bookManifest(itemId);
-      if (readerSession(slotId) !== session) throw new Error('forbidden');
-      const local = await bookStore(book.id, slotId).read(book.format).catch(() => ({}));
-      if (readerSession(slotId) !== session) throw new Error('forbidden');
-      return { ...book, ...local, slotId };
+      revokeReader(slotId);
+      const readingId = createId(), controller = new AbortController(), { signal } = controller;
+      readingGrants.set(slotId, { readingId, controller });
+      try {
+        const result = await withPersonalAccess(slotId, 'online', async () => {
+          if (signal.aborted) throw new Error('forbidden');
+          const book = await session.bookManifest!(itemId, signal);
+          if (signal.aborted) throw new Error('forbidden');
+          const local = await bookStore(book.id, slotId).read(book.format).catch(() => ({}));
+          return { ...book, ...local, slotId, readingId, signal };
+        });
+        const active = readingGrants.get(slotId);
+        if (active?.controller !== controller) throw new Error('forbidden');
+        active.book = { id: result.id, format: result.format };
+        return result;
+      } catch (reason) {
+        if (readingGrants.get(slotId)?.controller === controller) revokeReader(slotId);
+        throw reason;
+      }
     },
 
     readOffline,
@@ -1886,20 +1927,19 @@ export function createLibraryHub(
       }, { music: true, musicEdition: mediaSourceId });
     },
 
-    async reportBookProgress(itemId: string, progress: SourceBookProgressInput, slotId: string) {
-      const session = readerSession(slotId);
-      if (!session.reportBookProgress) throw new Error('forbidden');
-      const store = bookStore(itemId, slotId);
-      try {
-        await session.reportBookProgress(itemId, progress);
-      } catch (reason) {
-        if (readerSession(slotId) !== session) throw reason;
-        // A failed remote completion must leave the mark-as-read action available.
-        await store.write({ ...progress, finished: false });
-        if (readerSession(slotId) !== session) throw reason;
-        throw new Error('reader-local');
-      }
-      if (readerSession(slotId) === session) await store.clear();
+    async reportBookProgress(itemId: string, progress: SourceBookProgressInput, slotId: string, readingId: string) {
+      const synced = await withBook(slotId, readingId, itemId, async (session, signal) => {
+        if (!session.reportBookProgress) throw new Error('forbidden');
+        try { await session.reportBookProgress(itemId, progress, signal); return true; }
+        catch { return false; }
+      });
+      // Check the grant again before touching the recovery copy. A failed
+      // completion must leave the mark-as-read action available.
+      await withBook(slotId, readingId, itemId, (_session, _signal, format) => {
+        const store = bookStore(itemId, slotId);
+        return synced ? store.clear() : store.write({ ...progress, finished: false }, format);
+      });
+      if (!synced) throw new Error('reader-local');
     },
 
     async setProfileLock(slotId: string, pin: string | null) {
@@ -2284,7 +2324,7 @@ export function createLibraryHub(
 
     async release(): Promise<void> {
       releaseGeneration++;
-      for (const slotId of listEdits.keys()) revokeListEdit(slotId);
+      for (const slotId of [...readingGrants.keys(), ...listEdits.keys()]) revokePersonalAccess(slotId);
       for (const start of starting.values()) start.controller.abort();
       await queueWrites;
       await Promise.all(Array.from(pendingDeviceSignIns.keys(), cancelDeviceSignIn));

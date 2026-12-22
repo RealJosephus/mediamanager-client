@@ -292,6 +292,75 @@ test('device sign-in keeps the challenge in the hub and commits an approved slot
   assert.equal(polls, 3);
 });
 
+test('a reader cannot outlive a lock, credential replacement, or external account removal', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const opening = Promise.withResolvers<AbortSignal>(), reporting = Promise.withResolvers<AbortSignal>();
+  const opened = Promise.withResolvers<void>(), failed = Promise.withResolvers<void>();
+  let writes = 0, requests = 0;
+  const plugin: SourcePlugin = {
+    manifest: {
+      id: 'personal-books', name: 'Books', version: '1', slot: 'source',
+      sourceCapabilities: ['playback', 'reader', 'profileLock'],
+      uiSchema: { version: 1, sections: [{ id: 'login', title: 'Login', fields: [
+        { id: 'password', kind: 'secret', label: 'Password', autocomplete: 'current-password' },
+      ] }] },
+    },
+    async connect(values, { storage }) {
+      await storage.set('token', String(values.password));
+      return {
+        serverId: 's1', serverName: 'Server', userId: 'u1', accountKind: 'user', playable: true,
+        async profileLockEnabled() { return await storage.get('lock') === 'on'; },
+        async setProfileLock(enabled) { await storage.set('lock', enabled ? 'on' : 'off'); },
+        async verifyProfilePin(pin) { return pin === '7412' ? 'accepted' : 'rejected'; },
+        async bookManifest(id, signal) {
+          if (!requests++) { opening.resolve(signal!); await opened.promise; }
+          return { id, title: 'The sea', format: 'pdf', url: 'https://reader.test/1' };
+        },
+        async reportBookProgress(_id, _position, signal) {
+          writes++;
+          reporting.resolve(signal!);
+          await failed.promise;
+          throw new Error('offline');
+        },
+        async signOut() {},
+      };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => hub.close());
+  const input = { pluginId: plugin.manifest.id, deviceId: 'tv', values: { password: 'secret' } };
+  const { slotId } = await hub.connectSlot(input);
+  assert.equal(await hub.setProfileLock(slotId, '7412'), 'accepted');
+  const first = hub.bookManifest('1', slotId);
+  const load = await Promise.race([opening.promise, first.then(() => assert.fail('Unexpected open'))]);
+  await hub.lockProfiles();
+  assert.ok(load.aborted);
+  assert.equal(await hub.unlockProfile(slotId, '7412'), 'accepted');
+  opened.resolve();
+  await assert.rejects(first, /forbidden/);
+  const book = await hub.bookManifest('1', slotId);
+  const write = hub.reportBookProgress('1', { page: 6 }, slotId, book.readingId);
+  const sending = await Promise.race([reporting.promise, write.then(() => assert.fail('Unexpected save'))]);
+  await hub.lockProfiles();
+  assert.ok(sending.aborted && book.signal.aborted);
+  assert.equal(await hub.unlockProfile(slotId, '7412'), 'accepted');
+  failed.resolve();
+  await assert.rejects(write, /forbidden/);
+  const resumed = await hub.bookManifest('1', slotId);
+  assert.equal(resumed.pendingSync, undefined);
+  await assert.rejects(hub.reportBookProgress('1', { page: 0 }, slotId, book.readingId), /forbidden/);
+  await hub.connectSlot({ ...input, reauthenticateSlotId: slotId });
+  assert.ok(resumed.signal.aborted);
+  const replacement = await hub.bookManifest('1', slotId);
+  await assert.rejects(hub.setReadingDirection('1', 'rtl', slotId, resumed.readingId), /forbidden/);
+  assert.equal(replacement.signal.aborted, false);
+  await mediaStore.deleteConnectionSlot(slotId);
+  await assert.rejects(hub.reportBookProgress('1', { page: 9 }, slotId, replacement.readingId), /forbidden/);
+  assert.ok(replacement.signal.aborted);
+  await assert.rejects(hub.bookManifest('1', slotId), /forbidden/);
+  assert.deepEqual([requests, writes], [4, 1]);
+});
+
 test('a PIN lock revokes a collection edit during preflight even if the same account has already unlocked', async t => {
   const sources = (await discoverPluginsFromDisk()).filter(source => source.manifest.id === 'source-emby');
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));

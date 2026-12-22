@@ -44,7 +44,7 @@ async function prepare(file: File | DownloadBook, host: LibraryHost | undefined,
     const { state, format, bytes, id } = file;
     const saved = await state.read(format).catch(() => ({}));
     return {
-      book: { title, id, bytes, slotId, format, ...saved },
+      book: { title, id, bytes, slotId, readingId: id, format, ...saved },
       source: {
         readPreference: name => host.storage({ operation: 'readPreference', name }) as Promise<string | null>,
         async writePreference(name, value) { await host.storage({ operation: 'writePreference', name, value }); },
@@ -58,7 +58,7 @@ async function prepare(file: File | DownloadBook, host: LibraryHost | undefined,
   const id = await fingerprint(file);
   const saved = await worker.call('localBookState', id, format).catch(() => ({}));
   return {
-    book: { title, id, bytes: file, slotId, format, ...saved },
+    book: { title, id, bytes: file, slotId, readingId: id, format, ...saved },
     source: {
       readPreference: name => worker.call('readPreference', name),
       writePreference: (name, value) => worker.call('writePreference', name, value),

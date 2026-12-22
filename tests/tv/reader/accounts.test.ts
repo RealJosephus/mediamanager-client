@@ -12,7 +12,7 @@ import { ClientMediaStore, type SqlRow } from '../../../packages/sqlite-engine/s
 test('TV book catalog, manifests, server ticks and SQLite resume use the originating account even for identical item IDs', async t => {
   const epub = '1'.repeat(32), comic = '2'.repeat(32), local = '3'.repeat(32);
   const user = (name: string) => name[0]!.repeat(32);
-  let offline = false;
+  let offline = false, format = 'cbz';
   const calls: string[] = [], saves: unknown[] = [];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://localhost'), parts = [];
@@ -32,7 +32,7 @@ test('TV book catalog, manifests, server ticks and SQLite resume use the origina
     }
     if (url.pathname.startsWith(base + '/')) {
       const id = url.pathname.slice(base.length + 1);
-      return json(200, { Id: id, Type: 'Book', Name: account + ' book', Path: id === epub ? 'title.epub' : 'pages.cbz',
+      return json(200, { Id: id, Type: 'Book', Name: account + ' book', Path: id === epub ? 'title.epub' : 'pages.' + format,
         ReadingDirection: id === comic ? 'RTL' : 'unspecified', RunTimeTicks: id === local ? null : id === epub ? 10000000 : 40000, UserData: { PlaybackPositionTicks: 0 } });
     }
     if (req.method === 'POST' && url.pathname.startsWith('/UserItems/')) {
@@ -59,23 +59,43 @@ test('TV book catalog, manifests, server ticks and SQLite resume use the origina
   await assert.rejects(hub.browseSlotBooks('removed-slot', 'private search', 0));
   await assert.rejects(hub.browseBooks('private search', 0, 'removed-slot'), /forbidden/);
   assert.equal(calls.length, before);
-  assert.equal(new URL((await hub.bookManifest(epub, a.slotId)).url).searchParams.get('ApiKey'), 'alice');
-  await hub.reportBookProgress(epub, { fraction: 0.375 }, a.slotId);
-  await hub.bookManifest(comic, b.slotId);
-  await hub.reportBookProgress(comic, { page: 2, finished: true }, b.slotId);
-  await hub.bookManifest(local, a.slotId);
-  await hub.reportBookProgress(local, { page: 1, finished: true }, a.slotId);
-  assert.equal((await hub.bookManifest(comic, a.slotId)).readingDirection, 'rtl');
-  await hub.setReadingDirection(comic, 'ltr', a.slotId);
+  const first = await hub.bookManifest(epub, a.slotId);
+  assert.equal(new URL(first.url).searchParams.get('ApiKey'), 'alice');
+  await hub.reportBookProgress(epub, { fraction: 0.375 }, a.slotId, first.readingId);
+  const other = await hub.bookManifest(comic, b.slotId);
+  await hub.reportBookProgress(comic, { page: 2, finished: true }, b.slotId, other.readingId);
+  const legacy = store.scopedPluginStorage(manifest.id, a.slotId, true);
+  await legacy.set('book-position:' + local, JSON.stringify({ page: 9 }));
+  const original = await hub.bookManifest(local, a.slotId);
+  assert.equal(original.position, 9);
+  assert.equal(first.signal.aborted, true);
+  assert.equal(other.signal.aborted, false);
+  const window = start(); await window.restorePersistedState();
+  const concurrent = await window.bookManifest(local, a.slotId);
+  await hub.reportBookProgress(local, { page: 2, finished: true }, a.slotId, original.readingId);
+  await window.reportBookProgress(local, { page: 1 }, a.slotId, concurrent.readingId);
+  await window.close();
+  const current = await hub.bookManifest(comic, a.slotId);
+  assert.equal(current.readingDirection, 'rtl');
+  await assert.rejects(hub.reportBookProgress(comic, { page: 1 }, a.slotId, other.readingId), /forbidden/);
+  await assert.rejects(hub.reportBookProgress(local, { page: 0 }, a.slotId, current.readingId), /forbidden/);
+  await hub.setReadingDirection(comic, 'ltr', a.slotId, current.readingId);
   offline = true;
-  await assert.rejects(hub.reportBookProgress(comic, { page: 3, finished: true }, a.slotId), /reader-local/);
+  await assert.rejects(hub.reportBookProgress(comic, { page: 3, finished: true }, a.slotId, current.readingId), /reader-local/);
   const localFile = '4'.repeat(64);
   await hub.saveLocalBook(localFile, { page: 8, finished: true });
   await hub.setReadingDirection(localFile, 'rtl');
   await hub.release();
+  assert.ok(current.signal.aborted && other.signal.aborted);
   const restored = start(); await restored.restorePersistedState();
   const mine = await restored.bookManifest(local, a.slotId), theirs = await restored.bookManifest(local, b.slotId);
   assert.deepEqual([mine.position, mine.finished, theirs.position, theirs.finished], [1, true, 0, false]);
+  format = 'pdf';
+  const replacement = await restored.bookManifest(local, a.slotId);
+  assert.equal(replacement.finished, false);
+  assert.equal(replacement.position, 0);
+  assert.equal((await restored.bookManifest(comic, a.slotId)).pendingSync, undefined);
+  format = 'cbz';
   assert.deepEqual(saves, [['alice', '/UserItems/' + epub + '/UserData', 3750000, undefined],
     ['bob', '/UserItems/' + comic + '/UserData', 20000, true]]);
   const restoredComic = await restored.bookManifest(comic, a.slotId);
@@ -84,9 +104,12 @@ test('TV book catalog, manifests, server ticks and SQLite resume use the origina
   assert.equal((await restored.bookManifest(comic, b.slotId)).directionOverride, undefined);
   assert.deepEqual(await restored.localBookState(localFile, 'cbz'), { position: 8, directionOverride: 'rtl', finished: true, pendingSync: false });
   offline = false;
-  await restored.setReadingDirection(comic, undefined, a.slotId);
-  await restored.reportBookProgress(comic, { page: 3 }, a.slotId);
+  await restored.setReadingDirection(comic, undefined, a.slotId, restoredComic.readingId);
+  await restored.reportBookProgress(comic, { page: 3 }, a.slotId, restoredComic.readingId);
   const synced = await restored.bookManifest(comic, a.slotId);
+  assert.ok(restoredComic.signal.aborted);
+  await assert.rejects(restored.reportBookProgress(comic, { page: 1 }, a.slotId, restoredComic.readingId), /forbidden/);
+  await assert.rejects(restored.setReadingDirection(comic, 'rtl', a.slotId, restoredComic.readingId), /forbidden/);
   assert.equal(synced.pendingSync, undefined);
   assert.equal(synced.directionOverride, undefined);
   assert.deepEqual(saves.at(-1), ['alice', '/UserItems/' + comic + '/UserData', 30000, undefined]);

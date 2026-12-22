@@ -7,6 +7,7 @@ import test from 'node:test';
 import { chromium, webkit } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { checkConfirmationActions, checkKeyboardAccess, keyboardInset } from './keyboard.mjs';
+import { librarySettings, signOut } from './library-controls.mjs';
 
 const userId = 'a'.repeat(32), token = 'b'.repeat(32);
 const samples = [
@@ -94,6 +95,8 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   let cancelledSizeReads = 0, offline = false, fileUnavailable = false;
   const progressBlock = Promise.withResolvers();
   let holdProgress = false;
+  const pendingRange = Promise.withResolvers(), cancelledRange = Promise.withResolvers();
+  let holdRange = false;
   const attempts = [];
   const serveApp = server.listeners('request')[0];
   if (!crossOrigin) server.off('request', serveApp);
@@ -139,9 +142,15 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
         response.on('close', () => cancelledSizeReads++);
         return response.flushHeaders();
       }
+      if (holdRange && format === 'cbz' && range && end > start) {
+        response.once('close', () => cancelledRange.resolve());
+        pendingRange.resolve();
+        return response.flushHeaders();
+      }
       return response.end(request.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
     }
     if (!request.headers.authorization?.includes('Token="' + token + '"')) return json(401, {});
+    if (path === '/media/Sessions/Logout') return response.writeHead(204).end();
     if (path === '/media/Users/' + userId + '/Items') {
       const entries = url.searchParams.get('IncludeItemTypes') === 'Book' ? [...contents.values()].map(({ Id, Name }) => ({ Id, Name, Type: 'Book' })) : [];
       return json(200, { Items: entries, TotalRecordCount: entries.length });
@@ -170,7 +179,8 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   const origin = 'http://127.0.0.1:' + server.address().port;
   const browser = await engine.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ locale: 'en-US' });
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
   page.setDefaultTimeout(15000);
   page.on('pageerror', error => t.diagnostic(error.stack));
   page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
@@ -577,6 +587,30 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
     assert.ok(requests.length && requests.every(entry => entry.range && entry.length < entry.size), JSON.stringify(requests));
   }
   if (crossOrigin) assert.ok(cancelledSizeReads > 0);
+
+  // An account removed from another tab must release an outstanding page
+  // immediately, even when the response has headers but no body yet.
+  const settings = await context.newPage();
+  await settings.goto(origin);
+  await librarySettings(settings, 1).click();
+  await page.bringToFront();
+  const previous = attempts.length;
+  holdRange = true;
+  await open('Ranged Comic');
+  await page.locator('.book-reader').waitFor();
+  const within = async (result, message) => {
+    let timer;
+    try {
+      await Promise.race([result, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), 10000);
+      })]);
+    } finally { clearTimeout(timer); }
+  };
+  await within(pendingRange.promise, 'The reopened comic did not request a range');
+  await signOut(settings);
+  await within(cancelledRange.promise, 'The signed range survived removal of its account');
+  await page.locator('.book-reader').waitFor({ state: 'detached' });
+  assert.equal(attempts.length, previous);
 });
 
 test('local books use the same six decoders and restore a file position after a cold launch', { timeout: 90000 }, async t => {

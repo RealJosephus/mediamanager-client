@@ -474,13 +474,16 @@ export async function connectEmby({ address, username, password, deviceId, versi
         const end = offset + page.Items.length;
         return { entries, next: page.Items.length && end < page.TotalRecordCount ? end : null };
       },
-      bookManifest(itemId) {
+      bookManifest(itemId, signal) {
         return serialized(async () => {
+          if (signal?.aborted) throw new Error('forbidden');
           if (!token) throw new Error('unauthorized');
           if (!isSafePathSegment(itemId)) throw new Error('response');
           const id = itemId;
           opened.delete(id);
-          const item = await (await request(itemsPath + '/' + encodeURIComponent(id) + '?Fields=Path,MediaSources')).json();
+          const item = await (await request(itemsPath + '/' + encodeURIComponent(id) + '?Fields=Path,MediaSources',
+            { signal: signal && AbortSignal.any([signal, AbortSignal.timeout(20_000)]) })).json();
+          if (signal?.aborted) throw new Error('forbidden');
           const card = bookCard(item);
           if (card.id !== id) throw new Error('response');
           const source = item.MediaSources?.[0];
@@ -496,6 +499,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
           const [saved, finished] = await Promise.all([storage.get(localKey), storage.get(localKey + ':finished')]);
           const value = Number(saved);
           const position = saved === String(value) && validPosition(format, value) ? value : 0;
+          if (signal?.aborted) throw new Error('forbidden');
           opened.set(id, { format, localKey });
           const url = new URL('Items/' + encodeURIComponent(card.id) + '/File', root);
           url.searchParams.set('api_key', token);
@@ -505,8 +509,9 @@ export async function connectEmby({ address, username, password, deviceId, versi
             durationKnown: false, position, finished: item.UserData?.Played === true || finished === 'true' };
         });
       },
-      reportBookProgress(itemId, progress) {
+      reportBookProgress(itemId, progress, signal) {
         return serialized(async () => {
+          if (signal?.aborted) throw new Error('forbidden');
           if (!token) throw new Error('unauthorized');
           if (!isSafePathSegment(itemId)) throw new Error('response');
           const id = itemId;
@@ -515,6 +520,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
           const position = book.format === 'epub' ? progress.fraction : progress.page;
           if (position === undefined || !validPosition(book.format, position)) throw new Error('response');
           await storage.set(book.localKey, String(position));
+          if (signal?.aborted) throw new Error('forbidden');
           // A position report from another reader must preserve an explicit completion.
           if (progress.finished === true) await storage.set(book.localKey + ':finished', 'true');
         });

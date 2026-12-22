@@ -121,7 +121,8 @@ export function bookPreferences(store: Pick<ScopedStorage, 'get' | 'set' | 'dele
       const [position, override] = await Promise.all([store.get(key), store.get(direction)]);
       const state: BookState = { directionOverride: readDirection(override) };
       if (position) {
-        const value = JSON.parse(position) as SourceBookProgressInput;
+        const value = JSON.parse(position) as SourceBookProgressInput & { format?: string };
+        if (value?.format !== undefined && value.format !== format) return state;
         const saved = format === 'epub' ? value?.fraction : value?.page;
         if (typeof saved === 'number' && saved >= 0 && (format === 'epub' ? saved <= 1 : Number.isSafeInteger(saved))) {
           state.position = saved;
@@ -136,11 +137,11 @@ export function bookPreferences(store: Pick<ScopedStorage, 'get' | 'set' | 'dele
       if (!readDirection(value)) throw Error('Invalid reading direction');
       return store.set(direction, value);
     },
-    write(progress: SourceBookProgressInput) {
+    write(progress: SourceBookProgressInput, format?: SourceBookManifest['format']) {
       if (progress.fraction !== undefined ? (progress.page !== undefined || !Number.isFinite(progress.fraction) ||
           progress.fraction < 0 || progress.fraction > 1) :
           !Number.isSafeInteger(progress.page) || progress.page! < 0) throw Error('Invalid reading position');
-      return store.set(key, JSON.stringify({ page: progress.page, fraction: progress.fraction,
+      return store.set(key, JSON.stringify({ format, page: progress.page, fraction: progress.fraction,
         finished: !remote && progress.finished === true }));
     },
     clear: () => store.delete(key),

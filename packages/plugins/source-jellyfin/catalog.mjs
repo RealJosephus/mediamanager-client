@@ -403,12 +403,15 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         const end = offset + page.Items.length;
         return { entries, next: page.Items.length && end < page.TotalRecordCount ? end : null };
       },
-      bookManifest(itemId) {
+      bookManifest(itemId, signal) {
         return serialized(async () => {
+          if (signal?.aborted) throw new Error('forbidden');
           if (!token) throw new Error('unauthorized');
           const id = syncId(itemId);
           opened.delete(id);
-          const item = await (await request(itemsPath + '/' + encodeURIComponent(id) + '?Fields=Path,MediaSources')).json();
+          const item = await (await request(itemsPath + '/' + encodeURIComponent(id) + '?Fields=Path,MediaSources',
+            { signal: signal && AbortSignal.any([signal, AbortSignal.timeout(20_000)]) })).json();
+          if (signal?.aborted) throw new Error('forbidden');
           const card = bookCard(item);
           if (!sameId(card.id, id)) throw new Error('response');
           const source = item.MediaSources?.[0];
@@ -430,6 +433,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
             if (saved === String(value) && validPosition(format, value)) position = value;
             localFinished = finished === 'true';
           }
+          if (signal?.aborted) throw new Error('forbidden');
           opened.set(id, { format, localKey });
           const url = new URL('Items/' + encodeURIComponent(card.id) + '/File', root);
           url.searchParams.set('ApiKey', token);
@@ -439,8 +443,9 @@ export async function connectJellyfin({ address, username, password, deviceId, v
             durationKnown, position, finished: item.UserData?.Played === true || localFinished };
         });
       },
-      reportBookProgress(itemId, progress) {
+      reportBookProgress(itemId, progress, signal) {
         return serialized(async () => {
+          if (signal?.aborted) throw new Error('forbidden');
           if (!token) throw new Error('unauthorized');
           const id = syncId(itemId);
           const book = opened.get(id);
@@ -451,10 +456,13 @@ export async function connectJellyfin({ address, username, password, deviceId, v
             // The one-second default on 10.x is not a page limit. On 12.x archive counts can include non-images.
             const ticks = book.format === 'epub' ? Math.round(position * 10000000) : position * 10000;
             await request('UserItems/' + encodeURIComponent(id) + '/UserData', { method: 'POST',
+              signal: signal && AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
               body: JSON.stringify({ PlaybackPositionTicks: ticks, ...(progress.finished === true && { Played: true }) }) });
+            if (signal?.aborted) throw new Error('forbidden');
             return;
           }
           await storage.set(book.localKey, String(position));
+          if (signal?.aborted) throw new Error('forbidden');
           // A position report from another reader must preserve an explicit completion.
           if (progress.finished === true) await storage.set(book.localKey + ':finished', 'true');
         });
