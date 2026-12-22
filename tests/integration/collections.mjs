@@ -52,7 +52,7 @@ export async function verifyCollections(source, kind, first, second) {
   return { id, revision: fresh.revision };
 }
 
-export async function verifyPlaylist(t, source, kind, first, second, { version, probe } = {}) {
+export async function verifyPlaylist(t, source, kind, first, second, { version, probe, playback } = {}) {
   // Jellyfin 10.9 through 10.11 filter already linked IDs on append.
   const distinct = kind === 'jellyfin' && /^10\.(9|10|11)\./u.test(version);
   const name = 'Opening night & encore';
@@ -81,11 +81,13 @@ export async function verifyPlaylist(t, source, kind, first, second, { version, 
   await source.editPlaylist(revision, { type: 'add', id, itemIds: [second, first] });
   const original = await rows(revision, distinct ? [first, second] : [first, second, first]);
   if (probe) await probe(id);
+  if (playback) await playback(id, [first, second]);
   const middle = original[1];
   assert.ok(middle.canMove && middle.entryId);
   const move = { type: 'move', id, index: middle.index, entryId: middle.entryId, itemId: second, to: 0 };
   await source.editPlaylist(revision, move);
   const moved = await rows(revision, distinct ? [second, first] : [second, first, first]);
+  if (playback) await playback(id, [second, first]);
   await assert.rejects(source.editPlaylist(revision, move), /configuration-changed/);
   const last = moved.at(-1);
   assert.ok(last.canRemove && last.entryId);

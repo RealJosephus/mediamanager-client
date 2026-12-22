@@ -404,7 +404,21 @@ test('upstream source plays real media and persists per-account sessions', { tim
     await child.test('move a playlist member and remove a duplicate with the actual entry semantics', async scenario => {
       const film = async name => (await account.browseMovies(name, 0)).entries.find(row => row.title === name).id;
       const first = await film(title), second = await film(mkvTitle);
+      // The Jellyfin Web play button requests children through Items. The
+      // editable member list is a separate endpoint with occurrence IDs.
+      async function playback(id, expected) {
+        const parameters = { UserId: login.User.Id, ParentId: id, Limit: '300', Fields: 'Chapters,MediaSources,Trickplay',
+          ExcludeLocationTypes: 'Virtual', EnableTotalRecordCount: 'false', CollapseBoxSetItems: 'false' };
+        for (const extra of [{}, { StartIndex: '1', Limit: '1' }, { SortBy: 'SortName', SortOrder: 'Ascending' }]) {
+          const { Items, TotalRecordCount } = await (await admin('Items?' + new URLSearchParams({ ...parameters, ...extra }))).json();
+          scenario.diagnostic(JSON.stringify({ kind, version, ...extra, count: TotalRecordCount,
+            items: Items.map(row => row.Id === first ? 1 : row.Id === second ? 2 : row.Type) }));
+          assert.deepEqual(Items.map(row => row.Id), extra.SortBy ? [second, first] : extra.StartIndex ? expected.slice(1) : expected);
+          assert.ok(Items.every(row => row.MediaSources?.length > 0));
+        }
+      }
       const { id, revision } = await verifyPlaylist(scenario, account, kind, first, second, { version,
+        playback: kind === 'jellyfin' ? playback : undefined,
         probe: kind === 'emby' ? id => queue(scenario, first, second, id, 'playlist') : undefined });
       if (kind === 'jellyfin' && version.startsWith('10.10.')) {
         const { Items } = await (await admin('Users/' + login.User.Id + '/Items?Recursive=true&IncludeItemTypes=Episode&Limit=1')).json();
