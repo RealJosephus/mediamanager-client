@@ -10,13 +10,21 @@ fixture=dev.mediamanager.transfertest
 
 case "$1" in
   build)
+    app=$(realpath "${2:?Expected the debug APK}")
+    # AGP can keep its debug store under a version-specific directory.
+    # Ask the generated project which signing configuration produced this APK.
+    store=$(cd apps/tauri/mobile/gen/android && bash gradlew --offline --console=plain -q :app:signingReport \
+      | awk '$1 == "Variant:" { debug = tolower($2) ~ /debug$/ }
+             debug && $1 == "Store:" && !found { sub(/^[[:space:]]*Store:[[:space:]]*/, ""); print; found=1 }')
+    test -s "$store" || { echo "Gradle did not identify a debug signing store" >&2; exit 1; }
     # Compile against the classes used for the debug APK. The probe only
     # packages its own instrumentation and relies on the target's Kotlin runtime.
     class=dev/mediamanager/playback/WebTransfers.class
     compiled=$(find apps/tauri/mobile/gen/android/app/build -path "*/$class" -type f -print -quit)
     stdlib=$(find "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib" \
       -name 'kotlin-stdlib-[0-9]*.jar' ! -name '*-sources.jar' -print | sort -V | tail -n 1)
-    test -s "$compiled" && test -s "$stdlib"
+    test -s "$compiled"
+    test -s "$stdlib"
     classes=${compiled%/$class}
     mkdir -p "$out/classes"
     javac --release 8 -classpath "$api:$classes:$stdlib" -d "$out/classes" "$src/BrowserTransfers.java"
@@ -26,7 +34,15 @@ case "$1" in
     cd "$out"
     zip -q -0 unsigned.apk classes.dex
     "$sdk/zipalign" -f 4 unsigned.apk aligned.apk
-    "$sdk/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --out probe.apk aligned.apk
+    "$sdk/apksigner" sign --ks "$store" --ks-pass pass:android --out probe.apk aligned.apk
+    signer() {
+      "$sdk/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+    }
+    digest=$(signer "$app")
+    [[ "$digest" =~ ^[0-9a-fA-F]{64}$ && "$digest" == "$(signer probe.apk)" ]] || {
+      echo "The instrumentation must use the exact debug certificate of the tested APK" >&2
+      exit 1
+    }
     ;;
   run)
     adb shell pm path "$target" | grep -q '^package:'
