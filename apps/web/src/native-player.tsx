@@ -154,8 +154,21 @@ export function NativePlayerApp() {
     else sessionStorage.removeItem('dev.workspace');
   }, [workspacesReady, workspace, catalog]);
   function openWorkspace(id: string, initialMedia?: string) { setWorkspace({ id, initialMedia }); }
-  const [download, setDownload] = useState<{ resume(): Promise<void> }>();
+  const [download, setDownload] = useState<{ resume(): Promise<void>; signal: AbortSignal }>();
   const [reading, setReading] = useState<File | DownloadBook>();
+  useLayoutEffect(() => {
+    const lifetime = download?.signal ?? (reading instanceof File ? undefined : reading?.signal);
+    if (!lifetime) return;
+    const close = () => {
+      if (download) {
+        setDownload(current => current === download ? undefined : current);
+        setState(previous => ({ title: null, time: 0, duration: 0, paused: true, ended: false, safeAreaPixels: previous.safeAreaPixels }));
+      } else setReading(current => current === reading ? undefined : current);
+    };
+    if (lifetime.aborted) { close(); return; }
+    lifetime.addEventListener('abort', close, { once: true });
+    return () => lifetime.removeEventListener('abort', close);
+  }, [download, reading]);
   const [streamModalOpen, setStreamModalOpen] = useState(false);
   const workspaceVisible = !!workspace && !download && !reading;
   useEffect(() => {
@@ -398,7 +411,7 @@ export function NativePlayerApp() {
       localItems={photos.items.length ? photos.items : undefined} />
   </main>}
   {workspace && catalog && <BackScope active={workspaceVisible}><WorkspaceStage key={workspace.id} catalog={catalog} pluginId={workspace.id} initialMedia={workspace.initialMedia} style={safeArea}
-    suspended={!!download || !!reading} onRead={setReading} onPlay={resume => { setError(''); setDownload({ resume }); }}
+    suspended={!!download || !!reading} onRead={setReading} onPlay={(resume, signal) => { setError(''); setDownload({ resume, signal }); }}
     onLeave={() => {
       setWorkspaceMenu(undefined);
       if (catalog.privateWindow) void catalog.closePrivateWindow();

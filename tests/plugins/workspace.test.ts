@@ -1569,6 +1569,64 @@ test('only the foreground hit can trigger a confirmed download and both origins 
   await session.dispose();
 });
 
+test('download approvals are one-use host decisions tied to an operation and a live profile', async () => {
+  const { transport, commands } = environment();
+  const profileId = 'c'.repeat(32);
+  const row = { id: 'a'.repeat(32), profileId, fileName: 'movie.mp4', receivedBytes: 1200, playableInClient: true,
+    status: 'completed' as const, url: 'https://movie.example/' };
+  const send = transport.request;
+  let delay = false;
+  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const playing = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  transport.request = async <T>(command: Record<string, unknown>, signal?: AbortSignal) => {
+    if (command.operation === 'downloadFiles') {
+      assert.ok(signal);
+      if (delay) { started.resolve(); await finish.promise; assert.ok(signal.aborted); }
+      return { items: [{ ...row, revision: 'd'.repeat(64), path: '/private/movie.mp4' }] } as T;
+    }
+    return send<T>(command);
+  };
+  const host = await createWebEngine(transport), api = host.controller;
+  for (const key of ['inspectDownload', 'useDownload', 'openDownloadFolder']) assert.equal(key in api, false);
+  await api.ensureProfile(profileId, { label: 'Original' });
+  await assert.rejects(host.inspectDownload(row, 'read'));
+  await assert.rejects(host.inspectDownload({ ...row, fileName: 'replaced.mp4' }, 'play'));
+  const inspected = await host.inspectDownload(row, 'play');
+  assert.equal('path' in inspected, false);
+  assert.equal(Object.isFrozen(inspected), true);
+  let accepts = 0;
+  const act = async () => ++accepts;
+  await assert.rejects(host.useDownload(inspected, 'delete', act));
+  await assert.rejects(host.useDownload({ ...inspected }, 'play', act));
+  assert.equal(await host.useDownload(inspected, 'play', act), 1);
+  await assert.rejects(host.useDownload(inspected, 'play', act));
+  const pending = await host.inspectDownload(row, 'delete');
+  const current = await host.inspectDownload(row, 'play');
+  const opening = host.useDownload(current, 'play', async () => {
+    playing.resolve();
+    await release.promise;
+    assert.equal(current.signal.aborted, true);
+  });
+  delay = true;
+  const selecting = host.inspectDownload(row, 'delete');
+  await Promise.all([started.promise, playing.promise]);
+  const removal = api.deleteProfile(profileId);
+  assert.equal(pending.signal.aborted, true);
+  assert.equal(current.signal.aborted, true);
+  finish.resolve();
+  await assert.rejects(selecting);
+  assert.equal(commands.some(item => item.operation === 'deleteProfile'), false);
+  release.resolve();
+  await Promise.all([assert.rejects(opening), removal]);
+  assert.equal(commands.filter(item => item.operation === 'deleteProfile').length, 1);
+  delay = false;
+  await api.ensureProfile(profileId, { label: 'Replacement' });
+  await assert.rejects(host.useDownload(pending, 'delete', act));
+  const next = await host.inspectDownload(row, 'delete');
+  assert.notEqual(next.signal, pending.signal);
+  assert.equal(await host.useDownload(next, 'delete', act), 2);
+});
+
 test('completed transfers are reconciled by handle, name and byte length after a cold launch', async () => {
   const { transport, storage } = environment();
   transport.downloadTargets = 'http';

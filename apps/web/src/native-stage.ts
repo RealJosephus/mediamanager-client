@@ -60,7 +60,7 @@ export function leaveLocalStage() {
 }
 
 export function nativeWebStage(scope: string) {
-  let suspended = false;
+  let suspended: AbortSignal | undefined;
   let inline: (() => Promise<void>) | undefined;
   async function stopInline() {
     const stop = inline;
@@ -79,13 +79,42 @@ export function nativeWebStage(scope: string) {
       finally { await request<void>({ operation: 'shutdown' }); }
     },
   };
+  function revoke() {
+    const active = suspended;
+    // Queue the return before the profile's native partition can be erased.
+    void runNative(async () => {
+      if (active && suspended === active) await resume();
+    }).catch(() => { /* An already closed workspace cannot be presented. */ });
+  }
+  async function suspend(lifetime: AbortSignal, target: StageBackend) {
+    suspended = lifetime;
+    reading = target === local ? undefined : target;
+    lifetime.addEventListener('abort', revoke, { once: true });
+    await stages.synchronize(target);
+    if (lifetime.aborted) {
+      await resume();
+      lifetime.throwIfAborted();
+    }
+  }
+  async function resume() {
+    if (!suspended || (!panelOwnsStage() && stages.active !== reading)) throw Error('This stage has closed');
+    if (stages.active === headset && (await observe()).immersiveActive) throw Error('Return from headset view first');
+    if (stages.active === local) await stages.release(local);
+    // Verify that the retained native owner is still there before switching the React surface.
+    await request({ operation: 'present', pauseMedia: true, occluded: true });
+    await stages.synchronize(owner);
+    suspended.removeEventListener('abort', revoke);
+    reading = undefined;
+    suspended = undefined;
+  }
   return {
     open: () => runNative(async () => {
       if (panelOwnsStage()) await observe();
       await stages.switchTo(owner);
     }),
-    request: <T>(command: Record<string, unknown>) => {
+    request: <T>(command: Record<string, unknown>, signal?: AbortSignal) => {
       const send = async () => {
+        signal?.throwIfAborted();
         if (stages.active !== owner) throw Error('This stage has closed');
         return request<T>(command);
       };
@@ -125,21 +154,23 @@ export function nativeWebStage(scope: string) {
       // while a page can navigate, crash or lose authorization.
       await request<void>({ ...data, operation: 'webHeadset' });
     },
-    readBook: (profileId: string, id: string, fileName: string, expectedBytes: number, revision: string) => runNative(async () => {
+    readBook: (profileId: string, id: string, fileName: string, expectedBytes: number, revision: string, lifetime: AbortSignal) => runNative(async () => {
+      lifetime.throwIfAborted();
       if (stages.active !== owner || suspended) throw Error('This stage has closed');
       const reader: StageBackend = { kind: 'web-media' };
       await stopInline();
-      suspended = true;
-      reading = reader;
-      await stages.synchronize(reader);
+      lifetime.throwIfAborted();
+      await suspend(lifetime, reader);
       return {
         size: expectedBytes,
         read: (offset: number, length: number, signal: AbortSignal) => runNative(async () => {
+          lifetime.throwIfAborted();
           signal.throwIfAborted();
           if (reading !== reader || stages.active !== reader) throw Error('Book closed');
           const { data } = await request<{ data: string }>({
             operation: 'readBookRange', profileId, id, fileName, expectedBytes, revision, offset, length,
           });
+          lifetime.throwIfAborted();
           signal.throwIfAborted();
           const raw = atob(data);
           if (raw.length !== length) throw Error('Incomplete file');
@@ -149,33 +180,30 @@ export function nativeWebStage(scope: string) {
         }),
       };
     }),
-    playDownload: (profileId: string, id: string, revision: string) => runNative(async () => {
-      if (stages.active !== owner) throw Error('This stage has closed');
+    playDownload: (profileId: string, id: string, revision: string, lifetime: AbortSignal) => runNative(async () => {
+      lifetime.throwIfAborted();
+      if (stages.active !== owner || suspended) throw Error('This stage has closed');
       await stopInline();
+      lifetime.throwIfAborted();
       try { await request({ operation: 'playDownload', profileId, id, revision }); }
       catch (reason) {
         // A failed native open may already have attached a decoder.
         await invoke('stop');
         throw reason;
       }
-      suspended = true;
-      await stages.synchronize(local);
+      await suspend(lifetime, local);
     }),
-    resume: () => runNative(async () => {
-      if (!suspended || (!panelOwnsStage() && stages.active !== reading)) throw Error('This stage has closed');
-      if (stages.active === headset && (await observe()).immersiveActive) throw Error('Return from headset view first');
-      if (stages.active === local) await stages.release(local);
-      // Verify that the retained native owner is still there before switching the React surface.
-      await request({ operation: 'present', pauseMedia: true, occluded: true });
-      await stages.synchronize(owner);
-      reading = undefined;
-      suspended = false;
+    resume: (lifetime: AbortSignal) => runNative(async () => {
+      if (suspended !== lifetime) throw Error('This transfer has closed');
+      await resume();
     }),
     close: () => runNative(async () => {
       if (suspended && (panelOwnsStage() || stages.active === reading)) {
+        if (stages.active === local) await stages.release(local);
         if (reading) await stages.release(reading);
         reading = undefined;
-        suspended = false;
+        suspended.removeEventListener('abort', revoke);
+        suspended = undefined;
         await request({ operation: 'shutdown' });
       } else await stages.release(owner);
     }),

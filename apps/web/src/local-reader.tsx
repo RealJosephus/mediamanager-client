@@ -16,6 +16,7 @@ const BookReader = lazy(() => import('./book-reader'));
 
 export interface DownloadBook {
   id: string;
+  signal: AbortSignal;
   name: string;
   bytes: BookBytes;
   format: SourceBookManifest['format'];

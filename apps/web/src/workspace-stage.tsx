@@ -186,7 +186,7 @@ function Fields({ form, run, snapshot }: { form: WorkspaceForm; run: Execute; sn
 export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave, onPlay, onRead, suspended }: {
   initialMedia?: string;
   onRead(file: DownloadBook): void;
-  onPlay(resume: () => Promise<void>): void; suspended: boolean;
+  onPlay(resume: () => Promise<void>, signal: AbortSignal): void; suspended: boolean;
   catalog: WorkspaceCatalog; pluginId: string; style?: CSSProperties; onLeave(): void;
 }) {
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot>();
@@ -364,13 +364,12 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
             row.status === 'completed' && row.fileName === selected.fileName && row.receivedBytes === selected.receivedBytes)) {
           throw Error('Download changed');
         }
-        const book = await active.download(selected, file.operation);
+        const handoff = await active.download(selected, file.operation);
         if (active !== owner.current) return;
-        if (book) { onRead(book); return; }
-        if (file.operation === 'play') {
-          onPlay(async () => { await active.resume(); });
-          return;
-        }
+        selected.signal.throwIfAborted();
+        handoff?.signal.throwIfAborted();
+        if (handoff?.kind === 'read') { onRead(handoff); return; }
+        if (handoff?.kind === 'play') { onPlay(handoff.resume, handoff.signal); return; }
       } catch {
         paused.current = false;
         setError(file.operation === 'read' ? localText('library:readerError') : localText('library:downloadError'));

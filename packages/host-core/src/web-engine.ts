@@ -21,7 +21,7 @@ export interface WebEngineTransport {
     status: NonNullable<WebEngineController['browserPerformance']>;
     idle: NonNullable<WebEngineController['canSleepTab']>;
   };
-  request<T>(command: Record<string, unknown>): Promise<T>;
+  request<T>(command: Record<string, unknown>, signal?: AbortSignal): Promise<T>;
   storage(slotId: string): ScopedStorage;
   clear(slotId: string): Promise<void>;
   namedProfiles: boolean;
@@ -42,6 +42,12 @@ export interface WebEngineTransport {
     close(tabId: string): void;
   };
 }
+
+export type SelectedDownload = Readonly<Pick<WorkspaceDownloadItem, 'profileId' | 'id' | 'fileName' | 'receivedBytes'> & {
+  revision: string;
+  operation: 'play' | 'read' | 'delete';
+  signal: AbortSignal;
+}>;
 
 export interface ViewportShaderSettings {
   allowSdr: boolean;
@@ -291,7 +297,35 @@ export async function createWebEngine(transport: WebEngineTransport) {
     return { id, ephemeral: profile.ephemeral };
   }
   function profileRequest<T>(id: string, command: Record<string, unknown>) {
-    return catalog.current(id).run(() => transport.request<T>(command));
+    const life = catalog.current(id);
+    return life.run(() => transport.request<T>(command, life.signal));
+  }
+  // Only a host-rendered confirmation can consume an inspected file. Neither
+  // its revision nor the profile lifetime ever crosses the worker port.
+  const selections = new WeakSet<SelectedDownload>();
+  async function inspectDownload(row: WorkspaceDownloadItem, operation: SelectedDownload['operation']): Promise<SelectedDownload> {
+    const { id, profileId, fileName, receivedBytes } = row;
+    if (!validId(id) || row.status !== 'completed' || !Number.isSafeInteger(receivedBytes) || receivedBytes < 0
+      || !['play', 'read', 'delete'].includes(operation)) throw Error('Invalid download');
+    const life = catalog.current(profileId);
+    const { items } = await profileRequest<{ items: (WorkspaceDownloadFile & { revision: string })[] }>(profileId, {
+      operation: 'downloadFiles', profileId, ids: [id],
+    });
+    life.signal.throwIfAborted();
+    const file = items.find(item => item.id === id);
+    if (!file || file.fileName !== fileName || file.receivedBytes !== receivedBytes ||
+        typeof file.revision !== 'string' || !/^[a-f0-9]{64}$/.test(file.revision) ||
+        (operation === 'play' && !file.playableInClient) || (operation === 'read' && !file.readableInClient)) {
+      throw Error('Download changed');
+    }
+    const selection = Object.freeze({ profileId, id, fileName, receivedBytes, revision: file.revision, operation, signal: life.signal });
+    selections.add(selection);
+    return selection;
+  }
+  async function useDownload<T>(file: SelectedDownload, operation: SelectedDownload['operation'], run: () => Promise<T>) {
+    const life = catalog.current(file.profileId);
+    if (life.signal !== file.signal || operation !== file.operation || !selections.delete(file)) throw Error('Download changed');
+    return life.run(run);
   }
   async function applyExceptions(profileId: string, hosts: Set<string>) {
     await profileRequest(profileId, { operation: 'setFilterExceptions', profileId, hosts: [...hosts] });
@@ -659,6 +693,12 @@ export async function createWebEngine(transport: WebEngineTransport) {
     } : undefined,
     shaderPreferences,
     readerStorage,
+    inspectDownload,
+    useDownload,
+    async openDownloadFolder(profileId: string, id: string) {
+      if (!validId(id)) throw Error('Invalid download');
+      await profileRequest<void>(profileId, { operation: 'openDownloadFolder', profileId, id });
+    },
     async downloadTarget(tabId: string, url: string) {
       const current = tab(tabId), hit = hits.get(tabId), address = target(url);
       const permissions = deniedDownloads.get(current.profileId);
