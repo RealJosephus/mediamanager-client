@@ -437,9 +437,12 @@ test('episode transitions skip unavailable files and resolve the target season b
   assert.equal(hasWatchHistory({ ...movie, providerIds: { tmdb: '1' } }, hubs, []), true);
   assert.equal(hasWatchHistory({ ...movie, providerIds: { anilist: '1' } }, hubs, []), false);
   assert.equal(hasWatchHistory({ ...movie, providerIds: { imdb: 'tt221' } }, [], []), false);
-  assert.equal(hasWatchHistory({ ...movie, providerIds: { imdb: 'tt221' } }, [], [{
-    originSlotId: movie.slotId, targetSlotId: 'hub', candidates: [{ slotId: 'hub', label: 'Home', unavailable: true }],
-  }]), false);
+  const origin = { ...movie, slotId: 'owner', providerIds: { imdb: 'tt221' } };
+  for (const unavailable of [true, false]) {
+    assert.equal(hasWatchHistory(origin, [], [{
+      originSlotId: origin.slotId, targetSlotId: 'hub', candidates: [{ slotId: 'hub', label: 'Home', unavailable }],
+    }]), !unavailable);
+  }
 });
 
 test('switching episode order follows a unique external ID and the target edition bookmark', async () => {
