@@ -54,7 +54,7 @@ test('packaged player measures hard bars and filters captured PCM independently,
       const context = new AudioContext(), stream = video.captureStream();
       await context.resume();
       const read = meter(context.createMediaStreamSource(stream));
-      return { read, close: async () => { stream.getTracks().forEach(t => t.stop()); await context.close(); } };
+      return { read, context, close: async () => { stream.getTracks().forEach(t => t.stop()); await context.close(); } };
     };
   });
   await page.goto('http://127.0.0.1:' + server.address().port);
@@ -112,13 +112,34 @@ test('packaged player measures hard bars and filters captured PCM independently,
 
   const read = async (processed, seconds) => {
     await time(seconds);
-    return video.evaluate(async (v, processed) => {
+    const windows = await video.evaluate(async (v, { processed, seconds }) => {
       const meter = processed ? window.testFilterMeters.at(-1) : await window.testSourceMeter(v);
-      await new Promise(resolve => setTimeout(resolve, 450));
-      const levels = meter.read();
-      if (!processed) { await meter.close(); return levels.map(db => db + 20 * Math.log10(v.volume)); }
-      return levels;
-    }, processed);
+      // Seek completion can precede capture startup. Measure disjoint PCM
+      // windows on both clocks within the same constant-amplitude segment.
+      try {
+        const samples = [], deadline = performance.now() + 8000;
+        const interval = 4096 / meter.context.sampleRate + 0.025;
+        let next = meter.context.currentTime + 0.45;
+        let media = seconds + 0.45;
+        while (samples.length < 5) {
+          if (performance.now() > deadline || v.currentTime >= seconds + 2.85) {
+            throw new Error('PCM window unavailable ' + JSON.stringify({
+              samples, seconds, time: v.currentTime, state: meter.context.state, audio: meter.context.currentTime,
+            }));
+          }
+          if (meter.context.currentTime >= next && v.currentTime >= media) {
+            samples.push(meter.read().map(db => processed ? db : db + 20 * Math.log10(v.volume)));
+            next = meter.context.currentTime + interval;
+            media = v.currentTime + interval;
+          }
+          await new Promise(resolve => setTimeout(resolve, 15));
+        }
+        return samples;
+      } finally { if (!processed) await meter.close(); }
+    }, { processed, seconds });
+    t.diagnostic('Stereo PCM dBFS ' + JSON.stringify({ processed, seconds, windows }));
+    assert.ok(windows.flat().every(Number.isFinite), 'Both channels must deliver signal in every window');
+    return [0, 1].map(channel => windows.map(sample => sample[channel]).sort((a, b) => a - b)[2]);
   };
   const loud = await read(false, 1), quiet = await read(false, 5);
   await choose('Dialogue enhancement', 'Dialogue presence');
@@ -139,7 +160,9 @@ test('packaged player measures hard bars and filters captured PCM independently,
   assert.deepEqual(await video.evaluate(v => [v.muted, v.volume]), [false, 0.7]);
   await page.waitForFunction(() => window.testFilterMeters.every(m => m.context.state === 'closed'));
   const off = await read(false, 1);
-  assert.ok(Math.abs(off[1] - loud[1]) < 0.25);
+  for (const channel of [0, 1]) {
+    assert.ok(Math.abs(off[channel] - loud[channel]) < 0.25, 'Restored levels ' + [loud, off]);
+  }
   t.diagnostic('Web PCM dBFS ' + JSON.stringify({ loud, quiet, eq, compressed, compressedQuiet, off, reduction }));
   await choose('Dialogue enhancement', 'Dialogue presence');
   await page.waitForFunction(() => document.querySelector('.surface video').muted);
