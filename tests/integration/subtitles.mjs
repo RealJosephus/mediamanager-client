@@ -209,7 +209,8 @@ export async function verifySubtitles(t, account, kind, id, read, request) {
   const [track] = await tracks(1);
   t.diagnostic(JSON.stringify({ index: track.Index, language: track.Language, forced: track.IsForced,
     hearingImpaired: track.IsHearingImpaired, codec: track.Codec }));
-  assert.equal(track.Language, 'eng');
+  // Emby normalizes the ISO 639-2 sidecar suffix to an ISO 639-1 stream language.
+  assert.equal(track.Language, kind === 'emby' ? 'en' : 'eng');
   if (kind !== 'emby') {
     assert.equal(track.IsForced, true);
     assert.equal(track.IsHearingImpaired, true);
