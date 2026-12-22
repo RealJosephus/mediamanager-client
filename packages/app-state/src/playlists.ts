@@ -68,9 +68,48 @@ export interface ListProps {
 export function mergeMembers(old: SourceMediaList | undefined, page: SourceMediaList, offset: number) {
   if (!old || offset === 0) return page;
   if (old.id !== page.id || old.next !== offset || old.kind !== page.kind ||
+    old.membershipRevision !== page.membershipRevision ||
     (old.total !== undefined && page.total !== undefined && old.total !== page.total) || old.editable !== page.editable ||
     page.entries.some(entry => entry.index < offset)) throw new Error('configuration-changed');
   return { ...page, entries: [...old.entries, ...page.entries] };
+}
+/** Resolve a complete playback order before replacing a listener's queue.
+ * Members may have gaps (hidden or unsupported types) and repeated media
+ * IDs. Their server positions, not array offsets, identify the selection. */
+export async function playlistMusicSequence(list: SourceMediaList, chosen: SourceListMember,
+  read: (offset: number) => Promise<SourceMediaList>, current: () => boolean) {
+  const cards: SourceMediaCard[] = [];
+  const visible = new Map(list.entries.map(row => [row.index, row]));
+  let start = -1, offset = 0, last = -1;
+  const conflict = () => new Error('configuration-changed');
+  if (list.kind !== 'playlist' || visible.size !== list.entries.length || visible.get(chosen.index) !== chosen) throw conflict();
+  for (;;) {
+    if (!current()) return;
+    const page = await read(offset);
+    if (!current()) return;
+    checkNextPage(page.next, offset);
+    if (list.id !== page.id || page.kind !== 'playlist' || list.membershipRevision !== page.membershipRevision ||
+        list.total !== page.total || page.next !== null && page.total !== undefined && page.next > page.total) throw conflict();
+    for (const row of page.entries) {
+      if (!Number.isSafeInteger(row.index) || row.index <= last || row.index < offset ||
+          row.index >= (page.next ?? page.total ?? Infinity)) throw new Error('response');
+      last = row.index;
+      const previous = visible.get(row.index);
+      if (!previous && row.index < (list.next ?? Infinity)) throw conflict();
+      if (previous && (previous.entryId !== row.entryId || previous.card.id !== row.card.id ||
+          previous.card.kind !== row.card.kind || previous.card.versionId !== row.card.versionId)) throw conflict();
+      visible.delete(row.index);
+      const { card } = row;
+      if (!card.missing && card.playable && (card.kind === 'track' || card.kind === 'audiobook')) {
+        if (row.index === chosen.index) start = cards.length;
+        cards.push(card);
+      }
+    }
+    if (page.next == null) break;
+    offset = page.next;
+  }
+  if (visible.size || start < 0) throw conflict();
+  return { cards, start };
 }
 export function removalMessage(member: SourceListMember) {
   return member.removal === 'all-copies' ? 'catalog:removeCopies' as const : member.removal === 'possibly-all'
@@ -198,14 +237,37 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
     if (saving) return;
     if (removing) confirm(undefined);
     else if (creating && !saved) { setCreating(false); fail(''); }
-    else navigation.back();
+    else { ++generation.current; navigation.back(); }
+  }
+  async function playMusic(playlist: SourceMediaList, member: SourceListMember) {
+    const serial = ++generation.current;
+    retryAt.current = { index: member.index };
+    pending(0);
+    fail('');
+    try {
+      const sequence = await playlistMusicSequence(playlist, member,
+        offset => client.mediaList(slot, revision, playlist.id, offset, { playback: true }),
+        () => serial === generation.current);
+      if (!sequence || serial !== generation.current) return;
+      open({ slot: account.slot, card: sequence.cards[sequence.start]!, musicSequence: sequence });
+    } catch (reason) {
+      if (serial !== generation.current) return;
+      const error = reason instanceof Error ? reason.message : '';
+      if (error === 'forbidden' || error === 'unauthorized') set(undefined);
+      fail(error || 'request');
+    } finally { if (serial === generation.current) pending(undefined); }
+  }
+  function unavailable(card: SourceMediaCard) {
+    return !!card.missing || (list?.kind === 'playlist' && (card.kind === 'track' || card.kind === 'audiobook') &&
+      (!card.playable || !account.slot.capabilities.includes('music')));
   }
   function activate(member: SourceListMember) {
-    if (selectDisabled) return;
+    if (selectDisabled || unavailable(member.card)) return;
     navigation.select(member.index);
     const card = member.card;
     if (card.kind === 'playlist' || card.kind === 'collection') choose(card);
     else if (card.kind === 'photo') view(String(member.index));
+    else if (list?.kind === 'playlist' && (card.kind === 'track' || card.kind === 'audiobook')) void playMusic(list, member);
     else open({ slot: account.slot, card });
   }
   function move(member: SourceListMember, to: number) {
@@ -249,7 +311,7 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   return { photo, feed, closePhoto, directory: creating ? undefined : directory, list, saving, saved, name, rename, disabled, loading,
     collection, metadataToggle, createLabel, nameLabel, savedLabel, removeLabel, confirmRemoval, emptyLabel,
     title, creating, showForm, beginCreate: () => { fail(''); setCreating(true); }, next: creating || error ? undefined : next,
-    error, focus, back, removing, confirm, create, choose, selectDisabled, retryPage, retry,
+    error, focus, back, removing, confirm, create, choose, unavailable, selectDisabled, retryPage, retry,
     activate, move, remove, more: () => { if (!disabled && next != null) void load(next, id ? next : directory?.entries.length); },
   } as const;
 }

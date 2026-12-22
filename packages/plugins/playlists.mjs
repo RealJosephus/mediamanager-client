@@ -111,14 +111,14 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       !(variant && type === 'BoxSet' && row.CanEditItems === false) ? state.map(row) : undefined);
   };
 
-  /** @param {string} listId @param {AbortSignal} [signal] */
-  async function access(listId, signal) {
+  /** @param {string} listId @param {AbortSignal} [signal] @param {boolean} [playback] */
+  async function access(listId, signal, playback) {
     const encoded = encodeURIComponent(id(listId));
     const item = await get(accountItems + '/' + encoded, signal);
     if (key(item.Id) !== key(listId) || !['Playlist', 'BoxSet'].includes(item.Type) || !item.Name) throw new Error('response');
     const collection = item.Type === 'BoxSet';
     const base = 'Playlists/' + encoded;
-    if (collection) return { base, item, collection, editable: false };
+    if (collection || playback) return { base, item, collection, editable: false };
     if (variant) {
       if (typeof item.CanEditItems === 'boolean') return { base, item, collection, editable: item.CanEditItems };
       // Some Emby releases omit affirmative flags from the detail DTO. Ask
@@ -134,11 +134,11 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     return { base, item, collection, editable: !!grant && key(grant.UserId) === key(userId) && grant.CanEdit === true };
   }
 
-  /** @type {(revision: string, listId: string, offset: number, signal?: AbortSignal) => Promise<{ list: MediaList; order?: readonly string[] }>} */
-  const readMediaList = async (revision, listId, offset, signal) => {
+  /** @type {(revision: string, listId: string, offset: number, signal?: AbortSignal, playback?: boolean) => Promise<{ list: MediaList; order?: readonly string[] }>} */
+  const readMediaList = async (revision, listId, offset, signal, playback) => {
     const params = pagination(offset);
     const { playlistEntryIds } = check(revision);
-    const { base, item, collection, editable: playlistGrant } = await access(listId, signal);
+    const { base, item, collection, editable: playlistGrant } = await access(listId, signal, playback);
     check(revision);
     params.set('UserId', userId);
     if (collection || variant) params.set('ParentId', listId);
@@ -146,7 +146,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     const [page, membership, editable] = await Promise.all([
       get((collection || variant ? accountItems : base + '/Items') + '?' + params, signal),
       playlistGrant && !playlistEntryIds ? restricted(base, signal) : undefined,
-      collection ? (!variant || item.CanEditItems !== false) && collectionGrant(revision, signal) : playlistGrant,
+      collection ? !playback && (!variant || item.CanEditItems !== false) && collectionGrant(revision, signal) : playlistGrant,
     ]);
     const state = check(revision);
     if (!Array.isArray(page.Items) || (page.StartIndex != null && page.StartIndex !== offset)) throw new Error('response');
@@ -188,12 +188,14 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     if (!label) throw new Error('response');
     /** @type {MediaList} */
     const list = { id: listId, title: label, kind: collection ? 'collection' : 'playlist', editable, entries,
+      ...(validId(item.Etag) ? { membershipRevision: item.Etag } : {}),
       next: more ? end : null, total, overview: typeof item.Overview === 'string' ? item.Overview : undefined,
       image: image(root, listId, 'Primary', item.ImageTags?.Primary, 600) };
     return { list, order: ordered ? members : undefined };
   };
   /** @type {Contract['mediaList']} */
-  const mediaList = async (...args) => (await readMediaList(...args)).list;
+  const mediaList = async (revision, listId, offset, options) =>
+    (await readMediaList(revision, listId, offset, undefined, options?.playback === true)).list;
 
   /** @type {Contract['editPlaylist']} */
   const editPlaylist = async (revision, change, signal) => {
@@ -304,7 +306,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       if (change.type === 'remove') {
         const { index } = change;
         if (!Number.isSafeInteger(index) || index < 0) throw new Error('response');
-        const list = await mediaList(revision, id(change.id), Math.floor(index / limit) * limit, signal);
+        const { list } = await readMediaList(revision, id(change.id), Math.floor(index / limit) * limit, signal);
         const member = list.entries.find(row => row.index === index);
         if (list.kind !== 'collection' || !list.editable) throw new Error('forbidden');
         if (!member?.canRemove || member.card.id !== id(change.itemId)) throw new Error('configuration-changed');

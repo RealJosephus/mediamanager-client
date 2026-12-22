@@ -96,7 +96,7 @@ export function LibraryPlaylists(props: ListProps) {
           <ol className="list-rows" onKeyDown={moveMenuFocus}>{list.entries.map((member, position) => {
             const { card, index } = member, { heading, text, code, name, info, note } = listMemberCaption(member, t);
             return <li key={JSON.stringify([index, member.entryId, card.id])} data-member={index} {...reorder.row(index)}>
-              <button className="member" data-slide={card.kind === 'photo' ? index : undefined} disabled={state.selectDisabled || card.missing} onClick={() => state.activate(member)}>
+              <button className="member" data-slide={card.kind === 'photo' ? index : undefined} disabled={state.selectDisabled || state.unavailable(card)} onClick={() => state.activate(member)}>
                 <span className="list-number">{index + 1}</span>
                 <span className="playlist-thumb" aria-hidden="true">
                   <MediaImage variant="micro" lazy src={artwork(card, 'landscape')} fallback={<Icon name={cardIcon[card.kind]} size={18} />} />

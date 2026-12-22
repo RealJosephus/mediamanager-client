@@ -17,6 +17,8 @@ export interface QueuedTrack {
   track: SourceTrackEntry;
 }
 
+export type MusicQueueInput = SourceTrackEntry & { versionId?: string };
+
 export interface MusicQueue {
   entries: readonly QueuedTrack[];
   current?: number;
@@ -235,9 +237,12 @@ export function createMusicQueue(storage: QueueStorage) {
       if (current === state.current) replaceEntries(entries);
       else change({ entries, current }, false, 0);
     },
-    enqueue(slotId: string, tracks: readonly SourceTrackEntry[], start?: number) {
+    enqueue(slotId: string, tracks: readonly MusicQueueInput[], start?: number) {
       if (!state.ready || !tracks.length) return;
-      const added = tracks.map(track => ({ key: ++serial, slotId, track }));
+      const added = tracks.map(track => {
+        const mediaSourceId = edition(track.versionId);
+        return { key: ++serial, slotId, track, ...(mediaSourceId && { mediaSourceId }) };
+      });
       if (start === undefined) replaceEntries([...state.entries, ...added]);
       else if (added[start]) {
         const { key, track } = added[start];

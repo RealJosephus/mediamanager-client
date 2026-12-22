@@ -59,8 +59,8 @@ export function TVPlaylists(props: ListProps) {
                 const before = list.entries[index - 1], after = list.entries[index + 1];
                 const hint = [subtitle, info, note].filter(Boolean).join(' · ');
                 return <View className="flex-row items-center gap-4 p-3">
-                  <Pressable onPress={() => state.activate(member)} disabled={state.selectDisabled || card.missing}
-                    focusable={target === 'Cell' && !card.missing} hasTVPreferredFocus={selected === index}
+                  <Pressable onPress={() => state.activate(member)} disabled={state.selectDisabled || state.unavailable(card)}
+                    focusable={target === 'Cell' && !state.unavailable(card)} hasTVPreferredFocus={selected === index}
                     accessibilityLabel={[text, info, note].filter(Boolean).join(' · ')} accessibilityRole="button"
                     style={({ focused }) => [{ padding: 8, flex: 1, flexDirection: 'row', alignItems: 'center', gap: 16 }, focused && styles.focused]}>
                     <Text className="text-secondary text-lg">{member.index + 1}</Text>

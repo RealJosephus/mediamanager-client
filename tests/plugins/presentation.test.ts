@@ -661,7 +661,7 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
     let writable = true, stale = false, missing = false;
     const { session, calls } = await fixture(connect, { pager(path, params) {
       const accountItems = 'Users/' + user + '/Items', list = 'Playlists/' + set;
-      const row = { Id: set, Name: 'Encore', Type: 'Playlist', CanEditItems: precise && writable };
+      const row = { Id: set, Name: 'Encore', Type: 'Playlist', Etag: 'edition-11', CanEditItems: precise && writable };
       if (path === accountItems + '/' + set) return Response.json(row);
       if (path === accountItems && params.has('IncludeItemTypes')) return Response.json({ Items: [row] });
       if (path === list + '/Users/' + user) return Response.json({ UserId: user, CanEdit: writable });
@@ -687,6 +687,16 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
     assert.deepEqual(list.entries.map(row => row.canMove), [true, true, precise]);
     assert.equal(list.entries[2]?.firstCopyOnly, !precise);
     assert.equal(list.entries[2]?.removal, precise ? 'single' : 'all-copies');
+    const beforePlayback = calls.length;
+    const playing = await session.mediaList!(revision, set, 0, { playback: true });
+    assert.equal(playing.membershipRevision, 'edition-11');
+    assert.equal(playing.editable, false);
+    assert.deepEqual(playing.entries.map(row => row.entryId), list.entries.map(row => row.entryId));
+    assert.ok(playing.entries.every(row => !row.canRemove && !row.canMove));
+    assert.deepEqual(calls.slice(beforePlayback).map(call => [call.method, call.path]), [
+      ['GET', 'Users/' + user + '/Items/' + set],
+      ['GET', precise ? 'Users/' + user + '/Items' : 'Playlists/' + set + '/Items'],
+    ]);
     const chosen = { id: set, index: 2, entryId: precise ? '12' : a, itemId: a };
     const remove = { ...chosen, type: 'remove' as const, confirmAllCopies: false };
     const move = { ...chosen, type: 'move' as const, to: 1 };

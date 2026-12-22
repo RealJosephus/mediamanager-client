@@ -1,11 +1,11 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { SourceAlbumEntry, SourceArtistEntry, SourceMusicPage, SourceTrackEntry } from '@mediamanager/plugin-sdk';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { createLibraryHub } from './library.ts';
 import { catalogEmpty } from './catalog.ts';
-import type { CardSource } from './home.ts';
+import type { CardSource, CatalogCard } from './home.ts';
 import { useLibraryPath } from './library-path.ts';
-import { createMusicQueue } from './music-queue.ts';
+import { createMusicQueue, type MusicQueueInput } from './music-queue.ts';
 export { sleepLabel, sleepPresets, type SleepPreset, stepMusicQueue, type QueuedTrack } from './music-queue.ts';
 export { useTrackLyrics, lyricText, type TrackLyrics } from './music-lyrics.ts';
 
@@ -63,6 +63,33 @@ async function loadMusic(api: MusicLibraryApi, slotId: string, route: MusicRoute
   return { next: page.next, entries: page.entries.map(entry => ({ ...entry, kind: 'track' })) };
 }
 
+export function useMusicTarget(library: ReturnType<typeof useMusicLibrary>, slots: readonly ConnectionSlot[],
+  expanded: boolean, target: CatalogCard | undefined, consumed: () => void) {
+  const opened = useRef<CatalogCard | undefined>(undefined);
+  useEffect(() => {
+    if (!target) { opened.current = undefined; return; }
+    if (!expanded || !library.queueReady || opened.current === target) return;
+    if (library.slot.slotId !== target.slot.slotId) {
+      if (slots.some(slot => slot.slotId === target.slot.slotId)) library.chooseSource(target.slot.slotId, false);
+      else consumed();
+      return;
+    }
+    opened.current = target;
+    const { card, musicSequence } = target;
+    if (card.kind === 'artist') library.open({ ...card, kind: 'artist' }, target.musicSources);
+    else if (card.kind === 'album') library.open({ ...card, kind: 'album' }, target.musicSources);
+    else {
+      const tracks = (musicSequence?.cards ?? [card]).map(item => ({
+        id: item.id, title: item.title, position: item.position, duration: item.duration, versionId: item.versionId,
+        posterUrl: item.posterUrl, isAudiobook: item.kind === 'audiobook',
+      }));
+      library.enqueue(tracks, musicSequence?.start ?? 0);
+      if (musicSequence) library.chooseShelf('queue');
+    }
+    consumed();
+  }, [expanded, target, library.slot.slotId, library.queueReady]);
+}
+
 export function useMusicLibrary(api: MusicLibraryApi, slots: readonly ConnectionSlot[], currentSlot?: string, expanded = true) {
   const [chosen, setChosen] = useState<string>();
   const slot = slots.find(entry => entry.slotId === (chosen ?? currentSlot)) ?? slots[0]!;
@@ -103,7 +130,7 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
     if (!index || disc !== (visibleTracks[index - 1]?.discNumber ?? 1)) return disc;
   }
 
-  function enqueue(tracks: readonly SourceTrackEntry[], start?: number) {
+  function enqueue(tracks: readonly MusicQueueInput[], start?: number) {
     controls.enqueue(slot.slotId, tracks, start);
   }
   return {

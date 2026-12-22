@@ -10,10 +10,16 @@ import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { createMusicFixture } from '../integration/music-source.mjs';
 
-for (const quality of [false, true]) test(quality
+for (const scenario of ['album', 'quality', 'playlist']) test(scenario === 'playlist'
+  ? 'playing a repeated playlist member crosses a page boundary and restores the same occurrence and edition'
+  : scenario === 'quality'
   ? 'the music quality menu preserves the paused lyric, releases the old encoding and restores the original edition'
   : 'multi-disc playback survives library navigation, seeks to authorized lyrics and restores a paused queue', { timeout: 90_000 }, async t => {
+  const quality = scenario === 'quality';
   const user = '1'.repeat(32), token = 'music-test-token', fixture = createMusicFixture(user, token);
+  const playlist = { Id: '7'.repeat(32), Name: 'Evening concert', Type: 'Playlist', IsFolder: true, Etag: 'concert-1' };
+  const pages = [];
+  let grants = 0;
   const film = { Id: '9'.repeat(32), Type: 'Movie', Name: 'Listening room', RunTimeTicks: 600_000_000 };
   const { intro, main, reports, reads, opened, discReads, lyricReads } = fixture;
   const artistPages = [], firstAppend = Promise.withResolvers();
@@ -52,6 +58,25 @@ for (const quality of [false, true]) test(quality
           }
           if (fixture.respond(path.slice(1), params, req, res, body)) return;
           if (!req.headers.authorization?.includes('Token="' + token + '"')) return json({}, 401);
+          if (scenario === 'playlist') {
+            if (path === '/Users/' + user + '/Items' && params.get('IncludeItemTypes') === 'Playlist')
+              return json({ Items: [playlist], TotalRecordCount: 1 });
+            if (path === '/Users/' + user + '/Items/' + playlist.Id) return json(playlist);
+            if (path === '/Playlists/' + playlist.Id + '/Users/' + user) {
+              grants++;
+              return json({ UserId: user, CanEdit: false });
+            }
+            if (path === '/Playlists/' + playlist.Id + '/Items') {
+              const offset = Number(params.get('StartIndex'));
+              pages.push(offset);
+              const tracks = Array.from({ length: 42 }, (_, index) => {
+                const Id = index % 5 === 4 ? intro : main;
+                return { Id, MediaSourceId: Id, PlaylistItemId: Id, Type: 'Audio', Name: 'Encore ' + (index + 1),
+                  RunTimeTicks: Id === intro ? 7_000_000 : 200_000_000 };
+              });
+              return json({ Items: tracks.slice(offset, offset + 40), StartIndex: offset, TotalRecordCount: tracks.length });
+            }
+          }
           if (path === '/Users/' + user + '/Items') {
             const items = params.get('IncludeItemTypes') === 'Movie' ? [film] : [];
             return json({ Items: items, TotalRecordCount: items.length });
@@ -93,6 +118,46 @@ for (const quality of [false, true]) test(quality
   const scope = await bar.locator('.mm-brand-capsule-peer').innerText();
   const destinations = await bar.locator('nav button').allTextContents();
   await button('Library').click();
+  if (scenario === 'playlist') {
+    await button('Your playlists').click();
+    await button('Evening concert').click();
+    const sheet = page.getByRole('dialog', { name: playlist.Name, exact: true });
+    await sheet.locator('[data-member="39"] .member').click();
+    const current = page.locator('.music-item[aria-current] strong');
+    await page.waitForFunction(() => {
+      const audio = document.querySelector('audio');
+      return document.querySelectorAll('.music-item')[40]?.hasAttribute('aria-current') && audio && !audio.paused && audio.currentTime > 0;
+    });
+    assert.equal(await current.innerText(), 'Encore 41');
+    assert.equal(await page.locator('.music-item').count(), 42);
+    assert.deepEqual(pages, [0, 0, 40]);
+    assert.equal(grants, 1, 'Playback reads must not request write privileges on each page');
+    assert.deepEqual(opened.slice(0, 2), [intro, main]);
+    assert.deepEqual(fixture.plans.slice(0, 2).map(plan => plan.MediaSourceId), [intro, main]);
+    assert.deepEqual(reports.filter(event => event.path === '/Sessions/Playing/Stopped').map(event => event.ItemId), [intro]);
+    await button('Pause').click();
+    await Promise.all([stopped(), bar.getByRole('button', { name: 'Files', exact: true }).click()]);
+    const prior = opened.length;
+    await page.reload();
+    await mini.waitFor();
+    await more();
+    await button('Queue (42)').click();
+    assert.equal(await current.innerText(), 'Encore 41');
+    assert.equal(await page.locator('.music-item').count(), 42);
+    assert.equal(opened.length, prior);
+    assert.equal(await page.locator('audio').getAttribute('src'), null);
+    await button('Play').click();
+    await page.waitForFunction(() => {
+      const audio = document.querySelector('audio');
+      return audio && !audio.paused && audio.currentTime > 0;
+    });
+    assert.equal(fixture.plans[prior]?.MediaSourceId, main);
+    assert.equal(await current.innerText(), 'Encore 41');
+    await Promise.all([stopped(), button('Stop playback').click()]);
+    await page.locator('.music-player').waitFor({ state: 'detached' });
+    assert.deepEqual(errors, []);
+    return;
+  }
   await button('Music').click();
   await page.locator('.music-library').waitFor();
   assert.equal(await bar.locator('.mm-brand-capsule-peer').innerText(), scope);

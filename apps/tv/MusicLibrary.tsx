@@ -2,7 +2,7 @@ import { accountChoices } from '@mediamanager/app-state/accounts';
 import { colors } from '@mediamanager/design-tokens';
 import type { useListNavigation } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
-import { musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediamanager/app-state/music';
+import { musicShelfLabel, useMusicLibrary, useMusicTarget, type MusicLibraryApi } from '@mediamanager/app-state/music';
 import { musicGainDb, musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { formatPlaybackTime } from '@mediamanager/i18n';
@@ -25,19 +25,7 @@ export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot,
 }) {
   const t = useMessages();
   const library = useMusicLibrary(hub, slots, currentSlot, expanded);
-  useEffect(() => {
-    if (!expanded || !target || !library.queueReady) return;
-    if (library.slot.slotId !== target.slot.slotId) {
-      if (slots.some(slot => slot.slotId === target.slot.slotId)) library.chooseSource(target.slot.slotId, false);
-      else consumed();
-      return;
-    }
-    const { card } = target;
-    if (card.kind === 'artist') library.open({ ...card, kind: 'artist' }, target.musicSources);
-    else if (card.kind === 'album') library.open({ ...card, kind: 'album' }, target.musicSources);
-    else library.enqueue([{ ...card, isAudiobook: card.kind === 'audiobook' }], 0);
-    consumed();
-  }, [expanded, target, library.slot.slotId, library.queueReady]);
+  useMusicTarget(library, slots, expanded, target, consumed);
   const { current, route } = library;
   const listening = useMusicListening(hub, musicProfiles, library, expanded, expand, occupied);
   const { player, readingLyrics } = listening;

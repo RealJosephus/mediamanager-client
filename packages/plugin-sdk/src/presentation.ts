@@ -246,6 +246,8 @@ export interface SourceMediaList {
   id: string;
   title: string;
   kind: 'playlist' | 'collection';
+  /** Opaque membership revision, when the source provides one. */
+  membershipRevision?: string;
   overview?: string;
   image?: string;
   editable: boolean;
@@ -260,7 +262,8 @@ export type SourcePlaylistEdit =
   | { type: 'remove'; id: string; index: number; entryId: string; itemId: string; confirmAllCopies: boolean };
 export interface SourcePlaylistContract {
   playlistDirectory(revision: string, offset: number): Promise<SourceCardPage>;
-  mediaList(revision: string, id: string, offset: number): Promise<SourceMediaList>;
+  /** Playback reads can omit edit probes. They retain the same visible order and entry IDs. */
+  mediaList(revision: string, id: string, offset: number, options?: { playback: true }): Promise<SourceMediaList>;
   editPlaylist(revision: string, change: SourcePlaylistEdit, signal?: AbortSignal): Promise<{ id: string }>;
 }
 

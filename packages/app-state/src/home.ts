@@ -65,6 +65,8 @@ export interface CatalogCard extends CardSource {
   viewId?: string;
   merged?: MergedCatalogEntry;
   musicSources?: readonly CardSource[];
+  /** One authorized playlist in visible occurrence order, including repeats. */
+  musicSequence?: { cards: readonly SourceMediaCard[]; start: number };
 }
 export interface CatalogView extends AccountHome {
   view: SourceLibraryView;

@@ -1450,11 +1450,11 @@ export function createLibraryHub(
         return session.playlistDirectory(revision, offset);
       });
     },
-    async mediaList(slotId: string, revision: string, id: string, offset: number) {
+    async mediaList(slotId: string, revision: string, id: string, offset: number, options?: { playback: true }) {
       return withPersonalAccess(slotId, 'online', () => {
         const { session } = requirePlayable(slotId);
         if (!session.mediaList) throw new Error('forbidden');
-        return session.mediaList(revision, id, offset);
+        return session.mediaList(revision, id, offset, options);
       });
     },
     async editPlaylist(slotId: string, revision: string, change: SourcePlaylistEdit) {

@@ -1,10 +1,81 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { SourceListMember, SourceMediaList } from '@mediamanager/plugin-sdk';
+import { mergeMembers, playlistMusicSequence } from '../../packages/app-state/src/playlists.ts';
 import { lyricText, lyricTimeline } from '../../packages/app-state/src/music-lyrics.ts';
 import { createMusicQueue, readMusicQueue, type SavedMusicQueue } from '../../packages/app-state/src/music-queue.ts';
 
 const track = { id: 'same-song', title: 'Reprise', position: 0, duration: 120 };
 const collection = [1, 2, 3].map(key => ({ key, slotId: key === 2 ? 'guest' : 'listener', track }));
+
+function member(index: number, versionId = 'studio', extra: Partial<SourceListMember['card']> = {}): SourceListMember {
+  return { index, entryId: 'entry-' + index, canMove: false, canRemove: false, firstCopyOnly: false, removal: 'single',
+    card: { ...track, kind: 'track', overview: '', playable: true, versionId, ...extra } };
+}
+const opening = member(0), encore = member(5, 'live');
+const list: SourceMediaList = { id: 'list', title: 'Reprises', kind: 'playlist', membershipRevision: 'one',
+  entries: [opening, member(2, 'film', { kind: 'movie' }), member(3, 'gone', { missing: true }),
+    member(4, 'blocked', { playable: false }), encore], next: 6, total: 9, editable: true };
+const tail: SourceMediaList = { ...list, editable: false, next: null,
+  entries: [member(7, 'spoken', { kind: 'audiobook', id: 'story' }), member(8, 'acoustic')] };
+
+test('a playlist uses visible positions across gaps, keeping a separate edition on each repeated track', async () => {
+  const reads: number[] = [];
+  const result = await playlistMusicSequence(list, encore, async offset => {
+    reads.push(offset);
+    return offset ? tail : { ...list, editable: false };
+  }, () => true);
+  assert.deepEqual(reads, [0, 6]);
+  assert.equal(result?.start, 1);
+  assert.deepEqual(result?.cards.map(card => card.id), ['same-song', 'same-song', 'story', 'same-song']);
+  let saved: SavedMusicQueue = { position: 0, entries: [] };
+  const storage = { async loadMusicQueue() { return readMusicQueue(saved, () => true); },
+    async saveMusicQueue(value: SavedMusicQueue) { saved = structuredClone(value); } };
+  const queue = createMusicQueue(storage);
+  await queue.restore();
+  queue.enqueue('listener', result!.cards, result!.start);
+  assert.equal(queue.snapshot().mediaSourceId, 'live');
+  queue.suspend();
+  const restored = createMusicQueue(storage);
+  await restored.restore();
+  const { current, entries } = restored.snapshot();
+  assert.deepEqual(entries.map(row => row.mediaSourceId), ['studio', 'live', 'spoken', 'acoustic']);
+  assert.equal(current, entries[1]?.key);
+  restored.step(current!, -1);
+  assert.equal(restored.snapshot().mediaSourceId, 'studio');
+  restored.select(entries[3]!.key);
+  assert.equal(restored.snapshot().mediaSourceId, 'acoustic');
+});
+
+test('a revoked, changed, interrupted or malformed playlist cannot produce a partial playback order', async () => {
+  const changed = { ...tail, membershipRevision: 'two' };
+  assert.throws(() => mergeMembers(list, changed, 6), /configuration-changed/);
+  for (const patch of [changed, { id: 'other' }, { total: 8 }]) {
+    await assert.rejects(playlistMusicSequence(list, encore, async n => n ? { ...tail, ...patch } : list, () => true), /configuration-changed/);
+  }
+  for (const entries of [list.entries.slice(0, -1), [opening, member(1), ...list.entries.slice(1)],
+    [opening, ...list.entries.slice(1, -1), member(5, 'different')],
+    [...list.entries.slice(0, -1), { ...encore, entryId: 'another-copy' }]]) {
+    await assert.rejects(playlistMusicSequence(list, encore, async n => n ? tail : { ...list, entries }, () => true), /configuration-changed/);
+  }
+  for (const patch of [{ next: 6 }, { entries: [member(7), member(7)] }, { entries: [member(5)] }]) {
+    await assert.rejects(playlistMusicSequence(list, encore, async n => n ? { ...tail, ...patch } : list, () => true), /response/);
+  }
+  await assert.rejects(playlistMusicSequence(list, encore, async n => {
+    if (n) throw new Error('forbidden');
+    return list;
+  }, () => true), /forbidden/);
+  let current = true;
+  assert.equal(await playlistMusicSequence(list, encore, async offset => {
+    assert.equal(offset, 0);
+    current = false;
+    return list;
+  }, () => current), undefined);
+  const partial = { ...list, total: undefined };
+  const short = await playlistMusicSequence(partial, encore, async offset =>
+    offset ? { ...partial, next: null, entries: [] } : partial, () => true);
+  assert.deepEqual(short, { start: 1, cards: [opening.card, encore.card] });
+});
 
 test('spoken resumes rewind once and exact chapter selections survive suspension', async () => {
   const chapters = [{ title: 'Arrival', start: 0 }, { title: 'Return', start: 360 }];

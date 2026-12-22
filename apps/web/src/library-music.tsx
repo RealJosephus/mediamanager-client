@@ -2,11 +2,11 @@ import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import type { useListNavigation } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
-import { musicShelfLabel, useMusicLibrary, type MusicLibraryApi } from '@mediamanager/app-state/music';
+import { musicShelfLabel, useMusicLibrary, useMusicTarget, type MusicLibraryApi } from '@mediamanager/app-state/music';
 import { musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { observePanelSize } from './anchored-panel';
 import { CatalogTabs } from './catalog-rail';
 import { IconButton, LibraryHeading } from './library-heading';
@@ -91,19 +91,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
     }, panel);
   }, [expanded, occupied, route, listening.readingLyrics, current?.key]);
 
-  useEffect(() => {
-    if (!expanded || !target || !library.queueReady) return;
-    if (library.slot.slotId !== target.slot.slotId) {
-      if (slots.some(slot => slot.slotId === target.slot.slotId)) library.chooseSource(target.slot.slotId, false);
-      else consumed();
-      return;
-    }
-    const { card } = target;
-    if (card.kind === 'artist') library.open({ ...card, kind: 'artist' }, target.musicSources);
-    else if (card.kind === 'album') library.open({ ...card, kind: 'album' }, target.musicSources);
-    else library.enqueue([{ ...card, isAudiobook: card.kind === 'audiobook' }], 0);
-    consumed();
-  }, [expanded, target, library.slot.slotId, library.queueReady]);
+  useMusicTarget(library, slots, expanded, target, consumed);
 
   const nested = listening.readingLyrics || library.nested;
   const back = listening.readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize;
