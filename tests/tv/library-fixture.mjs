@@ -16,6 +16,8 @@ const log = join(output, 'requests.jsonl');
 await writeFile(log, '');
 const userId = '1'.repeat(32), movieId = '2'.repeat(32), playSessionId = '3'.repeat(32);
 const token = 'tv-fixture-token', title = 'Network television';
+const collection = { Id: 'ce'.repeat(16), Type: 'BoxSet', Name: 'Coastlines', IsFolder: true };
+let collected = false;
 const books = await readerFixture(join(media, 'books'), userId, token);
 const artist = { Id: '4'.repeat(32), Type: 'MusicArtist', Name: 'Studio Quartet' };
 const album = { Id: '5'.repeat(32), Type: 'MusicAlbum', Name: 'Two rooms', AlbumArtist: artist.Name };
@@ -161,8 +163,16 @@ const server = createServer(async (req, res) => {
     GenreItems: [{ Name: 'Ocean stories', Id: 'c'.repeat(32) }], Studios: [{ Name: 'Harbor Films', Id: 'd'.repeat(32) }],
     ProviderIds: { Tmdb: '221' }, UserData: { Played: false, IsFavorite: false, PlaybackPositionTicks: position } };
   if (path === 'Users/' + userId) return json(200, {
-    Id: userId, Configuration: { HidePlayedInLatest: true }, Policy: { EnableLiveTvAccess: true, EnableLiveTvManagement: true },
+    Id: userId, Configuration: { HidePlayedInLatest: true },
+    Policy: { EnableLiveTvAccess: true, EnableLiveTvManagement: true, EnableCollectionManagement: true },
   });
+  if (path === 'Users/' + userId + '/Items/' + collection.Id) return json(200, collection);
+  if (path === 'Collections/' + collection.Id + '/Items') {
+    if (query.get('Ids') !== movieId || query.has('EntryIds') || req.method !== (collected ? 'DELETE' : 'POST')) return json(400, {});
+    collected = !collected;
+    record({ collected, movieId });
+    return res.writeHead(204).end();
+  }
   if (path === 'UserViews') return list([{ Id: 'f'.repeat(32), Name: 'Cinema', CollectionType: 'movies' }]);
   if (path === 'DisplayPreferences/usersettings') return json(200, { CustomPrefs: Object.fromEntries(
     Array.from({ length: 10 }, (_, i) => ['homesection' + i, ['resume', 'smalllibrarytiles'][i] ?? 'none'])) });
@@ -178,6 +188,8 @@ const server = createServer(async (req, res) => {
     const filter = query.get('GenreIds') === movie.GenreItems[0].Id ? 'genre'
       : query.get('StudioIds') === movie.Studios[0].Id ? 'studio' : undefined;
     record({ type, filter });
+    if (type === 'BoxSet') return list([collection]);
+    if (query.get('ParentId') === collection.Id) return list(collected ? [movie] : []);
     if (filter) {
       if (type === 'Movie') return list([movie]);
       return list(type === 'Series' ? [{ Id: 'e'.repeat(32), Type: 'Series',

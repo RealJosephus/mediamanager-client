@@ -213,6 +213,23 @@ final class FocusTests: XCTestCase {
         remote.press(.menu)
         let resumed = app.buttons.matching(NSPredicate(format: "hasFocus == YES AND label BEGINSWITH 'Resume playback'")).firstMatch
         XCTAssertTrue(resumed.waitForExistence(timeout: 10), app.debugDescription)
+        selectButton("Add to collection")
+        selectButton("Coastlines")
+        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Added to collection.' AND label ENDSWITH 'Coastlines'")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 10), app.debugDescription)
+        remote.press(.menu)
+        XCTAssertTrue(app.buttons["Add to collection"].waitForExistence(timeout: 5), app.debugDescription)
+        app.terminate()
+        openLibrary()
+        selectButton("Library")
+        selectButton("Collections")
+        selectButton("Coastlines")
+        selectButton("Remove from collection")
+        XCTAssertTrue(app.staticTexts["Remove this item from the collection? It will stay in the library."].waitForExistence(timeout: 5), app.debugDescription)
+        selectButton("Cancel")
+        selectButton("Remove from collection")
+        selectButton("Remove")
+        XCTAssertTrue(app.staticTexts["No items in this collection are visible."].waitForExistence(timeout: 10), app.debugDescription)
         app.terminate()
         openLibrary()
     }

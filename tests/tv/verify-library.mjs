@@ -5,6 +5,10 @@ import { DatabaseSync } from 'node:sqlite';
 const [log, sqlite] = process.argv.slice(2);
 const requests = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
 const start = 'Sessions/Playing', progress = start + '/Progress', stop = start + '/Stopped';
+const collection = requests.filter(r => r.path.startsWith('Collections/'));
+assert.deepEqual(collection.map(r => [r.method, r.collected, r.movieId]), [
+  ['POST', true, '2'.repeat(32)], ['DELETE', false, '2'.repeat(32)],
+]);
 function session(item, id) {
   const reports = requests.filter(r => r.item === item && (!id || r.session === id) && r.path.startsWith(start));
   assert.deepEqual(reports.filter(r => r.path !== progress).map(r => r.path), [start, stop], item);
