@@ -26,7 +26,7 @@ export function configurationEditor(request) {
       }
     };
     return {
-      document, write,
+      document, write, revisionTag: tag,
       async commit(value) {
         await write(path, { method: 'POST', body: writeConfiguration(path, value) });
       },

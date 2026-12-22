@@ -27,7 +27,7 @@ import { backupAdmin } from './media-browser-backups.mjs';
  * rename(id: string, previous: string, name: string): Promise<void>,
  * }} AccountEditor */
 /** @typedef {(path: string, options?: import('../plugin-sdk/src/index.ts').SourceRequestInit) => Promise<Response>} AdminRequest */
-/** @typedef {{document: unknown, commit(value: unknown): Promise<void>, write: AdminRequest}} ConfigurationReview */
+/** @typedef {{document: unknown, revisionTag?: string, commit(value: unknown): Promise<void>, write: AdminRequest}} ConfigurationReview */
 /** @typedef {(path: string) => Promise<ConfigurationReview>} ReviewConfiguration */
 /**
  * @typedef {{
@@ -728,6 +728,9 @@ export function adminOperations(request, root, options = {}) {
     },
     /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['performAdminAction']>} */
     async performAdminAction(action, values, baseline, operation) {
+      if (typeof baseline?.page === 'string' && metadata.owns(baseline.page)) {
+        return metadata.act(baseline.page, action, values, resolveForm(baseline));
+      }
       if (typeof baseline?.page === 'string' && manager.owns(baseline.page)) return manager.act(action, values, resolveForm(baseline), operation);
       if (typeof baseline?.page === 'string' && libraries.owns(baseline.page)) return libraries.act(action, values, resolveForm(baseline));
       if (typeof baseline?.page === 'string' && (baseline.page === 'users' || baseline.page.startsWith('user:'))) {

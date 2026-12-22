@@ -3345,6 +3345,14 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
       res.setHeader('ETag', current);
       return json({ ExternalIdInfos: [{ Key: 'Imdb', Name: 'IMDb' }], Countries: [], Cultures: [], ParentalRatingOptions: [] });
     }
+    if (editor && req.method === 'POST' && path === '/Items/' + film.Id + '/Refresh') {
+      if (!editor.allowed) return res.writeHead(403).end();
+      if (req.headers['if-match'] !== '"edit-' + version + '"') return res.writeHead(412).end();
+      editor.refreshes.push(Object.fromEntries(url.searchParams));
+      film.Overview = 'Imported by the library';
+      version++;
+      return res.writeHead(204).end();
+    }
     if (editor && req.method === 'POST' && path === '/Items/' + film.Id) {
       let raw = '';
       for await (const chunk of req) raw += chunk;
@@ -3479,7 +3487,7 @@ async function checkAdminWidth(panel) {
 }
 
 test('a narrow catalog edits the selected item, merges conflicts and protects unsaved credits on Back', { timeout: 90000 }, async t => {
-  const editor = { allowed: true, attempts: [], race: true };
+  const editor = { allowed: true, attempts: [], refreshes: [], race: true };
   const { page, button, film } = await openSearchCatalog(t, { editor });
   await page.setViewportSize({ width: 360, height: 640 });
   await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
@@ -3539,6 +3547,31 @@ test('a narrow catalog edits the selected item, merges conflicts and protects un
   await page.locator('.detail-title h1').filter({ hasText: 'Evening harbor' }).waitFor();
   await button('Edit metadata').click();
   await title.fill('Discard me');
+  await panel.locator('.admin-picker button').click();
+  await page.getByRole('option', { name: 'Refresh metadata', exact: true }).click();
+  const images = panel.getByRole('switch', { name: 'Replace existing images' });
+  assert.equal(await images.count(), 0);
+  const scan = button('Refresh mode Scan for new and changed files');
+  await scan.click();
+  await page.getByRole('option', { name: 'Find missing metadata', exact: true }).click();
+  await images.click();
+  await panel.getByRole('switch', { name: 'Rebuild timeline previews' }).click();
+  await checkAdminWidth(panel);
+  await button('Queue refresh').click();
+  await dialog.getByText(/Refresh Evening harbor\?/).waitFor();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(editor.refreshes.length, 0);
+  await button('Queue refresh').click();
+  await dialog.getByRole('button', { name: 'Queue refresh' }).click();
+  await panel.getByText('Refresh queued. Reload the item after the server finishes.', { exact: true }).waitFor();
+  assert.deepEqual(editor.refreshes, [{ Recursive: 'true', MetadataRefreshMode: 'FullRefresh', ImageRefreshMode: 'FullRefresh',
+    ReplaceAllMetadata: 'false', ReplaceAllImages: 'true', RegenerateTrickplay: 'true' }]);
+  await scan.waitFor();
+  assert.equal(film.Name, 'Evening harbor');
+  await panel.locator('.admin-picker button').click();
+  await page.getByRole('option', { name: 'Title and description', exact: true }).click();
+  assert.equal(await title.inputValue(), 'Discard me');
+  assert.equal(await panel.getByLabel('Overview', { exact: true }).inputValue(), 'Imported by the library');
   editor.allowed = false;
   await button('Apply changes').click();
   await panel.getByRole('alert').getByText('This connection does not have administrator access.').waitFor();

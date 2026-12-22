@@ -10,7 +10,7 @@ const info = { Cultures: [{ Name: 'English', TwoLetterISOLanguageName: 'en' }],
   ExternalIdInfos: [{ Key: 'Tmdb', Name: 'TMDB' }, { Key: 'Imdb', Name: 'IMDb' }],
   ParentalRatingOptions: [{ Name: 'G' }, { Name: 'R' }] };
 
-function source(ids?: Readonly<Record<string, number>>) {
+function source(ids?: Readonly<Record<string, number>>, version?: string, linked = false) {
   const values: Record<string, unknown> = {
     Id: id, Type: 'Series', Name: 'Cliffs', Status: 'Continuing', DisplayOrder: 'absolute',
     LockData: true, LockedFields: ['Tags'], AirDays: ['Monday'], AirTime: '20:00', Tags: ['Rivers'],
@@ -21,7 +21,10 @@ function source(ids?: Readonly<Record<string, number>>) {
   };
   let elevated = true, tag = '"one"', malformed = false;
   const posts: string[] = [];
+  const refreshes: Array<Record<string, string>> = [];
+  let loseReply = false;
   const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
+    if (path === 'System/Info/Public') return Response.json({ Version: version });
     if (path === 'Users/' + user) return Response.json({ Id: user, Policy: { IsAdministrator: elevated } });
     if (path === 'Users/' + user + '/Items/' + id) {
       return new Response(JSON.stringify(values).slice(0, -1) + ',"RunTimeTicks":9007199254740993}');
@@ -31,6 +34,14 @@ function source(ids?: Readonly<Record<string, number>>) {
       if (match && match !== tag) throw Object.assign(new Error('request'), { status: 412 });
       return Response.json(info, { headers: malformed ? {} : { ETag: tag } });
     }
+    if (path.startsWith('Items/' + id + '/Refresh?')) {
+      assert.equal(init?.method, 'POST');
+      assert.equal(match, version ? null : tag);
+      assert.equal(init?.body, undefined);
+      refreshes.push(Object.fromEntries(new URLSearchParams(path.split('?')[1])));
+      if (loseReply) throw new Error('request');
+      return new Response(null, { status: 204 });
+    }
     assert.equal(path, 'Items/' + id);
     assert.equal(init?.method, 'POST');
     assert.equal(match, tag);
@@ -39,10 +50,68 @@ function source(ids?: Readonly<Record<string, number>>) {
     return new Response(null, { status: 204 });
   };
   const editor = adminOperations(request, 'https://library.invalid', {
-    currentUser: user, metadataFormat: 'item', reviewConfiguration: configurationEditor(request), metadataLockIds: ids,
+    currentUser: user, metadataFormat: linked ? 'linked' : 'item', metadataLockIds: ids,
+    reviewConfiguration: version ? undefined : configurationEditor(request),
   });
-  return { ...editor, posts, values, revoke() { elevated = false; }, change() { tag = '"two"'; }, hideTag() { malformed = true; } };
+  return { ...editor, posts, values, refreshes, lose() { loseReply = true; },
+    revoke() { elevated = false; }, change() { tag = '"two"'; }, hideTag() { malformed = true; } };
 }
+
+test('refresh options follow the server protocol, release and item type and never become metadata edits', async () => {
+  for (const [version, linked, previews] of [
+    ['10.9.11', false, false], ['10.10.1', false, false], ['10.10.2', false, true],
+    ['4.9.1.0', true, false], ['4.9.1.1', true, true], [undefined, false, true],
+  ] as const) {
+    const editor = source(undefined, version, linked);
+    const state = await editor.loadAdminState(page);
+    assert.ok(validateUiSchema(state.schema).valid);
+    assert.equal(state.values.refreshMode, linked ? 'missing' : 'scan');
+    assert.equal('refreshPreviews' in state.values, previews);
+    assert.ok(!state.editableFields!.includes('refreshMode'));
+    const queue = (values: Record<string, unknown>) => editor.performAdminAction('queueRefresh', values, state.baselineSnapshot);
+    await assert.rejects(editor.saveAdminState({ refreshMode: 'all' }, state.baselineSnapshot), /forbidden/);
+    if (linked) await assert.rejects(queue({ refreshMode: 'scan' }), /invalid-setting/);
+    else await assert.rejects(queue({ refreshMode: 'scan', refreshImages: true }), /forbidden/);
+    if (!previews) await assert.rejects(queue({ refreshMode: 'all', refreshImages: true, refreshPreviews: true }), /forbidden/);
+    assert.equal(editor.refreshes.length, 0);
+    const settings = { refreshMode: 'all', refreshImages: true, ...previews && { refreshPreviews: true } };
+    const result = await queue(settings);
+    assert.equal(result.outcome, 'completed');
+    assert.match(result.message, /queued/i);
+    await assert.rejects(queue(settings), /configuration-changed/);
+    assert.deepEqual(editor.refreshes, [{ Recursive: 'true', MetadataRefreshMode: 'FullRefresh', ImageRefreshMode: 'FullRefresh',
+      ReplaceAllMetadata: 'true', ReplaceAllImages: 'true', ...previews && { [linked ? 'ReplaceThumbnailImages' : 'RegenerateTrickplay']: 'true' } }]);
+    editor.values.Type = 'Book';
+    const book = await editor.loadAdminState(page);
+    assert.equal('refreshPreviews' in book.values, false);
+    assert.deepEqual(editor.posts, []);
+  }
+});
+
+test('refresh uses the inspected revision, rechecks permission and consumes a submission even if the response is lost', async () => {
+  const editor = source();
+  const queue = async () => {
+    const state = await editor.loadAdminState(page);
+    return () => editor.performAdminAction('queueRefresh', { refreshMode: 'scan' }, state.baselineSnapshot);
+  };
+  const stale = await queue();
+  editor.change();
+  await assert.rejects(stale(), /configuration-changed/);
+  const current = await queue();
+  editor.values.Name = 'Another title';
+  await assert.rejects(current(), /configuration-changed/);
+  assert.equal(editor.refreshes.length, 0);
+  const interrupted = await queue();
+  editor.lose();
+  await assert.rejects(interrupted(), /^Error: request$/);
+  await assert.rejects(interrupted(), /configuration-changed/);
+  assert.deepEqual(editor.refreshes, [{ Recursive: 'true', MetadataRefreshMode: 'Default', ImageRefreshMode: 'Default',
+    ReplaceAllMetadata: 'false', ReplaceAllImages: 'false', RegenerateTrickplay: 'false' }]);
+  const denied = await queue();
+  editor.revoke();
+  await assert.rejects(denied(), /forbidden/);
+  assert.equal(editor.refreshes.length, 1);
+});
 
 test('metadata snapshots stay inside the source and merge untouched fields without replacing casts or clocks', async () => {
   const editor = source();

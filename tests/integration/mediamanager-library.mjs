@@ -16,7 +16,7 @@ import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
-import { verifyMetadata } from './metadata.mjs';
+import { verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import { makePhotoFixture, verifyPhotos } from './photos.mjs';
@@ -1258,6 +1258,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       await grant(true);
       const writes = [];
       const target = '/Items/' + movie.id;
+      const refreshes = [];
       const read = async () => {
         const reply = await fetch(address + '/Users/' + user.Id + target, {
           headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
@@ -1270,6 +1271,12 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
         storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'metadata'),
         async fetch(input, init) {
+          if (new URL(input).pathname === target + '/Refresh') {
+            assert.equal(init.method, 'POST');
+            const tag = new Headers(init.headers).get('if-match');
+            assert.match(tag, /^"[0-9a-f]{64}"$/);
+            refreshes.push(tag);
+          }
           if (new URL(input).pathname === target && init.method === 'POST') {
             const tag = new Headers(init.headers).get('if-match');
             assert.match(tag, /^"[0-9a-f]{64}"$/);
@@ -1300,9 +1307,12 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.equal(writes.length, 3);
       assert.equal((await read()).Overview, 'Another editor saved first');
       assert.match(await readFile(join(dir, 'movie.nfo'), 'utf8'), /Another editor saved first/);
-      const page = (await manager.details(movie.id)).metadataPage;
-      const current = await manager.loadAdminState(page);
+      const current = await verifyMetadataRefresh(child, manager, movie.id, join(dir, 'movie.nfo'), read);
+      assert.equal(refreshes.length, 1);
+      assert.ok(!writes.includes(refreshes[0]));
       await grant(false);
+      await assert.rejects(manager.performAdminAction('queueRefresh', { refreshMode: 'scan' }, current.baselineSnapshot), /forbidden|unauthorized/);
+      assert.equal(refreshes.length, 1);
       await assert.rejects(manager.saveAdminState({ overview: 'Lost access' }, current.baselineSnapshot), /forbidden|unauthorized/);
       assert.equal(writes.length, 3);
       assert.equal((await read()).Overview, 'Another editor saved first');

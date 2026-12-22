@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 
 export async function verifyMetadata(t, source, kind, id, read, inspectSaved) {
@@ -67,4 +69,37 @@ export async function verifyMetadata(t, source, kind, id, read, inspectSaved) {
   assert.deepEqual([...restored.values.fieldLocks].sort(), [...first.values.fieldLocks].sort());
   assert.equal(restored.values['provider:imdb'], first.values['provider:imdb']);
   return restored;
+}
+
+export async function verifyMetadataRefresh(t, source, id, nfo, read) {
+  const page = (await source.details(id)).metadataPage;
+  assert.ok(page);
+  const original = await read(), state = await source.loadAdminState(page);
+  const before = await readFile(nfo, 'utf8');
+  const tagline = 'A signal from the mountains';
+  assert.equal(state.values.tagline, '');
+  assert.match(before, /<\/movie>/i);
+  const next = before.replace(/<tagline\b[^>]*>[^<]*<\/tagline>/ig, '')
+    .replace(/<\/movie>/i, '<tagline>' + tagline + '</tagline></movie>');
+  await writeFile(nfo, next);
+  const values = { refreshMode: 'missing', refreshImages: false,
+    ...Object.hasOwn(state.values, 'refreshPreviews') && { refreshPreviews: false } };
+  const submitted = await source.performAdminAction('queueRefresh', values, state.baselineSnapshot);
+  assert.equal(submitted.outcome, 'completed');
+  assert.match(submitted.message, /queued/i);
+  const until = Date.now() + 60_000;
+  let latest;
+  do {
+    latest = await read();
+    if (latest.Taglines?.includes(tagline)) break;
+    await delay(500);
+  } while (Date.now() < until);
+  t.diagnostic(JSON.stringify({ previews: 'refreshPreviews' in values, found: latest.Taglines?.includes(tagline),
+    locked: latest.LockData, preserved: latest.Name === original.Name }));
+  assert.deepEqual(latest.Taglines, [tagline]);
+  assert.equal(latest.Name, original.Name);
+  assert.equal(latest.ProductionYear, original.ProductionYear);
+  const updated = await source.loadAdminState(page);
+  assert.equal(updated.values.tagline, tagline);
+  return updated;
 }

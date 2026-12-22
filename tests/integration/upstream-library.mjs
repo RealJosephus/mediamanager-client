@@ -19,7 +19,7 @@ import { verifyUpstreamBooks } from './upstream-books.mjs';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
-import { verifyMetadata } from './metadata.mjs';
+import { verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyAccountOperations, verifyBranding, verifyLiveSources } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
@@ -286,6 +286,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
   await t.test('the restored administrator edits an account through the common settings forms', async child => {
     assert.equal(reader.loadAdminState, undefined);
     let observeCollection;
+    const refreshes = [];
     const transport = {
       appVersion: '1.0', locale: 'en-US', deviceId: randomUUID(),
       storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'admin'),
@@ -296,6 +297,11 @@ test('upstream source plays real media and persists per-account sessions', { tim
         assert.doesNotMatch(path, /\/Storage\//i);
         const response = await fetch(url, options);
         child.diagnostic([options.method ?? 'GET', path, response.status].join(' '));
+        if (path.endsWith('/Items/' + indexed.Id + '/Refresh')) {
+          assert.equal(options.method, 'POST');
+          assert.ok(!new Headers(options.headers).has('If-Match'));
+          refreshes.push(url.searchParams);
+        }
         observeCollection?.(url, options.method ?? 'GET', response);
         return response;
       },
@@ -580,6 +586,18 @@ test('upstream source plays real media and persists per-account sessions', { tim
         assert.deepEqual(restored.TagItems, before.TagItems);
         assert.deepEqual(restored.GenreItems, before.GenreItems);
       }
+    });
+    await child.test('find missing metadata through the item editor and read the queued changes', async scenario => {
+      await verifyMetadataRefresh(scenario, account, indexed.Id, join(folder, 'movie.nfo'),
+        async () => (await admin('Users/' + account.userId + '/Items/' + indexed.Id)).json());
+      assert.equal(refreshes.length, 1);
+      const [query] = refreshes;
+      assert.equal(query.get('MetadataRefreshMode'), 'FullRefresh');
+      assert.equal(query.get('ImageRefreshMode'), 'FullRefresh');
+      assert.equal(query.get('ReplaceAllMetadata'), 'false');
+      assert.equal(query.get('ReplaceAllImages'), 'false');
+      assert.equal(query.get('RegenerateTrickplay'), kind === 'jellyfin' && !version.startsWith('10.9.') ? 'false' : null);
+      assert.equal(query.get('ReplaceThumbnailImages'), kind === 'emby' && !version.startsWith('4.9.1.0') ? 'false' : null);
     });
   });
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
