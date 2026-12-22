@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
-import { defaultValuesForSchema, fieldValueIssue, schemaInputError, pluginInputValues, restoreSchemaValues, validateUiSchema, validRuleText,
+import { defaultValuesForSchema, fieldValueIssue, imageAttachment, validImagePreview, schemaInputError, pluginInputValues, restoreSchemaValues, validateUiSchema, validRuleText,
   type SourceAdminState, type SourcePlugin, type UiSchemaDocument } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
@@ -295,6 +295,74 @@ test('admin page requests cannot invalidate a newer private editor or return a s
   await Promise.all([assert.rejects(reveal, /forbidden/), assert.rejects(waiting, /forbidden/)]);
   assert.equal(opened.includes('must-not-open'), false);
   await hub.close();
+});
+
+test('image previews and file confirmation are bound to one action and revision', async t => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const picture = 'data:image/png;base64,' + png;
+  assert.deepEqual(imageAttachment(png), { bytes: Buffer.from(png, 'base64').length, width: 1, height: 1, mime: 'image/png', source: picture });
+  assert.equal(imageAttachment(png + '=='), undefined);
+  const oversized = Buffer.from(png, 'base64');
+  oversized.writeUInt32BE(0x7fffffff, 16);
+  assert.equal(imageAttachment(oversized.toString('base64')), undefined);
+  assert.equal(validImagePreview('file:///etc/image.png'), false);
+  assert.equal(validImagePreview('https://secret@img.example/protected.jpg'), false);
+  assert.equal(validImagePreview('https://img.example/public.jpg'), true);
+  assert.equal(validImagePreview('data:image/svg+xml;base64,PHN2Zy8+'), false);
+  const upload = { kind: 'danger-action', id: 'upload', label: 'Upload', confirmMessage: 'Upload?', attachment: 'image' } as const;
+  const schema: UiSchemaDocument = { version: 1, sections: [{ id: 'files', title: 'Images', fields: [
+    { kind: 'image-preview', id: 'preview', label: 'Cover' }, upload,
+    { kind: 'danger-action', id: 'remove', label: 'Remove', confirmMessage: 'Remove?' },
+  ] }] };
+  assert.equal(validateUiSchema(schema).valid, true);
+  for (const field of [{ ...upload, kind: 'text' }, { ...upload, attachment: 'script' }]) {
+    assert.equal(validateUiSchema({ version: 1, sections: [{ id: 'x', title: 'Images', fields: [field] }] }).valid, false);
+  }
+  assert.deepEqual(restoreSchemaValues(schema, { preview: picture, upload: picture }), {});
+  const delayed = Promise.withResolvers<string>();
+  const writes: unknown[] = [];
+  let reads = 0;
+  const plugin: SourcePlugin = { manifest: { id: 'image-source', version: '1.0.0', slot: 'source', name: 'Test',
+    sourceCapabilities: ['declarativeAdmin'] }, async connect() {
+    return { serverId: 'server', serverName: 'Server', playable: true, signOut: async () => {},
+      loadAdminState: async (page = 'first') => ({ schema, values: {}, baselineSnapshot: { page } }),
+      async readAdminImage(baseline, id) {
+        reads++;
+        assert.equal(id, 'preview');
+        assert.equal(baseline.page, 'first');
+        return reads === 1 ? picture : reads === 2 ? 'javascript:1' : delayed.promise;
+      },
+      async performAdminAction(id, values, baseline) {
+        writes.push([id, values, baseline]);
+        return { outcome: 'completed', message: 'Done' };
+      },
+    };
+  } };
+  const hub = createLibraryHub([plugin], '1');
+  t.after(() => hub.close());
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: {} });
+  const a = await hub.loadAdminView(slotId);
+  const read = (field: string) => hub.readAdminImage(slotId, a.revision, field);
+  const act = (id: string, values: Record<string, unknown>) => hub.performAdminAction(slotId, a.revision, id, values);
+  await assert.rejects(read('remove'), /forbidden/);
+  assert.equal(await read('preview'), picture);
+  await assert.rejects(read('preview'), /invalid-setting/);
+  for (const bad of [undefined, picture.replace('png', 'jpeg'), 'https://img.example/public.jpg', picture.replace('A', '!')]) {
+    await assert.rejects(act('upload', { upload: bad }), /invalid-setting/);
+  }
+  await assert.rejects(act('remove', { remove: picture }), /forbidden/);
+  await assert.rejects(act('upload', { preview: picture, upload: picture }), /forbidden/);
+  await act('upload', { upload: picture });
+  assert.deepEqual(writes, [['upload', { upload: picture }, { page: 'first' }]]);
+  assert.deepEqual(a.values, {});
+  const late = read('preview');
+  const b = await hub.loadAdminView(slotId, 'second');
+  delayed.resolve(picture);
+  await assert.rejects(late, /configuration-changed/);
+  await assert.rejects(act('upload', { upload: picture }), /configuration-changed/);
+  assert.deepEqual(b.values, {});
+  assert.equal(reads, 3);
+  assert.equal(writes.length, 1);
 });
 
 test('directory grants and confirmed action inputs belong to one field, slot and revision', async () => {

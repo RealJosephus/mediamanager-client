@@ -28,7 +28,7 @@ export const sourceMembers = {
   profileLockEnabled: 'method', setProfileLock: 'method', verifyProfilePin: 'method',
   listSyncGroups: 'method', getSyncGroup: 'method', createSyncGroup: 'method', joinSyncGroup: 'method',
   leaveSyncGroup: 'method', syncClock: 'method', sendSyncAction: 'method', decodeSyncEvent: 'method',
-  loadAdminState: 'method', browseAdminDirectory: 'method', readAdminResource: 'method', saveAdminState: 'method',
+  loadAdminState: 'method', browseAdminDirectory: 'method', readAdminResource: 'method', readAdminImage: 'method', saveAdminState: 'method',
   performAdminAction: 'method', ingestCrossSourceWatchEvents: 'method', listCrossSourceWatchStates: 'method',
   setFavorite: 'method', update: 'method', signOut: 'method',
 } as const satisfies SessionContract;

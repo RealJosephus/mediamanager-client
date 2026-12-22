@@ -1,5 +1,6 @@
 import { localeTables } from './locale.ts';
 import { fieldValueError, isInputField } from './ui-values.ts';
+export { imageAttachment, maxImageBytes, validImageAttachment, validImagePreview } from './image-data.ts';
 import { validMediaLinkRule, type MediaLinkRule } from './media-links.ts';
 export { isMediaAddress, matchMediaLink, type MediaLinkRule } from './media-links.ts';
 export { matchesBrowserRecord, readableBrowserPath } from './browser-address.ts';
@@ -918,6 +919,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** List roots, or children of a directory previously offered for this field and slot. Values are opaque to the renderer. */
   browseAdminDirectory?(baseline: Readonly<Record<string, unknown>>, fieldId: string, parent?: string): Promise<readonly UiSchemaOption[]>;
   readAdminResource?(baseline: Readonly<Record<string, unknown>>, reference: string, kind: 'script' | 'style'): Promise<string>;
+  /** Resolve one image-preview field of this revision. Return JPEG/PNG data or a public HTTP(S) URL. */
+  readAdminImage?(baseline: Readonly<Record<string, unknown>>, fieldId: string): Promise<string>;
   saveAdminState?(
     changes: Readonly<Record<string, unknown>>,
     baselineSnapshot: Readonly<Record<string, unknown>>,
@@ -1505,6 +1508,7 @@ export type UiFieldKind =
   | 'path-rules'
   | 'directory-picker'
   | 'status-card'
+  | 'image-preview'
   | 'danger-action'
   | 'rule-io'
   | 'sandbox-html-link';
@@ -1559,6 +1563,9 @@ export interface UiSchemaField {
   columns?: readonly UiRecordColumn[];
   confirmMessage?: string;
   confirmMessageKey?: string;
+  /** Pick and preview a local image before confirmation. Only the confirmed
+   * invocation receives a data URI under the action ID, outside the draft. */
+  attachment?: 'image';
   /** Expose a cancel command for this action while the provider is working. */
   cancellable?: boolean;
   /** Optional translation for a read-only status, independent of the stored value. */
@@ -1649,7 +1656,7 @@ const VALID_SOURCE_CAPS = new Set<string>([
 ]);
 const VALID_UI_KINDS = new Set<string>([
   'text', 'secret', 'number', 'switch', 'select', 'multiselect', 'key-value-table', 'record-list',
-  'path-rules', 'directory-picker', 'status-card', 'danger-action', 'rule-io', 'sandbox-html-link',
+  'path-rules', 'directory-picker', 'status-card', 'image-preview', 'danger-action', 'rule-io', 'sandbox-html-link',
 ]);
 const PORTABLE_ENTRY_EXT = /\.(?:mjs|js)$/i;
 const PORTABLE_ASSET_EXT = /\.(?:js|mjs|json|css|tflite|onnx|ncnn|param|bin|glsl|wgsl|vert|frag|comp)$/i;
@@ -1779,6 +1786,9 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
         }
         if (field.kind === 'danger-action' && (typeof field.confirmMessage !== 'string' || !field.confirmMessage.trim())) {
           errors.push(`Danger action ${String(field.id)} requires a confirmMessage.`);
+        }
+        if (field.attachment !== undefined && (field.kind !== 'danger-action' || field.attachment !== 'image')) {
+          errors.push(`Invalid action attachment for ${String(field.id)}.`);
         }
         if (field.cancellable !== undefined && (field.kind !== 'danger-action' || typeof field.cancellable !== 'boolean')) {
           errors.push(`Invalid action cancellation setting for ${String(field.id)}.`);

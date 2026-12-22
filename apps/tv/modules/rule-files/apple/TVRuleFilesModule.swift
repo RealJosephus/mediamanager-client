@@ -17,7 +17,7 @@ private final class RuleFileDialog {
         alert.view.semanticContentAttribute = labels.dir == "rtl" ? .forceRightToLeft : .forceLeftToRight
     }
 
-    func present(from presenter: UIViewController, text: String?, regex: Bool, recover: Bool) {
+    func present(from presenter: UIViewController, text: String?, format: String, recover: Bool) {
         // UIKit owns the alert's presentation delegate. The cancel action handles
         // the remote's Menu button as well as an explicit Cancel selection.
         let cancelAction = UIAlertAction(title: labels.cancel, style: .cancel) { [weak self] _ in self?.cancel() }
@@ -33,7 +33,7 @@ private final class RuleFileDialog {
             guard alert.viewIfLoaded?.window != nil, UIApplication.shared.applicationState == .active else { cancel(); return }
             do {
                 let labels = self.labels
-                let server = try RuleFileServer(text: text, regex: regex, labels: labels)
+                let server = try RuleFileServer(text: text, format: format, labels: labels)
                 self.server = server
                 var opened = false
                 server.ready = { [weak self] url, code in
@@ -90,15 +90,16 @@ public final class TVRuleFilesModule: Module {
 
     public func definition() -> ModuleDefinition {
         Name("TVRuleFiles")
-        AsyncFunction("transfer") { (id: String, regex: Bool, text: String?, recover: Bool, messages: [String: String], promise: Promise) in
+        AsyncFunction("transfer") { (id: String, format: String, text: String?, recover: Bool, messages: [String: String], promise: Promise) in
             MainActor.assumeIsolated {
                 guard self.dialog == nil, UIApplication.shared.applicationState == .active,
+                      format == "json" || format == "regex" || (format == "image" && text == nil && !recover),
                       let json = try? JSONSerialization.data(withJSONObject: messages),
                       let labels = try? JSONDecoder().decode(RuleFileLabels.self, from: json),
                       let presenter = self.appContext?.utilities?.currentViewController(),
                       presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
                       !presenter.isBeingPresented, !presenter.isBeingDismissed else {
-                    promise.reject("ERR_TRANSFER_UNAVAILABLE", "Cannot present the rules file transfer.")
+                    promise.reject("ERR_TRANSFER_UNAVAILABLE", "Cannot present the file transfer.")
                     return
                 }
                 let dialog = RuleFileDialog(id: id, importing: text == nil, labels: labels) { [weak self] result in
@@ -106,7 +107,7 @@ public final class TVRuleFilesModule: Module {
                     promise.resolve(result)
                 }
                 self.dialog = dialog
-                dialog.present(from: presenter, text: text, regex: regex, recover: recover)
+                dialog.present(from: presenter, text: text, format: format, recover: recover)
             }
         }.runOnQueue(.main)
         Function("cancel") { (id: String) in

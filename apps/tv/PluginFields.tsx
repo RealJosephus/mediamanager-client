@@ -1,12 +1,13 @@
 import { inlineStep, message as localText, ruleTransferLabels } from '@mediamanager/i18n';
 import { RuleFileError, SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
-import { ruleFileLimit, type UiSchemaField } from '@mediamanager/plugin-sdk';
+import { maxImageBytes, ruleFileLimit, type UiSchemaField } from '@mediamanager/plugin-sdk';
+import { toBase64 } from '@exodus/bytes/base64.js';
 import { requireOptionalNativeModule } from 'expo';
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ComponentRef, type RefObject } from 'react';
 import { Text } from './LocalizedText';
-import { Platform, Pressable, ScrollView, TextInput, TVFocusGuideView, useTVEventHandler, View, type PressableInstance } from 'react-native';
+import { Image, Platform, Pressable, ScrollView, TextInput, TVFocusGuideView, useTVEventHandler, View, type PressableInstance } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
 import { Action, actionListContent } from './Action';
@@ -32,7 +33,7 @@ type TransferResult = { status: 'uploaded'; text: string } | { status: 'failed';
   | { status: 'downloaded' | 'restore' | 'cancelled' };
 
 const transferModule = appleTV ? requireOptionalNativeModule<{
-  transfer(id: string, regex: boolean, text: string | null, recover: boolean, labels: Record<string, string>): Promise<TransferResult>;
+  transfer(id: string, format: 'image' | 'regex' | 'json', text: string | null, recover: boolean, labels: Record<string, string>): Promise<TransferResult>;
   cancel(id: string): void;
 }>('TVRuleFiles') : null;
 export const canImportRules = !!transferModule || (Platform.OS === 'android' && typeof File.pickFileAsync === 'function');
@@ -41,17 +42,23 @@ export const canExportRules = !!transferModule || (Platform.OS === 'android' && 
 async function transferOnTV(field: UiSchemaField, text: string | null, recover: boolean, signal?: AbortSignal) {
   if (signal?.aborted) return;
   const native = transferModule;
-  if (!native) throw new RuleFileError(localText('player:rulesTransfer'));
+  const image = field.attachment === 'image';
+  const failure = image ? localText('fields:imageImportFailed') : localText('player:rulesTransfer');
+  if (!native) throw new RuleFileError(failure);
   const id = randomUUID();
   const cancel = () => native.cancel(id);
   signal?.addEventListener('abort', cancel);
   try {
-    const result = await native.transfer(id, field.ruleFormat === 'regex', text, recover, ruleTransferLabels());
+    const format = image ? 'image' : field.ruleFormat === 'regex' ? 'regex' : 'json';
+    const labels = image ? { ...ruleTransferLabels(), importTitle: field.label, uploadRules: field.label,
+      file: localText('fields:imageFile'), size: localText('fields:imageInvalid'), utf8: localText('fields:imageInvalid') }
+      : ruleTransferLabels();
+    const result = await native.transfer(id, format, text, recover, labels);
     if (signal?.aborted) return;
     if (result.status === 'failed') throw new RuleFileError(result.message);
     return result;
   } catch (error) {
-    if (!signal?.aborted) throw error instanceof RuleFileError ? error : new RuleFileError(localText('player:rulesTransfer'));
+    if (!signal?.aborted) throw error instanceof RuleFileError ? error : new RuleFileError(failure);
   } finally { signal?.removeEventListener('abort', cancel); }
 }
 
@@ -59,6 +66,29 @@ type ChoiceProps = ComponentProps<FieldControls['Choices']> & {
   search?: { keywords: ReadonlyMap<string, string>; panelHint?: string };
 };
 const controls = {
+  Picture: ({ label, source, loaded, failed }) => <Image accessible accessibilityLabel={label} source={{ uri: source }}
+    resizeMode="contain" resizeMethod="resize" style={{ width: '100%', height: 212, borderRadius: 10 }}
+    onError={failed} onLoad={loaded} />,
+  async importImage(field, signal) {
+    if (appleTV) {
+      const result = await transferOnTV(field, null, false, signal);
+      if (result?.status === 'uploaded') return result.text;
+      return;
+    }
+    const pick = await File.pickFileAsync({ mimeTypes: ['image/jpeg', 'image/png'] });
+    if (pick.canceled || signal.aborted) return;
+    const file = pick.result;
+    if (!file.exists || file.size > maxImageBytes) throw new Error('size');
+    let bytes: Uint8Array;
+    if (file.size > 0) bytes = await file.bytes();
+    else {
+      const handle = file.open(FileMode.ReadOnly);
+      try { bytes = await handle.readBytes(maxImageBytes + 1); }
+      finally { handle.close(); }
+    }
+    if (bytes.length > maxImageBytes) throw new Error('size');
+    if (!signal.aborted) return toBase64(bytes);
+  },
   Group: function Group({ label, children }) {
     const { light } = useContext(FormContext);
     return <View className="gap-2">{label && <Text accessibilityRole="header" className={ink(light)}>{label}</Text>}{children}</View>;

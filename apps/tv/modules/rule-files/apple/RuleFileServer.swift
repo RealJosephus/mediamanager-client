@@ -40,12 +40,13 @@ struct RuleFileLabels: Decodable {
         dir == "rtl" ? "\u{2066}" + value + "\u{2069}" : value
     }
 
-    func page(_ template: String, upload: Bool, limit: Int) -> Data {
+    func page(_ template: String, upload: Bool, limit: Int, image: Bool) -> Data {
         let strings = ["lang": lang, "dir": dir, "title": upload ? uploadRules : downloadRules,
                        "action": upload ? uploadFile : downloadFile, "file": file, "code": code,
                        "size": size, "sending": sending, "unreachable": unreachable]
+        let accept = image ? " accept=\"image/jpeg,image/png\"" : ""
         var html = template.replacingOccurrences(of: "{{fileInput}}", with: upload
-            ? "<label>{{file}}<input type=\"file\" name=\"file\" required></label>" : "")
+            ? "<label>{{file}}<input type=\"file\" name=\"file\"\(accept) required></label>" : "")
             .replacingOccurrences(of: "{{limit}}", with: String(limit))
         // Translations enter text nodes and double-quoted attributes only.
         for (key, value) in strings {
@@ -67,6 +68,8 @@ final class RuleFileServer {
     private let code = String(format: "%08u", UInt32.random(in: 0..<100_000_000))
     private let export: Data?
     private let regex: Bool
+    private let image: Bool
+    private let limit: Int
     private let page: Data
     private let labels: RuleFileLabels
     private var listener: NWListener?
@@ -79,16 +82,18 @@ final class RuleFileServer {
     var ready: ((String, String) -> Void)?
     var ended: ((RuleFileResult) -> Void)?
 
-    init(text: String?, regex: Bool, labels: RuleFileLabels) throws {
+    init(text: String?, format: String, labels: RuleFileLabels) throws {
         guard (text?.utf8.count ?? 0) <= Self.fileLimit else { throw CocoaError(.fileReadTooLarge) }
-        self.regex = regex
+        regex = format == "regex"
+        image = format == "image"
+        limit = image ? 22_500_000 : Self.fileLimit
         self.labels = labels
         export = text.map { Data($0.utf8) }
         let bundles = [Bundle.main, Bundle(for: TVRuleFilesModule.self)]
         guard let resource = bundles.compactMap({ $0.url(forResource: "TVRuleFiles", withExtension: "bundle") }).first,
               let url = Bundle(url: resource)?.url(forResource: "Rules", withExtension: "html")
         else { throw CocoaError(.fileNoSuchFile) }
-        page = labels.page(try String(contentsOf: url, encoding: .utf8), upload: text == nil, limit: Self.fileLimit)
+        page = labels.page(try String(contentsOf: url, encoding: .utf8), upload: text == nil, limit: limit, image: image)
     }
 
     func start() throws {
@@ -149,13 +154,22 @@ final class RuleFileServer {
         guard head.method == "POST", head.path == (upload ? "/upload" : "/download") else { client.reject("404 Not Found"); return }
         guard let length = headers["content-length"] else { client.reject("411 Length Required"); return }
         guard !length.isEmpty, length.utf8.allSatisfy({ (48...57).contains($0) }) else { client.reject("400 Bad Request"); return }
-        guard let count = Int(length), count <= (upload ? Self.fileLimit : 13) else { client.reject("413 Content Too Large"); return }
+        guard let count = Int(length), count <= (upload ? limit : 13) else { client.reject("413 Content Too Large"); return }
         if upload {
             guard headers["x-pairing-code"] == code else { wrongCode(client); return }
+            if image { client.allowImageTransfer() }
             client.readBody(length: count) { data in
-                // Match TextDecoder's handling of a UTF-8 BOM from desktop editors.
-                let bytes = data.starts(with: [0xef, 0xbb, 0xbf]) ? data.dropFirst(3) : data
-                guard let text = String(data: bytes, encoding: .utf8) else { client.reject("422 Unprocessable Content", self.labels.utf8); return }
+                let text: String
+                if self.image {
+                    guard data.starts(with: [0xff, 0xd8, 0xff]) || data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10])
+                    else { client.reject("422 Unprocessable Content", self.labels.utf8); return }
+                    text = data.base64EncodedString()
+                } else {
+                    // Match TextDecoder's handling of a UTF-8 BOM from desktop editors.
+                    let bytes = data.starts(with: [0xef, 0xbb, 0xbf]) ? data.dropFirst(3) : data
+                    guard let value = String(data: bytes, encoding: .utf8) else { client.reject("422 Unprocessable Content", self.labels.utf8); return }
+                    text = value
+                }
                 guard self.claim(client) else { return }
                 client.reply("200 OK", body: Data(self.labels.sent.utf8),
                              sent: { self.sent($0, .uploaded(text)) })

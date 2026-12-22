@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { isInputField, isUiFieldEnabled, isUiFieldVisible, type SourceAdminActionResult, type UiSchemaOption, type UiSchemaSection } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 
-type AdminHost = Pick<ReturnType<typeof createLibraryHub>, 'loadAdminView' | 'saveAdminView' | 'performAdminAction' | 'cancelAdminAction' | 'browseAdminDirectory'>;
+type AdminHost = Pick<ReturnType<typeof createLibraryHub>, 'loadAdminView' | 'saveAdminView' | 'performAdminAction' | 'cancelAdminAction' | 'browseAdminDirectory' | 'readAdminImage'>;
 type AdminView = Awaited<ReturnType<AdminHost['loadAdminView']>>;
 
 export type EditMetadata = (slotId: string, page: string | undefined, title: string) => (() => void) | undefined;
@@ -192,7 +192,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     });
   }
 
-  async function act(section: UiSchemaSection, actionId: string) {
+  async function act(section: UiSchemaSection, actionId: string, image?: string) {
     const values = Object.fromEntries(section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft)
       && !view?.asymmetricProtectedFields?.includes(field.id))
       .map(field => [field.id, draft[field.id]]));
@@ -207,7 +207,8 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       if (section.fields.some(field => field.id === actionId && field.cancellable)) {
         setCancellation({ revision: snapshot.revision, actionId, requested: false });
       }
-      const outcome = await host.performAdminAction(slotId, snapshot.revision, actionId, values)
+      const outcome = await host.performAdminAction(slotId, snapshot.revision, actionId,
+        image === undefined ? values : { ...values, [actionId]: image })
         .finally(() => { if (token === lifetime.current) setCancellation(undefined); });
       if (token !== lifetime.current) return;
       setResult(outcome);
@@ -283,7 +284,8 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     const actionInputs = view?.canPerformActions && section.fields.some(field => field.kind === 'danger-action');
     return {
       canEdit: (id: string) => !view?.asymmetricProtectedFields?.includes(id) && !!(view?.editableFields?.includes(id) || actionInputs),
-      act: view?.canPerformActions ? (id: string) => act(section, id) : undefined,
+      act: view?.canPerformActions ? (id: string, image?: string) => act(section, id, image) : undefined,
+      readImage: view ? (id: string) => host.readAdminImage(slotId, view.revision, id) : undefined,
       browse: view?.canBrowseDirectories ? (id: string, parent?: string) => host.browseAdminDirectory(slotId, view.revision, id, parent) : undefined,
       directoryChosen: (id: string, trail: readonly string[]) => { if (view) directories.current.set(id, { revision: view.revision, trail }); },
       document: (pageId: unknown) => {

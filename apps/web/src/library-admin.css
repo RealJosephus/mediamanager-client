@@ -33,6 +33,15 @@
   padding: 24px clamp(16px, 3vw, 28px);
 }
 .admin-panel .schema-status-card { background: var(--admin-card); }
+.schema-picture {
+  display: block;
+  inline-size: 100%;
+  min-inline-size: 0;
+  block-size: clamp(8rem, 32vh, 20rem);
+  object-fit: contain;
+  border-radius: .5rem;
+  background-color: rgb(128 128 128 / 10%);
+}
 .admin-panel .schema-status-card .admin-note { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .admin-disclosure { display: block; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; padding: 1rem; }
 .admin-panel .admin-save-bar {

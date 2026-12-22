@@ -2,7 +2,7 @@ import { message as localText } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useId, useLayoutEffect, type RefObject } from 'react';
 import { SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
-import { ruleFileLimit, type UiFieldValue } from '@mediamanager/plugin-sdk';
+import { maxImageBytes, ruleFileLimit, type UiFieldValue } from '@mediamanager/plugin-sdk';
 import { CredentialField } from './credential-field';
 import { InlineError } from './empty-state';
 import { Modal, revealFormControl } from './modal';
@@ -12,6 +12,40 @@ export { defaultValuesForSchema } from '@mediamanager/plugin-sdk';
 export type PluginFieldValues = Record<string, UiFieldValue>;
 
 const controls: FieldControls = {
+  Picture: ({ label, source, loaded, failed }) => <img className="schema-picture" crossOrigin="anonymous"
+    referrerPolicy="no-referrer" alt={label} src={source} onLoad={loaded} onError={failed} />,
+  async importImage(_field, signal) {
+    if (signal.aborted) return;
+    const file = await new Promise<File | undefined>(resolve => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/jpeg,image/png,.jpg,.jpeg,.png';
+      const cancel = () => finish(undefined);
+      function finish(file?: File) {
+        signal.removeEventListener('abort', cancel);
+        input.onchange = null; input.oncancel = null;
+        resolve(file);
+      }
+      signal.addEventListener('abort', cancel, { once: true });
+      input.onchange = () => finish(input.files?.[0]);
+      input.oncancel = cancel;
+      input.click();
+    });
+    if (!file || signal.aborted) return;
+    if (file.size > maxImageBytes) throw new Error('size');
+    return new Promise<string | undefined>((resolve, reject) => {
+      const reader = new FileReader();
+      const abort = () => reader.abort();
+      signal.addEventListener('abort', abort, { once: true });
+      reader.onloadend = () => {
+        signal.removeEventListener('abort', abort);
+        if (signal.aborted) resolve(undefined);
+        else if (reader.error || typeof reader.result !== 'string') reject(new Error('file'));
+        else resolve(reader.result.slice(reader.result.indexOf(',') + 1));
+      };
+      reader.readAsDataURL(file);
+    });
+  },
   Group: ({ label, children }) => label
     ? <fieldset className="schema-section"><legend>{label}</legend>{children}</fieldset>
     : <div className="schema-section">{children}</div>,

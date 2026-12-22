@@ -15,7 +15,7 @@ import {
 } from '@mediamanager/host-core';
 import {
   createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, schemaInputError,
-  fieldValueError, isInputField, isUiFieldEnabled, isUiFieldVisible, validateUiSchema, type KeyValueBackend, type ProviderIds, type QualityOption, type CrossSourceWatchState,
+  fieldValueError, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type QualityOption, type CrossSourceWatchState,
   isMediaAddress, type MediaLinkRule, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
   type SourceCatalogDetail, type SourceDirectAudioProfile,
   type SourceDownloadRequest,
@@ -1788,6 +1788,19 @@ export function createLibraryHub(
       return resource;
     },
 
+    async readAdminImage(slotId: string, revision: string, fieldId: string) {
+      const session = requireAdmin(slotId);
+      const { state: snapshot } = adminSnapshot(slotId, revision);
+      const field = snapshot.schema.sections.flatMap(section => section.fields).find(field => field.id === fieldId);
+      if (!session.readAdminImage || field?.kind !== 'image-preview' || !isUiFieldVisible(field, snapshot.values)
+        || !isUiFieldEnabled(field, snapshot.values)) throw new Error('forbidden');
+      const image = await session.readAdminImage(snapshot.baselineSnapshot, fieldId);
+      if (requireAdmin(slotId) !== session) throw new Error('forbidden');
+      adminSnapshot(slotId, revision);
+      if (!validImagePreview(image)) throw new Error('invalid-setting');
+      return image;
+    },
+
     async saveAdminView(slotId: string, revision: string, changes: Readonly<Record<string, unknown>>): Promise<AdminView> {
       const session = requireAdmin(slotId);
       const { state: snapshot, directories, presentation } = adminSnapshot(slotId, revision);
@@ -1814,18 +1827,24 @@ export function createLibraryHub(
       if (current.running) throw new Error('forbidden');
       const { state: snapshot, directories } = current;
       const draft = { ...snapshot.values, ...values };
+      delete draft[actionId];
       const section = snapshot.schema.sections.find(group => group.fields.some(field =>
         field.id === actionId && field.kind === 'danger-action' && isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft)));
       if (!session.performAdminAction || !section) throw new Error('forbidden');
+      const action = section.fields.find(field => field.id === actionId)!;
+      if (action.attachment === 'image' && (!Object.hasOwn(values, actionId) || !validImageAttachment(values[actionId]))) {
+        throw new Error('invalid-setting');
+      }
       const inputs = section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft) && !snapshot.asymmetricProtectedFields?.includes(field.id));
-      if (Object.keys(values).some(key => !inputs.some(field => field.id === key))) throw new Error('forbidden');
+      if (Object.keys(values).some(key => !(key === actionId && action.attachment === 'image')
+        && !inputs.some(field => field.id === key))) throw new Error('forbidden');
       for (const field of inputs) {
         const value = values[field.id];
         if (fieldValueError(field, value)) throw new Error('invalid-setting');
         if (field.kind === 'directory-picker' && !field.options?.length && value && value !== snapshot.values[field.id]
           && !directories.get(field.id)?.has(String(value))) throw new Error('forbidden');
       }
-      const controller = section.fields.find(field => field.id === actionId)?.cancellable ? new AbortController() : undefined;
+      const controller = action.cancellable ? new AbortController() : undefined;
       return adminOperation(slotId, session, 'write', async () => {
         current.running = { actionId, controller };
         try {

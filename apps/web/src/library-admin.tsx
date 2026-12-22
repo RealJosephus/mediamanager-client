@@ -26,6 +26,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
       source.call('saveAdminView', id, revision, changes),
     browseAdminDirectory: (id: string, revision: string, field: string, parent?: string) =>
       source.call('browseAdminDirectory', id, revision, field, parent),
+    readAdminImage: (id: string, revision: string, field: string) => source.call('readAdminImage', id, revision, field),
     performAdminAction: (id: string, revision: string, action: string, values: Readonly<Record<string, unknown>>) =>
       source.call('performAdminAction', id, revision, action, values),
     cancelAdminAction: (id: string, revision: string, action: string) => source.call('cancelAdminAction', id, revision, action),

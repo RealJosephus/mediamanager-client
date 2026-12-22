@@ -1,6 +1,6 @@
 import { message as t, resolvedUiLocale, serverSchemaText } from '@mediamanager/i18n';
 import { fieldValueIssue, schemaInputIssue, type FieldValueIssue, type SourcePluginFieldValues, isInputField, isPathRuleList, isStringMap, isUiFieldEnabled, isUiFieldVisible, resolveSchemaText, validRuleText,
-  isRecordList, type UiFieldValue, type UiSchemaDocument, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
+  imageAttachment, isRecordList, type UiFieldValue, type UiSchemaDocument, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 
 export function schemaText(schema: UiSchemaDocument | undefined, key: string | undefined, fallback: string,
@@ -56,6 +56,8 @@ export interface FieldControls {
   Choices: ComponentType<{ label: string; choices: readonly UiSchemaOption[]; selected: readonly string[];
     disabled: boolean } & ({ multiple?: false; choose(value: string): void } | { multiple: true; choose(values: string[]): void })>;
   Dialog: ComponentType<{ label: string; alert?: boolean; cancel(): void; children: ReactNode }>;
+  Picture: ComponentType<{ source: string; label: string; loaded(): void; failed(): void }>;
+  importImage(field: UiSchemaField, signal: AbortSignal): Promise<string | undefined>;
   importLabel?: string;
   exportLabel?: string;
   importRules(scope: string, field: UiSchemaField, signal?: AbortSignal): Promise<string | undefined>;
@@ -64,7 +66,8 @@ export interface FieldControls {
 
 interface FieldActions {
   canEdit?(id: string): boolean;
-  act?(id: string): void;
+  act?(id: string, image?: string): void;
+  readImage?(id: string): Promise<string>;
   browse?(id: string, parent?: string): Promise<readonly UiSchemaOption[]>;
   directoryChosen?(id: string, trail: readonly string[]): void;
   document?(pageId: unknown): (() => void) | undefined;
@@ -273,6 +276,72 @@ function RuleEditor({ controls, scope, field, label, value, set, disabled }: Fie
   </Group>;
 }
 
+function ImagePreview({ controls, field, label, readImage, disabled }: FieldProps) {
+  const { Group, Button, Notice, Picture } = controls;
+  const [attempt, retry] = useState(0);
+  const [source, show] = useState<string>();
+  const [failed, fail] = useState(false);
+  const reader = useRef(readImage);
+  reader.current = readImage;
+  useEffect(() => {
+    let current = true;
+    show(undefined); fail(false);
+    if (!disabled) {
+      if (!reader.current) fail(true);
+      else void reader.current(field.id).then(result => { if (current) show(result); }, () => { if (current) fail(true); });
+    }
+    return () => { current = false; };
+  }, [field.id, attempt, disabled]);
+  if (disabled) return null;
+  return <Group label={label}>
+    {failed ? <>
+      <Notice text={t('fields:imageFailed')} error />
+      <Button label={t('common:retry')} press={() => retry(n => n + 1)} />
+    </> : source ? <Picture key={attempt} source={source} label={label} loaded={() => {}} failed={() => fail(true)} />
+      : <Notice text={t('admin:loading')} />}
+  </Group>;
+}
+
+function ImageAction({ controls, field, label, confirmation, disabled, act }: FieldProps) {
+  const { Button, Notice, Dialog, Picture } = controls;
+  const [file, select] = useState<ReturnType<typeof imageAttachment>>();
+  const [ready, loaded] = useState(false);
+  const [busy, wait] = useState(false), [error, fail] = useState<string>();
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => { pending.current?.abort(); pending.current = null; }, []);
+  useEffect(() => {
+    if (disabled) { pending.current?.abort(); select(undefined); }
+  }, [disabled]);
+  async function pick() {
+    if (pending.current || disabled || !act) return;
+    const operation = new AbortController();
+    pending.current = operation;
+    wait(true); fail(undefined); loaded(false);
+    try {
+      const raw = await controls.importImage(field, operation.signal);
+      if (operation.signal.aborted || raw === undefined) return;
+      const image = imageAttachment(raw);
+      if (!image) fail(t('fields:imageInvalid'));
+      else select(image);
+    } catch (reason) {
+      if (!operation.signal.aborted) fail(reason instanceof RuleFileError ? reason.message : t('fields:imageImportFailed'));
+    } finally { if (pending.current === operation) { pending.current = null; wait(false); } }
+  }
+  return <>
+    <Button label={label} disabled={disabled || !act || busy} press={() => void pick()} />
+    {!act && <Notice text={t('fields:noAction')} />}
+    {error && <Notice text={error} error />}
+    {file && act && !disabled && <Dialog alert label={label} cancel={() => select(undefined)}>
+      <Picture source={file.source} label={label} loaded={() => loaded(true)}
+        failed={() => { select(undefined); fail(t('fields:imageInvalid')); }} />
+      <Notice text={file.width + ' × ' + file.height + ' · ' + (file.mime === 'image/png' ? 'PNG' : 'JPEG')} />
+      <Notice text={confirmation} />
+      <Button label={t('common:cancel')} preferred press={() => select(undefined)} />
+      <Button label={label} disabled={!ready} press={() => { if (ready) { select(undefined); act(field.id, file.source); } }} />
+    </Dialog>}
+  </>;
+}
+
 function SchemaField(props: FieldProps) {
   const { field, label, choices, confirmation, description, value, set, disabled, controls, act } = props;
   const { Input, Choices, Switch, Notice, Dialog, Button } = controls;
@@ -294,7 +363,8 @@ function SchemaField(props: FieldProps) {
     case 'rule-io': return <RuleEditor {...props} />;
     case 'status-card': return <Notice label={label} text={value == null ? description
       : typeof value === 'string' ? value : JSON.stringify(value, null, 2)} />;
-    case 'danger-action': return <>
+    case 'image-preview': return <ImagePreview {...props} />;
+    case 'danger-action': return field.attachment === 'image' ? <ImageAction {...props} /> : <>
       <Button label={label} disabled={disabled || !act} press={() => ask(true)} />
       {!act && <Notice text={t('fields:noAction')} />}
       {confirm && !disabled && act && <Dialog alert label={label} cancel={() => ask(false)}>
