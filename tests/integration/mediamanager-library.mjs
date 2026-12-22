@@ -455,7 +455,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     const grid = join(runtime.applicationPaths.dataPath, 'trickplay', movieId.slice(0, 2), nativeGuid(movieId).toLowerCase(), '160 - 2x2');
     await mkdir(grid, { recursive: true });
     const tileFile = join(grid, '0.jpg');
-    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=red:size=320x180',
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i',
+      'color=c=red:size=320x180,drawbox=x=0:y=90:w=160:h=90:color=blue:t=fill',
       '-frames:v', '1', '-threads', '1', tileFile]);
     const movie = await catalog.details(entries[0].id);
     assert.deepEqual(movie.segments, [{ kind: 'intro', start: 1, end: 7 }]);
@@ -466,6 +467,39 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal(previewResponse.status, 200);
     assert.match(previewResponse.headers.get('Content-Type'), /^image\/jpeg/i);
     assert.deepEqual(Buffer.from(await previewResponse.arrayBuffer()), await readFile(tileFile));
+    await t.test('the Emby source selects a single signed frame from the same timeline sheet', async () => {
+      const viewer = await createViewer('Preview viewer', 'eng', fetch, connectEmby);
+      let background;
+      try {
+        const detail = await viewer.details(movie.id);
+        const set = detail.timelinePreview;
+        assert.equal(set?.kind, 'images');
+        assert.equal(set.aspectRatio, 16 / 9);
+        assert.deepEqual(set.frames.map(frame => frame.time), [0, 5, 10, 15]);
+        const frame = timelineFrame(set, 12);
+        assert.deepEqual([frame.columns, frame.rows], [1, 1]);
+        const url = new URL(frame.url);
+        assert.equal(url.origin, address);
+        assert.ok(url.searchParams.get('ApiKey'));
+        assert.equal(url.searchParams.get('PositionTicks'), '100000000');
+        const response = await fetch(url);
+        assert.equal(response.status, 200);
+        const jpeg = Buffer.from(await response.arrayBuffer());
+        const rgb = execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-i', 'pipe:0', '-frames:v', '1',
+          '-threads', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'], { input: jpeg });
+        assert.equal(rgb.length, 160 * 90 * 3);
+        const center = (45 * 160 + 80) * 3;
+        assert.ok(rgb[center] < 20 && rgb[center + 1] < 20 && rgb[center + 2] > 230);
+        url.searchParams.delete('ApiKey');
+        background = url.href;
+        const css = await fetch(background);
+        assert.equal(css.status, 200);
+        assert.deepEqual(Buffer.from(await css.arrayBuffer()), jpeg);
+        url.searchParams.set('PositionTicks', '0');
+        assert.equal((await fetch(url)).status, 404);
+      } finally { await viewer.signOut(); }
+      assert.equal((await fetch(background)).status, 404);
+    });
     assert.equal(movie.position, 0);
     assert.equal(movie.duration, 60);
     assert.deepEqual(movie.chapters, [{ start: 0, title: 'Opening' }, { start: 30, title: 'Finale' }]);
