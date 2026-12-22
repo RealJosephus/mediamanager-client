@@ -31,6 +31,7 @@
   "invalidJson": "The file contains invalid JSON.",
   "imported": "Rules imported.",
   "transfer": "Could not transfer the rules file.",
+  "fileInvalid": "Choose a non-empty file up to 22 MB ({formats}).",
   "imageFile": "JPEG or PNG, up to 22.5 MB",
   "imageInvalid": "Choose a JPEG or PNG up to 22.5 MB and 67 megapixels.",
   "imageImportFailed": "Could not open the image. Check the file size and try again.",

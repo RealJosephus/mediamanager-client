@@ -93,7 +93,7 @@ public final class TVRuleFilesModule: Module {
         AsyncFunction("transfer") { (id: String, format: String, text: String?, recover: Bool, messages: [String: String], promise: Promise) in
             MainActor.assumeIsolated {
                 guard self.dialog == nil, UIApplication.shared.applicationState == .active,
-                      format == "json" || format == "regex" || (format == "image" && text == nil && !recover),
+                      format == "json" || format == "regex" || (["image", "file"].contains(format) && text == nil && !recover),
                       let json = try? JSONSerialization.data(withJSONObject: messages),
                       let labels = try? JSONDecoder().decode(RuleFileLabels.self, from: json),
                       let presenter = self.appContext?.utilities?.currentViewController(),

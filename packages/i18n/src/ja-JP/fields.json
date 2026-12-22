@@ -31,6 +31,7 @@
   "invalidJson": "ファイルの JSON が無効です。",
   "imported": "ルールを読み込みました。",
   "transfer": "ルールファイルを転送できませんでした。",
+  "fileInvalid": "22 MB 以下で空でないファイルを選択してください（{formats}）。",
   "imageFile": "JPEG または PNG（22.5 MB まで）",
   "imageInvalid": "22.5 MB 以下、6700 万画素以下の JPEG または PNG を選択してください。",
   "imageImportFailed": "画像を開けませんでした。ファイルサイズを確認して、もう一度お試しください。",

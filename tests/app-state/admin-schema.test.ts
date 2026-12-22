@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
-import { defaultValuesForSchema, fieldValueIssue, imageAttachment, validImagePreview, schemaInputError, pluginInputValues, restoreSchemaValues, validateUiSchema, validRuleText,
+import { defaultValuesForSchema, fieldValueIssue, fileAttachment, filePayload, imageAttachment, validImagePreview, schemaInputError, pluginInputValues, restoreSchemaValues, validateUiSchema, validRuleText,
   type SourceAdminState, type SourcePlugin, type UiSchemaDocument } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
@@ -310,15 +310,20 @@ test('image previews and file confirmation are bound to one action and revision'
   assert.equal(validImagePreview('https://img.example/public.jpg'), true);
   assert.equal(validImagePreview('data:image/svg+xml;base64,PHN2Zy8+'), false);
   const upload = { kind: 'danger-action', id: 'upload', label: 'Upload', confirmMessage: 'Upload?', attachment: 'image' } as const;
+  const file = { ...upload, id: 'attach', attachment: 'file', extensions: ['srt', 'vtt'] } as const;
   const schema: UiSchemaDocument = { version: 1, sections: [{ id: 'files', title: 'Images', fields: [
-    { kind: 'image-preview', id: 'preview', label: 'Cover' }, upload,
+    { kind: 'image-preview', id: 'preview', label: 'Cover' }, upload, file,
     { kind: 'danger-action', id: 'remove', label: 'Remove', confirmMessage: 'Remove?' },
   ] }] };
   assert.equal(validateUiSchema(schema).valid, true);
-  for (const field of [{ ...upload, kind: 'text' }, { ...upload, attachment: 'script' }]) {
+  for (const field of [{ ...upload, kind: 'text' }, { ...upload, attachment: 'script' }, { ...upload, extensions: ['jpg'] },
+    ...[undefined, [], [''], ['SRT'], ['srt', 'srt'], ['../x'], ['a,b'], ['a"b']].map(extensions => ({ ...file, extensions }))]) {
     assert.equal(validateUiSchema({ version: 1, sections: [{ id: 'x', title: 'Images', fields: [field] }] }).valid, false);
   }
-  assert.deepEqual(restoreSchemaValues(schema, { preview: picture, upload: picture }), {});
+  const payload = filePayload('/private/movie.commentary.SRT', 'YQ==');
+  assert.equal(payload, 'srt:YQ==');
+  assert.equal(fileAttachment(payload, file.extensions)?.bytes, 1);
+  assert.deepEqual(restoreSchemaValues(schema, { preview: picture, upload: picture, attach: payload }), {});
   const delayed = Promise.withResolvers<string>();
   const writes: unknown[] = [];
   let reads = 0;
@@ -354,15 +359,22 @@ test('image previews and file confirmation are bound to one action and revision'
   await assert.rejects(act('upload', { preview: picture, upload: picture }), /forbidden/);
   await act('upload', { upload: picture });
   assert.deepEqual(writes, [['upload', { upload: picture }, { page: 'first' }]]);
+  for (const bad of [picture, 'srt:', 'srt:YQ', 'srt:YR==', 'srt:!!!=', 'ssa:YQ==', 'srt:../YQ==', { data: payload }]) {
+    await assert.rejects(act('attach', { attach: bad }), /invalid-setting/);
+  }
+  await assert.rejects(act('attach', { attach: payload, upload: picture }), /forbidden/);
+  await act('attach', { attach: payload });
+  assert.deepEqual(writes[1], ['attach', { attach: payload }, { page: 'first' }]);
   assert.deepEqual(a.values, {});
   const late = read('preview');
   const b = await hub.loadAdminView(slotId, 'second');
   delayed.resolve(picture);
   await assert.rejects(late, /configuration-changed/);
   await assert.rejects(act('upload', { upload: picture }), /configuration-changed/);
+  await assert.rejects(act('attach', { attach: payload }), /configuration-changed/);
   assert.deepEqual(b.values, {});
   assert.equal(reads, 3);
-  assert.equal(writes.length, 1);
+  assert.equal(writes.length, 2);
 });
 
 test('directory grants and confirmed action inputs belong to one field, slot and revision', async () => {

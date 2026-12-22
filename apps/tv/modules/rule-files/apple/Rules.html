@@ -37,9 +37,14 @@
     button.disabled = true;
     status.textContent = status.dataset.sending;
     try {
+      const headers = { 'X-Pairing-Code': form.elements.code.value };
+      if (file.accept.startsWith('.')) {
+        const suffix = /\.([a-z0-9]{1,12})$/i.exec(selected.name);
+        if (suffix) headers['X-File-Extension'] = suffix[1].toLowerCase();
+      }
       const response = await fetch('/upload', {
         method: 'POST', credentials: 'omit',
-        headers: { 'X-Pairing-Code': form.elements.code.value }, body: selected
+        headers, body: selected
       });
       status.textContent = await response.text();
       button.disabled = response.ok;

@@ -1,6 +1,6 @@
 import { inlineStep, message as localText, ruleTransferLabels } from '@mediamanager/i18n';
 import { RuleFileError, SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
-import { maxImageBytes, ruleFileLimit, type UiSchemaField } from '@mediamanager/plugin-sdk';
+import { filePayload, maxFileBytes, maxImageBytes, ruleFileLimit, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { toBase64 } from '@exodus/bytes/base64.js';
 import { requireOptionalNativeModule } from 'expo';
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
@@ -33,7 +33,7 @@ type TransferResult = { status: 'uploaded'; text: string } | { status: 'failed';
   | { status: 'downloaded' | 'restore' | 'cancelled' };
 
 const transferModule = appleTV ? requireOptionalNativeModule<{
-  transfer(id: string, format: 'image' | 'regex' | 'json', text: string | null, recover: boolean, labels: Record<string, string>): Promise<TransferResult>;
+  transfer(id: string, format: 'image' | 'file' | 'regex' | 'json', text: string | null, recover: boolean, labels: Record<string, string>): Promise<TransferResult>;
   cancel(id: string): void;
 }>('TVRuleFiles') : null;
 export const canImportRules = !!transferModule || (Platform.OS === 'android' && typeof File.pickFileAsync === 'function');
@@ -43,14 +43,18 @@ async function transferOnTV(field: UiSchemaField, text: string | null, recover: 
   if (signal?.aborted) return;
   const native = transferModule;
   const image = field.attachment === 'image';
-  const failure = image ? localText('fields:imageImportFailed') : localText('player:rulesTransfer');
+  const file = field.attachment === 'file';
+  const failure = file ? localText('fields:fileInvalid', { formats: field.extensions!.join(', ') })
+    : image ? localText('fields:imageImportFailed') : localText('player:rulesTransfer');
   if (!native) throw new RuleFileError(failure);
   const id = randomUUID();
   const cancel = () => native.cancel(id);
   signal?.addEventListener('abort', cancel);
   try {
-    const format = image ? 'image' : field.ruleFormat === 'regex' ? 'regex' : 'json';
-    const labels = image ? { ...ruleTransferLabels(), importTitle: field.label, uploadRules: field.label,
+    const format = field.attachment ?? (field.ruleFormat === 'regex' ? 'regex' : 'json');
+    const labels = file ? { ...ruleTransferLabels(), importTitle: field.label, uploadRules: field.label,
+      file: failure, size: failure, utf8: failure, extensions: field.extensions!.join(',') }
+      : image ? { ...ruleTransferLabels(), importTitle: field.label, uploadRules: field.label,
       file: localText('fields:imageFile'), size: localText('fields:imageInvalid'), utf8: localText('fields:imageInvalid') }
       : ruleTransferLabels();
     const result = await native.transfer(id, format, text, recover, labels);
@@ -69,25 +73,26 @@ const controls = {
   Picture: ({ label, source, loaded, failed }) => <Image accessible accessibilityLabel={label} source={{ uri: source }}
     resizeMode="contain" resizeMethod="resize" style={{ width: '100%', height: 212, borderRadius: 10 }}
     onError={failed} onLoad={loaded} />,
-  async importImage(field, signal) {
+  async importAttachment(field, signal) {
     if (appleTV) {
       const result = await transferOnTV(field, null, false, signal);
       if (result?.status === 'uploaded') return result.text;
       return;
     }
-    const pick = await File.pickFileAsync({ mimeTypes: ['image/jpeg', 'image/png'] });
+    const image = field.attachment === 'image', limit = image ? maxImageBytes : maxFileBytes;
+    const pick = await File.pickFileAsync({ mimeTypes: image ? ['image/jpeg', 'image/png'] : ['*/*'] });
     if (pick.canceled || signal.aborted) return;
     const file = pick.result;
-    if (!file.exists || file.size > maxImageBytes) throw new Error('size');
+    if (!file.exists || file.size > limit) throw new Error('size');
     let bytes: Uint8Array;
     if (file.size > 0) bytes = await file.bytes();
     else {
       const handle = file.open(FileMode.ReadOnly);
-      try { bytes = await handle.readBytes(maxImageBytes + 1); }
+      try { bytes = await handle.readBytes(limit + 1); }
       finally { handle.close(); }
     }
-    if (bytes.length > maxImageBytes) throw new Error('size');
-    if (!signal.aborted) return toBase64(bytes);
+    if (bytes.length > limit) throw new Error('size');
+    if (!signal.aborted) return image ? toBase64(bytes) : filePayload(file.name, toBase64(bytes));
   },
   Group: function Group({ label, children }) {
     const { light } = useContext(FormContext);

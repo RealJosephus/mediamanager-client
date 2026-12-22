@@ -32,6 +32,7 @@ enum RuleFileResult {
 }
 
 struct RuleFileLabels: Decodable {
+    let extensions: String?
     let lang, dir, importTitle, exportTitle, opening, cancel, restore, steps: String
     let openError, port, permission, file, utf8, sent, incorrect, lockout, expired, lost: String
     let uploadRules, downloadRules, code, uploadFile, downloadFile, size, sending, unreachable: String
@@ -40,11 +41,12 @@ struct RuleFileLabels: Decodable {
         dir == "rtl" ? "\u{2066}" + value + "\u{2069}" : value
     }
 
-    func page(_ template: String, upload: Bool, limit: Int, image: Bool) -> Data {
+    func page(_ template: String, upload: Bool, limit: Int, image: Bool, suffixes: [String]) -> Data {
         let strings = ["lang": lang, "dir": dir, "title": upload ? uploadRules : downloadRules,
                        "action": upload ? uploadFile : downloadFile, "file": file, "code": code,
                        "size": size, "sending": sending, "unreachable": unreachable]
-        let accept = image ? " accept=\"image/jpeg,image/png\"" : ""
+        let types = image ? "image/jpeg,image/png" : suffixes.map { "." + $0 }.joined(separator: ",")
+        let accept = types.isEmpty ? "" : " accept=\"\(types)\""
         var html = template.replacingOccurrences(of: "{{fileInput}}", with: upload
             ? "<label>{{file}}<input type=\"file\" name=\"file\"\(accept) required></label>" : "")
             .replacingOccurrences(of: "{{limit}}", with: String(limit))
@@ -69,6 +71,7 @@ final class RuleFileServer {
     private let export: Data?
     private let regex: Bool
     private let image: Bool
+    private let suffixes: [String]
     private let limit: Int
     private let page: Data
     private let labels: RuleFileLabels
@@ -86,14 +89,19 @@ final class RuleFileServer {
         guard (text?.utf8.count ?? 0) <= Self.fileLimit else { throw CocoaError(.fileReadTooLarge) }
         regex = format == "regex"
         image = format == "image"
-        limit = image ? 22_500_000 : Self.fileLimit
+        let allowed = format == "file" ? (labels.extensions ?? "").components(separatedBy: ",") : []
+        guard allowed.count <= 32, allowed.allSatisfy({ suffix in
+            (1...12).contains(suffix.utf8.count) && suffix.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) }
+        }) else { throw CocoaError(.fileReadCorruptFile) }
+        suffixes = allowed
+        limit = image ? 22_500_000 : (allowed.isEmpty ? Self.fileLimit : 22_000_000)
         self.labels = labels
         export = text.map { Data($0.utf8) }
         let bundles = [Bundle.main, Bundle(for: TVRuleFilesModule.self)]
         guard let resource = bundles.compactMap({ $0.url(forResource: "TVRuleFiles", withExtension: "bundle") }).first,
               let url = Bundle(url: resource)?.url(forResource: "Rules", withExtension: "html")
         else { throw CocoaError(.fileNoSuchFile) }
-        page = labels.page(try String(contentsOf: url, encoding: .utf8), upload: text == nil, limit: limit, image: image)
+        page = labels.page(try String(contentsOf: url, encoding: .utf8), upload: text == nil, limit: limit, image: image, suffixes: allowed)
     }
 
     func start() throws {
@@ -157,13 +165,20 @@ final class RuleFileServer {
         guard let count = Int(length), count <= (upload ? limit : 13) else { client.reject("413 Content Too Large"); return }
         if upload {
             guard headers["x-pairing-code"] == code else { wrongCode(client); return }
-            if image { client.allowImageTransfer() }
+            let suffix = headers["x-file-extension"] ?? ""
+            if !suffixes.isEmpty && (!suffixes.contains(suffix) || count == 0) {
+                client.reject("422 Unprocessable Content", labels.utf8)
+                return
+            }
+            if image || !suffixes.isEmpty { client.allowBinaryTransfer() }
             client.readBody(length: count) { data in
                 let text: String
                 if self.image {
                     guard data.starts(with: [0xff, 0xd8, 0xff]) || data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10])
                     else { client.reject("422 Unprocessable Content", self.labels.utf8); return }
                     text = data.base64EncodedString()
+                } else if !self.suffixes.isEmpty {
+                    text = suffix + ":" + data.base64EncodedString()
                 } else {
                     // Match TextDecoder's handling of a UTF-8 BOM from desktop editors.
                     let bytes = data.starts(with: [0xef, 0xbb, 0xbf]) ? data.dropFirst(3) : data

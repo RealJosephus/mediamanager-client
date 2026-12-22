@@ -79,7 +79,7 @@ final class RuleFileRequest {
     }
 
     // Only a paired sender gets the longer deadline for the binary body.
-    func allowImageTransfer() { timer.schedule(deadline: .now() + 120) }
+    func allowBinaryTransfer() { timer.schedule(deadline: .now() + 120) }
 
     func readBody(length: Int, _ handle: @escaping (Data) -> Void) {
         let remaining = length - buffer.count

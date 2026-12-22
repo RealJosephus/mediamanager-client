@@ -15,7 +15,7 @@ import {
 } from '@mediamanager/host-core';
 import {
   createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, schemaInputError,
-  fieldValueError, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type QualityOption, type CrossSourceWatchState,
+  fieldValueError, fileAttachment, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type QualityOption, type CrossSourceWatchState,
   isMediaAddress, type MediaLinkRule, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
   type SourceCatalogDetail, type SourceDirectAudioProfile,
   type SourceDownloadRequest,
@@ -1832,11 +1832,12 @@ export function createLibraryHub(
         field.id === actionId && field.kind === 'danger-action' && isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft)));
       if (!session.performAdminAction || !section) throw new Error('forbidden');
       const action = section.fields.find(field => field.id === actionId)!;
-      if (action.attachment === 'image' && (!Object.hasOwn(values, actionId) || !validImageAttachment(values[actionId]))) {
+      if (action.attachment && (!Object.hasOwn(values, actionId) || !(action.attachment === 'image'
+        ? validImageAttachment(values[actionId]) : fileAttachment(values[actionId], action.extensions)))) {
         throw new Error('invalid-setting');
       }
       const inputs = section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft) && !snapshot.asymmetricProtectedFields?.includes(field.id));
-      if (Object.keys(values).some(key => !(key === actionId && action.attachment === 'image')
+      if (Object.keys(values).some(key => !(key === actionId && action.attachment)
         && !inputs.some(field => field.id === key))) throw new Error('forbidden');
       for (const field of inputs) {
         const value = values[field.id];

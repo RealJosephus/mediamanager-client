@@ -2,7 +2,7 @@ import { message as localText } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useId, useLayoutEffect, type RefObject } from 'react';
 import { SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
-import { maxImageBytes, ruleFileLimit, type UiFieldValue } from '@mediamanager/plugin-sdk';
+import { filePayload, maxFileBytes, maxImageBytes, ruleFileLimit, type UiFieldValue } from '@mediamanager/plugin-sdk';
 import { CredentialField } from './credential-field';
 import { InlineError } from './empty-state';
 import { Modal, revealFormControl } from './modal';
@@ -14,12 +14,13 @@ export type PluginFieldValues = Record<string, UiFieldValue>;
 const controls: FieldControls = {
   Picture: ({ label, source, loaded, failed }) => <img className="schema-picture" crossOrigin="anonymous"
     referrerPolicy="no-referrer" alt={label} src={source} onLoad={loaded} onError={failed} />,
-  async importImage(_field, signal) {
+  async importAttachment(field, signal) {
     if (signal.aborted) return;
+    const image = field.attachment === 'image';
     const file = await new Promise<File | undefined>(resolve => {
       const input = document.createElement('input');
       input.type = 'file';
-      input.accept = 'image/jpeg,image/png,.jpg,.jpeg,.png';
+      input.accept = image ? 'image/jpeg,image/png,.jpg,.jpeg,.png' : field.extensions!.map(ext => '.' + ext).join(',');
       const cancel = () => finish(undefined);
       function finish(file?: File) {
         signal.removeEventListener('abort', cancel);
@@ -32,7 +33,8 @@ const controls: FieldControls = {
       input.click();
     });
     if (!file || signal.aborted) return;
-    if (file.size > maxImageBytes) throw new Error('size');
+    if (file.size > (image ? maxImageBytes : maxFileBytes)) throw new Error('size');
+    const prefix = image ? '' : filePayload(file.name, '');
     return new Promise<string | undefined>((resolve, reject) => {
       const reader = new FileReader();
       const abort = () => reader.abort();
@@ -41,7 +43,7 @@ const controls: FieldControls = {
         signal.removeEventListener('abort', abort);
         if (signal.aborted) resolve(undefined);
         else if (reader.error || typeof reader.result !== 'string') reject(new Error('file'));
-        else resolve(reader.result.slice(reader.result.indexOf(',') + 1));
+        else resolve(prefix + reader.result.slice(reader.result.indexOf(',') + 1));
       };
       reader.readAsDataURL(file);
     });
