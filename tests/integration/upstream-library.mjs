@@ -21,6 +21,7 @@ import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
+import { subtitleSample, verifySubtitles } from './subtitles.mjs';
 import { verifyAccountOperations, verifyBranding, verifyLiveSources } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
@@ -54,6 +55,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
   const folder = join(media, title + ' (2026)');
   await mkdir(folder, { recursive: true });
   const file = join(folder, title + ' (2026).mp4');
+  if (kind === 'emby') await writeFile(join(folder, title + ' (2026).eng.srt'), subtitleSample);
   execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=96x64:r=1',
     '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-t', '600', '-c:v', 'libx264', '-profile:v', 'baseline',
     '-c:a', 'aac', '-b:a', '16k', '-movflags', '+faststart', file]);
@@ -616,6 +618,9 @@ test('upstream source plays real media and persists per-account sessions', { tim
       verifyArtworkProtocol(scenario, kind, indexed.Id, admin));
     await child.test('edit images from the source plugin with decoded PNG and JPEG readback', scenario =>
       verifyArtwork(scenario, account, kind, indexed.Id));
+    await child.test('subtitle management reads the actual source, streams the sidecar and verifies removal', scenario =>
+      verifySubtitles(scenario, account, kind, indexed.Id,
+        async () => (await admin('Users/' + account.userId + '/Items/' + indexed.Id)).json(), admin));
   });
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
     verifyEmbyAdmin(child, { root, admin, eventually, username, password, guest }));

@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
+import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
+import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
+
+const user = '1'.repeat(32), id = '2'.repeat(32), other = '9'.repeat(32);
+const page = 'metadata:subtitles:' + id, remote = 'Items/' + id + '/RemoteSearch/Subtitles/';
+const item = 'Users/' + user + '/Items/' + id;
+const draft = { queryLanguage: 'zh-tw', exactMatch: true };
+const upload = { uploadSubtitle: 'srt:YQ==', forced: true, hearingImpaired: false, subtitleLanguage: 'eng' };
+
+function setup(kind: 'item' | 'linked' | 'manager') {
+  const account = { Id: user, Policy: { IsAdministrator: true } };
+  const tracks = [{ Index: 3, Type: 'Subtitle', Codec: 'srt', Path: '/private/film.en.srt', Language: 'eng', IsExternal: true },
+    { Index: 2, Type: 'Subtitle', Codec: 'ass', Language: 'jpn', IsExternal: false }];
+  const sources = [{ Id: other, MediaStreams: [] }, { Id: id, MediaStreams: tracks }];
+  const results = Array.from({ length: 14 }, (_, index) => ({ Id: 'private+key&' + index, Name: 'Film ' + index,
+    ProviderName: 'Provider A', Forced: true, IsHashMatch: true, Language: 'zh-tw', Format: 'srt', DownloadCount: 34 }));
+  const writes: { path: string; method: string; body: unknown }[] = [];
+  let searches = 0, tag = '"one"', networkError = false;
+  const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
+    const validator = new Headers(init?.headers).get('if-match');
+    if (path === 'Users/' + user) return Response.json(account);
+    if (path === item) return Response.json({ Name: 'Short film', Id: id, Type: 'Movie', MediaSources: sources });
+    if (path === 'Items/' + id + '/MetadataEditor') {
+      if (validator) assert.equal(validator, tag);
+      return Response.json({ Cultures: [
+        { DisplayName: 'English', ThreeLetterISOLanguageName: 'eng' },
+        { DisplayName: 'Traditional Chinese', TwoLetterISOLanguageName: 'zh-tw', ThreeLetterISOLanguageName: 'zho' },
+      ] }, { headers: { ETag: tag } });
+    }
+    const param = kind === 'linked' ? '&MediaSourceId=' + id : '';
+    if (path === remote + 'zh-tw?IsPerfectMatch=true' + param) {
+      searches++;
+      return Response.json(results);
+    }
+    assert.ok(init?.method);
+    assert.equal(validator, kind === 'manager' ? tag : null);
+    writes.push({ path, method: init.method, body: init.body && JSON.parse(String(init.body)) });
+    if (networkError) throw new Error('request');
+    return new Response(null, { status: 204 });
+  };
+  return { ...adminOperations(request, 'https://library.invalid', { currentUser: user, metadataFormat: kind === 'linked' ? 'linked' : 'item',
+    reviewConfiguration: kind === 'manager' ? configurationEditor(request) : undefined }),
+    account, sources, tracks, results, writes, searches: () => searches, change: () => { tag = '"two"'; }, lose: () => { networkError = true; } };
+}
+
+test('uploads are scoped to one reviewed video and one confirmed file', async () => {
+  const editor = setup('manager');
+  const first = await editor.loadAdminState(page);
+  assert.ok(validateUiSchema(first.schema).valid);
+  assert.doesNotMatch(JSON.stringify(first), /private|\.srt|"one"/);
+  const fields = first.schema.sections.flatMap(section => section.fields);
+  assert.ok(fields.some(field => field.id === 'removeTrack3'));
+  assert.ok(!fields.some(field => field.id === 'removeTrack2'));
+  assert.equal(editor.searches(), 0);
+  for (const bad of [{ forced: 'true' }, { uploadSubtitle: 'exe:YQ==' }, { subtitleLanguage: '../en' }, { path: '/replace' }]) {
+    await assert.rejects(editor.performAdminAction('uploadSubtitle', { ...upload, ...bad }, first.baselineSnapshot), /invalid-setting/);
+  }
+  editor.change();
+  await assert.rejects(editor.performAdminAction('uploadSubtitle', upload, first.baselineSnapshot), /configuration-changed/);
+  assert.deepEqual(editor.writes, []);
+  const next = await editor.loadAdminState(page);
+  await editor.performAdminAction('uploadSubtitle', upload, next.baselineSnapshot);
+  await assert.rejects(editor.performAdminAction('uploadSubtitle', upload, next.baselineSnapshot), /configuration-changed/);
+  assert.deepEqual(editor.writes, [{ path: 'Videos/' + id + '/Subtitles', method: 'POST',
+    body: { Language: 'eng', Format: 'srt', Data: 'YQ==', IsForced: true, IsHearingImpaired: false } }]);
+});
+
+for (const kind of ['linked', 'item', 'manager'] as const) {
+  test(kind + ' rechecks the edition, external track index and privileges before removal', async () => {
+    const editor = setup(kind);
+    const first = await editor.loadAdminState(page);
+    if (kind === 'linked') assert.ok(!first.schema.sections.some(section => section.id === 'subtitleFile'));
+    editor.tracks[0]!.Path = '/private/replacement.srt';
+    await assert.rejects(editor.performAdminAction('removeTrack3', {}, first.baselineSnapshot), /configuration-changed/);
+    const next = await editor.loadAdminState(page);
+    editor.account.Policy.IsAdministrator = false;
+    await assert.rejects(editor.performAdminAction('removeTrack3', {}, next.baselineSnapshot), /forbidden/);
+    editor.account.Policy.IsAdministrator = true;
+    const final = await editor.loadAdminState(page);
+    editor.lose();
+    await assert.rejects(editor.performAdminAction('removeTrack3', {}, final.baselineSnapshot), /request/);
+    await assert.rejects(editor.performAdminAction('removeTrack3', {}, final.baselineSnapshot), /configuration-changed/);
+    const suffix = kind === 'linked' ? '/Delete?MediaSourceId=' + id : '';
+    assert.deepEqual(editor.writes, [{ path: 'Videos/' + id + '/Subtitles/3' + suffix,
+      method: kind === 'linked' ? 'POST' : 'DELETE', body: undefined }]);
+    editor.sources[0]!.Id = id;
+    await assert.rejects(editor.loadAdminState(page), /configuration-changed/);
+  });
+
+  test(kind + ' search binds each download to the visible candidate, language and match settings', async () => {
+    const editor = setup(kind);
+    const open = async () => {
+      const view = await editor.loadAdminState(page);
+      assert.ok(validateUiSchema(view.schema).valid);
+      assert.doesNotMatch(JSON.stringify(view), /private/);
+      return view.baselineSnapshot;
+    };
+    await editor.performAdminAction('searchSubtitles', draft, await open());
+    const first = await open();
+    await assert.rejects(editor.performAdminAction('downloadSubtitle13', draft, first), /forbidden/);
+    await editor.performAdminAction('nextSubtitles', draft, first);
+    const next = await open();
+    await assert.rejects(editor.performAdminAction('downloadSubtitle13', { ...draft, exactMatch: false }, next), /invalid-setting/);
+    editor.results[13]!.Name = 'Replacement';
+    await assert.rejects(editor.performAdminAction('downloadSubtitle13', draft, next), /configuration-changed/);
+    editor.results[13]!.Name = 'Film 13';
+    editor.results[13]!.DownloadCount++;
+    await editor.performAdminAction('downloadSubtitle13', draft, next);
+    const suffix = kind === 'linked' ? '?MediaSourceId=' + id : '';
+    assert.deepEqual(editor.writes, [{ path: remote + 'private%2Bkey%2613' + suffix, method: 'POST', body: undefined }]);
+  });
+}

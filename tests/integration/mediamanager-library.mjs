@@ -17,6 +17,7 @@ import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../.
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
+import { verifySubtitles } from './subtitles.mjs';
 import { verifyArtwork } from './artwork.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
@@ -1293,7 +1294,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       await grant(true);
       const writes = [];
       const target = '/Items/' + movie.id;
-      const refreshes = [], imageWrites = [];
+      const refreshes = [], imageWrites = [], subtitleWrites = [];
       const read = async () => {
         const reply = await fetch(address + '/Users/' + user.Id + target, {
           headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
@@ -1306,6 +1307,11 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
         storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'metadata'),
         async fetch(input, init) {
+          if (new URL(input).pathname.startsWith('/Videos/' + movie.id + '/Subtitles') && ['POST', 'DELETE'].includes(init.method)) {
+            const tag = new Headers(init.headers).get('if-match');
+            assert.match(tag, /^"[0-9a-f]{64}"$/);
+            subtitleWrites.push(tag);
+          }
           if (new URL(input).pathname.startsWith(target + '/Images/') && ['POST', 'DELETE'].includes(init.method)) {
             const tag = new Headers(init.headers).get('if-match');
             assert.match(tag, /^"[0-9a-f]{64}"$/);
@@ -1351,6 +1357,15 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         try { await verifyArtwork(artwork, emby.admin, 'emby', movie.id, original); }
         finally { await emby.signOut(); }
         assert.ok(await poster() === original, 'The Emby editor restored the original bytes');
+      });
+      await child.test('subtitle uploads and deletions bind to the reviewed edition', async scenario => {
+        await verifySubtitles(scenario, manager, 'mediamanager', movie.id, read, async path => {
+          const stream = await fetch(address + '/' + path, { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
+          assert.equal(stream.status, 200);
+          return stream;
+        });
+        assert.equal(subtitleWrites.length, 2);
+        assert.notEqual(subtitleWrites[0], subtitleWrites[1]);
       });
       const saved = await verifyMetadata(child, manager, 'mediamanager', movie.id, read, async () => {
         const nfo = await readFile(join(dir, 'movie.nfo'), 'utf8');
