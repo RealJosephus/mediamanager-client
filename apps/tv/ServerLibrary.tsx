@@ -11,7 +11,7 @@ import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@medi
 import { useAdminTarget } from '@mediamanager/app-state/admin';
 import { TVPlaylists } from './TVPlaylists';
 import { discoveryWork, firstSeasonId, followingEpisode, watchHistoryTarget, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
-  editionFor, episodeHeading, mediaHeading, subtitleTrackLabels, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
+  editionFor, episodeHeading, mediaHeading, refreshEditedVideo, subtitleTrackLabels, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, WorkPanel, type TVWork, type VideoIssue } from './TVVideoDetail';
 import { catalogWork } from '@mediamanager/app-state/catalog';
 import { appendEntries, cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview, type VideoPlaylist } from '@mediamanager/app-state/home';
@@ -903,7 +903,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       const id = adminSlot.slotId;
       if (movie?.slotId === id) {
         changed.current = true;
-        void run(() => hub.details(movie.id, movie.versionId, id), detail => setMovie(current => current === movie ? detail : current));
+        void run(() => refreshEditedVideo(movie, hub.details), detail => setMovie(current => current === movie ? detail : current));
       } else if (series?.detail.slotId === id) {
         changed.current = true;
         void run(async () => ({ ...series, detail: await hub.seriesSeasons(series.detail.id, id),

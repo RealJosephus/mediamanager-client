@@ -375,8 +375,12 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
       } });
       await session.presentation!({ television: false });
       assert.equal((await session.details!(a, a)).metadataPage, IsAdministrator ? 'metadata:' + a : undefined);
-      assert.equal((await session.details!(a, b)).metadataPage, IsAdministrator ? 'metadata:' + b : undefined);
-      assert.equal((await session.details!(a, set)).metadataPage, undefined);
+      const alternate = await session.details!(a, b);
+      assert.equal(alternate.metadataPage, IsAdministrator ? 'metadata:' + b : undefined);
+      assert.equal(alternate.versionItemId, b);
+      const missing = await session.details!(a, set);
+      assert.equal(missing.metadataPage, undefined);
+      assert.equal(missing.versionItemId, undefined);
     }
   });
 

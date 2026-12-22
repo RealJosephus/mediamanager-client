@@ -308,6 +308,8 @@ export interface SourceVideoDetail extends SourceVideoMetadata {
   played?: boolean;
   favorite?: boolean;
   versionId: string;
+  /** Independently verified catalog item for an alternate edition. This can differ from both the group and the stream ID. */
+  versionItemId?: string;
   /** Details did not list an edition. Let prepare resolve it on first playback. */
   versionIdIsPlaceholder?: boolean;
   chapters: readonly SourceChapter[];

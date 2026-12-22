@@ -8,7 +8,28 @@ import { listMemberCaption, nextPlaylistVideo, playlistSequence, playlistVideoDe
 import type { SourceListMember, SourceMediaList } from '../../packages/plugin-sdk/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
 import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTrackLabels } from '../../packages/app-state/src/video.ts';
-import { discoveryVideo, discoveryWork, episodeHeading, episodeLabels, episodeSeasons, mediaHeading, playbackEpisodes, seasonHeading, videoActions, workTerms } from '../../packages/app-state/src/video.ts';
+import { discoveryVideo, discoveryWork, episodeHeading, episodeLabels, episodeSeasons, mediaHeading, playbackEpisodes, refreshEditedVideo, seasonHeading, videoActions, workTerms } from '../../packages/app-state/src/video.ts';
+
+test('returning from a split follows only the verified alternate, on the same connection and stream', async () => {
+  const movie = { ...feature, versionItemId: 'independent' };
+  const calls: unknown[] = [];
+  const read: VideoClient['details'] = async (id, version, slot) => {
+    calls.push([id, version, slot]);
+    if (id === 'film') throw Error('version-unavailable');
+    return { ...feature, id };
+  };
+  const detail = await refreshEditedVideo(movie, read);
+  assert.equal(detail.id, 'independent');
+  assert.deepEqual(calls, [['film', 'edition', 'owner'], ['independent', 'edition', 'owner']]);
+  await assert.rejects(refreshEditedVideo(feature, read), /version-unavailable/);
+  assert.equal(calls.length, 3);
+  await assert.rejects(refreshEditedVideo(movie, async id => ({ ...await read(id), slotId: 'other' })), /version-unavailable/);
+  await assert.rejects(refreshEditedVideo(movie, async id => ({ ...await read(id), versionId: 'other' })), /version-unavailable/);
+  await assert.rejects(refreshEditedVideo(movie, async id => {
+    assert.equal(id, 'film');
+    throw Error('forbidden');
+  }), /forbidden/);
+});
 
 test('detail actions keep the same order and toggle state across media and playback surfaces', () => {
   const item = { id: 'x', slotId: 's', title: 'Title', overview: '', seasons: [], played: false, favorite: true };

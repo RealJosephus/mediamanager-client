@@ -327,6 +327,7 @@ export function videoLibrary(options) {
     } else if (!value.spoilerHidden && !variant) timelinePreview = options.preview(row?.Trickplay ?? item.Trickplay, value.id, id, String(root), options.token());
     return { ...value, ...metadata(item, value, root), ...options.spatial(source, row ?? (sources.length === 1 ? item : undefined)),
       type: value.kind === 'episode' ? 'episode' : 'movie', versionId: id, duration, position, positionKnown,
+      ...(row && source !== main && { versionItemId: row.Id }),
       ...(unlisted && selectedVersionId === undefined ? { versionIdIsPlaceholder: true } : {}),
       chapters, segments, timelinePreview, playbackSettings: playbackSettings(model?.settings), versions: candidates.map(entry => entry === active && segments
         ? { ...entry.version, segments } : entry.version) };

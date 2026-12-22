@@ -10,6 +10,21 @@ import { sourceLabels } from './accounts.ts';
 export type VideoClient = Pick<ReturnType<typeof createLibraryHub>, 'details' | 'videoExtras'>;
 export type Preselection = { audio?: number; subtitle?: number };
 
+// An editor can separate the selected edition from its original group. Only
+// follow the source's verified record, keeping the same account and stream.
+export async function refreshEditedVideo(movie: LibraryMovie, read: VideoClient['details']) {
+  const { id, versionId, versionItemId, slotId } = movie;
+  if (!slotId) throw new Error('forbidden');
+  try { return await read(id, versionId, slotId); }
+  catch (error) {
+    if (!versionItemId || versionItemId === id ||
+      (error instanceof Error ? error.message : error) !== 'version-unavailable') throw error;
+    const result = await read(versionItemId, versionId, slotId);
+    if (result.slotId !== slotId || result.id !== versionItemId || result.versionId !== versionId) throw error;
+    return result;
+  }
+}
+
 export function serverStreamFallback(): SourceStreamStripStats {
   return { deliveryMode: 'server', fallbackReason: 'Preferred stream route unavailable at startup' };
 }

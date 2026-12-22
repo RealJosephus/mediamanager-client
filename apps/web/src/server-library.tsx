@@ -20,7 +20,7 @@ import { Confirmation, Modal } from './modal';
 import { SourceOrder } from './source-order';
 import { SourceSummary } from './source-summary';
 import { DevicePlayback } from './device-playback';
-import { formatEpisodeTag, mediaHeading, resumeAt, videoActions } from '@mediamanager/app-state/video';
+import { formatEpisodeTag, mediaHeading, refreshEditedVideo, resumeAt, videoActions } from '@mediamanager/app-state/video';
 import { LibraryHomeScreen } from './library-home';
 import { DiscoveryCard, DiscoveryDetails, DiscoveryHome, DiscoveryOrder } from './library-discovery';
 import { BrowseGrid, CatalogScreen } from './library-catalog';
@@ -1284,7 +1284,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           // A discarded draft can still have a newer server value after a conflict.
           const id = adminSlot.slotId;
           setInvalidated(previous => new Map(previous).set(id, { cardsOnly: false }));
-          if (movie?.slotId === id) void run(active => active.call('details', movie.id, movie.versionId, id),
+          if (movie?.slotId === id) void run(active => refreshEditedVideo(movie, active.video.details),
             value => setMovie(current => current === movie ? value : current));
         }} />
     </Suspense>);
