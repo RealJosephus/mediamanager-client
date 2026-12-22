@@ -12,6 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture } from './library-audio-fixture.mjs';
 import { makeMusicFixture, verifyMusicQuality } from './music-quality.mjs';
+import { makePhotoFixture, verifyPhotos } from './photos.mjs';
 import { verifyUpstreamAudio } from './upstream-audio.mjs';
 import { verifyUpstreamBooks } from './upstream-books.mjs';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
@@ -44,6 +45,9 @@ test('upstream source plays real media and persists per-account sessions', { tim
   const plugin = plugins[kind];
   await makeLibraryAudioFixture(media);
   const songFile = process.env.SOURCE_MUSIC && await makeMusicFixture(process.env.SOURCE_MUSIC);
+  const photos = process.env.SOURCE_PHOTOS;
+  assert.ok(photos, 'Expected a separate directory for the photo library');
+  await makePhotoFixture(photos);
   const folder = join(media, title + ' (2026)');
   await mkdir(folder, { recursive: true });
   const file = join(folder, title + ' (2026).mp4');
@@ -103,6 +107,11 @@ test('upstream source plays real media and persists per-account sessions', { tim
   if (songFile) await admin('Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=false', 'POST', {
     LibraryOptions: { PathInfos: [{ Path: process.env.SOURCE_SERVER_MUSIC ?? '/music' }], EnableRealtimeMonitor: false, EnableInternetProviders: false,
       TypeOptions: ['MusicArtist', 'MusicAlbum', 'Audio'].map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) },
+  });
+  const pictures = kind === 'emby' ? 'homevideos' : 'photos';
+  await admin('Library/VirtualFolders?name=Pictures&collectionType=' + pictures + '&refreshLibrary=false', 'POST', {
+    LibraryOptions: { PathInfos: [{ Path: process.env.SOURCE_SERVER_PHOTOS ?? '/photos' }], EnablePhotos: true,
+      EnableRealtimeMonitor: false, EnableInternetProviders: false },
   });
   await admin('Library/Refresh', 'POST');
   const indexed = await eventually('the indexed movie', async () => {
@@ -168,6 +177,9 @@ test('upstream source plays real media and persists per-account sessions', { tim
     verifyDirectPlayback(child, { root, plugin, reader, file, writes, admin, ownerId: login.User.Id }));
   if (songFile) await t.test('FLAC and MP3 quality changes preserve the audible cue and the exact edition', child =>
     verifyMusicQuality(child, { catalog: reader, file: songFile, origin: root.origin, eventually, kind }));
+  await t.test('the photo album serves decoded stills across pages without its video', child =>
+    verifyPhotos(child, { catalog: reader, origin: root.origin, kind, eventually,
+      query: async path => (await admin(path)).json() }));
   await t.test('Matroska playback and per-track proxy delivery', child =>
     checkProfileWindows(child, root, plugin, reader, guest, mkv));
   await t.test('sidecar choices follow the edition playback grant', child => verifyUpstreamAudio(child, {

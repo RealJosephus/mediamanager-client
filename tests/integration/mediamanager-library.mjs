@@ -18,6 +18,7 @@ import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.m
 import { verifyCollections } from './collections.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
+import { makePhotoFixture, verifyPhotos } from './photos.mjs';
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
 import { nativeDirectVideoProfiles } from '../../apps/tauri/playback/library-profiles.ts';
 
@@ -92,6 +93,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   execFileSync('python3', ['tests/native/headset_8k.py', ...panoramas.map(movie => movie.path)], { stdio: 'inherit' });
   const spoken = join(root, 'spoken'), spokenFile = await makeSpokenFixture(spoken);
   const music = join(root, 'music'), songFile = await makeMusicFixture(music);
+  const photos = join(root, 'photos');
+  await makePhotoFixture(photos);
   const filename = join(dir, title + ' (2026).mp4');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=4',
     '-f', 'ffmetadata', '-i', 'pipe:0', '-map', '0:v', '-map_chapters', '1', '-t', '60', '-an',
@@ -159,7 +162,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   } }));
   const storageConfiguration = await writeLocalFixtureStorage(join(root, 'storage.json'), media);
   const storage = JSON.parse(await readFile(storageConfiguration, 'utf8'));
-  for (const [id, folder] of [['music-fixture', music], ['spoken-fixture', spoken]]) {
+  for (const [id, folder] of [['music-fixture', music], ['spoken-fixture', spoken], ['photo-fixture', photos]]) {
     storage.instances.push({ id, type: 'local', config: { root: folder, writable: true } });
     storage.mounts.push({ path: '/' + id, instanceId: id, root: '/', capabilities: {} });
     storage.prefixes.push({ ...storage.prefixes[0], identityRoot: folder, accessRoot: '/' + id });
@@ -211,6 +214,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   });
   await provision('/Library/VirtualFolders?name=Reading&collectionType=books&refreshLibrary=false', {
     LibraryOptions: { PathInfos: [{ Path: spoken }], EnableRealtimeMonitor: false, EnableInternetProviders: false },
+  });
+  await provision('/Library/VirtualFolders?name=Pictures&collectionType=photos&refreshLibrary=false', {
+    LibraryOptions: { PathInfos: [{ Path: photos }], EnablePhotos: true, EnableRealtimeMonitor: false, EnableInternetProviders: false },
   });
   const scan = waitForLibraryScan(runtime.tasks, { signal: AbortSignal.timeout(90000) });
   await provision('/Library/Refresh');
@@ -273,6 +279,14 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     });
     await t.test('an indexed FLAC can switch to a real timed MP3 stream and return to the same edition', child =>
       verifyMusicQuality(child, { catalog, file: songFile, origin: new URL(address).origin, kind: 'mediamanager' }));
+    await t.test('the photo album serves decoded stills across pages without its video', child =>
+      verifyPhotos(child, { catalog, origin: new URL(address).origin, kind: 'mediamanager',
+        async query(path) {
+          const response = await fetch(address + '/' + path, { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
+          assert.equal(response.status, 200);
+          return response.json();
+        },
+      }));
     await t.test('ordinary user opens three indexed physical soundtracks and reports the second MKA stream', async () => {
       const [movie] = (await catalog.browse(sidecarTitle, 0)).entries;
       const options = { supportsExternalAudio: true };
