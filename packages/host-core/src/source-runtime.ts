@@ -2,7 +2,7 @@ import { isPluginHeader } from '@mediamanager/plugin-sdk';
 import type { RawPluginModuleExports } from './index.ts';
 import type { PluginManifest, SourceDeviceSignIn, SourceDownloadRequest,
   SourcePluginConnectContext, SourcePluginFieldValues, SourceSession } from '@mediamanager/plugin-sdk';
-import { sourceMembers } from './source-members.ts';
+import { signalArguments, sourceMembers } from './source-members.ts';
 
 interface SessionDescription { values: Record<string, unknown>; methods: string[]; disposable: boolean }
 export interface DownloadDescription extends ResponseInit { url: string; redirected: boolean; empty?: boolean; native?: number }
@@ -112,18 +112,16 @@ function sessionClient(instance: SourceInstance, primary: string | undefined, au
       if (kind === 'value') {
         if (Object.hasOwn(values, name)) proxy[name] = values[name];
       } else if (methods.includes(name)) {
+        const signalIndex = signalArguments[name];
         if (name === 'openDownload') {
           proxy[name] = (itemId: string, versionId: string, { resume, signal }: SourceDownloadRequest) =>
             withSignal(signal, async operation => {
               const meta = await invoke<DownloadDescription>(name, [itemId, versionId, { resume }], operation);
               return instance.download(operation, meta, signal);
             });
-        } else if (name === 'editPlaylist' || name === 'editCollection' || name === 'reportBookProgress') {
-          proxy[name] = (id: string, change: unknown, signal?: AbortSignal) =>
-            withSignal(signal, operation => invoke(name, [id, change], operation));
-        } else if (name === 'readDanmakuSidecar' || name === 'bookManifest') {
-          proxy[name] = (itemId: string, signal?: AbortSignal) =>
-            withSignal(signal, operation => invoke(name, [itemId], operation));
+        } else if (signalIndex !== undefined) {
+          proxy[name] = (...args: unknown[]) => withSignal(args[signalIndex] as AbortSignal | undefined,
+            operation => invoke(name, args.slice(0, signalIndex), operation));
         } else if (name === 'performAdminAction') {
           proxy[name] = (id: string, inputs: unknown, baseline: unknown, context?: import('@mediamanager/plugin-sdk').SourceAdminOperation) =>
             withSignal(context?.signal, operation => invoke(name, [id, inputs, baseline, context?.id], operation));

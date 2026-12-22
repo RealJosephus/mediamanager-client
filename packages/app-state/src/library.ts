@@ -254,7 +254,7 @@ export function createLibraryHub(
     directories: Map<string, Set<string>>; running?: { actionId: string; controller?: AbortController } }>();
   const adminAccess = new Map<string, symbol>();
   const adminPending = new WeakMap<SourceSession, Promise<void>>();
-  const listEdits = new Map<string, AbortController>();
+  const pendingWrites = new Map<string, Map<AbortController, string>>();
   const readingGrants = new Map<string, { readingId: string; controller: AbortController; book?: Pick<SourceBookManifest, 'id' | 'format'> }>();
   // The settings list includes locked and temporarily unavailable accounts.
   // Preserve their rank without making their sessions available to readers.
@@ -731,15 +731,18 @@ export function createLibraryHub(
 
   function revokePersonalAccess(slotId: string) {
     revokeReader(slotId);
-    const active = listEdits.get(slotId);
-    listEdits.delete(slotId);
-    active?.abort();
+    const writes = pendingWrites.get(slotId);
+    pendingWrites.delete(slotId);
+    if (writes) for (const controller of writes.keys()) controller.abort();
   }
 
-  async function editList(slotId: string, write: (session: SourceSession, signal: AbortSignal) => Promise<{ id: string }>) {
-    if (listEdits.has(slotId)) throw new Error('configuration-changed');
+  async function withRevocableWrite<T>(slotId: string, kind: 'list' | 'recording',
+    write: (session: SourceSession, signal: AbortSignal) => Promise<T>) {
+    const writes = pendingWrites.get(slotId) ?? new Map<AbortController, string>();
+    if (kind === 'list' && [...writes.values()].includes(kind)) throw new Error('configuration-changed');
     const active = new AbortController();
-    listEdits.set(slotId, active);
+    writes.set(active, kind);
+    pendingWrites.set(slotId, writes);
     try {
       return await withPersonalAccess(slotId, 'online', async () => {
         if (active.signal.aborted) throw new Error('forbidden');
@@ -747,7 +750,10 @@ export function createLibraryHub(
         if (active.signal.aborted) throw new Error('forbidden');
         return result;
       });
-    } finally { if (listEdits.get(slotId) === active) listEdits.delete(slotId); }
+    } finally {
+      writes.delete(active);
+      if (!writes.size && pendingWrites.get(slotId) === writes) pendingWrites.delete(slotId);
+    }
   }
 
   async function changeFavorite(slotId: string | undefined, item: LibraryMovie | Pick<SourceMediaCard, 'id' | 'kind' | 'versionId'>, favorite: boolean) {
@@ -1374,7 +1380,7 @@ export function createLibraryHub(
       });
     },
     async editPlaylist(slotId: string, revision: string, change: SourcePlaylistEdit) {
-      return editList(slotId, (session, signal) => {
+      return withRevocableWrite(slotId, 'list', (session, signal) => {
         if (!session.editPlaylist) throw new Error('forbidden');
         return session.editPlaylist(revision, change, signal);
       });
@@ -1387,7 +1393,7 @@ export function createLibraryHub(
       });
     },
     async editCollection(slotId: string, revision: string, change: SourceCollectionEdit) {
-      return editList(slotId, (session, signal) => {
+      return withRevocableWrite(slotId, 'list', (session, signal) => {
         if (!session.editCollection) throw new Error('forbidden');
         return session.editCollection(revision, change, signal);
       });
@@ -1439,7 +1445,7 @@ export function createLibraryHub(
       const session = liveSession(slotId);
       if (!session.listChannels) throw new Error('unsupported');
       const limit = 12;
-      const rows = await session.listChannels(offset, limit + 1);
+      const rows = await withPersonalAccess(slotId, 'online', () => session.listChannels!(offset, limit + 1));
       return { entries: rows.slice(0, limit), next: rows.length > limit ? offset + limit : null,
         recordingsAvailable: !!session.listRecordings, timersAvailable: !!session.listRecordingTimers,
         recordingOptionsAvailable: !!session.recordingDefaults,
@@ -1448,12 +1454,12 @@ export function createLibraryHub(
     async livePrograms(slotId: string, startIso: string, endIso: string, channelIds: readonly string[]) {
       const session = liveSession(slotId);
       if (!session.epgGrid) throw new Error('unsupported');
-      return channelIds.length ? session.epgGrid(startIso, endIso, channelIds) : [];
+      return channelIds.length ? withPersonalAccess(slotId, 'online', () => session.epgGrid!(startIso, endIso, channelIds)) : [];
     },
     async recordings(slotId: string, offset = 0) {
       const session = liveSession(slotId);
       if (!session.listRecordings) throw new Error('unsupported');
-      const page = await session.listRecordings(offset, 30);
+      const page = await withPersonalAccess(slotId, 'online', () => session.listRecordings!(offset, 30));
       return { next: page.next, entries: page.entries.map(row => ({ ...row,
         canPlay: row.canPlay && !!session.prepare && !!session.update,
       })) };
@@ -1461,27 +1467,27 @@ export function createLibraryHub(
     async recordingTimers(slotId: string) {
       const session = liveSession(slotId);
       if (!session.listRecordingTimers) throw new Error('unsupported');
-      return { entries: await session.listRecordingTimers(), seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
+      return { entries: await withPersonalAccess(slotId, 'online', () => session.listRecordingTimers!()), seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
     },
     async recordingDefaults(slotId: string, request: Omit<SourceRecordingScheduleRequest, 'options'>) {
       const session = liveSession(slotId, true);
       if (!session.recordingDefaults) throw new Error('unsupported');
-      return session.recordingDefaults(request);
+      return withPersonalAccess(slotId, 'online', () => session.recordingDefaults!(request));
     },
     async scheduleRecording(slotId: string, request: SourceRecordingScheduleRequest) {
       const session = liveSession(slotId, true);
       if (!session.scheduleRecording) throw new Error('unsupported');
-      return session.scheduleRecording(request);
+      return withRevocableWrite(slotId, 'recording', (_, signal) => session.scheduleRecording!(request, signal));
     },
     async editRecordingTimer(slotId: string, id: string, series: boolean, edit: SourceRecordingEdit) {
       const session = liveSession(slotId, true);
       if (!session.editRecordingTimer) throw new Error('unsupported');
-      await session.editRecordingTimer(id, series, edit);
+      await withRevocableWrite(slotId, 'recording', (_, signal) => session.editRecordingTimer!(id, series, edit, signal));
     },
     async cancelRecordingTimer(slotId: string, id: string, series: boolean, expected?: SourceRecordingTimer) {
       const session = liveSession(slotId, true);
       if (!session.cancelRecordingTimer) throw new Error('unsupported');
-      await session.cancelRecordingTimer(id, series, expected);
+      await withRevocableWrite(slotId, 'recording', (_, signal) => session.cancelRecordingTimer!(id, series, expected, signal));
     },
     async prepareLiveChannel(slotId: string, channelId: string, supported: readonly string[], useDecoder: boolean): Promise<LibraryStream> {
       const session = liveSession(slotId);
@@ -2380,7 +2386,7 @@ export function createLibraryHub(
 
     async release(): Promise<void> {
       releaseGeneration++;
-      for (const slotId of [...readingGrants.keys(), ...listEdits.keys()]) revokePersonalAccess(slotId);
+      for (const slotId of [...readingGrants.keys(), ...pendingWrites.keys()]) revokePersonalAccess(slotId);
       for (const start of starting.values()) start.controller.abort();
       await queueWrites;
       await Promise.all(Array.from(pendingDeviceSignIns.keys(), cancelDeviceSignIn));

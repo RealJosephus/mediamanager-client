@@ -1394,7 +1394,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
 
   const { recordingDefaults, scheduleRecording, listRecordingTimers, editRecordingTimer, cancelRecordingTimer } = recorderTimers({
     request, timerPath, identifier, instant, minimumPaddingSeconds: 0, weekdayFilter: false, channelList: false,
-    conditional: false, remove: (path, headers) => request(path, { method: 'DELETE', headers }),
+    conditional: false, remove: (path, headers, signal) => request(path, { method: 'DELETE', headers, signal }),
   });
 
   /** @param {string} channelId @param {readonly string[]} supported @param {boolean} useDecoder */

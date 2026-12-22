@@ -31,3 +31,18 @@ export const sourceMembers = {
   performAdminAction: 'method', ingestCrossSourceWatchEvents: 'method', listCrossSourceWatchStates: 'method',
   setFavorite: 'method', update: 'method', signOut: 'method',
 } as const satisfies SessionContract;
+
+// AbortSignal cannot cross a worker or JSON bridge. Keep direct signal arguments
+// in a single position table checked against the session contract at build time.
+type SignalIndex<Args extends unknown[]> = {
+  [K in keyof Args]-?: NonNullable<Args[K]> extends AbortSignal
+    ? K extends `${infer N extends number}` ? N : never : never
+}[number];
+type SignalPosition<T> = T extends (...args: infer Args) => unknown ? SignalIndex<Args> : never;
+type SignalArguments = {
+  [K in keyof SourceSession as SignalPosition<SourceSession[K]> extends never ? never : K]-?: SignalPosition<SourceSession[K]>;
+};
+export const signalArguments: Readonly<Record<string, number | undefined>> = {
+  bookManifest: 1, readDanmakuSidecar: 1, reportBookProgress: 2, editPlaylist: 2, editCollection: 2,
+  scheduleRecording: 1, editRecordingTimer: 3, cancelRecordingTimer: 3,
+} satisfies SignalArguments;

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
+import { sourceEndpoint } from '../../packages/host-core/src/source-endpoint.mjs';
+import { isolatedSourceModule } from '../../packages/host-core/src/source-runtime.ts';
 import { adjacentProgram, groupGuidePrograms, guideTicks, guideWindow, offsetChanges, positionPrograms, programTags, recordingDays, validTimerValue } from '../../packages/app-state/src/live-tv.ts';
 import { createMemoryBackend, createScopedStorage, type SourcePlugin, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource as mediaManager, restoreSource as restoreMediaManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
@@ -17,7 +19,7 @@ const defaultTimer = { Id: 'default', ProgramId: programId, ChannelId: channelId
   Days: ['Sunday'], KeepUpTo: 4, RecordNewOnly: true, SkipEpisodesInLibrary: true };
 const empty = () => new Response(null, { status: 204 });
 
-type WireRequest = { path: string; url: URL; method: string; body: Record<string, any>; match: string | null };
+type WireRequest = { path: string; url: URL; method: string; body: Record<string, any>; match: string | null; signal?: AbortSignal };
 const timerResponse = (record: object, tag = '"schedule,1"') => Response.json(record, { headers: { ETag: tag } });
 async function fixture(profile: typeof profiles[number], handler: (input: WireRequest) => Response | Promise<Response>,
   policy = { EnableLiveTvAccess: true, EnableLiveTvManagement: true }) {
@@ -33,7 +35,8 @@ async function fixture(profile: typeof profiles[number], handler: (input: WireRe
     if (path === 'Users/AuthenticateByName') return Response.json({ AccessToken: 'test-token', ServerId: 'guide-server',
       User: { Id: userId, Name: 'Viewer', Policy: policy } });
     assert.match(auth ?? '', /Token="test-token"/);
-    const request = { url, path, method: init?.method ?? 'GET', body: JSON.parse(String(init?.body ?? '{}')), match: headers.get('If-Match') };
+    const request = { url, path, method: init?.method ?? 'GET', body: JSON.parse(String(init?.body ?? '{}')),
+      match: headers.get('If-Match'), signal: init?.signal ?? undefined };
     requests.push(request);
     return handler(request);
   };
@@ -44,6 +47,59 @@ async function fixture(profile: typeof profiles[number], handler: (input: WireRe
 }
 
 for (const profile of profiles) {
+  test(profile.name + ' revokes concurrent recorder preflights across the isolated source bridge', async t => {
+    const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    const signals: AbortSignal[] = [], writes: string[] = [];
+    const saved = { ...defaultTimer, Id: 'timer', RecordAnyTime: true, RecordAnyChannel: false };
+    const { session } = await fixture(profile, async ({ path, method, signal }) => {
+      if (method !== 'GET') { writes.push(path); return empty(); }
+      if (path === 'LiveTv/Timers' || path === 'LiveTv/SeriesTimers') return Response.json({ Items: [saved] });
+      assert.ok(signal);
+      signals.push(signal);
+      if (signals.length === 3) entered.resolve();
+      // Even if a provider or a cached response completes after cancellation,
+      // it must not start a mutation with the previous profile's authority.
+      await finish.promise;
+      return path.endsWith('/Defaults') ? timerResponse(defaultTimer) : timerResponse(saved);
+    });
+    const manifest: SourcePlugin['manifest'] = { id: 'guide-test', name: 'Guide', version: '1', slot: 'source',
+      sourceCapabilities: ['liveTvDvr', 'manageRecordings', 'playback', 'profileLock'] };
+    const isolated = isolatedSourceModule(manifest, () => {
+      const lifetime = new AbortController();
+      const invoke = sourceEndpoint({ connectSource: () => ({ ...session, accountKind: 'user',
+        async profileLockEnabled() { return true; }, async setProfileLock() {},
+        async verifyProfilePin(pin: string) { return pin === '7412' ? 'accepted' : 'rejected'; },
+      }) }, {}, () => undefined, () => undefined);
+      return {
+        lifetime: lifetime.signal, async close() { lifetime.abort(); }, download() { throw new Error('unexpected'); },
+        async call<T>(name: string, ...args: unknown[]) { return await invoke(name, JSON.parse(JSON.stringify(args))) as T; },
+      };
+    });
+    const hub = createLibraryHub([{ manifest, connect: isolated.connectSource! }], '1');
+    t.after(() => { finish.resolve(); return hub.close(); });
+    const { slotId } = await hub.connectSlot({ pluginId: manifest.id, deviceId: 'tv-test',
+      values: { address: 'https://guide.invalid/proxy' } });
+    assert.equal(await hub.setProfileLock(slotId, '7412'), 'accepted');
+    const [, expected] = (await hub.recordingTimers(slotId)).entries;
+    assert.ok(expected?.series);
+    const input = { programId, channelId, series: false, recordAnyTime: true };
+    const pending = [
+      hub.scheduleRecording(slotId, input),
+      hub.editRecordingTimer(slotId, 'timer', true, { expected, prePaddingSeconds: 30, postPaddingSeconds: 65 }),
+      hub.cancelRecordingTimer(slotId, 'timer', true, expected),
+    ].map(request => assert.rejects(request, /forbidden/));
+    await Promise.race([entered.promise, ...pending]);
+    await hub.lockProfiles();
+    assert.equal(await hub.unlockProfile(slotId, '7412'), 'accepted');
+    finish.resolve();
+    await Promise.all(pending);
+    assert.deepEqual(signals.map(signal => signal.aborted), [true, true, true]);
+    assert.deepEqual(writes, []);
+    await hub.scheduleRecording(slotId, input);
+    assert.deepEqual(writes, ['LiveTv/Timers']);
+    assert.equal(signals.at(-1)?.aborted, false);
+  });
+
   test(profile.name + ' distinguishes DASH manifests from their MP4 segments for movies and live channels', async () => {
     let live = false;
     const { session } = await fixture(profile, ({ path }) => {

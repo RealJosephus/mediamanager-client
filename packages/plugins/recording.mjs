@@ -96,7 +96,7 @@ function mergeEdit(row, fresh, edit) {
  *   request(path: string, init?: RequestInit): Promise<Response>,
  *   timerPath(series: boolean): string, identifier(value: unknown): string, instant(value: unknown): string,
  *   minimumPaddingSeconds: number, weekdayFilter: boolean, channelList: boolean, conditional: boolean,
- *   remove(path: string, headers?: Record<string, string>): Promise<Response>
+ *   remove(path: string, headers?: Record<string, string>, signal?: AbortSignal): Promise<Response>
  * }} options
  */
 export function recorderTimers({ request, timerPath, identifier, instant, minimumPaddingSeconds, weekdayFilter, channelList, conditional, remove }) {
@@ -126,9 +126,15 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
       startIso: row.StartDate ? instant(row.StartDate) : undefined, endIso: row.EndDate ? instant(row.EndDate) : undefined,
     };
   }
-  /** @param {Schedule} input */
-  async function template({ programId, channelId, series, recordAnyTime, startIso, endIso }) {
-    const response = await request('LiveTv/Timers/Defaults?' + new URLSearchParams({ ProgramId: identifier(programId) }));
+  /** @param {AbortSignal} [signal] */
+  function bounded(signal) {
+    if (signal?.aborted) throw new Error('forbidden');
+    return signal && AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
+  }
+  /** @param {Schedule} input @param {AbortSignal} [signal] */
+  async function template({ programId, channelId, series, recordAnyTime, startIso, endIso }, signal) {
+    const response = await request('LiveTv/Timers/Defaults?' + new URLSearchParams({ ProgramId: identifier(programId) }),
+      { signal: bounded(signal) });
     const defaults = await response.json();
     if (defaults?.ProgramId !== programId || defaults.ChannelId !== identifier(channelId)) throw new Error('response');
     const start = instant(defaults.StartDate), end = instant(defaults.EndDate);
@@ -147,13 +153,13 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
   /** @type {NonNullable<Session['recordingDefaults']>} */
   const recordingDefaults = async input => (await template(input)).values;
   /** @type {NonNullable<Session['scheduleRecording']>} */
-  const scheduleRecording = async input => {
-    const { body, values } = await template(input);
+  const scheduleRecording = async (input, signal) => {
+    const { body, values } = await template(input, signal);
     if (input.options) {
       if (!sameSettings(input.options.defaults, values)) throw new Error('broadcast-changed');
       mergeEdit(body, values, { ...input.options.changes, expected: undefined });
     }
-    await request(timerPath(input.series), { method: 'POST', body: JSON.stringify(body) });
+    await request(timerPath(input.series), { method: 'POST', body: JSON.stringify(body), signal: bounded(signal) });
     // Creation may return 204. Timer identities come from a subsequent guide or timer list.
     return { utcWindowNotice: weekdayFilter && input.series && !body.RecordAnyTime };
   };
@@ -166,9 +172,9 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
     }));
     return groups.flat();
   };
-  /** @param {string} path @param {string} id @param {boolean} series */
-  async function reread(path, id, series) {
-    const response = await request(path).catch(recorderFailure);
+  /** @param {string} path @param {string} id @param {boolean} series @param {AbortSignal} [signal] */
+  async function reread(path, id, series, signal) {
+    const response = await request(path, { signal: bounded(signal) }).catch(recorderFailure);
     const current = await response.json();
     if (!current) throw new Error('timer-changed');
     if (current.Id !== id) throw new Error('response');
@@ -176,17 +182,17 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
     return { current, headers, fresh: describe(current, series) };
   }
   /** @type {NonNullable<Session['editRecordingTimer']>} */
-  const editRecordingTimer = async (id, series, edit) => {
+  const editRecordingTimer = async (id, series, edit, signal) => {
     const path = timerPath(series) + '/' + encodeURIComponent(identifier(id));
-    const { current, headers, fresh } = await reread(path, id, series);
+    const { current, headers, fresh } = await reread(path, id, series, signal);
     if (edit.expected) assertTarget(edit.expected, fresh);
     mergeEdit(current, fresh, edit);
-    await request(path, { method: 'POST', headers, body: JSON.stringify(current) }).catch(recorderFailure);
+    await request(path, { method: 'POST', headers, body: JSON.stringify(current), signal: bounded(signal) }).catch(recorderFailure);
   };
   /** @type {NonNullable<Session['cancelRecordingTimer']>} */
-  const cancelRecordingTimer = async (id, series, expected) => {
+  const cancelRecordingTimer = async (id, series, expected, signal) => {
     const path = timerPath(series) + '/' + encodeURIComponent(identifier(id));
-    const state = expected || conditional ? await reread(path, id, series) : undefined;
+    const state = expected || conditional ? await reread(path, id, series, signal) : undefined;
     if (state && expected) {
       const { fresh } = state;
       assertTarget(expected, fresh);
@@ -194,7 +200,7 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
         throw new Error('timer-changed');
       }
     }
-    await remove(path, state?.headers).catch(recorderFailure);
+    await remove(path, state?.headers, bounded(signal)).catch(recorderFailure);
   };
   return { recordingDefaults, scheduleRecording, listRecordingTimers, editRecordingTimer, cancelRecordingTimer };
 }

@@ -892,11 +892,12 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Called before the player first requests stream bytes, so teardown can also release a pending encoding. */
   beginLiveStreamRead?(sessionId: string): void | Promise<void>;
   recordingDefaults?(request: Omit<SourceRecordingScheduleRequest, 'options'>): Promise<SourceRecordingDefaults>;
-  scheduleRecording?(request: SourceRecordingScheduleRequest): Promise<{ timerId?: string; utcWindowNotice: boolean }>;
+  /** Recheck cancellation between a recorder preflight and its write. Never replay a lost response. */
+  scheduleRecording?(request: SourceRecordingScheduleRequest, signal?: AbortSignal): Promise<{ timerId?: string; utcWindowNotice: boolean }>;
   listRecordings?(offset?: number, limit?: number): Promise<SourceRecordingsPage>;
   listRecordingTimers?(): Promise<readonly SourceRecordingTimer[]>;
-  editRecordingTimer?(id: string, series: boolean, edit: SourceRecordingEdit): Promise<void>;
-  cancelRecordingTimer?(id: string, series: boolean, expected?: SourceRecordingTimer): Promise<void>;
+  editRecordingTimer?(id: string, series: boolean, edit: SourceRecordingEdit, signal?: AbortSignal): Promise<void>;
+  cancelRecordingTimer?(id: string, series: boolean, expected?: SourceRecordingTimer, signal?: AbortSignal): Promise<void>;
   searchSyncItems?(term: string, offset: number, seriesId?: string): Promise<import('./presentation.ts').SourceCardPage>;
   canCreateSyncGroup?(): Promise<boolean>;
   listSyncGroups?(): Promise<readonly SourceSyncGroup[]>;
