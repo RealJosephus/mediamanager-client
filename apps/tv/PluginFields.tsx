@@ -1,4 +1,4 @@
-import { inlineStep, message as localText, ruleTransferLabels } from '@mediamanager/i18n';
+import { formatNumber, inlineStep, message as localText, ruleTransferLabels } from '@mediamanager/i18n';
 import { RuleFileError, SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { filePayload, maxFileBytes, maxImageBytes, ruleFileLimit, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { toBase64 } from '@exodus/bytes/base64.js';
@@ -44,7 +44,7 @@ async function transferOnTV(field: UiSchemaField, text: string | null, recover: 
   const native = transferModule;
   const image = field.attachment === 'image';
   const file = field.attachment === 'file';
-  const failure = file ? localText('fields:fileInvalid', { formats: field.extensions!.join(', ') })
+  const failure = file ? localText('fields:fileInvalid', { formats: field.extensions!.join(', '), size: formatNumber(field.maxBytes ?? maxFileBytes) })
     : image ? localText('fields:imageImportFailed') : localText('player:rulesTransfer');
   if (!native) throw new RuleFileError(failure);
   const id = randomUUID();
@@ -53,7 +53,7 @@ async function transferOnTV(field: UiSchemaField, text: string | null, recover: 
   try {
     const format = field.attachment ?? (field.ruleFormat === 'regex' ? 'regex' : 'json');
     const labels = file ? { ...ruleTransferLabels(), importTitle: field.label, uploadRules: field.label,
-      file: failure, size: failure, utf8: failure, extensions: field.extensions!.join(',') }
+      file: failure, size: failure, utf8: failure, extensions: field.extensions!.join(','), maxBytes: String(field.maxBytes ?? maxFileBytes) }
       : image ? { ...ruleTransferLabels(), importTitle: field.label, uploadRules: field.label,
       file: localText('fields:imageFile'), size: localText('fields:imageInvalid'), utf8: localText('fields:imageInvalid') }
       : ruleTransferLabels();
@@ -79,7 +79,7 @@ const controls = {
       if (result?.status === 'uploaded') return result.text;
       return;
     }
-    const image = field.attachment === 'image', limit = image ? maxImageBytes : maxFileBytes;
+    const image = field.attachment === 'image', limit = image ? maxImageBytes : field.maxBytes ?? maxFileBytes;
     const pick = await File.pickFileAsync({ mimeTypes: image ? ['image/jpeg', 'image/png'] : ['*/*'] });
     if (pick.canceled || signal.aborted) return;
     const file = pick.result;

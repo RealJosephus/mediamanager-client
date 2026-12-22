@@ -31,7 +31,7 @@
   "invalidJson": "Le fichier contient du JSON incorrect.",
   "imported": "Règles importées.",
   "transfer": "Impossible de transférer le fichier de règles.",
-  "fileInvalid": "Choisissez un fichier non vide de 22 Mo maximum ({formats}).",
+  "fileInvalid": "Choisissez un fichier non vide de {size} octets maximum ({formats}).",
   "imageFile": "JPEG ou PNG de 22,5 Mo maximum",
   "imageInvalid": "Choisissez un JPEG ou un PNG de 22,5 Mo et 67 mégapixels maximum.",
   "imageImportFailed": "Impossible d’ouvrir l’image. Vérifiez la taille du fichier et réessayez.",

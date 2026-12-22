@@ -10,6 +10,8 @@ The host first calls `loadAdminState(undefined, presentation, uiLocale, formats)
 
 For a signed-in user who can edit individual items without server administration privileges, declare `declarativeItemAdmin` and implement `loadItemAdminState(page, presentation, uiLocale, formats)`. Return a `metadataPage` on authorized cards and details, with an optional localized `metadataPageLabel`. The item loader requires a page and never opens server settings. The same revision, action and confirmation rules apply. Reject unrelated pages inside the plugin and check the current grant again before each write. Sessions with full administration use `loadAdminState` for both server and item pages.
 
+For a one-time file upload, use a `danger-action` with `attachment: 'file'`, a nonempty `extensions` list of lowercase suffixes and an optional `maxBytes` from 1 to 22,000,000. The host checks the selection and asks for confirmation. The action receives only the extension and base64 payload under its own field ID. Parse that value with `fileAttachment(value, extensions, maxBytes)` and use `attachmentBytes(file)` for a binary request. Validate the content on the server. Keep file bytes out of drafts, settings and logs.
+
 A read-only screen can return the following value from an authenticated operation. Here `serverName` is the current server's name and `title` and `nameLabel` are localized strings supplied by the plugin.
 
 ```ts

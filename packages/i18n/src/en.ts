@@ -31,7 +31,7 @@ export const messageFields = {
   'contracts:rules': ['path'],
   'contracts:TaskCleanLogsDescription': ['days'],
   'fields:editEntry': ['key'],
-  'fields:fileInvalid': ['formats'],
+  'fields:fileInvalid': ['formats', 'size'],
   'fields:removeEntry': ['key'],
   'fields:unsupported': ['kind'],
   'fields:minimum': ['value'],

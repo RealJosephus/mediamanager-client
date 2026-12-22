@@ -1,8 +1,8 @@
 import { localeTables } from './locale.ts';
 import { fieldValueError, isInputField } from './ui-values.ts';
 export { imageAttachment, maxImageBytes, validImageAttachment, validImagePreview } from './image-data.ts';
-import { validExtensions } from './file-data.ts';
-export { fileAttachment, filePayload, maxFileBytes } from './file-data.ts';
+import { validExtensions, validFileLimit } from './file-data.ts';
+export { attachmentBytes, fileAttachment, filePayload, maxFileBytes } from './file-data.ts';
 import { validMediaLinkRule, type MediaLinkRule } from './media-links.ts';
 export { isMediaAddress, matchMediaLink, type MediaLinkRule } from './media-links.ts';
 export { matchesBrowserRecord, readableBrowserPath } from './browser-address.ts';
@@ -1575,6 +1575,8 @@ export interface UiSchemaField {
   attachment?: 'image' | 'file';
   /** Required for files. Lowercase extensions without a dot. */
   extensions?: readonly string[];
+  /** Smaller per-action limit on the decoded file, in bytes. */
+  maxBytes?: number;
   /** Expose a cancel command for this action while the provider is working. */
   cancellable?: boolean;
   /** Optional translation for a read-only status, independent of the stored value. */
@@ -1797,7 +1799,8 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
           errors.push(`Danger action ${String(field.id)} requires a confirmMessage.`);
         }
         if ((field.attachment !== undefined && (field.kind !== 'danger-action' || (field.attachment !== 'image' && field.attachment !== 'file')))
-          || (field.attachment === 'file' ? !validExtensions(field.extensions) : field.extensions !== undefined)) {
+          || (field.attachment === 'file' ? !validExtensions(field.extensions) : field.extensions !== undefined)
+          || (field.maxBytes !== undefined && (field.attachment !== 'file' || !validFileLimit(field.maxBytes)))) {
           errors.push(`Invalid action attachment for ${String(field.id)}.`);
         }
         if (field.cancellable !== undefined && (field.kind !== 'danger-action' || typeof field.cancellable !== 'boolean')) {

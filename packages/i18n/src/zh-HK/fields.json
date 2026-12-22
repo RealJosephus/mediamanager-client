@@ -31,7 +31,7 @@
   "invalidJson": "檔案中的 JSON 無效。",
   "imported": "規則已導入。",
   "transfer": "無法傳輸規則檔案。",
-  "fileInvalid": "請選擇不超過 22 MB 的非空白檔案（{formats}）。",
+  "fileInvalid": "請選擇不超過 {size} 位元組 的非空白檔案（{formats}）。",
   "imageFile": "JPEG 或 PNG，最大 22.5 MB",
   "imageInvalid": "請選擇不超過 22.5 MB、6700 萬像素的 JPEG 或 PNG 圖片。",
   "imageImportFailed": "無法開啟圖片。請檢查檔案大小後再試。",

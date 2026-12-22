@@ -33,6 +33,7 @@ enum RuleFileResult {
 
 struct RuleFileLabels: Decodable {
     let extensions: String?
+    let maxBytes: String?
     let lang, dir, importTitle, exportTitle, opening, cancel, restore, steps: String
     let openError, port, permission, file, utf8, sent, incorrect, lockout, expired, lost: String
     let uploadRules, downloadRules, code, uploadFile, downloadFile, size, sending, unreachable: String
@@ -94,7 +95,10 @@ final class RuleFileServer {
             (1...12).contains(suffix.utf8.count) && suffix.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) }
         }) else { throw CocoaError(.fileReadCorruptFile) }
         suffixes = allowed
-        limit = image ? 22_500_000 : (allowed.isEmpty ? Self.fileLimit : 22_000_000)
+        guard let maximum = Int(labels.maxBytes ?? "22000000"), (1...22_000_000).contains(maximum) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        limit = image ? 22_500_000 : (allowed.isEmpty ? Self.fileLimit : maximum)
         self.labels = labels
         export = text.map { Data($0.utf8) }
         let bundles = [Bundle.main, Bundle(for: TVRuleFilesModule.self)]

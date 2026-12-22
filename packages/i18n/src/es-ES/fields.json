@@ -31,7 +31,7 @@
   "invalidJson": "El archivo contiene JSON no válido.",
   "imported": "Reglas importadas.",
   "transfer": "No se pudo transferir el archivo de reglas.",
-  "fileInvalid": "Elige un archivo no vacío de hasta 22 MB ({formats}).",
+  "fileInvalid": "Elige un archivo no vacío de hasta {size} bytes ({formats}).",
   "imageFile": "JPEG o PNG de hasta 22,5 MB",
   "imageInvalid": "Elige un JPEG o PNG de hasta 22,5 MB y 67 megapíxeles.",
   "imageImportFailed": "No se pudo abrir la imagen. Comprueba el tamaño del archivo e inténtalo de nuevo.",

@@ -1839,7 +1839,7 @@ export function createLibraryHub(
       if (!session.performAdminAction || !section) throw new Error('forbidden');
       const action = section.fields.find(field => field.id === actionId)!;
       if (action.attachment && (!Object.hasOwn(values, actionId) || !(action.attachment === 'image'
-        ? validImageAttachment(values[actionId]) : fileAttachment(values[actionId], action.extensions)))) {
+        ? validImageAttachment(values[actionId]) : fileAttachment(values[actionId], action.extensions, action.maxBytes)))) {
         throw new Error('invalid-setting');
       }
       const inputs = section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft) && !snapshot.asymmetricProtectedFields?.includes(field.id));

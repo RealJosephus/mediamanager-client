@@ -1,6 +1,6 @@
 import { formatNumber, message as t, resolvedUiLocale, serverSchemaText } from '@mediamanager/i18n';
 import { fieldValueIssue, schemaInputIssue, type FieldValueIssue, type SourcePluginFieldValues, isInputField, isPathRuleList, isStringMap, isUiFieldEnabled, isUiFieldVisible, resolveSchemaText, validRuleText,
-  fileAttachment, imageAttachment, isRecordList, type UiFieldValue, type UiSchemaDocument, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
+  fileAttachment, imageAttachment, isRecordList, maxFileBytes, type UiFieldValue, type UiSchemaDocument, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 
 export function schemaText(schema: UiSchemaDocument | undefined, key: string | undefined, fallback: string,
@@ -305,7 +305,8 @@ function ImagePreview({ controls, field, label, readImage, disabled }: FieldProp
 function AttachmentAction({ controls, field, label, confirmation, disabled, act }: FieldProps) {
   const { Button, Notice, Dialog, Picture } = controls;
   const image = field.attachment === 'image';
-  const hint = image ? t('fields:imageInvalid') : t('fields:fileInvalid', { formats: field.extensions!.join(', ') });
+  const hint = image ? t('fields:imageInvalid') : t('fields:fileInvalid',
+    { formats: field.extensions!.join(', '), size: formatNumber(field.maxBytes ?? maxFileBytes) });
   const [file, select] = useState<ReturnType<typeof imageAttachment | typeof fileAttachment>>();
   const [ready, loaded] = useState(false);
   const [busy, wait] = useState(false), [error, fail] = useState<string>();
@@ -322,7 +323,7 @@ function AttachmentAction({ controls, field, label, confirmation, disabled, act 
     try {
       const raw = await controls.importAttachment(field, operation.signal);
       if (operation.signal.aborted || raw === undefined) return;
-      const attachment = image ? imageAttachment(raw) : fileAttachment(raw, field.extensions);
+      const attachment = image ? imageAttachment(raw) : fileAttachment(raw, field.extensions, field.maxBytes);
       if (!attachment) fail(hint);
       else { select(attachment); loaded(!image); }
     } catch (reason) {

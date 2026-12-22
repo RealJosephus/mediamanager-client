@@ -1,5 +1,8 @@
 // Leave space for a JSON envelope when transporting base64 in a 30 MB request.
 export const maxFileBytes = 22_000_000;
+export function validFileLimit(limit: unknown): limit is number {
+  return typeof limit === 'number' && Number.isSafeInteger(limit) && limit >= 1 && limit <= maxFileBytes;
+}
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const validExtension = (value: unknown) => typeof value === 'string' && /^[a-z0-9]{1,12}$/.test(value);
 
@@ -17,8 +20,8 @@ export function filePayload(name: string, base64: string) {
 }
 
 /** Only explicit action invocations carry this value. Never persist it in settings. */
-export function fileAttachment(value: unknown, extensions: readonly string[] | undefined) {
-  if (typeof value !== 'string' || value.length > 13 + Math.ceil(maxFileBytes / 3) * 4 || !validExtensions(extensions)) return;
+export function fileAttachment(value: unknown, extensions: readonly string[] | undefined, limit = maxFileBytes) {
+  if (!validFileLimit(limit) || typeof value !== 'string' || value.length > 13 + Math.ceil(limit / 3) * 4 || !validExtensions(extensions)) return;
   const split = value.indexOf(':');
   if (split < 1 || split > 12) return;
   const extension = value.slice(0, split);
@@ -27,8 +30,26 @@ export function fileAttachment(value: unknown, extensions: readonly string[] | u
   if (!base64 || base64.length % 4) return;
   const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
   const bytes = base64.length / 4 * 3 - padding;
-  if (bytes > maxFileBytes) return;
+  if (bytes > limit) return;
   const data = base64.slice(0, base64.length - padding);
   if (/[^A-Za-z0-9+/]/.test(data) || (alphabet.indexOf(data[data.length - 1]!) & ((1 << (padding * 2)) - 1))) return;
   return { extension, bytes, base64, source: value };
+}
+
+/** Decode a validated attachment in source runtimes without atob or Buffer. */
+export function attachmentBytes(file: NonNullable<ReturnType<typeof fileAttachment>>) {
+  const result = new Uint8Array(file.bytes);
+  let bits = 0, pending = 0, offset = 0;
+  for (let i = 0; offset < result.length; ++i) {
+    const digit = alphabet.indexOf(file.base64[i]!);
+    if (digit < 0) throw new Error('invalid-setting');
+    pending = (pending << 6) | digit;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      result[offset++] = pending >>> bits;
+      pending &= (1 << bits) - 1;
+    }
+  }
+  return result;
 }

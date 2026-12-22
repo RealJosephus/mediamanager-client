@@ -33,7 +33,7 @@ const controls: FieldControls = {
       input.click();
     });
     if (!file || signal.aborted) return;
-    if (file.size > (image ? maxImageBytes : maxFileBytes)) throw new Error('size');
+    if (file.size > (image ? maxImageBytes : field.maxBytes ?? maxFileBytes)) throw new Error('size');
     const prefix = image ? '' : filePayload(file.name, '');
     return new Promise<string | undefined>((resolve, reject) => {
       const reader = new FileReader();
