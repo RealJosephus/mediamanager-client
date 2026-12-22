@@ -13,6 +13,7 @@ import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../.
 import { makeLibraryAudioFixture } from './library-audio-fixture.mjs';
 import { makeMusicFixture, verifyMusicQuality } from './music-quality.mjs';
 import { makePhotoFixture, verifyPhotos } from './photos.mjs';
+import { makeSeriesFixture, seriesOptions, verifySeries } from './series.mjs';
 import { verifyUpstreamAudio } from './upstream-audio.mjs';
 import { verifyUpstreamBooks } from './upstream-books.mjs';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
@@ -55,6 +56,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
     '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-t', '600', '-c:v', 'libx264', '-profile:v', 'baseline',
     '-c:a', 'aac', '-b:a', '16k', '-movflags', '+faststart', file]);
   await writeFile(join(folder, 'movie.nfo'), '<movie><title>' + title + '</title><year>2026</year><lockdata>true</lockdata></movie>');
+  assert.ok(process.env.SOURCE_SERIES, 'Expected a separate directory for the series library');
+  await makeSeriesFixture(process.env.SOURCE_SERIES, file);
   const mkvFolder = join(media, mkvTitle + ' (2026)');
   await mkdir(mkvFolder);
   const mkv = join(mkvFolder, mkvTitle + ' (2026).mkv');
@@ -108,6 +111,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
     LibraryOptions: { PathInfos: [{ Path: process.env.SOURCE_SERVER_MUSIC ?? '/music' }], EnableRealtimeMonitor: false, EnableInternetProviders: false,
       TypeOptions: ['MusicArtist', 'MusicAlbum', 'Audio'].map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) },
   });
+  await admin('Library/VirtualFolders?name=Series&collectionType=tvshows&refreshLibrary=false', 'POST',
+    seriesOptions(process.env.SOURCE_SERVER_SERIES ?? '/series'));
   // The folder creation enum calls this "homevideos", even on servers
   // that also recognize "photos" as a collection type when reading.
   await admin('Library/VirtualFolders?name=Pictures&collectionType=homevideos&refreshLibrary=false', 'POST', {
@@ -200,6 +205,10 @@ test('upstream source plays real media and persists per-account sessions', { tim
     const cases = {
       album: { Ids: album.Id }, albumChildren: { ParentId: album.Id },
       typedAlbum: { ParentId: folder.Id, Recursive: 'true', IncludeItemTypes: 'MusicAlbum' },
+      typedNotFolder: { ParentId: folder.Id, Recursive: 'true', IncludeItemTypes: 'MusicAlbum', IsFolder: 'false' },
+      typedPage: { ParentId: folder.Id, Recursive: 'true', IncludeItemTypes: 'MusicAlbum', Limit: '1', StartIndex: '1' },
+      reverse: { Ids: [indexed.Id, songs[1].id, album.Id].join(',') },
+      scoped: { ParentId: folder.Id, Recursive: 'true', IsFolder: 'false' },
       folder: { Ids: folder.Id }, mixed: { Ids: [songs[1].id, album.Id, indexed.Id].join(',') },
       direct: { Ids: [songs[1].id, songs[0].id].join(',') },
     };
@@ -207,11 +216,15 @@ test('upstream source plays real media and persists per-account sessions', { tim
       const { Items, TotalRecordCount } = await query({ ...parameters, ProjectToMedia: 'true' });
       const describe = row => songs.findIndex(song => song.id === row.Id);
       child.diagnostic(JSON.stringify({ scenario, types: Items.map(row => row.Type), tracks: Items.map(describe), count: TotalRecordCount }));
-      if (scenario === 'direct' || scenario === 'albumChildren') {
+      if (['album', 'direct', 'albumChildren', 'typedAlbum'].includes(scenario)) {
         assert.deepEqual(Items.map(row => row.Id).sort(), songs.map(row => row.id).sort());
       }
     }
   });
+  await t.test('watched state advances the viewer to the next scanned episode', child =>
+    verifySeries(child, { catalog: reader, setPlayed: reader.setPlayed, eventually,
+      projection: kind === 'emby' ? async params => (await admin('Users/' + login.User.Id + '/Items?' +
+        new URLSearchParams({ ...params, ProjectToMedia: 'true' }))).json() : undefined }));
   await t.test('the photo album serves decoded stills across pages without its video', child =>
     verifyPhotos(child, { catalog: reader, origin: root.origin, kind, eventually,
       query: async path => (await admin(path)).json() }));

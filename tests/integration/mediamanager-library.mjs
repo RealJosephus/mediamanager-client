@@ -19,6 +19,7 @@ import { verifyCollections } from './collections.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import { makePhotoFixture, verifyPhotos } from './photos.mjs';
+import { makeSeriesFixture, seriesOptions, verifySeries } from './series.mjs';
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
 import { nativeDirectVideoProfiles } from '../../apps/tauri/playback/library-profiles.ts';
 
@@ -103,6 +104,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       '[CHAPTER]', 'TIMEBASE=1/1', 'START=30', 'END=60', 'title=Finale'].join('\n'),
   });
   await writeFile(join(dir, 'movie.nfo'), '<movie><title>Library playback</title><year>2026</year><plot>A library integration fixture.</plot></movie>');
+  const series = join(root, 'series');
+  await makeSeriesFixture(series, filename);
   const mkvTitle = 'Container playback', mkvDir = join(media, mkvTitle + ' (2026)');
   await mkdir(mkvDir);
   const mkvFile = join(mkvDir, mkvTitle + ' (2026).mkv');
@@ -162,7 +165,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   } }));
   const storageConfiguration = await writeLocalFixtureStorage(join(root, 'storage.json'), media);
   const storage = JSON.parse(await readFile(storageConfiguration, 'utf8'));
-  for (const [id, folder] of [['music-fixture', music], ['spoken-fixture', spoken], ['photo-fixture', photos]]) {
+  for (const [id, folder] of [['music-fixture', music], ['spoken-fixture', spoken], ['photo-fixture', photos], ['series-fixture', series]]) {
     storage.instances.push({ id, type: 'local', config: { root: folder, writable: true } });
     storage.mounts.push({ path: '/' + id, instanceId: id, root: '/', capabilities: {} });
     storage.prefixes.push({ ...storage.prefixes[0], identityRoot: folder, accessRoot: '/' + id });
@@ -212,6 +215,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   await provision('/Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=false', {
     LibraryOptions: { PathInfos: [{ Path: music }], EnableRealtimeMonitor: false, EnableInternetProviders: false },
   });
+  await provision('/Library/VirtualFolders?name=Series&collectionType=tvshows&refreshLibrary=false', seriesOptions(series));
   await provision('/Library/VirtualFolders?name=Reading&collectionType=books&refreshLibrary=false', {
     LibraryOptions: { PathInfos: [{ Path: spoken }], EnableRealtimeMonitor: false, EnableInternetProviders: false },
   });
@@ -279,6 +283,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     });
     await t.test('an indexed FLAC can switch to a real timed MP3 stream and return to the same edition', child =>
       verifyMusicQuality(child, { catalog, file: songFile, origin: new URL(address).origin, kind: 'mediamanager' }));
+    await t.test('watched state advances the viewer to the next scanned episode', child =>
+      verifySeries(child, { catalog, setPlayed: catalog.presentation.setPlayed }));
     await t.test('the photo album serves decoded stills across pages without its video', child =>
       verifyPhotos(child, { catalog, origin: new URL(address).origin, kind: 'mediamanager',
         async query(path) {
