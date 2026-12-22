@@ -8,6 +8,7 @@ import { metadataRefresh } from './metadata-refresh.mjs';
 import { imageEditor } from './metadata-images.mjs';
 import { subtitleEditor } from './metadata-subtitles.mjs';
 import { lyricEditor } from './metadata-lyrics.mjs';
+import { identificationEditor } from './metadata-identification.mjs';
 
 /** @typedef {import('./media-browser-admin.mjs').AdminState} AdminState */
 /** @typedef {import('./media-browser-admin.mjs').AdminRequest} Request */
@@ -40,6 +41,7 @@ export function metadataEditor(tr, request, options) {
   const images = imageEditor(tr, request, authorize, linked, reviewConfiguration);
   const subtitles = subtitleEditor(tr, request, () => authorize(options.subtitleOnly), linked, reviewConfiguration, options.subtitleOnly);
   const lyrics = linked || options.subtitleOnly ? undefined : lyricEditor(tr, request, authorize, reviewConfiguration);
+  const identify = options.subtitleOnly ? undefined : identificationEditor(tr, request, authorize, linked, reviewConfiguration);
 
   /** @param {string} page */
   async function open(page) {
@@ -67,7 +69,8 @@ export function metadataEditor(tr, request, options) {
     form.schema.sections.push(refresh.section);
     /** @type {AdminState} */
     const state = { schema: form.schema, values: { ...form.values, ...refresh.values }, editableFields: form.editableFields,
-      pages: [images.link(id), ...subtitles.links(item), ...(lyrics?.links(item) ?? [])], actionDraftKeys: refresh.actionDraftKeys,
+      pages: [images.link(id), ...subtitles.links(item), ...(lyrics?.links(item) ?? []), ...(identify?.links(item) ?? [])],
+      actionDraftKeys: refresh.actionDraftKeys,
       baselineSnapshot: { page, type: item.Type, profile, fields: form.baseline,
         tag: review?.revisionTag ?? item.Etag ?? item.ETag } };
     return { state, target, review, form, refresh };
@@ -75,6 +78,13 @@ export function metadataEditor(tr, request, options) {
 
   /** @param {string} page */
   async function load(page) {
+    if (identify?.owns(page)) {
+      images.reset();
+      lyrics?.reset();
+      subtitles.reset();
+      return identify.load(page);
+    }
+    identify?.reset();
     if (lyrics?.owns(page)) {
       images.reset();
       subtitles.reset();
@@ -106,6 +116,7 @@ export function metadataEditor(tr, request, options) {
   /** @param {string} page @param {string} id @param {Readonly<Record<string, unknown>>} values
    * @param {AdminState['baselineSnapshot']} baseline @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
   async function act(page, id, values, baseline) {
+    if (identify?.owns(page)) return identify.act(id, values, baseline);
     if (lyrics?.owns(page)) return lyrics.act(id, values, baseline);
     if (images.owns(page)) return images.act(id, values, baseline);
     if (subtitles.owns(page)) return subtitles.act(id, values, baseline);
@@ -122,5 +133,10 @@ export function metadataEditor(tr, request, options) {
     return { outcome: 'completed', message: tr('Refresh queued. Reload the item after the server finishes.') };
   }
 
-  return { owns, load, save, act, readImage: images.read };
+  /** @param {AdminState['baselineSnapshot']} baseline @param {string} field */
+  function readImage(baseline, field) {
+    return typeof baseline.page === 'string' && identify?.owns(baseline.page)
+      ? identify.read(baseline, field) : images.read(baseline, field);
+  }
+  return { owns, load, save, act, readImage };
 }

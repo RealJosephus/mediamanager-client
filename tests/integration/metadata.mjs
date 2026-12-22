@@ -1,7 +1,78 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
+
+export async function verifyIdentification(t, account, id, server) {
+  const page = 'metadata:identify:' + id;
+  const main = await account.loadAdminState('metadata:' + id, 'form');
+  assert.ok(main.pages.some(row => row.value === page));
+  const open = async () => {
+    const state = await account.loadAdminState(page, 'form');
+    assert.ok(validateUiSchema(state.schema).valid);
+    const fields = state.schema.sections.flatMap(section => section.fields);
+    return {
+      field: key => fields.find(field => field.id === key),
+      async act(key, values = state.values) {
+        assert.ok(fields.some(field => field.id === key), key);
+        const result = await account.performAdminAction(key, values, state.baselineSnapshot);
+        assert.equal(result.outcome, 'completed');
+      },
+      values: state.values,
+    };
+  };
+  const form = await open();
+  assert.ok(form.field('lookupName') && form.field('lookupYear'));
+  await form.act('findMetadata', { ...form.values, lookupName: 'Observatory fixture without a catalog match', lookupYear: 2026 });
+  const empty = await open();
+  assert.ok(empty.field('emptyMatches') || empty.field('candidate0'));
+  if (!server) return;
+  const { runtime, root, read } = server;
+  const name = 'concert-identification', directory = join(root, name);
+  await mkdir(directory);
+  await writeFile(join(directory, 'package.json'), JSON.stringify({
+    name, version: '1.0.0', license: 'GPL-3.0-only', type: 'module',
+    mediamanager: { id: name, name: 'Concert Catalog', entry: 'index.js' },
+  }));
+  await writeFile(join(directory, 'index.js'), [
+    'export async function activate(context) {',
+    '  await context.register("metadata", { id: context.id, name: "Concert Catalog", providers: [{',
+    '    id: "concert-movie", name: "Concert Catalog", kind: "remote", itemTypes: ["Movie"],',
+    '    async search(lookup, { signal }) {',
+    '      signal.throwIfAborted();',
+    '      if (lookup.Name !== "Evening concert" || lookup.Year !== 2026) return [];',
+    '      return [{ Name: "Evening concert", ProductionYear: 2026, ProviderIds: { Imdb: "tt0000510" } }];',
+    '    },',
+    '    async getMetadata(lookup, { signal }) {',
+    '      signal.throwIfAborted();',
+    '      if (lookup.ProviderIds.Imdb !== "tt0000510") return { HasMetadata: false };',
+    '      return { HasMetadata: true, Item: { Type: "Movie", Name: "Evening concert", ProductionYear: 2026,',
+    '        ProviderIds: { Imdb: "tt0000510" }, Overview: "Recorded in the restored hall." } };',
+    '    },',
+    '  }] });',
+    '}',
+  ].join('\n'));
+  assert.equal((await runtime.plugins.install(directory)).status, 'active');
+  t.after(() => runtime.plugins.uninstall(name));
+  await empty.act('reviseLookup');
+  const update = await open();
+  await update.act('findMetadata', { ...update.values, lookupName: 'Evening concert', lookupYear: 2026 });
+  const result = await open();
+  assert.match(result.field('candidate0').label, /Concert Catalog/);
+  await result.act('selectMatch0');
+  const match = await open();
+  assert.notEqual((await read()).Name, 'Evening concert');
+  await match.act('applyMatch', { replaceImages: false });
+  const after = await read();
+  assert.equal(after.Name, 'Evening concert');
+  assert.equal(after.ProviderIds.Imdb, 'tt0000510');
+  assert.equal(after.Overview, 'Recorded in the restored hall.');
+  await runtime.plugins.setEnabled(name, false);
+  const refresh = await open();
+  await refresh.act('findMetadata', { ...refresh.values, lookupName: 'Evening concert', lookupYear: 2026 });
+  assert.ok((await open()).field('emptyMatches'));
+}
 
 export async function verifyMetadata(t, source, kind, id, read, inspectSaved) {
   const model = await source.presentation({ television: false });

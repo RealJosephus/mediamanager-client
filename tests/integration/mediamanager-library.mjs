@@ -16,7 +16,7 @@ import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
-import { verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
+import { verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
 import { verifyLyrics } from './lyrics.mjs';
 import { verifyArtwork } from './artwork.mjs';
@@ -1308,6 +1308,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
         storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'metadata'),
         async fetch(input, init) {
+          if (new URL(input).pathname === '/Items/RemoteSearch/Apply/' + mkv.id) {
+            assert.equal(init.method, 'POST');
+            assert.match(new Headers(init.headers).get('if-match'), /^"[0-9a-f]{64}"$/);
+          }
           if (new URL(input).pathname.startsWith('/Videos/' + movie.id + '/Subtitles') && ['POST', 'DELETE'].includes(init.method)) {
             const tag = new Headers(init.headers).get('if-match');
             assert.match(tag, /^"[0-9a-f]{64}"$/);
@@ -1380,6 +1384,14 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       });
       await child.test('timed lyrics round trip through a scanned track and an independent provider', scenario =>
         verifyLyrics(scenario, manager, { runtime, root }));
+      await child.test('an independent metadata provider identifies the selected film and refreshes the persistent record', scenario =>
+        verifyIdentification(scenario, manager, mkv.id, { runtime, root, read: async () => {
+          const response = await fetch(address + '/Users/' + user.Id + '/Items/' + mkv.id, {
+            headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
+          });
+          assert.equal(response.status, 200);
+          return response.json();
+        } }));
       const saved = await verifyMetadata(child, manager, 'mediamanager', movie.id, read, async () => {
         const nfo = await readFile(join(dir, 'movie.nfo'), 'utf8');
         assert.match(nfo, /<title>Ridge walk \(revised\)<\/title>/);

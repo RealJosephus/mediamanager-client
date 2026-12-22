@@ -13,7 +13,7 @@ import { imageTypes, dimensions, pageSize } from './artwork-fields.mjs';
 /** @typedef {Search & {url: string, preview: string, info: string}} Result */
 
 /** @param {unknown} value */
-function publicUrl(value) {
+export function publicUrl(value) {
   return typeof value === 'string' && /^https?:\/\//i.test(value) && validImagePreview(value) ? value : undefined;
 }
 

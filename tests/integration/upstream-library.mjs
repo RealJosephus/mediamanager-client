@@ -19,7 +19,7 @@ import { verifyUpstreamBooks } from './upstream-books.mjs';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
-import { verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
+import { verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
 import { subtitleSample, verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
 import { verifyLyrics } from './lyrics.mjs';
@@ -537,6 +537,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
         if (observations.length) scenario.diagnostic(JSON.stringify(await Promise.all(observations)));
       }
     });
+    await child.test('the official server supplies external identity fields and accepts the scoped movie search', scenario =>
+      verifyIdentification(scenario, account, indexed.Id));
     await child.test('edit and restore a movie, its external identity, locks and people', scenario =>
       verifyMetadata(scenario, account, kind, indexed.Id,
         async () => (await admin('Users/' + account.userId + '/Items/' + indexed.Id)).json()));
