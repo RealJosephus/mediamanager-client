@@ -98,6 +98,11 @@ const prepared = requests.filter(r => r.path.endsWith('/PlaybackInfo') && ['Hill
 assert.deepEqual(prepared.map(r => [r.item, r.source, r.position]), [
   ['Hillside', 'e1'.repeat(16), 0], ['Sunset', 'e2'.repeat(16), 320_000_000],
 ]);
+for (const [index, play] of prepared.entries()) {
+  const history = requests.findIndex(r => r.method === 'GET' && r.edition === play.source && r.position === play.position);
+  assert.ok(history > requests.indexOf(index ? opening.at(-1) : programme[1]) && history < requests.indexOf(play),
+    'Read the selected edition history before negotiating ' + play.item);
+}
 assert.deepEqual([opening[0].session, closing[0].session], ['a1'.repeat(16), 'a2'.repeat(16)]);
 assert.ok(requests.indexOf(programme[1]) < requests.indexOf(prepared[0]));
 assert.ok(requests.indexOf(opening.at(-1)) < requests.indexOf(prepared[1]));

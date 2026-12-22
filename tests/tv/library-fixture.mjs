@@ -26,7 +26,7 @@ const shorts = ['Hillside', 'Sunset'].map((Name, index) => {
   return { Id, Name, MediaSourceId, Type: 'Movie', RunTimeTicks: 600_000_000,
     MediaSources: [{ Id: MediaSourceId, Container: 'mkv', SupportsDirectPlay: true, RunTimeTicks: 600_000_000,
       MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'ffv1' }, { Type: 'Audio', Index: 1, Codec: 'flac' }] }],
-    UserData: { Played: false, PlaybackPositionTicks: index ? 320_000_000 : 0 } };
+    UserData: { Played: false, PlaybackPositionTicks: index ? 0 : 320_000_000 } };
 });
 let collected = false;
 const books = await readerFixture(join(media, 'books'), userId, token);
@@ -209,6 +209,13 @@ const server = createServer(async (req, res) => {
   }
   for (const short of shorts) {
     if (path === 'Users/' + userId + '/Items/' + short.Id) { record({ item: short.Name }); return json(200, short); }
+    if (path === 'Users/' + userId + '/Items/' + short.MediaSourceId) {
+      // The selected edition has its own item and history. Give the
+      // primary item the opposite progress to catch cross-edition reuse.
+      const position = short === shorts[0] ? 0 : 320_000_000;
+      record({ edition: short.MediaSourceId, position });
+      return json(200, { ...short, Id: short.MediaSourceId, UserData: { Played: false, PlaybackPositionTicks: position } });
+    }
     if (path === 'Items/' + short.Id + '/PlaybackInfo') {
       if (!body?.EnableDirectPlay || body.MediaSourceId !== short.MediaSourceId) return json(400, {});
       const session = sessions.get(short.Id);
