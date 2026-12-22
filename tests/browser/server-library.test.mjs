@@ -119,6 +119,21 @@ test('previews indexed library video with one bounded Range and leaves the pause
   const movie = { Id: id, Type: 'Movie', Name: 'Cue colors', RunTimeTicks: duration * 1e7 };
   const probes = [], mediaReads = [];
   let stall, changed, sessions = 0, withSheet = false, sheets = 0;
+  const redirects = [], atServer = [], atStorage = [];
+  let denyCors = false;
+  const storage = await listen(t, createServer((req, res) => {
+    const range = /^bytes=(\d+)-(\d*)$/u.exec(req.headers.range ?? '');
+    const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || bytes.length - 1), bytes.length - 1);
+    atStorage.push({ path: req.url, method: req.method, start, end, denied: denyCors,
+      leaked: Boolean(req.headers.authorization || req.headers.cookie || req.headers.referer || req.url.includes(token)) });
+    if (!denyCors) res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range, ETag');
+    res.setHeader('Cache-Control', 'no-store');
+    if (range) res.setHeader('Content-Range', 'bytes ' + start + '-' + end + '/' + bytes.length);
+    res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/x-matroska', 'Accept-Ranges': 'bytes',
+      'Content-Length': end + 1 - start, ETag: '"original"' });
+    res.end(req.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
+  }));
   const png = new PNG({ width: 160, height: 90 });
   png.data.fill(255);
   const sheet = PNG.sync.write(png);
@@ -134,6 +149,12 @@ test('previews indexed library video with one bounded Range and leaves the pause
       const range = /^bytes=(\d+)-(\d*)$/u.exec(req.headers.range ?? '');
       const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || bytes.length - 1), bytes.length - 1);
       mediaReads.push([req.method, start, end]);
+      if (withSheet && url.searchParams.get('streamDelivery') === 'auto') {
+        const path = '/short-lived/' + (redirects.length + 1);
+        redirects.push(path);
+        return res.writeHead(302, { Location: storage + path, 'Cache-Control': 'private, no-store' }).end();
+      }
+      if (withSheet && url.searchParams.get('streamDelivery') === 'server') atServer.push({ start, end });
       const probe = cueTimes.has(start) && range?.[2] && end - start + 1 <= 512 * 1024;
       if (req.method === 'GET') res.setHeader('ETag', probe && changed ? '"replacement"' : '"original"');
       if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${bytes.length}`);
@@ -293,6 +314,24 @@ test('previews indexed library video with one bounded Range and leaves the pause
   await page.waitForTimeout(600);
   assert.equal(sheets, 1);
   assert.equal(probes.length, 6);
+  // The provider independently refreshes each redirect. The new origin stops
+  // allowing cross-origin GETs after the first frames and index have arrived.
+  assert.ok(atStorage.some(row => row.method === 'HEAD'));
+  assert.ok(atStorage.some(row => row.method === 'GET'));
+  assert.deepEqual(atServer, []);
+  const previousSession = sessions;
+  const presenter = await video.elementHandle();
+  denyCors = true;
+  const bounds = await slider.boundingBox();
+  await slider.click({ position: { x: bounds.width * .72, y: bounds.height / 2 } });
+  await page.waitForFunction(v => v.currentTime > 120 && v.paused && !v.seeking && v.readyState >= 2, presenter);
+  assert.ok(await presenter.evaluate(v => v.isConnected));
+  assert.equal(sessions, previousSession);
+  assert.ok(atServer.some(row => row.start > 0 && atStorage.some(other =>
+    other.denied && other.start === row.start && other.end === row.end)));
+  assert.equal(atStorage.some(row => row.leaked), false);
+  assert.equal(new Set(atStorage.map(row => row.path)).size, atStorage.length);
+  assert.ok(atStorage.every(row => redirects.includes(row.path)));
   await stop.click();
 
   // A WebView can play native files but have no Web Audio for decoded FLAC.

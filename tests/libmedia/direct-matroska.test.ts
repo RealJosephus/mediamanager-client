@@ -126,6 +126,111 @@ test('indexed playback pins the first GET validators without another size probe 
   assert.equal(ranges.length, changed.length, 'only the initial seekability check goes to the generic input');
 });
 
+test('a rotated redirect resumes the missing suffix and shares the validated route with audio and previews', async t => {
+  const { Input } = network();
+  const backup = url + '?server';
+  let switched = 0;
+  const calls: [string, number][] = [];
+  const source = await openDirectMatroska(url, Input, t.signal, async (entry, options) => {
+    const headers = new Headers(options?.headers);
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/u.exec(headers.get('Range')!)!;
+    const start = Number(from), end = Number(to);
+    calls.push([String(entry), start]);
+    assert.deepEqual([...headers.keys()], ['range']);
+    assert.equal(options?.credentials, 'omit');
+    assert.equal(options?.referrerPolicy, 'no-referrer');
+    assert.equal(options?.cache, 'no-store');
+    if (entry === url && start) throw TypeError('Cross-origin redirect denied');
+    const limit = Math.min(end, start + 15);
+    const body = new Uint8Array(entry === url ? 8 : limit + 1 - start).fill(start % 251);
+    return new Response(body, { status: 206, headers: {
+      'Content-Range': 'bytes ' + start + '-' + limit + '/' + length, ETag: '"cut"',
+    } });
+  }, { url: backup, selected: () => { switched++; } });
+  assert.ok(source?.previewRange);
+  const a = source.createLoader(class {}), b = source.createLoader(class {}), sample = new Uint8Array(8);
+  assert.equal(await a.read(sample), 8);
+  await assert.rejects(source.previewRange(5 * MiB, 5 * MiB + 15, t.signal), /denied/);
+  assert.equal(switched, 0);
+  assert.equal(await a.read(sample), 8);
+  assert.deepEqual(sample, new Uint8Array(8).fill(8));
+  assert.equal(switched, 1);
+  await b.seek(BigInt(8 * MiB));
+  assert.equal(await b.read(sample), 8);
+  assert.equal(sample[0], (8 * MiB) % 251);
+  assert.equal((await source.previewRange(6 * MiB, 6 * MiB + 15, t.signal)).bytes.length, 16);
+  assert.deepEqual(calls, [[url, 0], [url, 5 * MiB], [backup, 8], [backup, 8 * MiB], [backup, 6 * MiB]]);
+  assert.equal(switched, 1);
+  source.close();
+});
+
+test('a seek abandons a pending fallback body and keeps the original playback route', { timeout: 5000 }, async t => {
+  const { Input } = network(), backup = url + '?server';
+  const fallbackStarted = Promise.withResolvers<void>();
+  let switched = false, cancelled = false;
+  const calls: [string, number][] = [];
+  const source = await openDirectMatroska(url, Input, t.signal, async (entry, options) => {
+    const start = Number(/^bytes=(\d+)-/u.exec(new Headers(options?.headers).get('Range')!)![1]);
+    calls.push([String(entry), start]);
+    if (entry === url && start === 10 * MiB) throw TypeError('Cross-origin redirect denied');
+    const body = entry === url ? new Uint8Array(8) : new ReadableStream<Uint8Array>({
+      pull() { fallbackStarted.resolve(); },
+      cancel() { cancelled = true; },
+    });
+    return new Response(body, { status: 206, headers: {
+      'Content-Range': 'bytes ' + start + '-' + (start + 7) + '/' + length, ETag: '"cut"',
+    } });
+  }, { url: backup, selected: () => { switched = true; } });
+  assert.ok(source);
+  const decoder = source.createLoader(class {}), sample = new Uint8Array(8);
+  assert.equal(await decoder.read(sample), 8);
+  await decoder.seek(BigInt(10 * MiB));
+  const pending = decoder.read(sample);
+  await fallbackStarted.promise;
+  await decoder.seek(BigInt(20 * MiB));
+  assert.ok(await pending < 0);
+  assert.equal(await decoder.read(sample), 8);
+  assert.equal(switched, false);
+  assert.equal(cancelled, true);
+  assert.deepEqual(calls, [[url, 0], [url, 10 * MiB], [backup, 10 * MiB], [url, 20 * MiB]]);
+  source.close();
+});
+
+test('authorization failures and changed fallback bytes cannot silently reroute a movie', async t => {
+  const backup = url + '?server';
+  for (const problem of [401, 403, 429, 'size', 'etag', 'layout', 'range', 'length', 'missing']) {
+    const { Input } = network();
+    let switched = false;
+    const calls: string[] = [];
+    const source = await openDirectMatroska(url, Input, t.signal, async (entry, options) => {
+      const start = Number(/^bytes=(\d+)-/u.exec(new Headers(options?.headers).get('Range')!)![1]);
+      calls.push(String(entry));
+      if (start && entry === url) {
+        if (typeof problem === 'number') return new Response(null, { status: problem });
+        throw TypeError('Cross-origin redirect denied');
+      }
+      const fail = entry === backup;
+      const size = fail && problem === 'size' ? length + 1 : length;
+      const headers = new Headers({
+        'Content-Range': 'bytes ' + (fail && problem === 'range' ? start + 1 : start) + '-' + (start + 7) + '/' + size,
+        'Content-Length': fail && problem === 'length' ? '7' : '8',
+        ETag: fail && problem === 'etag' ? '"other"' : '"cut"',
+      });
+      if (fail && problem === 'layout') headers.set('X-Stream-Window-Layout', 'sparse');
+      if (fail && problem === 'missing') headers.delete('Content-Range');
+      return new Response(new Uint8Array(8), { status: 206, headers });
+    }, { url: backup, selected: () => { switched = true; } });
+    assert.ok(source);
+    const decoder = source.createLoader(class {}), sample = new Uint8Array(8);
+    assert.equal(await decoder.read(sample), 8);
+    await decoder.seek(BigInt(10 * MiB));
+    assert.ok(await decoder.read(sample) < 0);
+    assert.equal(switched, false);
+    assert.deepEqual(calls, typeof problem === 'number' ? [url, url] : [url, url, backup]);
+    source.close();
+  }
+});
+
 test('a capped window and an interrupted transfer resume at the next byte and invalidate stale cues', async t => {
   const { Input } = network();
   const starts: number[] = [];

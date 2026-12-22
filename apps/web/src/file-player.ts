@@ -16,7 +16,7 @@ import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-medi
 import { decodedPcmOutput, playerAudioTracks, waitForMedia, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 import { openMatroskaWindows, type SeekableMatroskaInput } from '@mediamanager/libmedia-custom/cluster-window';
-import { openDirectMatroska, type FetchInputConstructor } from '@mediamanager/libmedia-custom/direct-matroska';
+import { openDirectMatroska, type DirectRangeFallback, type FetchInputConstructor } from '@mediamanager/libmedia-custom/direct-matroska';
 import type { MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { PlaybackStatistics } from './playback-statistics';
 import { bufferedAhead, engineNavigation } from './engine-navigation';
@@ -338,9 +338,12 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
       software: movie.localRecovery === 'software',
       extension: split?.extension ?? movie.extension ?? movie.contentType?.match(/^video\/(mp4|webm|ogg)\b/i)?.[1],
       protectedContent: movie.protectedContent,
-      cuePreviewUrl: !split && !movie.protectedContent && !movie.isLive && !movie.hasTimelinePreview && !movie.isHls && movie.playMethod === 'DirectPlay' && movie.extension === 'mkv'
-        && typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function'
-        ? input : undefined,
+      cuePreviews: !split && !movie.protectedContent && !movie.isLive && !movie.hasTimelinePreview && !movie.isHls && movie.playMethod === 'DirectPlay' && movie.extension === 'mkv'
+        && typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function',
+      rangeFallback: !filtered && !split && !files?.length && movie.fallbackUrl && input !== movie.fallbackUrl
+        ? { url: movie.fallbackUrl, selected() {
+            streamStripStats = { deliveryMode: 'server', fallbackReason: 'Preferred stream route unavailable during a range read' };
+          } } : undefined,
       libraryAudio: split ? [{ file: { directoryKey: '.', pathKey: 'audio', input }, ext: movie.extension,
         tracks: movie.audioTracks! }] : files?.length ? [
         ...(movie.audioIndices.length ? [{ file: { directoryKey: '.', pathKey: 'video', input }, ext: movie.extension,
@@ -402,7 +405,8 @@ interface MediaInput {
   protectedContent?: boolean;
   groupTransport?: PresentationTransport;
   startPaused?: boolean;
-  cuePreviewUrl?: string;
+  cuePreviews?: boolean;
+  rangeFallback?: DirectRangeFallback;
   isLive?: boolean;
   input: File | string; title: string; startTime?: number; extension?: string; audioTrackCount?: number; audioIndex?: number;
   isHls?: boolean; playMethod?: 'DirectPlay' | 'DirectStream' | 'Transcode';
@@ -433,7 +437,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     const index = player.getStreams().find(stream => stream.id === selected)?.matroskaPreview;
     if (!index) return;
     if (file && file.size === index.fileSize) return { file, index, signal, bufferedCue: player.bufferedCue.bind(player) };
-    if (media.cuePreviewUrl) return { url: media.cuePreviewUrl, index, signal,
+    if (media.cuePreviews) return { index, signal,
       trackClock: media.cluster?.trackClock,
       bufferedRange: media.cluster?.bufferedRange ?? direct?.bufferedRange,
       previewRange: media.cluster?.previewRange ?? direct?.previewRange,
@@ -443,7 +447,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   const decoderInput = (Engine: EngineConstructor) => Engine.IOLoader?.CustomIOLoader
     ? (media.cluster ?? direct)?.createLoader(Engine.IOLoader.CustomIOLoader) ?? input : input;
   const file = typeof input === 'string' ? undefined : input;
-  const collectCues = Boolean(media.cuePreviewUrl || file && matroska) && typeof VideoDecoder === 'function';
+  const collectCues = Boolean(media.cuePreviews || file && matroska) && typeof VideoDecoder === 'function';
   const format = media.isHls || media.extension === 'm3u8' ? 'HLS' : media.extension === 'mpd' ? 'DASH'
     : media.extension?.toUpperCase() ?? 'AV';
   const serverPipeline = media.playMethod === 'DirectStream' ? t('player:serverDirectStream', { format })
@@ -588,7 +592,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
           !software && !media.isLive && !media.protectedContent && !adaptive && !failure && !retryMuxed &&
           Engine.IOLoader?.CustomIOLoader && Engine.IOLoader.FetchIOLoader) {
           direct = await openDirectMatroska(input, Engine.IOLoader.FetchIOLoader, signal,
-            media.cuePreviewUrl ? fetch : undefined).catch(() => undefined);
+            media.cuePreviews || media.rangeFallback ? fetch : undefined, media.rangeFallback).catch(() => undefined);
           signal.throwIfAborted();
         }
         const { host, player } = await loadPlayer(Engine, failure === undefined ? undefined : () => false);

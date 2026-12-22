@@ -12,13 +12,22 @@ function identity(headers: Headers) {
 
 class InvalidRange extends Error {}
 
+export interface DirectRangeFallback {
+  url: string;
+  selected(): void;
+}
+
 /** Share the actual representation observed by the main cursors with the
  * preview reader. HEAD may have no validators, or describe a redirect. */
-export function directRanges(url: string, size: number, fetcher: typeof fetch, owner: AbortSignal) {
-  let version: ReturnType<typeof identity>, blocked = false;
-  function observe(response: Response) {
+export function directRanges(url: string, size: number, fetcher: typeof fetch, owner: AbortSignal, fallback?: DirectRangeFallback) {
+  // Keep the source-issued entry point, never a response's temporary redirect.
+  let active = url;
+  let version: ReturnType<typeof identity>, blocked = false, ambiguous = false;
+  function observe(response: Response, switching: boolean) {
     const current = identity(response.headers);
-    if (!current) { blocked = true; return; }
+    if (switching && (ambiguous || !current || (version && (version.etag !== current.etag || version.modified !== current.modified))))
+      throw new InvalidRange('Matroska fallback representation changed');
+    if (!current) { blocked = ambiguous = true; return; }
     if (version && (version.etag !== current.etag || version.modified !== current.modified)) {
       blocked = true;
       if ((version.etag && current.etag && version.etag !== current.etag) ||
@@ -28,18 +37,19 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     }
     version ??= current;
   }
-  function request(start: number, end: number, signal: AbortSignal, preview = false) {
+  function request(entry: string, start: number, end: number, signal: AbortSignal, preview = false) {
     signal.throwIfAborted();
-    return fetcher(url, {
+    return fetcher(entry, {
       headers: { Range: 'bytes=' + start + '-' + end }, credentials: 'omit', referrerPolicy: 'no-referrer', signal,
-      ...(preview && { cache: 'no-store', redirect: 'error' }),
+      ...(fallback || preview ? { cache: 'no-store' } : {}), ...(preview && { redirect: 'error' }),
     });
   }
 
   function stream(start: number, end: number) {
     const lifetime = new AbortController();
     const signal = AbortSignal.any([owner, lifetime.signal]);
-    let offset = start, retries = 0, responseEnd = end;
+    let offset = start, retries = 0, responseEnd = end, entry = active;
+    let preferFallback = false;
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let rest: Uint8Array | undefined;
     function discard() {
@@ -49,12 +59,16 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     }
     function stop() { lifetime.abort(); discard(); }
     async function open() {
-      const response = await request(offset, end, signal);
+      entry = preferFallback && fallback ? fallback.url : active;
+      const response = await request(entry, offset, end, signal);
+      const switching = entry === fallback?.url || entry !== active;
       const raw = response.headers.get('Content-Range');
       const unknownSize = raw?.endsWith('/*');
       const range = parseContentRange(unknownSize ? raw!.slice(0, -1) + size : raw);
       const whole = offset === 0 && response.status === 200;
-      if (signal.aborted || !response.body || !whole && (response.status !== 206 ||
+      const length = response.headers.get('Content-Length');
+      const malformed = !range || unknownSize || length !== null && (!/^\d+$/u.test(length) || Number(length) !== range.end + 1 - offset);
+      if (signal.aborted || !response.body || switching && (whole || malformed) || !whole && (response.status !== 206 ||
           raw !== null && (!range || range.start !== offset || range.end > end || range.size !== size))) {
         void response.body?.cancel().catch(() => undefined);
         signal.throwIfAborted();
@@ -65,7 +79,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
       if (!range || whole || unknownSize) blocked = true;
       responseEnd = whole ? size - 1 : range?.end ?? end;
       reader = response.body.getReader();
-      observe(response);
+      observe(response, switching);
     }
     async function read(output: Uint8Array) {
       signal.throwIfAborted();
@@ -84,10 +98,23 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
           }
           if (chunk.value.byteLength > responseEnd + 1 - offset) throw new InvalidRange('Oversized Matroska range');
           rest = chunk.value.subarray(0, end + 1 - offset);
+          // A cancelled seek cannot retire the preferred route for the
+          // remaining cursors. Commit after receiving validated media bytes.
+          if (rest.length && fallback && entry === fallback.url && active !== entry) {
+            active = entry;
+            fallback.selected();
+          }
         } catch (reason) {
           discard();
           signal.throwIfAborted();
-          if (reason instanceof InvalidRange || ++retries > 3) throw reason;
+          if (reason instanceof InvalidRange) throw reason;
+          // A redirect may allow HEAD but block GET, or lose CORS after a
+          // signed URL rotates. Resume the missing suffix without a new seek.
+          if (fallback && entry !== fallback.url) {
+            preferFallback = true;
+            continue;
+          }
+          if (++retries > 3) throw reason;
           // Retry only transport interruptions and resume at delivered bytes.
           // An abort during backoff cannot reopen an abandoned cursor.
           await new Promise<void>((resolve, reject) => {
@@ -112,7 +139,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     signal.throwIfAborted();
     if (blocked || !version || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 ||
         end < start || end >= size || end - start >= 512 * 1024) throw Error('Unavailable preview range');
-    const response = await request(start, end, signal, true);
+    const response = await request(active, start, end, signal, true);
     const current = identity(response.headers);
     if (blocked || !current || version.etag !== current.etag || version.modified !== current.modified) {
       blocked = true;

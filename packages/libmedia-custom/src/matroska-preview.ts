@@ -1,4 +1,3 @@
-import { readMatroskaRange } from './cluster-window.ts';
 import { createCuesThumbnailScheduler, matroskaCuePacket, type MatroskaCueEntry, type TrackClock } from './matroska-cues.ts';
 
 export interface MatroskaPreviewIndex {
@@ -17,7 +16,8 @@ export type MatroskaPreviewSource = {
   previewRange?(start: number, end: number, signal: AbortSignal): Promise<{ status: number; bytes: Uint8Array<ArrayBuffer> }>;
   bufferedCue(seconds: number, clusterOffset: number, length: number):
     Promise<{ packet: Uint8Array<ArrayBuffer> } | { cluster: Uint8Array<ArrayBuffer> } | 'buffered' | undefined>;
-} & ({ file: File; url?: never } | { file?: never; url: string });
+  file?: File;
+};
 
 function localCluster(file: File, start: number, end: number, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -72,18 +72,10 @@ export function watchMatroskaPreviews(source: MatroskaPreviewSource, isBuffered:
   const { index } = source;
   const clock = source.trackClock?.(index.trackNumber);
   let supported: Promise<boolean> | undefined;
-  async function readRange(start: number, end: number, signal: AbortSignal) {
-    if (source.file) throw new Error('Local previews do not use the network');
-    if (source.previewRange) return source.previewRange(start, end, signal);
-    const response = await fetch(source.url, {
-      headers: { Range: 'bytes=' + start + '-' + end },
-      credentials: 'omit', referrerPolicy: 'no-referrer', signal,
-    });
-    const { bytes } = await readMatroskaRange(response, start, end, { size: index.fileSize });
-    return { status: response.status, bytes };
-  }
   const scheduler = createCuesThumbnailScheduler<string>({
-    cues: index.cues, fileSize: index.fileSize, isBuffered: source.file ? () => true : isBuffered,
+    // Generic decoder inputs expose buffered packets but no verified
+    // representation. Only the movie's own range reader may issue a probe.
+    cues: index.cues, fileSize: index.fileSize, isBuffered: source.file || !source.previewRange ? () => true : isBuffered,
     async readBuffered(range, signal) {
       supported ??= VideoDecoder.isConfigSupported(index.config).then(result => result.supported === true, () => false);
       if (!await supported || signal.aborted) return null;
@@ -104,7 +96,8 @@ export function watchMatroskaPreviews(source: MatroskaPreviewSource, isBuffered:
     },
     async fetchRange(range, signal) {
       const { start, end } = range;
-      const { status, bytes } = await readRange(start, end, signal);
+      if (source.file || !source.previewRange) throw Error('Unavailable preview range');
+      const { status, bytes } = await source.previewRange(start, end, signal);
       signal.throwIfAborted();
       const packet = matroskaCuePacket(bytes, range, index.trackNumber, index.timestampScaleNs, clock);
       const frame = packet ? await decodeKeyframe(index.config, packet, range.timeSeconds, signal) : null;
