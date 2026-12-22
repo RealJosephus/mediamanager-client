@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 
-export async function verifyMetadata(t, source, kind, id, read) {
+export async function verifyMetadata(t, source, kind, id, read, inspectSaved) {
   const model = await source.presentation({ television: false });
   assert.equal(model.administrator, true);
   const detail = await source.details(id);
@@ -45,6 +45,7 @@ export async function verifyMetadata(t, source, kind, id, read) {
   assert.deepEqual(after.LockedFields.slice().sort(), ['Name', 'Tags']);
   assert.deepEqual(names(after.People), ['Jordan Archer', 'Riley Story']);
   assert.equal(after.People.find(row => row.Name === 'Riley Story').Role, 'Guide');
+  await inspectSaved?.();
   assert.equal(changed.values['provider:imdb'], edits['provider:imdb']);
   assert.equal(changed.values.title, edits.title);
   assert.deepEqual(names(changed.values.tags.map(row => row.name)), ['North', 'Ridge']);

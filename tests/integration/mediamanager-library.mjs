@@ -166,6 +166,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   } }));
   const storageConfiguration = await writeLocalFixtureStorage(join(root, 'storage.json'), media);
   const storage = JSON.parse(await readFile(storageConfiguration, 'utf8'));
+  // The movie already has a local NFO. Keep the other libraries read-only.
+  storage.mounts.find(mount => mount.instanceId === 'media-fixture').capabilities = {
+    create: true, replace: true, delete: true, rename: true, atomicReplace: true,
+  };
   for (const [id, folder] of [['music-fixture', music], ['spoken-fixture', spoken], ['photo-fixture', photos], ['series-fixture', series]]) {
     storage.instances.push({ id, type: 'local', config: { root: folder, writable: true } });
     storage.mounts.push({ path: '/' + id, instanceId: id, root: '/', capabilities: {} });
@@ -1280,13 +1284,20 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         },
       });
       child.after(() => manager.signOut());
-      const saved = await verifyMetadata(child, manager, 'mediamanager', movie.id, read);
+      const saved = await verifyMetadata(child, manager, 'mediamanager', movie.id, read, async () => {
+        const nfo = await readFile(join(dir, 'movie.nfo'), 'utf8');
+        assert.match(nfo, /<title>Ridge walk \(revised\)<\/title>/);
+        assert.match(nfo, /Riley Story/);
+        assert.match(nfo, /Jordan Archer/);
+      });
       assert.equal(writes.length, 2);
+      assert.match(await readFile(join(dir, 'movie.nfo'), 'utf8'), /<title>Library playback<\/title>/);
       assert.notEqual(writes[0], writes[1]);
       race = true;
       await assert.rejects(manager.saveAdminState({ overview: 'Lost race' }, saved.baselineSnapshot), /configuration-changed/);
       assert.equal(writes.length, 3);
       assert.equal((await read()).Overview, 'Another editor saved first');
+      assert.match(await readFile(join(dir, 'movie.nfo'), 'utf8'), /Another editor saved first/);
       const page = (await manager.details(movie.id)).metadataPage;
       const current = await manager.loadAdminState(page);
       await grant(false);
