@@ -57,6 +57,20 @@ function source(ids?: Readonly<Record<string, number>>, version?: string, linked
     revoke() { elevated = false; }, change() { tag = '"two"'; }, hideTag() { malformed = true; } };
 }
 
+test('recursive upstream refreshes cannot replace the original images in a photo library', async () => {
+  for (const linked of [true, false]) for (const type of ['Photo', 'PhotoAlbum']) {
+    const editor = source(undefined, linked ? '4.9.1.0' : '10.11.11', linked);
+    editor.values.Type = type;
+    const state = await editor.loadAdminState(page);
+    const keys = state.schema.sections.flatMap(section => section.fields).map(field => field.id);
+    assert.ok(!keys.includes('refreshImages'));
+    const queue = (values: Record<string, unknown>) => editor.performAdminAction('queueRefresh', values, state.baselineSnapshot);
+    await assert.rejects(queue({ refreshMode: 'all', refreshImages: true }), /forbidden/);
+    await queue({ refreshMode: 'all' });
+    assert.equal(editor.refreshes[0]?.ReplaceAllImages, 'false');
+  }
+});
+
 test('localized metadata controls preserve provider keys, server labels and credit values', async () => {
   const editor = source(metadataLockIds);
   const state = await editor.loadAdminState(page, 'form', 'zh-CN');

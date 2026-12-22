@@ -22,8 +22,8 @@ export function dimensions(tr, row) {
     ? tr.number(row.Width) + ' × ' + tr.number(row.Height) : '';
 }
 
-/** @param {Translate} tr @param {Row[]} rows @param {number} start @param {string} title */
-export function artworkFields(tr, rows, start, title) {
+/** @param {Translate} tr @param {Row[]} rows @param {number} start @param {string} title @param {boolean} original */
+export function artworkFields(tr, rows, start, title, original = false) {
   /** @type {Map<string, LocalCommand>} */
   const commands = new Map();
   /** @type {Map<string, string>} */
@@ -35,7 +35,9 @@ export function artworkFields(tr, rows, start, title) {
   if (rows.some(row => row.ImageType === 'Screenshot')) types.set('Screenshot', 'Screenshot');
   for (const [type, message] of types) {
     const images = rows.filter(row => row.ImageType === type);
-    const group = tr(message), multiple = type === 'Backdrop';
+    const protectedPhoto = original && type === 'Primary';
+    if (protectedPhoto && !images.length) continue;
+    const group = protectedPhoto ? tr('Original photo') : tr(message), multiple = type === 'Backdrop';
     if (multiple) {
       images.sort((a, b) => a.ImageIndex - b.ImageIndex);
       if (images.some((row, i) => row.ImageIndex !== i)) throw new Error('response');
@@ -56,6 +58,7 @@ export function artworkFields(tr, rows, start, title) {
       const label = [name, dimensions(tr, row)].filter(Boolean).join(' · ');
       fields.push({ id: 'preview' + id, kind: 'image-preview', label });
       previews.set('preview' + id, target);
+      if (protectedPhoto) continue;
       if (multiple) {
         for (const next of [index - 1, index + 1]) {
           if (next < 0 || next >= images.length) continue;
@@ -72,11 +75,13 @@ export function artworkFields(tr, rows, start, title) {
       fields.push(action('laterImages', tr('Next images'), tr('Show the next images?')));
       commands.set('laterImages', { kind: 'browse', offset: end });
     }
-    const replace = !multiple && images.length > 0;
-    const upload = action('upload' + type, replace ? tr('Replace {image}', { image: group }) : tr('Upload {image}', { image: group }),
-      replace ? tr('Replace {image} for {title}?', { image: group, title }) : tr('Add {image} to {title}?', { image: group, title }));
-    fields.push({ ...upload, attachment: 'image' });
-    commands.set(upload.id, { kind: 'upload', target: type });
+    if (!protectedPhoto) {
+      const replace = !multiple && images.length > 0;
+      const upload = action('upload' + type, replace ? tr('Replace {image}', { image: group }) : tr('Upload {image}', { image: group }),
+        replace ? tr('Replace {image} for {title}?', { image: group, title }) : tr('Add {image} to {title}?', { image: group, title }));
+      fields.push({ ...upload, attachment: 'image' });
+      commands.set(upload.id, { kind: 'upload', target: type });
+    }
     sections.push({ id: 'images' + type, title: multiple ? group + ' · ' + tr.number(images.length) : group, fields });
   }
   return { sections, commands, previews, offset };

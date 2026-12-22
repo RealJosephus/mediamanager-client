@@ -63,6 +63,7 @@ export function metadataEditor(tr, request, options) {
     // both reads belong to the same snapshot before exposing any inputs.
     if (review) await (await review.write(path, { method: 'GET' })).arrayBuffer();
     const profile = { linked, lockIds: options.metadataLockIds, originalLanguage: !linked && (!!review || atLeast(version, '12.0')),
+      protectPhotos: !review && (item.Type === 'Photo' || item.Type === 'PhotoAlbum'),
       requireLists: !linked && !review && !atLeast(version, '12.0'),
       previews: ['Video', 'Movie', 'Series', 'Season', 'Episode', 'MusicVideo', 'Trailer', 'BoxSet'].includes(item.Type)
         && (!!review || atLeast(version, linked ? '4.9.1.1' : '10.10.2')),

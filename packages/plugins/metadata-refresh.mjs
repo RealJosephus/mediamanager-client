@@ -5,10 +5,10 @@ import { fieldValueIssue, isUiFieldVisible } from '../plugin-sdk/src/ui-values.t
 
 /** @typedef {import('./media-browser-admin.mjs').Translate} Translate */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
-/** @typedef {{linked: boolean, previews: boolean}} Profile */
+/** @typedef {{linked: boolean, previews: boolean, protectPhotos?: boolean}} Profile */
 
 /** @param {Translate} tr @param {string} page @param {string} name @param {Profile} profile @param {boolean} locked */
-export function metadataRefresh(tr, page, name, { linked, previews }, locked) {
+export function metadataRefresh(tr, page, name, { linked, previews, protectPhotos }, locked) {
   const modes = [
     { value: 'missing', label: tr('Find missing metadata') },
     { value: 'all', label: tr('Replace all metadata') },
@@ -22,8 +22,8 @@ export function metadataRefresh(tr, page, name, { linked, previews }, locked) {
       description: locked && !linked
         ? tr('This item is locked. To import metadata, turn off Lock metadata and save before refreshing.')
         : tr('The server uses the saved item and enabled library providers. Unsaved changes stay in this editor.') },
-    { id: 'refreshImages', label: tr('Replace existing images'), kind: 'switch', conditions },
   ];
+  if (!protectPhotos) inputs.push({ id: 'refreshImages', label: tr('Replace existing images'), kind: 'switch', conditions });
   if (previews) inputs.push({ id: 'refreshPreviews', label: tr('Rebuild timeline previews'), kind: 'switch', conditions,
     description: tr('The server regenerates previews if the library allows it. This can take a long time.') });
   const button = action('queueRefresh', tr('Queue refresh'),

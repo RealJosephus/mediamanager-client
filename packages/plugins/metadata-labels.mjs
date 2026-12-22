@@ -155,6 +155,7 @@ export default {
   "Production locations": ["Production locations", "制作地点", "製作地點", "製作地點", "制作地", "제작 지역", "Produktionsorte", "Lieux de production", "Lugares de producción", "أماكن الإنتاج", "מקומות הפקה"],
   "Birthplace": ["Birthplace", "出生地", "出生地", "出生地", "出身地", "출생지", "Geburtsort", "Lieu de naissance", "Lugar de nacimiento", "مكان الميلاد", "מקום לידה"],
   "Poster": ["Poster", "海报", "海報", "海報", "ポスター", "포스터", "Poster", "Affiche", "Póster", "ملصق", "כרזה"],
+  "Original photo": ["Original photo", "原始照片", "原始相片", "原始相片", "元の写真", "원본 사진", "Originalfoto", "Photo d’origine", "Foto original", "الصورة الأصلية", "התמונה המקורית"],
   "Backdrop": ["Backdrop", "背景图", "背景圖", "背景圖", "背景", "배경", "Hintergrund", "Fond", "Fondo", "خلفية", "רקע"],
   "Logo": ["Logo", "标志", "標誌", "標誌", "ロゴ", "로고", "Logo", "Logo", "Logotipo", "شعار", "סמל"],
   "Thumbnail": ["Thumbnail", "缩略图", "縮圖", "縮圖", "サムネイル", "미리보기 이미지", "Vorschaubild", "Miniature", "Miniatura", "صورة مصغّرة", "תמונה ממוזערת"],

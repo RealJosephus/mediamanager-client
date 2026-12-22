@@ -15,6 +15,19 @@ import { key, record } from './presentation-cards.mjs';
 
 const prefix = 'metadata:images:';
 
+/** A photo's Primary can be the media itself. Keep it read-only unless both
+ * identities show that the poster is separate. Never send paths to the host.
+ * @param {unknown} value */
+function fileIdentity(value) {
+  if (typeof value !== 'string' || !value.trim()) return;
+  const path = value.replaceAll('\\', '/');
+  if (!/^(?:file:\/|\/|[a-z]:\/)/i.test(path)) return;
+  try {
+    const url = new URL(/^file:/i.test(path) ? path : 'file:' + path);
+    return decodeURIComponent(url.host + url.pathname).normalize().toLowerCase();
+  } catch { return; }
+}
+
 /** @param {Translate} tr @param {Request} request @param {() => Promise<string>} authorize
  * @param {boolean} linked @param {Review} [reviewConfiguration] */
 export function imageEditor(tr, request, authorize, linked, reviewConfiguration) {
@@ -38,9 +51,12 @@ export function imageEditor(tr, request, authorize, linked, reviewConfiguration)
     const current = record(await (await request('Users/' + user + '/' + item)).json());
     if (key(current.Id) !== key(id) || !metadataPage(current)) throw new Error('configuration-changed');
     if (review) await (await review.write(path, { method: 'GET' })).arrayBuffer();
-    const version = JSON.stringify([current.Name, current.Type, current.ImageTags, current.PrimaryImageTag,
+    const media = fileIdentity(current.Path);
+    const primary = fileIdentity(rows.find(row => row.ImageType === 'Primary')?.Path);
+    const original = current.Type === 'Photo' && (!media || !primary || media === primary);
+    const version = JSON.stringify([current.Name, current.Type, current.Path, current.ImageTags, current.PrimaryImageTag,
       current.BackdropImageTags, rows, review?.revisionTag]);
-    return { version, rows, path, title: String(current.Name ?? id), resource: item + '/RemoteImages', review };
+    return { version, rows, path, original, title: String(current.Name ?? id), resource: item + '/RemoteImages', review };
   }
 
   /** @param {string} page */
@@ -49,9 +65,9 @@ export function imageEditor(tr, request, authorize, linked, reviewConfiguration)
     if (!owns(page) || !validMetadataId(id) || other.length || (mode !== undefined && mode !== 'online')) throw new Error('forbidden');
     const cursor = next?.page === page ? next : undefined;
     next = undefined;
-    const { rows, path, title, version, resource } = await inspect(id);
-    const local = mode ? undefined : artworkFields(tr, rows, cursor?.offset ?? 0, title);
-    const online = mode ? await remoteArtwork(tr, request, resource, title, cursor?.search) : undefined;
+    const { rows, path, title, version, resource, original } = await inspect(id);
+    const local = mode ? undefined : artworkFields(tr, rows, cursor?.offset ?? 0, title, original);
+    const online = mode ? await remoteArtwork(tr, request, resource, title, cursor?.search, original) : undefined;
     return { page, id, path, version, local, online, search: cursor?.search, used: false,
       seen: /** @type {Map<string, Promise<string>>} */ (new Map()) };
   }

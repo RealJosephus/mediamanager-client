@@ -13,6 +13,7 @@ const token = '"private-tag"';
 
 function setup(linked = false) {
   const account = { Id: user, Policy: { IsAdministrator: true } };
+  const media = { Id: id, Type: 'Movie', Name: 'Short film', Path: 'Z:\\private\\Gallery\\Bay.jpg' };
   const writes: string[] = [], reads: string[] = [];
   const rows = Array.from({ length: 10 }, (_, index) => ({ ImageType: 'Backdrop', ImageIndex: index,
     Path: '/private/location/' + index + '.png', Width: 1, Height: 1 }));
@@ -24,7 +25,7 @@ function setup(linked = false) {
     assert.equal(url.origin, 'https://library.invalid');
     const match = new Headers(init?.headers).get('if-match');
     if (path === 'Users/' + user) return Response.json(account);
-    if (path === 'Users/' + user + '/' + item) return Response.json({ Id: id, Type: 'Movie', Name: 'Short film' });
+    if (path === 'Users/' + user + '/' + item) return Response.json(media);
     if (url.pathname === '/' + item + '/Images') {
       if (!linked && !match) assert.equal(url.searchParams.get('EnableImageRevision'), 'true');
       if (match && match !== revision) throw Object.assign(new Error('request'), { status: 412 });
@@ -47,14 +48,47 @@ function setup(linked = false) {
       if (loseReply) throw new Error('request');
       return new Response(null, { status: 204 });
     }
-    assert.ok(path.startsWith(item + '/Images/Backdrop/'));
+    assert.ok(path.startsWith(item + '/Images/Backdrop/') || path.startsWith(item + '/Images/Primary?'));
     return new Response(Buffer.from(changing ? png.replace('mNk', 'mNn') : png, 'base64'), { headers: { 'Content-Type': 'image/png' } });
   };
   return { ...adminOperations(request, 'https://library.invalid', { currentUser: user, metadataFormat: linked ? 'linked' : 'item',
-    reviewConfiguration: linked ? undefined : configurationEditor(request) }), account, writes, reads, offers,
+    reviewConfiguration: linked ? undefined : configurationEditor(request) }), account, writes, reads, offers, media, rows,
     change() { changing = true; }, revoke() { account.Policy.IsAdministrator = false; }, lose() { loseReply = true; },
     update() { revision = '"new"'; }, disable() { unavailable = true; } };
 }
+
+test('photo originals can be previewed without offering local or provider replacement', async () => {
+  for (const linked of [true, false]) {
+    const editor = setup(linked);
+    editor.media.Type = 'Photo';
+    const primary = { ImageType: 'Primary', ImageIndex: 0, Path: 'file:///Z:/private/Gallery/bay.jpg', Width: 1, Height: 1 };
+    editor.rows.push(primary);
+    for (const identity of [primary.Path, '', editor.media.Path]) {
+      primary.Path = identity;
+      const state = await editor.loadAdminState(page);
+      assert.ok(validateUiSchema(state.schema).valid);
+      assert.doesNotMatch(JSON.stringify(state), /private|Bay\.jpg/i);
+      const fields = state.schema.sections.flatMap(section => section.fields).map(field => field.id);
+      assert.ok(fields.includes('previewPrimary') && fields.includes('uploadBackdrop'));
+      assert.ok(!fields.includes('uploadPrimary') && !fields.includes('deletePrimary'));
+      assert.equal(await editor.readAdminImage(state.baselineSnapshot, 'previewPrimary'), preview);
+      await assert.rejects(editor.performAdminAction('deletePrimary', {}, state.baselineSnapshot), /forbidden/);
+      await assert.rejects(editor.performAdminAction('uploadPrimary', { uploadPrimary: preview }, state.baselineSnapshot), /forbidden/);
+    }
+    const remote = await editor.loadAdminState(gallery);
+    const choice = remote.schema.sections[0]!.fields.find(field => field.id === 'imageProvider');
+    assert.deepEqual(choice?.options?.map(option => option.label), ['North & South · Backdrop']);
+    primary.Path = 'Z:\\private\\metadata\\cover.png';
+    const separate = await editor.loadAdminState(page);
+    editor.media.Path = primary.Path;
+    await assert.rejects(editor.performAdminAction('deletePrimary', {}, separate.baselineSnapshot), /configuration-changed/);
+    assert.deepEqual(editor.writes, []);
+    editor.media.Type = 'PhotoAlbum';
+    const album = await editor.loadAdminState(page);
+    await editor.performAdminAction('deletePrimary', {}, album.baselineSnapshot);
+    assert.deepEqual(editor.writes, [item + '/Images/Primary' + (linked ? '/Delete' : '')]);
+  }
+});
 
 test('online image results are paged, private, rechecked and cannot accept caller-supplied URLs', async () => {
   const editor = setup();

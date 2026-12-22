@@ -17,8 +17,8 @@ export function publicUrl(value) {
   return typeof value === 'string' && /^https?:\/\//i.test(value) && validImagePreview(value) ? value : undefined;
 }
 
-/** @param {Request} request @param {string} resource */
-async function sources(request, resource) {
+/** @param {Request} request @param {string} resource @param {boolean} original */
+async function sources(request, resource, original) {
   const providers = await (await request(resource + '/Providers')).json();
   if (!Array.isArray(providers)) throw new Error('response');
   /** @type {Source[]} */
@@ -26,7 +26,7 @@ async function sources(request, resource) {
   for (const entry of providers) {
     const { Name: provider, SupportedImages: types } = record(entry);
     if (typeof provider !== 'string' || !provider.trim() || !Array.isArray(types)) throw new Error('response');
-    for (const type of imageTypes.keys()) if (types.includes(type)
+    for (const type of imageTypes.keys()) if (!(original && type === 'Primary') && types.includes(type)
       && !choices.some(option => option.provider === provider && option.type === type)) choices.push({ provider, type });
   }
   return choices;
@@ -52,9 +52,9 @@ async function query(tr, request, resource, search) {
   return { images, more };
 }
 
-/** @param {Translate} tr @param {Request} request @param {string} resource @param {string} title @param {Search} [search] */
-export async function remoteArtwork(tr, request, resource, title, search) {
-  const providers = await sources(request, resource);
+/** @param {Translate} tr @param {Request} request @param {string} resource @param {string} title @param {Search} [search] @param {boolean} [original] */
+export async function remoteArtwork(tr, request, resource, title, search, original = false) {
+  const providers = await sources(request, resource, original);
   /** @type {Map<string, string>} */
   const previews = new Map();
   /** @type {Map<string, Result>} */
@@ -122,7 +122,7 @@ export async function remoteArtwork(tr, request, resource, title, search) {
 
   /** @param {Result} selected */
   async function check(selected) {
-    const sourceList = await sources(request, resource);
+    const sourceList = await sources(request, resource, original);
     if (!sourceList.some(row => row.provider === selected.provider && row.type === selected.type)) throw new Error('configuration-changed');
     const { images } = await query(tr, request, resource, selected);
     if (!images.some(row => row.url === selected.url && row.preview === selected.preview)) throw new Error('configuration-changed');
