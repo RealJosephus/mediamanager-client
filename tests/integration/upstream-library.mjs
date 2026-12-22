@@ -178,6 +178,40 @@ test('upstream source plays real media and persists per-account sessions', { tim
     verifyDirectPlayback(child, { root, plugin, reader, file, writes, admin, ownerId: login.User.Id }));
   if (songFile) await t.test('FLAC and MP3 quality changes preserve the audible cue and the exact edition', child =>
     verifyMusicQuality(child, { catalog: reader, file: songFile, origin: root.origin, eventually, kind }));
+  if (songFile && kind === 'emby') await t.test('the Emby Web song queue and source plugin select the same tracks', async child => {
+    const user = 'Users/' + login.User.Id + '/';
+    const { Items: views } = await (await admin(user + 'Views')).json();
+    const folder = views.find(row => row.CollectionType === 'music');
+    assert.ok(folder);
+    const query = async options => (await admin(user + 'Items?' + new URLSearchParams(options))).json();
+    const selected = { ParentId: folder.Id, Recursive: 'true', IsFolder: 'false', IncludeItemTypes: 'Audio',
+      ProjectToMedia: 'true', SortBy: 'SortName', SortOrder: 'Ascending', StartIndex: '0', Limit: '100',
+      Fields: 'MediaSources,MediaStreams', EnableImageTypes: 'Primary', ImageTypeLimit: '1' };
+    const queue = await query(selected);
+    const songs = (await reader.browseTracks('', 0)).entries.filter(track => ['Clock change', 'Clock return'].includes(track.title));
+    assert.equal(songs.length, 2);
+    assert.deepEqual(queue.Items.map(row => row.Id), songs.map(row => row.id));
+    assert.ok(queue.Items.every(row => row.Type === 'Audio' && !row.IsFolder && row.MediaType === 'Audio'));
+    const tail = await query({ ...selected, StartIndex: '1', Limit: '1' });
+    assert.deepEqual(tail.Items.map(row => row.Id), [songs[1].id]);
+    const { Items: albums } = await query({ ParentId: folder.Id, Recursive: 'true', IncludeItemTypes: 'MusicAlbum' });
+    const album = albums.find(row => row.Name === 'Live');
+    assert.ok(album);
+    const cases = {
+      album: { Ids: album.Id }, albumChildren: { ParentId: album.Id },
+      typedAlbum: { ParentId: folder.Id, Recursive: 'true', IncludeItemTypes: 'MusicAlbum' },
+      folder: { Ids: folder.Id }, mixed: { Ids: [songs[1].id, album.Id, indexed.Id].join(',') },
+      direct: { Ids: [songs[1].id, songs[0].id].join(',') },
+    };
+    for (const [scenario, parameters] of Object.entries(cases)) {
+      const { Items, TotalRecordCount } = await query({ ...parameters, ProjectToMedia: 'true' });
+      const describe = row => songs.findIndex(song => song.id === row.Id);
+      child.diagnostic(JSON.stringify({ scenario, types: Items.map(row => row.Type), tracks: Items.map(describe), count: TotalRecordCount }));
+      if (scenario === 'direct' || scenario === 'albumChildren') {
+        assert.deepEqual(Items.map(row => row.Id).sort(), songs.map(row => row.id).sort());
+      }
+    }
+  });
   await t.test('the photo album serves decoded stills across pages without its video', child =>
     verifyPhotos(child, { catalog: reader, origin: root.origin, kind, eventually,
       query: async path => (await admin(path)).json() }));
