@@ -170,7 +170,7 @@ for (const scenario of ['album', 'quality', 'playlist']) test(scenario === 'play
   assert.deepEqual(await bar.locator('nav [aria-current=page]').allTextContents(), ['Library']);
   await bar.locator('.app-settings').waitFor();
   await button('The Quartet').click();
-  await page.getByRole('button', { name: /Two Sides/ }).waitFor();
+  await button('Two Sides The Quartet').waitFor();
   await page.keyboard.press('Escape');
   await button('The Quartet').and(page.locator(':focus')).waitFor();
   if (!quality) {
@@ -198,7 +198,7 @@ for (const scenario of ['album', 'quality', 'playlist']) test(scenario === 'play
     await artist.waitFor();
     const top = await pane.evaluate(panel => panel.scrollTop);
     await page.keyboard.press('Enter');
-    await page.getByRole('button', { name: /Two Sides/ }).waitFor();
+    await button('Two Sides The Quartet').waitFor();
     await page.keyboard.press('Escape');
     await artist.waitFor();
     assert.equal(await pane.evaluate(panel => panel.scrollTop), top);
@@ -259,7 +259,7 @@ for (const scenario of ['album', 'quality', 'playlist']) test(scenario === 'play
   await page.setViewportSize({ width: 1280, height: 720 });
   await button('Artists').click();
   await button('The Quartet').click();
-  await page.getByRole('button', { name: /Two Sides/ }).click();
+  await button('Two Sides The Quartet').click();
   await page.getByRole('heading', { name: 'Disc 2', exact: true }).waitFor();
   await page.setViewportSize({ width: 274, height: 488 });
   assert.ok(await page.locator('.music-library .library-detail-actions').evaluate(actions => {
@@ -295,13 +295,13 @@ for (const scenario of ['album', 'quality', 'playlist']) test(scenario === 'play
   await page.keyboard.press('Escape');
   await button('Add disc to queue').waitFor();
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: /Two Sides/ }).and(page.locator('.music-item:focus')).waitFor();
+  await button('Two Sides The Quartet').and(page.locator('.music-item:focus')).waitFor();
   await page.keyboard.press('Escape');
   await button('The Quartet').and(page.locator(':focus')).waitFor();
   assert.deepEqual(discReads, ['0'], 'Returning from the queue preserves the album and selected disc');
   await button('Artists').click();
   await button('The Quartet').click();
-  await page.getByRole('button', { name: /Two Sides/ }).click();
+  await button('Two Sides The Quartet').click();
   await button('Play album').click();
   await page.waitForFunction(() => document.querySelector('.music-player strong')?.textContent === 'Finale'
     && Number(document.querySelector('.music-player input[type=range]')?.value) > 0);
@@ -444,7 +444,7 @@ for (const scenario of ['album', 'quality', 'playlist']) test(scenario === 'play
     assert.ok(levels.worklet && levels.peak <= 0.98001 && levels.peak > 0.979 && levels.balance < 1e-6);
     assert.ok(Math.abs(levels.quiet - 0.3981) < 0.001 && Math.abs(levels.quiet - levels.recovered) < 0.001);
     await button('Audiobooks').click();
-    await page.getByRole('button', { name: /Tidal Reading/ }).first().click();
+    await page.getByRole('button', { name: /^Tidal Reading/ }).click();
     await button('Pause').click();
     assert.equal(fixture.opened.at(-1), fixture.spoken);
     assert.equal(fixture.plans.at(-1).StartTimeTicks, 70_000_000);

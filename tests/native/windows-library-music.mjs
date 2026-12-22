@@ -25,7 +25,7 @@ export async function playNativeMusic(page, fixture) {
   await button(page, 'Library').click();
   await button(page, 'Music').click();
   await button(page, 'The Quartet').click();
-  await page.getByRole('button', { name: /Two Sides/ }).click();
+  await button(page, 'Two Sides The Quartet').click();
   await button(page, 'Play album').click();
   await button(page, 'Pause').waitFor();
   const first = (await status(page)).trackRevision;
