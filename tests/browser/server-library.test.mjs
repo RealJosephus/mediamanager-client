@@ -123,7 +123,7 @@ async function playIndexedMovie(t, scenario) {
   const user = 'a'.repeat(32), id = 'b'.repeat(32), token = 'c'.repeat(32);
   const movie = { Id: id, Type: 'Movie', Name: 'Cue colors', RunTimeTicks: duration * 1e7 };
   const probes = [], mediaReads = [];
-  const reports = [], refusedRoutes = [];
+  const reports = [], refusedRoutes = [], sockets = new WeakSet();
   let rejectStatus = 0;
   let deliveryMode;
   let stall, changed, sessions = 0, withSheet = false, sheets = 0, missingSheets = 0;
@@ -149,6 +149,8 @@ async function playIndexedMovie(t, scenario) {
   server.off('request', app);
   server.on('request', (req, res) => {
     const url = new URL(req.url, 'http://localhost'), path = url.pathname;
+    const reused = sockets.has(req.socket);
+    sockets.add(req.socket);
     if (!path.startsWith('/media/')) return app(req, res);
     const json = body => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
     if (path === '/media/System/Info/Public') return res.end(JSON.stringify({ ProductName: 'MediaManager' }));
@@ -161,7 +163,8 @@ async function playIndexedMovie(t, scenario) {
         res.setHeader('X-Stream-Strip-Mode', deliveryMode);
       }
       if (rejectStatus && req.method === 'GET') {
-        refusedRoutes.push(url.searchParams.get('streamDelivery'));
+        refusedRoutes.push({ route: url.searchParams.get('streamDelivery'), session: url.searchParams.get('PlaySessionId'),
+          reused, range: req.headers.range });
         return res.writeHead(rejectStatus, 'Private upstream reason', { 'Cache-Control': 'no-store' }).end('private response');
       }
       if (withSheet && url.searchParams.get('streamDelivery') === 'auto') {
@@ -243,6 +246,13 @@ async function playIndexedMovie(t, scenario) {
   }
   if (scenario === 'response') {
     const card = page.locator('.mm-player-error-card');
+    const requested = [];
+    page.on('request', request => {
+      const { pathname, searchParams } = new URL(request.url());
+      if (request.method() === 'GET' && pathname === '/media/Videos/' + id + '/stream') {
+        requested.push({ route: searchParams.get('streamDelivery'), session: searchParams.get('PlaySessionId') });
+      }
+    });
     async function checkStatus(status) {
       await card.getByRole('button', { name: 'Retry' }).waitFor();
       assert.equal(await card.getByRole('alert').innerText(), 'The media request failed (HTTP ' + status + ').');
@@ -260,7 +270,24 @@ async function playIndexedMovie(t, scenario) {
       await start.click();
       await checkStatus(status);
       assert.equal(sessions, before + count);
-      assert.deepEqual(refusedRoutes.splice(0), Array(count).fill(mode ? 'auto' : null), 'HTTP ' + status);
+      const expected = Array.from({ length: count }, (_, index) => ({
+        route: mode ? 'auto' : null, session: String(before + index + 1).padStart(32, 'f'),
+      }));
+      assert.deepEqual(requested.splice(0), expected, 'Browser requests for HTTP ' + status);
+      // Chromium transparently resends HTTP/1.1 requests after a 408 on
+      // a reused socket. Each application request must end on a fresh one.
+      // Check every wire attempt, including its session, range and route.
+      const wire = refusedRoutes.splice(0);
+      for (const attempt of expected) {
+        const range = wire[0]?.range;
+        let next;
+        do {
+          next = wire.shift();
+          assert.ok(next, 'Missing media GET for HTTP ' + status);
+          assert.deepEqual({ route: next.route, session: next.session, range: next.range }, { ...attempt, range });
+        } while (status === 408 && next.reused);
+      }
+      assert.deepEqual(wire, []);
       assert.deepEqual(reports, []);
     }
     rejectStatus = 0;
@@ -272,7 +299,8 @@ async function playIndexedMovie(t, scenario) {
     await slider.click({ position: { x: bounds.width * .72, y: bounds.height / 2 } });
     await checkStatus(403);
     assert.equal(sessions, playing);
-    assert.ok(refusedRoutes.length && refusedRoutes.every(route => route === 'auto'));
+    assert.ok(refusedRoutes.length && refusedRoutes.every(row => row.route === 'auto' &&
+      row.session === String(playing).padStart(32, 'f')));
     const stops = reports.filter(row => row.path.endsWith('/Stopped'));
     assert.equal(stops.length, 1);
     assert.equal(stops[0].PlaySessionId, String(playing).padStart(32, 'f'));
