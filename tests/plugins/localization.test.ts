@@ -31,7 +31,7 @@ test('shared administrator translations preserve placeholders, user data and ser
     }
   }
   for (const module of ['media-browser-metadata', 'metadata-form', 'metadata-refresh', 'metadata-images', 'artwork-fields', 'artwork-remote',
-    'metadata-subtitles', 'subtitle-search']) {
+    'metadata-subtitles', 'subtitle-search', 'metadata-lyrics']) {
     const code = await readFile(new URL('../../packages/plugins/' + module + '.mjs', import.meta.url), 'utf8');
     for (const pattern of [/\btr\('([^']+)'/g, /\bsection\('[^']+', '([^']+)'/g,
       /\b(?:line|numeric|date|select|names)\(\w+, '[^']+', '([^']+)'/g]) {

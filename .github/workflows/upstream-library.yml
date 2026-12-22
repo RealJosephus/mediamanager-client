@@ -11,6 +11,8 @@ on:
       - 'tests/integration/metadata.mjs'
       - 'tests/integration/artwork.mjs'
       - 'tests/integration/subtitles.mjs'
+      - 'tests/integration/lyrics.mjs'
+      - 'packages/plugins/lyric-*.mjs'
       - 'packages/plugins/artwork-*.mjs'
       - 'packages/plugins/subtitle-*.mjs'
       - 'tests/integration/upstream-audio.mjs'

@@ -22,6 +22,7 @@ import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './col
 import { verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
 import { subtitleSample, verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
+import { verifyLyrics } from './lyrics.mjs';
 import { verifyAccountOperations, verifyBranding, verifyLiveSources } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
@@ -118,6 +119,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
   });
   if (songFile) await admin('Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=false', 'POST', {
     LibraryOptions: { PathInfos: [{ Path: process.env.SOURCE_SERVER_MUSIC ?? '/music' }], EnableRealtimeMonitor: false, EnableInternetProviders: false,
+      ...(kind === 'jellyfin' && { SaveLyricsWithMedia: false }),
       TypeOptions: ['MusicArtist', 'MusicAlbum', 'Audio'].map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) },
   });
   await admin('Library/VirtualFolders?name=Series&collectionType=tvshows&refreshLibrary=false', 'POST',
@@ -629,6 +631,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
       if (kind === 'emby') await assert.rejects(readFile(sidecar), { code: 'ENOENT' });
       assert.ok(before.equals(await readFile(file)), 'Subtitle management changed the movie');
     });
+    if (kind === 'jellyfin' && songFile) await child.test('the original server saves and removes timed lyrics for a scanned song', scenario =>
+      verifyLyrics(scenario, account));
     if (kind === 'jellyfin') await child.test('a subtitle manager can upload without elevation and loses access on revocation', scenario =>
       verifySubtitleGrant(scenario, { kind, plugin, address, account, id: indexed.Id,
         provision: (path, body) => admin(path.slice(1), 'POST', body),

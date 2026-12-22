@@ -2,11 +2,11 @@
 
 import { imageAttachment, validImageAttachment } from '../plugin-sdk/src/image-data.ts';
 
-/** Only the two supported image types can override normal JSON requests.
+/** Only explicit media uploads can override normal JSON requests.
  * @param {HeadersInit | undefined} headers */
 export function bodyType(headers) {
   const hint = headers && new Headers(headers).get('Content-Type');
-  return hint === 'image/png' || hint === 'image/jpeg' ? hint : 'application/json';
+  return hint === 'image/png' || hint === 'image/jpeg' || hint === 'text/plain' ? hint : 'application/json';
 }
 
 /** @param {unknown} attachment */

@@ -7,6 +7,7 @@ import { metadataForm } from './metadata-form.mjs';
 import { metadataRefresh } from './metadata-refresh.mjs';
 import { imageEditor } from './metadata-images.mjs';
 import { subtitleEditor } from './metadata-subtitles.mjs';
+import { lyricEditor } from './metadata-lyrics.mjs';
 
 /** @typedef {import('./media-browser-admin.mjs').AdminState} AdminState */
 /** @typedef {import('./media-browser-admin.mjs').AdminRequest} Request */
@@ -38,6 +39,7 @@ export function metadataEditor(tr, request, options) {
 
   const images = imageEditor(tr, request, authorize, linked, reviewConfiguration);
   const subtitles = subtitleEditor(tr, request, () => authorize(options.subtitleOnly), linked, reviewConfiguration, options.subtitleOnly);
+  const lyrics = linked || options.subtitleOnly ? undefined : lyricEditor(tr, request, authorize, reviewConfiguration);
 
   /** @param {string} page */
   async function open(page) {
@@ -65,13 +67,20 @@ export function metadataEditor(tr, request, options) {
     form.schema.sections.push(refresh.section);
     /** @type {AdminState} */
     const state = { schema: form.schema, values: { ...form.values, ...refresh.values }, editableFields: form.editableFields,
-      pages: [images.link(id), ...subtitles.links(item)], actionDraftKeys: refresh.actionDraftKeys, baselineSnapshot: { page, type: item.Type, profile, fields: form.baseline,
+      pages: [images.link(id), ...subtitles.links(item), ...(lyrics?.links(item) ?? [])], actionDraftKeys: refresh.actionDraftKeys,
+      baselineSnapshot: { page, type: item.Type, profile, fields: form.baseline,
         tag: review?.revisionTag ?? item.Etag ?? item.ETag } };
     return { state, target, review, form, refresh };
   }
 
   /** @param {string} page */
   async function load(page) {
+    if (lyrics?.owns(page)) {
+      images.reset();
+      subtitles.reset();
+      return lyrics.load(page);
+    }
+    lyrics?.reset();
     if (subtitles.owns(page)) {
       images.reset();
       return subtitles.load(page);
@@ -97,6 +106,7 @@ export function metadataEditor(tr, request, options) {
   /** @param {string} page @param {string} id @param {Readonly<Record<string, unknown>>} values
    * @param {AdminState['baselineSnapshot']} baseline @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
   async function act(page, id, values, baseline) {
+    if (lyrics?.owns(page)) return lyrics.act(id, values, baseline);
     if (images.owns(page)) return images.act(id, values, baseline);
     if (subtitles.owns(page)) return subtitles.act(id, values, baseline);
     if (submitted.has(baseline)) throw new Error('configuration-changed');

@@ -18,6 +18,7 @@ import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.m
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
+import { verifyLyrics } from './lyrics.mjs';
 import { verifyArtwork } from './artwork.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
@@ -1377,6 +1378,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         await verifySubtitleProvider(scenario, { runtime, root, id: movie.id, read, request: requestSubtitle,
           provision, manager, emby: emby.admin });
       });
+      await child.test('timed lyrics round trip through a scanned track and an independent provider', scenario =>
+        verifyLyrics(scenario, manager, { runtime, root }));
       const saved = await verifyMetadata(child, manager, 'mediamanager', movie.id, read, async () => {
         const nfo = await readFile(join(dir, 'movie.nfo'), 'utf8');
         assert.match(nfo, /<title>Ridge walk \(revised\)<\/title>/);
