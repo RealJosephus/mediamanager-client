@@ -44,12 +44,10 @@ static bool is_http(const char *url)
 // response headers locally, without echoing any metadata on a second URL.
 static bool same_revision(AVIOContext *input, const char *option, const char *expected)
 {
-    if (!expected)
-        return true;
     uint8_t *actual = NULL;
-    bool match = *expected != '\001' &&
-                 av_opt_get(input, option, AV_OPT_SEARCH_CHILDREN, &actual) >= 0 &&
-                 actual && !strcmp((const char *)actual, expected);
+    bool match = av_opt_get(input, option, AV_OPT_SEARCH_CHILDREN, &actual) >= 0 &&
+                 (expected ? *expected != '\001' && actual && !strcmp((const char *)actual, expected)
+                           : !actual || !*actual);
     av_free(actual);
     return match;
 }
@@ -141,6 +139,8 @@ void cmd_timeline_preview(void *context)
     char *path = NULL;
     AVDictionary *options = NULL;
     if (name && sample.offset && !sample.buffered &&
+        (!sample.etag || *sample.etag != '\001') &&
+        (!sample.modified || *sample.modified != '\001') &&
         (sample.relative == UINT64_MAX || sample.relative < 512 * 1024 - 5)) {
         if (is_http(name)) {
             path = talloc_strdup(NULL, name);

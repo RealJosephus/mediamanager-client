@@ -98,6 +98,9 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
         "duplicates",
         "modified",
         "compact",
+        "plain",
+        "appeared",
+        "ambiguous",
     ] {
         let file = format!("{name}.mkv");
         player.open_at_with_options(
@@ -119,6 +122,16 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
         let revision = ready(player);
         let before = player.status().position;
         assert_eq!(request(player, revision, 1, 72.25, "probe"), "empty");
+        if name == "ambiguous" {
+            assert_eq!(request(player, revision, 2, 72.25, "cache"), "empty");
+            assert_eq!(request(player, revision, 2, 72.25, "probe"), "empty");
+            let cached = request(player, revision, 4, 0.0, "cache");
+            assert!(cached.starts_with("data:image/png;base64,"));
+            assert_eq!(player.status().position, before);
+            assert!(player.status().paused);
+            assert_eq!(player.take_error(), None);
+            continue;
+        }
         assert_eq!(
             request(player, revision, 2, 72.25, "cache"),
             "probe",
@@ -146,12 +159,17 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
             assert_eq!(request(player, revision, 3, 70.0, "cache"), "probe");
         } else {
             let value = request(player, revision, 2, 72.25, "probe");
-            if name == "movie" {
+            if matches!(name, "movie" | "plain") {
                 assert!(
                     value.starts_with("data:image/png;base64,"),
                     "Distant remote picture: {value}"
                 );
-                std::fs::write(root.join("remote.txt"), value)?;
+                let image = if name == "movie" {
+                    "remote.txt"
+                } else {
+                    "plain.txt"
+                };
+                std::fs::write(root.join(image), value)?;
             } else {
                 assert_eq!(value, "empty", "{name}");
                 assert_eq!(request(player, revision, 3, 70.0, "cache"), "empty");

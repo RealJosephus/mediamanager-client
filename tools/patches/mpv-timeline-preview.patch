@@ -72,6 +72,57 @@ diff --git a/stream/stream_lavf.c b/stream/stream_lavf.c
          if (av_opt_get(avio, "location", AV_OPT_SEARCH_CHILDREN, &location) >= 0) {
              if (*location)
                  stream->effective_url = talloc_strdup(stream, location);
+diff --git a/stream/stream_curl.c b/stream/stream_curl.c
+--- a/stream/stream_curl.c
++++ b/stream/stream_curl.c
+@@ -174,6 +174,7 @@
+     int64_t content_size; // -1 if unknown
+     int64_t start_offset; // requested initial byte offset, immutable after open
+     char *server_filename; // from Content-Disposition, NULL if absent
++    char *timeline_etag, *timeline_modified;
+ 
+     // Producer state. Only touched by the curl thread.
+     uint64_t request_start;    // absolute byte position of next request
+@@ -466,6 +467,20 @@
+     return NULL;
+ }
+ 
++// Only retain the first successful representation. The curl thread
++// owns the response, and the next curl_easy_header call can reuse h.
++static char *timeline_header(struct priv *p, const char *name)
++{
++    struct curl_header *h = NULL;
++    CURLHcode r = curl_easy_header(p->curl, name, 0, CURLH_HEADER, -1, &h);
++    if (r == CURLHE_MISSING)
++        return NULL;
++    if (r != CURLHE_OK || !h || h->amount != 1 || !h->value ||
++        !h->value[0] || strlen(h->value) > 1024)
++        return talloc_strdup(p, "\001");
++    return talloc_strdup(p, h->value);
++}
++
+ // "bytes <start>-<end>/<total>", where <total> is "*" if unknown, or
+ // "bytes */<total>" on a 416 reply. Absent or unparsable fields are -1.
+ static void parse_content_range(CURL *c, int64_t *out_start, int64_t *out_end,
+@@ -628,6 +643,9 @@
+     const char *cd = header_value(p->curl, "Content-Disposition");
+     if (cd)
+         p->server_filename = mp_parse_content_disposition(p, p->s, bstr0(cd));
++
++    p->timeline_etag = timeline_header(p, "ETag");
++    p->timeline_modified = timeline_header(p, "Last-Modified");
+ 
+     p->stream_ok = true;
+ done:
+@@ -1210,6 +1228,8 @@
+     if (mime.len)
+         s->mime_type = bstrto0(s, mime);
+     s->server_filename = talloc_strdup(s, p->server_filename);
++    s->timeline_etag = talloc_strdup(s, p->timeline_etag);
++    s->timeline_modified = talloc_strdup(s, p->timeline_modified);
+ 
+     const char *effective_url = NULL;
+     curl_easy_getinfo(p->curl, CURLINFO_EFFECTIVE_URL, &effective_url);
 diff --git a/demux/stheader.h b/demux/stheader.h
 --- a/demux/stheader.h
 +++ b/demux/stheader.h
