@@ -181,7 +181,7 @@ export interface MergedBrowseResult {
 interface SlotRuntime {
   slot: ConnectionSlot;
   session: SourceSession;
-  downloadEpoch?: number;
+  grantEpoch?: number;
 }
 
 export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'actionDraftKeys' | 'asymmetricProtectedFields' | 'pages' | 'document'> & {
@@ -545,7 +545,7 @@ export function createLibraryHub(
 
   function suspendProfile(runtime: SlotRuntime) {
     const id = runtime.slot.slotId;
-    runtime.downloadEpoch = (runtime.downloadEpoch ?? 0) + 1;
+    runtime.grantEpoch = (runtime.grantEpoch ?? 0) + 1;
     // Capture the active reports synchronously, then revoke access before any network wait.
     const stopping = stopPlayback(id);
     removeRuntime(id, true);
@@ -584,18 +584,23 @@ export function createLibraryHub(
     const preferences = new Map(choices);
     // Choose against saved accounts. A failed restore or a PIN lock must
     // neither select a different recipient nor lose an offline upload.
-    const accounts = (saved ?? []).filter(slot => visibleSlot(slot) && isPersonalMediaSlot(slot)
+    const accounts = (saved ?? savedSlots()).filter(slot => visibleSlot(slot) && isPersonalMediaSlot(slot)
       && slot.userId && plugins?.get(slot.pluginId) !== false);
     function eligible(slot: ConnectionSlot) {
       return !closed && !disconnecting.has(slot.slotId) && !disabling.has(slot.pluginId);
     }
+    function authorized(slot: ConnectionSlot) {
+      const current = runtimes.get(slot.slotId);
+      return eligible(slot) && !!current && sameWatchAccount(slot, current.slot)
+        && accounts.some(account => sameWatchAccount(account, slot));
+    }
     function online(slot: ConnectionSlot) {
       const runtime = runtimes.get(slot.slotId);
-      return eligible(slot) && !!runtime?.session.ingestCrossSourceWatchEvents && sameWatchAccount(runtime.slot, slot)
+      return authorized(slot) && !!runtime?.session.ingestCrossSourceWatchEvents
         && runtime.slot.capabilities.includes('crossSourceSyncHub');
     }
     function candidates(origin: ConnectionSlot) {
-      if (!eligible(origin) || !accounts.some(account => sameWatchAccount(account, origin))) return [];
+      if (!mediaStore || !authorized(origin)) return [];
       return accounts.filter(slot => slot.serverId !== origin.serverId
         && canSyncCrossSourceStateToSlot(origin.slotId, slot)
         && pluginMap.get(slot.pluginId)?.manifest.sourceCapabilities?.includes('crossSourceSyncHub'));
@@ -606,7 +611,10 @@ export function createLibraryHub(
         : options.find(slot => slot.slotId === preferred);
       if (target && eligible(target) && (queueOffline || online(target))) return target;
     }
-    return { candidates, destination, online };
+    function history(origin: ConnectionSlot) {
+      return online(origin) ? origin : destination(origin);
+    }
+    return { candidates, destination, online, authorized, history };
   }
 
   function slotLabel(slot: ConnectionSlot) {
@@ -614,24 +622,32 @@ export function createLibraryHub(
   }
 
   function flushWatchQueue() {
-    if (!mediaStore || !watchSync) return;
+    if (closed || !mediaStore || !watchSync) return;
     watchFlushRequested = true;
     watchFlush ??= (async () => {
-      while (watchFlushRequested) {
-        watchFlushRequested = false;
-        const routes = await watchRoutes();
-        const slots = orderedSlots();
-        const originsByHub = new Map<string, string[]>();
-        for (const origin of slots.filter(isPersonalMediaSlot)) {
-          const target = routes.destination(origin);
-          if (!target) continue;
-          const origins = originsByHub.get(target.slotId) ?? [];
-          origins.push(origin.slotId);
-          originsByHub.set(target.slotId, origins);
+      try {
+        while (watchFlushRequested && !closed) {
+          watchFlushRequested = false;
+          try {
+            const routes = await watchRoutes();
+            const slots = orderedSlots();
+            const originsByHub = new Map<string, string[]>();
+            for (const origin of slots.filter(isPersonalMediaSlot)) {
+              const target = routes.destination(origin);
+              if (!target) continue;
+              const origins = originsByHub.get(target.slotId) ?? [];
+              origins.push(origin.slotId);
+              originsByHub.set(target.slotId, origins);
+            }
+            await watchSync.flushOfflineQueue(slots, originsByHub);
+          } catch { /* Retry only if another write or reconnect requested a flush. */ }
         }
-        await watchSync.flushOfflineQueue(slots, originsByHub);
+      } finally {
+        // Clear in the same turn as the last flag check. A chained promise
+        // handler could otherwise absorb a request after the loop had exited.
+        watchFlush = undefined;
       }
-    })().catch(() => undefined).finally(() => { watchFlush = undefined; });
+    })();
     return watchFlush;
   }
 
@@ -658,7 +674,7 @@ export function createLibraryHub(
   // the account queue. Recheck both the durable identity and the live grant
   // before publishing anything, including after a lock followed by an unlock.
   async function readOffline<T>(slotId: string, read: () => Promise<T>, discard?: (result: T) => void): Promise<T> {
-    const runtime = runtimes.get(slotId), epoch = runtime?.downloadEpoch, generation = releaseGeneration;
+    const runtime = runtimes.get(slotId), epoch = runtime?.grantEpoch, generation = releaseGeneration;
     async function authorized(previous?: ConnectionSlot) {
       const [slots, preferences] = mediaStore
         ? await Promise.all([mediaStore.listConnectionSlots(), mediaStore.listPluginEnabledStates()])
@@ -666,7 +682,7 @@ export function createLibraryHub(
       const saved = slots.find(slot => slot.slotId === slotId);
       if (!saved || closed || generation !== releaseGeneration || disconnecting.has(slotId) || locked.has(slotId)
         || disabling.has(saved.pluginId) || preferences?.get(saved.pluginId) === false || !visibleSlot(saved)
-        || runtimes.get(slotId) !== runtime || epoch !== runtime?.downloadEpoch) throw new Error('forbidden');
+        || runtimes.get(slotId) !== runtime || epoch !== runtime?.grantEpoch) throw new Error('forbidden');
       for (const identity of [previous, runtime?.slot]) {
         if (identity && (identity.pluginId !== saved.pluginId || identity.serverId !== saved.serverId
           || identity.userId !== saved.userId || identity.deviceId !== saved.deviceId)) throw new Error('forbidden');
@@ -2025,29 +2041,48 @@ export function createLibraryHub(
 
     flushWatchQueue,
 
-    async listWatchStates(movie: LibraryMovie, offset = 0): Promise<LibraryWatchStates> {
-      const { slot, session } = requirePlayable(movie.slotId);
+    async listWatchStates(movie: LibraryMovie, offset = 0, expectedTarget?: string): Promise<LibraryWatchStates> {
+      const owner = requirePlayable(movie.slotId);
+      const { slot, grantEpoch } = owner, generation = releaseGeneration;
       const providerIds = normalizeProviderIds(movie.providerIds);
       if (!isPersonalMediaSlot(slot) || !(providerIds.tmdb || providerIds.imdb || providerIds.tvdb)) throw new Error('forbidden');
       if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('response');
-      const target = session.listCrossSourceWatchStates && slot.capabilities.includes('crossSourceSyncHub')
-        ? slot : (await watchTargets(slot))[0];
-      const list = target && runtimes.get(target.slotId)?.session.listCrossSourceWatchStates;
-      if (!target || !list) throw new Error('unsupported');
+      const target = (await watchRoutes()).history(slot);
+      if (expectedTarget !== undefined && expectedTarget !== target?.slotId) throw new Error('configuration-changed');
+      const receiver = target && runtimes.get(target.slotId);
+      const list = receiver?.session.listCrossSourceWatchStates;
+      if (!target || !receiver || !list) throw new Error('unsupported');
+      const receiverEpoch = receiver.grantEpoch;
+      const live = () => generation === releaseGeneration && runtimes.get(slot.slotId) === owner && owner.grantEpoch === grantEpoch
+        && runtimes.get(target.slotId) === receiver && receiver.grantEpoch === receiverEpoch;
+      if (!live()) throw new Error('configuration-changed');
       const page = await list(movie.type, providerIds, offset);
       if (page.next != null && (!Number.isSafeInteger(page.next) || page.next <= offset)) throw new Error('response');
-      const slots = orderedSlots().filter(isPersonalMediaSlot);
+      // The response can arrive after a lock, a sign-out in another window,
+      // or a new selection. Check before querying any source for edition names.
+      const recheck = async () => {
+        const routes = await watchRoutes(), current = routes.history(slot);
+        if (!live() || !current || !sameWatchAccount(current, target)) throw new Error('configuration-changed');
+        return routes;
+      };
+      const routes = await recheck();
+      const slots = orderedSlots().filter(routes.authorized);
+      const used = new Map<SlotRuntime, number | undefined>();
       const cache = new Map<string, readonly SourceVideoDetail['versions'][number][]>();
       const entries: LibraryWatchStates['entries'][number][] = [];
       for (const entry of page.entries) {
         if (entry.domain !== movie.type || !providerIdsCompatible(providerIds, normalizeProviderIds(entry.providerIds))) continue;
         const origin = slots.find(slot => slot.serverId === entry.originServerId && slot.userId === entry.originProfileId);
+        const runtime = origin && runtimes.get(origin.slotId);
+        if (origin && (!runtime || runtime.slot !== origin)) throw new Error('configuration-changed');
+        if (runtime && !used.has(runtime)) used.set(runtime, runtime.grantEpoch);
         const key = JSON.stringify([origin?.slotId, entry.originItemId]);
         let versions = cache.get(key);
         if (!versions && origin) {
           if (origin.slotId === movie.slotId && entry.originItemId === movie.id) versions = movie.versions;
           else {
-            const read = runtimes.get(origin.slotId)?.session.details;
+            if (!live() || !runtime || runtime.grantEpoch !== used.get(runtime)) throw new Error('configuration-changed');
+            const read = runtime.session.details;
             const item = await read?.(entry.originItemId).catch(() => undefined);
             versions = item && item.type === movie.type && providerIdsCompatible(providerIds, normalizeProviderIds(item.providerIds))
               ? item.versions : [];
@@ -2058,10 +2093,11 @@ export function createLibraryHub(
         entries.push({ ...entry, sourceLabel: origin && runtimes.has(origin.slotId) ? slotLabel(origin) : undefined,
           editionLabel: edition?.name && edition.name !== entry.editionKey ? edition.name : undefined });
       }
-      const current = target.slotId === slot.slotId ? slot : (await watchTargets(slot))[0];
-      if (!current || !sameWatchAccount(current, target) || runtimes.get(slot.slotId)?.session !== session
-        || runtimes.get(target.slotId)?.session.listCrossSourceWatchStates !== list)
-        throw new Error('configuration-changed');
+      const final = await recheck();
+      for (const [runtime, epoch] of used) {
+        if (!final.authorized(runtime.slot) || runtimes.get(runtime.slot.slotId) !== runtime || runtime.grantEpoch !== epoch)
+          throw new Error('configuration-changed');
+      }
       return { next: page.next, entries };
     },
 

@@ -9,7 +9,7 @@ import type { DeviceTransport, MergedBrowseCursor } from '@mediamanager/app-stat
 import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
 import { useListNavigation } from '@mediamanager/app-state/playlists';
 import { TVPlaylists } from './TVPlaylists';
-import { discoveryWork, firstSeasonId, followingEpisode, hasWatchHistory, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
+import { discoveryWork, firstSeasonId, followingEpisode, watchHistoryTarget, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
   editionFor, episodeHeading, mediaHeading, subtitleTrackLabels, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, WorkPanel, type TVWork, type VideoIssue } from './TVVideoDetail';
 import { catalogWork } from '@mediamanager/app-state/catalog';
@@ -933,7 +933,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     return withMusic(<>
       {movie ? <TVVideoDetail {...shared} key={JSON.stringify([movie.slotId, movie.id, movie.versionId])} movie={movie} trackPreferences={localePrefs.values}
         add={add}
-        history={hasWatchHistory(movie, slots, destinations)} play={(at, tracks) => begin(movie, at, tracks)}
+        historyTarget={watchHistoryTarget(movie, originSlots, destinations)} play={(at, tracks) => begin(movie, at, tracks)}
         favorite={() => void run(() => hub.setFavorite(movie, !movie.favorite), detail => { changed.current = true; setMovie(detail); })}
         played={() => void run(async () => {
           await hub.setPlayed(movie.slotId!, movie.id, !movie.played);

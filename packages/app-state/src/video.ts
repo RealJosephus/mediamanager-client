@@ -554,13 +554,16 @@ export async function resolveVideoStep(client: VideoClient, main: LibraryMovie, 
   return { ...movie, position: step.position };
 }
 
-export function hasWatchHistory(movie: LibraryMovie, slots: readonly { slotId: string; capabilities: readonly string[] }[],
+export function watchHistoryTarget(movie: LibraryMovie, slots: readonly { slotId: string; capabilities: readonly string[] }[],
   destinations: readonly WatchSyncDestination[]) {
   const ids = movie.providerIds;
-  return !!(ids?.imdb?.trim() || ids?.tmdb?.trim() || ids?.tvdb?.trim()) &&
-    (slots.some(slot => slot.slotId === movie.slotId && slot.capabilities.includes('crossSourceSyncHub')) ||
-      destinations.some(destination => destination.originSlotId === movie.slotId && destination.targetSlotId &&
-        !destination.candidates.some(candidate => candidate.slotId === destination.targetSlotId && candidate.unavailable)));
+  if (!(ids?.imdb?.trim() || ids?.tmdb?.trim() || ids?.tvdb?.trim())) return;
+  const origin = slots.find(slot => slot.slotId === movie.slotId);
+  if (!origin) return;
+  if (origin.capabilities.includes('crossSourceSyncHub')) return origin.slotId;
+  const route = destinations.find(row => row.originSlotId === origin.slotId);
+  if (!route?.targetSlotId || !route.candidates.some(candidate => candidate.slotId === route.targetSlotId && !candidate.unavailable)) return;
+  return slots.find(slot => slot.slotId === route.targetSlotId && slot.capabilities.includes('crossSourceSyncHub'))?.slotId;
 }
 
 export function useWatchHistory(read: (offset: number) => Promise<LibraryWatchStates>) {
@@ -577,7 +580,11 @@ export function useWatchHistory(read: (offset: number) => Promise<LibraryWatchSt
       const entries = [...(page?.entries ?? []), ...result.entries];
       const unique = new Map(entries.map(row => [JSON.stringify([row.originServerId, row.originProfileId, row.originItemId, row.editionKey]), row]));
       setPage({ next: result.next, entries: [...unique.values()] });
-    } catch { if (current === token.current) fail(true); }
+    } catch (reason) {
+      if (current !== token.current) return;
+      if (reason instanceof Error && ['configuration-changed', 'forbidden', 'unauthorized'].includes(reason.message)) setPage(undefined);
+      fail(true);
+    }
     finally { if (current === token.current) pending(false); }
   }
   function toggle() {

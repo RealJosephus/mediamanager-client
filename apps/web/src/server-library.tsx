@@ -42,7 +42,7 @@ import type { DownloadTarget } from './download-entries';
 import { OfflinePlayback, openOfflineFile } from './offline-playback';
 import type { DownloadItem } from './offline-media';
 import type { LibraryPlaybackBackend } from './library-movie-player';
-import { detailSeasons, flatSeries, editionFor, episodeSeasons, hasWatchHistory, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, seasonLabel, followingEpisode as nextPlayable, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
+import { detailSeasons, flatSeries, editionFor, episodeSeasons, watchHistoryTarget, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, seasonLabel, followingEpisode as nextPlayable, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
 import { PlayerEpisodes } from './player-episodes';
 import { useEpisodePage } from './episode-page';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
@@ -265,6 +265,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   }) : undefined, [origin]);
   const access = { slots, unavailable, locked: locks.locked };
   const accessible = accessibleMediaSlots(access);
+  const historyTarget = movie && watchHistoryTarget(movie, accessible, watchDestinations);
   const creditSlot = credits && accessible.find(slot => slot.slotId === credits.slotId);
   const sync = useRoomSession(syncApi, accessible.filter(slot => slot.capabilities.includes('syncPlay')));
   const { slot: groupSlot, available: groupSlots, state: syncState } = sync;
@@ -309,6 +310,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     setDownloadStart(start => downloads.some(slot => slot.slotId === start?.item.slotId) ? start : undefined);
     setLocalResult(value => downloads.some(slot => slot.slotId === value?.item.slotId) ? value : undefined);
     setLocks({ locked: saved.locked, protectedSlots: saved.protectedSlots });
+    setWatchDestinations([]);
     setSlots(saved.slots);
     setConnection(current => current?.renewing && !saved.slots.some(slot => slot.slotId === current.renewing?.slotId)
       ? undefined : current);
@@ -1735,8 +1737,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         </EditionPlayer>
         <Related source={source.current} item={movie} open={related} enabled={!!display && !movie.spoilerHidden} />
         <TechnicalInfo movie={movie} />
-        {hasWatchHistory(movie, slots, watchDestinations)
-          && <LibraryWatchHistory key={(movie.slotId ?? '') + ':' + movie.id + ':' + movie.versionId} movie={movie} source={source.current} />}
+        {historyTarget && <LibraryWatchHistory key={JSON.stringify([movie.slotId, movie.id, movie.versionId, historyTarget])}
+          movie={movie} source={source.current} target={historyTarget} />}
       </article>}
       </DetailSheet>}
     </>}

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
+import { WatchSyncEngine } from '../../packages/app-state/src/index.ts';
 import { playbackPluginPolicy } from '../../packages/app-state/src/playback-plugins.ts';
 import { HOST_PLAYBACK_MIME_TYPES } from '../../apps/web/src/playback-probe.ts';
 import { accessibleMediaSlots, buildDiscoveredSourcePlugins, type RawDiscoveredPlugin } from '../../packages/host-core/src/index.ts';
@@ -627,6 +628,25 @@ test('renewal preserves scoped data and checks the account before admitting any 
   await last.release();
 });
 
+test('a reconnect at the end of a queue flush starts a second drain', async t => {
+  const store = new ClientMediaStore(await libraryDatabase(t));
+  const hub = createLibraryHub(await discoverPluginsFromDisk(), '0.1.0', { mediaStore: store });
+  const entered = Promise.withResolvers<void>();
+  const lastBatch = Promise.withResolvers<Awaited<ReturnType<WatchSyncEngine['flushOfflineQueue']>>>();
+  const drain = t.mock.method(WatchSyncEngine.prototype, 'flushOfflineQueue', () => {
+    entered.resolve();
+    return lastBatch.promise;
+  });
+  const first = hub.flushWatchQueue();
+  await entered.promise;
+  // The reconnect and the first drain are both notified by the same batch.
+  const second = lastBatch.promise.then(() => hub.flushWatchQueue());
+  lastBatch.resolve({ replayedHubCount: 0, replayedOriginCount: 0 });
+  await Promise.all([first, second]);
+  assert.equal(drain.mock.callCount(), 2);
+  await hub.close();
+});
+
 test('playback and favorites reach only the originating service and the selected durable watch hub', async t => {
   const sqlite = await libraryDatabase(t);
   const plugins = await discoverPluginsFromDisk();
@@ -635,6 +655,7 @@ test('playback and favorites reach only the originating service and the selected
   const sourceUser = '1'.repeat(32), movie = '2'.repeat(32), cut = '3'.repeat(32);
   const alice = 'a'.repeat(32), bob = 'b'.repeat(32);
   const uploads: { token: string; event: CrossSourceWatchEvent }[] = [];
+  const historyReaders: string[] = [];
   const originRequests: string[] = [];
   let online = false;
   let changeDestination: (() => Promise<void>) | undefined;
@@ -648,7 +669,9 @@ test('playback and favorites reach only the originating service and the selected
       return json(res, 200, { ServerId: 'watch-hub', User: { Id: id, Name: username }, AccessToken: id });
     }
     const token = req.headers.authorization?.match(/Token="([^"]+)"/)?.[1] ?? '';
-    if (url.pathname === '/Users/Me/ExternalWatchHistory' && req.method === 'GET' && token === alice) {
+    if (url.pathname === '/Users/Me/ExternalWatchHistory' && req.method === 'GET') {
+      historyReaders.push(token);
+      if (token !== alice) return json(res, 403, {});
       await changeDestination?.();
       const current = { domain: 'movie', originServerId: 'watch-origin', originProfileId: sourceUser, originItemId: movie,
         editionKey: cut, providerIds: { tmdb: '221' }, updatedAt: 123 };
@@ -772,6 +795,10 @@ test('playback and favorites reach only the originating service and the selected
   assert.equal(uploads.length, 103);
   assert.deepEqual((await store.pendingWatchEvents(receiver.slotId)).map(row => row.eventId), ['offline-100']);
   assert.equal((await store.pendingWatchEvents(other.slotId)).length, 0);
+  // The first page belongs to Alice. A stale continuation must not even
+  // issue a request to Bob after a preference change in another window.
+  await assert.rejects(reopened.listWatchStates(detail, first.next!, receiver.slotId), /configuration-changed/);
+  assert.deepEqual(historyReaders, [alice, alice]);
   await reopened.setWatchSyncDestination(origin.slotId, receiver.slotId);
   await reopened.flushWatchQueue();
   assert.equal(uploads.length, 104);
@@ -781,6 +808,14 @@ test('playback and favorites reach only the originating service and the selected
   changeDestination = () => secondWindow.setWatchSyncDestination(origin.slotId, null);
   await assert.rejects(reopened.listWatchStates(detail), /configuration-changed/);
   await assert.rejects(reopened.listWatchStates(detail), /unsupported/);
+  const localDetail = { ...detail, slotId: receiver.slotId };
+  assert.equal((await reopened.listWatchStates(localDetail, 0, receiver.slotId)).next, 1);
+  changeDestination = () => secondWindow.deleteConnectionSlot(receiver.slotId);
+  const prior = originRequests.length;
+  await assert.rejects(reopened.listWatchStates(localDetail, 0, receiver.slotId), /configuration-changed/);
+  assert.equal(originRequests.length, prior, 'a stale page cannot request edition names from other accounts');
+  await assert.rejects(reopened.listWatchStates(localDetail), /unsupported/);
+  assert.deepEqual(historyReaders, [alice, alice, alice, alice, alice]);
 });
 
 test('library hub discovers plugins dynamically, enforces defaultEnabled=false, merges with two-level priority and isolates playback reporting', async t => {

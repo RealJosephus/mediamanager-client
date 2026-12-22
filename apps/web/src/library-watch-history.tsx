@@ -3,9 +3,11 @@ import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { LibraryMovie, openLibrarySource } from './library-source';
 
-export function LibraryWatchHistory({ movie, source }: { movie: LibraryMovie; source: ReturnType<typeof openLibrarySource> }) {
+export function LibraryWatchHistory({ movie, source, target }: {
+  movie: LibraryMovie; source: ReturnType<typeof openLibrarySource>; target: string;
+}) {
   const t = useMessages();
-  const { page, loading, failed, expanded, toggle, load } = useWatchHistory(offset => source.call('listWatchStates', movie, offset));
+  const { page, loading, failed, expanded, toggle, load } = useWatchHistory(offset => source.call('listWatchStates', movie, offset, target));
   return <section aria-label={t('library:history')}>
     <button className="secondary" type="button" aria-expanded={expanded} onClick={toggle}>{t('library:history')}</button>
     {expanded && <>

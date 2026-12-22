@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { accountChoices, sourceAlias, sourceBadge, sourceLabels, sourceNames, sourceRemovalReview } from '../../packages/app-state/src/accounts.ts';
 import test from 'node:test';
 import { searchChoices, trackMenuOptions } from '../../packages/app-state/src/choice-search.ts';
-import { audioTrackLabels, describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, followingEpisode, hasWatchHistory, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
+import { audioTrackLabels, describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, followingEpisode, watchHistoryTarget, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n, message } from '../../packages/i18n/src/index.ts';
 import { listMemberCaption } from '../../packages/app-state/src/playlists.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
@@ -434,14 +434,17 @@ test('episode transitions skip unavailable files and resolve the target season b
   assert.equal(result?.next.id, 'next');
   assert.equal(result?.seasonId, 'second');
   const hubs = [{ slotId: 'owner', capabilities: ['crossSourceSyncHub'] }];
-  assert.equal(hasWatchHistory({ ...movie, providerIds: { tmdb: '1' } }, hubs, []), true);
-  assert.equal(hasWatchHistory({ ...movie, providerIds: { anilist: '1' } }, hubs, []), false);
-  assert.equal(hasWatchHistory({ ...movie, providerIds: { imdb: 'tt221' } }, [], []), false);
+  assert.equal(watchHistoryTarget({ ...movie, providerIds: { tmdb: '1' } }, hubs, []), 'owner');
+  assert.equal(watchHistoryTarget({ ...movie, providerIds: { anilist: '1' } }, hubs, []), undefined);
+  assert.equal(watchHistoryTarget({ ...movie, providerIds: { imdb: 'tt221' } }, [], []), undefined);
   const origin = { ...movie, slotId: 'owner', providerIds: { imdb: 'tt221' } };
+  const available = [{ slotId: origin.slotId, capabilities: [] }, { slotId: 'hub', capabilities: ['crossSourceSyncHub'] }];
   for (const unavailable of [true, false]) {
-    assert.equal(hasWatchHistory(origin, [], [{
-      originSlotId: origin.slotId, targetSlotId: 'hub', candidates: [{ slotId: 'hub', label: 'Home', unavailable }],
-    }]), !unavailable);
+    const route = { originSlotId: origin.slotId, targetSlotId: 'hub', candidates: [{ slotId: 'hub', label: 'Home', unavailable }] };
+    assert.equal(watchHistoryTarget(origin, available, [route]), unavailable ? undefined : 'hub');
+    assert.equal(watchHistoryTarget(origin, available.slice(1), [route]), undefined);
+    assert.equal(watchHistoryTarget(origin, available.slice(0, 1), [route]), undefined);
+    assert.equal(watchHistoryTarget(origin, available, [{ ...route, candidates: [] }]), undefined);
   }
 });
 

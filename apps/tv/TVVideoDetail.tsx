@@ -39,7 +39,7 @@ type Common = {
 };
 type MovieProps = VideoActions & {
   trackPreferences: TrackPreferences;
-  movie: LibraryMovie; history: boolean; watchTogether?(): void; groupMember?: boolean; groupBusy?: boolean;
+  movie: LibraryMovie; historyTarget?: string; watchTogether?(): void; groupMember?: boolean; groupBusy?: boolean;
   play(position: number, options: Preselection): void; changeVersion(id: string): void;
   showSpoiler(): void; next?(): void;
 };
@@ -117,8 +117,8 @@ function Synopsis({ text, expansion }: { text: string; expansion?: ReturnType<ty
   </View>;
 }
 
-function History({ hub, movie }: { hub: Hub; movie: LibraryMovie }) {
-  const t = useMessages(), { page, loading, failed, expanded, toggle, load } = useWatchHistory(offset => hub.listWatchStates(movie, offset));
+function History({ hub, movie, target }: { hub: Hub; movie: LibraryMovie; target: string }) {
+  const t = useMessages(), { page, loading, failed, expanded, toggle, load } = useWatchHistory(offset => hub.listWatchStates(movie, offset, target));
   return <View className="gap-4 items-start">
     <Action label={t('library:history')} icon="history" press={toggle} />
     {expanded && <>
@@ -473,7 +473,7 @@ export function TVVideoDetail(props: Common & (MovieProps | ShowProps | Discover
   </View>;
   const footer = <View style={{ padding: 10, gap: 20 }}>
     <Related hub={hub} item={item} enabled={!!context} open={props.related} select={selectWork} />
-    {'movie' in props && props.history && <History movie={props.movie} hub={hub} />}
+    {'movie' in props && props.historyTarget && <History key={props.historyTarget} movie={props.movie} hub={hub} target={props.historyTarget} />}
   </View>;
   return <View className="flex-1 bg-canvas" style={insets}>
     <DetailBackdrop art={art} />
