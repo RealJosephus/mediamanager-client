@@ -63,6 +63,7 @@ export async function verifyLyrics(t, account, server) {
   async function remove() {
     await (await open()).act('deleteLyrics');
     await waitForLyrics([]);
+    if (server) assert.deepEqual(await server.emby.lyrics(id), []);
     assert.equal((await open()).field('deleteLyrics'), undefined);
   }
   assert.deepEqual(await account.lyrics(id), []);
@@ -76,8 +77,21 @@ export async function verifyLyrics(t, account, server) {
   const uploaded = await open();
   assert.equal(uploaded.field('line0').label, '00:00.500');
   assert.equal(uploaded.field('line1').description, 'The train is here');
+  if (server) {
+    const alternate = await server.emby.lyrics(id);
+    assert.deepEqual(alternate.map(({ text, start }) => [text, start]), [['Evening begins', 0.5], ['The train is here', 2.3]]);
+    assert.equal(alternate[0].end, 2.3);
+  }
   await remove();
   if (!server) return;
+  const enhanced = Buffer.from('[00:01.00]<00:01.00>North <00:01.75>bound<00:02.30>\n');
+  await (await open()).act('uploadLyrics', { uploadLyrics: 'elrc:' + enhanced.toString('base64') });
+  await waitForLyrics([['North bound', 1]]);
+  const [line] = await account.lyrics(id);
+  assert.deepEqual(line.cues.map(({ start }) => start), [1, 1.75]);
+  assert.match((await open()).field('line0').description, /00:01\.750–00:02\.300 bound/);
+  assert.deepEqual((await server.emby.lyrics(id)).map(({ text, start }) => [text, start]), [['North bound', 1]]);
+  await remove();
   await installLyrics(t, server);
   await (await open()).act('searchLyrics');
   const results = await open();

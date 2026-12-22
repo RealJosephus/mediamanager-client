@@ -49,6 +49,7 @@ for (const manager of [false, true]) {
   test(label + ' lyrics preserve text bytes and reject stale edits, missing grants and unrelated items', async () => {
     const { open, data, account, song, writes } = setup(manager);
     const initial = await open();
+    assert.ok(initial.fields.find(row => row.id === 'uploadLyrics')?.extensions?.includes('elrc'));
     assert.ok(initial.fields.some(row => row.label === '00:00.500' && row.description === 'Line 0'));
     await initial.act('nextLyrics');
     const next = await open();

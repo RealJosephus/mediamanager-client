@@ -16,7 +16,7 @@ import { key, record } from './presentation-cards.mjs';
 /** @typedef {{id: string, label: string, document: Row, identity: string}} Candidate */
 /** @typedef {{version: string, page: string, start: number, results?: Candidate[], selected?: Candidate}} Cursor */
 
-const prefix = 'metadata:lyrics:', formats = ['lrc', 'txt'];
+const prefix = 'metadata:lyrics:', formats = ['lrc', 'elrc', 'txt'];
 
 /** @param {Row} item */
 const audio = item => (item.Type === 'Audio' || item.Type === 'AudioBook') && metadataPage(item) && !item.IsLiveStream;
@@ -36,6 +36,21 @@ function document(value) {
   const data = record(value);
   if (!Array.isArray(data.Lyrics) || records(data.Lyrics).some(line => typeof line.Text !== 'string')) throw new Error('response');
   return data;
+}
+
+/** Preserve the complete line and show any enhanced LRC word timing beneath it.
+ * @param {Row} row */
+function lyricText(row) {
+  const words = [];
+  for (const cue of records(row.Cues)) {
+    const time = timestamp(cue.Start);
+    if (!time || !Number.isSafeInteger(cue.Position) || !Number.isSafeInteger(cue.EndPosition)
+        || cue.Position < 0 || cue.EndPosition <= cue.Position || cue.EndPosition > row.Text.length) continue;
+    const end = timestamp(cue.End);
+    const word = row.Text.slice(cue.Position, cue.EndPosition).trim();
+    if (word) words.push(time + (end ? '–' + end : '') + ' ' + word);
+  }
+  return [row.Text || '♪', ...words].join('\n');
 }
 
 /** @param {Translate} tr @param {Request} request @param {() => Promise<string>} authorize @param {Review} [reviewConfiguration] */
@@ -143,7 +158,7 @@ export function lyricEditor(tr, request, authorize, reviewConfiguration) {
       fields.push({ kind: 'status-card', id: 'lyricDetails', label: selected?.label ?? (data ? description(data) : tr('No lyrics found.')) });
       for (const [index, row] of rows.slice(start, start + size).entries()) {
         fields.push({ kind: 'status-card', id: 'line' + (start + index),
-          label: data?.Metadata?.IsSynced !== false && timestamp(row.Start) || tr.number(start + index + 1), description: row.Text || '♪' });
+          label: data?.Metadata?.IsSynced !== false && timestamp(row.Start) || tr.number(start + index + 1), description: lyricText(row) });
       }
     }
     if (start + size < count) link('nextLyrics', tr('Next page'), { ...cursor, start: start + size });
