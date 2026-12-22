@@ -21,6 +21,7 @@ import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyVersions } from './video-versions.mjs';
+import { verifyAccountCopy } from './account-copy.mjs';
 import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
 import { subtitleSample, verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
 import { verifyLyrics } from './lyrics.mjs';
@@ -421,6 +422,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.equal(reverted.values[key], before);
     await child.test('create, rename, protect and remove an isolated account', () =>
       verifyAccountOperations(account, address, plugin.connectSource, kind));
+    if (kind === 'emby') await child.test('review and copy all advertised user data between temporary accounts', scenario =>
+      verifyAccountCopy(scenario, account, indexed.Id, admin));
     await child.test('manage live TV sources and verify the actual configuration', () =>
       verifyLiveSources(account, async () => (await admin('System/Configuration/livetv')).json(),
         media, process.env.SOURCE_SERVER_MEDIA ?? '/media', kind));

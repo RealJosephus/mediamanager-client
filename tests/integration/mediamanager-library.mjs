@@ -18,6 +18,7 @@ import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.m
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyVersions } from './video-versions.mjs';
+import { verifyAccountCopy } from './account-copy.mjs';
 import { verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
 import { verifyLyrics } from './lyrics.mjs';
 import { verifyArtwork } from './artwork.mjs';
@@ -1020,6 +1021,13 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     });
     await t.test('create, rename, protect and remove a user with the management-only key', () =>
       verifyAccountOperations(reopenedAdmin, address, connectSource, 'mediamanager'));
+    await t.test('the management key reviews and copies settings and favorites between isolated accounts', scenario =>
+      verifyAccountCopy(scenario, reopenedAdmin, movie.id, async (resource, method, body) => {
+        if (method === 'POST') return provision('/' + resource, body);
+        const reply = await fetch(address + '/' + resource, { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
+        assert.equal(reply.status, 200);
+        return reply;
+      }));
     const accounts = await reopenedAdmin.loadAdminState('users');
     const accountPage = accounts.pages.find(page => page.label === 'Movie viewer');
     assert.ok(accountPage);
