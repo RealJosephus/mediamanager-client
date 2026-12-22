@@ -1163,6 +1163,63 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.doesNotMatch(JSON.stringify(invalid), /broken\.zip/);
     await t.test('a viewer reorders a playlist and confirms duplicate removal before restoring its state',
       child => verifyPlaylist(child, catalog.presentation, 'mediamanager', movie.id, mkv.id));
+    await t.test('Emby clients address individual copies and lose edit access immediately after revocation', async child => {
+      let owner, guest;
+      const writes = [];
+      const session = role => async (input, init) => {
+        const url = new URL(input);
+        assert.equal(url.origin, address);
+        assert.ok(url.pathname.startsWith('/emby/'));
+        const headers = new Headers(init.headers);
+        if (headers.has('X-Emby-Token')) {
+          if (role === 'owner') owner = headers;
+          else guest = headers;
+        }
+        const method = init.method ?? 'GET';
+        if (role === 'guest' && method !== 'GET' && /\/Playlists\//u.test(url.pathname)) writes.push(method);
+        const response = await fetch(url, init);
+        if (!response.ok) child.diagnostic([role, method, url.pathname, response.status].join(' '));
+        return response;
+      };
+      const editor = await createViewer('Playlist owner', 'eng', session('owner'), connectEmby);
+      child.after(() => editor.signOut());
+      const visitor = await createViewer('Playlist guest', 'eng', session('guest'), connectEmby);
+      child.after(() => visitor.signOut());
+      const { id } = await verifyPlaylist(child, editor.presentation, 'emby', movie.id, mkv.id);
+      const base = address + '/emby/Playlists/' + encodeURIComponent(id);
+      async function share(CanEdit) {
+        const headers = new Headers(owner);
+        headers.set('Content-Type', 'application/json');
+        const result = await fetch(base + '/Users/' + encodeURIComponent(visitor.userId),
+          { method: 'POST', headers, body: JSON.stringify({ CanEdit }) });
+        assert.equal(result.status, 204);
+      }
+      await share(true);
+      const source = visitor.presentation;
+      const { revision } = await source.presentation({ television: false });
+      const list = () => source.mediaList(revision, id, 0);
+      const editable = await list();
+      assert.equal(editable.editable, true);
+      assert.deepEqual(editable.entries.map(item => item.card.id), [mkv.id, movie.id]);
+      await source.editPlaylist(revision, { type: 'add', id, itemIds: [mkv.id] });
+      const copies = await list();
+      assert.deepEqual(copies.entries.map(item => item.card.id), [mkv.id, movie.id, mkv.id]);
+      assert.notEqual(copies.entries[0].entryId, copies.entries[2].entryId);
+      assert.deepEqual(writes, ['POST']);
+      const entryId = copies.entries[2].entryId;
+      const remove = { type: 'remove', id, index: 2, entryId, itemId: mkv.id, confirmAllCopies: false };
+      await share(false);
+      await assert.rejects(source.editPlaylist(revision, remove), /forbidden/);
+      await assert.rejects(source.editPlaylist(revision, { type: 'add', id, itemIds: [movie.id] }), /forbidden/);
+      assert.deepEqual(writes, ['POST']);
+      const denied = await fetch(base + '/Items/Delete?' + new URLSearchParams({ EntryIds: entryId }),
+        { method: 'POST', headers: guest });
+      assert.equal(denied.status, 403);
+      const readOnly = await list();
+      assert.equal(readOnly.editable, false);
+      assert.deepEqual(readOnly.entries.map(item => item.card.id), [mkv.id, movie.id, mkv.id]);
+      assert.ok(readOnly.entries.every(item => !item.canRemove && !item.canMove));
+    });
     await t.test('a delegated collection manager can edit membership until the administrator revokes the grant', async () => {
       const username = 'Collection manager', password = randomUUID();
       const user = await (await provision('/Users/New', { Name: username, Password: password })).json();

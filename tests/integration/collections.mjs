@@ -105,4 +105,5 @@ export async function verifyPlaylist(t, source, kind, first, second, { version, 
   const refreshed = await source.presentation({ television: true });
   await rows(refreshed.revision, kind === 'emby' ? [second, first] : [second]);
   await assert.rejects(source.editPlaylist(revision, remove), /configuration-changed/);
+  return { id, revision: refreshed.revision };
 }
