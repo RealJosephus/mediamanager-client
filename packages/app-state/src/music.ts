@@ -10,7 +10,8 @@ export { sleepLabel, sleepPresets, type SleepPreset, stepMusicQueue, type Queued
 export { useTrackLyrics, lyricText, type TrackLyrics } from './music-lyrics.ts';
 
 export type MusicLibraryApi = Pick<ReturnType<typeof createLibraryHub>,
-  'browseArtists' | 'browseAlbums' | 'browseTracks' | 'browseAudiobooks' | 'albumTracks' | 'lyrics' | 'prepareTrack' | 'refreshStream' | 'update' | 'loadMusicQueue' | 'saveMusicQueue'> & {
+  'browseArtists' | 'browseAlbums' | 'browseTracks' | 'browseAudiobooks' | 'albumTracks' | 'instantMix' | 'lyrics' |
+  'prepareTrack' | 'refreshStream' | 'update' | 'loadMusicQueue' | 'saveMusicQueue'> & {
     retainPlaybackStop?(done: Promise<void>): void;
   };
 export type MusicShelf = 'artists' | 'albums' | 'tracks' | 'queue' | 'audiobooks';
@@ -145,6 +146,11 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
       if (queue.ready) controls.flush(); else void controls.restore();
     },
     chooseDisc(number?: number) { setDiscChoice({ route, number }); },
+    readMix: !editing && slot.capabilities.includes('instantMix') ? (id: string) => api.instantMix(id, slot.slotId) : undefined,
+    playMix(item: MusicItem, tracks: readonly SourceTrackEntry[], scrollTop?: number) {
+      enqueue(tracks, 0);
+      push({ shelf: 'queue', search: '' }, item, scrollTop);
+    },
     previous: currentIndex > 0, next: currentIndex >= 0 && currentIndex + 1 < queue.entries.length,
     chooseSource(id: string, keepItem = true) {
       if (id === slot.slotId || !slots.some(item => item.slotId === id)) return;
@@ -169,5 +175,44 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
       else enqueue([item], 0);
     },
     enqueue, step: controls.step, stop: controls.stop, move: controls.move, remove: controls.remove,
+  };
+}
+
+/** Mount with the visible catalog. Leaving a result, opening lyrics or
+ * changing the queue invalidates any earlier request for a replacement. */
+export function useMusicMix(library: ReturnType<typeof useMusicLibrary>) {
+  const { controls, readMix, playMix } = library;
+  const sequence = useRef(0);
+  const [notice, setNotice] = useState<{ item: MusicItem; message: 'library:loading' | 'library:mixEmpty' | 'library:mixFailed' }>();
+  const queue = controls.snapshot();
+  useLayoutEffect(() => {
+    setNotice(undefined);
+    return () => { sequence.current++; };
+  }, [controls, queue.entries, queue.current, queue.attached, library.slot.slotId, library.route, library.discNumber, !!readMix]);
+  function cancel() {
+    sequence.current++;
+    setNotice(undefined);
+  }
+  async function start(item: MusicItem, scrollTop?: number) {
+    if (!readMix) return;
+    const serial = ++sequence.current;
+    function current() {
+      const now = controls.snapshot();
+      return serial === sequence.current && now.entries === queue.entries && now.current === queue.current && now.attached === queue.attached;
+    }
+    setNotice({ item, message: 'library:loading' });
+    try {
+      const tracks = await readMix(item.id);
+      if (!current()) return;
+      if (!tracks.length) setNotice({ item, message: 'library:mixEmpty' });
+      else playMix(item, tracks, scrollTop);
+    } catch {
+      if (current()) setNotice({ item, message: 'library:mixFailed' });
+    }
+  }
+  return {
+    available: (item: MusicItem) => !!readMix && !library.queueView && !(item.kind === 'track' && item.isAudiobook),
+    message: (item: MusicItem) => notice?.item === item ? notice.message : undefined,
+    start, cancel,
   };
 }

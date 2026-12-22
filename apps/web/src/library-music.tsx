@@ -3,7 +3,7 @@ import type { EditMetadata } from '@mediamanager/app-state/admin';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import type { useListNavigation } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
-import { musicShelfLabel, useMusicLibrary, useMusicTarget, type MusicLibraryApi } from '@mediamanager/app-state/music';
+import { musicShelfLabel, useMusicLibrary, useMusicMix, useMusicTarget, type MusicLibraryApi } from '@mediamanager/app-state/music';
 import { musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -39,6 +39,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
     browseAudiobooks: (...args) => source.call('browseAudiobooks', ...args),
     browseTracks: (...args) => source.call('browseTracks', ...args),
     albumTracks: (...args) => source.call('albumTracks', ...args),
+    instantMix: (...args) => source.call('instantMix', ...args),
     lyrics: (...args) => source.call('lyrics', ...args),
     loadMusicQueue: () => source.call('loadMusicQueue'),
     saveMusicQueue: queue => source.call('saveMusicQueue', queue),
@@ -163,6 +164,7 @@ function MusicCatalog({ library, lists, field, heading, queueTab, pane, editMeta
   pane: RefObject<HTMLElement | null>;
 }) {
   const t = useMessages(), { route } = library;
+  const mix = useMusicMix(library);
   const list = useRef<HTMLOListElement>(null);
   const { action, request } = usePageAction(list, library.loading, '.music-item', route.album ? heading : field, route);
   const reorder = useListReorder(false);
@@ -201,6 +203,9 @@ function MusicCatalog({ library, lists, field, heading, queueTab, pane, editMeta
       const edit = queueId === undefined && editMetadata(origin, item.metadataPage, item.title, item.metadataPageLabel);
       const actions: MenuAction[] = [];
       if (queue) actions.push(queue);
+      const notice = mix.message(item);
+      if (mix.available(item)) actions.push({ icon: 'music', label: t('library:instantMix'),
+        run: () => void mix.start(item, pane.current?.scrollTop) });
       if (playlist) actions.push(playlist);
       if (edit) actions.push({ icon: 'edit', label: item.metadataPageLabel || t('catalog:editMetadata'), run: edit });
       const action = actions[0];
@@ -242,6 +247,11 @@ function MusicCatalog({ library, lists, field, heading, queueTab, pane, editMeta
           </ListItemTools> : actions.length > 1 ? <MoreActions title={item.title} actions={actions} />
             : action && <IconButton icon={action.icon} label={action.label} aria-description={item.title} onClick={action.run} />}
         </div>
+        {notice && <div className="music-mix-notice">
+          <span role={notice === 'library:loading' ? 'status' : 'alert'}>{t(notice)}</span>
+          {notice === 'library:loading' ? <button onClick={mix.cancel}>{t('common:cancel')}</button>
+            : <button onClick={() => void mix.start(item, pane.current?.scrollTop)}>{t('common:retry')}</button>}
+        </div>}
       </li>;
     })}</ol>
     <PageFooter ref={action} more={library.canLoadMore} loading={library.loading} emptyIcon={library.emptyState.icon}

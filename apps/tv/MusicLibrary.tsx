@@ -3,7 +3,7 @@ import type { EditMetadata } from '@mediamanager/app-state/admin';
 import { colors } from '@mediamanager/design-tokens';
 import type { useListNavigation } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
-import { musicShelfLabel, useMusicLibrary, useMusicTarget, type MusicLibraryApi } from '@mediamanager/app-state/music';
+import { musicShelfLabel, useMusicLibrary, useMusicMix, useMusicTarget, type MusicLibraryApi } from '@mediamanager/app-state/music';
 import { musicGainDb, musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { formatPlaybackTime } from '@mediamanager/i18n';
@@ -102,6 +102,7 @@ export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot,
 function MusicCatalog({ library, slots, lists, editMetadata }: { lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary>;
   slots: readonly ConnectionSlot[]; editMetadata: EditMetadata }) {
   const t = useMessages(), { route } = library;
+  const mix = useMusicMix(library);
   return <>
     {slots.length > 1 && <View className="flex-row flex-wrap gap-2">{accountChoices(slots).map(({ value, label }) => <Action key={value}
       label={label} checked={library.slot.slotId === value}
@@ -130,6 +131,7 @@ function MusicCatalog({ library, slots, lists, editMetadata }: { lists: ReturnTy
         const disc = library.discHeading(index);
         const queueId = item.kind === 'track' ? item.queueId : undefined;
         const origin = item.kind === 'track' && item.queueSlot || library.slot.slotId;
+        const notice = mix.message(item);
         const edit = target === 'Cell' && queueId === undefined && editMetadata(origin, item.metadataPage, item.title, item.metadataPageLabel);
         const selected = library.isCurrent(item);
         const detail = item.kind === 'album' ? [item.artist, item.year] : item.kind === 'track'
@@ -139,12 +141,12 @@ function MusicCatalog({ library, slots, lists, editMetadata }: { lists: ReturnTy
         const trackNumber = route.album && item.kind === 'track' ? item.trackNumber : library.queueView ? index + 1 : undefined;
         return <View>
           {disc !== undefined && <Text accessibilityRole="header" className="text-ink text-xl py-1">{t('library:musicDisc', { number: disc })}</Text>}
-          <View className="flex-row items-center gap-3">
+          <View className="flex-row flex-wrap items-center gap-3">
             <Pressable focusable={target === 'Cell'} hasTVPreferredFocus={target === 'Cell' && index === library.origin?.index}
               accessibilityRole="button" onPress={() => library.open(item)}
               accessibilityLabel={[trackNumber?.toString(), item.title, subtitle].filter(Boolean).join(' · ')}
               accessibilityState={{ selected }}
-              className="flex-1 flex-row gap-3 items-center p-2 rounded-lg border-2 border-transparent focus:border-white">
+              className="flex-1 min-w-48 flex-row gap-3 items-center p-2 rounded-lg border-2 border-transparent focus:border-white">
               {target === 'Cell' && item.posterUrl && <Image source={{ uri: item.posterUrl }}
                 style={{ width: 48, height: 48, borderRadius: item.kind === 'artist' ? 24 : 8 }} />}
               {selected ? <Icon name="volume" size={24} color={colors.dark.ink} /> :
@@ -157,11 +159,17 @@ function MusicCatalog({ library, slots, lists, editMetadata }: { lists: ReturnTy
             {target === 'Cell' && queueId !== undefined && library.count > 1 &&
               <Reorder compact index={index} count={library.count} move={to => library.move(queueId, to)} />}
             {edit && <Action label={item.metadataPageLabel || t('catalog:editMetadata')} press={edit} />}
+            {target === 'Cell' && mix.available(item) && <Action label={t('library:instantMix')} press={() => void mix.start(item)} />}
             {target === 'Cell' && item.kind !== 'artist' && lists.available(origin) &&
               <Action label={t('catalog:addToPlaylist')} press={() => lists.add(origin, [item.id], item.title)} />}
             {target === 'Cell' && item.kind === 'track' && <Action label={t(queueId === undefined ? 'library:queueTrack' : 'library:removeTrack')}
               press={() => queueId === undefined ? library.enqueue([item]) : library.remove(queueId)} />}
           </View>
+          {notice && target === 'Cell' && <View className="flex-row items-center gap-3">
+            <Text className="flex-1 text-secondary" accessibilityLiveRegion="polite">{t(notice)}</Text>
+            {notice === 'library:loading' ? <Action label={t('common:cancel')} press={mix.cancel} />
+              : <Action label={t('common:retry')} press={() => void mix.start(item)} />}
+          </View>}
         </View>;
       }} />
   </>;

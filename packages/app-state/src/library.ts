@@ -17,7 +17,7 @@ import {
   createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, schemaInputError,
   fieldValueError, fileAttachment, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type QualityOption, type CrossSourceWatchState,
   isMediaAddress, type MediaLinkRule, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
-  type SourceCatalogDetail, type SourceDirectAudioProfile,
+  type SourceCatalogDetail, type SourceDirectAudioProfile, type SourceTrackEntry,
   type SourceDownloadRequest,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
   type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceMediaCard, type SourceNextUpPage,
@@ -414,6 +414,7 @@ export function createLibraryHub(
         && !!session.verifyProfilePin && !!session.profileLockEnabled && !!session.setProfileLock;
       if (capability === 'externalMatroskaProxy') return session.playable && !!session.userId && !!session.matroskaProxyBase;
       if (capability === 'music') return music;
+      if (capability === 'instantMix') return music && typeof session.instantMix === 'function';
       if (capability === 'audiobooks') return music && typeof session.browseAudiobooks === 'function';
       if (capability === 'offlineDownload') return session.playable && !!session.userId && typeof session.openDownload === 'function';
       if (capability === 'liveTvDvr') return session.listChannels && session.epgGrid;
@@ -2065,6 +2066,17 @@ export function createLibraryHub(
       const session = musicSession(slotId);
       if (!session.albumTracks) throw new Error('unsupported');
       return withPersonalAccess(slotId, 'online', () => session.albumTracks!(albumId));
+    },
+
+    async instantMix(seedId: string, slotId: string): Promise<readonly SourceTrackEntry[]> {
+      const session = musicSession(slotId);
+      if (!runtimes.get(slotId)?.slot.capabilities.includes('instantMix') || !session.instantMix) throw new Error('unsupported');
+      const tracks = await withPersonalAccess(slotId, 'online', () => session.instantMix!(seedId));
+      if (!Array.isArray(tracks) || tracks.length > 200 || tracks.some(track =>
+        !track || typeof track.id !== 'string' || !track.id.trim() || typeof track.title !== 'string' || !track.title.trim()
+        || !Number.isFinite(track.duration) || track.duration < 0 || !Number.isFinite(track.position) || track.position < 0
+        || track.isAudiobook)) throw new Error('response');
+      return tracks;
     },
 
     async lyrics(trackId: string, slotId: string, mediaSourceId?: string) {

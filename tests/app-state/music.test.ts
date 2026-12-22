@@ -141,13 +141,14 @@ test('disc order is numeric and queue transitions address the particular occurre
 test('music remains bound to its personal slot when item and server playback IDs coincide', async () => {
   const events: string[][] = [];
   const plugin: SourcePlugin = {
-    manifest: { id: 'record-collection', slot: 'source', version: '1', name: 'Records', sourceCapabilities: ['music', 'playback'] },
+    manifest: { id: 'record-collection', slot: 'source', version: '1', name: 'Records', sourceCapabilities: ['music', 'instantMix', 'playback'] },
     async connect(values) {
       const name = String(values.username);
       return { serverId: name, serverName: name, userId: name === 'A' ? '0'.repeat(32) : name, playable: true,
         accountKind: name === 'admin' ? 'admin-api-key' : 'user',
         async browseArtists() { return { entries: [], next: null }; }, async browseTracks() { return { entries: [], next: null }; },
         async albumTracks() { return []; },
+        async instantMix(seed) { events.push([name, 'mix', seed]); return [track]; },
         async browseAlbums() { events.push([name, 'albums']); return { entries: [], next: null }; },
         async prepareTrack() { events.push([name, 'prepare']); return prepared; },
         async update(id, event) { events.push([name, id, event]); }, async signOut() {} };
@@ -163,10 +164,14 @@ test('music remains bound to its personal slot when item and server playback IDs
     await assert.rejects(hub.browseAlbums('', 0, id), /forbidden/);
     await assert.rejects(hub.browseTracks('', 0, id), /forbidden/);
     await assert.rejects(hub.albumTracks('album', id), /forbidden/);
+    await assert.rejects(hub.instantMix('album', id), /forbidden/);
     await assert.rejects(hub.lyrics(track.id, id), /forbidden/);
     await assert.rejects(hub.prepareTrack(track.id, musicProfiles, id), /forbidden/);
   }
   await hub.browseAlbums('', 0, a.slotId);
+  assert.ok(a.capabilities.includes('instantMix') && !admin.capabilities.includes('instantMix'));
+  assert.deepEqual(await hub.instantMix('artist', a.slotId), [track]);
+  assert.deepEqual(await hub.instantMix('artist', b.slotId), [track]);
   const first = await hub.prepareTrack(track.id, musicProfiles, a.slotId);
   const second = await hub.prepareTrack(track.id, musicProfiles, b.slotId);
   assert.notEqual(first.id, second.id);
@@ -175,7 +180,7 @@ test('music remains bound to its personal slot when item and server playback IDs
   await hub.update(second.id, 'start', 0, false);
   await hub.update(first.id, 'stop', 2, false);
   await hub.release();
-  assert.deepEqual(events, [['A', 'albums'], ['A', 'prepare'], ['B', 'prepare'],
+  assert.deepEqual(events, [['A', 'albums'], ['A', 'mix', 'artist'], ['B', 'mix', 'artist'], ['A', 'prepare'], ['B', 'prepare'],
     ['A', prepared.id, 'start'], ['B', prepared.id, 'start'], ['A', prepared.id, 'stop'], ['B', prepared.id, 'stop']]);
 });
 
@@ -183,7 +188,7 @@ test('audiobook capabilities require the music session and a duplicate reservati
   const events: string[][] = [];
   let reservation = prepared.id;
   const plugin: SourcePlugin = {
-    manifest: { id: 'listening', slot: 'source', version: '1', name: 'Listening', sourceCapabilities: ['playback', 'audiobooks', 'music'] },
+    manifest: { id: 'listening', slot: 'source', version: '1', name: 'Listening', sourceCapabilities: ['playback', 'audiobooks', 'music', 'instantMix'] },
     async connect({ username }) {
       const account = String(username);
       const empty = async () => ({ entries: [], next: null });
@@ -205,6 +210,8 @@ test('audiobook capabilities require the music session and a duplicate reservati
   }
   const listener = await connect('reader');
   assert.ok(listener.capabilities.includes('audiobooks'));
+  assert.ok(!listener.capabilities.includes('instantMix'));
+  await assert.rejects(hub.instantMix('artist', listener.slotId), /unsupported/);
   assert.deepEqual(await hub.browseAudiobooks('', 0, listener.slotId), { entries: [], next: null });
   const playing = await hub.prepareTrack(track.id, musicProfiles, listener.slotId);
   await hub.update(playing.id, 'start', 1, false);

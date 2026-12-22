@@ -46,6 +46,7 @@ export type SourceDomainCapability =
   | 'offlineDownload'
   | 'photos'
   | 'music'
+  | 'instantMix'
   | 'audiobooks'
   | 'syncPlay'
   | 'devicePlayback'
@@ -884,6 +885,10 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   browseAudiobooks?(search: string, offset: number): Promise<SourceMusicPage<SourceTrackEntry>>;
   browseTracks?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceTrackEntry>>;
   albumTracks?(albumId: string): Promise<readonly SourceTrackEntry[]>;
+  /** One source-ordered mix for a track, album or artist in this account.
+   * Return up to 200 tracks, including any seed in its intended position.
+   * An empty result leaves the current queue intact. No playback is started here. */
+  instantMix?(seedId: string): Promise<readonly SourceTrackEntry[]>;
   /** Authorize one queued track without retiring the active stream. Its session ID must be unique.
    * Honor mediaSourceId when a queued occurrence has a saved edition.
    * The first start promotes the reservation. Stop without start cancels it. */
@@ -1666,7 +1671,7 @@ const VALID_SOURCE_CAPS = new Set<string>([
   'offlineDownload',
   'manageRecordings',
   'catalog', 'metadata', 'search', 'onlineVideo', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
-  'qualitySelection', 'externalMatroskaProxy', 'deviceSignIn', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music', 'audiobooks',
+  'qualitySelection', 'externalMatroskaProxy', 'deviceSignIn', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music', 'instantMix', 'audiobooks',
   'syncPlay', 'devicePlayback', 'profileLock', 'userState', 'crossSourceSyncHub', 'declarativeAdmin', 'declarativeItemAdmin',
 ]);
 const VALID_UI_KINDS = new Set<string>([

@@ -188,6 +188,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'browseAudiobooks': return hub.browseAudiobooks(...command.args);
     case 'browseTracks': return hub.browseTracks(...command.args);
     case 'albumTracks': return hub.albumTracks(...command.args);
+    case 'instantMix': return hub.instantMix(...command.args);
     case 'lyrics': return hub.lyrics(...command.args);
     case 'readPreference': return hub.readPreference(...command.args);
     case 'writePreference': return hub.writePreference(...command.args);

@@ -7,6 +7,7 @@ import { subtitleTracks, videoLibrary } from '../video-library.mjs';
 import { recordingList, recorderTimers, programBadges } from '../recording.mjs';
 import { buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
+import { instantMix as readInstantMix, musicTrack } from '../library-music.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, authorizationHeader, authenticatePlayback, playbackAddress, clientName } from '../media-browser-auth.mjs';
 import { currentAdmin, embyAdmin } from './admin.mjs';
@@ -554,10 +555,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     };
   }
 
-  /** @typedef {{ Id: string, Name: string, Type: string, MediaType?: string, ImageTags?: { Primary?: string },
-   * AlbumArtist?: string, AlbumId?: string, Album?: string, Artists?: string[], ProductionYear?: number,
-   * ParentIndexNumber?: number, IndexNumber?: number, RunTimeTicks?: number, Chapters?: unknown, NormalizationGain?: number,
-   * AlbumNormalizationGain?: number, UserData?: { PlaybackPositionTicks?: number } }} MusicItem */
+  /** @typedef {import('../library-music.mjs').MusicItem} MusicItem */
   /** @typedef {{ artistId?: string, albumId?: string }} MusicFilter */
   /** @param {'MusicArtist' | 'MusicAlbum' | 'Audio' | 'AudioBook'} type @param {string} search @param {number} offset @param {MusicFilter} [filter] */
   async function musicPage(type, search, offset, { artistId, albumId } = {}) {
@@ -624,15 +622,9 @@ export async function connectEmby({ address, username, password, deviceId, versi
   async function trackPage(search, offset, filter, audiobook = false) {
     const { rows, next } = await musicPage(audiobook ? 'AudioBook' : 'Audio', search, offset, filter);
     return { next, entries: rows.map(item => ({
-      id: item.Id, title: item.Name, albumId: item.AlbumId ?? filter.albumId, albumTitle: item.Album,
+      ...musicTrack(item, filter.albumId),
       ...videos.editEntry(item),
       ...(audiobook ? { isAudiobook: true, posterUrl: musicCard(item).posterUrl, chapters: extractChapters(item.Chapters, seconds(item.RunTimeTicks)) } : {}),
-      ...(Number.isFinite(item.NormalizationGain) ? { replayGainDb: item.NormalizationGain }
-        : Number.isFinite(item.AlbumNormalizationGain) ? { replayGainDb: item.AlbumNormalizationGain } : {}),
-      artist: Array.isArray(item.Artists) && item.Artists.length ? item.Artists.join(', ') : item.AlbumArtist,
-      discNumber: Number.isSafeInteger(item.ParentIndexNumber) ? item.ParentIndexNumber : undefined,
-      trackNumber: Number.isSafeInteger(item.IndexNumber) ? item.IndexNumber : undefined,
-      duration: seconds(item.RunTimeTicks), position: seconds(item.UserData?.PlaybackPositionTicks),
     })) };
   }
 
@@ -768,6 +760,11 @@ export async function connectEmby({ address, username, password, deviceId, versi
     },
     /** @param {string} search @param {number} offset @param {string} [artistId] */
     browseTracks: (search, offset, artistId) => trackPage(search, offset, { artistId }),
+    /** @param {string} seed */
+    async instantMix(seed) {
+      if (!token) throw new Error('unauthorized');
+      return readInstantMix(request, userId, isSafePathSegment, seed);
+    },
     /** @param {string} search @param {number} offset */
     browseAudiobooks: (search, offset) => trackPage(search, offset, {}, true),
     /** @param {string} albumId */
@@ -1266,6 +1263,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     browseTracks: client.browseTracks,
     browseAudiobooks: client.browseAudiobooks,
     albumTracks: client.albumTracks,
+    instantMix: client.instantMix,
     lyrics: client.lyrics,
     prepareTrack: client.prepareTrack, prepareNextTrack: client.prepareNextTrack,
     photo: client.photo, browsePhotos: client.browsePhotos,

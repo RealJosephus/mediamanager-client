@@ -9,6 +9,7 @@ import { playlistRules } from './playlist-moves.mjs';
 import { recordingList, recorderTimers, programBadges } from '../recording.mjs';
 import { buildQualities, matchVideoProfile, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
+import { instantMix as readInstantMix, musicTrack } from '../library-music.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, authorizationHeader, authenticatePlayback, playbackAddress } from '../media-browser-auth.mjs';
 
@@ -501,10 +502,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     };
   }
 
-  /** @typedef {{ Id: string, Name: string, Type: string, MediaType?: string, ImageTags?: { Primary?: string },
-   * AlbumArtist?: string, AlbumId?: string, Album?: string, Artists?: string[], ProductionYear?: number,
-   * ParentIndexNumber?: number, IndexNumber?: number, RunTimeTicks?: number, Chapters?: unknown, NormalizationGain?: number,
-   * AlbumNormalizationGain?: number, UserData?: { PlaybackPositionTicks?: number } }} MusicItem */
+  /** @typedef {import('../library-music.mjs').MusicItem} MusicItem */
   /** @typedef {{ artistId?: string, albumId?: string }} MusicFilter */
   /** @param {'MusicArtist' | 'MusicAlbum' | 'Audio' | 'AudioBook'} type @param {string} search @param {number} offset @param {MusicFilter} [filter] */
   async function musicPage(type, search, offset, { artistId, albumId } = {}) {
@@ -543,15 +541,9 @@ export async function connectJellyfin({ address, username, password, deviceId, v
   async function trackPage(search, offset, filter, audiobook = false) {
     const { rows, next } = await musicPage(audiobook ? 'AudioBook' : 'Audio', search, offset, filter);
     return { next, entries: rows.map(item => ({
-      id: item.Id, title: item.Name, albumId: item.AlbumId ?? filter.albumId, albumTitle: item.Album,
+      ...musicTrack(item, filter.albumId),
       ...videos.editEntry(item),
       ...(audiobook ? { isAudiobook: true, posterUrl: musicCard(item).posterUrl, chapters: extractChapters(item.Chapters, seconds(item.RunTimeTicks)) } : {}),
-      ...(Number.isFinite(item.NormalizationGain) ? { replayGainDb: item.NormalizationGain }
-        : Number.isFinite(item.AlbumNormalizationGain) ? { replayGainDb: item.AlbumNormalizationGain } : {}),
-      artist: Array.isArray(item.Artists) && item.Artists.length ? item.Artists.join(', ') : item.AlbumArtist,
-      discNumber: Number.isSafeInteger(item.ParentIndexNumber) ? item.ParentIndexNumber : undefined,
-      trackNumber: Number.isSafeInteger(item.IndexNumber) ? item.IndexNumber : undefined,
-      duration: seconds(item.RunTimeTicks), position: seconds(item.UserData?.PlaybackPositionTicks),
     })) };
   }
 
@@ -691,6 +683,11 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     },
     /** @param {string} search @param {number} offset @param {string} [artistId] */
     browseTracks: (search, offset, artistId) => trackPage(search, offset, { artistId }),
+    /** @param {string} seed */
+    async instantMix(seed) {
+      if (!token) throw new Error('unauthorized');
+      return readInstantMix(request, userId, id => guid.test(id), seed);
+    },
     /** @param {string} search @param {number} offset */
     browseAudiobooks: (search, offset) => trackPage(search, offset, {}, true),
     /** @param {string} albumId */
@@ -1156,6 +1153,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     browseTracks: client.browseTracks,
     browseAudiobooks: client.browseAudiobooks,
     albumTracks: client.albumTracks,
+    instantMix: client.instantMix,
     lyrics: client.lyrics,
     prepareTrack: client.prepareTrack, prepareNextTrack: client.prepareNextTrack,
     photo: client.photo, browsePhotos: client.browsePhotos,

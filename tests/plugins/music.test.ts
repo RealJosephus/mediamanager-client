@@ -21,7 +21,7 @@ test('the administrator API key session exposes no personal music operations', a
     },
   });
   assert.equal(session.accountKind, 'admin-api-key');
-  for (const method of ['browseArtists', 'browseAlbums', 'browseTracks', 'browseAudiobooks', 'albumTracks', 'prepareTrack', 'lyrics']) assert.equal(method in session, false);
+  for (const method of ['browseArtists', 'browseAlbums', 'browseTracks', 'browseAudiobooks', 'albumTracks', 'instantMix', 'prepareTrack', 'lyrics']) assert.equal(method in session, false);
 });
 
 test('Emby audiobook search pages across authorized views without including ordinary songs', async () => {
@@ -69,6 +69,46 @@ test('Emby audiobook search pages across authorized views without including ordi
 });
 
 for (const { name, connect } of sources) {
+  test(name + ' requests the selected account mix and preserves the exact server order without exposing file paths', async () => {
+    const id = (n: number) => name === 'Emby' ? String(n) : String(n).repeat(32);
+    const base = name === 'Emby' ? '/base/emby/' : '/base/';
+    const user = id(1), seed = id(2);
+    const song = { Id: id(3), Name: 'Matinee', Type: 'Audio', RunTimeTicks: 150000000, AlbumId: id(4), Album: 'City',
+      Path: '/private/music.flac', Artists: ['Orchestra', 'Quartet'], NormalizationGain: -3.2, UserData: { PlaybackPositionTicks: 5000000 } };
+    const response: { Items: unknown[] } = { Items: [song, { ...song, Id: seed, Name: 'Overture' }, song] };
+    let calls = 0;
+    const session = await connect({ address: 'https://music.example/base', username: 'Listener', password: '' }, {
+      locale: 'en-US', deviceId: 'player', appVersion: '1', storage: createScopedStorage(createMemoryBackend(), 'music', 'mix'),
+      fetch: async input => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith('/Users/AuthenticateByName')) return Response.json({ AccessToken: 'secret',
+          User: { Id: user, Name: 'Listener' }, ServerId: 'server' });
+        if (url.pathname.endsWith('/Sessions/Logout')) return new Response(null, { status: 204 });
+        assert.equal(url.pathname, base + 'Items/' + seed + '/InstantMix');
+        assert.equal(url.searchParams.get('UserId'), user);
+        assert.equal(url.searchParams.get('Limit'), '200');
+        calls++;
+        return Response.json(response);
+      },
+    });
+    await assert.rejects(session.instantMix!('../bad'), /response/);
+    const result = await session.instantMix!(seed);
+    assert.equal(calls, 1);
+    assert.deepEqual(result.map(track => track.id), [song.Id, seed, song.Id]);
+    assert.doesNotMatch(JSON.stringify(result), /secret|private|Path/);
+    const first = result[0]!;
+    assert.deepEqual([first.title, first.duration, first.position, first.albumTitle, first.artist, first.replayGainDb],
+      ['Matinee', 15, 0.5, 'City', 'Orchestra, Quartet', -3.2]);
+    response.Items = [];
+    assert.deepEqual(await session.instantMix!(seed), []);
+    for (const items of [[song, { ...song, Id: '..' }], [{ ...song, Type: 'Video' }], [null], Array(201).fill(song)]) {
+      response.Items = items;
+      await assert.rejects(session.instantMix!(seed), /response/);
+    }
+    await session.signOut();
+    await assert.rejects(session.instantMix!(seed), /unauthorized/);
+  });
+
   test(name + ' forbids forcing a music transcode under a direct-only account policy', async () => {
     const id = name === 'Emby' ? '42' : '4'.repeat(32);
     let plans = 0;

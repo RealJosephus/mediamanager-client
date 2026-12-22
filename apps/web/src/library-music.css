@@ -70,6 +70,15 @@
 .music-cover.artist { border-radius: 50%; }
 .music-list { list-style: none; padding: 0; margin-block: var(--panel-padding); }
 .music-list:empty { display: none; }
+.music-mix-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--mm-space-sm);
+  padding-inline: var(--mm-space-sm);
+}
+.music-mix-notice span { flex: 1 1 12rem; overflow-wrap: anywhere; }
 .music-library > .mm-load-button { min-height: var(--tap-target); outline-offset: -3px; }
 .music-stage .music-save-error { flex: none; }
 @media (min-height: 480px) and (max-height: 579px) {

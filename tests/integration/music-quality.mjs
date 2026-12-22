@@ -82,6 +82,16 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
   const find = async (name = title) => (await catalog.browseTracks('', 0)).entries.find(track => track.title === name);
   const song = eventually ? await eventually('indexed FLAC', find) : await find();
   assert.ok(song, 'scanned audio track');
+  await t.test('the signed-in account receives an instant mix for the scanned track', async () => {
+    const tracks = await catalog.instantMix(song.id);
+    assert.ok(tracks.length > 0 && tracks.length <= 200);
+    const visible = (await catalog.browseTracks('', 0)).entries;
+    for (const entry of tracks) {
+      assert.ok(visible.some(track => track.id === entry.id && track.title === entry.title && track.duration === entry.duration));
+      assert.equal(entry.streamUrl, undefined);
+    }
+    if (kind !== 'emby') assert.equal(tracks[0].id, song.id);
+  });
   const digest = data => createHash('sha256').update(data).digest('hex');
   const hash = digest(await readFile(file));
   t.diagnostic('FLAC SHA-256 ' + hash);

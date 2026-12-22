@@ -10,7 +10,9 @@ import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { createMusicFixture } from '../integration/music-source.mjs';
 
-for (const scenario of ['album', 'quality', 'playlist']) test(scenario === 'playlist'
+for (const scenario of ['album', 'quality', 'playlist', 'mix']) test(scenario === 'mix'
+  ? 'an instant mix preserves the old queue through cancellation, empty results and failures before playing in source order'
+  : scenario === 'playlist'
   ? 'playing a repeated playlist member crosses a page boundary and restores the same occurrence and edition'
   : scenario === 'quality'
   ? 'the music quality menu preserves the paused lyric, releases the old encoding and restores the original edition'
@@ -23,6 +25,8 @@ for (const scenario of ['album', 'quality', 'playlist']) test(scenario === 'play
   const film = { Id: '9'.repeat(32), Type: 'Movie', Name: 'Listening room', RunTimeTicks: 600_000_000 };
   const { intro, main, reports, reads, opened, discReads, lyricReads } = fixture;
   const artistPages = [], firstAppend = Promise.withResolvers();
+  const mixRequests = [], delayed = Promise.withResolvers(), received = Promise.withResolvers();
+  t.after(() => delayed.resolve());
   const tailRequests = [];
   if (quality) fixture.transcode = (wave, rate, ticks) => execFileSync('ffmpeg', [
     '-v', 'error', '-i', 'pipe:0', '-ss', String(ticks / 1e7), '-vn', '-ar', '44100', '-c:a', 'libmp3lame',
@@ -58,6 +62,21 @@ for (const scenario of ['album', 'quality', 'playlist']) test(scenario === 'play
           }
           if (fixture.respond(path.slice(1), params, req, res, body)) return;
           if (!req.headers.authorization?.includes('Token="' + token + '"')) return json({}, 401);
+          if (scenario === 'mix' && path.endsWith('/InstantMix')) {
+            if (params.get('UserId') !== user || params.get('Limit') !== '200') return json({}, 400);
+            mixRequests.push(path.split('/')[2]);
+            if (mixRequests.length === 1) return json({ Items: [], TotalRecordCount: 0 });
+            if (mixRequests.length === 2) return json({}, 503);
+            if (mixRequests.length === 3) {
+              received.resolve();
+              await delayed.promise;
+              return json({ Items: [{ Id: intro, Type: 'Audio', Name: 'Cancelled' }], TotalRecordCount: 1 });
+            }
+            return json({ Items: [
+              { Id: main, Type: 'Audio', Name: 'Finale', RunTimeTicks: 200000000, IndexNumber: 2 },
+              { Id: intro, Type: 'Audio', Name: 'Prelude', RunTimeTicks: 7000000, IndexNumber: 1 },
+            ], TotalRecordCount: 2 });
+          }
           if (scenario === 'playlist') {
             if (path === '/Users/' + user) return json({ Id: user, Configuration: {} });
             if (path === '/UserViews') return json({ Items: [{ Id: '8'.repeat(32), Name: 'Recitals', CollectionType: 'music' }] });
@@ -171,6 +190,44 @@ for (const scenario of ['album', 'quality', 'playlist']) test(scenario === 'play
   await bar.locator('.app-settings').waitFor();
   await button('The Quartet').click();
   await button('Two Sides The Quartet').waitFor();
+  if (scenario === 'mix') {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await button('Two Sides The Quartet').click();
+    await button('Add album to queue').click();
+    await button('Queue (2)').waitFor();
+    const row = page.locator('.music-row').filter({ hasText: 'Finale' });
+    const run = async () => {
+      await row.getByRole('button', { name: /More actions for/ }).click();
+      await page.locator('.more-actions').getByRole('button', { name: 'Instant mix' }).click();
+    };
+    const notice = page.locator('.music-mix-notice');
+    await run();
+    await notice.getByText('No songs matched this selection.').waitFor();
+    await notice.getByRole('button', { name: 'Retry' }).click();
+    await notice.getByText(/Your queue is unchanged/).waitFor();
+    await notice.getByRole('button', { name: 'Retry' }).click();
+    await received.promise;
+    await notice.getByRole('button', { name: 'Cancel' }).click();
+    await notice.waitFor({ state: 'detached' });
+    assert.deepEqual(opened, []);
+    assert.equal(await button('Queue (2)').getAttribute('aria-pressed'), 'false');
+    await run();
+    await page.waitForFunction(() => document.querySelector('.music-item[aria-current] strong')?.textContent === 'Finale'
+      && document.querySelector('audio')?.currentTime > 0);
+    const late = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/InstantMix'));
+    delayed.resolve();
+    await (await late).finished();
+    await button('Pause').click();
+    assert.deepEqual(mixRequests, [main, main, main, main]);
+    assert.equal(opened[0], main);
+    assert.equal(await button('Queue (2)').getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Finale', 'Prelude']);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await Promise.all([stopped(), button('Stop playback').click()]);
+    assert.deepEqual(reports.filter(report => report.path === '/Sessions/Playing').map(report => report.ItemId), [main]);
+    assert.deepEqual(errors, []);
+    return;
+  }
   await page.keyboard.press('Escape');
   await button('The Quartet').and(page.locator(':focus')).waitFor();
   if (!quality) {
