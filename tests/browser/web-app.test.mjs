@@ -2455,9 +2455,14 @@ test('offers system Picture in Picture only when the current native movie suppor
   await page.addInitScript(() => {
     window.pipAvailable = false;
     window.pipStarts = 0;
+    window.hardwareVolume = 45;
     window.__TAURI_INTERNALS__ = { invoke: async command => {
-      if (command === 'playback_status') return { title: 'Movie.mkv', time: 3, duration: 14, paused: true, ended: false,
-        pictureInPictureAvailable: window.pipAvailable };
+      if (command === 'playback_status') {
+        if (window.offline) throw Error('Bridge temporarily unavailable');
+        return { title: 'Movie.mkv', time: 3, duration: 14, paused: true, ended: false, trackRevision: 1,
+          levels: { volume: window.hardwareVolume }, pictureInPictureAvailable: window.pipAvailable };
+      }
+      if (command === 'playback_tracks') return { revision: 1, tracks: [] };
       if (command === 'picture_in_picture') { window.pipStarts++; window.pipAvailable = false; return; }
       throw Error('Unexpected native command ' + command);
     } };
@@ -2466,6 +2471,13 @@ test('offers system Picture in Picture only when the current native movie suppor
   await page.getByText('Movie.mkv', { exact: true }).waitFor();
   const pip = page.getByRole('button', { name: 'Picture in Picture' });
   assert.equal(await pip.count(), 0);
+  const alert = page.locator('.native-error');
+  await page.waitForFunction(() => document.querySelector('.native-stage .level-volume')?.value === '45');
+  await page.evaluate(() => { window.offline = true; });
+  await alert.filter({ hasText: 'Cannot read playback state.' }).waitFor();
+  await page.evaluate(() => { window.offline = false; window.hardwareVolume = 0; });
+  await alert.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Unmute', exact: true }).waitFor();
   await page.evaluate(() => { window.pipAvailable = true; });
   await pip.waitFor();
   const full = page.getByRole('button', { name: 'Enter immersive view' });
@@ -5835,8 +5847,20 @@ test('phone site toolbar hosts a single account-aware page without an address ba
         return;
       }
       if (method === 'stop') { window.localTitle = null; return; }
+      if (method === 'open_network') {
+        window.streamOpened = args.media;
+        window.localTitle = args.media.title;
+        return;
+      }
       const r = args.request;
-      if (method === 'playback_status') return { title: window.localTitle ?? null, paused: true, ended: false, time: 0, duration: 20 };
+      if (method === 'playback_status') {
+        const title = window.localTitle ?? null;
+        if (window.holdStatus) {
+          window.holdStatus = false;
+          await new Promise(resolve => { window.releaseStatus = resolve; });
+        }
+        return { title, paused: true, ended: false, time: 0, duration: 20 };
+      }
       if (method === 'library_storage') {
         const key = JSON.stringify([r.pluginId, r.slotId, r.key]);
         if (r.operation === 'get') return values.get(key) ?? null;
@@ -5914,6 +5938,19 @@ test('phone site toolbar hosts a single account-aware page without an address ba
   await page.keyboard.press('Escape');
   await button('Open by media type').and(page.locator(':focus')).waitFor();
   await button('Open file').click();
+  await button('Stop playback').click();
+  await button('Browser').and(page.locator(':focus')).waitFor();
+  await stage.getByRole('button', { name: 'Open stream URL' }).click();
+  const streamUrl = 'https://example.test/Canal.mkv?ticket=private';
+  await page.getByLabel('HTTP or HTTPS stream URL').fill(streamUrl);
+  await page.evaluate(() => { window.holdStatus = true; });
+  await page.waitForFunction(() => !!window.releaseStatus);
+  await button('Play stream').click();
+  assert.equal(await page.evaluate(() => window.streamOpened), undefined);
+  await page.evaluate(() => window.releaseStatus());
+  await page.getByRole('heading', { name: 'Canal.mkv', exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.streamOpened), { url: streamUrl, title: 'Canal.mkv', seconds: 0, paused: false });
+  assert.equal(await page.getByText('ticket=private', { exact: false }).count(), 0);
   await button('Stop playback').click();
   await button('Browser').and(page.locator(':focus')).waitFor();
   await page.keyboard.press('Enter');

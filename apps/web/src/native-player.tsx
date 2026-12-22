@@ -18,6 +18,7 @@ import { browserQualityNetwork } from '@mediamanager/app-state/quality-preferenc
 import { nativeLibraryPlayback, nativeMaskSource, openNativePreview, readNativeStatistics, type NativePlaybackStatus } from './native-library-playback';
 import { openLibrarySource } from './library-source';
 import { leaveLocalStage, panelCommand, readPanelStatus } from './native-stage';
+import { panelSnapshot } from './native-panel-status';
 import type { LibraryHost } from './library-host-port';
 import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
@@ -138,7 +139,9 @@ export function NativePlayerApp() {
   const shaderTarget = useMemo(() => nativeShaderTarget(state),
     [state.trackRevision, state.videoShaderAvailable, state.shaderAdapter, state.appleSilicon, state.videoShaderTier]);
   useEffect(() => { if (!state.trackRevision) setTrackList(undefined); }, [state.trackRevision]);
-  const [error, setError] = useState(''), [immersive, setImmersive] = useState(false);
+  const [problem, setError] = useState(''), [immersive, setImmersive] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const error = problem || (unavailable ? t('player:stateUnavailable') : '');
   const [catalog, setCatalog] = useState<WorkspaceCatalog>();
   const [workspacePlugins, setEntries] = useState<ReturnType<WorkspaceCatalog['list']>>([]);
   const entries = useMemo(() => workspacePlugins.map(item => ({ ...item, name: pluginLabel(item.manifest) })), [workspacePlugins, t]);
@@ -190,13 +193,13 @@ export function NativePlayerApp() {
         const next = await readPanelStatus<Status>();
         if (active && next) {
           document.documentElement.toggleAttribute('data-headset-panel', !!next.headsetPanel);
-          setState(previous => libraryOpen && !next.title && !next.notice &&
-            JSON.stringify(next.safeAreaPixels) === JSON.stringify(previous.safeAreaPixels) ? previous : next);
+          setUnavailable(false);
+          setState(previous => panelSnapshot(previous, next));
           if (libraryOpen && next.title && !download) setLibraryOpen(false);
         }
         if (active && libraryOpen === undefined) setLibraryOpen(!next?.title);
       } catch {
-        if (active) { setError(localText('player:stateUnavailable')); if (libraryOpen === undefined) setLibraryOpen(true); }
+        if (active) { setUnavailable(true); if (libraryOpen === undefined) setLibraryOpen(true); }
       }
       if (active) timer = window.setTimeout(poll, libraryOpen ? 750 : 200);
     };
@@ -371,9 +374,10 @@ export function NativePlayerApp() {
   <NetworkStreamModal open={streamModalOpen} onClose={() => setStreamModalOpen(false)} onPlay={async stream => {
     setSwitching(true);
     try {
-      await invoke('open_network', { media: { url: stream.url, title: stream.title, seconds: 0, paused: false } });
-      const next = await readPanelStatus<Status>();
-      if (next) setState(next);
+      const next = await panelCommand<Status>('open_network', {
+        media: { url: stream.url, title: stream.title, seconds: 0, paused: false },
+      });
+      setState(next);
       setError('');
       setLibraryOpen(false);
     } catch { setError(localText('diagnostics:networkFailed')); }
