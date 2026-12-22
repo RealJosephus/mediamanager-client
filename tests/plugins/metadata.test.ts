@@ -73,7 +73,7 @@ test('localized metadata controls preserve provider keys, server labels and cred
   const saved = await editor.saveAdminState({ people: [credit] }, state.baselineSnapshot);
   assert.deepEqual(saved.values.people, [credit]);
   assert.equal(fields.find(field => field.id === 'provider:imdb')?.label, 'IMDb');
-  assert.equal(fields.find(field => field.id === 'country')?.options?.find(option => option.value === 'GB')?.label, 'United Kingdom');
+  assert.equal(fields.find(field => field.id === 'country')?.options?.find(option => option.value === 'GB')?.label, 'United Kingdom (GB)');
 });
 
 test('scalar saves carry fresh mandatory lists on Jellyfin 10 and omit untouched optional lists on later servers', async () => {
