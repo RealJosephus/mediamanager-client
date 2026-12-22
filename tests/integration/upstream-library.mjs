@@ -307,6 +307,22 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.ok(validateUiSchema(index.schema).valid);
     assert.ok(index.pages.some(entry => entry.value === 'users'));
     assert.ok(index.pages.some(entry => entry.value === 'tasks'));
+    await child.test('the metadata editor supplies item-specific choices and the original movie values', async scenario => {
+      const read = async path => (await admin(path)).json();
+      const detail = await read('Users/' + account.userId + '/Items/' + indexed.Id);
+      const editor = await read('Items/' + indexed.Id + '/MetadataEditor');
+      const shape = value => Array.isArray(value) && value.length ? Object.keys(value[0]).sort() : [];
+      scenario.diagnostic(JSON.stringify({ kind, version, fields: Object.keys(detail).sort(), choices:
+        Object.fromEntries(Object.entries(editor).map(([field, value]) => [field, shape(value)])),
+        locked: detail.LockData, genres: shape(detail.Genres), credits: shape(detail.People) }));
+      assert.equal(detail.Id, indexed.Id);
+      assert.equal(detail.Name, title);
+      assert.equal(detail.Type, 'Movie');
+      assert.equal(detail.ProductionYear, 2026);
+      assert.ok(editor.Cultures.some(row => row.TwoLetterISOLanguageName === 'en'));
+      assert.ok(editor.Countries.some(row => row.TwoLetterISORegionName === 'US'));
+      assert.ok(editor.ExternalIdInfos.some(row => row.Key.toLowerCase() === 'imdb'));
+    });
     await child.test('edit multiline branding and restore the original settings', () =>
       verifyBranding(account, async () => (await admin('System/Configuration/branding')).json(),
         original => admin('System/Configuration/branding', 'POST', original)));
