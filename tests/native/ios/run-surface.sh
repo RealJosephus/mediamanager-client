@@ -22,7 +22,9 @@ case "$suite" in
   *) echo "Unknown iOS test suite: $suite" >&2; exit 2 ;;
 esac
 status=0
-xcodebuild test-without-building -project tests/native/ios/VideoSurface.xcodeproj -scheme SurfaceTests \
+fixture=()
+if [[ "$suite" == SurfaceTests ]]; then fixture=(python3 -B tests/native/mobile-downloads.py ios); fi
+${fixture[@]+"${fixture[@]}"} xcodebuild test-without-building -project tests/native/ios/VideoSurface.xcodeproj -scheme SurfaceTests \
   -destination "id=$simulator" -derivedDataPath "$work/xcode" -parallel-testing-enabled NO \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 180 \
   "-only-testing:SurfaceTests/$suite" -resultBundlePath "$receipt" || status=$?

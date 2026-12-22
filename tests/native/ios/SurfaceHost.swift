@@ -69,6 +69,15 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
         guard let surface = video else { status("Missing surface"); return }
         switch message.body as? String {
         case "Ready":
+            if ProcessInfo.processInfo.arguments.contains("--browser-transfers") {
+                Task {
+                    do {
+                        try await exerciseBrowserTransfers(web)
+                        status("Browser transfers verified")
+                    } catch { status("Transfer failure " + String(describing: error)) }
+                }
+                return
+            }
             let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             do {
 #if MM_LIBMPV

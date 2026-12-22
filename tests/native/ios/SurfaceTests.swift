@@ -79,6 +79,15 @@ extension XCTestCase {
 }
 
 final class SurfaceTests: XCTestCase {
+    @MainActor
+    func testAuthenticatedBrowserTransfers() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--browser-transfers"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.staticTexts["Browser transfers verified"].waitForExistence(timeout: 75), app.debugDescription)
+    }
+
 #if MM_LIBMPV
     @MainActor
     func testPortraitMasksOnlyTheCommentLayerOnMetal() throws {

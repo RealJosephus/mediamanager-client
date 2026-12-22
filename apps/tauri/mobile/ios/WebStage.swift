@@ -377,6 +377,7 @@ private func siteOrigin(_ url: URL?) -> String? {
     }
 
     func close() {
+        stage = nil
         cancelCertificate()
         fullscreenObservation = nil
         exitFullscreen()
@@ -472,15 +473,17 @@ private func siteOrigin(_ url: URL?) -> String? {
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        stage?.receive(download, profile: profile)
+        guard let stage else { download.cancel(nil); return }
+        stage.receive(download, from: self)
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        stage?.receive(download, profile: profile)
+        guard let stage else { download.cancel(nil); return }
+        stage.receive(download, from: self)
     }
 }
 
-@MainActor final class WebStage: NSObject, WKDownloadDelegate {
+@MainActor final class WebStage: NSObject {
     static var capabilities: [String: Any] {
         if !supportsStores { return ["namedProfiles": false, "privateProfiles": true, "documentScripts": true, "downloadTargets": "http", "pageTools": ["print", "screenshot"], "menuClip": true] }
         let kinds = ["all", "cookies", "storage", "cache"]
@@ -521,34 +524,7 @@ private func siteOrigin(_ url: URL?) -> String? {
         return popups ? rule.popups : rule.downloads
     }
     private var visible: String?
-    private var transfers: [ObjectIdentifier: Transfer] = [:]
-
-    @MainActor private final class Transfer {
-        let download: WKDownload
-        let profile: String
-        let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        var name = "download"
-        var url = ""
-        var destination: URL?
-        var status = "downloading"
-        var mime = ""
-        var finalBytes: Int64?
-
-        init(_ download: WKDownload, profile: String) {
-            self.download = download
-            self.profile = profile
-        }
-
-        func snapshot() -> [String: Any] {
-            let progress = download.progress
-            var data: [String: Any] = ["id": id, "profileId": profile, "fileName": name, "url": url, "mimeType": mime,
-                "status": status, "receivedBytes": finalBytes ?? max(0, progress.completedUnitCount),
-                "readableInClient": status == "completed" && WebStage.readable(name),
-                "playableInClient": status == "completed" && WebStage.playable(name)]
-            if progress.totalUnitCount > 0 { data["totalBytes"] = progress.totalUnitCount }
-            return data
-        }
-    }
+    private var transfers: [String: WebTransfer] = [:]
 
     init(panel: WKWebView, scope: String) {
         self.panel = panel
@@ -556,10 +532,11 @@ private func siteOrigin(_ url: URL?) -> String? {
     }
 
     func shutdown() {
+        let pending = transfers
+        transfers.removeAll()
+        for item in pending.values { item.cancel() }
         for partition in partitions.values { partition.invalidate() }
         for tab in tabs.values { tab.close() }
-        for item in transfers.values where item.status == "downloading" { item.download.cancel { _ in } }
-        transfers.removeAll()
         tabs.removeAll()
         partitions.removeAll()
         permissions.removeAll()
@@ -834,8 +811,8 @@ private func siteOrigin(_ url: URL?) -> String? {
                 filterExceptions.removeValue(forKey: profile)
                 permissions.removeValue(forKey: profile)
                 for (id, item) in transfers where item.profile == profile {
-                    if item.status == "downloading" { item.download.cancel { _ in } }
                     transfers.removeValue(forKey: id)
+                    item.cancel()
                 }
                 let removed = partitions.removeValue(forKey: profile)
                 removed?.invalidate()
@@ -869,18 +846,21 @@ private func siteOrigin(_ url: URL?) -> String? {
                 throw NativePlaybackError("Download unavailable for this site")
             }
             item.view.startDownload(using: URLRequest(url: url)) { [weak self, weak item] download in
-                guard let self, let item, self.tabs[key] === item else {
+                guard let self, let item, self.tabs[key] === item, !item.crashed, item.view.url == page else {
                     download.cancel { _ in }
                     completion(.failure(NativePlaybackError("This tab has closed")))
                     return
                 }
-                self.receive(download, profile: item.profile)
-                completion(.success([:]))
+                if self.receive(download, from: item) {
+                    completion(.success([:]))
+                } else {
+                    completion(.failure(NativePlaybackError("Download unavailable for this site")))
+                }
             }
             return
         case "readBookRange":
             let file = try finished(profile: profile, id: id)
-            guard visible == nil, Self.readable(file.lastPathComponent), file.lastPathComponent == request.fileName,
+            guard visible == nil, WebTransfer.readable(file.lastPathComponent), file.lastPathComponent == request.fileName,
                   let offset = request.offset, let size = request.expectedBytes, let length = request.length,
                   (1...262144).contains(length), size >= length, offset >= 0, offset <= size - length else {
                 throw NativePlaybackError("Invalid book range")
@@ -903,7 +883,7 @@ private func siteOrigin(_ url: URL?) -> String? {
                       let values = try? file.resourceValues(forKeys: [.fileSizeKey]), let bytes = values.fileSize else { return nil }
                 let name = file.lastPathComponent
                 return ["id": id, "fileName": name, "receivedBytes": bytes, "revision": version,
-                        "playableInClient": Self.playable(name), "readableInClient": Self.readable(name)]
+                        "playableInClient": WebTransfer.playable(name), "readableInClient": WebTransfer.readable(name)]
             }
             completion(.success(["items": items]))
             return
@@ -913,11 +893,11 @@ private func siteOrigin(_ url: URL?) -> String? {
         case "playDownload":
             let file = try finished(profile: profile, id: id)
             guard try fileRevision(file) == request.revision else { throw NativePlaybackError("Download changed") }
-            guard Self.playable(file.lastPathComponent) else { throw NativePlaybackError("Unsupported media") }
+            guard WebTransfer.playable(file.lastPathComponent) else { throw NativePlaybackError("Unsupported media") }
             try present("", bounds: nil)
             try play(file)
         case "forgetDownload", "deleteDownload":
-            if transfers.values.contains(where: { $0.id == id && $0.status == "downloading" }) {
+            if let item = transfers[id], item.profile == profile, item.status == "downloading" {
                 throw NativePlaybackError("Download still running")
             }
             if request.operation == "deleteDownload" {
@@ -925,7 +905,7 @@ private func siteOrigin(_ url: URL?) -> String? {
                 guard try fileRevision(file) == request.revision else { throw NativePlaybackError("Download changed") }
                 try FileManager.default.removeItem(at: file)
             }
-            transfers = transfers.filter { $0.value.id != id || $0.value.profile != profile }
+            if transfers[id]?.profile == profile { transfers.removeValue(forKey: id) }
         default: throw NativePlaybackError("Unknown web operation")
         }
         completion(.success([:]))
@@ -954,7 +934,7 @@ private func siteOrigin(_ url: URL?) -> String? {
 
     private func finished(profile: String, id: String) throws -> URL {
         let dir = try directory(profile: profile, id: id)
-        guard try dir.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+        guard WebTransfer.owns(dir) else {
             throw NativePlaybackError("Invalid download directory")
         }
         let entries = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
@@ -966,48 +946,20 @@ private func siteOrigin(_ url: URL?) -> String? {
         return file
     }
 
-    nonisolated private static func readable(_ name: String) -> Bool {
-        ["epub","pdf","cbz","cbr","cb7","cbt"].contains((name as NSString).pathExtension.lowercased())
-    }
-
-    nonisolated private static func playable(_ name: String) -> Bool {
-        let ext = (name as NSString).pathExtension.lowercased()
-        return ["mp4","mkv","mov","m4v","webm","avi","ts","m2ts","mpeg","mpg","flv","mp3","aac","flac","m4a","ogg","oga","opus","wav","aiff","alac","wma"].contains(ext)
-    }
-
-    fileprivate func receive(_ download: WKDownload, profile: String) {
-        transfers[ObjectIdentifier(download)] = Transfer(download, profile: profile)
-        download.delegate = self
-    }
-
-    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
-                  completionHandler: @escaping (URL?) -> Void) {
-        guard let item = transfers[ObjectIdentifier(download)], let url = downloadURL(response.url), allows(item.profile, url),
-              let dir = try? directory(profile: item.profile, id: item.id) else { completionHandler(nil); return }
-        var original = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        original?.query = nil
-        original?.fragment = nil
-        item.url = original?.string ?? ""
-        item.mime = response.mimeType ?? ""
-        let name = (suggestedFilename as NSString).lastPathComponent.trimmingCharacters(in: .init(charactersIn: ". "))
-        item.name = name.isEmpty || name.lowercased() == "incoming.part" || name.utf8.count > 240 ? "download" : name
-        do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            item.destination = dir.appendingPathComponent("incoming.part")
-            completionHandler(item.destination)
-        } catch { item.status = "failed"; completionHandler(nil) }
-    }
-
-    func downloadDidFinish(_ download: WKDownload) {
-        guard let item = transfers[ObjectIdentifier(download)], let temp = item.destination else { return }
-        do {
-            item.finalBytes = Int64(try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-            try FileManager.default.moveItem(at: temp, to: temp.deletingLastPathComponent().appendingPathComponent(item.name))
-            item.status = "completed"
-        } catch { item.status = "failed" }
-    }
-
-    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        transfers[ObjectIdentifier(download)]?.status = "failed"
+    @discardableResult
+    fileprivate func receive(_ download: WKDownload, from tab: WebTab) -> Bool {
+        let profile = tab.profile
+        let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        guard tab.stage === self, !tab.crashed, tabs.values.contains(where: { $0 === tab }),
+              let origin = siteOrigin(tab.view.url ?? tab.requested), let source = URL(string: origin),
+              allows(profile, source), let folder = try? directory(profile: profile, id: id) else {
+            download.cancel(nil)
+            return false
+        }
+        transfers[id] = WebTransfer(download, profile: profile, folder: folder) { [weak self] url in
+            guard let self, let target = downloadURL(url) else { return false }
+            return self.allows(profile, source) && self.allows(profile, target)
+        }
+        return true
     }
 }

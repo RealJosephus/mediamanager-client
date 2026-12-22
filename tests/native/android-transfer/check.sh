@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+sdk="$ANDROID_HOME/build-tools/36.0.0"
+api="$ANDROID_HOME/platforms/android-36/android.jar"
+src=tests/native/android-transfer
+out="$PWD/.test-input/android-transfer"
+target=dev.mediamanager.client
+fixture=dev.mediamanager.transfertest
+
+case "$1" in
+  build)
+    # Compile against the classes used for the debug APK. The probe only
+    # packages its own instrumentation and relies on the target's Kotlin runtime.
+    class=dev/mediamanager/playback/WebTransfers.class
+    compiled=$(find apps/tauri/mobile/gen/android/app/build -path "*/$class" -type f -print -quit)
+    stdlib=$(find "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib" \
+      -name 'kotlin-stdlib-[0-9]*.jar' ! -name '*-sources.jar' -print | sort -V | tail -n 1)
+    test -s "$compiled" && test -s "$stdlib"
+    classes=${compiled%/$class}
+    mkdir -p "$out/classes"
+    javac --release 8 -classpath "$api:$classes:$stdlib" -d "$out/classes" "$src/BrowserTransfers.java"
+    jar cf "$out/probe.jar" -C "$out/classes" .
+    "$sdk/d8" --min-api 24 --lib "$api" --classpath "$stdlib" --classpath "$classes" --output "$out" "$out/probe.jar"
+    "$sdk/aapt2" link -I "$api" --manifest "$src/AndroidManifest.xml" -o "$out/unsigned.apk"
+    cd "$out"
+    zip -q -0 unsigned.apk classes.dex
+    "$sdk/zipalign" -f 4 unsigned.apk aligned.apk
+    "$sdk/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --out probe.apk aligned.apk
+    ;;
+  run)
+    adb shell pm path "$target" | grep -q '^package:'
+    adb install -r -t "$out/probe.apk"
+    python3 -B tests/native/mobile-downloads.py android timeout 100 adb shell am instrument -w \
+      "$fixture/.BrowserTransfers" | tee .test-output/android-transfers.txt
+    grep -F 'result=transfers-verified' .test-output/android-transfers.txt
+    grep -F 'INSTRUMENTATION_CODE: -1' .test-output/android-transfers.txt
+    ;;
+  *) echo "Expected build or run" >&2; exit 2 ;;
+esac

@@ -13,6 +13,6 @@ let package = Package(
         .target(name: "WebExtensions", path: "WebExtensions", publicHeadersPath: "include"),
         .target(name: "MediaManagerPlayback", dependencies: ["Tauri", "PlaybackBridge", "WebExtensions"], path: ".",
                 exclude: ["AppIcon.appiconset", "Bridge", "WebExtensions", "VideoToolboxSample.c", "VideoToolboxSample.h"],
-                sources: ["PlaybackPlugin.swift", "NativePlaybackSession.swift", "PlaybackVideoSurface.swift", "WebStage.swift"]),
+                sources: ["PlaybackPlugin.swift", "NativePlaybackSession.swift", "PlaybackVideoSurface.swift", "WebStage.swift", "WebTransfer.swift"]),
     ]
 )

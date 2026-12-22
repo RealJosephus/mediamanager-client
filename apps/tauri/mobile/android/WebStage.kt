@@ -579,7 +579,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                 }
             }
             view.setDownloadListener { url, agent, disposition, type, length ->
-                if (!crashed && allows(profile, view.url ?: requested) && allows(profile, url)) {
+                if (!crashed && tabs.values.any { it === this@Tab } && allows(profile, view.url ?: requested) && allows(profile, url)) {
                     val cookies = if (multipleProfiles) WebViewCompat.getProfile(view).cookieManager else CookieManager.getInstance()
                     files(profile).start(view, cookies, url, agent, disposition, type, length)
                 }
@@ -697,6 +697,7 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             exitFullscreen()
             pressSerial++; touchMedia = null
             if (!crashed) {
+                view.setDownloadListener(null)
                 transfers[profile]?.detach(view)
                 view.stopLoading()
                 destroy(view)

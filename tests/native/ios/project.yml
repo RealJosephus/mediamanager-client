@@ -17,9 +17,13 @@ targets:
         CFBundleDisplayName: SurfaceHost
         LSSupportsOpeningDocumentsInPlace: true
         UIFileSharingEnabled: true
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         UILaunchScreen: {}
     sources:
       - SurfaceHost.swift
+      - WebTransferFixture.swift
+      - ../../../apps/tauri/mobile/ios/WebTransfer.swift
       - DecodedFrame.c
       - ../../../apps/tauri/mobile/ios/PlaybackVideoSurface.swift
       - ../../../apps/tauri/mobile/ios/NativePlaybackSession.swift

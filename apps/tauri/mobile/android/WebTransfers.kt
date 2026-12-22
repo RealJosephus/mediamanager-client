@@ -1,6 +1,6 @@
 package dev.mediamanager.playback
 
-import android.app.Activity
+import android.content.Context
 import android.os.Environment
 import android.os.Build
 import android.system.Os
@@ -13,18 +13,20 @@ import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.webkit.WebView
 import java.io.File
-import java.io.FileOutputStream
+import java.io.FileDescriptor
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** The system download listener supplies the response metadata. Never expose
  * filesystem names or a general native message interface to the document. */
-internal class WebTransfers(host: Activity, key: String, private val profile: String,
+internal class WebTransfers(host: Context, key: String, private val profile: String,
                             private val canDownload: (String) -> Boolean) {
     companion object {
         private val formats = setOf("mp4", "mkv", "mov", "m4v", "webm", "avi", "ts", "m2ts", "mpeg", "mpg",
@@ -47,9 +49,16 @@ internal class WebTransfers(host: Activity, key: String, private val profile: St
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newFixedThreadPool(2)
     private val entries = linkedMapOf<String, Transfer>()
+    private val lifecycle = Any()
     @Volatile private var closed = false
 
-    private inner class Transfer(val address: String, val name: String, val mime: String, val length: Long) {
+    private fun directoryOwned(folder: File): Boolean = runCatching {
+        folder.parentFile == root && listOf(requireNotNull(root.parentFile), root, folder).all {
+            OsConstants.S_ISDIR(Os.lstat(it.path).st_mode)
+        }
+    }.getOrDefault(false)
+
+    private inner class Transfer(val publicUrl: String, val name: String, val mime: String, val length: Long) {
         val id = UUID.randomUUID().toString().replace("-", "")
         val directory = File(root, id)
         val pending = File(directory, "incoming.part")
@@ -57,12 +66,46 @@ internal class WebTransfers(host: Activity, key: String, private val profile: St
         @Volatile var connection: HttpURLConnection? = null
         @Volatile var received = 0L
         var page: WebView? = null
+        private var identity: StructStat? = null
+
+        fun prepare(): Boolean {
+            if (!directory.mkdirs() || !directoryOwned(directory)) return false
+            return runCatching {
+                check(pending.createNewFile())
+                identity = Os.lstat(pending.path)
+                true
+            }.getOrDefault(false)
+        }
+
+        private fun sameFile(current: StructStat) = OsConstants.S_ISREG(current.st_mode) &&
+            current.st_dev == identity?.st_dev && current.st_ino == identity?.st_ino
+
+        // A queued chunk must never re-create a file removed by profile retirement.
+        private inline fun append(write: (FileDescriptor) -> Unit) {
+            check(!closed && status == "downloading" && directoryOwned(directory))
+            val fd = Os.open(pending.path, OsConstants.O_APPEND or OsConstants.O_WRONLY or OsConstants.O_NOFOLLOW, 0)
+            try {
+                check(sameFile(Os.fstat(fd)))
+                write(fd)
+            } finally { Os.close(fd) }
+        }
+
+        private fun writeAll(fd: FileDescriptor, bytes: ByteArray, length: Int) {
+            var offset = 0
+            while (offset < length) {
+                check(!closed && status == "downloading")
+                val count = Os.write(fd, bytes, offset, length - offset)
+                check(count > 0)
+                received += count
+                offset += count
+            }
+        }
 
         fun snapshot() = JSONObject().apply {
             put("id", id)
             put("profileId", profile)
             put("fileName", name)
-            put("url", address.substringBefore('?').substringBefore('#'))
+            put("url", publicUrl)
             put("mimeType", mime)
             put("receivedBytes", received)
             if (length >= 0) put("totalBytes", length)
@@ -71,20 +114,39 @@ internal class WebTransfers(host: Activity, key: String, private val profile: St
             put("playableInClient", status == "completed" && playable(File(name)))
         }
 
-        @Synchronized fun finish(ok: Boolean) {
-            if (status != "downloading") return
+        fun finish(ok: Boolean): Unit = synchronized(lifecycle) {
+            if (status != "downloading") return@synchronized
             val destination = File(directory, name)
-            if (ok && !closed && !destination.exists() && pending.renameTo(destination)) {
-                received = destination.length()
+            val owned = directoryOwned(directory) && runCatching { sameFile(Os.lstat(pending.path)) }.getOrDefault(false)
+            if (ok && !closed && owned && pending.length() == received && !destination.exists() && pending.renameTo(destination)) {
                 status = "completed"
             } else {
+                if (owned) {
+                    pending.delete()
+                    directory.delete()
+                }
                 status = "failed"
-                pending.delete()
-                directory.delete()
+                main.post {
+                    page?.evaluateJavascript("delete window['__transfer_$id']", null)
+                    page = null
+                }
             }
+            Unit
         }
 
-        fun fetch(cookies: CookieManager, agent: String, referer: String?) {
+        // Serialize cookie access with the main-thread removal of the originating
+        // WebView profile. A late HTTP response must not repopulate its store.
+        private fun <T> withProfile(address: String, operation: () -> T): T {
+            val task = FutureTask<T> {
+                check(!closed && status == "downloading" && canDownload(address))
+                operation()
+            }
+            check(main.post(task))
+            try { return task.get(15, TimeUnit.SECONDS) }
+            finally { task.cancel(false) }
+        }
+
+        fun fetch(address: String, cookies: CookieManager, agent: String, referer: String?) {
             try {
                 var url = URL(address)
                 for (redirect in 0..10) {
@@ -103,10 +165,13 @@ internal class WebTransfers(host: Activity, key: String, private val profile: St
                                 http.setRequestProperty("Referer", referer.substringBefore('#'))
                             }
                         }
-                        cookies.getCookie(url.toString())?.let { http.setRequestProperty("Cookie", it) }
+                        val target = url.toString()
+                        withProfile(target) { cookies.getCookie(target) }?.let { http.setRequestProperty("Cookie", it) }
+                        check(!closed && status == "downloading")
                         val code = http.responseCode
-                        http.headerFields.entries.filter { it.key.equals("Set-Cookie", true) }.forEach { header ->
-                            header.value.forEach { cookies.setCookie(url.toString(), it) }
+                        val updates = http.headerFields.entries.filter { it.key.equals("Set-Cookie", true) }.flatMap { it.value }
+                        withProfile(target) {
+                            updates.forEach { cookies.setCookie(target, it) }
                         }
                         if (code in listOf(301, 302, 303, 307, 308)) {
                             val next = URL(url, requireNotNull(http.getHeaderField("Location")))
@@ -115,15 +180,14 @@ internal class WebTransfers(host: Activity, key: String, private val profile: St
                             continue
                         }
                         check(code == 200)
-                        val size = http.getHeaderField("Content-Length")?.toLongOrNull()
-                        FileOutputStream(pending).use { output ->
+                        val size = http.getHeaderField("Content-Length")?.toLong()?.also { check(it >= 0) }
+                        append { fd ->
                             http.inputStream.use { input ->
                                 val buffer = ByteArray(64 * 1024)
                                 while (!closed && status == "downloading") {
                                     val count = input.read(buffer)
                                     if (count < 0) break
-                                    output.write(buffer, 0, count)
-                                    received += count
+                                    writeAll(fd, buffer, count)
                                 }
                             }
                         }
@@ -140,7 +204,7 @@ internal class WebTransfers(host: Activity, key: String, private val profile: St
 
         // Read one bounded chunk per native acknowledgement. The page owns its
         // Blob, and the closure returns bytes only through evaluateJavascript.
-        fun blob(view: WebView) {
+        fun blob(view: WebView, address: String) {
             page = view
             val slot = JSONObject.quote("__transfer_" + id)
             val source = JSONObject.quote(address)
@@ -182,20 +246,14 @@ internal class WebTransfers(host: Activity, key: String, private val profile: St
                     chunk == "done" -> {
                         view.evaluateJavascript("delete window[$slot]", null)
                         page = null
-                        worker.execute {
-                            try {
-                                if (received == 0L) pending.createNewFile()
-                                finish(length <= 0 || length == received)
-                            } catch (_: Exception) { finish(false) }
-                        }
+                        worker.execute { finish(length <= 0 || length == received) }
                     }
                     chunk == null || chunk.length !in 4..87384 || chunk in setOf("error", "wait", "null") -> finish(false)
                     else -> worker.execute {
                         try {
                             val bytes = Base64.decode(chunk, Base64.NO_WRAP)
                             check(!closed && status == "downloading" && bytes.size in 1..65536)
-                            FileOutputStream(pending, true).use { it.write(bytes) }
-                            received += bytes.size
+                            append { fd -> writeAll(fd, bytes, bytes.size) }
                             main.post { nextChunk(view, slot, 0) }
                         } catch (_: Exception) { finish(false) }
                     }
@@ -205,18 +263,18 @@ internal class WebTransfers(host: Activity, key: String, private val profile: St
     }
 
     fun start(view: WebView, cookies: CookieManager, address: String, agent: String?, disposition: String?, mime: String?, size: Long) {
-        if (closed || !WebStage.allowed(address.removePrefix("blob:"))) return
+        if (closed || !WebStage.allowed(address.removePrefix("blob:")) || !canDownload(address)) return
         val guessed = URLUtil.guessFileName(address, disposition, mime)
         val name = File(guessed).name.filterNot { it.isISOControl() || it == '\\' }.trim('.', ' ')
             .takeIf { it.isNotEmpty() && it.toByteArray().size <= 240 && !it.equals("incoming.part", true) } ?: "download"
-        val item = Transfer(address, name, mime ?: "application/octet-stream", size)
+        val item = Transfer(address.substringBefore('?').substringBefore('#'), name, mime ?: "application/octet-stream", size)
         entries[item.id] = item
-        if (!item.directory.mkdirs()) { item.finish(false); return }
-        if (address.startsWith("blob:")) item.blob(view)
+        if (!item.prepare()) { item.finish(false); return }
+        if (address.startsWith("blob:")) item.blob(view, address)
         else {
             val userAgent = agent ?: view.settings.userAgentString
             val referer = view.url?.takeIf { WebStage.allowed(it) }
-            worker.execute { item.fetch(cookies, userAgent, referer) }
+            worker.execute { item.fetch(address, cookies, userAgent, referer) }
         }
     }
 
@@ -229,7 +287,7 @@ internal class WebTransfers(host: Activity, key: String, private val profile: St
     fun resolve(id: String): File {
         require(WebStage.token.matches(id))
         val directory = File(root, id)
-        check(directory.canonicalFile == File(root.canonicalFile, id))
+        check(directoryOwned(directory))
         val file = requireNotNull(directory.listFiles()?.singleOrNull())
         check(file.isFile && file.name != "incoming.part" && file.canonicalFile == File(directory.canonicalFile, file.name))
         return file
@@ -255,9 +313,10 @@ internal class WebTransfers(host: Activity, key: String, private val profile: St
     }
 
     fun shutdown() {
-        closed = true
+        synchronized(lifecycle) { closed = true }
         for (item in entries.values) {
-            item.connection?.disconnect()
+            item.page = null
+            runCatching { item.connection?.disconnect() }
             item.finish(false)
         }
         worker.shutdownNow()

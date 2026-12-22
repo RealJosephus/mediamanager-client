@@ -55,6 +55,7 @@ on:
       - 'tests/native/mpv-playback.c'
       - 'tests/native/track-fixture.py'
       - 'tests/native/ios/**'
+      - 'tests/native/mobile-downloads.py'
       - 'tests/native/foreground-mask*'
       - 'tests/browser/fixtures/mask-portrait.png'
   workflow_dispatch:
