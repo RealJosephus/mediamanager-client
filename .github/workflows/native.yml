@@ -241,6 +241,7 @@ jobs:
             .test-output/x11-player.log
             .test-output/wayland-player.log
             .test-output/native-desktop.png
+            .test-output/native-before-pause.png
             .test-output/openbox.log
             .test-output/xcompmgr.log
             .test-output/wayland-desktop.png

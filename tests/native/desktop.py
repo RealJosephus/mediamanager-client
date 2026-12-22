@@ -82,11 +82,33 @@ def visible_page_fraction():
     return sum(min(r, b) > 150 and g < 65 for r, g, b in points) / len(points)
 
 
-def click(x_fraction=None, *, left=None, right=None, offset=36):
+def painted_pause():
+    # playback_status sets the title before React receives the clock. The
+    # compositor can already show a green frame under a transparent WebView.
+    # Require both white bars of the 27px pause glyph in the second button.
+    x, y, _, h = geometry()
+    image = ImageGrab.grab()
+    area = image.crop((x + 60, y + h - 54, x + 104, y + h - 10)).convert("RGB")
+    columns = [i for i in range(area.width)
+               if sum(min(area.getpixel((i, j))) > 180 for j in range(area.height)) >= 8]
+    if len(columns) < 4:
+        return False
+    if not any(3 <= columns[i] - columns[i - 1] <= 12 for i in range(2, len(columns) - 1)):
+        return False
+    directory = Path(".test-output")
+    directory.mkdir(exist_ok=True)
+    image.save(directory / "native-before-pause.png")
+    return True
+
+
+def click(x_fraction=None, *, left=None, right=None, offset=36, ready=None):
     x, y, w, h = geometry()
     cx = x + (left if left is not None else w - right if right else round(w * x_fraction))
     command("xdotool", "mousemove", "--sync", str(cx), str(y + h - offset))
-    time.sleep(0.15)
+    if ready:
+        wait_for("The WebView did not paint the pause button above mpv", ready)
+    else:
+        time.sleep(0.15)
     command("xdotool", "click", "1")
 
 
@@ -399,7 +421,7 @@ try:
     window = wait_for("The React controls did not receive the native file", lambda: find_window(re.escape(fixture.name) + r" \| MediaManager$"))
     command("xdotool", "windowactivate", "--sync", window)
     green = wait_for("Transparent WebKitGTK did not reveal the native video", green_pixel)
-    click(left=80)
+    click(left=80, ready=painted_pause)
     wait_for("The on-screen pause button did not pause mpv", lambda: "(Paused)" in command("xdotool", "getwindowname", window))
     command("xdotool", "windowsize", "--sync", window, "660", "425")
     wait_for("The video surface did not follow the resized controls", lambda: geometry()[2:] == (660, 425) and green_pixel())
@@ -420,6 +442,7 @@ finally:
         directory = Path(".test-output")
         directory.mkdir(exist_ok=True)
         ImageGrab.grab().save(directory / "native-desktop.png")
+        subprocess.run(["xdotool", "getactivewindow", "getmouselocation", "--shell"], check=False)
         print(command("xwininfo", "-root", "-tree"), file=sys.stderr)
     if process.poll() is None:
         if not failed:
