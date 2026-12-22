@@ -1933,7 +1933,9 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
   await page.getByRole('button', { name: 'Media library', exact: true }).waitFor();
 });
 
-test('browses TV shows, seasons, episodes and next up and plays through to the next episode', { timeout: 90000 }, async t => {
+for (const fromPlaylist of [false, true]) test(fromPlaylist
+  ? 'video playlists play repeated episodes in saved order and stop before the series can take over'
+  : 'browses TV shows, seasons, episodes and next up and plays through to the next episode', { timeout: 90000 }, async t => {
   const player = await listen(t, await createPlayerServer());
   const directory = await mkdtemp(join(tmpdir(), 'mm-library-shows-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -1948,6 +1950,7 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   const longOverview = 'The surprise arrival. ' + 'The crew returns to the station. '.repeat(24) + 'End of synopsis.';
   const user = 'a'.repeat(32), token = 'b'.repeat(32);
   const seriesId = '1'.repeat(32), s1Id = '2'.repeat(32), s2Id = '3'.repeat(32), ep1Id = '4'.repeat(32), ep2Id = '5'.repeat(32), ep3Id = '6'.repeat(32);
+  const playlist = { Id: 'c'.repeat(32), Type: 'Playlist', Name: 'Screening order', IsFolder: true, Etag: 'festival-2026' };
   const personId = '7'.repeat(32), filmId = '8'.repeat(32);
   const genreId = '9'.repeat(32), studioId = 'b'.repeat(32);
   let creditKinds = ['Movie', 'Series', 'Episode'];
@@ -2000,6 +2003,24 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
       return;
     }
     if (!req.headers.authorization?.includes('Token="' + token + '"')) { json(401, {}); return; }
+    if (fromPlaylist) {
+      if (url.pathname === '/media/Users/' + user) return json(200, { Id: user, Configuration: { EnableNextEpisodeAutoPlay: true } });
+      if (url.pathname === '/media/UserViews') return json(200, { Items: [{ Id: 'd'.repeat(32), Name: 'Drama', CollectionType: 'tvshows' }] });
+      if (url.pathname === '/media/DisplayPreferences/usersettings') return json(200, { CustomPrefs: Object.fromEntries(
+        Array.from({ length: 10 }, (_, index) => ['homesection' + index, index ? 'none' : 'resume'])) });
+      if (url.pathname.endsWith('/Items/Resume')) return json(200, { Items: [], TotalRecordCount: 0 });
+      if (url.pathname === '/media/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Playlist')
+        return json(200, { Items: [playlist], TotalRecordCount: 1 });
+      if (url.pathname === '/media/Users/' + user + '/Items/' + playlist.Id) return json(200, playlist);
+      if (url.pathname === '/media/Playlists/' + playlist.Id + '/Users/' + user) return json(200, { UserId: user, CanEdit: false });
+      if (url.pathname === '/media/Playlists/' + playlist.Id + '/Items') {
+        const Items = [ep2Id, ep1Id, ep1Id, ep3Id, ep2Id].map(Id => ({
+          Id, PlaylistItemId: Id, SeriesId: seriesId, SeriesName: 'Starlight', Type: 'Episode', RunTimeTicks: 100000000,
+          Name: Id === ep2Id ? 'Drift' : Id === ep1Id ? 'Launch' : 'Orbit',
+        }));
+        return json(200, { Items, TotalRecordCount: Items.length });
+      }
+    }
     if (url.pathname === '/media/Users/' + user + '/Items') {
       if (url.searchParams.get('GenreIds') === genreId || url.searchParams.get('Genres') === 'Space & Time') {
         const type = url.searchParams.get('IncludeItemTypes');
@@ -2097,6 +2118,42 @@ test('browses TV shows, seasons, episodes and next up and plays through to the n
   await page.getByLabel('Username').fill('Series viewer');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
+  if (fromPlaylist) {
+    const button = name => page.getByRole('button', { name, exact: true });
+    const event = (id, suffix = '') => page.waitForResponse(response => {
+      const request = response.request();
+      return new URL(response.url()).pathname === '/media/Sessions/Playing' + suffix &&
+        request.method() === 'POST' && request.postDataJSON().ItemId === id;
+    }, { timeout: 25000 });
+    const next = page.locator('.transport-row').getByRole('button', { name: 'Next video in playlist' });
+    await button('Your playlists').click();
+    await button(playlist.Name).click();
+    const selected = page.locator('.media-list [data-member="1"]');
+    await Promise.all([event(ep1Id), selected.getByRole('button', { name: 'Play from here' }).click()]);
+    await button('Pause').waitFor();
+    await outputTone(page, 480);
+    await Promise.all([event(ep1Id, '/Stopped'), event(ep1Id), next.tap()]);
+    await button('Pause').waitFor();
+    await outputTone(page, 480);
+    await Promise.all([event(ep1Id, '/Stopped'), event(ep3Id)]);
+    await page.locator('.osd-title').filter({ hasText: 'Orbit' }).waitFor();
+    assert.equal(await button('Next episode').count(), 0);
+    await Promise.all([event(ep3Id, '/Stopped'), event(ep2Id), next.tap()]);
+    await button('Pause').waitFor();
+    await outputTone(page, 960);
+    assert.equal(await next.count(), 0);
+    await event(ep2Id, '/Stopped');
+    await page.locator('.detail-title h1').filter({ hasText: 'Drift' }).waitFor();
+    const starts = requests.filter(row => row.url.pathname === '/media/Sessions/Playing').map(row => row.body);
+    const stops = requests.filter(row => row.url.pathname === '/media/Sessions/Playing/Stopped').map(row => row.body);
+    assert.deepEqual(starts.map(body => body.ItemId), [ep1Id, ep1Id, ep3Id, ep2Id]);
+    assert.equal(new Set(starts.map(body => body.PlaySessionId)).size, 4);
+    assert.deepEqual(stops.map(body => body.PlaySessionId), starts.map(body => body.PlaySessionId));
+    assert.equal(requests.filter(row => row.url.pathname.endsWith('/PlaybackInfo')).length, 4);
+    await page.locator('.detail-back').click();
+    await selected.locator('.member:focus').waitFor();
+    return;
+  }
   await page.getByRole('button', { name: 'TV shows' }).click();
   const showCard = page.getByRole('button', { name: 'Starlight 2026', exact: true });
   const cardMenu = page.locator('.card-menu[open]');
@@ -6498,6 +6555,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   await row(0).getByText(short.Name).waitFor();
   await more(2).click();
   const duplicate = page.getByRole('dialog', { name: feature.Name, exact: true });
+  await duplicate.getByRole('button', { name: 'Play from here' }).waitFor();
   assert.equal(await duplicate.getByRole('button', { name: /Move item/ }).count(), 0);
   await duplicate.getByRole('button', { name: 'Remove from playlist' }).click();
   const confirm = page.getByRole('alertdialog');

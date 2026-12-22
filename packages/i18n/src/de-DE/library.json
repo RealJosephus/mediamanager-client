@@ -267,6 +267,8 @@
   "season": "Staffel",
   "episodes": "Folgen",
   "nextEpisode": "Nächste Folge",
+  "playFromHere": "Ab hier abspielen",
+  "nextPlaylistVideo": "Nächstes Video der Wiedergabeliste",
   "episodeCode": "S{season} F{episode}",
   "episodeRange": "S{season} F{episode}–{end}",
   "episodeNumber": "F{episode}",

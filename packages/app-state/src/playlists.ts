@@ -1,10 +1,10 @@
 import type { SourceCardPage, SourceCollectionEdit, SourceListMember, SourceMediaCard, SourceMediaList, SourcePlaylistEdit } from '@mediamanager/plugin-sdk';
 import { memberSlides, type PhotoFeed } from './photos.ts';
 import { useEffect, useRef, useState } from 'react';
-import { appendEntries, checkNextPage, type AccountHome, type CatalogCard, type LibraryHome } from './home.ts';
+import { appendEntries, checkNextPage, type AccountHome, type CatalogCard, type LibraryHome, type VideoPlaylist } from './home.ts';
 import { formatPlaybackTime, message } from '@mediamanager/i18n';
 import { mediaHeading } from './video.ts';
-import type { createLibraryHub } from './library.ts';
+import type { createLibraryHub, LibraryMovie } from './library.ts';
 
 type Client = Pick<ReturnType<typeof createLibraryHub>, 'playlistDirectory' | 'collectionDirectory' | 'mediaList' | 'editPlaylist' | 'editCollection' | 'photo'>;
 type ListEdit = { collection: true; change: SourceCollectionEdit } | { collection: false; change: SourcePlaylistEdit };
@@ -61,6 +61,7 @@ export interface ListProps {
   route: ListRoute;
   navigation: ReturnType<typeof useListNavigation>;
   open(entry: CatalogCard): void;
+  videoPlayback?: boolean;
   busy: boolean;
   problem?: string;
 }
@@ -73,11 +74,31 @@ export function mergeMembers(old: SourceMediaList | undefined, page: SourceMedia
     page.entries.some(entry => entry.index < offset)) throw new Error('configuration-changed');
   return { ...page, entries: [...old.entries, ...page.entries] };
 }
+function videoMember(card: SourceMediaCard) {
+  return card.playable && !card.missing && ['movie', 'episode', 'video', 'trailer'].includes(card.kind);
+}
+
+export function nextPlaylistVideo(playlist?: VideoPlaylist): VideoPlaylist | undefined {
+  return playlist && playlist.entries[playlist.index + 1] ? { ...playlist, index: playlist.index + 1 } : undefined;
+}
+
+/** Reauthorize just the requested occurrence. Never start the next item on a
+ * substitute account or silently switch to a different edition. */
+export async function playlistVideoDetail(playlist: VideoPlaylist,
+  read: (id: string, version: string | undefined, slotId: string) => Promise<LibraryMovie>) {
+  const entry = playlist.entries[playlist.index];
+  if (!entry || !playlist.slotId) throw new Error('configuration-changed');
+  const detail = await read(entry.id, entry.versionId, playlist.slotId);
+  if (detail.slotId !== playlist.slotId || detail.id !== entry.id || detail.missing ||
+      entry.versionId !== undefined && detail.versionId !== entry.versionId) throw new Error('configuration-changed');
+  return detail;
+}
+
 /** Resolve a complete playback order before replacing a listener's queue.
  * Members may have gaps (hidden or unsupported types) and repeated media
  * IDs. Their server positions, not array offsets, identify the selection. */
-export async function playlistMusicSequence(list: SourceMediaList, chosen: SourceListMember,
-  read: (offset: number) => Promise<SourceMediaList>, current: () => boolean) {
+export async function playlistSequence(list: SourceMediaList, chosen: SourceListMember,
+  read: (offset: number) => Promise<SourceMediaList>, current: () => boolean, media: 'audio' | 'video') {
   const cards: SourceMediaCard[] = [];
   const visible = new Map(list.entries.map(row => [row.index, row]));
   let start = -1, offset = 0, last = -1;
@@ -100,7 +121,8 @@ export async function playlistMusicSequence(list: SourceMediaList, chosen: Sourc
           previous.card.kind !== row.card.kind || previous.card.versionId !== row.card.versionId)) throw conflict();
       visible.delete(row.index);
       const { card } = row;
-      if (!card.missing && card.playable && (card.kind === 'track' || card.kind === 'audiobook')) {
+      if (media === 'video' ? videoMember(card)
+        : !card.missing && card.playable && (card.kind === 'track' || card.kind === 'audiobook')) {
         if (row.index === chosen.index) start = cards.length;
         cards.push(card);
       }
@@ -116,7 +138,7 @@ export function removalMessage(member: SourceListMember) {
     ? 'catalog:removePossibleCopies' as const : 'catalog:removeSingle' as const;
 }
 
-export function useMediaList({ client, route, account, navigation, open, busy }: ListProps) {
+export function useMediaList({ client, route, account, navigation, open, busy, videoPlayback }: ListProps) {
   const { slot, id, itemIds, selected } = route;
   const { revision } = account.model;
   const [directory, show] = useState<SourceCardPage>();
@@ -239,17 +261,28 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
     else if (creating && !saved) { setCreating(false); fail(''); }
     else { ++generation.current; navigation.back(); }
   }
-  async function playMusic(playlist: SourceMediaList, member: SourceListMember) {
+  function canPlayVideo(card: SourceMediaCard) {
+    return videoPlayback && list?.kind === 'playlist' && account.slot.playable && videoMember(card);
+  }
+  function playVideo(member: SourceListMember) {
+    if (selectDisabled || !list || !canPlayVideo(member.card)) return;
+    navigation.select(member.index);
+    void playFrom(list, member, 'video');
+  }
+  async function playFrom(playlist: SourceMediaList, member: SourceListMember, media: 'audio' | 'video') {
     const serial = ++generation.current;
     retryAt.current = { index: member.index };
     pending(0);
     fail('');
     try {
-      const sequence = await playlistMusicSequence(playlist, member,
+      const sequence = await playlistSequence(playlist, member,
         offset => client.mediaList(slot, revision, playlist.id, offset, { playback: true }),
-        () => serial === generation.current);
+        () => serial === generation.current, media);
       if (!sequence || serial !== generation.current) return;
-      open({ slot: account.slot, card: sequence.cards[sequence.start]!, musicSequence: sequence });
+      const card = sequence.cards[sequence.start]!;
+      if (media === 'audio') open({ slot: account.slot, card, musicSequence: sequence });
+      else open({ slot: account.slot, card, videoSequence: { slotId: slot, index: sequence.start,
+        entries: sequence.cards.map(({ id, versionId }) => ({ id, versionId })) } });
     } catch (reason) {
       if (serial !== generation.current) return;
       const error = reason instanceof Error ? reason.message : '';
@@ -267,7 +300,7 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
     const card = member.card;
     if (card.kind === 'playlist' || card.kind === 'collection') choose(card);
     else if (card.kind === 'photo') view(String(member.index));
-    else if (list?.kind === 'playlist' && (card.kind === 'track' || card.kind === 'audiobook')) void playMusic(list, member);
+    else if (list?.kind === 'playlist' && (card.kind === 'track' || card.kind === 'audiobook')) void playFrom(list, member, 'audio');
     else open({ slot: account.slot, card });
   }
   function move(member: SourceListMember, to: number) {
@@ -311,7 +344,7 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   return { photo, feed, closePhoto, directory: creating ? undefined : directory, list, saving, saved, name, rename, disabled, loading,
     collection, metadataToggle, createLabel, nameLabel, savedLabel, removeLabel, confirmRemoval, emptyLabel,
     title, creating, showForm, beginCreate: () => { fail(''); setCreating(true); }, next: creating || error ? undefined : next,
-    error, focus, back, removing, confirm, create, choose, unavailable, selectDisabled, retryPage, retry,
+    error, focus, back, removing, confirm, create, choose, unavailable, selectDisabled, retryPage, retry, canPlayVideo, playVideo,
     activate, move, remove, more: () => { if (!disabled && next != null) void load(next, id ? next : directory?.entries.length); },
   } as const;
 }

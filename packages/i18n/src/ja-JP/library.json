@@ -267,6 +267,8 @@
   "season": "シーズン",
   "episodes": "エピソード",
   "nextEpisode": "次のエピソード",
+  "playFromHere": "ここから再生",
+  "nextPlaylistVideo": "プレイリストの次の動画",
   "episodeCode": "シーズン {season} 第 {episode} 話",
   "episodeRange": "シーズン {season} 第 {episode}～{end} 話",
   "episodeNumber": "第 {episode} 話",

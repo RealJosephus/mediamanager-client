@@ -70,6 +70,8 @@ export function TVPlaylists(props: ListProps) {
                       {!!hint && <Text className="text-secondary text-lg">{hint}</Text>}
                     </View>
                   </Pressable>
+                  {state.canPlayVideo(card) && <Action iconOnly icon="play" label={t('library:playFromHere')}
+                    disabled={disabled} focusable={target === 'Cell'} press={() => state.playVideo(member)} />}
                   {member.canMove && <>
                     <Action label={t('library:moveUp')} disabled={disabled || !before} focusable={target === 'Cell'}
                       press={() => before && state.move(member, before.index)} />

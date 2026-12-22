@@ -53,9 +53,10 @@ export function LibraryPlaylists(props: ListProps) {
     element?.scrollIntoView({ block: 'nearest' });
   }, [state.focus, list, directory, disabled, saved, state.photo, error]);
   function controls(member: SourceListMember, position: number, label: string) {
-    if (!member.canMove && !member.canRemove) return null;
+    const play = state.canPlayVideo(member.card) ? () => state.playVideo(member) : undefined;
+    if (!play && !member.canMove && !member.canRemove) return null;
     const before = list?.entries[position - 1], after = list?.entries[position + 1];
-    return <ListItemTools title={label} disabled={disabled} move={member.canMove ? {
+    return <ListItemTools title={label} disabled={disabled} play={play} move={member.canMove ? {
       up: before && (() => state.move(member, before.index)), down: after && (() => state.move(member, after.index)),
     } : undefined} remove={member.canRemove ? { label: state.removeLabel, run: () => state.confirm(member) } : undefined}>
       {member.canMove && reorder.handle(member.index, to => state.move(member, to), t('catalog:moveItem'))}

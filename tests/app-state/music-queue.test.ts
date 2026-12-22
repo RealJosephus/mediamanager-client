@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SourceListMember, SourceMediaList } from '../../packages/plugin-sdk/src/index.ts';
-import { mergeMembers, playlistMusicSequence } from '../../packages/app-state/src/playlists.ts';
+import { mergeMembers, playlistSequence } from '../../packages/app-state/src/playlists.ts';
 import { lyricText, lyricTimeline } from '../../packages/app-state/src/music-lyrics.ts';
 import { createMusicQueue, readMusicQueue, type SavedMusicQueue } from '../../packages/app-state/src/music-queue.ts';
 
 const track = { id: 'same-song', title: 'Reprise', position: 0, duration: 120 };
 const collection = [1, 2, 3].map(key => ({ key, slotId: key === 2 ? 'guest' : 'listener', track }));
 
+function playlistMusicSequence(list: SourceMediaList, member: SourceListMember, read: (offset: number) => Promise<SourceMediaList>,
+  current: () => boolean) {
+  return playlistSequence(list, member, read, current, 'audio');
+}
 function member(index: number, versionId = 'studio', extra: Partial<SourceListMember['card']> = {}): SourceListMember {
   return { index, entryId: 'entry-' + index, canMove: false, canRemove: false, firstCopyOnly: false, removal: 'single',
     card: { ...track, kind: 'track', overview: '', playable: true, versionId, ...extra } };

@@ -4,7 +4,8 @@ import test from 'node:test';
 import { searchChoices, trackMenuOptions } from '../../packages/app-state/src/choice-search.ts';
 import { audioTrackLabels, describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, followingEpisode, watchHistoryTarget, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n, message } from '../../packages/i18n/src/index.ts';
-import { listMemberCaption } from '../../packages/app-state/src/playlists.ts';
+import { listMemberCaption, nextPlaylistVideo, playlistSequence, playlistVideoDetail } from '../../packages/app-state/src/playlists.ts';
+import type { SourceListMember, SourceMediaList } from '../../packages/plugin-sdk/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
 import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTrackLabels } from '../../packages/app-state/src/video.ts';
 import { discoveryVideo, discoveryWork, episodeHeading, episodeLabels, episodeSeasons, mediaHeading, playbackEpisodes, seasonHeading, videoActions, workTerms } from '../../packages/app-state/src/video.ts';
@@ -239,6 +240,38 @@ const feature: LibraryMovie = { id: 'film', slotId: 'owner', versionId: 'edition
   overview: '', position: 0, duration: 300, chapters: [], versions: [{ id: 'edition', name: 'Festival', position: 0, duration: 300,
     chapters: [], partCount: 3, width: 3840, height: 2160, dynamicRange: 'HDR10' }] };
 const part = (id: string) => ({ id, kind: 'video' as const, playable: true, title: id, overview: '', position: 0, duration: 30 });
+test('ordered video playback filters mixed pages and reauthorizes the exact next occurrence', async () => {
+  const member = (index: number, patch: Partial<SourceListMember['card']>): SourceListMember => ({
+    card: { ...part('film'), ...patch }, index, entryId: 'film', canMove: false, canRemove: false,
+    firstCopyOnly: false, removal: 'single',
+  });
+  const choice = member(3, { versionId: 'edition' });
+  const page: SourceMediaList = { id: 'list', kind: 'playlist', title: 'Order', editable: false, next: 4, total: 9,
+    entries: [member(0, { kind: 'movie', versionId: 'first' }), member(1, { kind: 'track' }), choice] };
+  const tail = { ...page, next: null, entries: [member(4, { versionId: 'edition' }), member(5, { missing: true }),
+    member(6, { kind: 'channel' }), member(7, { playable: false }), member(8, { kind: 'episode', id: 'second' })] };
+  const result = await playlistSequence(page, choice, async n => n ? tail : page, () => true, 'video');
+  assert.ok(result);
+  assert.equal(result.start, 1);
+  assert.deepEqual(result.cards.map(card => card.id), ['film', 'film', 'film', 'second']);
+  const order = { slotId: 'owner', index: result.start, entries: result.cards };
+  const repeated = nextPlaylistVideo(order)!;
+  assert.equal(repeated.index, 2);
+  assert.equal(order.index, 1);
+  assert.equal(await playlistVideoDetail(repeated, async (...request) => {
+    assert.deepEqual(request, ['film', 'edition', 'owner']);
+    return feature;
+  }), feature);
+  for (const patch of [{ id: 'other' }, { versionId: 'different' }, { slotId: 'guest' }, { missing: true }]) {
+    await assert.rejects(playlistVideoDetail(repeated, async () => ({ ...feature, ...patch })), /configuration-changed/);
+  }
+  const last = nextPlaylistVideo(repeated)!;
+  assert.equal(nextPlaylistVideo(last), undefined);
+  await assert.rejects(playlistVideoDetail(last, async (...request) => {
+    assert.deepEqual(request, ['second', undefined, 'owner']);
+    throw new Error('forbidden');
+  }), /forbidden/);
+});
 test('sound badges follow the chosen audio stream and fall back to the edition default', () => {
   const edition = { ...feature.versions[0]!, tracks: [
     { kind: 'audio', index: 0, codec: 'aac' },

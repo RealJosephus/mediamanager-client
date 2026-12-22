@@ -972,13 +972,13 @@ function ChapterRail({ movie, disabled, jump }: { movie: LibraryMovie; disabled:
 
 type Sequence = { playing: LibraryMovie; steps: VideoStep[]; index: number; serial: number };
 export function EditionPlayer({ movie, settings, source, release, disabled, playback, autoplay, selection, stopped, active,
-  versionRecovery, children, onNext, renderEpisodes, receiverServer, seriesLogo, onSyncPlay }: {
+  versionRecovery, children, onNext, nextLabel, renderEpisodes, receiverServer, seriesLogo, onSyncPlay }: {
   children(action: ReactNode, source: Source): ReactNode;
   movie: LibraryMovie; source: Source; settings?: SourceDisplaySettings; selection: Preselection;
   versionRecovery?: ReactNode;
   release: RefObject<((continueEpisode?: boolean) => Promise<boolean>) | null>; disabled: boolean; playback?: LibraryPlaybackBackend;
   autoplay: boolean; stopped(completed: boolean): void; active(playing: boolean): void;
-  onNext?(): void; onSyncPlay?(): void; receiverServer?: string; seriesLogo?: string;
+  onNext?(): void; nextLabel?: string; onSyncPlay?(): void; receiverServer?: string; seriesLogo?: string;
   renderEpisodes?(close: (resumeCurrent: boolean) => void): ReactNode;
 }) {
   const cinema = useContext(VideoPreferences)!.cinema;
@@ -1055,7 +1055,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
     return children(<div className="detail-playing">
       {!main && <h2 dir="auto">{playing.title}</h2>}
       <LibraryMoviePlayer key={serial} movie={playing} autoplay source={source} release={pending} disabled={disabled}
-        receiverServer={main ? receiverServer : undefined} onNext={main ? onNext : undefined} seriesLogo={main ? seriesLogo : undefined}
+        receiverServer={main ? receiverServer : undefined} onNext={main ? onNext : undefined} nextLabel={nextLabel} seriesLogo={main ? seriesLogo : undefined}
         onSyncPlay={main ? onSyncPlay : undefined} renderEpisodes={main ? renderEpisodes : undefined}
         playback={playback} selection={main ? selection : undefined} versionRecovery={main ? versionRecovery : undefined} onStopped={complete => {
           restoreStart.current = !complete;

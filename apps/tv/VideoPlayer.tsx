@@ -132,6 +132,7 @@ function VideoScrims() {
 }
 
 interface VideoProps {
+  nextInPlaylist?(): void;
   item: CachedMedia; close: () => void; insets: { paddingHorizontal: number; paddingVertical: number };
   movie?: LibraryMovie; seriesLogo?: string;
   network?: NetworkPlayback;
@@ -186,7 +187,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
     item={{ ...props.item, uri: network.stream.url }} snapshot={snapshot} />;
 }
 
-function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network, compactAudio, audioContent, snapshot }: VideoProps & {
+function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets, sleep, network, compactAudio, audioContent, snapshot }: VideoProps & {
   snapshot?: { current: { state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; levels?: LevelController; delays: TrackDelays; qualityId?: string } | undefined };
 }) {
   const t = useMessages();
@@ -705,6 +706,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
   const audio = !!network?.audioOnly;
   const transport = {
     t, back, forward,
+    next: nextInPlaylist, nextLabel: nextInPlaylist ? t('library:nextPlaylistVideo') : undefined,
     state: { time: rawTime, duration, paused: state?.paused ?? true, ended: !!state?.ended, seekable: canSeek && !(audio && compactAudio) },
     skip(delta: number) { if (!audio) peek(delta); seekBy(delta); },
     toggle: () => setPaused(null),

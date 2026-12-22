@@ -267,6 +267,8 @@
   "season": "Temporada",
   "episodes": "Episodios",
   "nextEpisode": "Siguiente episodio",
+  "playFromHere": "Reproducir desde aquí",
+  "nextPlaylistVideo": "Siguiente vídeo de la lista",
   "episodeCode": "T{season} E{episode}",
   "episodeRange": "T{season} E{episode}–{end}",
   "episodeNumber": "E{episode}",

@@ -267,6 +267,8 @@
   "season": "시즌",
   "episodes": "에피소드",
   "nextEpisode": "다음 에피소드",
+  "playFromHere": "여기서부터 재생",
+  "nextPlaylistVideo": "재생목록의 다음 동영상",
   "episodeCode": "시즌 {season} 에피소드 {episode}",
   "episodeRange": "시즌 {season} 에피소드 {episode}–{end}",
   "episodeNumber": "에피소드 {episode}",

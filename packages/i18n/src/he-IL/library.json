@@ -267,6 +267,8 @@
   "season": "עונה",
   "episodes": "פרקים",
   "nextEpisode": "הפרק הבא",
+  "playFromHere": "ניגון מכאן",
+  "nextPlaylistVideo": "הסרטון הבא ברשימת ההשמעה",
   "episodeCode": "ע{season} פ{episode}",
   "episodeRange": "ע{season} פ{episode}–{end}",
   "episodeNumber": "פ{episode}",

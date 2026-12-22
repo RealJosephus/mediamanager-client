@@ -267,6 +267,8 @@
   "season": "الموسم",
   "episodes": "الحلقات",
   "nextEpisode": "الحلقة التالية",
+  "playFromHere": "تشغيل من هنا",
+  "nextPlaylistVideo": "الفيديو التالي في قائمة التشغيل",
   "episodeCode": "م{season} ح{episode}",
   "episodeRange": "م{season} ح{episode}–{end}",
   "episodeNumber": "ح{episode}",

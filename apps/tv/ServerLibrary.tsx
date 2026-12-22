@@ -7,13 +7,13 @@ import { openTvGroup } from './group-connection';
 import { openPlaybackReceiver, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
 import type { DeviceTransport, MergedBrowseCursor } from '@mediamanager/app-state/library';
 import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
-import { useListNavigation } from '@mediamanager/app-state/playlists';
+import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@mediamanager/app-state/playlists';
 import { TVPlaylists } from './TVPlaylists';
 import { discoveryWork, firstSeasonId, followingEpisode, watchHistoryTarget, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
   editionFor, episodeHeading, mediaHeading, subtitleTrackLabels, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, WorkPanel, type TVWork, type VideoIssue } from './TVVideoDetail';
 import { catalogWork } from '@mediamanager/app-state/catalog';
-import { appendEntries, cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
+import { appendEntries, cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview, type VideoPlaylist } from '@mediamanager/app-state/home';
 import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { playbackSlotLabels } from '@mediamanager/app-state/playback-plugins';
 import { usePlaybackPlugins } from './playback-plugins';
@@ -59,7 +59,7 @@ type Catalog = {
   entries: Card[]; next: number | null; cursor?: MergedBrowseCursor; retryCursor?: MergedBrowseCursor; warnings?: string[];
 };
 type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[]; seasonId?: string; alternatives?: MergedCatalogEntry };
-type Sequence = { main: LibraryMovie; steps: VideoStep[]; index: number; tracks: Preselection };
+type Sequence = { main: LibraryMovie; steps: VideoStep[]; index: number; tracks: Preselection; playlist?: VideoPlaylist };
 type Run = { generation: number; cancelled?: boolean; queue: Sequence; movie: LibraryMovie; stream: LibraryStream; network: NetworkPlayback; seen?: PlaybackState;
   transport?: (command: DeviceTransport) => void; deferred?: DeviceTransport[];
   readTracks?: Parameters<NetworkPlayback['observe']>[1]; reportedAt: number; running: Promise<unknown>; stopped: boolean; started: boolean };
@@ -431,13 +431,24 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   function displayFor(target: LibraryMovie | LibrarySeries) {
     return home.accounts.find(row => row.slot.slotId === target.slotId)?.model.settings;
   }
-  function begin(main: LibraryMovie, position: number, tracks: Preselection = {}, mode: 'all' | 'main' | 'skip' = 'all', next?: Sequence) {
+  function playPlaylistVideo(playlist: VideoPlaylist) {
+    if (!hub || group || receiver) return;
+    void run(() => playlistVideoDetail(playlist, (id, version, slot) => hub.details(id, version, slot)), detail => {
+      setMovie(detail);
+      setAlternatives(undefined);
+      queueMicrotask(() => {
+        if (mounted.current) begin(detail, resumeAt(detail, displayFor(detail)), {}, 'all', undefined, playlist);
+      });
+    });
+  }
+  function begin(main: LibraryMovie, position: number, tracks: Preselection = {}, mode: 'all' | 'main' | 'skip' = 'all',
+    next?: Sequence, playlist = next?.playlist) {
     if (!hub || operation.current) return;
     if (groupPlaying) { sync.resume(); return; }
     setIssue(undefined);
     void run(async () => {
       try {
-        const queue = next ?? { main, tracks, index: 0, steps: await videoPlan(hub, main, position,
+        const queue = next ?? { main, tracks, index: 0, playlist, steps: await videoPlan(hub, main, position,
           mode === 'all' && (await hub.readPreference('cinema_mode').catch(() => null)) === 'true', mode === 'main') };
         const step = queue.steps[queue.index]!;
         const target = await resolveVideoStep(hub, main, step);
@@ -447,8 +458,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         const code = reason instanceof Error ? reason.message : '';
         if (['unauthorized', 'configuration-changed', 'forbidden'].includes(code)) throw reason;
         const stage = next ? next.steps[next.index]?.role === 'intro' ? 'intros' : 'parts' : code;
-        const failure: VideoIssue = { stage, retry: () => begin(main, position, tracks, mode, next),
-          skip: ['parts', 'intros'].includes(stage) ? () => begin(main, position, tracks, stage === 'parts' ? 'main' : 'skip') : undefined };
+        const failure: VideoIssue = { stage, retry: () => begin(main, position, tracks, mode, next, playlist),
+          skip: ['parts', 'intros'].includes(stage) ? () => begin(main, position, tracks, stage === 'parts' ? 'main' : 'skip', undefined, playlist) : undefined };
         return { failure };
       }
     }, result => {
@@ -475,7 +486,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     });
   }
 
-  function stopPlayback(completed = false) {
+  function stopPlayback(completed = false, skipItem = false) {
     if (!hub) return;
     const session = playerRef.current;
     if (!session) return;
@@ -483,18 +494,20 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const { queue } = session;
     session.stopped = true;
     const next = completed && queue.index + 1 < queue.steps.length;
-    const autoplay = !receiver && completed && !next && queue.main.type === 'episode' && !!displayFor(queue.main)?.autoplayNext;
+    const following = !receiver && !next && (completed || skipItem) ? nextPlaylistVideo(queue.playlist) : undefined;
+    const autoplay = !receiver && !queue.playlist && completed && !next && queue.main.type === 'episode' && !!displayFor(queue.main)?.autoplayNext;
     void run(async () => {
       const state = session.seen ?? { time: session.network.position, duration: session.movie.duration, paused: true, ended: false };
       try { await report(hub, session, 'stop', state); }
       finally { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
-      if (!receiver && !next && !autoplay) return hub.details(queue.main.id, queue.main.versionId, queue.main.slotId);
+      if (!receiver && !next && !autoplay && !following) return hub.details(queue.main.id, queue.main.versionId, queue.main.slotId);
     }, detail => {
       changed.current = true;
       if (detail) setMovie(detail);
       else queueMicrotask(() => {
         if (!mounted.current) return;
         if (next) begin(queue.main, queue.steps.find(row => row.role === 'main')!.position, queue.tracks, 'all', { ...queue, index: queue.index + 1 });
+        else if (following) playPlaylistVideo(following);
         else if (autoplay) advance(queue.main, true);
       });
     });
@@ -801,6 +814,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const { card: item, slot } = entry;
     if (!hub) return;
     focus.current = cardKey(entry);
+    if (entry.videoSequence) { playPlaylistVideo(entry.videoSequence); return; }
     const visit = catalogWork(item);
     if (visit) {
       setError('');
@@ -849,7 +863,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         (lists.route.itemIds || !expanded && !movie && !series && !booksOpen && !photosOpen && !liveOpen && !sync.visible && !adminSlot) &&
         <TVPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.collection, lists.route.itemIds, lists.account.model.revision])}
           account={lists.account} client={hub} navigation={lists} route={lists.route}
-          busy={busy} problem={error} open={entry => openCard(entry, 'open')} />}
+          busy={busy} videoPlayback={!group && !receiver} problem={error} open={entry => openCard(entry, 'open')} />}
     </View>;
   }
   const review = removal && sourceRemovalReview(removal, slots, locales.formatLocale);
@@ -884,6 +898,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   if (adminSlot && hub) return withMusic(<LibraryAdmin key={adminSlot.slotId} slot={adminSlot} hub={hub} insets={insets}
     close={() => setAdminSlotId(undefined)} />);
   if (player) return withMusic(<VideoPlayer key={player.generation} item={{ uri: player.stream.url, name: player.movie.title }}
+    nextInPlaylist={nextPlaylistVideo(player.queue.playlist) && player.queue.steps[player.queue.index]?.role === 'main'
+      ? () => stopPlayback(false, true) : undefined}
     movie={player.movie} seriesLogo={series && player.movie.seriesId === series.detail.id && player.movie.slotId === series.detail.slotId
       ? series.detail.logoUrl : undefined}
     insets={insets} close={() => stopPlayback()} network={player.network} />);

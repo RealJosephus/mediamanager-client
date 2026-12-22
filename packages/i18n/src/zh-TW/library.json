@@ -267,6 +267,8 @@
   "season": "季",
   "episodes": "單集",
   "nextEpisode": "下一集",
+  "playFromHere": "從這裡播放",
+  "nextPlaylistVideo": "播放清單中的下一部影片",
   "episodeCode": "第 {season} 季 第 {episode} 集",
   "episodeRange": "第 {season} 季 第 {episode}–{end} 集",
   "episodeNumber": "第 {episode} 集",

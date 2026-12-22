@@ -267,6 +267,8 @@
   "season": "Saison",
   "episodes": "Épisodes",
   "nextEpisode": "Épisode suivant",
+  "playFromHere": "Lire à partir d’ici",
+  "nextPlaylistVideo": "Vidéo suivante de la liste de lecture",
   "episodeCode": "S{season} É{episode}",
   "episodeRange": "S{season} É{episode}–{end}",
   "episodeNumber": "É{episode}",

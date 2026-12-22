@@ -411,7 +411,7 @@ async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, track
 }
 
 export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled, onStopped, playback = browserPlayback, group,
-  groupControls, selection, versionRecovery, onNext, renderEpisodes, receiverServer, seriesLogo, onSyncPlay }: {
+  groupControls, selection, versionRecovery, onNext, nextLabel, renderEpisodes, receiverServer, seriesLogo, onSyncPlay }: {
   movie: LibraryMovie | (Omit<LibraryMovie, 'type'> & { type: 'recording'; inProgress: boolean }) | { type: 'channel'; id: string; title: string; slotId: string };
   source: ReturnType<typeof openLibrarySource>;
   release: RefObject<((continueEpisode?: boolean) => Promise<boolean>) | null>;
@@ -419,6 +419,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   autoplay?: boolean;
   onStopped(completed: boolean): void;
   onNext?(): void;
+  nextLabel?: string;
   renderEpisodes?(close: (resumeCurrent: boolean) => void): ReactNode;
   onSyncPlay?(): void;
   receiverServer?: string;
@@ -965,7 +966,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       onPip: !group && player.pictureInPicture ? () => void player.pictureInPicture?.().catch(() => {
         if (active === attempt.current) setError('library:outputError');
       }) : undefined,
-      onFull: full, onStop: stopFromControls, onNext,
+      onFull: full, onStop: stopFromControls, onNext, nextLabel,
     }}
     episode={episode?.subtitle}
     logo={playbackLogo(movie, seriesLogo)}

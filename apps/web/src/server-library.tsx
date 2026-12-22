@@ -3,9 +3,9 @@ import { ServerLogin } from './server-login';
 import { pluginLabel } from '@mediamanager/i18n';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
 import { syncItemAction, useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
-import { useListNavigation } from '@mediamanager/app-state/playlists';
+import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@mediamanager/app-state/playlists';
 import { LibraryPlaylists } from './library-playlists';
-import { appendEntries, useLibraryHome, type CatalogCard, type ConnectionOverview } from '@mediamanager/app-state/home';
+import { appendEntries, useLibraryHome, type CatalogCard, type ConnectionOverview, type VideoPlaylist } from '@mediamanager/app-state/home';
 import { catalogWork, refreshVisiblePages } from '@mediamanager/app-state/catalog';
 import { accessibleMediaSlots, isPersonalMediaSlot } from '@mediamanager/host-core';
 import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
@@ -197,6 +197,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   useLayoutEffect(() => { setHidePlayed(false); }, [series?.slotId, series?.id, seasonId]);
   const [episodes, setEpisodes] = useState<readonly LibraryEpisode[]>();
   const [movie, setMovie] = useState<LibraryMovie>();
+  const [playlistPlayback, setPlaylistPlayback] = useState<{ movie: LibraryMovie; order: VideoPlaylist }>();
   const [credits, setCredits] = useState<{ slotId: string; id: string; visit: WorkVisit }>();
   const [playing, setPlaying] = useState(false);
   const [preselection, chooseTrack] = useState<{ key: string; selected: Preselection }>();
@@ -320,6 +321,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     setMergedMode(saved.merged);
   }
   function clearDetail() {
+    setPlaylistPlayback(undefined);
     setAutoplay(false); setMovie(undefined); setSeries(undefined); setEpisodes(undefined); setSeasonId(undefined);
     setTrail([]); setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
   }
@@ -870,9 +872,29 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       () => setDownloadStart(current => current?.item === item ? { item, failed: true } : current));
   }
 
+  const playlist = !group && foreground && playlistPlayback?.movie === movie ? playlistPlayback?.order : undefined;
+  const nextVideo = nextPlaylistVideo(playlist);
+  useEffect(() => {
+    if (playlistPlayback && !playlist) setPlaylistPlayback(undefined);
+  }, [playlistPlayback, playlist]);
+
+  function playPlaylistVideo(order: VideoPlaylist) {
+    if (group || !foreground) return;
+    readDetail(async active => {
+      const detail = await playlistVideoDetail(order, (id, version, slot) => active.call('details', id, version, slot));
+      await release.current?.(true);
+      return detail;
+    }, detail => {
+      setActiveMergedEntry(undefined);
+      setPlaylistPlayback({ movie: detail, order });
+      setAutoplay(true);
+      setMovie(detail);
+    });
+  }
   function openCard(entry: CatalogCard, action: 'open' | 'play' | 'series' | 'download', trigger: HTMLButtonElement | null) {
     const { card, slot: { slotId } } = entry;
     rememberCard(trigger);
+    if (entry.videoSequence) { playPlaylistVideo(entry.videoSequence); return; }
     const visit = catalogWork(card);
     if (visit) {
       setError(undefined);
@@ -920,12 +942,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   // A fresh position or watch flag does not change the season we are browsing.
   const { type, slotId, seriesId: parentId, seasonId: parentSeason, seasonNumber } = movie ?? {};
   const loadEpisodes = useMemo(() => {
-    if (group || type !== 'episode' || !slotId || !parentId && !localEpisodes) return;
+    if (group || playlist || type !== 'episode' || !slotId || !parentId && !localEpisodes) return;
     const target = { type, slotId, seriesId: parentId, seasonId: parentSeason, seasonNumber } as const;
     let pending: ReturnType<typeof playbackEpisodes> | undefined;
     return () => pending ??= playbackEpisodes(source.current!.episodes, target, localEpisodes)
       .catch(error => { pending = undefined; throw error; });
-  }, [group, type, slotId, parentId, parentSeason, seasonNumber, localEpisodes]);
+  }, [group, playlist, type, slotId, parentId, parentSeason, seasonNumber, localEpisodes]);
   const episodePage = useEpisodePage(loadEpisodes, localEpisodes, movie);
   const [nextAfter, setNextAfter] = useState<{ movie: LibraryMovie; result: NonNullable<Awaited<ReturnType<typeof nextPlayable>>> }>();
   useEffect(() => {
@@ -1014,7 +1036,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     </fieldset>;
   }
   const display = home.accounts.find(item => item.slot.slotId === detailSlot?.slotId)?.model.settings;
-  const editionKey = JSON.stringify([movie?.slotId, movie?.id, movie?.versionId]);
+  // Consecutive copies of one edition still require distinct player lifetimes.
+  const editionKey = JSON.stringify([movie?.slotId, movie?.id, movie?.versionId, playlist?.index]);
   function versionMenu(retry: boolean) {
     if (!movie || movie.versions.length < 2) return null;
     return <ChoiceMenu<string> label={t(retry ? 'library:switchVersion' : 'library:version')} hideLabel={!retry}
@@ -1030,7 +1053,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         void run(async active => {
           await release.current?.();
           return active.call('details', movie.id, nextVersionId, movie.slotId);
-        }, value => { setAutoplay(retry && value.versionId === nextVersionId); setMovie(value); });
+        }, value => {
+          if (playlist) setPlaylistPlayback({ movie: value, order: playlist });
+          setAutoplay(retry && value.versionId === nextVersionId); setMovie(value);
+        });
       }} />;
   }
   const manual = preselection?.key === editionKey ? preselection.selected : undefined;
@@ -1189,7 +1215,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     detect={url => source.current!.call('detectSource', url)} connect={connectSource} />;
 
   const compactEpisodeNav = useCompactEpisodeNav();
-  const nextButton = canAdvance && !(playing && group) && <NextEpisodeButton compact={compactEpisodeNav}
+  const nextButton = !playlist && canAdvance && !(playing && group) && <NextEpisodeButton compact={compactEpisodeNav}
     title={nextEpisodeTitle} busy={busy} onNext={() => advance(undefined, playing)} />;
   const seasons = useMemo(() => series ? detailSeasons(series, episodes) : [], [series, episodes]);
   if (!keepLibrary) return null;
@@ -1237,7 +1263,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         (lists.route.itemIds || !expanded && !book && !movie && !series && !photosOpen && !liveOpen && !downloadSlotId && !adminSlot && !sync.visible) &&
         <LibraryPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.collection, lists.route.itemIds, lists.account.model.revision])}
           account={lists.account} client={source.current.playlists} navigation={lists} route={lists.route}
-          busy={busy} problem={error ? t(error) : undefined} open={entry => openCard(entry, 'open', null)} />}
+          busy={busy} videoPlayback={!group} problem={error ? t(error) : undefined} open={entry => openCard(entry, 'open', null)} />}
     </BackScope>
     {shell.workspaceMenu && createPortal(<ScopeMenu {...capsuleProps} {...shell.workspaceMenu}
       inStartHub={false} activeSlotId={undefined} mergedMode={false}
@@ -1323,6 +1349,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const visibleEpisodes = season && hidePlayed ? seasonRows?.filter(entry => !entry.played) : seasonRows;
   const detailDepth = detailSteps({ movie, series, seasonId }) + trail.reduce((sum, item) => sum + detailSteps(item), 0);
   const hasParent = movie?.type === 'episode' && !!(movie.seriesId || series);
+  const returnToList = !series && !trail.length && lists.route?.id && !lists.route.itemIds ? lists.route : undefined;
   const rootLabel = t(trail.length || section === 'home' ? 'library:musicBack' : section === 'nextUp' ? 'library:backToNextUp'
     : section === 'resume' ? 'library:continueWatching' : section === 'shows' ? 'library:backToShows' : 'library:back');
   const movieParent = hasParent ? seasonLabel(season?.number ?? movie.seasonNumber, season?.name) : rootLabel;
@@ -1666,13 +1693,15 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       </article>}
       {movie && source.current && <article className="library-detail" key={movie.slotId + ':' + movie.id}>
         <div className="library-detail-actions" data-episode={hasParent || undefined}>
-          <MovieBackNav label={movieParent} hasParent={hasParent} playing={playing && !group}
+          <MovieBackNav label={returnToList ? [t('library:musicBack'), returnToList.title].filter(Boolean).join(' · ') : movieParent}
+            hasParent={!returnToList && hasParent} playing={playing && !group}
             backToWork={episodeLink}
             current={movie}
             compact={compactEpisodeNav}
             page={episodePage}
             busy={busy}
             onBack={() => {
+              if (returnToList) { void dismissDetail(); return; }
               if (hasParent) {
                 if (!episodeLink || !popRelated()) openEpisodeParent(movie, 'season');
               } else if (!popRelated()) dismissDetail();
@@ -1681,7 +1710,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           />
           {seriesName && <button type="button" className="secondary detail-series" disabled={busy}
             onClick={() => openEpisodeParent(movie, 'series')}><HoverTitle>{seriesName}</HoverTitle></button>}
-          {hasParent && !compactEpisodeNav ? <EpisodeSplitNextNav
+          {hasParent && !playlist && !compactEpisodeNav ? <EpisodeSplitNextNav
             label={episodeContext || t('library:episodes')}
             current={movie}
             page={episodePage}
@@ -1692,7 +1721,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         <EditionPlayer key={editionKey} source={source.current} movie={movie} selection={tracks} settings={display} versionRecovery={versionMenu(true)}
           seriesLogo={movie.type === 'episode' ? series?.logoUrl : undefined}
           receiverServer={!group && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') ? home.sourceName(detailSlot) : undefined}
-          onNext={!group && movie.type === 'episode' && canAdvance ? () => advance() : undefined}
+          onNext={playlist ? nextVideo && (() => playPlaylistVideo(nextVideo))
+            : !group && movie.type === 'episode' && canAdvance ? () => advance() : undefined}
+          nextLabel={playlist ? t('library:nextPlaylistVideo') : undefined}
           renderEpisodes={loadEpisodes ? close => <PlayerEpisodes current={movie} initial={episodePage} source={source.current!}
             busy={busy} spoilerBlur={videoPrefs.spoilerBlur.value === 'true'} select={selection => {
               close(selection.next.id === movie.id);
@@ -1701,7 +1732,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           onSyncPlay={openSyncPlay}
           release={release} disabled={busy || groupPlaying} playback={playback} autoplay={autoplay && !group} active={setPlaying} stopped={complete => {
             setAutoplay(false);
-            if (complete && display?.autoplayNext && movie.type === 'episode' && (series || movie.seriesId)) { advance(); return; }
+            if (complete && nextVideo) { playPlaylistVideo(nextVideo); return; }
+            if (!playlist && complete && display?.autoplayNext && movie.type === 'episode' && (series || movie.seriesId)) { advance(); return; }
+            setPlaylistPlayback(undefined);
             void run(active => active.call('details', movie.id, movie.versionId, movie.slotId), value => {
               setMovie(value); home.refresh();
             });
