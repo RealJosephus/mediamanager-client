@@ -4,7 +4,7 @@ import { fileAttachment } from '../plugin-sdk/src/file-data.ts';
 import { action } from './media-browser-controls.mjs';
 import { metadataPage, validMetadataId } from './metadata-page.mjs';
 import { records } from './metadata-values.mjs';
-import { key, record } from './presentation-cards.mjs';
+import { key, record, validId } from './presentation-cards.mjs';
 import { subtitleSearch } from './subtitle-search.mjs';
 
 /** @typedef {import('./media-browser-admin.mjs').AdminState} AdminState */
@@ -76,8 +76,10 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
     const source = matches.length === 1 ? matches[0]
       : linked && !matches.length && sources.length === 1 && !sources[0]?.ItemId ? sources[0] : undefined;
     if (sources.length && !source) throw new Error('configuration-changed');
-    const sourceId = source?.Id ?? id;
-    if (!validMetadataId(sourceId)) throw new Error('response');
+    // Linked sources can have an opaque identifier such as mediasource_15.
+    // Only the backing ItemId identifies the editable library record.
+    const sourceId = source ? source.Id : id;
+    if (linked ? !validId(sourceId) || /\x7f/.test(sourceId) : !validMetadataId(sourceId)) throw new Error('response');
     const tracks = records(source?.MediaStreams ?? item.MediaStreams).filter(track => track.Type === 'Subtitle');
     const indexes = new Set();
     for (const track of tracks) {

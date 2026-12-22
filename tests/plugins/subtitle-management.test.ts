@@ -10,11 +10,11 @@ const item = 'Users/' + user + '/Items/' + id;
 const draft = { queryLanguage: 'zh-tw', exactMatch: true };
 const upload = { uploadSubtitle: 'srt:YQ==', forced: true, hearingImpaired: false, subtitleLanguage: 'eng' };
 
-function setup(kind: 'item' | 'linked' | 'manager') {
+function setup(kind: 'item' | 'linked' | 'manager', selectedSource = id) {
   const account = { Id: user, Policy: { IsAdministrator: true } };
   const tracks = [{ Index: 3, Type: 'Subtitle', Codec: 'srt', Path: '/private/film.en.srt', Language: 'eng', IsExternal: true },
     { Index: 2, Type: 'Subtitle', Codec: 'ass', Language: 'jpn', IsExternal: false }];
-  const sources = [{ Id: other, MediaStreams: [] }, { Id: id, MediaStreams: tracks }];
+  const sources = [{ Id: other, MediaStreams: [] }, { Id: selectedSource, ItemId: id, MediaStreams: tracks }];
   const results = Array.from({ length: 14 }, (_, index) => ({ Id: 'private+key&' + index, Name: 'Film ' + index,
     ProviderName: 'Provider A', Forced: true, IsHashMatch: true, Language: 'zh-tw', Format: 'srt', DownloadCount: 34 }));
   const writes: { path: string; method: string; body: unknown }[] = [];
@@ -30,7 +30,7 @@ function setup(kind: 'item' | 'linked' | 'manager') {
         { DisplayName: 'Traditional Chinese', TwoLetterISOLanguageName: 'zh-tw', ThreeLetterISOLanguageName: 'zho' },
       ] }, { headers: { ETag: tag } });
     }
-    const param = kind === 'linked' ? '&MediaSourceId=' + id : '';
+    const param = kind === 'linked' ? '&MediaSourceId=' + encodeURIComponent(selectedSource) : '';
     if (path === remote + 'zh-tw?IsPerfectMatch=true' + param) {
       searches++;
       return Response.json(results);
@@ -66,6 +66,21 @@ test('uploads are scoped to one reviewed video and one confirmed file', async ()
   await assert.rejects(editor.performAdminAction('uploadSubtitle', upload, next.baselineSnapshot), /configuration-changed/);
   assert.deepEqual(editor.writes, [{ path: 'Videos/' + id + '/Subtitles', method: 'POST',
     body: { Language: 'eng', Format: 'srt', Data: 'YQ==', IsForced: true, IsHearingImpaired: false } }]);
+});
+
+test('linked sources retain opaque media identifiers for all subtitle actions', async () => {
+  const editor = setup('linked', 'mediasource_15');
+  const open = async () => (await editor.loadAdminState(page)).baselineSnapshot;
+  await editor.performAdminAction('searchSubtitles', draft, await open());
+  await editor.performAdminAction('downloadSubtitle0', draft, await open());
+  await editor.performAdminAction('removeTrack3', {}, await open());
+  assert.deepEqual(editor.writes.map(row => row.path), [remote + 'private%2Bkey%260?MediaSourceId=mediasource_15',
+    'Videos/' + id + '/Subtitles/3/Delete?MediaSourceId=mediasource_15']);
+  editor.sources[1]!.Id = 'unsafe/path';
+  await assert.rejects(open(), /response/);
+  editor.sources[1]!.Id = 'mediasource_15';
+  editor.sources[1]!.ItemId = other;
+  await assert.rejects(open(), /configuration-changed/);
 });
 
 for (const kind of ['linked', 'item', 'manager'] as const) {
