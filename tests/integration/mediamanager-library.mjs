@@ -17,6 +17,7 @@ import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../.
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
+import { verifyVersions } from './video-versions.mjs';
 import { verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
 import { verifyLyrics } from './lyrics.mjs';
 import { verifyArtwork } from './artwork.mjs';
@@ -1308,6 +1309,14 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
         storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'metadata'),
         async fetch(input, init) {
+          if (new URL(input).pathname === '/Videos/MergeVersions') {
+            assert.equal(init.method, 'POST');
+            assert.match(new Headers(init.headers).get('if-match'), /^"[0-9a-f]{64}", "[0-9a-f]{64}"$/);
+          }
+          if (new URL(input).pathname.endsWith('/AlternateSources')) {
+            assert.equal(init.method, 'DELETE');
+            assert.match(new Headers(init.headers).get('if-match'), /^"[0-9a-f]{64}"$/);
+          }
           if (new URL(input).pathname === '/Items/RemoteSearch/Apply/' + mkv.id) {
             assert.equal(init.method, 'POST');
             assert.match(new Headers(init.headers).get('if-match'), /^"[0-9a-f]{64}"$/);
@@ -1387,6 +1396,14 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         scenario.after(() => emby.signOut());
         await verifyLyrics(scenario, manager, { runtime, root, emby });
       });
+      await child.test('group and separate indexed films with a validator for each selected item', scenario =>
+        verifyVersions(scenario, manager, movie.id, mkvTitle, async id => {
+          const response = await fetch(address + '/Users/' + user.Id + '/Items/' + id, {
+            headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
+          });
+          assert.equal(response.status, 200);
+          return response.json();
+        }));
       await child.test('an independent metadata provider identifies the selected film and refreshes the persistent record', scenario =>
         verifyIdentification(scenario, manager, mkv.id, { runtime, root, read: async () => {
           const response = await fetch(address + '/Users/' + user.Id + '/Items/' + mkv.id, {

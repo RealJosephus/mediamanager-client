@@ -20,6 +20,7 @@ import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
+import { verifyVersions } from './video-versions.mjs';
 import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
 import { subtitleSample, verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
 import { verifyLyrics } from './lyrics.mjs';
@@ -639,6 +640,9 @@ test('upstream source plays real media and persists per-account sessions', { tim
       verifySubtitleGrant(scenario, { kind, plugin, address, account, id: indexed.Id,
         provision: (path, body) => admin(path.slice(1), 'POST', body),
         read: async () => (await admin('Users/' + account.userId + '/Items/' + indexed.Id)).json() }));
+    await child.test('group two library records, select each edition and restore both records', scenario =>
+      verifyVersions(scenario, account, indexed.Id, mkvTitle, async id =>
+        (await admin('Users/' + account.userId + '/Items/' + id)).json()));
   });
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
     verifyEmbyAdmin(child, { root, admin, eventually, username, password, guest }));
