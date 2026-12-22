@@ -361,6 +361,38 @@ test('only the last reader cancels a shared probe or Cluster body and the next s
   }
 });
 
+test('a refused media range reaches only the active decoder and cannot start another route', async t => {
+  const file = indexedMovie();
+  const descriptor = { endpoint: 'https://library.example/auto', fallbackEndpoint: 'https://library.example/server',
+    windowParameter: 'extent', tracksParameter: 'retain' };
+  for (const phase of ['prefix', 'probe', 'compact', 'raw']) {
+    const requested: string[] = [], failures: string[] = [];
+    const opened = openMatroskaWindows({ descriptor, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+      async fetcher(input, init) {
+        const url = new URL(String(input)), compact = url.searchParams.get('extent');
+        const range = compact ?? new Headers(init?.headers).get('Range')!.slice(6);
+        const [start, end] = range.split('-').map(Number) as [number, number];
+        const step = !start ? 'prefix' : compact ? 'compact' : end - start === 11 ? 'probe' : 'raw';
+        requested.push(url.pathname + '/' + step);
+        if (phase === step) return new Response('private response', { status: 429, statusText: 'private message' });
+        const body = phase === 'raw' && step === 'probe' ? new Uint8Array(12) : file.slice(start, end + 1);
+        return new Response(body, { status: 206, headers: { 'Content-Range': 'bytes ' + range + '/' + file.length } });
+      } });
+    if (phase === 'prefix') await assert.rejects(opened, { message: 'media-http-429' });
+    else {
+      const source = await opened;
+      assert.ok(source);
+      const decoder = source.createLoader(class {}, error => failures.push(error.message));
+      await decoder.seek(phase === 'raw' ? 66000n : 70000n);
+      assert.equal(await decoder.read(new Uint8Array(8)), -(1 << 20) + 3);
+      assert.deepEqual(failures, ['media-http-429']);
+      await decoder.stop();
+    }
+    assert.equal(requested.at(-1), '/auto/' + phase);
+    assert.equal(requested.some(request => request.startsWith('/server')), false);
+  }
+});
+
 test('a transient Cluster probe failure is not cached for the rest of the session', async t => {
   const file = indexedMovie();
   let probes = 0;

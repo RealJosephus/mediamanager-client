@@ -1,4 +1,5 @@
 import { byteWindow, createMatroskaLoader } from './cluster-window.ts';
+import type { MediaHttpError } from './media-range.ts';
 import { directRanges, type DirectRangeFallback } from './direct-ranges.ts';
 export type { DirectRangeFallback };
 
@@ -160,6 +161,7 @@ export async function openDirectMatroska(url: string, FetchInput: FetchInputCons
     }
     return result?.subarray(0, position - start);
   }
-  return { createLoader: (Base: new () => object) => createMatroskaLoader(Base, size, signal, readWindow),
+  return { createLoader: (Base: new () => object, failed?: (error: MediaHttpError) => void) =>
+    createMatroskaLoader(Base, size, signal, readWindow, failed),
     bufferedRange, previewRange: tracked?.previewRange, close };
 }

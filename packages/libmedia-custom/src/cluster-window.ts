@@ -1,4 +1,5 @@
-import { boundedBody, parseContentRange, rangeValidator, readMediaRange as readMatroskaRange, singleMediaBody, type MediaVersion } from './media-range.ts';
+import { boundedBody, checkMediaStatus, MediaHttpError, parseContentRange, rangeValidator,
+  readMediaRange as readMatroskaRange, singleMediaBody, type MediaVersion } from './media-range.ts';
 export { readMatroskaRange };
 import { CLUSTER_ID, matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex, validateClusterPayload,
   type IndexedBlock, type TrackClock } from './matroska-cues.ts';
@@ -162,6 +163,10 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     } catch (error) {
       signal.throwIfAborted();
       cursor?.throwIfAborted();
+      // Only a delegated endpoint uses a separate, revocable ticket. Its
+      // denial says nothing about the owner's permission on the original.
+      if (delegated && !expected && error instanceof MediaHttpError) throw Error('Window ticket unavailable');
+      if (!attachment && !delegated && error instanceof MediaHttpError && error.refused) throw error;
       if (fallbackUrl && address?.href !== fallbackUrl.href) return server(fallbackUrl);
       if (!original || !expected) throw error;
       if (!attachment) useOriginal();
@@ -272,6 +277,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
         if (positions && descriptor.layoutParameter) url.searchParams.set(descriptor.layoutParameter, 'sparse');
         const headers = validator ? { 'If-Range': validator } : undefined;
         const response = await fetchMedia(url, { headers, signal: request });
+        checkMediaStatus(response);
         const original = parseContentRange(response.headers.get('X-Stream-Window-Range'));
         if (response.status !== 200 || response.headers.has('Content-Range') || response.headers.has('ETag') || response.headers.has('Last-Modified')
           || response.headers.get('X-Stream-Window-Layout') !== (positions ? 'sparse' : null)
@@ -318,8 +324,9 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
         strippedBytes += Math.max(0, length - downloaded);
         if (!fallbackReason) deliveryMode = response.headers.get('X-Stream-Strip-Mode') ?? deliveryMode;
         return result;
-      } catch {
+      } catch (error) {
         request.throwIfAborted();
+        if (!delegated && error instanceof MediaHttpError && error.refused) throw error;
         if (original) useOriginal();
         if (fallbackUrl && candidate !== fallbackUrl) recover = true;
       }
@@ -432,8 +439,8 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
       signal.throwIfAborted();
       return { status: response.status, bytes };
     },
-    createLoader(Base: new () => object): SeekableMatroskaInput {
-      return createMatroskaLoader(Base, prefix.size, signal, readWindow);
+    createLoader(Base: new () => object, failed?: (error: MediaHttpError) => void): SeekableMatroskaInput {
+      return createMatroskaLoader(Base, prefix.size, signal, readWindow, failed);
     },
     stats: () => ({ retainedBytes, strippedBytes, strippedTracks: strippedBytes > 0 ? tracks.length - keep.length : 0, deliveryMode, fallbackReason }),
   };
@@ -462,7 +469,8 @@ function writeWindow(output: { set(bytes: Uint8Array, offset?: number): void }, 
 }
 
 export function createMatroskaLoader(Base: new () => object, size: number, signal: AbortSignal,
-  readWindow: (position: number, cursor: AbortSignal) => Promise<ByteWindow>): SeekableMatroskaInput {
+  readWindow: (position: number, cursor: AbortSignal) => Promise<ByteWindow>,
+  failed?: (error: MediaHttpError) => void): SeekableMatroskaInput {
   // The picture and companion audio loaders may be awaiting the same range.
   // A seek must end this reader's wait without cancelling the other decoder.
   async function loadAtCursor(position: number, reader: AbortSignal) {
@@ -507,7 +515,13 @@ export function createMatroskaLoader(Base: new () => object, size: number, signa
           }
         }
         return ioAbort;
-      } catch { return cursor.aborted || signal.aborted ? ioAbort : ioNetworkError; }
+      } catch (error) {
+        if (cursor.aborted || signal.aborted) return ioAbort;
+        // The demuxer can turn a negative result into EOF. Notify the
+        // playback owner first, and only for a still outstanding media read.
+        if (error instanceof MediaHttpError) failed?.(error);
+        return ioNetworkError;
+      }
     }
     async seek(position: bigint) {
       if (this.#cursor.signal.aborted || signal.aborted) return ioAbort;

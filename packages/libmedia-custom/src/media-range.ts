@@ -1,3 +1,20 @@
+/** Keep the status of an actual media response. The address, reason phrase
+ * and response body must never become part of a playback diagnostic. */
+export class MediaHttpError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super('media-http-' + status);
+    this.status = status;
+  }
+  get refused() { return this.status === 401 || this.status === 403 || this.status === 429; }
+}
+
+export function checkMediaStatus(response: Response) {
+  if (response.status < 400 || response.status >= 600) return;
+  void response.body?.cancel().catch(() => undefined);
+  throw new MediaHttpError(response.status);
+}
+
 export function parseContentRange(header: string | null) {
   const parts = /^bytes (\d+)-(\d+)\/(\d+)$/iu.exec(header ?? '');
   if (!parts) return;
@@ -31,6 +48,7 @@ export function originalMediaBytes(headers: Headers) {
 }
 
 export async function readMediaRange(response: Response, start: number, end: number, expected?: MediaVersion, received?: (bytes: number) => void) {
+  checkMediaStatus(response);
   const range = parseContentRange(response.headers.get('Content-Range'));
   const etag = response.headers.get('ETag');
   const date = response.headers.get('Last-Modified');

@@ -1,4 +1,4 @@
-import { originalMediaBytes, parseContentRange, readMediaRange } from './media-range.ts';
+import { checkMediaStatus, MediaHttpError, originalMediaBytes, parseContentRange, readMediaRange } from './media-range.ts';
 
 // A browser combines duplicate response fields into a single string. A comma
 // inside a quoted entity tag is data, but a second tag is not a validator.
@@ -78,6 +78,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     async function open() {
       entry = preferFallback && fallback ? fallback.url : active;
       const response = await request(entry, offset, end, signal);
+      checkMediaStatus(response);
       const switching = entry === fallback?.url || entry !== active;
       const raw = response.headers.get('Content-Range');
       const unknownSize = raw?.endsWith('/*');
@@ -128,7 +129,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
         } catch (reason) {
           discard();
           signal.throwIfAborted();
-          if (reason instanceof InvalidRange) throw reason;
+          if (reason instanceof InvalidRange || reason instanceof MediaHttpError) throw reason;
           // A redirect may allow HEAD but block GET, or lose CORS after a
           // signed URL rotates. Resume the missing suffix without a new seek.
           if (fallback && entry !== fallback.url) {

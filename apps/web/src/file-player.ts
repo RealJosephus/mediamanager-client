@@ -1,6 +1,6 @@
 import type { LevelController } from '@mediamanager/app-state/playback-levels';
 import type { TransportState } from '@mediamanager/app-state/player-controls';
-import { serverStreamFallback } from '@mediamanager/app-state/video';
+import { mediaFailureCode, serverStreamFallback } from '@mediamanager/app-state/video';
 import { confirmHls } from './direct-stream';
 import { browserDecoderAvailable } from './playback-probe';
 import { adoptPreparedAudioContext, appleTouchBrowser, browserLevels } from './browser-levels';
@@ -16,6 +16,7 @@ import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-medi
 import { decodedPcmOutput, playerAudioTracks, waitForMedia, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 import { openMatroskaWindows, type SeekableMatroskaInput } from '@mediamanager/libmedia-custom/cluster-window';
+import { MediaHttpError } from '@mediamanager/libmedia-custom/media-range';
 import { openDirectMatroska, type DirectRangeFallback, type FetchInputConstructor } from '@mediamanager/libmedia-custom/direct-matroska';
 import type { MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { PlaybackStatistics } from './playback-statistics';
@@ -330,7 +331,10 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
         descriptor: movie.matroskaWindows, audioIndices: movie.audioIndices, selectedAudioIndex: movie.audioIndex, signal,
         originalUrl: movie.url, renew: movie.renewMatroskaWindows,
       });
-    } catch { signal.throwIfAborted(); }
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof MediaHttpError) throw error;
+    }
   }
   async function open(input: string, filtered = cluster) {
     let opening = true;
@@ -357,7 +361,9 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
       cluster: filtered, isLive: movie.isLive, groupTransport: movie.groupTransport, startPaused: movie.startPaused,
       native: !split && movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio,
         crossOrigin: 'anonymous', preferredAudio, groupTransport: movie.groupTransport, startPaused: movie.startPaused } : undefined,
-    }, signal, message => { if (!opening || !movie.fallbackUrl && !filtered) onError(message); }, undefined, []);
+    }, signal, message => {
+      if (!opening || !movie.fallbackUrl && !filtered || message.startsWith('media-http-')) onError(message);
+    }, undefined, []);
     opening = false;
     return playback;
   }
@@ -368,7 +374,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
   }
   try { session = await open(movie.url); }
   catch (error) {
-    if (signal.aborted || files?.length || !movie.fallbackUrl && !cluster) throw error;
+    if (signal.aborted || files?.length || !movie.fallbackUrl && !cluster || mediaFailureCode(error)?.startsWith('media-http-')) throw error;
     cluster = undefined;
     session = await open(movie.fallbackUrl ?? movie.url);
     if (movie.fallbackUrl) streamStripStats = serverStreamFallback();
@@ -416,8 +422,19 @@ interface MediaInput {
   native?: Omit<NativePlaybackSource, 'url' | 'metadata' | 'textTracks' | 'startTime'>;
 }
 
-async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: MediaInput, signal: AbortSignal,
+async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: MediaInput, owner: AbortSignal,
   onError: (message: string) => void, companion: AssociatedAudioFile<File> | undefined, captions: readonly LocalCaption[]): Promise<FilePlayback> {
+  // Interrupt a stalled probe, first frame or initial seek before libmedia
+  // can report a format failure. Once playing, let the session owner sample
+  // its last position and release the decoder through the normal stop path.
+  const interrupted = new AbortController();
+  const signal = AbortSignal.any([owner, interrupted.signal]);
+  let ready = false;
+  const readFailed = (error: MediaHttpError) => {
+    if (signal.aborted) return;
+    if (ready) onError(error.message);
+    else interrupted.abort(error);
+  };
   const { input, title, native } = media;
   const software = media.software ? { enableHardware: false, enableWebCodecs: false, checkUseMSE: () => false } : undefined;
   const canChangeSpeed = !media.groupTransport && !media.isLive;
@@ -447,7 +464,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   }
   let direct: Awaited<ReturnType<typeof openDirectMatroska>>;
   const decoderInput = (Engine: EngineConstructor) => Engine.IOLoader?.CustomIOLoader
-    ? (media.cluster ?? direct)?.createLoader(Engine.IOLoader.CustomIOLoader) ?? input : input;
+    ? (media.cluster ?? direct)?.createLoader(Engine.IOLoader.CustomIOLoader, readFailed) ?? input : input;
   const file = typeof input === 'string' ? undefined : input;
   const collectCues = Boolean(media.cuePreviews || file && matroska) && typeof VideoDecoder === 'function';
   const format = media.isHls || media.extension === 'm3u8' ? 'HLS' : media.extension === 'mpd' ? 'DASH'
@@ -593,8 +610,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         if (typeof input === 'string' && matroska && media.playMethod === 'DirectPlay' && !media.cluster &&
           !software && !media.isLive && !media.protectedContent && !adaptive && !failure && !retryMuxed &&
           Engine.IOLoader?.CustomIOLoader && Engine.IOLoader.FetchIOLoader) {
-          direct = await openDirectMatroska(input, Engine.IOLoader.FetchIOLoader, signal,
-            media.cuePreviews || media.rangeFallback ? fetch : undefined, media.rangeFallback).catch(() => undefined);
+          direct = await openDirectMatroska(input, Engine.IOLoader.FetchIOLoader, signal, fetch, media.rangeFallback).catch(() => undefined);
           signal.throwIfAborted();
         }
         const { host, player } = await loadPlayer(Engine, failure === undefined ? undefined : () => false);
@@ -786,8 +802,14 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       if (selected.route === 'engine' && startAtMs === undefined && media.startTime && media.startTime > 0) await waitForMedia(session.seek(media.startTime), signal);
       signal.throwIfAborted();
     } catch (error) { await session.destroy(); throw error; }
+    ready = true;
     if (direct) return { ...session, async destroy() { direct?.close(); await session.destroy(); } };
     if (!file) return session;
     return { ...session, async destroy() { try { await session.destroy(); } finally { URL.revokeObjectURL(url); } } };
-  } catch (error) { direct?.close(); if (file) URL.revokeObjectURL(url); throw error; }
+  } catch (error) {
+    direct?.close();
+    if (file) URL.revokeObjectURL(url);
+    signal.throwIfAborted();
+    throw error;
+  }
 }

@@ -102,7 +102,12 @@ test('only an explicit sign-in brings an unknown or corrected address back above
   assert.ok(requests.slice(count).every(([, path]) => !path.startsWith('/unknown/')));
 });
 
-test('previews indexed library video with one bounded Range and leaves the paused movie in place', { timeout: 90000 }, async t => {
+test('previews indexed library video with one bounded Range and leaves the paused movie in place', { timeout: 90000 },
+  t => playIndexedMovie(t, 'preview'));
+test('preserves actual media denials and refreshes a transient response only once with the bundled decoder', { timeout: 90000 },
+  t => playIndexedMovie(t, 'response'));
+
+async function playIndexedMovie(t, scenario) {
   const directory = await mkdtemp(join(tmpdir(), 'mm-library-cues-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const file = join(directory, 'colors.mkv'), duration = 180;
@@ -118,6 +123,8 @@ test('previews indexed library video with one bounded Range and leaves the pause
   const user = 'a'.repeat(32), id = 'b'.repeat(32), token = 'c'.repeat(32);
   const movie = { Id: id, Type: 'Movie', Name: 'Cue colors', RunTimeTicks: duration * 1e7 };
   const probes = [], mediaReads = [];
+  const reports = [], refusedRoutes = [];
+  let rejectStatus = 0;
   let stall, changed, sessions = 0, withSheet = false, sheets = 0, missingSheets = 0;
   const redirects = [], atServer = [], atStorage = [];
   let denyCors = false;
@@ -149,6 +156,10 @@ test('previews indexed library video with one bounded Range and leaves the pause
       const range = /^bytes=(\d+)-(\d*)$/u.exec(req.headers.range ?? '');
       const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || bytes.length - 1), bytes.length - 1);
       mediaReads.push([req.method, start, end]);
+      if (rejectStatus && req.method === 'GET') {
+        refusedRoutes.push(url.searchParams.get('streamDelivery'));
+        return res.writeHead(rejectStatus, 'Private upstream reason', { 'Cache-Control': 'no-store' }).end('private response');
+      }
       if (withSheet && url.searchParams.get('streamDelivery') === 'auto') {
         const path = '/short-lived/' + (redirects.length + 1);
         redirects.push(path);
@@ -186,8 +197,18 @@ test('previews indexed library video with one bounded Range and leaves the pause
       ? { [id]: { 160: { Width: 160, Height: 90, TileWidth: 1, TileHeight: 1, Interval: 140000, ThumbnailCount: 2 } } } : undefined });
     if (path === '/media/Items/' + id + '/PlaybackInfo') return json({ PlaySessionId: String(++sessions).padStart(32, 'f'),
       MediaSources: [{ Id: id, Container: 'mkv', SupportsDirectPlay: true, DefaultAudioStreamIndex: 1,
+        ...(scenario === 'response' && { SupportsTranscoding: true }),
         MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }, { Type: 'Audio', Index: 1, Codec: 'flac' }] }] });
-    if (path.startsWith('/media/Sessions/Playing')) return res.writeHead(204).end();
+    if (path.startsWith('/media/Sessions/Playing')) {
+      let raw = '';
+      req.setEncoding('utf8');
+      req.on('data', chunk => { raw += chunk; });
+      req.on('end', () => {
+        reports.push({ path, ...JSON.parse(raw) });
+        res.writeHead(204).end();
+      });
+      return;
+    }
     res.writeHead(404).end();
   });
   const origin = await listen(t, server);
@@ -215,6 +236,40 @@ test('previews indexed library video with one bounded Range and leaves the pause
     }, bufferUntil);
     await page.getByRole('button', { name: 'Pause', exact: true }).press('Enter');
     await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+  }
+  if (scenario === 'response') {
+    const card = page.locator('.mm-player-error-card');
+    async function checkStatus(status) {
+      await card.getByRole('button', { name: 'Retry' }).waitFor();
+      assert.equal(await card.getByRole('alert').innerText(), 'The media request failed (HTTP ' + status + ').');
+      assert.equal(await card.getByRole('button', { name: 'Try server transcode' }).count(), 0);
+      assert.doesNotMatch(await card.innerText(), /private|ApiKey|https?:/i);
+      await stop.click();
+      await start.waitFor();
+    }
+    for (const [status, count] of [[429, 1], [503, 2]]) {
+      const before = sessions;
+      rejectStatus = status;
+      await start.click();
+      await checkStatus(status);
+      assert.equal(sessions, before + count);
+      assert.deepEqual(refusedRoutes.splice(0), Array(count).fill('auto'));
+      assert.deepEqual(reports, []);
+    }
+    rejectStatus = 0;
+    await playAndPause();
+    const playing = sessions;
+    rejectStatus = 403;
+    const bounds = await slider.boundingBox();
+    await slider.click({ position: { x: bounds.width * .72, y: bounds.height / 2 } });
+    await checkStatus(403);
+    assert.equal(sessions, playing);
+    assert.ok(refusedRoutes.length && refusedRoutes.every(route => route === 'auto'));
+    const stops = reports.filter(row => row.path.endsWith('/Stopped'));
+    assert.equal(stops.length, 1);
+    assert.equal(stops[0].PlaySessionId, String(playing).padStart(32, 'f'));
+    assert.ok(stops[0].PositionTicks >= 0 && stops[0].PositionTicks < duration * 1e7);
+    return;
   }
   async function hover(seconds) {
     const box = await slider.boundingBox();
@@ -379,7 +434,7 @@ test('previews indexed library video with one bounded Range and leaves the pause
   assert.equal(mediaReads.length, beforeUnsupported);
   await stop.click();
   await page.locator('.detail-start .start:enabled:focus').waitFor();
-});
+}
 test('cancels a device code and restores the account paired with a new code', async t => {
   const player = await listen(t, await createPlayerServer());
   const user = 'a'.repeat(32);

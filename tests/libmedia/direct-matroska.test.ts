@@ -234,9 +234,32 @@ test('a seek abandons a pending fallback body and keeps the original playback ro
   source.close();
 });
 
+test('a late HTTP response from a superseded seek cannot interrupt its replacement', async t => {
+  const { Input } = network();
+  const pending = Promise.withResolvers<Response>(), requested = Promise.withResolvers<void>();
+  const errors: string[] = [];
+  const source = await openDirectMatroska(url, Input, t.signal, async (_, init) => {
+    const range = new Headers(init?.headers).get('Range');
+    if (range?.startsWith('bytes=0-')) { requested.resolve(); return pending.promise; }
+    return new Response(new Uint8Array(4), { status: 206, headers: {
+      'Content-Range': 'bytes 10485760-10485763/' + length,
+    } });
+  });
+  assert.ok(source);
+  const decoder = source.createLoader(class {}, error => errors.push(error.message));
+  const sample = new Uint8Array(4), previous = decoder.read(sample);
+  await requested.promise;
+  await decoder.seek(BigInt(10 * MiB));
+  pending.resolve(new Response(null, { status: 401 }));
+  assert.equal(await previous, -(1 << 20) + 4);
+  assert.equal(await decoder.read(sample), 4);
+  assert.deepEqual(errors, []);
+  source.close();
+});
+
 test('authorization failures and changed fallback bytes cannot silently reroute a movie', async t => {
   const backup = url + '?server';
-  for (const problem of [401, 403, 429, 'size', 'etag', 'layout', 'range', 'length', 'missing']) {
+  for (const problem of [401, 403, 408, 429, 503, 'size', 'etag', 'layout', 'range', 'length', 'missing']) {
     const { Input } = network();
     let switched = false;
     const calls: string[] = [];
@@ -259,11 +282,13 @@ test('authorization failures and changed fallback bytes cannot silently reroute 
       return new Response(new Uint8Array(8), { status: 206, headers });
     }, { url: backup, selected: () => { switched = true; } });
     assert.ok(source);
-    const decoder = source.createLoader(class {}), sample = new Uint8Array(8);
+    const errors: string[] = [];
+    const decoder = source.createLoader(class {}, error => errors.push(error.message)), sample = new Uint8Array(8);
     assert.equal(await decoder.read(sample), 8);
     await decoder.seek(BigInt(10 * MiB));
     assert.ok(await decoder.read(sample) < 0);
     assert.equal(switched, false);
+    assert.deepEqual(errors, typeof problem === 'number' ? ['media-http-' + problem] : []);
     assert.deepEqual(calls, typeof problem === 'number' ? [url, url] : [url, url, backup]);
     source.close();
   }
