@@ -59,6 +59,11 @@ for (const scenario of ['album', 'quality', 'playlist']) test(scenario === 'play
           if (fixture.respond(path.slice(1), params, req, res, body)) return;
           if (!req.headers.authorization?.includes('Token="' + token + '"')) return json({}, 401);
           if (scenario === 'playlist') {
+            if (path === '/Users/' + user) return json({ Id: user, Configuration: {} });
+            if (path === '/UserViews') return json({ Items: [{ Id: '8'.repeat(32), Name: 'Recitals', CollectionType: 'music' }] });
+            if (path === '/DisplayPreferences/usersettings') return json({ CustomPrefs: Object.fromEntries(
+              Array.from({ length: 10 }, (_, index) => ['homesection' + index, index ? 'none' : 'resume'])) });
+            if (path.endsWith('/Items/Resume')) return json({ Items: [], TotalRecordCount: 0 });
             if (path === '/Users/' + user + '/Items' && params.get('IncludeItemTypes') === 'Playlist')
               return json({ Items: [playlist], TotalRecordCount: 1 });
             if (path === '/Users/' + user + '/Items/' + playlist.Id) return json(playlist);
