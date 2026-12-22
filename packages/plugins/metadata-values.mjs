@@ -28,8 +28,9 @@ export function text(current) {
 const fieldNames = ['Cast', 'Genres', 'ProductionLocations', 'Studios', 'Tags', 'Name', 'Overview', 'Runtime', 'OfficialRating'];
 
 /** JSON enum converters can emit an integer for a field added by a newer server.
- * @param {unknown} raw @param {boolean} linked */
-export function fieldLocks(raw, linked) {
+ * @param {unknown} raw @param {boolean} linked @param {Readonly<Record<string, number>>} [ids] */
+export function fieldLocks(raw, linked, ids = {}) {
+  const names = new Map(Object.entries(ids).map(([name, value]) => [value, name]));
   /** @type {Set<string>} */
   const selected = new Set();
   /** @type {number[]} */
@@ -39,13 +40,15 @@ export function fieldLocks(raw, linked) {
     for (const value of raw) {
       if (typeof value === 'string' && value) selected.add(value);
       else if (Number.isInteger(value) && value >= -2147483648 && value <= 2147483647) {
-        const name = !linked && fieldNames[value];
+        const name = names.get(value) ?? (!linked && fieldNames[value]);
         if (name) selected.add(name);
         else unknown.push(value);
       } else throw new Error('response');
     }
   }
-  return { selected: [...selected], unknown };
+  /** @param {string[]} fields */
+  const encode = fields => [...fields.map(name => Object.hasOwn(ids, name) ? ids[name] : name), ...unknown];
+  return { selected: [...selected], unknown, encode };
 }
 
 /** @param {string} day @param {string} stored */

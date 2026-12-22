@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
-import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
+import { configurationEditor, metadataLockIds } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
 
 const user = '1'.repeat(32), id = '2'.repeat(32), page = 'metadata:' + id;
 const info = { Cultures: [{ Name: 'English', TwoLetterISOLanguageName: 'en' }],
@@ -10,7 +10,7 @@ const info = { Cultures: [{ Name: 'English', TwoLetterISOLanguageName: 'en' }],
   ExternalIdInfos: [{ Key: 'Tmdb', Name: 'TMDB' }, { Key: 'Imdb', Name: 'IMDb' }],
   ParentalRatingOptions: [{ Name: 'G' }, { Name: 'R' }] };
 
-function source() {
+function source(ids?: Readonly<Record<string, number>>) {
   const values: Record<string, unknown> = {
     Id: id, Type: 'Series', Name: 'Cliffs', Status: 'Continuing', DisplayOrder: 'absolute',
     LockData: true, LockedFields: ['Tags'], AirDays: ['Monday'], AirTime: '20:00', Tags: ['Rivers'],
@@ -39,7 +39,7 @@ function source() {
     return new Response(null, { status: 204 });
   };
   const editor = adminOperations(request, 'https://library.invalid', {
-    currentUser: user, metadataFormat: 'item', reviewConfiguration: configurationEditor(request),
+    currentUser: user, metadataFormat: 'item', reviewConfiguration: configurationEditor(request), metadataLockIds: ids,
   });
   return { ...editor, posts, values, revoke() { elevated = false; }, change() { tag = '"two"'; }, hideTag() { malformed = true; } };
 }
@@ -89,6 +89,28 @@ test('known locks are editable while unknown enum values survive a change and ta
   editor.values.ProviderIds = {};
   await assert.rejects(editor.saveAdminState({ 'provider:independent': 'edited' }, next.baselineSnapshot), /configuration-changed/);
   assert.equal(editor.posts.length, 1);
+});
+
+test('only the source declaring extra field locks can display, set and clear them', async () => {
+  for (const ids of [metadataLockIds, undefined]) {
+    const editor = source(ids);
+    editor.values.LockedFields = [0x454d0002, 4, -11];
+    const first = await editor.loadAdminState(page);
+    assert.deepEqual(first.values.fieldLocks, ids ? ['SortName', 'Tags'] : ['Tags']);
+    const change = { fieldLocks: ['ProductionYear', 'Tags'] };
+    if (ids) {
+      const next = await editor.saveAdminState(change, first.baselineSnapshot);
+      assert.deepEqual(next.values.fieldLocks, change.fieldLocks);
+      assert.deepEqual(JSON.parse(editor.posts[0]!).LockedFields, [0x454d0007, 'Tags', -11]);
+      await editor.saveAdminState({ fieldLocks: [] }, next.baselineSnapshot);
+      assert.deepEqual(JSON.parse(editor.posts[1]!).LockedFields, [-11]);
+    } else {
+      await assert.rejects(editor.saveAdminState(change, first.baselineSnapshot), /invalid-setting/);
+      assert.equal(editor.posts.length, 0);
+      await editor.saveAdminState({ fieldLocks: [] }, first.baselineSnapshot);
+      assert.deepEqual(JSON.parse(editor.posts[0]!).LockedFields, [0x454d0002, -11]);
+    }
+  }
 });
 
 test('metadata rejects changed fields, malformed values, missing validators and revoked elevation before POST', async () => {

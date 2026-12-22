@@ -12,7 +12,8 @@ import { metadataForm } from './metadata-form.mjs';
 /** @typedef {Record<string, any>} Row */
 
 /** @param {Translate} tr @param {Request} request
- * @param {{ currentUser?: string, metadataFormat?: 'item' | 'linked', reviewConfiguration?: Review }} options */
+ * @param {{ currentUser?: string, metadataFormat?: 'item' | 'linked', reviewConfiguration?: Review,
+ *   metadataLockIds?: Readonly<Record<string, number>> }} options */
 export function metadataEditor(tr, request, options) {
   const { currentUser, metadataFormat, reviewConfiguration } = options;
   const linked = metadataFormat === 'linked';
@@ -45,7 +46,7 @@ export function metadataEditor(tr, request, options) {
     // Choices and the full item come from separate endpoints. Verify that
     // both reads belong to the same snapshot before exposing any inputs.
     if (review) await (await review.write(path, { method: 'GET' })).arrayBuffer();
-    const profile = { linked, originalLanguage: !linked && (!!review || atLeast(version, '12.0')),
+    const profile = { linked, lockIds: options.metadataLockIds, originalLanguage: !linked && (!!review || atLeast(version, '12.0')),
       dateLocks: linked && atLeast(version, '4.11.0.25') };
     const form = metadataForm(tr, item, info, profile);
     /** @type {AdminState} */

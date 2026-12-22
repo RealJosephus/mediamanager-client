@@ -1,6 +1,12 @@
 // @ts-check
 import { readConfiguration, strongETag, writeConfiguration } from '../media-browser-configuration.mjs';
 
+// On the native API these locks travel as Int32 values, including in NFOs.
+export const metadataLockIds = Object.freeze({
+  OriginalTitle: 0x454d0001, SortName: 0x454d0002, CommunityRating: 0x454d0003,
+  CriticRating: 0x454d0004, Tagline: 0x454d0005, PremiereDate: 0x454d0006, ProductionYear: 0x454d0007,
+});
+
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request
  * @returns {import('../media-browser-admin.mjs').ReviewConfiguration} */
 export function configurationEditor(request) {

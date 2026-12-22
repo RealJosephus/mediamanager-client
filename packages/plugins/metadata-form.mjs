@@ -9,7 +9,7 @@ import { calendarDate, checkExternalId, choices, completeChoices, distinctNames,
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaOption} Choice */
 /** @typedef {{id: string, title: string, fields: Field[]}} Group */
 /** @typedef {Record<string, any>} Row */
-/** @typedef {{linked: boolean, originalLanguage: boolean, dateLocks: boolean}} Profile */
+/** @typedef {{linked: boolean, originalLanguage: boolean, dateLocks: boolean, lockIds?: Readonly<Record<string, number>>}} Profile */
 /** @typedef {(body: Row, value: any) => void} Write */
 
 const video = new Set(['Movie', 'Video', 'MusicVideo', 'Trailer', 'Episode']);
@@ -40,7 +40,7 @@ function replacement(item, { linked }) {
 
 /** @param {Translate} tr @param {Row} item @param {Row} info @param {Profile} profile */
 export function metadataForm(tr, item, info, profile) {
-  const { linked, originalLanguage, dateLocks } = profile;
+  const { linked, originalLanguage, dateLocks, lockIds } = profile;
   const type = text(item.Type);
   /** @type {Record<string, unknown>} */
   const values = {};
@@ -266,17 +266,19 @@ export function metadataForm(tr, item, info, profile) {
   if (!linked) {
     locks.ProductionLocations = type === 'Person' ? 'Birthplace' : 'Production locations';
     if (type === 'Series') locks.Runtime = 'Episode duration';
-  } else {
-    Object.assign(locks, { OriginalTitle: 'Original title', SortName: 'Sort title', CommunityRating: 'Community rating',
-      CriticRating: 'Critic rating', Tagline: 'Tagline' });
-    if (type === 'Episode') Object.assign(locks, { SortParentIndexNumber: 'Sort season number', SortIndexNumber: 'Sort episode number' });
-    if (dateLocks) Object.assign(locks, { PremiereDate: 'Release date', ProductionYear: 'Production year' });
   }
-  const { selected: locked, unknown } = fieldLocks(item.LockedFields, linked);
+  const extended = { OriginalTitle: 'Original title', SortName: 'Sort title', CommunityRating: 'Community rating',
+    CriticRating: 'Critic rating', Tagline: 'Tagline', PremiereDate: 'Release date', ProductionYear: 'Production year' };
+  for (const [name, label] of Object.entries(extended)) {
+    const available = linked && (dateLocks || !['PremiereDate', 'ProductionYear'].includes(name));
+    if (available || (lockIds && Object.hasOwn(lockIds, name))) locks[name] = label;
+  }
+  if (linked && type === 'Episode') Object.assign(locks, { SortParentIndexNumber: 'Sort season number', SortIndexNumber: 'Sort episode number' });
+  const { selected: locked, unknown, encode } = fieldLocks(item.LockedFields, linked, lockIds);
   input(settings, { id: 'fieldLocks', kind: 'multiselect', label: tr('Locked fields'),
     description: unknown.length ? tr('Other field locks from this server will be kept.') : undefined,
     options: completeChoices(Object.entries(locks).map(([value, name]) => ({ value, label: tr(name) })), locked) },
-  locked, (body, value) => { body.LockedFields = [...value, ...unknown]; }, [locked, unknown]);
+  locked, (body, value) => { body.LockedFields = encode(value); }, [locked, unknown]);
 
   /** @param {Row} before @param {Readonly<Record<string, unknown>>} changes */
   function apply(before, changes) {

@@ -4,7 +4,7 @@ import { storageAdmin } from './storage-admin.mjs';
 import labels from './admin-labels.mjs';
 import { nodePackages, packageGuard } from './node-admin.mjs';
 import { accountEditor } from './account-admin.mjs';
-import { configurationEditor } from './configuration-admin.mjs';
+import { configurationEditor, metadataLockIds } from './configuration-admin.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { subtitleTracks, videoLibrary } from '../video-library.mjs';
@@ -18,7 +18,7 @@ const pageSize = 40;
 function adminCapabilities(request) {
   return /** @type {const} */ ({
     backups: 'required', linePages: true, listingCatalog: true, labels, extension: storageAdmin(request),
-    accountEditor: accountEditor(request), reviewConfiguration: configurationEditor(request),
+    accountEditor: accountEditor(request), reviewConfiguration: configurationEditor(request), metadataLockIds,
     packages: { localRepositories: true, bundledRepository: 'mediamanager://plugins/bundled', pinRepository: true,
       local: nodePackages(request), guard: packageGuard(request) },
   });

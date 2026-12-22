@@ -17,7 +17,9 @@ export async function verifyMetadata(t, source, kind, id, read, inspectSaved) {
   assert.ok(first.editableFields.includes('provider:imdb'));
   assert.ok(!JSON.stringify(first).includes(original.Path));
   const fieldLocks = ['Name', 'Tags'];
-  if (kind === 'emby') fieldLocks.push('OriginalTitle', 'SortName', 'CommunityRating', 'CriticRating', 'Tagline');
+  const nativeLocks = ['Name', 'Tags', 0x454d0001, 0x454d0002, 0x454d0003, 0x454d0004, 0x454d0005, 0x454d0006, 0x454d0007];
+  if (kind === 'emby' || kind === 'mediamanager') fieldLocks.push('OriginalTitle', 'SortName', 'CommunityRating', 'CriticRating', 'Tagline');
+  if (kind === 'mediamanager') fieldLocks.push('PremiereDate', 'ProductionYear');
   const edits = {
     title: 'Ridge walk (revised)', overview: 'A new mountain route.\nAnother day in the highlands.',
     rating: 7.5, critics: 81, tagline: 'Around the summit', sortTitle: 'Highland journey',
@@ -44,7 +46,7 @@ export async function verifyMetadata(t, source, kind, id, read, inspectSaved) {
   assert.deepEqual(names(after.TagItems ?? after.Tags), ['North', 'Ridge']);
   assert.deepEqual(names(after.GenreItems ?? after.Genres), ['Documentary']);
   assert.deepEqual(names(after.Studios), ['Mountain Films']);
-  assert.deepEqual(after.LockedFields.slice().sort(), [...fieldLocks].sort());
+  assert.deepEqual(after.LockedFields.slice().sort(), (kind === 'mediamanager' ? nativeLocks : [...fieldLocks]).sort());
   assert.deepEqual([...changed.values.fieldLocks].sort(), [...fieldLocks].sort());
   assert.deepEqual(names(after.People), ['Jordan Archer', 'Riley Story']);
   assert.equal(after.People.find(row => row.Name === 'Riley Story').Role, 'Guide');
@@ -62,7 +64,7 @@ export async function verifyMetadata(t, source, kind, id, read, inspectSaved) {
   assert.deepEqual(final.LockedFields, original.LockedFields);
   assert.deepEqual(names(final.People), names(original.People));
   assert.deepEqual(names(final.TagItems ?? final.Tags), names(original.TagItems ?? original.Tags));
-  assert.deepEqual(final.LockedFields, original.LockedFields);
+  assert.deepEqual([...restored.values.fieldLocks].sort(), [...first.values.fieldLocks].sort());
   assert.equal(restored.values['provider:imdb'], first.values['provider:imdb']);
   return restored;
 }

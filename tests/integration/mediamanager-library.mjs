@@ -1289,6 +1289,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         assert.match(nfo, /<title>Ridge walk \(revised\)<\/title>/);
         assert.match(nfo, /Riley Story/);
         assert.match(nfo, /Jordan Archer/);
+        const locks = nfo.match(/<lockedfields>([^<]*)<\/lockedfields>/i)?.[1].split('|');
+        assert.deepEqual(locks?.sort(), ['Name', 'Tags', ...Array.from({ length: 7 }, (_, i) => String(0x454d0001 + i))].sort());
       });
       assert.equal(writes.length, 2);
       assert.match(await readFile(join(dir, 'movie.nfo'), 'utf8'), /<title>Library playback<\/title>/);
