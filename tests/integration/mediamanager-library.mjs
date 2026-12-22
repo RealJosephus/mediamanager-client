@@ -1332,12 +1332,25 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       });
       child.after(() => manager.signOut());
       await child.test('the manager and Emby image editors operate on the same film', async artwork => {
-        await verifyArtwork(artwork, manager, 'mediamanager', movie.id);
-        assert.equal(imageWrites.length, 8);
+        const poster = async () => {
+          const response = await fetch(address + target + '/Images/Primary', {
+            headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
+          });
+          assert.equal(response.status, 200);
+          const type = response.headers.get('content-type').split(';')[0];
+          return 'data:' + type + ';base64,' + Buffer.from(await response.arrayBuffer()).toString('base64');
+        };
+        // The local video image extractor has already generated a poster.
+        // Capture the original file, not the editor's size-limited preview.
+        const original = await poster();
+        await verifyArtwork(artwork, manager, 'mediamanager', movie.id, original);
+        assert.ok(await poster() === original, 'The image manager restored the original bytes');
+        assert.equal(imageWrites.length, 9);
         assert.equal(new Set(imageWrites).size, imageWrites.length);
         const emby = await connectEmby({ address, username, password, deviceId: randomUUID(), version: '1' });
-        try { await verifyArtwork(artwork, emby.admin, 'emby', movie.id); }
+        try { await verifyArtwork(artwork, emby.admin, 'emby', movie.id, original); }
         finally { await emby.signOut(); }
+        assert.ok(await poster() === original, 'The Emby editor restored the original bytes');
       });
       const saved = await verifyMetadata(child, manager, 'mediamanager', movie.id, read, async () => {
         const nfo = await readFile(join(dir, 'movie.nfo'), 'utf8');

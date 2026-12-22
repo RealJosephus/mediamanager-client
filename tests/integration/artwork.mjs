@@ -22,7 +22,7 @@ export async function assertArtwork(response, color) {
   assert.ok(g < 30 && (color === 'red' ? r > 225 && b < 30 : b > 225 && r < 30), 'Unexpected artwork color');
 }
 
-export async function verifyArtwork(t, source, kind, id) {
+export async function verifyArtwork(t, source, kind, id, original) {
   const metadata = await source.loadAdminState('metadata:' + id, 'form');
   const page = metadata.pages.find(option => option.value === 'metadata:images:' + id);
   assert.ok(page);
@@ -36,7 +36,11 @@ export async function verifyArtwork(t, source, kind, id) {
   };
   const initial = await open();
   const field = (view, key) => view.schema.sections.flatMap(group => group.fields).find(option => option.id === key);
-  assert.equal(field(initial, 'previewPrimary'), undefined);
+  if (original) {
+    assert.ok(validImageAttachment(original));
+    assert.equal(field(initial, 'previewPrimary')?.kind, 'image-preview');
+    assert.ok(validImageAttachment(await source.readAdminImage(initial.baselineSnapshot, 'previewPrimary')));
+  } else assert.equal(field(initial, 'previewPrimary'), undefined);
   assert.equal(field(initial, 'previewBackdrop0'), undefined);
   const gallery = await source.loadAdminState(initial.pages[0].value, 'form');
   assert.ok(validateUiSchema(gallery.schema).valid);
@@ -77,6 +81,8 @@ export async function verifyArtwork(t, source, kind, id) {
   await preview(state, 'previewBackdrop0', 'blue');
   state = await act(state, 'deleteBackdrop0');
   state = await act(state, 'deletePrimary');
+  assert.equal(field(state, 'previewPrimary'), undefined);
+  if (original) state = await act(state, 'uploadPrimary', original);
   assert.deepEqual(state.schema, initial.schema);
   t.diagnostic(kind + ' returned to the original image list after PNG and JPEG edits');
 }
