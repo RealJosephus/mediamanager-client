@@ -2,10 +2,25 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from android_host_core import crash_module
+from android_host_core import crash_module, crash_worker
 
 
 class HostModuleTest(unittest.TestCase):
+    def test_worker_does_not_expose_names_or_attribute_a_fault_to_a_loaded_library(self):
+        with tempfile.TemporaryDirectory() as root:
+            task = Path(root)
+            self.assertEqual(crash_worker(task), "worker unavailable")
+            (task / "maps").write_text("70008000-7000a000 r-xp 0 fd:00 10 /private/libvk_swiftshader.so\n")
+            for name, category in [
+                ("Thread<03>", "Marl-style worker"), ("CPU 0/KVM", "KVM vCPU"),
+                ("CPU 23/TCG", "TCG vCPU"), ("qemu-system-x86", "QEMU worker"),
+                ("Thread<private>", "unclassified worker"), ("other\nprivate", "unclassified worker"),
+            ]:
+                (task / "comm").write_text(name + "\n")
+                self.assertEqual(crash_worker(task), category + ", SwiftShader mapped")
+            (task / "maps").write_text("70008000-7000a000 r-xp 0 fd:00 10 /libvk_swiftshader.so.other\n")
+            self.assertEqual(crash_worker(task), "unclassified worker")
+
     def test_only_the_faulting_thread_reports_a_relative_module_offset(self):
         with tempfile.TemporaryDirectory() as root:
             task = Path(root)

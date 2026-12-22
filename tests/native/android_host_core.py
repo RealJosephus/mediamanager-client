@@ -1,4 +1,4 @@
-"""Report only the crashing module of the Linux emulator started by this job."""
+"""Report the module and worker category of the Linux emulator started by this job."""
 import os
 import re
 import threading
@@ -31,6 +31,29 @@ def crash_module(task):
     return "unmapped"
 
 
+def crash_worker(task):
+    # JIT code need not have a file-backed mapping. Report the thread naming
+    # convention separately from loaded graphics libraries, never a raw comm.
+    try:
+        name = (task / "comm").read_bytes().rstrip(b"\n")
+        mappings = (task / "maps").read_bytes().splitlines()
+    except OSError:
+        return "worker unavailable"
+    if re.fullmatch(rb"Thread<[0-9]{2,}>", name):
+        worker = "Marl-style worker"
+    elif re.fullmatch(rb"CPU [0-9]+/KVM", name):
+        worker = "KVM vCPU"
+    elif re.fullmatch(rb"CPU [0-9]+/TCG", name):
+        worker = "TCG vCPU"
+    elif name.startswith(b"qemu-system-"):
+        worker = "QEMU worker"
+    else:
+        worker = "unclassified worker"
+    if any(line.endswith(b"/libvk_swiftshader.so") for line in mappings):
+        worker += ", SwiftShader mapped"
+    return worker
+
+
 def watch_emulator(output):
     stopped = threading.Event()
 
@@ -54,8 +77,9 @@ def watch_emulator(output):
                     except (OSError, ValueError):
                         continue
                     if module:
-                        print("Emulator fault in", module, flush=True)
-                        (output / "host-fault.txt").write_text(module + "\n", encoding="ascii")
+                        evidence = f"{module} ({crash_worker(task)})"
+                        print("Emulator fault in", evidence, flush=True)
+                        (output / "host-fault.txt").write_text(evidence + "\n", encoding="ascii")
                         return
         except (KeyError, OSError, ValueError):
             return
