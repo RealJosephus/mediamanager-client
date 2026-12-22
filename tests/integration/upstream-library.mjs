@@ -20,7 +20,7 @@ import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
-import { verifyArtworkProtocol } from './artwork.mjs';
+import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
 import { verifyAccountOperations, verifyBranding, verifyLiveSources } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
@@ -614,6 +614,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
     });
     await child.test('item artwork upload, replacement, backdrop order and removal in the original API', scenario =>
       verifyArtworkProtocol(scenario, kind, indexed.Id, admin));
+    await child.test('edit images from the source plugin with decoded PNG and JPEG readback', scenario =>
+      verifyArtwork(scenario, account, kind, indexed.Id));
   });
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
     verifyEmbyAdmin(child, { root, admin, eventually, username, password, guest }));

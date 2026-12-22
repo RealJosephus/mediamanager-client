@@ -17,6 +17,7 @@ import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../.
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
+import { verifyArtwork } from './artwork.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import { makePhotoFixture, verifyPhotos } from './photos.mjs';
@@ -1292,7 +1293,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       await grant(true);
       const writes = [];
       const target = '/Items/' + movie.id;
-      const refreshes = [];
+      const refreshes = [], imageWrites = [];
       const read = async () => {
         const reply = await fetch(address + '/Users/' + user.Id + target, {
           headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
@@ -1305,6 +1306,11 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
         storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'metadata'),
         async fetch(input, init) {
+          if (new URL(input).pathname.startsWith(target + '/Images/') && ['POST', 'DELETE'].includes(init.method)) {
+            const tag = new Headers(init.headers).get('if-match');
+            assert.match(tag, /^"[0-9a-f]{64}"$/);
+            imageWrites.push(tag);
+          }
           if (new URL(input).pathname === target + '/Refresh') {
             assert.equal(init.method, 'POST');
             const tag = new Headers(init.headers).get('if-match');
@@ -1325,6 +1331,14 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         },
       });
       child.after(() => manager.signOut());
+      await child.test('the manager and Emby image editors operate on the same film', async artwork => {
+        await verifyArtwork(artwork, manager, 'mediamanager', movie.id);
+        assert.equal(imageWrites.length, 8);
+        assert.equal(new Set(imageWrites).size, imageWrites.length);
+        const emby = await connectEmby({ address, username, password, deviceId: randomUUID(), version: '1' });
+        try { await verifyArtwork(artwork, emby.admin, 'emby', movie.id); }
+        finally { await emby.signOut(); }
+      });
       const saved = await verifyMetadata(child, manager, 'mediamanager', movie.id, read, async () => {
         const nfo = await readFile(join(dir, 'movie.nfo'), 'utf8');
         assert.match(nfo, /<title>Ridge walk \(revised\)<\/title>/);

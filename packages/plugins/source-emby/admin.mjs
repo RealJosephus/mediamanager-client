@@ -96,7 +96,7 @@ function options(pages) {
   return Array.from(pages, page => ({ value: page.key, label: page.label }));
 }
 
-/** @typedef {Required<Pick<SourceSession, 'loadAdminState' | 'saveAdminState' | 'performAdminAction' | 'browseAdminDirectory'>>} Admin */
+/** @typedef {Required<Pick<SourceSession, 'loadAdminState' | 'saveAdminState' | 'performAdminAction' | 'browseAdminDirectory' | 'readAdminImage'>>} Admin */
 /** @param {Request} request @param {string} userId @param {string} serverId @param {string} locale @param {string} root @param {string} [deviceId] @returns {Admin} */
 export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, storageInfo: false,
@@ -337,6 +337,12 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       }
       return publish(refreshed.state, refreshed);
     }),
+    readAdminImage: async (snapshot, field) => {
+      const state = await settingsBaseline(snapshot);
+      const image = await shared.readAdminImage(state.baselineSnapshot, field);
+      if (settings !== state) throw new Error('configuration-changed');
+      return image;
+    },
     performAdminAction: (id, values, snapshot) => serialized(async () => {
       if (settings) {
         const state = await settingsBaseline(snapshot);

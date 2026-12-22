@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { validImageAttachment, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 
 // The wire contract is checked independently of the plugin. Decode the returned
 // file as servers may transcode or strip ancillary chunks on upload.
@@ -19,6 +20,65 @@ export async function assertArtwork(response, color) {
   const offset = Math.floor(pixels.length / 6) * 3;
   const [r, g, b] = pixels.subarray(offset, offset + 3);
   assert.ok(g < 30 && (color === 'red' ? r > 225 && b < 30 : b > 225 && r < 30), 'Unexpected artwork color');
+}
+
+export async function verifyArtwork(t, source, kind, id) {
+  const metadata = await source.loadAdminState('metadata:' + id, 'form');
+  const page = metadata.pages.find(option => option.value === 'metadata:images:' + id);
+  assert.ok(page);
+  const open = async () => {
+    const view = await source.loadAdminState(page.value, 'form');
+    assert.ok(validateUiSchema(view.schema).valid);
+    assert.deepEqual(Object.keys(view.baselineSnapshot).sort(), kind === 'emby' ? ['revision'] : ['page', 'revision']);
+    assert.deepEqual(view.values, {});
+    assert.ok(!JSON.stringify(view).includes('data:image/'));
+    return view;
+  };
+  const initial = await open();
+  const field = (view, key) => view.schema.sections.flatMap(group => group.fields).find(option => option.id === key);
+  assert.equal(field(initial, 'previewPrimary'), undefined);
+  assert.equal(field(initial, 'previewBackdrop0'), undefined);
+  const gallery = await source.loadAdminState(initial.pages[0].value, 'form');
+  assert.ok(validateUiSchema(gallery.schema).valid);
+  assert.ok(field(gallery, 'noProviders') || field(gallery, 'searchImages'));
+  await assert.rejects(source.readAdminImage(initial.baselineSnapshot, 'previewPrimary'), /configuration-changed/);
+  const act = async (state, key, payload) => {
+    const button = field(state, key);
+    assert.equal(button?.kind, 'danger-action', key);
+    assert.equal(button.attachment, payload ? 'image' : undefined);
+    const result = await source.performAdminAction(key, payload ? { [key]: payload } : {}, state.baselineSnapshot);
+    assert.equal(result.outcome, 'completed', key);
+    return open();
+  };
+  const preview = async (state, key, color) => {
+    assert.equal(field(state, key)?.kind, 'image-preview', key);
+    const data = await source.readAdminImage(state.baselineSnapshot, key);
+    assert.ok(validImageAttachment(data));
+    await assertArtwork(await fetch(data), color);
+  };
+  const [a, b] = artworkSamples();
+  const jpeg = execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-i', 'pipe:0', '-frames:v', '1',
+    '-threads', '1', '-c:v', 'mjpeg', '-f', 'image2pipe', 'pipe:1'], { input: b });
+  const red = 'data:image/png;base64,' + a.toString('base64');
+  const blue = 'data:image/jpeg;base64,' + jpeg.toString('base64');
+  let state = await act(await open(), 'uploadPrimary', red);
+  await preview(state, 'previewPrimary', 'red');
+  state = await act(state, 'uploadPrimary', blue);
+  await preview(state, 'previewPrimary', 'blue');
+  state = await act(state, 'uploadBackdrop', red);
+  state = await act(state, 'uploadBackdrop', blue);
+  await preview(state, 'previewBackdrop0', 'red');
+  await preview(state, 'previewBackdrop1', 'blue');
+  state = await act(state, 'laterBackdrop0');
+  await preview(state, 'previewBackdrop0', 'blue');
+  await preview(state, 'previewBackdrop1', 'red');
+  state = await act(state, 'deleteBackdrop1');
+  assert.equal(field(state, 'previewBackdrop1'), undefined);
+  await preview(state, 'previewBackdrop0', 'blue');
+  state = await act(state, 'deleteBackdrop0');
+  state = await act(state, 'deletePrimary');
+  assert.deepEqual(state.schema, initial.schema);
+  t.diagnostic(kind + ' returned to the original image list after PNG and JPEG edits');
 }
 
 export async function verifyArtworkProtocol(t, kind, id, request) {

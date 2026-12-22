@@ -5,6 +5,7 @@ import { metadataPage, validMetadataId } from './metadata-page.mjs';
 import { readInt64Field, writeInt64Field } from './media-browser-configuration.mjs';
 import { metadataForm } from './metadata-form.mjs';
 import { metadataRefresh } from './metadata-refresh.mjs';
+import { imageEditor } from './metadata-images.mjs';
 
 /** @typedef {import('./media-browser-admin.mjs').AdminState} AdminState */
 /** @typedef {import('./media-browser-admin.mjs').AdminRequest} Request */
@@ -33,8 +34,11 @@ export function metadataEditor(tr, request, options) {
     return currentUser;
   }
 
+  const images = imageEditor(tr, request, authorize, linked, reviewConfiguration);
+
   /** @param {string} page */
   async function open(page) {
+    images.reset();
     const id = page.slice('metadata:'.length);
     if (!owns(page) || !validMetadataId(id)) throw new Error('forbidden');
     const user = await authorize();
@@ -58,13 +62,13 @@ export function metadataEditor(tr, request, options) {
     form.schema.sections.push(refresh.section);
     /** @type {AdminState} */
     const state = { schema: form.schema, values: { ...form.values, ...refresh.values }, editableFields: form.editableFields,
-      actionDraftKeys: refresh.actionDraftKeys, baselineSnapshot: { page, type: item.Type, profile, fields: form.baseline,
+      pages: [images.link(id)], actionDraftKeys: refresh.actionDraftKeys, baselineSnapshot: { page, type: item.Type, profile, fields: form.baseline,
         tag: review?.revisionTag ?? item.Etag ?? item.ETag } };
     return { state, target, review, form, refresh };
   }
 
   /** @param {string} page */
-  const load = async page => (await open(page)).state;
+  const load = async page => images.owns(page) ? images.load(page) : (await open(page)).state;
 
   /** @param {string} page @param {AdminState['baselineSnapshot']} baseline
    * @param {Readonly<Record<string, unknown>>} changes */
@@ -83,6 +87,7 @@ export function metadataEditor(tr, request, options) {
   /** @param {string} page @param {string} id @param {Readonly<Record<string, unknown>>} values
    * @param {AdminState['baselineSnapshot']} baseline @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
   async function act(page, id, values, baseline) {
+    if (images.owns(page)) return images.act(id, values, baseline);
     if (submitted.has(baseline)) throw new Error('configuration-changed');
     const { state, target, review, refresh } = await open(page);
     const query = refresh.query(id, values);
@@ -96,5 +101,5 @@ export function metadataEditor(tr, request, options) {
     return { outcome: 'completed', message: tr('Refresh queued. Reload the item after the server finishes.') };
   }
 
-  return { owns, load, save, act };
+  return { owns, load, save, act, readImage: images.read };
 }

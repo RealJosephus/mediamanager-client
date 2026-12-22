@@ -663,6 +663,13 @@ export function adminOperations(request, root, options = {}) {
 
   return {
     loadAdminState,
+    /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['readAdminImage']>} */
+    async readAdminImage(baseline, fieldId) {
+      if (typeof baseline.page !== 'string' || !metadata.owns(baseline.page)) throw new Error('forbidden');
+      const image = await metadata.readImage(resolveForm(baseline), fieldId);
+      resolveForm(baseline);
+      return image;
+    },
     /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['browseAdminDirectory']>} */
     async browseAdminDirectory(baseline, fieldId, parent) {
       baseline = resolveForm(baseline);

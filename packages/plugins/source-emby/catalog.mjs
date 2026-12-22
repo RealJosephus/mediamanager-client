@@ -1,4 +1,5 @@
 // @ts-check
+import { bodyType } from '../artwork-data.mjs';
 import { key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { atLeast } from '../presentation.mjs';
@@ -262,7 +263,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
   const authHeader = authorizationHeader(deviceId, version, deviceName, clientIdentity);
   let token = '';
 
-  /** @param {string} path @param {RequestInit} [options] */
+  /** @param {string} path @param {import('../../plugin-sdk/src/index.ts').SourceRequestInit} [options] */
   async function request(path, options) {
     const headers = new Headers({
       'X-Emby-Authorization': token ? authHeader + ', Token="' + token + '"' : authHeader,
@@ -270,12 +271,12 @@ export async function connectEmby({ address, username, password, deviceId, versi
     if (token) headers.set('X-Emby-Token', token);
     const ifMatch = options?.headers && new Headers(options.headers).get('If-Match');
     if (ifMatch) headers.set('If-Match', ifMatch);
-    if (options?.body) headers.set('Content-Type', 'application/json');
+    if (options?.body) headers.set('Content-Type', bodyType(options.headers));
     let response;
     try {
       response = await transport(new URL(path, root), {
         ...options, headers, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
-        signal: options?.signal ?? AbortSignal.timeout(20000),
+        signal: options?.signal ?? AbortSignal.timeout(options?.timeoutMs ?? 20000),
       });
     } catch {
       throw new Error('request');

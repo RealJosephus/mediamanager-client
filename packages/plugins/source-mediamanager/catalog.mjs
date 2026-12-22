@@ -1,4 +1,5 @@
 // @ts-check
+import { bodyType } from '../artwork-data.mjs';
 import { adminOperations, connectAdminKey } from '../media-browser-admin.mjs';
 import { storageAdmin } from './storage-admin.mjs';
 import labels from './admin-labels.mjs';
@@ -272,7 +273,7 @@ function createRequest(root, authorization, transport, currentToken = () => '') 
   return async function request(path, options) {
     const token = currentToken();
     const headers = new Headers({ 'Authorization': token ? authorization + ', Token="' + token + '"' : authorization });
-    if (options?.body) headers.set('Content-Type', 'application/json');
+    if (options?.body) headers.set('Content-Type', bodyType(options.headers));
     const condition = options?.headers && new Headers(options.headers).get('if-match');
     if (condition) headers.set('If-Match', condition);
     let response;

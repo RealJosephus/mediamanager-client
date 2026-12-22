@@ -1,4 +1,5 @@
 // @ts-check
+import { bodyType } from '../artwork-data.mjs';
 import { adminOperations, connectAdminKey } from '../media-browser-admin.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
@@ -237,7 +238,7 @@ function createRequest(root, authBase, transport, currentToken = () => '') {
   return async function request(path, options) {
     const token = currentToken();
     const headers = new Headers({ Authorization: token ? authBase + ', Token="' + token + '"' : authBase });
-    if (options?.body) headers.set('Content-Type', 'application/json');
+    if (options?.body) headers.set('Content-Type', bodyType(options.headers));
     let response;
     try {
       response = await transport(new URL(path, root), {
