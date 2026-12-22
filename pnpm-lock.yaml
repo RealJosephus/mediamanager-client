@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   '@journeyapps/wa-sqlite@2.0.11':
-    hash: b262a91a9be6e9b3c4f55bab99155adacbe57b85ab83ddd1124248ca27ef36db
+    hash: b2513c9da99b223de26819c0e2cec09a80a844231dfcaf0c2a800c3a18ed578a
     path: patches/@journeyapps__wa-sqlite@2.0.11.patch
   expo@58.1.1:
     hash: bee83ce5dd550512389438e3602b3566fbbad8f27dd415c558ac09685f789cac
@@ -154,7 +154,7 @@ importers:
     dependencies:
       '@journeyapps/wa-sqlite':
         specifier: 2.0.11
-        version: 2.0.11(patch_hash=b262a91a9be6e9b3c4f55bab99155adacbe57b85ab83ddd1124248ca27ef36db)
+        version: 2.0.11(patch_hash=b2513c9da99b223de26819c0e2cec09a80a844231dfcaf0c2a800c3a18ed578a)
       '@mediamanager/app-state':
         specifier: workspace:*
         version: link:../../packages/app-state
@@ -4390,7 +4390,7 @@ snapshots:
       '@types/yargs': 17.0.35
       chalk: 4.1.2
 
-  '@journeyapps/wa-sqlite@2.0.11(patch_hash=b262a91a9be6e9b3c4f55bab99155adacbe57b85ab83ddd1124248ca27ef36db)': {}
+  '@journeyapps/wa-sqlite@2.0.11(patch_hash=b2513c9da99b223de26819c0e2cec09a80a844231dfcaf0c2a800c3a18ed578a)': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

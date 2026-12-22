@@ -180,6 +180,16 @@ for (const [engine, secure, backend] of [
     assert.deepEqual(stores.probes, []);
     assert.notEqual(stores.opfs, stores.idb, 'The same profile must use just one library database');
     if (!persistent) assert.equal(stores.opfs, backend === 'OPFS');
+    if (stores.opfs) {
+      // The library worker and its temporary directory stay live. The main
+      // database must be available to a second connection without notifying
+      // the first worker, which may have been put to sleep by the browser.
+      await reopened.waitForFunction(async () => {
+        const { held, pending } = await navigator.locks.query();
+        return held.some(lock => lock.name.startsWith('.ahp-')) &&
+          ![...held, ...pending].some(lock => lock.name === 'ahp:/library.sqlite3');
+      });
+    }
     const leave = reopened.getByRole('button', { name: 'Sign out', exact: true });
     await leave.press('Enter');
     const review = reopened.getByRole('alertdialog', { name: 'Sign out of all sources?' });

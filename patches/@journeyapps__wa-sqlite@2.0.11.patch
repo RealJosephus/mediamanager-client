@@ -40,3 +40,86 @@ index e5fd48f9ad54d1484c4f6282b5af56801c3b8ba5..afee20eaaae23fea9abc244057059ade
        });
      });
    }
+diff --git a/src/examples/OPFSCoopSyncVFS.js b/src/examples/OPFSCoopSyncVFS.js
+--- a/src/examples/OPFSCoopSyncVFS.js
++++ b/src/examples/OPFSCoopSyncVFS.js
+@@ -136,10 +136,10 @@
+     // Create our temporary directory.
+     const tmpDirName = `.ahp-${Math.random().toString(36).slice(2)}`;
+-    this.releaser = await new Promise(resolve => {
++    this.releaser = await new Promise((resolve, reject) => {
+       navigator.locks.request(tmpDirName, () => {
+         return new Promise(release => {
+           resolve(release);
+         });
+-      });
++      }).catch(reject);
+     });
+     finalizationRegistry.register(this, this.releaser);
+@@ -588,7 +588,6 @@
+       file.persistentFile.isRequestInProgress = true;
+       this._module.retryOps.push((async () => {
+-        // Acquire the Web Lock.
+-        file.persistentFile.handleLockReleaser = await this.#acquireLock(file.persistentFile);
+         try {
++          file.persistentFile.handleLockReleaser = await this.#acquireLock(file.persistentFile);
+           // Get access handles for the database and releated files in parallel.
+           this.log?.(`creating access handles for ${file.path}`)
+@@ -631,5 +630,8 @@
+         } catch (e) {
+           this.log?.(`failed to create access handles for ${file.path}`, e);
+-          // Close any of the potentially opened access handles
++          file.persistentFile.isFileLocked = false;
++          file.persistentFile.isHandleRequested = false;
++          file.persistentFile.isLockBusy = false;
++          file.persistentFile.handleRequestChannel.onmessage = null;
+           this.#releaseAccessHandle(file);
+           throw e;
+@@ -643,4 +645,18 @@
+   }
+ 
++  // Called by the host only between completed SQLite operations. A
++  // suspended worker cannot respond to another tab's broadcast on demand.
++  releaseIdleHandles() {
++    for (const file of this.mapIdToFile.values()) {
++      if (!(file.flags & VFS.SQLITE_OPEN_MAIN_DB)) continue;
++      const main = file.persistentFile;
++      if (!main?.handleLockReleaser || main.isFileLocked ||
++          main.isLockBusy || main.isRequestInProgress) continue;
++      main.handleRequestChannel.onmessage = null;
++      main.isHandleRequested = false;
++      this.#releaseAccessHandle(file);
++    }
++  }
++
+   /**
+    * @param {File} file 
+@@ -666,5 +682,5 @@
+    */
+   #acquireLock(persistentFile) {
+-    return new Promise(resolve => {
++    return new Promise((resolve, reject) => {
+       // Tell other connections we want the access handle.
+       const lockName = persistentFile.handleRequestChannel.name;
+@@ -674,5 +690,9 @@
+       }
+       const notifyId = setInterval(notify, LOCK_NOTIFY_INTERVAL);
+-      setTimeout(notify);
++      const first = setTimeout(notify);
++      const stop = () => {
++        clearTimeout(first);
++        clearInterval(notifyId);
++      };
+ 
+       this.log?.(`lock requested: ${lockName}`)
+@@ -680,6 +700,9 @@
+         // We have the lock. Stop asking other connections for it.
+         this.log?.(`lock acquired: ${lockName}`, lock);
+-        clearInterval(notifyId);
++        stop();
+         return new Promise(resolve);
++      }).catch(error => {
++        stop();
++        reject(error);
+       });
+     });

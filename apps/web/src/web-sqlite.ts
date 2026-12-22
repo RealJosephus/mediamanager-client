@@ -51,12 +51,15 @@ export async function openWebMediaStore(withDownloads = true) {
 
   return lockManager.request(`mediamanager-sqlite:open:${vfs}`, {}, async () => {
     let closeVfs: (() => void | Promise<void>) | undefined;
+    let releaseIdleHandles: (() => void) | undefined;
     let database: number | undefined;
     try {
       if (opfsRoot) {
         const { OPFSCoopSyncVFS } = await import('@journeyapps/wa-sqlite/src/examples/OPFSCoopSyncVFS.js');
         const root = opfsRoot;
-        sqlite.vfs_register(await OPFSCoopSyncVFS.create('mediamanager-opfs', module, { getRoot: async () => root }));
+        const opfs = await OPFSCoopSyncVFS.create('mediamanager-opfs', module, { getRoot: async () => root });
+        sqlite.vfs_register(opfs);
+        releaseIdleHandles = () => opfs.releaseIdleHandles();
       } else {
         const { IDBBatchAtomicVFS } = await import('@journeyapps/wa-sqlite/src/examples/IDBBatchAtomicVFS.js');
         // The published declaration describes the old constructor; the shipped VFS exposes an async factory.
@@ -69,8 +72,14 @@ export async function openWebMediaStore(withDownloads = true) {
         vfs === 'OPFSCoopSyncVFS' ? 'mediamanager-opfs' : 'mediamanager-idb');
 
       let tail = Promise.resolve();
+      let scheduled = 0;
       function enqueue<T>(operation: () => Promise<T>) {
-        const request = tail.then(operation);
+        scheduled++;
+        const request = tail.then(operation).finally(() => {
+          // Hand the OPFS files back after the last statement is finalized.
+          // A background page can stop servicing peer requests at any time.
+          if (!--scheduled) releaseIdleHandles?.();
+        });
         tail = request.then(() => undefined, () => undefined);
         return request;
       }

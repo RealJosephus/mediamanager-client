@@ -17,11 +17,20 @@ function observe(page) {
   return {
     async report() {
       const stalled = [...pending].map(request => request.resourceType());
-      const documentState = await page.locator('body').evaluate(body => ({
+      const documentState = await page.locator('body').evaluate(async body => ({
         ready: body.ownerDocument.readyState,
         alerts: body.querySelectorAll('[role=alert]').length,
         busy: body.querySelectorAll('[aria-busy=true]').length,
         ...(body.querySelector('.server-login') && {
+          locks: await navigator.locks?.query().then(({ held, pending }) => {
+            const counts = entries => ({
+              opening: entries.filter(lock => lock.name.startsWith('mediamanager-sqlite:open:')).length,
+              opfs: entries.filter(lock => lock.name.startsWith('ahp:')).length,
+              idb: entries.filter(lock => lock.name.startsWith('lock##')).length,
+              workers: entries.filter(lock => lock.name.startsWith('.ahp-')).length,
+            });
+            return { held: counts(held), pending: counts(pending) };
+          }).catch(() => undefined),
           submissions: Number(body.dataset.loginSubmissions ?? 0),
           detecting: !!body.querySelector('.server-probing'),
           identified: !!body.querySelector('.server-detection[data-matched]'),
