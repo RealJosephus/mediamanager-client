@@ -123,7 +123,8 @@ async function playIndexedMovie(t, scenario) {
   const user = 'a'.repeat(32), id = 'b'.repeat(32), token = 'c'.repeat(32);
   const movie = { Id: id, Type: 'Movie', Name: 'Cue colors', RunTimeTicks: duration * 1e7 };
   const probes = [], mediaReads = [];
-  const reports = [], refusedRoutes = [], sockets = new WeakSet();
+  const reports = [], refusedRoutes = [];
+  let refusal = 0;
   let rejectStatus = 0;
   let deliveryMode;
   let stall, changed, sessions = 0, withSheet = false, sheets = 0, missingSheets = 0;
@@ -149,8 +150,6 @@ async function playIndexedMovie(t, scenario) {
   server.off('request', app);
   server.on('request', (req, res) => {
     const url = new URL(req.url, 'http://localhost'), path = url.pathname;
-    const reused = sockets.has(req.socket);
-    sockets.add(req.socket);
     if (!path.startsWith('/media/')) return app(req, res);
     const json = body => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
     if (path === '/media/System/Info/Public') return res.end(JSON.stringify({ ProductName: 'MediaManager' }));
@@ -163,8 +162,10 @@ async function playIndexedMovie(t, scenario) {
         res.setHeader('X-Stream-Strip-Mode', deliveryMode);
       }
       if (rejectStatus && req.method === 'GET') {
+        const receipt = String(++refusal);
+        res.setHeader('X-Test-Attempt', receipt);
         refusedRoutes.push({ route: url.searchParams.get('streamDelivery'), session: url.searchParams.get('PlaySessionId'),
-          reused, range: req.headers.range });
+          receipt, socket: req.socket, range: req.headers.range });
         return res.writeHead(rejectStatus, 'Private upstream reason', { 'Cache-Control': 'no-store' }).end('private response');
       }
       if (withSheet && url.searchParams.get('streamDelivery') === 'auto') {
@@ -246,11 +247,18 @@ async function playIndexedMovie(t, scenario) {
   }
   if (scenario === 'response') {
     const card = page.locator('.mm-player-error-card');
-    const requested = [];
+    const requested = [], received = [];
     page.on('request', request => {
       const { pathname, searchParams } = new URL(request.url());
       if (request.method() === 'GET' && pathname === '/media/Videos/' + id + '/stream') {
         requested.push({ route: searchParams.get('streamDelivery'), session: searchParams.get('PlaySessionId') });
+      }
+    });
+    page.on('response', response => {
+      const { pathname, searchParams } = new URL(response.url());
+      if (response.request().method() === 'GET' && pathname === '/media/Videos/' + id + '/stream') {
+        received.push({ session: searchParams.get('PlaySessionId'), status: response.status(),
+          receipt: response.headers()['x-test-attempt'] });
       }
     });
     async function checkStatus(status) {
@@ -274,20 +282,30 @@ async function playIndexedMovie(t, scenario) {
         route: mode ? 'auto' : null, session: String(before + index + 1).padStart(32, 'f'),
       }));
       assert.deepEqual(requested.splice(0), expected, 'Browser requests for HTTP ' + status);
-      // Chromium transparently resends HTTP/1.1 requests after a 408 on
-      // a reused socket. Each application request must end on a fresh one.
-      // Check every wire attempt, including its session, range and route.
+      // Chromium can replay HTTP/1.1 on a different socket after a 408.
+      // Match the exact response Chromium exposed to each request, including
+      // when the pool had idle sockets with no previous HTTP requests.
       const wire = refusedRoutes.splice(0);
+      assert.equal(received.length, count);
       for (const attempt of expected) {
+        const response = received.shift();
+        assert.equal(response.status, status);
+        assert.equal(response.session, attempt.session);
+        assert.ok(response.receipt, 'Missing media response receipt');
         const range = wire[0]?.range;
+        assert.match(range, /^bytes=0-\d+$/u);
+        const sockets = new Set();
         let next;
         do {
           next = wire.shift();
           assert.ok(next, 'Missing media GET for HTTP ' + status);
           assert.deepEqual({ route: next.route, session: next.session, range: next.range }, { ...attempt, range });
-        } while (status === 408 && next.reused);
+          assert.ok(!sockets.has(next.socket), 'Replayed a refused request on the same connection');
+          sockets.add(next.socket);
+        } while (status === 408 && next.receipt !== response.receipt);
+        assert.equal(next.receipt, response.receipt);
       }
-      assert.deepEqual(wire, []);
+      assert.equal(wire.length, 0);
       assert.deepEqual(reports, []);
     }
     rejectStatus = 0;
