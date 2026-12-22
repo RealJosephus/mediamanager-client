@@ -3,6 +3,7 @@ import { adminOperations, connectAdminKey } from '../media-browser-admin.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { subtitleTracks, videoLibrary } from '../video-library.mjs';
+import { confirmCollection } from './collections.mjs';
 import { recordingList, recorderTimers, programBadges } from '../recording.mjs';
 import { buildQualities, matchVideoProfile, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
@@ -621,7 +622,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     });
   }
 
-  const videos = videoLibrary({ request, deviceStorage: proxyStorage, userId: String(login.User.Id), root, providerIds: extractProviderIds,
+  const videos = videoLibrary({ request, confirmCollection, deviceStorage: proxyStorage, userId: String(login.User.Id), root, providerIds: extractProviderIds,
       variant: false, native: false, token: () => token,
     isId: id => guid.test(id), isSourceId: validSourceId, preferItemSource: true, chapters: extractChapters, spatial: videoMetadata,
     segments: readMediaSegments, preview: readTrickplay });

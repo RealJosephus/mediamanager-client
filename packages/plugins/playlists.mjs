@@ -4,6 +4,8 @@ import { cardPage, checkedId, image, key, record, validId } from './presentation
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaylistContract & import('../plugin-sdk/src/index.ts').SourceCollectionContract} Contract */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceListMember} Member */
 /** @typedef {Record<string, any>} Row */
+/** @typedef {(options: { accountItems: string; collection: string; present: string[]; absent?: string;
+ *  get(path: string, signal: AbortSignal): Promise<Row>; signal?: AbortSignal }) => Promise<void>} ConfirmCollection */
 const limit = 40;
 
 /** @param {Row} policy */
@@ -49,11 +51,11 @@ function entryId(value) {
  * The item endpoint exposes only visible children. Read editable membership separately so hidden children
  * and duplicates outside the visible page cannot silently change the target of an edit.
  * @param {{ userId: string; variant: boolean; root: string | URL; request(path: string, init?: RequestInit): Promise<Response>;
- *   readAccount(signal?: AbortSignal): Promise<{ policy: Row }>;
+ *   readAccount(signal?: AbortSignal): Promise<{ policy: Row }>; confirmCollection?: ConfirmCollection;
  *   check(revision: string): { map(row: Row): Member['card'] | undefined; policy: Row } }} api
  * @returns {Contract}
  */
-export function playlistMethods({ userId, variant, root, request, check, readAccount }) {
+export function playlistMethods({ userId, variant, root, request, check, readAccount, confirmCollection }) {
   const accountItems = 'Users/' + encodeURIComponent(id(userId)) + '/Items';
   const user = encodeURIComponent(userId);
   let writing = false;
@@ -244,6 +246,21 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   const editCollection = async (revision, change, signal) => {
     if (writing) throw new Error('configuration-changed');
     writing = true;
+    /** @param {string} collection @param {string[]} present @param {string} [absent] */
+    async function confirm(collection, present, absent) {
+      check(revision);
+      if (confirmCollection) {
+        await confirmCollection({ accountItems, collection, present, absent, signal,
+          async get(path, lifetime) {
+            check(revision);
+            const result = await get(path, lifetime);
+            check(revision);
+            return result;
+          } });
+        check(revision);
+      }
+      return { id: collection };
+    }
     try {
       if (!managesCollections(check(revision).policy)) throw new Error('forbidden');
       if (change.type === 'remove') {
@@ -256,8 +273,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
         const path = 'Collections/' + encodeURIComponent(list.id) + '/Items' + (variant ? '/Delete' : '');
         check(revision);
         await send(path + '?' + new URLSearchParams({ Ids: member.card.id }), { method: variant ? 'POST' : 'DELETE' }, signal);
-        check(revision);
-        return { id: list.id };
+        return await confirm(list.id, list.entries.filter(row => row.index !== index).map(row => row.card.id), member.card.id);
       }
       if (change.type !== 'create' && change.type !== 'add') throw new Error('unsupported');
       if (!Array.isArray(change.itemIds) || !change.itemIds.length) throw new Error('response');
@@ -278,8 +294,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
         check(revision);
         const response = await send('Collections?' + params, { method: 'POST' }, signal);
         const created = id(record(await response.json()).Id);
-        check(revision);
-        return { id: created };
+        return await confirm(created, ids);
       }
       const target = id(change.id);
       if (ids.some(value => key(value) === key(target))) throw new Error('forbidden');
@@ -292,8 +307,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       const members = ids.join(',');
       await send(path + (variant ? '' : '?' + new URLSearchParams({ Ids: members })), { method: 'POST',
         body: variant ? JSON.stringify({ Ids: members, userId, SkipDuplicates: null }) : undefined }, signal);
-      check(revision);
-      return { id: target };
+      return await confirm(target, ids);
     } finally { writing = false; }
   };
   return {

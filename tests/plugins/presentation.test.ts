@@ -16,6 +16,7 @@ const defaults = [{ Id: b, Name: 'B', CollectionType: 'movies' }, { Id: a, Name:
 async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof emby, initial: {
   views?: Row[]; prefs?: Row; config?: Row; policy?: Row; version?: string; sections?: Row[];
   collectionWrite?(): Promise<Response>;
+  membershipWrite?(method: string, query: URLSearchParams): void;
   pager?: (path: string, query: URLSearchParams) => Promise<Response> | Response;
 } = {}) {
   const calls: { path: string; query: URLSearchParams; method: string; body: Row }[] = [];
@@ -36,6 +37,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
         if (method === 'POST' || method === 'DELETE') {
           if (path === 'Playlists') return Response.json({ Id: set });
           if (path === 'Collections') return initial.collectionWrite ? initial.collectionWrite() : Response.json({ Id: set });
+          if (path.startsWith('Collections/')) initial.membershipWrite?.(method, query);
           if (path === 'DisplayPreferences/usersettings') Object.assign(prefs, body.CustomPrefs);
           if (path === 'usersettings/' + user + '/Partial') Object.assign(prefs, body);
           if (path === 'Users/' + user + '/Configuration') Object.assign(config, body);
@@ -446,6 +448,51 @@ test('specials and multi-episode files retain their order and spoilers require e
   assert.equal((await session.details!(episode)).overview, '');
 });
 
+test('Jellyfin waits for a consistent membership beyond the first page without replaying the write', async () => {
+  const members = Array.from({ length: 41 }, (_, i) => ({ Id: (i + 1).toString(16).padStart(32, '0'), Type: 'Movie', Name: 'Film ' + i }));
+  const keep = members[40]!, discard = { Id: b, Type: 'Movie', Name: 'Old' };
+  const box = { Id: set, Name: 'Archive', Type: 'BoxSet' };
+  let wrote = false, checks = 0;
+  const { session, calls } = await fixture(jellyfin, { policy: { IsAdministrator: true },
+    membershipWrite() { wrote = true; },
+    pager(path, params) {
+      if (path.endsWith('/' + set)) {
+        if (wrote) checks++;
+        return Response.json({ ...box, Etag: checks < 4 ? 'earlier' : 'settled' });
+      }
+      assert.equal(params.get('ParentId'), set);
+      assert.equal(params.has('Ids'), false);
+      const offset = Number(params.get('StartIndex'));
+      const rows = !wrote || checks === 2 ? [...members, discard] : members;
+      return Response.json({ Items: rows.slice(offset, offset + 40), TotalRecordCount: rows.length, StartIndex: offset });
+    } });
+  const { revision } = await session.presentation!({ television: false });
+  await session.editCollection!(revision, { type: 'remove', id: set, index: 41, itemId: b });
+  assert.equal(checks, 5);
+  assert.equal(calls.filter(item => item.method === 'DELETE').length, 1);
+  assert.deepEqual((await session.mediaList!(revision, set, 40)).entries.map(row => row.card.id), [keep.Id]);
+});
+
+test('Jellyfin abandons a collection confirmation on revocation and rejects overlapping edits', async () => {
+  const abort = new AbortController();
+  const reading = Promise.withResolvers<void>();
+  const { session, calls } = await fixture(jellyfin, { policy: { IsAdministrator: true },
+    pager(path, params) {
+      if (path.endsWith('/' + set)) return Response.json({ Id: set, Type: 'BoxSet', Etag: 'old' });
+      if (params.get('Ids') === a) return Response.json({ Items: [{ Id: a, Name: 'Film', Type: 'Movie' }] });
+      reading.resolve();
+      return Response.json({ Items: [], TotalRecordCount: 0 });
+    } });
+  const { revision } = await session.presentation!({ television: false });
+  const change = { type: 'create' as const, name: 'Archive', itemIds: [a] };
+  const pending = session.editCollection!(revision, change, abort.signal);
+  await reading.promise;
+  await assert.rejects(session.editCollection!(revision, change), /configuration-changed/);
+  abort.abort();
+  await assert.rejects(pending, /forbidden/);
+  assert.equal(calls.filter(item => item.method !== 'GET').length, 1);
+});
+
 for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
   test(name + ' authorizes playlist writes and addresses repeated tracks using provider membership semantics', async () => {
     const precise = connect === emby;
@@ -513,7 +560,9 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
     const films = [a, b].map((Id, index) => ({ Id, Name: 'Film ' + index, Type: 'Movie' }));
     const box = { Id: set, Name: 'Winter & Summer', Type: 'BoxSet', CanEditItems: true };
     let members = films, missing = false;
-    const { session, calls } = await fixture(connect, { policy, pager(path, params) {
+    const { session, calls } = await fixture(connect, { policy, membershipWrite(method, params) {
+      if (method === 'DELETE') members = members.filter(row => row.Id !== params.get('Ids'));
+    }, pager(path, params) {
       const base = 'Users/' + user + '/Items';
       if (path === base + '/' + set) return Response.json(box);
       assert.equal(path, base);
@@ -537,8 +586,9 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
     assert.deepEqual((await session.collectionDirectory!(revision, 40)).entries.map(row => row.id), [set]);
     const create = { type: 'create' as const, itemIds: [a], name: ' Winter & Summer ' };
     const edit = session.editCollection!;
+    const lastWrite = () => calls.findLast(call => call.method !== 'GET')!;
     assert.deepEqual(await edit(revision, create), { id: set });
-    const created = calls.at(-1)!;
+    const created = lastWrite();
     assert.equal(created.path, 'Collections');
     assert.equal(created.method, 'POST');
     assert.equal(created.query.get('Ids'), a);
@@ -547,11 +597,11 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
     assert.equal(created.query.get('userId'), variant ? user : null);
     if (!variant) {
       await edit(revision, { ...create, allowOnlineMetadata: true });
-      assert.equal(calls.at(-1)!.query.get('IsLocked'), 'false');
+      assert.equal(lastWrite().query.get('IsLocked'), 'false');
     } else await assert.rejects(edit(revision, { ...create, allowOnlineMetadata: true }), /unsupported/);
     const add = { type: 'add' as const, id: set, itemIds: [b] };
     assert.deepEqual(await edit(revision, add), { id: set });
-    const added = calls.at(-1)!;
+    const added = lastWrite();
     assert.equal(added.path, 'Collections/' + set + '/Items');
     assert.equal(added.method, 'POST');
     if (variant) assert.deepEqual(added.body, { Ids: b, userId: user, SkipDuplicates: null });
@@ -562,7 +612,7 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
       && !member.entryId && member.card.canAddToCollection && member.removal === 'single'));
     const remove = { type: 'remove' as const, id: set, itemId: b, index: 1 };
     await edit(revision, remove);
-    const removed = calls.at(-1)!;
+    const removed = lastWrite();
     assert.equal(removed.path, added.path + (variant ? '/Delete' : ''));
     assert.equal(removed.method, variant ? 'POST' : 'DELETE');
     assert.equal(removed.query.get('Ids'), b);
