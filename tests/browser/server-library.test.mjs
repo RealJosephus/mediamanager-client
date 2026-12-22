@@ -988,6 +988,7 @@ test('administrator API keys create backups through the native route and surface
   await page.getByRole('button', { name: 'Settings section Server settings' }).click();
   await page.getByRole('option', { name: 'Storage', exact: true }).click();
   await page.getByText('Portable VFS mount contract', { exact: true }).waitFor();
+  await checkAdminWidth(page.locator('.admin-panel'));
   await page.getByRole('button', { name: 'Settings section Storage' }).click();
   await page.getByRole('option', { name: 'Create a backup' }).click();
   await page.setViewportSize({ width: 1280, height: 780 });
@@ -3446,6 +3447,20 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
   } };
 }
 
+async function checkAdminWidth(panel) {
+  const overflow = await panel.evaluate(node => {
+    const width = document.documentElement.clientWidth;
+    return [node, ...node.querySelectorAll('.admin-topbar, .admin-container, .admin-fields, .schema-section, .admin-save-bar, .choice-menu')]
+      .filter(el => el.getClientRects().length)
+      .map(el => {
+        const { left, right } = el.getBoundingClientRect();
+        return { name: el.className, left, right, width, extra: el.scrollWidth - el.clientWidth };
+      })
+      .filter(row => row.left < -1 || row.right > row.width + 1 || row.extra > 1);
+  });
+  assert.deepEqual(overflow, []);
+}
+
 test('a narrow catalog edits the selected item, merges conflicts and protects unsaved credits on Back', { timeout: 90000 }, async t => {
   const editor = { allowed: true, attempts: [], race: true };
   const { page, button, film } = await openSearchCatalog(t, { editor });
@@ -3481,7 +3496,7 @@ test('a narrow catalog edits the selected item, merges conflicts and protects un
   assert.ok(await button('Move up').isDisabled());
   await button('Add entry · Credits').click();
   await button('Remove 3').click();
-  assert.equal(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
+  await checkAdminWidth(panel);
   await page.keyboard.press('Escape');
   const dialog = page.getByRole('alertdialog');
   await dialog.getByRole('button', { name: 'Continue editing' }).click();

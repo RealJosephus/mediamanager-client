@@ -1,4 +1,9 @@
+.app:has(.server-library.admin-panel) {
+  padding-left: var(--side-left);
+  padding-right: var(--side-right);
+}
 .server-library.admin-panel {
+  min-width: 0;
   max-width: none;
   margin: 0;
   min-height: 100dvh;
@@ -11,16 +16,14 @@
   color: var(--mm-ink);
   background: var(--mm-canvas);
 }
-.admin-topbar {
-  margin-inline: calc(-1 * max(env(safe-area-inset-right), 5vw)) calc(-1 * max(env(safe-area-inset-left), 5vw));
-  padding-inline: max(env(safe-area-inset-left), 5vw) max(env(safe-area-inset-right), 5vw);
-}
+.mm-topbar.admin-topbar { padding-inline: var(--gutter); }
 .admin-container {
-  width: 100%;
+  width: calc(100% - 2 * var(--gutter));
   max-width: 1120px;
   margin: 0 auto;
   padding: 20px 0 48px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 .admin-panel .admin-fields {
@@ -47,7 +50,7 @@
 .admin-panel input, .admin-panel textarea { background-color: var(--admin-input); border-color: var(--admin-border); }
 .admin-panel .library-heading p { color: var(--mm-ink-secondary); margin: 4px 0 0; }
 .admin-panel .library-heading > div { min-width: 0; overflow-wrap: anywhere; }
-.admin-columns { display: grid; align-items: start; gap: 24px; }
+.admin-columns { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 24px; }
 .admin-body { min-width: 0; max-width: 780px; width: 100%; }
 .admin-tree { display: grid; gap: 4px; min-width: 0; }
 .admin-tree button:not(.choice-trigger, .choice-panel *) {
@@ -65,7 +68,8 @@
 .admin-sections { display: none; }
 .admin-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
 .admin-fields h2 { font-size: 1.2rem; font-weight: 600; margin-block-end: 18px; }
-.admin-fields .schema-section { overflow-wrap: anywhere; }
+.admin-fields .schema-section { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.admin-fields .schema-section > :is(button, label, textarea) { min-width: 0; max-width: 100%; }
 .admin-save-bar li { padding-block: 4px; }
 .admin-save-bar li button { text-decoration: underline; min-height: var(--tap-target); }
 .admin-error, .admin-container > [role=alert] { padding: 14px 16px; border-radius: 12px; background: var(--mm-status-err-bg); color: var(--mm-status-err-fg); }
