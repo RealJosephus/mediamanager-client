@@ -206,6 +206,9 @@ export function videoLibrary(options) {
   async function nextUp(offset) {
     const query = new URLSearchParams({ UserId: userId, ...images, Fields: 'Overview,ProviderIds',
       EnableTotalRecordCount: 'true', StartIndex: String(offset), Limit: String(pageSize) });
+    // A separate Next Up library uses the same series discovery as the
+    // standalone home shelf. Emby's default merges it into Continue Watching.
+    if (variant) query.set('LegacyNextUp', 'true');
     const page = cardPage(await get('Shows/NextUp?' + query), offset, pageSize, row => card(row, false, true));
     return { ...page, entries: page.entries.map(entry => episode(entry)) };
   }

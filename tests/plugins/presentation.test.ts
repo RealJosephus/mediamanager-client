@@ -56,6 +56,20 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   return { session, calls, prefs, config };
 }
 
+test('only the Emby source asks for the standalone Next Up feed on each library page', async () => {
+  for (const connect of [jellyfin, mediaManager, emby]) {
+    const { session, calls } = await fixture(connect, {});
+    for (const offset of [0, 24]) {
+      await session.nextUp!(offset);
+      const { path, query } = calls.at(-1)!;
+      assert.equal(path, 'Shows/NextUp');
+      assert.equal(query.get('LegacyNextUp'), connect === emby ? 'true' : null);
+      assert.equal(query.get('UserId'), user);
+      assert.equal(query.get('StartIndex'), String(offset));
+    }
+  }
+});
+
 test('a series shelf queries whole shows and shares each library ordering with the grid', async () => {
   for (const connect of [jellyfin, mediaManager, emby]) {
     const { session, calls } = await fixture(connect, {
