@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { SourceListMember, SourceMediaList } from '@mediamanager/plugin-sdk';
+import type { SourceListMember, SourceMediaList } from '../../packages/plugin-sdk/src/index.ts';
 import { mergeMembers, playlistMusicSequence } from '../../packages/app-state/src/playlists.ts';
 import { lyricText, lyricTimeline } from '../../packages/app-state/src/music-lyrics.ts';
 import { createMusicQueue, readMusicQueue, type SavedMusicQueue } from '../../packages/app-state/src/music-queue.ts';
