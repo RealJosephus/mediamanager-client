@@ -57,6 +57,25 @@ function source(ids?: Readonly<Record<string, number>>, version?: string, linked
     revoke() { elevated = false; }, change() { tag = '"two"'; }, hideTag() { malformed = true; } };
 }
 
+test('localized metadata controls preserve provider keys, server labels and credit values', async () => {
+  const editor = source(metadataLockIds);
+  const state = await editor.loadAdminState(page, 'form', 'zh-CN');
+  const fields = state.schema.sections.flatMap(section => section.fields);
+  assert.notEqual(state.schema.sections[0]?.title, 'Title and description');
+  assert.equal(state.pages?.[0]?.value, 'metadata:images:' + id);
+  assert.notEqual(state.pages?.[0]?.label, 'Edit images');
+  const title = fields.find(field => field.id === 'title');
+  assert.ok(title && title.label !== 'Title');
+  const job = fields.find(field => field.id === 'people')?.columns?.find(column => column.id === 'job');
+  const guest = job?.options?.find(option => option.value === 'GuestStar');
+  assert.ok(guest && guest.label !== 'Guest star' && guest.label !== guest.value);
+  const credit = { name: 'Actor', job: guest.value, role: 'Title' };
+  const saved = await editor.saveAdminState({ people: [credit] }, state.baselineSnapshot);
+  assert.deepEqual(saved.values.people, [credit]);
+  assert.equal(fields.find(field => field.id === 'provider:imdb')?.label, 'IMDb');
+  assert.equal(fields.find(field => field.id === 'country')?.options?.find(option => option.value === 'GB')?.label, 'United Kingdom');
+});
+
 test('scalar saves carry fresh mandatory lists on Jellyfin 10 and omit untouched optional lists on later servers', async () => {
   for (const version of ['10.9.11', '10.10.7', '10.11.11', '12.0', '12.4', undefined]) {
     const editor = source(undefined, version);

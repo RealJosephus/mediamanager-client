@@ -30,6 +30,13 @@ test('shared administrator translations preserve placeholders, user data and ser
       for (const match of map[1]!.matchAll(/\['[\w-]+', '([^']+)'\]/g)) assert.ok(dictionary[match[1]!], match[1]);
     }
   }
+  for (const module of ['media-browser-metadata', 'metadata-form', 'metadata-refresh', 'metadata-images', 'artwork-fields', 'artwork-remote']) {
+    const code = await readFile(new URL('../../packages/plugins/' + module + '.mjs', import.meta.url), 'utf8');
+    for (const pattern of [/\btr\('([^']+)'/g, /\bsection\('[^']+', '([^']+)'/g,
+      /\b(?:line|numeric|date|select|names)\(\w+, '[^']+', '([^']+)'/g]) {
+      for (const match of code.matchAll(pattern)) assert.ok(dictionary[match[1]!], module + ' ' + match[1]);
+    }
+  }
   const manager = { ...dictionary, ...managerLabels };
   for (const module of ['account', 'node', 'storage']) {
     const code = await readFile(new URL('../../packages/plugins/source-mediamanager/' + module + '-admin.mjs', import.meta.url), 'utf8');

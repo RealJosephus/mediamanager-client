@@ -18,6 +18,11 @@ const jobs = ['Actor', 'Director', 'Writer', 'Producer', 'GuestStar', 'Composer'
   'Engineer', 'Mixer', 'Remixer', 'Creator', 'Artist', 'AlbumArtist', 'Author', 'Illustrator', 'Penciller', 'Inker',
   'Colorist', 'Letterer', 'CoverArtist', 'Editor', 'Translator', 'Narrator', 'Unknown'];
 const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const optionNames = new Map([
+  ['GuestStar', 'Guest star'], ['AlbumArtist', 'Album artist'], ['CoverArtist', 'Cover artist'],
+  ['HalfSideBySide', 'Half side by side'], ['FullSideBySide', 'Full side by side'],
+  ['HalfTopAndBottom', 'Half top and bottom'], ['FullTopAndBottom', 'Full top and bottom'],
+]);
 
 // Preserve all replace-on-omission properties. Jellyfin commits credits
 // independently and recalculates inherited fields for some collection
@@ -91,7 +96,7 @@ export function metadataForm(tr, item, info, profile) {
       (body, value) => { body[key] = value === '' ? null : value; });
   }
   /** @param {readonly string[]} terms */
-  const options = terms => terms.map(value => ({ value, label: tr(value) }));
+  const options = terms => terms.map(value => ({ value, label: tr(optionNames.get(value) ?? value) }));
   /** @param {Group} group @param {string} id @param {string} title @param {string} key
    * @param {Choice[]} list @param {string} [description] */
   function select(group, id, title, key, list, description) {
