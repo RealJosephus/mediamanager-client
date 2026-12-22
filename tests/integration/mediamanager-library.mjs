@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -19,6 +20,7 @@ import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './col
 import { verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyVersions } from './video-versions.mjs';
 import { verifyAccountCopy } from './account-copy.mjs';
+import { verifyShelfEditing } from './books.mjs';
 import { verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
 import { verifyLyricGrant, verifyLyrics } from './lyrics.mjs';
 import { verifyArtwork } from './artwork.mjs';
@@ -99,6 +101,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   }));
   execFileSync('python3', ['tests/native/headset_8k.py', ...panoramas.map(movie => movie.path)], { stdio: 'inherit' });
   const spoken = join(root, 'spoken'), spokenFile = await makeSpokenFixture(spoken);
+  const { PDFDocument } = createRequire(resolve(checkout, 'package.json'))('pdf-lib');
+  const atlas = await PDFDocument.create(), atlasFile = join(spoken, 'Tidal Atlas.pdf');
+  for (const width of [400, 480, 560]) atlas.addPage([width, 720]);
+  await writeFile(atlasFile, await atlas.save());
   const music = join(root, 'music'), songFile = await makeMusicFixture(music);
   const photos = join(root, 'photos');
   await makePhotoFixture(photos);
@@ -1359,6 +1365,28 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         },
       });
       child.after(() => manager.signOut());
+      await child.test('book details and a restored page survive a reviewed shelf edit', async scenario => {
+        const name = 'Atlas reader', secret = randomUUID();
+        await provision('/Users/New', { Name: name, Password: secret });
+        const context = { deviceId: randomUUID(), appVersion: '1', locale: 'en-US', fetch,
+          storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'book-reader') };
+        const reader = await connectSource({ address, username: name, password: secret }, context);
+        scenario.after(() => reader.signOut());
+        const [card] = (await reader.browseBooks('Atlas', 0)).entries;
+        assert.equal(card.title, 'Tidal Atlas');
+        assert.equal(card.metadataPage, undefined);
+        const book = await reader.bookManifest(card.id);
+        assert.equal(book.durationKnown, true);
+        assert.equal(book.format, 'pdf');
+        await verifyOriginalRanges(book.url, atlasFile);
+        await reader.reportBookProgress(card.id, { page: 1, finished: true });
+        await verifyShelfEditing({ manager, reader, observer: catalog, id: card.id, file: atlasFile,
+          reopen: () => restoreSource(context), read: async path => {
+            const response = await fetch(address + '/' + path, { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
+            assert.equal(response.status, 200);
+            return response.json();
+          } });
+      });
       await child.test('edit photo and album captions without touching the camera original', () =>
         verifyPhotoEditing(manager, photos, path => fetch(address + '/' + path, {
           headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },

@@ -6,7 +6,8 @@ import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
+import { verifyShelfEditing } from './books.mjs';
 
 // Each comic contains two images. The ZIP also contains ComicInfo.xml.
 const samples = [
@@ -132,28 +133,8 @@ export async function verifyUpstreamBooks(t, { kind, version, root, serverId, pl
   }
   await t.test('editing a book from the shelf preserves file bytes, runtime and both readers', async () => {
     const { session: manager } = await connect(username, 'book-editor', password);
-    const card = (await manager.browseBooks('Atlas', 0)).entries.find(entry => entry.id === atlas.Id);
-    assert.ok(card?.metadataPage);
-    const detail = async () => (await admin('Users/' + manager.userId + '/Items/' + atlas.Id)).json();
-    const before = await detail();
-    const readers = () => Promise.all([reader, observer].map(session => readState(session.userId, atlas.Id)));
-    const progress = await readers();
-    const file = join(books, 'Tidal Atlas.pdf');
-    const bytes = await readFile(file);
-    const form = await manager.loadAdminState(card.metadataPage, 'form');
-    assert.ok(validateUiSchema(form.schema).valid);
-    const overview = 'A survey of tides along the western coast.';
-    const change = await manager.saveAdminState({ overview }, form.baselineSnapshot);
-    assert.equal(change.values.overview, overview);
-    assert.equal((await detail()).Overview, overview);
-    await manager.saveAdminState({ overview: before.Overview ?? '' }, change.baselineSnapshot);
-    const after = await detail();
-    assert.equal(after.Overview ?? '', before.Overview ?? '');
-    assert.equal(after.RunTimeTicks, before.RunTimeTicks);
-    assert.deepEqual(await readers(), progress);
-    assert.deepEqual(await readFile(file), bytes);
-    const reopened = await (await plugin.restoreSource(context)).bookManifest(atlas.Id);
-    assert.deepEqual([reopened.position, reopened.finished], [1, true]);
+    await verifyShelfEditing({ manager, reader, observer, id: atlas.Id, file: join(books, 'Tidal Atlas.pdf'),
+      read: async path => (await admin(path)).json(), reopen: () => plugin.restoreSource(context) });
   });
   if (!jellyfin) {
     const views = await (await admin('Users/' + reader.userId + '/Views')).json();
