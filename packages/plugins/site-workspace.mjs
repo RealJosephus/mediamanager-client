@@ -14,7 +14,8 @@ export async function siteWorkspace(site, context) {
   const filters = await subscriptions(context);
   let profiles = await engine.listProfiles();
   const saved = await storage.get('profile');
-  let profile = profiles.find(row => row.profileId === saved && engine.namedProfiles) ?? profiles[0];
+  let profile = profiles.find(row => row.profileId === saved && engine.namedProfiles && !row.removalPending) ?? profiles[0];
+  if (saved && !profiles.some(row => row.profileId === saved && !row.removalPending)) await storage.delete('profile');
   let tab, panel, override, original = false, disposed = false;
   const mode = () => override ?? (engine.defaultContentMode === 'mobile' ? site.phone : 'desktop');
   const links = () => site.links(mode());
@@ -60,7 +61,7 @@ export async function siteWorkspace(site, context) {
 
   async function selectProfile(id) {
     const next = profiles.find(row => row.profileId === id);
-    if (!next || (!next.builtInDefault && !next.ephemeral && !engine.namedProfiles)) throw workspaceMessage(tr('Unknown profile'));
+    if (!next || next.removalPending || (!next.builtInDefault && !next.ephemeral && !engine.namedProfiles)) throw workspaceMessage(tr('Unknown profile'));
     if (next.profileId !== profile.profileId) {
       await engine.hibernateInactiveProfiles(id);
       tab = undefined;
@@ -82,10 +83,11 @@ export async function siteWorkspace(site, context) {
       const payload = { id: row.profileId };
       const current = row.profileId === profile.profileId;
       const actions = [action('choose', current ? tr('Return') : tr('Use profile'), 'user', payload,
-        { disabled: !row.builtInDefault && !row.ephemeral && !engine.namedProfiles })];
+        { disabled: !!row.removalPending || !row.builtInDefault && !row.ephemeral && !engine.namedProfiles })];
       if (!row.builtInDefault) actions.push(action('delete', tr('Remove'), 'trash', payload,
         { danger: true, confirmation: tr('Remove the {site} profile {profile} and its site data?', { site: title, profile: profileName(row) }) }));
-      return { key: row.profileId, title: profileName(row), detail: row.ephemeral ? tr('Private') : current ? tr('Current') : '', actions };
+      return { key: row.profileId, title: profileName(row),
+        detail: row.removalPending ? tr('Removal incomplete. Retry deletion.') : row.ephemeral ? tr('Private') : current ? tr('Current') : '', actions };
     }) };
   }
 
@@ -173,9 +175,12 @@ export async function siteWorkspace(site, context) {
       else if (id === 'delete' && panel === 'profiles') {
         if (input.id === 'default') throw workspaceMessage(tr('Cannot remove the default profile'));
         if (profile.profileId === input.id) await selectProfile('default');
-        await engine.deleteProfile(input.id);
-        profiles = await engine.listProfiles();
-        panel = 'profiles';
+        try { await engine.deleteProfile(input.id); }
+        finally {
+          profiles = await engine.listProfiles();
+          panel = 'profiles';
+          if (await storage.get('profile') === input.id) await storage.delete('profile');
+        }
       } else if ((id === 'create' || id === 'private') && panel === 'profiles') {
         const ephemeral = id === 'private';
         const added = await engine.ensureProfile(identity(), { label: ephemeral ? 'Private' : input.label, ephemeral });

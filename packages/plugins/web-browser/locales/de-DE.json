@@ -202,6 +202,7 @@
   "engineRequired": "Web-Engine erforderlich",
   "tabClosed": "Dieser Tab wurde geschlossen",
   "profileUnavailable": "Profil nicht verfügbar",
+  "removalPending": "Löschen nicht abgeschlossen. Erneut versuchen.",
   "videoChanged": "Video gewechselt",
   "extensionsUnavailable": "Erweiterungen nicht verfügbar",
   "profileChanged": "Profil geändert",

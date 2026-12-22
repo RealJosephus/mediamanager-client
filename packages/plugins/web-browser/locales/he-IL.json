@@ -202,6 +202,7 @@
   "engineRequired": "נדרש מנוע דפדפן",
   "tabClosed": "כרטיסייה זו נסגרה",
   "profileUnavailable": "הפרופיל אינו זמין",
+  "removalPending": "המחיקה לא הושלמה. יש לנסות למחוק שוב.",
   "videoChanged": "הסרטון השתנה",
   "extensionsUnavailable": "ההרחבות אינן זמינות",
   "profileChanged": "הפרופיל השתנה",

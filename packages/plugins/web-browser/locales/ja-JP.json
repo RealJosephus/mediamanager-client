@@ -202,6 +202,7 @@
   "engineRequired": "ウェブエンジンが必要です",
   "tabClosed": "このタブは閉じられました",
   "profileUnavailable": "プロファイルを使用できません",
+  "removalPending": "削除が完了しませんでした。もう一度削除してください。",
   "videoChanged": "動画が切り替わりました",
   "extensionsUnavailable": "拡張機能を使用できません",
   "profileChanged": "プロファイルが変更されました",

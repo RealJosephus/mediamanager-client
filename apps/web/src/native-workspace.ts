@@ -218,12 +218,13 @@ export async function nativeWorkspaces(host: LibraryHost) {
           privateWindow: capabilities.privateWindow,
           downloadTargets: capabilities.downloadTargets,
           dataRemoval: capabilities.dataRemoval,
-          documentScripts: capabilities.documentScripts ? async (profile, store) => {
+          documentScripts: capabilities.documentScripts ? async (profile, store, lifetime) => {
             const { createScriptProfile } = await import('@mediamanager/host-core/web-scripts');
             signal.throwIfAborted();
+            lifetime.throwIfAborted();
             const label = profile.builtInDefault ? message('home:default') :
               profile.ephemeral ? message('workspace:scriptPrivateProfile') : profile.label;
-            return createScriptProfile({ ...profile, label }, store, { signal, confirm, http: scriptHttp, exchange: stage.exchange });
+            return createScriptProfile({ ...profile, label }, store, { signal: AbortSignal.any([signal, lifetime]), confirm, http: scriptHttp, exchange: stage.exchange });
           } : undefined,
           storage: slot => scopedStorage(host, pluginId, slot),
           async clear(slotId) { await host.storage({ operation: 'clearScope', pluginId, slotId }); },

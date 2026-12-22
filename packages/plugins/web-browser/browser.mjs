@@ -138,7 +138,7 @@ export async function openWorkspace(_values, context) {
   async function switchProfile(profileId, openingLink = false) {
     const profile = profiles.find(p => p.profileId === profileId);
     if (engine.privateWindow && !profile?.ephemeral) throw workspaceMessage(tr('profileUnavailable'));
-    if (!profile || (!profile.ephemeral && !profile.builtInDefault && !engine.namedProfiles)) throw workspaceMessage(tr('profileUnavailable'));
+    if (!profile || profile.removalPending || (!profile.ephemeral && !profile.builtInDefault && !engine.namedProfiles)) throw workspaceMessage(tr('profileUnavailable'));
     const [session, items, visits, files, remembered, modes, stored] = await Promise.all([
       read(profileId, 'session', {}), read(profileId, 'bookmarks', []), read(profileId, 'history', []), read(profileId, 'downloads', []),
       read(profileId, 'permissions', []), read(profileId, 'site-modes', []), read(profileId, 'preferences', {}),
@@ -769,8 +769,8 @@ export async function openWorkspace(_values, context) {
         if (engine.privateWindow || data.profileId !== activeProfileId ||
             !profiles.some(item => item.profileId === activeProfileId && item.ephemeral)) throw workspaceMessage(tr('profileChanged'));
         await switchProfile('default');
-        await engine.deleteProfile(data.profileId);
-        profiles = await engine.listProfiles();
+        try { await engine.deleteProfile(data.profileId); }
+        finally { profiles = await engine.listProfiles(); }
         break;
       }
       case 'createProfile': {
@@ -783,9 +783,11 @@ export async function openWorkspace(_values, context) {
       case 'deleteProfile':
         if (data.id === 'default') throw workspaceMessage(tr('defaultProfileProtected'));
         if (data.id === activeProfileId) await switchProfile('default');
-        await engine.deleteProfile(data.id);
-        profiles = await engine.listProfiles();
-        show('profiles');
+        try { await engine.deleteProfile(data.id); }
+        finally {
+          profiles = await engine.listProfiles();
+          show('profiles');
+        }
         break;
       case 'filter': query = data.query.trim(); break;
       case 'folder': folder = data.name; break;

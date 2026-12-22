@@ -202,6 +202,7 @@
   "engineRequired": "Se necesita un motor web",
   "tabClosed": "Esta pestaña se ha cerrado",
   "profileUnavailable": "Perfil no disponible",
+  "removalPending": "No se completó la eliminación. Vuelve a intentarlo.",
   "videoChanged": "Vídeo cambiado",
   "extensionsUnavailable": "Extensiones no disponibles",
   "profileChanged": "Perfil modificado",

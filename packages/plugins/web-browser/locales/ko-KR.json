@@ -202,6 +202,7 @@
   "engineRequired": "웹 엔진 필요",
   "tabClosed": "이 탭이 닫혔습니다",
   "profileUnavailable": "프로필 사용 불가",
+  "removalPending": "삭제가 완료되지 않았습니다. 다시 삭제하세요.",
   "videoChanged": "영상이 변경됨",
   "extensionsUnavailable": "확장 프로그램 사용 불가",
   "profileChanged": "프로필 변경됨",

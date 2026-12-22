@@ -202,6 +202,7 @@
   "engineRequired": "Moteur web requis",
   "tabClosed": "Cet onglet a été fermé",
   "profileUnavailable": "Profil indisponible",
+  "removalPending": "Suppression incomplète. Réessayez de supprimer le profil.",
   "videoChanged": "Vidéo modifiée",
   "extensionsUnavailable": "Extensions indisponibles",
   "profileChanged": "Profil modifié",

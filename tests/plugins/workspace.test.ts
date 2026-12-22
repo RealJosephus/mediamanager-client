@@ -368,6 +368,19 @@ test('a site runs without a browser plugin and cannot leave the declared origins
   assert.notEqual(ephemeral.activeProfileId, named.activeProfileId);
   assert.equal(await storage('default').get('profile'), named.activeProfileId);
   assert.ok(!(await storage('web-index').get('profiles'))?.includes(ephemeral.activeProfileId));
+  await session.executeAction('profiles');
+  const clear = transport.clear;
+  transport.clear = async () => { throw Error('Interrupted'); };
+  await assert.rejects(session.executeAction('delete', { id: named.activeProfileId }));
+  assert.equal(await storage('default').get('profile'), null);
+  const pending = (await session.executeAction('profiles')).controls?.panel?.rows.find(row => row.key === named.activeProfileId);
+  assert.equal(pending?.actions.find(button => button.id === 'choose')?.disabled, true);
+  assert.ok(pending?.actions.find(button => button.id === 'delete')?.confirmation);
+  await assert.rejects(session.executeAction('choose', { id: named.activeProfileId }));
+  transport.clear = clear;
+  const after = await session.executeAction('delete', { id: named.activeProfileId });
+  assert.equal(after.activeProfileId, ephemeral.activeProfileId);
+  assert.equal(after.profiles.some(row => row.profileId === named.activeProfileId), false);
   await registry.setPluginEnabled(id, false);
   assert.equal(pages.size, 0);
   await assert.rejects(registry.openWorkspace(id), /forbidden/);
@@ -945,6 +958,125 @@ test('a separate incognito window never opens the normal session or writes navig
   await session.dispose();
   assert.equal(await storage('web-default').get('session'), before);
   assert.deepEqual(await storage('web-' + blank.activeProfileId).listKeys(), []);
+});
+
+test('profile deletion drains dispatched writes and closes a late native tab before the name can be reused', { timeout: 5000 }, async () => {
+  const { transport, storage, commands, pages } = environment();
+  const id = 'a'.repeat(32), other = 'b'.repeat(32);
+  const writing = Promise.withResolvers<void>(), opening = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  let oldScriptStorage: ReturnType<typeof storage> | undefined;
+  let scriptSignal: AbortSignal | undefined;
+  let sessions = 0;
+  transport.storage = slot => {
+    const store = storage(slot);
+    if (slot !== 'web-' + id) return store;
+    return { ...store, async set(key, value) {
+      writing.resolve();
+      await finish.promise;
+      await store.set(key, value);
+    } };
+  };
+  transport.documentScripts = async (profile, store, signal) => {
+    if (profile.profileId === id) {
+      sessions++;
+      oldScriptStorage = store;
+      scriptSignal = signal;
+    }
+    return createScriptProfile(profile, store, { signal, async confirm() { return true; },
+      async exchange() { throw Error('Unexpected request'); }, async *http() { throw Error('Unexpected download'); } });
+  };
+  const request = transport.request;
+  transport.request = async <T>(command: Record<string, unknown>) => {
+    if (command.operation === 'open') { opening.resolve(); await finish.promise; }
+    return request<T>(command);
+  };
+  const host = await createWebEngine(transport), api = host.controller;
+  await Promise.all([api.ensureProfile(id, { label: 'One' }), api.ensureProfile(other, { label: 'Two' })]);
+  assert.deepEqual((await (await createWebEngine(transport)).controller.listProfiles()).map(item => item.profileId),
+    ['default', id, other]);
+  const write = api.setProfileValue(id, 'history', 'private activity');
+  const view = api.openTab({ profileId: id, url: 'https://movie.example/' });
+  await Promise.all([opening.promise, writing.promise, api.listUserscripts!(id)]);
+  assert.equal(sessions, 1);
+  const original = oldScriptStorage!;
+  const deletion = api.deleteProfile(id);
+  assert.equal(host.ownsProfile(id), false);
+  assert.equal(scriptSignal?.aborted, true);
+  await assert.rejects(api.setProfileValue(id, 'bookmarks', 'late'));
+  await assert.rejects(api.getProfileValue(id, 'history'));
+  await assert.rejects(api.openTab({ profileId: id, url: 'https://movie.example/' }));
+  await assert.rejects(api.ensureProfile(id, { label: 'Too early' }));
+  await assert.rejects(api.deleteProfile(id));
+  await assert.rejects(api.listDownloads(id));
+  assert.equal(commands.some(item => item.operation === 'deleteProfile'), false);
+  await api.setProfileValue(other, 'session', 'kept');
+  finish.resolve();
+  await Promise.all([assert.rejects(write), assert.rejects(view), deletion]);
+  assert.deepEqual(commands.map(item => item.operation), ['open', 'close', 'deleteProfile']);
+  assert.equal(pages.size, 0);
+  assert.deepEqual(await storage('web-' + id).listKeys(), []);
+  await api.ensureProfile(id, { label: 'New profile' });
+  await assert.rejects(original.set('catalog', 'retired'));
+  assert.equal(await api.getProfileValue(id, 'history'), null);
+  assert.equal(await api.getProfileValue(other, 'session'), 'kept');
+  assert.deepEqual(await storage('scripts-' + id).listKeys(), []);
+});
+
+test('a partially erased profile cannot reopen and cold recovery resumes at the unfinished scope', async () => {
+  const { transport, storage, commands } = environment();
+  const api = (await createWebEngine(transport)).controller;
+  const id = 'e'.repeat(32), other = 'f'.repeat(32);
+  await api.ensureProfile(id, { label: 'Removing' });
+  await api.setProfileValue(id, 'history', 'closed');
+  await storage('scripts-' + id).set('catalog', 'scripts');
+  const clear = transport.clear;
+  transport.clear = async slot => {
+    if (slot === 'scripts-' + id) throw Error('Interrupted');
+    await clear(slot);
+  };
+  await assert.rejects(api.deleteProfile(id), /Interrupted/);
+  assert.equal((await api.listProfiles()).find(item => item.profileId === id)?.removalPending, true);
+  assert.deepEqual(await storage('web-' + id).listKeys(), []);
+  assert.equal(await storage('scripts-' + id).get('catalog'), 'scripts');
+  await assert.rejects(api.ensureProfile(id, { label: 'Reuse' }));
+  const again = (await createWebEngine(transport)).controller;
+  await assert.rejects(again.openTab({ profileId: id, url: 'https://example.test/' }));
+  await assert.rejects(again.setProfileValue(id, 'session', 'late'));
+  await again.ensureProfile(other, { label: 'Available' });
+  await again.setProfileValue('default', 'session', 'default');
+  transport.clear = clear;
+  const recovered = (await createWebEngine(transport)).controller;
+  assert.deepEqual((await recovered.listProfiles()).map(item => item.profileId), ['default', other]);
+  assert.deepEqual(await storage('scripts-' + id).listKeys(), []);
+  assert.equal(await recovered.getProfileValue('default', 'session'), 'default');
+  assert.equal(commands.filter(item => item.operation === 'deleteProfile').length, 1);
+  assert.ok(!(await storage('web-index').get('profiles'))!.includes(id));
+});
+
+test('a failed partition removal remains visible for retry without restoring its tabs', async () => {
+  const { transport } = environment();
+  const { session, registry } = await packaged(transport);
+  try {
+    const { activeProfileId: id } = await session.executeAction('createProfile', { label: 'Temporary' });
+    await session.executeAction('go', { address: 'movie.example' });
+    const original = transport.request;
+    transport.request = async <T>(cmd: Record<string, unknown>) => {
+      if (cmd.operation === 'deleteProfile') throw Error('Native partition busy');
+      return original<T>(cmd);
+    };
+    await assert.rejects(session.executeAction('deleteProfile', { id }));
+    const state = await session.executeAction('panel', { name: 'profiles' });
+    const row = state.controls?.panel?.rows.find(row => row.key === id);
+    assert.equal(state.activeProfileId, 'default');
+    assert.equal(row?.detail, 'Removal incomplete. Retry deletion.');
+    assert.equal(row?.actions.find(item => item.id === 'profile')?.disabled, true);
+    assert.ok(row?.actions.find(item => item.id === 'deleteProfile')?.confirmation);
+    await assert.rejects(session.executeAction('profile', { id }));
+    transport.request = original;
+    const cleaned = await session.executeAction('deleteProfile', { id });
+    assert.deepEqual(cleaned.profiles.map(item => item.profileId), ['default']);
+  } finally { await registry.disposeAll(); }
 });
 
 test('private profiles remain in memory and deletion removes the native partition and its scoped data', async () => {

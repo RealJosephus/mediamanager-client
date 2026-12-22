@@ -1100,6 +1100,8 @@ export interface WebEngineProfile {
   label: string;
   ephemeral: boolean;
   builtInDefault?: boolean;
+  /** Cleanup was interrupted. Only a retry of deleteProfile is available. */
+  removalPending?: true;
 }
 
 export type WebContentMode = 'auto' | 'mobile' | 'desktop' | 'hybrid-watch';

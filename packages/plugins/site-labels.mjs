@@ -1,5 +1,6 @@
 // Columns follow the language order in localize.mjs.
 export default {
+  "Removal incomplete. Retry deletion.": ["Removal incomplete. Retry deletion.", "删除未完成，请重试。", "刪除未完成，請重試。", "刪除未完成，請重試。", "削除が完了しませんでした。もう一度削除してください。", "삭제가 완료되지 않았습니다. 다시 삭제하세요.", "Löschen nicht abgeschlossen. Erneut versuchen.", "Suppression incomplète. Réessayez de supprimer le profil.", "No se completó la eliminación. Vuelve a intentarlo.", "لم يكتمل الحذف. أعد المحاولة.", "המחיקה לא הושלמה. יש לנסות למחוק שוב."],
   "This site requires a web engine": ["This site requires a web engine", "此网站需要网页引擎", "此網站需要網頁引擎", "此網站需要網頁引擎", "このサイトにはウェブエンジンが必要です", "이 사이트에는 웹 엔진이 필요합니다", "Diese Website benötigt eine Web-Engine", "Ce site requiert un moteur web", "Este sitio necesita un motor web", "يتطلب هذا الموقع محرك ويب", "אתר זה דורש מנוע דפדפן"],
   "Site closed": ["Site closed", "网站已关闭", "網站已關閉", "網站已關閉", "サイトが閉じられました", "사이트가 닫혔습니다", "Website geschlossen", "Site fermé", "Sitio cerrado", "أُغلق الموقع", "האתר נסגר"],
   "Unsupported site layout": ["Unsupported site layout", "不支持此网站布局", "不支援此網站佈局", "不支持此網站佈局", "未対応のサイトレイアウト", "지원되지 않는 사이트 레이아웃", "Websitelayout nicht unterstützt", "Mise en page non prise en charge", "Diseño de sitio no compatible", "تنسيق موقع غير مدعوم", "פריסת האתר אינה נתמכת"],

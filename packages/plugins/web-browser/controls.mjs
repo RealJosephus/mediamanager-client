@@ -246,8 +246,8 @@ export function controls(state, ui) {
       if (ui.namedProfiles) forms.push(form('profile', [field('label', tr('profileName'))], button('createProfile', tr('createProfile'))));
       for (const item of profiles) {
         const id = item.profileId;
-        rows.push({ key: id, title: profileName(item), detail: item.ephemeral ? tr('privateHint') : tr('storedOnDevice'),
-          actions: [button('profile', tr('use'), { id }, { pressed: id === activeProfileId }),
+        rows.push({ key: id, title: profileName(item), detail: item.removalPending ? tr('removalPending') : item.ephemeral ? tr('privateHint') : tr('storedOnDevice'),
+          actions: [button('profile', tr('use'), { id }, { pressed: id === activeProfileId, disabled: !!item.removalPending }),
             ...(!item.builtInDefault ? [button('deleteProfile', tr('delete'), { id },
               { danger: true, confirmation: tr('deleteProfileConfirm', { name: profileName(item) }) })] : [])] });
       }

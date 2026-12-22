@@ -202,6 +202,7 @@
   "engineRequired": "يلزم محرك ويب",
   "tabClosed": "تم إغلاق علامة التبويب هذه",
   "profileUnavailable": "الملف الشخصي غير متاح",
+  "removalPending": "لم يكتمل الحذف. أعد المحاولة.",
   "videoChanged": "تغيّر الفيديو",
   "extensionsUnavailable": "الإضافات غير متاحة",
   "profileChanged": "تغيّر الملف الشخصي",

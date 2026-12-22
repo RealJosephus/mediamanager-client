@@ -1,0 +1,163 @@
+import type { ScopedStorage, WebEngineController, WebEngineProfile } from '@mediamanager/plugin-sdk';
+import type { WebEngineTransport } from './web-engine.ts';
+
+type Cleanup = 'native' | 'storage';
+type Saved = WebEngineProfile & { cleanup?: Cleanup };
+
+function privateStorage(): ScopedStorage {
+  const values = new Map<string, string>();
+  return {
+    async get(k) { return values.get(k) ?? null; },
+    async set(k, v) { values.set(k, v); },
+    async delete(k) { values.delete(k); },
+    async listKeys() { return [...values.keys()]; },
+  };
+}
+
+/** A reused profile name must never revive an old tab, script or storage handle. */
+function lifetime() {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const pending = new Set<Promise<unknown>>();
+  const check = () => { if (signal.aborted) throw Error('Profile closed'); };
+  async function run<T>(operation: () => Promise<T>) {
+    check();
+    const task = Promise.resolve().then(() => { check(); return operation(); });
+    pending.add(task);
+    try {
+      const result = await task;
+      check();
+      return result;
+    } finally { pending.delete(task); }
+  }
+  function bind(store: ScopedStorage): ScopedStorage {
+    return {
+      get: key => run(() => store.get(key)),
+      set: (key, value) => run(() => store.set(key, value)),
+      delete: key => run(() => store.delete(key)),
+      listKeys: () => run(() => store.listKeys()),
+    };
+  }
+  return { signal, run, bind, close: () => controller.abort(), drain: () => Promise.allSettled(pending) };
+}
+
+/** The native partition and SQLite scopes do not share a transaction. Record
+ * the next destructive step in the same catalog as the profile. A failed
+ * removal stays unavailable until that step and all following ones commit. */
+export async function createWebProfiles(transport: WebEngineTransport) {
+  const registry = transport.storage('web-index');
+  const records = new Map<string, Saved>();
+  const profiles = new Map<string, WebEngineProfile>();
+  const stores = new Map<string, ScopedStorage>();
+  const lives = new Map<string, ReturnType<typeof lifetime>>();
+  const removing = new Set<string>();
+  let catalog = Promise.resolve();
+  function edit<T>(operation: () => Promise<T>) {
+    const next = catalog.then(operation);
+    catalog = next.then(() => {}, () => {});
+    return next;
+  }
+  async function persist(profileId: string, value?: Saved) {
+    const list = [...records.values()].filter(r => r.profileId !== profileId && !r.builtInDefault && !r.ephemeral);
+    if (value) list.push(value);
+    await registry.set('profiles', JSON.stringify(list));
+  }
+  function register(profile: Saved) {
+    const id = profile.profileId;
+    records.set(id, Object.freeze(profile));
+    if (!profile.cleanup) {
+      const life = lifetime();
+      profiles.set(id, profile);
+      lives.set(id, life);
+      stores.set(id, life.bind(profile.ephemeral ? privateStorage() : transport.storage('web-' + id)));
+    }
+    return profile;
+  }
+  register({ profileId: 'default', label: 'Default', ephemeral: false, builtInDefault: true });
+  const saved: unknown = JSON.parse(await registry.get('profiles') ?? '[]');
+  if (!Array.isArray(saved)) throw Error('Invalid profile catalog');
+  for (const item of saved) {
+    const id = item?.profileId;
+    if (typeof id !== 'string' || !/^[0-9a-f]{32}$/u.test(id) || records.has(id) || typeof item.label !== 'string'
+      || (item.cleanup !== undefined && item.cleanup !== 'native' && item.cleanup !== 'storage')) throw Error('Invalid profile');
+    register({ profileId: id, label: item.label, ephemeral: false, ...(item.cleanup && { cleanup: item.cleanup }) });
+  }
+  function current(id: string) {
+    const life = lives.get(id);
+    if (!life || life.signal.aborted) throw Error('Unknown profile or profile closed');
+    return life;
+  }
+  const ensure: WebEngineController['ensureProfile'] = async (id, opts = {}) => {
+    if (removing.has(id)) throw Error('Profile closed');
+    return edit(async () => {
+      const existing = records.get(id);
+      if (existing) {
+        current(id);
+        if (opts.ephemeral !== undefined && existing.ephemeral !== opts.ephemeral) throw Error('Profile mode mismatch');
+        return existing;
+      }
+      const ephemeral = opts.ephemeral === true;
+      if (ephemeral && transport.privateProfiles !== true) throw Error('In-memory profiles are unavailable');
+      if (typeof id !== 'string' || !/^[0-9a-f]{32}$/u.test(id) || (!ephemeral && !transport.namedProfiles)) throw Error('Invalid profile');
+      const label = opts.label?.trim();
+      if (!label || label.length > 80) throw Error('Enter a profile name of up to 80 characters');
+      const profile = { profileId: id, label, ephemeral };
+      if (!ephemeral) await persist(id, profile);
+      return register(profile);
+    });
+  };
+  async function remove(id: string, retire?: () => void) {
+    const profile = records.get(id);
+    if (!profile || profile.builtInDefault || removing.has(id)) throw Error('Cannot remove this profile');
+    removing.add(id);
+    const life = lives.get(id);
+    life?.close();
+    profiles.delete(id);
+    stores.delete(id);
+    try {
+      retire?.();
+      await edit(async () => {
+        if (!profile.ephemeral && !profile.cleanup) {
+          const marked: Saved = { ...profile, cleanup: 'native' };
+          await persist(id, marked);
+          records.set(id, marked);
+        }
+      });
+      // Already dispatched native commands and storage writes must finish
+      // before disposal, including a tab which has not returned its handle.
+      await life?.drain();
+      if (profile.cleanup !== 'storage') {
+        await transport.request({ operation: 'deleteProfile', profileId: id });
+        if (!profile.ephemeral) await edit(async () => {
+          const marked: Saved = { ...profile, cleanup: 'storage' };
+          await persist(id, marked);
+          records.set(id, marked);
+        });
+      }
+      if (!profile.ephemeral) {
+        await transport.clear('web-' + id);
+        await transport.clear('scripts-' + id);
+      }
+      await edit(async () => {
+        if (!profile.ephemeral) await persist(id);
+        lives.delete(id);
+        records.delete(id);
+      });
+    } finally { removing.delete(id); }
+  }
+  for (const { profileId, cleanup } of [...records.values()]) {
+    // One damaged partition must not take away the default workspace.
+    if (cleanup) await remove(profileId).catch(() => {});
+  }
+  return {
+    profiles, stores, current, ensure, remove, removing,
+    async list() {
+      return [...records.values()].map(({ profileId, label, ephemeral }) => profiles.get(profileId)
+        ?? Object.freeze({ profileId, label, ephemeral, removalPending: true as const }));
+    },
+    scriptStorage(id: string) {
+      const life = current(id);
+      return life.bind(profiles.get(id)!.ephemeral ? privateStorage() : transport.storage('scripts-' + id));
+    },
+  };
+}
