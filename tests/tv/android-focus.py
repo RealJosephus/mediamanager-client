@@ -436,7 +436,15 @@ def test_network_library():
     select_button("Play from here · 1 · Hillside")
     wait_focus("Pause")
     wait_pixel("playlist-opening", (0, 255, 0))
-    select_button("Next video in playlist")
+    # Keep the transport visible during accessibility snapshots and verify
+    # each directional step before activating a different queue entry.
+    remote("MEDIA_PAUSE")
+    wait_focus("Play")
+    remote("DPAD_RIGHT")
+    wait_focus("Forward 30 s")
+    remote("DPAD_RIGHT")
+    wait_focus("Next video in playlist")
+    remote("DPAD_CENTER")
     wait_pixel("playlist-resume", (255, 0, 254))
     wait_focus("Pause")
     wait_button("Next video in playlist", present=False)

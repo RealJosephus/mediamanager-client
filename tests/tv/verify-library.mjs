@@ -95,6 +95,7 @@ assert.deepEqual(prepared.map(r => [r.item, r.source, r.position]), [
 assert.deepEqual([opening[0].session, closing[0].session], ['a1'.repeat(16), 'a2'.repeat(16)]);
 assert.ok(requests.indexOf(programme[1]) < requests.indexOf(prepared[0]));
 assert.ok(requests.indexOf(opening.at(-1)) < requests.indexOf(prepared[1]));
+assert.ok(opening.some(row => row.path === progress && row.paused), 'Report the pause before selecting the next video');
 assert.ok(requests.indexOf(prepared[1]) < requests.indexOf(closing[0]));
 assert.ok(opening.at(-1).position < 240_000_000 && closing[0].position >= 310_000_000);
 for (const item of ['Hillside', 'Sunset']) {
