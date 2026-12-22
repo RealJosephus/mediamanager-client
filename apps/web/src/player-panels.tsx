@@ -170,7 +170,7 @@ export function PlayerPanels(props: Props) {
     if (!trigger) return;
     const width = active === 'quality' ? 248 : active === 'settings' || active === 'queue' ? 288 : 328;
     return anchorPanel(node, trigger, { player: host, width, height: active === 'comments' ? 432 : 368 });
-  }, [active, expanded, stage, transport, available, layout]);
+  }, [active, stage, transport, available, layout]);
   const chapterList = useRef<HTMLDivElement>(null);
   useCenteredCurrentFocus(active === 'chapterList', chapterList, String(chapters?.length));
   useLayoutEffect(() => {

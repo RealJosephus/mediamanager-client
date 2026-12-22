@@ -141,6 +141,12 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
       panel.toggleAttribute('data-over-controls', expanded && !!aboveBar && panel.getBoundingClientRect().bottom > compactBottom + 1);
     }
   }
+  // Expanding the current drawer only changes its height budget. Keep the
+  // anchor, scroll position and control visibility in place until the new
+  // bounds have been measured. Removing max-height even for a layout read
+  // can briefly fit the whole list and clamp its scroll offset back to zero.
+  const expansion = drawer ? new MutationObserver(place) : undefined;
+  expansion?.observe(panel, { attributeFilter: ['data-expanded'] });
   const release = observePanelSize(place, panel, trigger, stage, controls);
   const scroll = (event: Event) => { if (!(event.target instanceof Node && panel.contains(event.target))) place(); };
   window.addEventListener('scroll', scroll, true);
@@ -150,6 +156,7 @@ export function anchorPanel(panel: HTMLElement, trigger: HTMLElement, options: {
   window.visualViewport?.addEventListener('scroll', place);
   place();
   return () => {
+    expansion?.disconnect();
     release();
     window.removeEventListener('scroll', scroll, true);
     window.removeEventListener('resize', place);

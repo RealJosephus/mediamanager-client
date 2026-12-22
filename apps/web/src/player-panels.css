@@ -1,6 +1,13 @@
-.player-drawer .panel-button { border: none; background: transparent; }
-.player-drawer .panel-button:is(:hover, [aria-expanded=true], :focus-visible) {
-  background: radial-gradient(circle closest-side, var(--mm-surface-3) calc(100% - var(--icon-edge)), transparent calc(100% - var(--icon-edge) + 1px));
+.player-drawer .panel-button {
+  box-sizing: border-box;
+  border: max(0px, var(--icon-edge)) solid transparent;
+  background: transparent padding-box;
+}
+.player-drawer .panel-button:is(:active, [aria-expanded=true], :focus-visible) {
+  background-color: var(--mm-surface-3);
+}
+@media (hover: hover) {
+  .player-drawer .panel-button:hover { background-color: var(--mm-surface-3); }
 }
 .player-strip .osd-brand {
   position: relative;

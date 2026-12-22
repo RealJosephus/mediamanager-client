@@ -2278,8 +2278,26 @@ test('keeps native controls reachable with a long title and a track list on a na
   await tracks.tap();
   const folded = await drawer.boundingBox();
   const transportEdge = await page.locator('.controls').evaluate(node => node.getBoundingClientRect().bottom);
+  const before = await drawer.evaluate(node => {
+    const pane = node.querySelector('[data-group=tracks]');
+    pane.scrollTop = 24;
+    return pane.scrollTop;
+  });
+  assert.ok(before > 0);
   await page.getByRole('button', { name: 'Expand panel' }).tap();
   const expanded = await drawer.boundingBox();
+  const after = await drawer.evaluate(node => {
+    const pane = node.querySelector('[data-group=tracks]');
+    const button = node.querySelector('.resize-panel');
+    const face = getComputedStyle(button);
+    return { top: pane.scrollTop, end: pane.scrollHeight - pane.clientHeight, width: button.offsetWidth,
+      height: button.offsetHeight, clip: face.backgroundClip, image: face.backgroundImage };
+  });
+  assert.ok(Math.abs(after.top - Math.min(after.end, before)) <= 1, JSON.stringify(after));
+  assert.ok(after.width >= 44 && after.height >= 44);
+  assert.equal(after.image, 'none');
+  assert.equal(after.clip, 'padding-box');
+  await drawer.evaluate(node => { node.querySelector('[data-group=tracks]').scrollTop = 0; });
   const nativePanel = node => {
     const style = getComputedStyle(node);
     const color = document.createElement('canvas').getContext('2d');
