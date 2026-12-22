@@ -21,6 +21,8 @@ on:
       - '!apps/tauri/playback/tests/win32.rs'
       - 'apps/web/**'
       - 'tests/native/desktop.py'
+      - 'tests/native/linux_core.py'
+      - 'tests/native/android-host-core-test.py'
       - 'tests/native/wayland-desktop.py'
       - 'tests/native/wayland-pointer.c'
       - 'tests/native/stereo-fixtures.py'
@@ -197,6 +199,7 @@ jobs:
           pnpm --filter @mediamanager/web build
           cargo build --locked --manifest-path apps/tauri/Cargo.toml -p mediamanager-desktop
           cargo test --locked --manifest-path apps/tauri/Cargo.toml -p mediamanager-desktop -- web_engine:: library_http::
+          /usr/bin/python3 tests/native/android-host-core-test.py
           movie="$PWD/.test-input/native/Color change.mkv"
           "$prefix/bin/ffmpeg" -loglevel error -f lavfi -i 'color=lime:s=128x72:r=8:d=30' \
             -f lavfi -i 'color=magenta:s=128x72:r=8:d=30' -filter_complex 'concat=n=2:v=1:a=0' -threads 1 -c:v ffv1 -fflags +bitexact "$movie"

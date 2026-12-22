@@ -73,6 +73,7 @@ on:
       - 'tools/patches/mpv-timeline-preview.patch'
       - 'tests/native/android-*'
       - 'tests/native/android_host_core.py'
+      - 'tests/native/linux_core.py'
       - 'tests/native/headset_8k.py'
       - 'tests/native/quest-layers.c'
       - 'tests/native/quest-tracking.c'

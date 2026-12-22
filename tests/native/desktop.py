@@ -15,6 +15,8 @@ from threading import Event, Thread
 from PIL import ImageGrab
 from Xlib.display import Display
 
+from linux_core import watch_dump
+
 
 def command(*args):
     return subprocess.check_output(args, text=True).strip()
@@ -391,6 +393,8 @@ downloads.mkdir()
 process = subprocess.Popen([sys.argv[1], "--software-gpu", str(fixture)], env={
     **os.environ, "XDG_CONFIG_HOME": config.name, "XDG_DATA_HOME": str(data_home),
 })
+watcher = watch_dump(process.pid, Path(sys.argv[1]).resolve(),
+                     lambda module: print("Desktop player fault in", module, flush=True))
 try:
     window = wait_for("The React controls did not receive the native file", lambda: find_window(re.escape(fixture.name) + r" \| MediaManager$"))
     command("xdotool", "windowactivate", "--sync", window)
@@ -425,6 +429,11 @@ finally:
             exit_code = process.wait(timeout=5)
         except subprocess.TimeoutExpired as timeout:
             # Keep the original close failure even if emergency cleanup succeeds.
+            try:
+                status = (Path("/proc") / str(process.pid) / "status").read_bytes()
+                print("Desktop core dump in progress:", bool(re.search(rb"^CoreDumping:\s+1$", status, re.M)), flush=True)
+            except OSError:
+                pass
             subprocess.run(["ps", "-L", "-p", str(process.pid), "-o", "pid,tid,stat,wchan:36,comm"], check=False)
             subprocess.run(["xwininfo", "-root", "-tree"], check=False)
             process.terminate()
@@ -437,4 +446,5 @@ finally:
                 raise AssertionError(f"Desktop player did not exit cleanly after Alt+F4 (code {exit_code})") from timeout
         if not failed and exit_code != 0:
             raise AssertionError(f"Desktop player exited with non-zero status {exit_code}")
+    watcher.set()
     config.cleanup()
