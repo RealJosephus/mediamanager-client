@@ -13,7 +13,7 @@ from pathlib import Path
 
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path not in paths:
+        if self.path not in primary_paths:
             failures.append(self.path)
             self.send_error(404)
             return
@@ -96,9 +96,10 @@ def check_pixel(name, channel):
     assert len(pixel) == 3 and pixel[channel] > 170 and max(pixel[:channel] + pixel[channel + 1:]) < 70, (name, pixel)
 
 
-paths = ["/movie.mkv", "/cancel.mkv", "/slow.mkv", "/changed.mkv", "/limited.mkv",
-         "/etag.mkv", "/missing.mkv", "/duplicates.mkv", "/modified.mkv", "/compact.mkv",
-         "/plain.mkv", "/appeared.mkv"]
+probe_paths = ["/movie.mkv", "/cancel.mkv", "/slow.mkv", "/changed.mkv", "/limited.mkv",
+               "/etag.mkv", "/missing.mkv", "/duplicates.mkv", "/modified.mkv", "/compact.mkv",
+               "/plain.mkv", "/appeared.mkv"]
+primary_paths = probe_paths + ["/ambiguous.mkv"]
 probes, primary, failures = [], [], []
 with tempfile.TemporaryDirectory() as work:
     root = Path(work)
@@ -121,8 +122,8 @@ with tempfile.TemporaryDirectory() as work:
     if code:
         sys.exit(code)
     assert not failures, failures
-    assert Counter(probes) == Counter(paths), probes
-    assert Counter(primary) == Counter(paths + ["/ambiguous.mkv"]), primary
+    assert Counter(probes) == Counter(probe_paths), probes
+    assert Counter(primary) == Counter(primary_paths), primary
     check_pixel("cached.txt", 1)
     check_pixel("local.txt", 2)
     check_pixel("remote.txt", 2)
