@@ -17,6 +17,14 @@ await writeFile(log, '');
 const userId = '1'.repeat(32), movieId = '2'.repeat(32), playSessionId = '3'.repeat(32);
 const token = 'tv-fixture-token', title = 'Network television';
 const collection = { Id: 'ce'.repeat(16), Type: 'BoxSet', Name: 'Coastlines', IsFolder: true };
+const programme = { Id: 'af'.repeat(16), Type: 'Playlist', Name: 'Matinee', IsFolder: true, Etag: 'programme-4' };
+const shorts = ['Hillside', 'Sunset'].map((Name, index) => {
+  const Id = (index ? 'd2' : 'd1').repeat(16), MediaSourceId = (index ? 'e2' : 'e1').repeat(16);
+  return { Id, Name, MediaSourceId, Type: 'Movie', RunTimeTicks: 600_000_000,
+    MediaSources: [{ Id: MediaSourceId, Container: 'mkv', SupportsDirectPlay: true, RunTimeTicks: 600_000_000,
+      MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'ffv1' }, { Type: 'Audio', Index: 1, Codec: 'flac' }] }],
+    UserData: { Played: false, PlaybackPositionTicks: index ? 320_000_000 : 0 } };
+});
 let collected = false;
 const books = await readerFixture(join(media, 'books'), userId, token);
 const artist = { Id: '4'.repeat(32), Type: 'MusicArtist', Name: 'Studio Quartet' };
@@ -46,6 +54,7 @@ assert.ok(segments.length >= 3 && !segments.at(-1).includes('#EXT-X-ENDLIST'));
 const liveSession = 'studio-live', lease = 'studio-tuner';
 const sessions = new Map([
   [movieId, { id: playSessionId, source: movieId, name: title }],
+  ...shorts.map(short => [short.Id, { id: '', source: short.MediaSourceId, name: short.Name }]),
   ...[...tracks, spoken].map(track => [track.Id, { id: 'music-' + track.Id, source: track.Id, name: track.Name }]),
   [channel.Id, { id: liveSession, source: 'studio-source', name: channel.Name }],
   [recording.Id, { id: '', source: recordedEdition, name: recording.Name }],
@@ -112,10 +121,13 @@ const server = createServer(async (req, res) => {
   }
   const song = /^Audio\/([0-9a-f]{32})\/stream$/.exec(path)?.[1];
   const replay = path === `Videos/${recording.Id}/stream`;
-  if (path === `Videos/${movieId}/stream` || replay || audio.has(song)) {
+  const clip = shorts.find(row => path === 'Videos/' + row.Id + '/stream');
+  if (path === `Videos/${movieId}/stream` || replay || clip || audio.has(song)) {
     if (query.get('ApiKey') !== token) return json(401, {});
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(405, {});
-    if (!song && !replay && movieRevision === 1) return json(403, { Message: 'Private fixture reason' });
+    if (!song && !replay && !clip && movieRevision === 1) return json(403, { Message: 'Private fixture reason' });
+    if (clip && (query.get('Static') !== 'true' || query.get('MediaSourceId') !== clip.MediaSourceId ||
+        query.get('PlaySessionId') !== sessions.get(clip.Id).id)) return json(400, {});
     if (replay && (query.get('Static') !== 'true' || query.get('MediaSourceId') !== recordedEdition ||
         query.get('PlaySessionId') !== sessions.get(recording.Id).id)) return json(400, {});
     if (song && (query.get('Static') !== 'true' || query.get('MediaSourceId') !== song ||
@@ -126,7 +138,7 @@ const server = createServer(async (req, res) => {
     const end = range?.[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
     if (start > end) return res.writeHead(416, { 'Content-Range': `bytes */${bytes.length}` }).end();
     if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${bytes.length}`);
-    record({ item: sessions.get(replay ? recording.Id : song ?? movieId).name, range: req.headers.range });
+    record({ item: sessions.get(replay ? recording.Id : song ?? clip?.Id ?? movieId).name, range: req.headers.range });
     return res.writeHead(range ? 206 : 200, { 'Content-Type': song ? 'audio/wav' : 'video/x-matroska', 'Accept-Ranges': 'bytes',
       'Content-Length': end + 1 - start, 'X-Stream-Strip-Mode': 'server' }).end(req.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
   }
@@ -167,6 +179,23 @@ const server = createServer(async (req, res) => {
     Policy: { EnableLiveTvAccess: true, EnableLiveTvManagement: true, EnableCollectionManagement: true },
   });
   if (path === 'Users/' + userId + '/Items/' + collection.Id) return json(200, collection);
+  if (path === 'Users/' + userId + '/Items/' + programme.Id) return json(200, programme);
+  if (path === 'Playlists/' + programme.Id + '/Users/' + userId) return json(200, { UserId: userId, CanEdit: false });
+  if (path === 'Playlists/' + programme.Id + '/Items') {
+    record({ offset: Number(query.get('StartIndex')) });
+    return list(shorts.map(short => ({ ...short, PlaylistItemId: short.Id })));
+  }
+  for (const short of shorts) {
+    if (path === 'Users/' + userId + '/Items/' + short.Id) { record({ item: short.Name }); return json(200, short); }
+    if (path === 'Items/' + short.Id + '/PlaybackInfo') {
+      if (!body?.EnableDirectPlay || body.MediaSourceId !== short.MediaSourceId) return json(400, {});
+      const session = sessions.get(short.Id);
+      if (session.id) return json(409, {});
+      session.id = (short === shorts[0] ? 'a1' : 'a2').repeat(16);
+      record({ item: short.Name, session: session.id, position: body.StartTimeTicks, source: body.MediaSourceId });
+      return json(200, { PlaySessionId: session.id, MediaSources: short.MediaSources });
+    }
+  }
   if (path === 'Collections/' + collection.Id + '/Items') {
     if (query.get('Ids') !== movieId || query.has('EntryIds') || req.method !== (collected ? 'DELETE' : 'POST')) return json(400, {});
     collected = !collected;
@@ -189,6 +218,7 @@ const server = createServer(async (req, res) => {
       : query.get('StudioIds') === movie.Studios[0].Id ? 'studio' : undefined;
     record({ type, filter });
     if (type === 'BoxSet') return list([collection]);
+    if (type === 'Playlist') return list([programme]);
     if (query.get('ParentId') === collection.Id) return list(collected ? [movie] : []);
     if (filter) {
       if (type === 'Movie') return list([movie]);

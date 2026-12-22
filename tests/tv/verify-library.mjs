@@ -85,6 +85,22 @@ assert.ok(requests.indexOf(browse.at(-1)) > requests.indexOf(original.at(-1)), '
 assert.ok(requests.some(r => r.item === 'Network television' && r.method === 'GET' && r.range), 'libmpv must perform a ranged movie read');
 assert.ok(movie[0].position >= 310_000_000 && movie.at(-1).position >= movie[0].position, JSON.stringify(movie));
 
+const opening = session('Hillside'), closing = session('Sunset');
+const programme = requests.filter(r => r.path === 'Playlists/' + 'af'.repeat(16) + '/Items');
+assert.deepEqual(programme.map(r => r.offset), [0, 0], 'Recheck the read-only playlist when starting playback');
+const prepared = requests.filter(r => r.path.endsWith('/PlaybackInfo') && ['Hillside', 'Sunset'].includes(r.item));
+assert.deepEqual(prepared.map(r => [r.item, r.source, r.position]), [
+  ['Hillside', 'e1'.repeat(16), 0], ['Sunset', 'e2'.repeat(16), 320_000_000],
+]);
+assert.deepEqual([opening[0].session, closing[0].session], ['a1'.repeat(16), 'a2'.repeat(16)]);
+assert.ok(requests.indexOf(programme[1]) < requests.indexOf(prepared[0]));
+assert.ok(requests.indexOf(opening.at(-1)) < requests.indexOf(prepared[1]));
+assert.ok(requests.indexOf(prepared[1]) < requests.indexOf(closing[0]));
+assert.ok(opening.at(-1).position < 240_000_000 && closing[0].position >= 310_000_000);
+for (const item of ['Hillside', 'Sunset']) {
+  assert.ok(requests.some(r => r.method === 'GET' && r.path.startsWith('Videos/') && r.item === item && r.range));
+}
+
 assert.ok(requests.some(r => r.path === 'Artists'));
 for (const type of ['MusicAlbum', 'Audio', 'AudioBook']) assert.ok(requests.some(r => r.type === type), type);
 const audioReads = requests.filter(r => r.method === 'GET' && r.path.startsWith('Audio/') && !r.status);

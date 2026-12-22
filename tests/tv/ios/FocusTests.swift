@@ -232,6 +232,20 @@ final class FocusTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No items in this collection are visible."].waitForExistence(timeout: 10), app.debugDescription)
         app.terminate()
         openLibrary()
+        selectButton("Library")
+        selectButton("Your playlists")
+        selectButton("Matinee")
+        selectButton("Play from here · 1 · Hillside")
+        XCTAssertTrue(focused("Pause").waitForExistence(timeout: 15), app.debugDescription)
+        _ = try pixel([0, 255, 0], name: "Playlist opening")
+        selectButton("Next video in playlist")
+        _ = try pixel([255, 0, 254], name: "Playlist resume")
+        XCTAssertTrue(focused("Pause").waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.buttons["Next video in playlist"].exists)
+        remote.press(.menu)
+        XCTAssertTrue(app.buttons["Add to collection"].waitForExistence(timeout: 10), app.debugDescription)
+        app.terminate()
+        openLibrary()
     }
 
     @MainActor
