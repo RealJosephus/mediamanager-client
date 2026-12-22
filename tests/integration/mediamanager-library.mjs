@@ -17,7 +17,7 @@ import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
-import { verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
+import { verifyFolderClassification, verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyVersions } from './video-versions.mjs';
 import { verifyAccountCopy } from './account-copy.mjs';
 import { verifyShelfEditing } from './books.mjs';
@@ -1331,7 +1331,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
             assert.equal(init.method, 'DELETE');
             assert.match(new Headers(init.headers).get('if-match'), /^"[0-9a-f]{64}"$/);
           }
-          if (new URL(input).pathname === '/Items/RemoteSearch/Apply/' + mkv.id) {
+          if (new URL(input).pathname === '/Items/RemoteSearch/Apply/' + mkv.id || new URL(input).pathname === target + '/ContentType') {
             assert.equal(init.method, 'POST');
             assert.match(new Headers(init.headers).get('if-match'), /^"[0-9a-f]{64}"$/);
           }
@@ -1387,6 +1387,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
             return response.json();
           } });
       });
+      await child.test('change and remove a reviewed folder type through the movie editor', () =>
+        verifyFolderClassification(manager, movie.id, (path, method) => fetch(address + '/' + path, {
+          method, headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
+        })));
       await child.test('edit photo and album captions without touching the camera original', () =>
         verifyPhotoEditing(manager, photos, path => fetch(address + '/' + path, {
           headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },

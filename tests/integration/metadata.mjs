@@ -4,6 +4,41 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 
+export async function verifyFolderClassification(account, id, request) {
+  const path = 'Items/' + id;
+  const read = async () => {
+    const reply = await request(path + '/MetadataEditor', 'GET');
+    assert.equal(reply.status, 200);
+    return reply.json();
+  };
+  const set = async type => {
+    const reply = await request(path + '/ContentType?' + new URLSearchParams({ ContentType: type }), 'POST');
+    assert.equal(reply.status, 204);
+  };
+  const current = async () => (await read()).ContentType ?? '';
+  assert.equal(await current(), '');
+  // The movies library has a fixed root type. The server offers the override
+  // controls on that path only while an explicit classification exists.
+  await set('tvshows');
+  try {
+    for (const [before, after] of [['tvshows', 'movies'], ['movies', '']]) {
+      assert.equal(await current(), before);
+      const state = await account.loadAdminState('metadata:' + id, 'form');
+      assert.ok(validateUiSchema(state.schema).valid);
+      assert.equal(state.values.folderType, before);
+      const field = state.schema.sections.flatMap(section => section.fields).find(row => row.id === 'folderType');
+      assert.ok(field.options.some(choice => choice.value === after));
+      const result = await account.performAdminAction('setFolderType', { folderType: after }, state.baselineSnapshot);
+      assert.equal(result.outcome, 'completed');
+      assert.equal(await current(), after);
+    }
+    const restored = await account.loadAdminState('metadata:' + id, 'form');
+    assert.equal(restored.values.folderType ?? '', '');
+  } finally {
+    if (await current()) await set('');
+  }
+}
+
 export async function verifyIdentification(t, account, id, server) {
   const page = 'metadata:identify:' + id;
   const main = await account.loadAdminState('metadata:' + id, 'form');

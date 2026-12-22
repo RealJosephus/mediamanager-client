@@ -5,6 +5,7 @@ import { metadataPage, validMetadataId } from './metadata-page.mjs';
 import { readInt64Field, writeInt64Field } from './media-browser-configuration.mjs';
 import { metadataForm } from './metadata-form.mjs';
 import { metadataRefresh } from './metadata-refresh.mjs';
+import { folderContentType } from './metadata-content-type.mjs';
 import { imageEditor } from './metadata-images.mjs';
 import { subtitleEditor } from './metadata-subtitles.mjs';
 import { lyricEditor } from './metadata-lyrics.mjs';
@@ -64,22 +65,24 @@ export function metadataEditor(tr, request, options) {
     // both reads belong to the same snapshot before exposing any inputs.
     if (review) await (await review.write(path, { method: 'GET' })).arrayBuffer();
     const profile = { linked, lockIds: options.metadataLockIds, originalLanguage: !linked && (!!review || atLeast(version, '12.0')),
-      protectPhotos: !review && (item.Type === 'Photo' || item.Type === 'PhotoAlbum'),
+      protectPhotos: !review && ['Photo', 'PhotoAlbum', 'Folder'].includes(item.Type),
       requireLists: !linked && !review && !atLeast(version, '12.0'),
       previews: ['Video', 'Movie', 'Series', 'Season', 'Episode', 'MusicVideo', 'Trailer', 'BoxSet'].includes(item.Type)
         && (!!review || atLeast(version, linked ? '4.9.1.1' : '10.10.2')),
       dateLocks: linked && atLeast(version, '4.11.0.25') };
     const form = metadataForm(tr, item, info, profile);
+    const folder = linked ? undefined : folderContentType(tr, page, item, info);
+    if (folder) form.schema.sections.push(folder.section);
     const refresh = metadataRefresh(tr, page, item.Name, profile, item.LockData === true);
     form.schema.sections.push(refresh.section);
     /** @type {AdminState} */
-    const state = { schema: form.schema, values: { ...form.values, ...refresh.values }, editableFields: form.editableFields,
+    const state = { schema: form.schema, values: { ...form.values, ...folder?.values, ...refresh.values }, editableFields: form.editableFields,
       pages: [images.link(id), ...subtitles.links(item), ...(lyrics?.links(item) ?? []), ...(identify?.links(item) ?? []),
         ...(versions?.links(item) ?? [])],
-      actionDraftKeys: refresh.actionDraftKeys,
+      actionDraftKeys: { ...refresh.actionDraftKeys, ...folder?.actionDraftKeys },
       baselineSnapshot: { page, type: item.Type, profile, fields: form.baseline,
-        tag: review?.revisionTag ?? item.Etag ?? item.ETag } };
-    return { state, target, review, form, refresh };
+        folder: folder?.signature, tag: review?.revisionTag ?? item.Etag ?? item.ETag } };
+    return { state, target, review, form, refresh, folder };
   }
 
   /** @param {string} page */
@@ -109,16 +112,19 @@ export function metadataEditor(tr, request, options) {
     const active = editors.find(editor => editor?.owns(page));
     if (active) return active.act(id, values, baseline);
     if (submitted.has(baseline)) throw new Error('configuration-changed');
-    const { state, target, review, refresh } = await open(page);
-    const query = refresh.query(id, values);
+    const { state, target, review, refresh, folder } = await open(page);
+    const changeType = id === 'setFolderType';
+    if (changeType && !baseline.folder) throw new Error('forbidden');
     // A provider can affect every field. Unlike a partial edit this requires
     // the whole reviewed item to still match, even for an image-only change.
     if (JSON.stringify(baseline) !== JSON.stringify(state.baselineSnapshot)) throw new Error('configuration-changed');
+    const route = changeType && folder ? '/ContentType?' + folder.query(values) : '/Refresh?' + refresh.query(id, values);
     await authorize();
     if (submitted.has(baseline)) throw new Error('configuration-changed');
     submitted.add(baseline);
-    await (review?.write ?? request)(target + '/Refresh?' + query, { method: 'POST' });
-    return { outcome: 'completed', message: tr('Refresh queued. Reload the item after the server finishes.') };
+    await (review?.write ?? request)(target + route, { method: 'POST' });
+    return { outcome: 'completed', message: changeType ? tr('Folder type saved. Scan the library to apply it.')
+      : tr('Refresh queued. Reload the item after the server finishes.') };
   }
 
   /** @param {AdminState['baselineSnapshot']} baseline @param {string} field */

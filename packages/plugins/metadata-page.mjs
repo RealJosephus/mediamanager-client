@@ -5,7 +5,7 @@ import subtitleLabels from './subtitle-labels.mjs';
 import lyricLabels from './lyric-labels.mjs';
 
 const editable = new Set(['Movie', 'Series', 'Season', 'Episode', 'MusicVideo', 'Video', 'Trailer', 'BoxSet',
-  'MusicAlbum', 'MusicArtist', 'Audio', 'AudioBook', 'Book', 'Person', 'Photo', 'PhotoAlbum', 'Studio', 'Genre', 'MusicGenre']);
+  'MusicAlbum', 'MusicArtist', 'Audio', 'AudioBook', 'Book', 'Person', 'Photo', 'PhotoAlbum', 'Folder', 'Studio', 'Genre', 'MusicGenre']);
 const videos = new Set(['Movie', 'Episode', 'MusicVideo', 'Video', 'Trailer']);
 export const subtitlePrefix = 'metadata:subtitles:';
 export const lyricPrefix = 'metadata:lyrics:';

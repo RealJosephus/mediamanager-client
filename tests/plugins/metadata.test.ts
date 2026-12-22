@@ -21,6 +21,8 @@ function source(ids?: Readonly<Record<string, number>>, version?: string, linked
   };
   let elevated = true, tag = '"one"', malformed = false;
   const posts: string[] = [];
+  const content: { ContentType?: string; ContentTypeOptions?: { Name: string; Value: string }[] } = {};
+  const classifications: string[] = [];
   const refreshes: Array<Record<string, string>> = [];
   let loseReply = false;
   const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
@@ -32,7 +34,18 @@ function source(ids?: Readonly<Record<string, number>>, version?: string, linked
     const match = new Headers(init?.headers).get('if-match');
     if (path === 'Items/' + id + '/MetadataEditor') {
       if (match && match !== tag) throw Object.assign(new Error('request'), { status: 412 });
-      return Response.json(info, { headers: malformed ? {} : { ETag: tag } });
+      return Response.json({ ...info, ...content }, { headers: malformed ? {} : { ETag: tag } });
+    }
+    if (path.startsWith('Items/' + id + '/ContentType?')) {
+      assert.equal(init?.method, 'POST');
+      assert.equal(match, version ? null : tag);
+      assert.equal(init?.body, undefined);
+      const params = new URLSearchParams(path.split('?')[1]);
+      assert.deepEqual([...params.keys()], ['ContentType']);
+      content.ContentType = params.get('ContentType')!;
+      classifications.push(content.ContentType);
+      tag = '"folder-' + classifications.length + '"';
+      return new Response(null, { status: 204 });
     }
     if (path.startsWith('Items/' + id + '/Refresh?')) {
       assert.equal(init?.method, 'POST');
@@ -53,12 +66,74 @@ function source(ids?: Readonly<Record<string, number>>, version?: string, linked
     currentUser: user, metadataFormat: linked ? 'linked' : 'item', metadataLockIds: ids,
     reviewConfiguration: version ? undefined : configurationEditor(request),
   });
-  return { ...editor, posts, values, refreshes, lose() { loseReply = true; },
+  return { ...editor, posts, values, refreshes, content, classifications, lose() { loseReply = true; },
     revoke() { elevated = false; }, change() { tag = '"two"'; }, hideTag() { malformed = true; } };
 }
 
+const types = [{ Name: 'Inherit', Value: '' }, { Name: 'Movies', Value: 'movies' }, { Name: 'Shows', Value: 'tvshows' }];
+
+test('a folder classification is a separate, reviewed change and can return to inheritance', async () => {
+  for (const version of [undefined, '10.9.11', '10.11.11', '12.4']) {
+    const editor = source(undefined, version);
+    Object.assign(editor.values, { Type: 'Folder', IsFolder: true });
+    editor.content.ContentTypeOptions = types;
+    const state = await editor.loadAdminState(page, 'form', 'es-ES');
+    assert.ok(validateUiSchema(state.schema).valid);
+    const section = state.schema.sections.find(group => group.id === 'classification');
+    assert.equal(section?.title, 'Tipo de contenido de la carpeta');
+    assert.equal(section?.fields[0]?.options?.[0]?.label, 'Heredar de la carpeta superior');
+    assert.equal(state.values.folderType, '');
+    assert.doesNotMatch(JSON.stringify(state), /private-original|secret-source/);
+    assert.ok(!state.editableFields!.includes('folderType'));
+    await assert.rejects(editor.saveAdminState({ folderType: 'movies' }, state.baselineSnapshot), /forbidden/);
+    const submit = (values: Record<string, unknown>) => editor.performAdminAction('setFolderType', values, state.baselineSnapshot);
+    for (const draft of [{}, { folderType: 'photos' }, { folderType: '' }, { folderType: 'movies', title: 'Ignored' }]) {
+      await assert.rejects(submit(draft), /invalid-setting/);
+    }
+    assert.equal((await submit({ folderType: 'tvshows' })).outcome, 'completed');
+    await assert.rejects(submit({ folderType: 'movies' }), /configuration-changed/);
+    const next = await editor.loadAdminState(page);
+    assert.equal(next.values.folderType, 'tvshows');
+    await editor.performAdminAction('setFolderType', { folderType: '' }, next.baselineSnapshot);
+    assert.deepEqual(editor.classifications, ['tvshows', '']);
+    assert.deepEqual(editor.posts, []);
+    assert.deepEqual(editor.refreshes, []);
+  }
+});
+
+test('folder changes recheck the directory, permission, current override and supported choices', async () => {
+  const editor = source();
+  editor.content.ContentTypeOptions = types;
+  const state = await editor.loadAdminState(page);
+  const submit = () => editor.performAdminAction('setFolderType', { folderType: 'movies' }, state.baselineSnapshot);
+  editor.values.Path = 'renamed';
+  await assert.rejects(submit(), /configuration-changed/);
+  editor.values.Path = 'private-original';
+  editor.content.ContentType = 'tvshows';
+  await assert.rejects(submit(), /configuration-changed/);
+  delete editor.content.ContentType;
+  editor.content.ContentTypeOptions = types.slice(0, 1);
+  await assert.rejects(submit(), /configuration-changed/);
+  editor.content.ContentTypeOptions = types;
+  editor.change();
+  await assert.rejects(submit(), /configuration-changed/);
+  editor.revoke();
+  await assert.rejects(submit(), /forbidden/);
+  assert.deepEqual(editor.classifications, []);
+  for (const variant of ['unavailable', 'virtual', 'emby', 'missing-path']) {
+    const limited = variant === 'emby' ? source(undefined, '4.9.1.1', true) : source();
+    if (variant !== 'unavailable') limited.content.ContentTypeOptions = types;
+    if (variant === 'virtual') limited.values.IsVirtualItem = true;
+    if (variant === 'missing-path') delete limited.values.Path;
+    const form = await limited.loadAdminState(page);
+    assert.ok(!Object.hasOwn(form.values, 'folderType'));
+    await assert.rejects(limited.performAdminAction('setFolderType', { folderType: 'movies' }, form.baselineSnapshot), /forbidden/);
+    assert.deepEqual(limited.classifications, []);
+  }
+});
+
 test('recursive upstream refreshes cannot replace the original images in a photo library', async () => {
-  for (const linked of [true, false]) for (const type of ['Photo', 'PhotoAlbum']) {
+  for (const linked of [true, false]) for (const type of ['Photo', 'PhotoAlbum', 'Folder']) {
     const editor = source(undefined, linked ? '4.9.1.0' : '10.11.11', linked);
     editor.values.Type = type;
     const state = await editor.loadAdminState(page);

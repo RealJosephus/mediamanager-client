@@ -3407,7 +3407,21 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
       if (req.headers['if-match'] && req.headers['if-match'] !== current) return res.writeHead(412).end();
       res.setHeader('ETag', current);
       const Cultures = editor.subtitles ? [{ DisplayName: 'English', ThreeLetterISOLanguageName: 'eng' }] : [];
-      return json({ ExternalIdInfos: [{ Key: 'Imdb', Name: 'IMDb' }], Countries: [], Cultures, ParentalRatingOptions: [] });
+      return json({ ExternalIdInfos: [{ Key: 'Imdb', Name: 'IMDb' }], Countries: [], Cultures, ParentalRatingOptions: [],
+        ...editor.classification && { ContentType: editor.classification.current, ContentTypeOptions: [
+          { Name: 'Inherit', Value: '' }, { Name: 'Movies', Value: 'movies' }, { Name: 'Shows', Value: 'tvshows' },
+        ] } });
+    }
+    if (editor?.classification && req.method === 'POST' && path === '/Items/' + film.Id + '/ContentType') {
+      if (!editor.allowed) return res.writeHead(403).end();
+      const tag = req.headers['if-match'];
+      if (tag !== '"edit-' + version + '"') return res.writeHead(412).end();
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      editor.classification.writes.push({ tag, raw, query: [...url.searchParams] });
+      editor.classification.current = url.searchParams.get('ContentType');
+      version++;
+      return res.writeHead(204).end();
     }
     if (editor && req.method === 'POST' && path === '/Items/' + film.Id + '/Refresh') {
       if (!editor.allowed) return res.writeHead(403).end();
@@ -3610,6 +3624,53 @@ test('photo edits revalidate the paged album and its recursive parent without lo
   await album.and(page.locator(':focus')).waitFor();
   await grid.getByRole('button', { name: 'Harbor at dawn' }).waitFor();
   assert.deepEqual(editor.gallery.at(-1), [null, 0]);
+});
+
+test('a narrow metadata editor confirms the entire folder and preserves unrelated drafts', { timeout: 90000 }, async t => {
+  const classification = { current: '', writes: [] };
+  const { page, button, film } = await openSearchCatalog(t, { editor: { allowed: true, classification } });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
+  const search = page.getByRole('searchbox');
+  await search.fill('Avery');
+  await search.press('Enter');
+  await page.locator('.catalog-grid:visible article[data-kind=movie] .card-actions').click();
+  await button('Edit metadata').click();
+  const panel = page.locator('.admin-panel'), dialog = page.getByRole('alertdialog');
+  const title = panel.getByLabel('Title', { exact: true });
+  await title.fill('Harbor draft');
+  const section = async name => {
+    await panel.locator('.admin-picker button').click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+  await section('Folder content type');
+  const apply = panel.getByRole('button', { name: 'Apply folder type', exact: true });
+  assert.ok(await apply.isDisabled());
+  const inherit = button('Content type Inherit from parent'), movies = button('Content type Movies');
+  await inherit.click();
+  await page.getByRole('option', { name: 'Movies', exact: true }).click();
+  await checkAdminWidth(panel);
+  await apply.click();
+  await dialog.getByText(/This affects every item in that folder/).waitFor();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  assert.deepEqual(classification.writes, []);
+  const commit = async () => {
+    await apply.click();
+    await dialog.getByRole('button', { name: 'Apply folder type' }).click();
+    await panel.getByText('Folder type saved. Scan the library to apply it.', { exact: true }).waitFor();
+  };
+  await commit();
+  await movies.click();
+  await page.getByRole('option', { name: 'Inherit from parent', exact: true }).click();
+  await commit();
+  await inherit.waitFor();
+  await section('Title and description');
+  assert.equal(await title.inputValue(), 'Harbor draft');
+  assert.equal(film.Name, 'Harbor');
+  assert.deepEqual(classification.writes, [
+    { tag: '"edit-1"', raw: '', query: [['ContentType', 'movies']] },
+    { tag: '"edit-2"', raw: '', query: [['ContentType', '']] },
+  ]);
 });
 
 test('a narrow image editor only sends the file after the decoded preview is confirmed', { timeout: 90000 }, async t => {

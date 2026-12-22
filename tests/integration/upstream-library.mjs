@@ -19,7 +19,7 @@ import { verifyUpstreamBooks } from './upstream-books.mjs';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
-import { verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
+import { verifyFolderClassification, verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyVersions } from './video-versions.mjs';
 import { verifyAccountCopy } from './account-copy.mjs';
 import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
@@ -543,6 +543,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
     });
     await child.test('the official server supplies external identity fields and accepts the scoped movie search', scenario =>
       verifyIdentification(scenario, account, indexed.Id));
+    if (kind === 'jellyfin') await child.test('change and remove a folder type through the movie editor', () =>
+      verifyFolderClassification(account, indexed.Id, admin));
     await child.test('edit photo and album captions without touching the camera original', () =>
       verifyPhotoEditing(account, photos, admin));
     await child.test('edit and restore a movie, its external identity, locks and people', scenario =>
