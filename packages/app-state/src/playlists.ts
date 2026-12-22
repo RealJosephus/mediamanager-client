@@ -5,8 +5,10 @@ import { appendEntries, checkNextPage, type AccountHome, type CatalogCard, type 
 import { formatPlaybackTime, message } from '@mediamanager/i18n';
 import { mediaHeading } from './video.ts';
 import type { createLibraryHub, LibraryMovie } from './library.ts';
+import type { PlaylistEditorClient, PlaylistEditorProps } from './playlist-settings.ts';
+export { usePlaylistEditor, type PlaylistEditorProps } from './playlist-settings.ts';
 
-type Client = Pick<ReturnType<typeof createLibraryHub>, 'playlistDirectory' | 'collectionDirectory' | 'mediaList' | 'editPlaylist' | 'editCollection' | 'photo'>;
+type Client = PlaylistEditorClient & Pick<ReturnType<typeof createLibraryHub>, 'playlistDirectory' | 'collectionDirectory' | 'mediaList' | 'editPlaylist' | 'editCollection' | 'photo'>;
 type ListEdit = { collection: true; change: SourceCollectionEdit } | { collection: false; change: SourcePlaylistEdit };
 export type AddToPlaylist = (slot: string, ids: string[], title: string) => void;
 export type ListRoute = { slot: string; collection?: boolean; id?: string; title?: string; itemIds?: string[]; selected?: number; selectedId?: string };
@@ -145,6 +147,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   const [list, set] = useState<SourceMediaList>();
   const [name, rename] = useState(''), [removing, confirm] = useState<SourceListMember>();
   const [creating, setCreating] = useState(false);
+  const [editing, editSettings] = useState<string>(), [updated, savedSettings] = useState<string>();
   const [onlineMetadata, setOnlineMetadata] = useState(false);
   const collection = list ? list.kind === 'collection' : route.collection === true;
   const [failed, fail] = useState(''), [reading, pending] = useState<number | undefined>(0), [saving, save] = useState(false);
@@ -158,6 +161,21 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   // Reading another page need not prevent opening a row. Writes still wait for the full read.
   const selectDisabled = busy || saving || loading && (!reading || !!itemIds);
   const next = id ? list?.next : directory?.next;
+  const editorKey = id && list?.id === id && list.kind === 'playlist' && list.editable && list.canEditSettings
+    ? JSON.stringify([slot, revision, id]) : undefined;
+  const openSettings = editorKey ? () => {
+    if (!disabled) { savedSettings(undefined); editSettings(editorKey); }
+  } : undefined;
+  const editor: PlaylistEditorProps | undefined = id && editorKey && editing === editorKey ? {
+    client, slot, revision, id,
+    close(outcome) {
+      editSettings(undefined);
+      if (outcome === 'cancel') return;
+      if (outcome === 'saved') savedSettings(editorKey);
+      navigation.changed();
+      void load(0, focus);
+    },
+  } : undefined;
   async function load(offset = 0, target?: number, playlist?: string, retrying = false) {
     const serial = ++generation.current;
     retryAt.current = { index: target, playlist };
@@ -203,6 +221,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
     } finally { if (serial === generation.current) pending(undefined); }
   }
   useEffect(() => {
+    editSettings(undefined); savedSettings(undefined);
     void load(0, selected, route.selectedId);
     return () => { ++generation.current; };
   }, [client, slot, revision, id, route.collection]);
@@ -342,6 +361,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
     ? { label: message('catalog:collectionMetadata'), checked: onlineMetadata, onChange: setOnlineMetadata } : undefined;
   const showForm = !!itemIds && !!directory && (creating || !directory.entries.length);
   return { photo, feed, closePhoto, directory: creating ? undefined : directory, list, saving, saved, name, rename, disabled, loading,
+    editor, openSettings, settingsSaved: !!editorKey && updated === editorKey && !failed && !loading,
     collection, metadataToggle, createLabel, nameLabel, savedLabel, removeLabel, confirmRemoval, emptyLabel,
     title, creating, showForm, beginCreate: () => { fail(''); setCreating(true); }, next: creating || error ? undefined : next,
     error, focus, back, removing, confirm, create, choose, unavailable, selectDisabled, retryPage, retry, canPlayVideo, playVideo,

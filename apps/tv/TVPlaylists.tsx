@@ -3,6 +3,8 @@ import { listMemberCaption, useMediaList, type ListProps } from '@mediamanager/a
 import { useMessages } from '@mediamanager/i18n/react';
 import { mediaHeading } from '@mediamanager/app-state/video';
 import { FlashList } from '@shopify/flash-list';
+import { useRef } from 'react';
+import { TVPlaylistSettings } from './TVPlaylistSettings';
 import { Text } from './LocalizedText';
 import { Pressable, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
@@ -13,6 +15,7 @@ import { styles, TVCardArtwork } from './TVCard';
 export function TVPlaylists(props: ListProps) {
   const { route, account, problem } = props, t = useMessages();
   const state = useMediaList(props);
+  const editorBack = useRef<() => void>(null);
   const { list, directory, removing, disabled, saved, error, loading } = state;
   const footer = <View className="gap-3 p-3">
     {state.saving && !loading && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
@@ -24,11 +27,11 @@ export function TVPlaylists(props: ListProps) {
   const selected = error ? -1 : directory && state.focus != null ? Math.min(state.focus, directory.entries.length - 1)
     : list?.entries.findIndex(row => row.index === state.focus) ?? -1;
   if (state.feed && state.photo) return <TVPhotoLightbox feed={state.feed} first={state.photo} close={state.closePhoto} />;
-  return <Modal onRequestClose={state.back} transparent>
+  return <Modal onRequestClose={state.editor ? () => editorBack.current?.() : state.back} transparent>
     <View className="flex-1 items-center justify-center bg-black/70">
       <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
         style={[styles.modal, { width: '90%', height: '90%' }]}>
-        {removing ? <View className="gap-6 justify-center flex-1">
+        {state.editor ? <TVPlaylistSettings {...state.editor} back={editorBack} /> : removing ? <View className="gap-6 justify-center flex-1">
           <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{mediaHeading(removing.card).text}</Text>
           <Text className="text-ink text-xl">{state.confirmRemoval}</Text>
           <View className="flex-row gap-4">
@@ -41,6 +44,8 @@ export function TVPlaylists(props: ListProps) {
               <Text accessibilityRole="header" className="text-ink text-3xl font-semibold" numberOfLines={2}>{state.title}</Text>
               <Text className="text-secondary text-lg">{[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')}</Text>
             </View>
+            {state.openSettings && <Action icon="settings" label={t('catalog:playlistSettings')}
+              disabled={disabled} press={state.openSettings} />}
           </View>
           {saved ? <Text accessibilityLiveRegion="polite" className="text-ink text-xl">
             {state.savedLabel}{saved.title && '\n' + saved.title}
@@ -48,6 +53,7 @@ export function TVPlaylists(props: ListProps) {
             list ? <FlashList key={list.id} data={list.entries} keyExtractor={row => String(row.index)}
               initialScrollIndex={selected < 0 ? undefined : selected}
               ListHeaderComponent={<View className="gap-3">
+                {state.settingsSaved && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{t('catalog:playlistUpdated')}</Text>}
                 {!!list.overview && <Text className="text-secondary text-lg">{list.overview}</Text>}
                 {list.kind === 'playlist' && !list.editable && <Text className="text-secondary text-lg">{t('catalog:readOnlyList')}</Text>}
                 {list.total != null && list.total > 0 && <Text className="text-secondary text-lg">{catalogCount(list.entries.length, t, list.total)}</Text>}

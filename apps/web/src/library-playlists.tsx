@@ -17,6 +17,8 @@ import { EmptyState, PageFooter } from './empty-state';
 import { usePageAction } from './library-search';
 import { CatalogEmptyState } from './catalog-card';
 import { ListItemTools, useListReorder } from './list-reorder';
+import { IconButton } from './library-heading';
+import { PlaylistSettings } from './playlist-settings';
 
 export function LibraryPlaylists(props: ListProps) {
   const { route, account, problem } = props, t = useMessages();
@@ -63,7 +65,9 @@ export function LibraryPlaylists(props: ListProps) {
     </ListItemTools>;
   }
   const subtitle = [account.slot.serverName, account.slot.username].filter(Boolean).join(' · ');
-  return <Modal title={state.title} navigation={{ icon: 'back', subtitle, ref: header, disabled: state.saving }}
+  return <Modal title={state.title} navigation={{ icon: 'back', subtitle, ref: header, disabled: state.saving,
+    actions: state.openSettings && <IconButton icon="settings" label={t('catalog:playlistSettings')}
+      disabled={disabled} onClick={state.openSettings} /> }}
     className={route.id ? 'media-list media-list-detail' : 'media-list'} onCancel={state.back}
     dismissOnBackdrop={!state.saving && (!!saved || !state.showForm || !state.name.trim())}>
     <div ref={root}>
@@ -91,6 +95,7 @@ export function LibraryPlaylists(props: ListProps) {
           (state.collection ? <EmptyState icon="layers" title={t('catalog:noCollections')} />
             : <CatalogEmptyState tab="playlists" canEdit={account.model.playlists} />)}
         {list && <>
+          {state.settingsSaved && <p role="status">{t('catalog:playlistUpdated')}</p>}
           {list.overview && <p dir="auto">{list.overview}</p>}
           {list.kind === 'playlist' && !list.editable && <p>{t('catalog:readOnlyList')}</p>}
           {list.total != null && list.total > 0 && <p>{catalogCount(list.entries.length, t, list.total)}</p>}
@@ -127,6 +132,7 @@ export function LibraryPlaylists(props: ListProps) {
           }} />
       </>}
     </div>
+    {state.editor && <PlaylistSettings {...state.editor} />}
     {removing && <Confirmation title={state.removeLabel} onCancel={state.back}
       action={{ label: t('catalog:playlistRemove'), danger: true, run: state.remove }}>
       <p dir="auto">{mediaHeading(removing.card).text}</p><p>{state.confirmRemoval}</p>

@@ -1,5 +1,18 @@
 .modal.media-list { overflow-wrap: anywhere; }
 .modal.media-list-detail { width: min(800px, 92vw); }
+.modal.playlist-settings { width: min(560px, 92vw); overflow-wrap: anywhere; }
+.playlist-editor, .playlist-editor section {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-md); font-size: 14px;
+}
+.playlist-editor :is(h3, p) { margin: 0; }
+.playlist-editor section { border-block-start: 1px solid var(--mm-hairline); padding-block-start: var(--mm-space-lg); }
+.playlist-editor section > p { color: var(--mm-ink-secondary); }
+.playlist-recipient { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 46%); align-items: center; gap: var(--mm-space-sm); }
+.playlist-recipient[data-changed] > bdi { font-weight: 650; }
+.playlist-recipient .choice-menu { min-width: 0; }
+@media (max-width: 420px) {
+  .playlist-recipient { grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-xs); }
+}
 .modal.media-list .library-page-title > h2 {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
 }

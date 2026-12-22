@@ -6335,11 +6335,14 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   const other = { Id: '6'.repeat(32), Name: 'Another film', Type: 'Movie' };
   const favorites = [feature, other];
   const items = [], writes = [];
+  const guest = '8'.repeat(32), former = '9'.repeat(32), settingsWrites = [];
+  let shares = [{ UserId: former, CanEdit: false }], published = false, settingsVersion = 0, conflict = true;
   let editable = true, created = false, paged = false, denyDirectory = false;
   const pages = [], firstAppend = Promise.withResolvers();
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
-    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, if-match');
+    res.setHeader('Access-Control-Expose-Headers', 'ETag');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     const url = new URL(req.url, 'http://localhost'), path = url.pathname;
@@ -6379,7 +6382,29 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
     }
     if (path === '/Users/' + user + '/Items/' + id) return json(200, playlist);
     if (path === '/Playlists/' + id + '/Users/' + user) return json(200, { UserId: user, CanEdit: editable });
-    if (path === '/Playlists/' + id) return json(200, { ItemIds: items.map(row => row.Id) });
+    if (path === '/Users') return json(200, [{ Id: user, Name: 'Dana' }, { Id: guest, Name: 'Sofía' },
+      ...Array.from({ length: 10 }, (_, index) => ({ Id: 'b'.repeat(31) + index, Name: 'Member ' + index }))]);
+    if (path === '/Playlists/' + id + '/Users') return json(200, shares);
+    if (path === '/Playlists/' + id) {
+      const current = '"v' + settingsVersion + '"';
+      if (req.method === 'GET') {
+        res.setHeader('ETag', current);
+        return json(200, { ItemIds: items.map(row => row.Id), Shares: shares, OpenAccess: published });
+      }
+      if (!editable) return json(403, {});
+      const parts = [];
+      for await (const part of req) parts.push(part);
+      const body = JSON.parse(Buffer.concat(parts));
+      settingsWrites.push({ tag: req.headers['if-match'], body });
+      if (conflict || req.headers['if-match'] !== current) {
+        conflict = false; ++settingsVersion; return json(412, {});
+      }
+      playlist.Name = body.Name ?? playlist.Name;
+      published = body.IsPublic ?? published;
+      shares = body.Users ?? shares;
+      ++settingsVersion;
+      return res.writeHead(204).end();
+    }
     if (path === '/Playlists/' + id + '/Items' && req.method === 'GET') return json(200, {
       Items: items.map(row => ({ ...row, PlaylistItemId: row.Id })), TotalRecordCount: items.length,
     });
@@ -6518,6 +6543,60 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   assert.equal(await row(2).getByRole('button', { name: 'Move item up' }).count(), 0);
   await row(1).getByRole('button', { name: 'Move item up' }).waitFor();
   const desktop = page.viewportSize();
+  const settings = page.getByRole('dialog', { name: 'Playlist settings', exact: true });
+  const titleField = settings.getByRole('textbox', { name: 'Name', exact: true });
+  const save = () => settings.getByRole('button', { name: 'Save', exact: true }).click();
+  const review = page.getByRole('alertdialog', { name: 'Review sharing changes' });
+  await panel.getByRole('button', { name: 'Playlist settings' }).click();
+  await titleField.fill('My draft');
+  await page.keyboard.press('Escape');
+  const discard = page.getByRole('alertdialog', { name: 'Discard your changes?' });
+  await discard.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await titleField.inputValue(), 'My draft');
+  await save();
+  await settings.getByRole('alert').getByText(/playlist has changed/).waitFor();
+  assert.equal(await titleField.inputValue(), 'My draft');
+  assert.equal(await titleField.isDisabled(), true);
+  assert.deepEqual(settingsWrites, [{ tag: '"v0"', body: { Name: 'My draft' } }]);
+  await settings.getByRole('button', { name: 'Reload' }).click();
+  await discard.getByRole('button', { name: 'Reload' }).click();
+  await settings.getByRole('button', { name: /Sofía Default/ }).waitFor();
+  assert.equal(await titleField.inputValue(), 'Weekend');
+  await page.setViewportSize({ width: 360, height: 640 });
+  await titleField.fill('Friday matinee');
+  await settings.getByRole('switch', { name: 'Everyone on this server can view' }).tap();
+  const search = settings.getByRole('searchbox', { name: 'Search', exact: true });
+  await search.fill('sofia');
+  assert.equal(await settings.locator('.playlist-recipient').count(), 1);
+  await settings.getByRole('button', { name: /Sofía Default/ }).tap();
+  await page.getByRole('option', { name: 'Can edit', exact: true }).tap();
+  await search.fill('Member 4');
+  await save();
+  await review.getByText('Everyone on this server can view').waitFor();
+  await review.getByText(/Sofía .*Default .*Can edit/).waitFor();
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(settingsWrites.length, 1);
+  await save();
+  await review.getByRole('button', { name: 'Save' }).click();
+  const renamed = page.getByRole('dialog', { name: 'Friday matinee', exact: true });
+  await renamed.getByText('Playlist settings saved.').waitFor();
+  assert.deepEqual(settingsWrites[1], { tag: '"v1"', body: { Name: 'Friday matinee', IsPublic: true,
+    Users: [{ UserId: former, CanEdit: false }, { UserId: guest, CanEdit: true }] } });
+  assert.deepEqual(items.map(row => row.Id), [feature.Id, short.Id, feature.Id]);
+  await renamed.getByRole('button', { name: 'Playlist settings' }).tap();
+  await settings.getByRole('button', { name: /Sofía Can edit/ }).waitFor();
+  assert.equal(await settings.getByRole('switch').getAttribute('aria-checked'), 'true');
+  await titleField.fill('Weekend');
+  await settings.getByRole('switch').click();
+  await settings.getByRole('button', { name: /Sofía Can edit/ }).press('Enter');
+  await page.getByRole('option', { name: 'Default', exact: true }).click();
+  await save();
+  await review.getByRole('button', { name: 'Save' }).click();
+  await panel.getByText('Playlist settings saved.').waitFor();
+  assert.deepEqual(settingsWrites[2], { tag: '"v2"', body: { Name: 'Weekend', IsPublic: false,
+    Users: [{ UserId: former, CanEdit: false }] } });
+  assert.equal(settingsWrites.length, 3);
+  assert.equal(await panel.locator('[data-member]').count(), 3);
   await page.setViewportSize({ width: 390, height: 700 });
   const more = i => row(i).getByRole('button', { name: /More actions for/ });
   await more(0).waitFor();
@@ -6576,6 +6655,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   assert.ok(await panel.getByRole('alert').locator('button').evaluate(node => node.matches(':focus')));
   await panel.getByRole('button', { name: 'Reload' }).press('Enter');
   await panel.getByText('This playlist is read-only.').waitFor();
+  assert.equal(await panel.getByRole('button', { name: 'Playlist settings' }).count(), 0);
   assert.ok(await row(0).locator('.member').evaluate(node => node.matches(':focus')));
   assert.deepEqual(writes, [{ Name: 'Weekend', Ids: [feature.Id], UserId: user, IsPublic: false },
     'add-' + short.Id, 'add-' + feature.Id, 'move', 'remove-' + feature.Id]);
