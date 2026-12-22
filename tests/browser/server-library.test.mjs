@@ -125,6 +125,7 @@ async function playIndexedMovie(t, scenario) {
   const probes = [], mediaReads = [];
   const reports = [], refusedRoutes = [];
   let rejectStatus = 0;
+  let deliveryMode;
   let stall, changed, sessions = 0, withSheet = false, sheets = 0, missingSheets = 0;
   const redirects = [], atServer = [], atStorage = [];
   let denyCors = false;
@@ -156,6 +157,9 @@ async function playIndexedMovie(t, scenario) {
       const range = /^bytes=(\d+)-(\d*)$/u.exec(req.headers.range ?? '');
       const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || bytes.length - 1), bytes.length - 1);
       mediaReads.push([req.method, start, end]);
+      if (deliveryMode && url.searchParams.get('streamDelivery') === 'auto') {
+        res.setHeader('X-Stream-Strip-Mode', deliveryMode);
+      }
       if (rejectStatus && req.method === 'GET') {
         refusedRoutes.push(url.searchParams.get('streamDelivery'));
         return res.writeHead(rejectStatus, 'Private upstream reason', { 'Cache-Control': 'no-store' }).end('private response');
@@ -247,16 +251,20 @@ async function playIndexedMovie(t, scenario) {
       await stop.click();
       await start.waitFor();
     }
-    for (const [status, count] of [[429, 1], [503, 2]]) {
+    // An unadvertised server keeps the original URL. A declared mode uses
+    // the negotiated route and only the proxy mode offers a server fallback.
+    for (const [status, mode, count] of [[408, undefined, 2], [503, 'server', 2], [429, 'proxy-via-server', 1]]) {
       const before = sessions;
+      deliveryMode = mode;
       rejectStatus = status;
       await start.click();
       await checkStatus(status);
       assert.equal(sessions, before + count);
-      assert.deepEqual(refusedRoutes.splice(0), Array(count).fill('auto'));
+      assert.deepEqual(refusedRoutes.splice(0), Array(count).fill(mode ? 'auto' : null), 'HTTP ' + status);
       assert.deepEqual(reports, []);
     }
     rejectStatus = 0;
+    deliveryMode = 'proxy-via-server';
     await playAndPause();
     const playing = sessions;
     rejectStatus = 403;
