@@ -248,12 +248,36 @@ export interface SourceMediaList {
   kind: 'playlist' | 'collection';
   /** Opaque membership revision, when the source provides one. */
   membershipRevision?: string;
+  /** Opening the settings editor still requires a fresh permission check. */
+  canEditSettings?: boolean;
   overview?: string;
   image?: string;
   editable: boolean;
   entries: readonly SourceListMember[];
   next: number | null;
   total?: number;
+}
+export interface SourcePlaylistRecipient {
+  id: string;
+  /** A missing name means the existing grant can only be kept or revoked. */
+  name?: string;
+  access: 'none' | 'read' | 'edit';
+}
+export interface SourcePlaylistSettings {
+  id: string;
+  title: string;
+  /** Opaque precondition for this account and list. Never persisted. */
+  revision?: string;
+  /** Absent fields are unavailable to this editor. Public access is independent of explicit grants. */
+  public?: boolean;
+  recipients?: readonly SourcePlaylistRecipient[];
+}
+export interface SourcePlaylistSettingsChange {
+  expected: SourcePlaylistSettings;
+  name?: string;
+  public?: boolean;
+  /** Deltas only. Unmentioned grants must be preserved. */
+  permissions?: readonly Pick<SourcePlaylistRecipient, 'id' | 'access'>[];
 }
 export type SourcePlaylistEdit =
   | { type: 'create'; name: string; itemIds: readonly string[] }
@@ -262,6 +286,9 @@ export type SourcePlaylistEdit =
   | { type: 'remove'; id: string; index: number; entryId: string; itemId: string; confirmAllCopies: boolean };
 export interface SourcePlaylistContract {
   playlistDirectory(revision: string, offset: number): Promise<SourceCardPage>;
+  playlistSettings?(revision: string, id: string, signal?: AbortSignal): Promise<SourcePlaylistSettings>;
+  /** Revalidate authority and baseline before saving, then read the result from the source. */
+  savePlaylistSettings?(revision: string, change: SourcePlaylistSettingsChange, signal?: AbortSignal): Promise<SourcePlaylistSettings>;
   /** Playback reads can omit edit probes. They retain the same visible order and entry IDs. */
   mediaList(revision: string, id: string, offset: number, options?: { playback: true }): Promise<SourceMediaList>;
   editPlaylist(revision: string, change: SourcePlaylistEdit, signal?: AbortSignal): Promise<{ id: string }>;

@@ -109,3 +109,56 @@ export async function verifyPlaylist(t, source, kind, first, second, { version, 
   await assert.rejects(source.editPlaylist(revision, remove), /configuration-changed/);
   return { id, revision: refreshed.revision };
 }
+
+export async function verifyPlaylistSettings(t, { owner, revision, id, member, memberId, memberName, kind, version }) {
+  const grant = access => [{ id: memberId, access }];
+  const recipient = settings => settings.recipients?.find(row => row.id === memberId);
+  const old = kind === 'jellyfin' && version.startsWith('10.9.');
+  const before = await owner.mediaList(revision, id, 0);
+  assert.equal(before.canEditSettings, true);
+  const original = await owner.playlistSettings(revision, id);
+  assert.equal(original.public, old ? undefined : false);
+  assert.deepEqual(recipient(original), { id: memberId, name: memberName, access: 'none' });
+  if (kind === 'mediamanager') assert.match(original.revision, /^"[0-9a-f]{64}"$/);
+  const name = 'Friday matinee & friends';
+  const shared = await owner.savePlaylistSettings(revision, { expected: original, name, permissions: grant('read') });
+  assert.equal(shared.title, name);
+  assert.equal(recipient(shared).access, 'read');
+  if (kind === 'mediamanager') assert.notEqual(shared.revision, original.revision);
+  await assert.rejects(owner.savePlaylistSettings(revision, { expected: original, name: 'Stale' }), /configuration-changed/);
+  const guest = (await member.presentation({ television: false })).revision;
+  const list = () => member.mediaList(guest, id, 0);
+  const readOnly = await list();
+  assert.equal(readOnly.title, name);
+  assert.equal(readOnly.editable, false);
+  assert.ok(!readOnly.canEditSettings);
+  await assert.rejects(member.playlistSettings(guest, id), /forbidden/);
+  const editable = await owner.savePlaylistSettings(revision, { expected: shared, permissions: grant('edit') });
+  assert.equal(recipient(editable).access, 'edit');
+  assert.equal((await list()).canEditSettings, true);
+  const limited = await member.playlistSettings(guest, id);
+  assert.equal(limited.public, undefined);
+  assert.equal(limited.recipients, undefined);
+  await assert.rejects(member.savePlaylistSettings(guest, { expected: limited, public: true }), /forbidden/);
+  const renamed = await member.savePlaylistSettings(guest, { expected: limited, name: 'Season finale' });
+  assert.equal(renamed.title, 'Season finale');
+  const current = await owner.playlistSettings(revision, id);
+  assert.equal(current.title, renamed.title);
+  if (old) await assert.rejects(owner.savePlaylistSettings(revision, { expected: current, public: true }), /forbidden/);
+  const removed = await owner.savePlaylistSettings(revision, { expected: current,
+    permissions: grant('none'), ...(old ? {} : { public: true }) });
+  assert.equal(recipient(removed).access, 'none');
+  if (!old) {
+    assert.equal(removed.public, true);
+    assert.equal((await list()).editable, false);
+    await assert.rejects(member.savePlaylistSettings(guest, { expected: renamed, name: 'No longer allowed' }), /forbidden/);
+  }
+  const restored = await owner.savePlaylistSettings(revision, { expected: removed,
+    name: original.title, ...(old ? {} : { public: false }) });
+  assert.equal(restored.public, original.public);
+  assert.equal(restored.title, original.title);
+  await assert.rejects(list(), /request|forbidden/);
+  const after = await owner.mediaList(revision, id, 0);
+  assert.deepEqual(after.entries.map(row => row.card.id), before.entries.map(row => row.card.id));
+  t.diagnostic(JSON.stringify({ kind, version, settings: 'read, edit, rename, revoke', publicAccess: !old }));
+}

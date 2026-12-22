@@ -17,7 +17,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   views?: Row[]; prefs?: Row; config?: Row; policy?: Row; version?: string; sections?: Row[];
   collectionWrite?(): Promise<Response>;
   membershipWrite?(method: string, query: URLSearchParams): void;
-  playlistWrite?(path: string): void;
+  playlistWrite?(path: string, body: Row, headers: Headers): Response | void;
   pager?: (path: string, query: URLSearchParams) => Promise<Response> | Response;
 } = {}) {
   const calls: { path: string; query: URLSearchParams; method: string; body: Row }[] = [];
@@ -37,7 +37,10 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
           User: { Id: user, Name: 'Viewer' } });
         if (method === 'POST' || method === 'DELETE') {
           if (path === 'Playlists') return Response.json({ Id: set });
-          if (path.startsWith('Playlists/')) initial.playlistWrite?.(path);
+          if (path.startsWith('Playlists/')) {
+            const result = initial.playlistWrite?.(path, body, new Headers(init?.headers));
+            if (result) return result;
+          }
           if (path === 'Collections') return initial.collectionWrite ? initial.collectionWrite() : Response.json({ Id: set });
           if (path.startsWith('Collections/')) initial.membershipWrite?.(method, query);
           if (path === 'DisplayPreferences/usersettings') Object.assign(prefs, body.CustomPrefs);
@@ -581,6 +584,81 @@ for (const version of ['10.9.11', '10.10.0', '10.10.1']) test('Jellyfin ' + vers
   assert.equal(calls.at(-1)?.query.get('EntryIds'), b);
   assert.equal(calls.at(-1)?.method, 'DELETE');
   assert.ok(calls.every(call => call.path !== 'Playlists/' + set));
+});
+
+test('playlist settings preserve unlisted grants and never clear hidden or repeated media', async () => {
+  const hidden = { UserId: song, CanEdit: false }, other = { UserId: b, CanEdit: true };
+  const path = 'Playlists/' + set, profile = 'Users/' + user;
+  let grants = [hidden, other], published = false, name = 'Saturday', token = '"one"';
+  let reject = false, lost = false, owner = true, writable = true, conflict = false;
+  const writes: Row[] = [];
+  const { session, calls } = await fixture(mediaManager, {
+    playlistWrite(target, body, headers) {
+      assert.equal(target, path);
+      assert.equal(headers.get('if-match'), token);
+      assert.ok(!('Ids' in body));
+      writes.push(body);
+      if (reject) return new Response(null, { status: 412 });
+      if (lost) return new Response(null, { status: 204 });
+      grants = body.Users ?? grants;
+      published = body.IsPublic ?? published;
+      name = body.Name ?? name;
+      token = '"' + writes.length + '"';
+      return new Response(null, { status: 204 });
+    },
+    pager(route, query) {
+      if (route === profile + '/Items/' + set) return Response.json({ Name: name, Type: 'Playlist', Id: set });
+      if (route === path + '/Users/' + user) return Response.json({ UserId: user, CanEdit: writable });
+      if (route === path + '/Users') return owner ? Response.json(grants) : new Response(null, { status: 403 });
+      if (route === path) return Response.json({ Shares: conflict ? [] : grants, OpenAccess: published, ItemIds: [a, b, a] },
+        { headers: { ETag: token } });
+      assert.equal(route, 'Users');
+      assert.equal(query.get('IsDisabled'), 'false');
+      assert.equal(query.get('IsHidden'), 'false');
+      return Response.json([{ Id: user, Name: 'Self' }, { Id: a, Name: 'Chris', Policy: { AuthenticationProviderId: 'private' } },
+        { Id: b, Name: 'Rue' }, { Id: show, Name: 'Disabled', Policy: { IsDisabled: true } }]);
+    },
+  });
+  const { revision } = await session.presentation!({ television: false });
+  const read = () => session.playlistSettings!(revision, set);
+  const first = await read();
+  assert.deepEqual(first, { id: set, revision: '"one"', title: name, public: false,
+    recipients: [{ id: song, access: 'read' }, { id: b, name: 'Rue', access: 'edit' }, { id: a, name: 'Chris', access: 'none' }] });
+  for (const id of [song, show, user]) await assert.rejects(session.savePlaylistSettings!(revision, {
+    expected: first, permissions: [{ id, access: 'edit' }] }), /forbidden/);
+  await assert.rejects(session.savePlaylistSettings!(revision, { expected: first,
+    permissions: [{ id: a, access: 'edit' }, { id: a, access: 'none' }] }), /forbidden/);
+  assert.equal(writes.length, 0);
+  const changed = await session.savePlaylistSettings!(revision, { expected: first, public: true, name: '  Encore  ',
+    permissions: [{ id: b, access: 'none' }, { id: a, access: 'edit' }] });
+  assert.deepEqual(writes, [{ Name: 'Encore', IsPublic: true, Users: [hidden, { UserId: a, CanEdit: true }] }]);
+  assert.equal(changed.revision, '"1"');
+  assert.equal(changed.title, 'Encore');
+  assert.equal(changed.public, true);
+  await assert.rejects(session.savePlaylistSettings!(revision, { expected: first, name: 'Stale' }), /configuration-changed/);
+  const changedAgain = await session.savePlaylistSettings!(revision, { expected: changed, permissions: [{ id: song, access: 'none' }] });
+  assert.deepEqual(writes[1], { Users: [{ UserId: a, CanEdit: true }] });
+  reject = true;
+  await assert.rejects(session.savePlaylistSettings!(revision, { expected: changedAgain, public: false }), /configuration-changed/);
+  assert.equal(writes.length, 3);
+  assert.deepEqual(writes[2], { IsPublic: false });
+  reject = false; lost = true;
+  await assert.rejects(session.savePlaylistSettings!(revision, { expected: changedAgain, name: 'Lost' }), /configuration-changed/);
+  assert.equal(writes.length, 4);
+  lost = false; conflict = true;
+  await assert.rejects(read(), /configuration-changed/);
+  conflict = false; owner = false;
+  calls.length = 0;
+  const delegated = await read();
+  assert.deepEqual(delegated, { id: set, title: 'Encore', revision: '"2"' });
+  assert.ok(calls.every(call => call.path !== 'Users'));
+  await assert.rejects(session.savePlaylistSettings!(revision, { expected: changedAgain, public: false }), /configuration-changed/);
+  await assert.rejects(session.savePlaylistSettings!(revision, { expected: delegated, public: true }), /forbidden/);
+  writable = false;
+  await assert.rejects(session.savePlaylistSettings!(revision, { expected: delegated, name: 'Changed' }), /forbidden/);
+  assert.equal(writes.length, 4);
+  writable = true; token = 'W/"weak"';
+  await assert.rejects(read(), /response/);
 });
 
 for (const version of ['10.10.2', '10.10.7']) test('Jellyfin ' + version + ' reorders without clearing a playlist', async () => {

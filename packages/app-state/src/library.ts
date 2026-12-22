@@ -26,7 +26,7 @@ import {
 } from '@mediamanager/plugin-sdk';
 import { checkPreference, type LibraryPersistence, type PreferenceName } from '@mediamanager/sqlite-engine';
 import { searchGroupStore } from './search-scope.ts';
-import type { SourceCollectionEdit, SourceItemRefreshRequest, SourcePlaylistEdit, SourcePresentationRequest, SourceHomeView, SourceSearchRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest, SourceLibrarySort } from '@mediamanager/plugin-sdk';
+import type { SourceCollectionEdit, SourceItemRefreshRequest, SourcePlaylistEdit, SourcePlaylistSettingsChange, SourcePresentationRequest, SourceHomeView, SourceSearchRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest, SourceLibrarySort } from '@mediamanager/plugin-sdk';
 import { libraryOrders, type LibraryOrders, type OrderedPresentation } from './library-orders.ts';
 import type { SourceRecordingEdit, SourceRecordingScheduleRequest, SourceRecordingTimer } from '@mediamanager/plugin-sdk';
 
@@ -1455,6 +1455,19 @@ export function createLibraryHub(
         const { session } = requirePlayable(slotId);
         if (!session.mediaList) throw new Error('forbidden');
         return session.mediaList(revision, id, offset, options);
+      });
+    },
+    async playlistSettings(slotId: string, revision: string, id: string) {
+      return withPersonalAccess(slotId, 'online', () => {
+        const { session } = requirePlayable(slotId);
+        if (!session.playlistSettings || !session.savePlaylistSettings) throw new Error('forbidden');
+        return session.playlistSettings(revision, id);
+      });
+    },
+    async savePlaylistSettings(slotId: string, revision: string, change: SourcePlaylistSettingsChange) {
+      return withRevocableWrite(slotId, 'list', (session, signal) => {
+        if (!session.savePlaylistSettings) throw new Error('forbidden');
+        return session.savePlaylistSettings(revision, change, signal);
       });
     },
     async editPlaylist(slotId: string, revision: string, change: SourcePlaylistEdit) {

@@ -15,7 +15,7 @@ import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
-import { verifyCollections, verifyPlaylist } from './collections.mjs';
+import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import { makePhotoFixture, verifyPhotos } from './photos.mjs';
@@ -1161,8 +1161,14 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal(invalid.outcome, 'blocked');
     assert.equal(invalid.messageCode, 'backup.invalid_archive');
     assert.doesNotMatch(JSON.stringify(invalid), /broken\.zip/);
-    await t.test('a viewer reorders a playlist and confirms duplicate removal before restoring its state',
-      child => verifyPlaylist(child, catalog.presentation, 'mediamanager', movie.id, mkv.id));
+    await t.test('a viewer reorders a playlist, confirms duplicate removal and manages sharing', async child => {
+      const owner = catalog.presentation, memberName = 'Matinee guest';
+      const viewer = await createViewer(memberName, 'eng');
+      child.after(() => viewer.signOut());
+      const { id, revision } = await verifyPlaylist(child, owner, 'mediamanager', movie.id, mkv.id);
+      await verifyPlaylistSettings(child, { owner, revision, id, member: viewer.presentation,
+        memberId: viewer.userId, memberName, kind: 'mediamanager' });
+    });
     await t.test('Emby clients address individual copies and lose edit access immediately after revocation', async child => {
       let owner, guest;
       const writes = [];

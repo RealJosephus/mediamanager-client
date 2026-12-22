@@ -9,6 +9,7 @@ export const sourceMembers = {
   serverId: 'value', serverName: 'value', address: 'value', userId: 'value', username: 'value', playable: 'value',
   accountKind: 'value', isApiKeyAdmin: 'value', deliveryModes: 'value', websocketUrl: 'value', realtime: 'value', seriesTimeBasis: 'value',
   playlistDirectory: 'method', mediaList: 'method', editPlaylist: 'method',
+  playlistSettings: 'method', savePlaylistSettings: 'method',
   collectionDirectory: 'method', editCollection: 'method',
   searchCatalog: 'method', recordSearch: 'method',
   presentation: 'method', fetchPage: 'method', libraryPage: 'method', homeEditor: 'method',
@@ -44,5 +45,6 @@ type SignalArguments = {
 };
 export const signalArguments: Readonly<Record<string, number | undefined>> = {
   bookManifest: 1, readDanmakuSidecar: 1, reportBookProgress: 2, editPlaylist: 2, editCollection: 2,
+  playlistSettings: 2, savePlaylistSettings: 2,
   scheduleRecording: 1, editRecordingTimer: 3, cancelRecordingTimer: 3,
 } satisfies SignalArguments;

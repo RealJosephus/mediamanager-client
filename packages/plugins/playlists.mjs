@@ -1,5 +1,6 @@
 // @ts-check
 import { cardPage, checkedId, image, key, record, validId } from './presentation-cards.mjs';
+import { readSettings, settingsUpdate } from './playlist-settings.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaylistContract & import('../plugin-sdk/src/index.ts').SourceCollectionContract} Contract */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceListMember} Member */
@@ -10,7 +11,8 @@ import { cardPage, checkedId, image, key, record, validId } from './presentation
  *  get(path: string, signal: AbortSignal): Promise<Row>; signal?: AbortSignal }) => Promise<void>} ConfirmCollection */
 /** @typedef {{stageCreation(sources: Row[]): boolean; confirm: ConfirmCollection}} CollectionWrites */
 /** @typedef {(members: readonly string[], from: number, to: number) => { item: string; requested: number; after: string[] }[]} PlaylistMoves */
-/** @typedef {(version: unknown) => { entryIds: boolean; move?: PlaylistMoves }} PlaylistRules */
+/** @typedef {import('./playlist-settings.mjs').SettingsMode} SettingsMode */
+/** @typedef {(version: unknown) => { entryIds: boolean; move?: PlaylistMoves; settings?: SettingsMode }} PlaylistRules */
 /** @typedef {Awaited<ReturnType<Contract['mediaList']>>} MediaList */
 const limit = 40;
 
@@ -58,7 +60,8 @@ function entryId(value) {
  * and duplicates outside the visible page cannot silently change the target of an edit.
  * @param {{ userId: string; variant: boolean; root: string | URL; request(path: string, init?: RequestInit): Promise<Response>;
  *   readAccount(signal?: AbortSignal): Promise<{ policy: Row }>; collectionWrites?: CollectionWrites;
- *   check(revision: string): { map(row: Row): Member['card'] | undefined; policy: Row; sources: Row[]; playlistEntryIds: boolean; playlistMove?: PlaylistMoves } }} api
+ *   check(revision: string): { map(row: Row): Member['card'] | undefined; policy: Row; sources: Row[]; playlistEntryIds: boolean;
+ *     playlistMove?: PlaylistMoves; playlistSettingsMode?: SettingsMode } }} api
  * @returns {Contract}
  */
 export function playlistMethods({ userId, variant, root, request, check, readAccount, collectionWrites }) {
@@ -188,6 +191,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     if (!label) throw new Error('response');
     /** @type {MediaList} */
     const list = { id: listId, title: label, kind: collection ? 'collection' : 'playlist', editable, entries,
+      ...(!collection && editable && state.playlistSettingsMode ? { canEditSettings: true } : {}),
       ...(validId(item.Etag) ? { membershipRevision: item.Etag } : {}),
       next: more ? end : null, total, overview: typeof item.Overview === 'string' ? item.Overview : undefined,
       image: image(root, listId, 'Primary', item.ImageTags?.Primary, 600) };
@@ -196,6 +200,41 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   /** @type {Contract['mediaList']} */
   const mediaList = async (revision, listId, offset, options) =>
     (await readMediaList(revision, listId, offset, undefined, options?.playback === true)).list;
+
+  /** @param {string} revision @param {string} listId @param {AbortSignal} [signal] */
+  async function settingsSnapshot(revision, listId, signal) {
+    const { policy, playlistSettingsMode: mode } = check(revision);
+    if (!mode || variant || policy.IsDisabled === true) throw new Error('forbidden');
+    const { policy: current } = await readAccount(bounded(signal));
+    check(revision);
+    if (current.IsDisabled === true) throw new Error('forbidden');
+    const { base, item, collection, editable } = await access(id(listId), signal);
+    check(revision);
+    if (collection || !editable) throw new Error('forbidden');
+    const snapshot = await readSettings({ base, listId, item, userId, mode, admin: current.IsAdministrator === true,
+      read(path) { check(revision); return send(path, {}, signal); } });
+    check(revision);
+    if (signal?.aborted) throw new Error('forbidden');
+    return { ...snapshot, base, mode };
+  }
+  /** @type {NonNullable<Contract['playlistSettings']>} */
+  const playlistSettings = async (revision, listId, signal) => (await settingsSnapshot(revision, listId, signal)).settings;
+  /** @type {NonNullable<Contract['savePlaylistSettings']>} */
+  const savePlaylistSettings = async (revision, change, signal) => {
+    if (writing) throw new Error('configuration-changed');
+    writing = true;
+    try {
+      const current = await settingsSnapshot(revision, change.expected.id, signal);
+      const { init, confirm } = settingsUpdate(current, change, current.mode);
+      check(revision);
+      await send(current.base, init, signal);
+      return confirm(await settingsSnapshot(revision, current.settings.id, signal));
+    } catch (error) {
+      const status = /** @type {{status?: number}} */ (error)?.status;
+      if (status === 412 || status === 409) throw new Error('configuration-changed');
+      throw error;
+    } finally { writing = false; }
+  };
 
   /** @type {Contract['editPlaylist']} */
   const editPlaylist = async (revision, change, signal) => {
@@ -365,5 +404,6 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     playlistDirectory: (revision, offset) => directory(revision, offset, 'Playlist'),
     collectionDirectory: (revision, offset) => directory(revision, offset, 'BoxSet'),
     mediaList, editPlaylist, editCollection,
+    ...(!variant ? { playlistSettings, savePlaylistSettings } : {}),
   };
 }

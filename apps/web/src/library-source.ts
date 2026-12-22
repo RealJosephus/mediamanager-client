@@ -162,9 +162,11 @@ export function openLibrarySource(host?: LibraryHost) {
       playlistDirectory: (...args) => call('playlistDirectory', ...args),
       mediaList: (...args) => call('mediaList', ...args),
       editPlaylist: (...args) => call('editPlaylist', ...args),
+      playlistSettings: (...args) => call('playlistSettings', ...args),
+      savePlaylistSettings: (...args) => call('savePlaylistSettings', ...args),
       collectionDirectory: (...args) => call('collectionDirectory', ...args),
       editCollection: (...args) => call('editCollection', ...args),
-    } satisfies Pick<Hub, 'playlistDirectory' | 'mediaList' | 'editPlaylist' | 'collectionDirectory' | 'editCollection' | 'photo'>,
+    } satisfies Pick<Hub, 'playlistDirectory' | 'mediaList' | 'editPlaylist' | 'playlistSettings' | 'savePlaylistSettings' | 'collectionDirectory' | 'editCollection' | 'photo'>,
     episodes: {
       seriesSeasons: (...args) => call('seriesSeasons', ...args),
       seasonEpisodes: (...args) => call('seasonEpisodes', ...args),

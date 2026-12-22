@@ -5,8 +5,10 @@ import { atLeast } from '../presentation.mjs';
 export function playlistRules(version) {
   // 10.10.2 switched from LinkedChild.Id to the media ID. Until 10.11
   // MoveItemAsync inserted *after* a prior item even for destination zero.
-  if (!atLeast(version, '10.10.2')) return { entryIds: true };
-  return { entryIds: false, move: !atLeast(version, '10.11') ? move : undefined };
+  if (!atLeast(version, '10.9')) return { entryIds: true };
+  if (!atLeast(version, '10.10')) return { entryIds: true, settings: 'members' };
+  if (!atLeast(version, '10.10.2')) return { entryIds: true, settings: 'document' };
+  return { entryIds: false, settings: 'document', move: !atLeast(version, '10.11') ? move : undefined };
 }
 
 /** @type {import('../playlists.mjs').PlaylistMoves} */
