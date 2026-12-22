@@ -1,5 +1,5 @@
 export function parseContentRange(header: string | null) {
-  const parts = /^bytes (\d+)-(\d+)\/(\d+)$/u.exec(header ?? '');
+  const parts = /^bytes (\d+)-(\d+)\/(\d+)$/iu.exec(header ?? '');
   if (!parts) return;
   const start = Number(parts[1]), end = Number(parts[2]), size = Number(parts[3]);
   if (![start, end, size].every(Number.isSafeInteger) || end < start || size <= end) return;
@@ -20,6 +20,12 @@ export function rangeValidator(version?: MediaVersion) {
   return strongTag(version?.etag) ?? version?.modified;
 }
 
+export function originalMediaBytes(headers: Headers) {
+  return (headers.get('Content-Encoding') ?? 'identity').toLowerCase() === 'identity'
+    && !headers.has('X-Stream-Window-Range') && !headers.has('X-Stream-Keep-Tracks') && !headers.has('X-Stream-Window-Layout')
+    && !headers.has('X-Stream-Source-ETag') && !headers.has('X-Stream-Source-Last-Modified');
+}
+
 export async function readMediaRange(response: Response, start: number, end: number, expected?: MediaVersion, received?: (bytes: number) => void) {
   const range = parseContentRange(response.headers.get('Content-Range'));
   const etag = response.headers.get('ETag');
@@ -27,9 +33,7 @@ export async function readMediaRange(response: Response, start: number, end: num
   const modified = date && !strongTag(etag) && Number.isFinite(Date.parse(date)) && new Date(date).toUTCString() === date
     ? date : undefined;
   const length = response.headers.get('Content-Length');
-  if (response.status !== 206 || (response.headers.get('Content-Encoding') ?? 'identity').toLowerCase() !== 'identity'
-    || response.headers.has('X-Stream-Window-Range') || response.headers.has('X-Stream-Keep-Tracks') || response.headers.has('X-Stream-Window-Layout')
-    || response.headers.has('X-Stream-Source-ETag') || response.headers.has('X-Stream-Source-Last-Modified')
+  if (response.status !== 206 || !originalMediaBytes(response.headers)
     || !range || range.start !== start || range.end !== Math.min(end, range.size - 1)
     || (length !== null && (!/^\d+$/.test(length) || Number(length) !== range.end - range.start + 1))
     || (expected && (range.size !== expected.size || (expected.etag !== undefined && expected.etag !== etag)

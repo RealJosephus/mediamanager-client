@@ -1,0 +1,128 @@
+import { originalMediaBytes, parseContentRange, readMediaRange } from './media-range.ts';
+
+// A browser combines duplicate response fields into a single string. A comma
+// inside a quoted entity tag is data, but a second tag is not a validator.
+function identity(headers: Headers) {
+  if (!originalMediaBytes(headers)) return;
+  const etag = headers.get('ETag'), modified = headers.get('Last-Modified');
+  if (etag !== null && (etag.length > 1024 || !/^(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"$/u.test(etag))) return;
+  if (modified !== null && (!Number.isFinite(Date.parse(modified)) || new Date(modified).toUTCString() !== modified)) return;
+  return { etag, modified };
+}
+
+class InvalidRange extends Error {}
+
+/** Share the actual representation observed by the main cursors with the
+ * preview reader. HEAD may have no validators, or describe a redirect. */
+export function directRanges(url: string, size: number, fetcher: typeof fetch, owner: AbortSignal) {
+  let version: ReturnType<typeof identity>, blocked = false;
+  function observe(response: Response) {
+    const current = identity(response.headers);
+    if (!current) { blocked = true; return; }
+    if (version && (version.etag !== current.etag || version.modified !== current.modified)) {
+      blocked = true;
+      if ((version.etag && current.etag && version.etag !== current.etag) ||
+          (version.modified && current.modified && version.modified !== current.modified)) {
+        throw new InvalidRange('Matroska source changed during playback');
+      }
+    }
+    version ??= current;
+  }
+  function request(start: number, end: number, signal: AbortSignal, preview = false) {
+    signal.throwIfAborted();
+    return fetcher(url, {
+      headers: { Range: 'bytes=' + start + '-' + end }, credentials: 'omit', referrerPolicy: 'no-referrer', signal,
+      ...(preview && { cache: 'no-store', redirect: 'error' }),
+    });
+  }
+
+  function stream(start: number, end: number) {
+    const lifetime = new AbortController();
+    const signal = AbortSignal.any([owner, lifetime.signal]);
+    let offset = start, retries = 0, responseEnd = end;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let rest: Uint8Array | undefined;
+    function discard() {
+      if (reader) void reader.cancel().catch(() => undefined);
+      reader = undefined;
+      rest = undefined;
+    }
+    function stop() { lifetime.abort(); discard(); }
+    async function open() {
+      const response = await request(offset, end, signal);
+      const raw = response.headers.get('Content-Range');
+      const unknownSize = raw?.endsWith('/*');
+      const range = parseContentRange(unknownSize ? raw!.slice(0, -1) + size : raw);
+      const whole = offset === 0 && response.status === 200;
+      if (signal.aborted || !response.body || !whole && (response.status !== 206 ||
+          raw !== null && (!range || range.start !== offset || range.end > end || range.size !== size))) {
+        void response.body?.cancel().catch(() => undefined);
+        signal.throwIfAborted();
+        throw new InvalidRange('Unexpected Matroska stream range (HTTP ' + response.status + ')');
+      }
+      // Playback can still consume an origin which hides Content-Range from
+      // cross-origin requests. A speculative read cannot verify its offsets.
+      if (!range || whole || unknownSize) blocked = true;
+      responseEnd = whole ? size - 1 : range?.end ?? end;
+      reader = response.body.getReader();
+      observe(response);
+    }
+    async function read(output: Uint8Array) {
+      signal.throwIfAborted();
+      while (!rest?.byteLength) {
+        try {
+          if (!reader) await open();
+          const chunk = await reader!.read();
+          signal.throwIfAborted();
+          if (chunk.done) {
+            if (offset !== responseEnd + 1) throw Error('Incomplete Matroska range');
+            // Some origins cap a large window. Resume its contiguous suffix
+            // only when the movie actually needs the next byte.
+            reader!.releaseLock();
+            reader = undefined;
+            continue;
+          }
+          if (chunk.value.byteLength > responseEnd + 1 - offset) throw new InvalidRange('Oversized Matroska range');
+          rest = chunk.value.subarray(0, end + 1 - offset);
+        } catch (reason) {
+          discard();
+          signal.throwIfAborted();
+          if (reason instanceof InvalidRange || ++retries > 3) throw reason;
+          // Retry only transport interruptions and resume at delivered bytes.
+          // An abort during backoff cannot reopen an abandoned cursor.
+          await new Promise<void>((resolve, reject) => {
+            const abort = () => { clearTimeout(timer); reject(signal.reason); };
+            const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, 1000);
+            signal.addEventListener('abort', abort, { once: true });
+          });
+        }
+      }
+      const n = Math.min(output.byteLength, rest.length);
+      output.set(rest.subarray(0, n));
+      rest = rest.subarray(n);
+      offset += n;
+      retries = 0;
+      return n;
+    }
+    return { read, stop };
+  }
+
+  async function previewRange(start: number, end: number, hover: AbortSignal) {
+    const signal = AbortSignal.any([owner, hover]);
+    signal.throwIfAborted();
+    if (blocked || !version || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 ||
+        end < start || end >= size || end - start >= 512 * 1024) throw Error('Unavailable preview range');
+    const response = await request(start, end, signal, true);
+    const current = identity(response.headers);
+    if (blocked || !current || version.etag !== current.etag || version.modified !== current.modified) {
+      blocked = true;
+      await response.body?.cancel().catch(() => undefined);
+      throw Error('Changed Matroska preview source');
+    }
+    const { bytes } = await readMediaRange(response, start, end, { size });
+    signal.throwIfAborted();
+    if (blocked) throw Error('Changed Matroska preview source');
+    return { status: response.status, bytes };
+  }
+  return { stream, previewRange };
+}

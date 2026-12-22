@@ -1,4 +1,5 @@
 import { byteWindow, createMatroskaLoader } from './cluster-window.ts';
+import { directRanges } from './direct-ranges.ts';
 
 interface FetchInput {
   open(info: { url: string; httpOptions: RequestInit }, range?: { from: number; to: number }): Promise<number>;
@@ -12,9 +13,9 @@ export type FetchInputConstructor = new (options: { preload?: number; disableSeg
 const segmentSize = 5 * 1024 * 1024;
 const indexSize = 64 * 1024;
 
-// Keep libmedia's HTTP handling (including redirects, CORS and retries). Each demuxer
-// has its own cursor, but opening the same MKV twice should only read its bytes once.
-export async function openDirectMatroska(url: string, FetchInput: FetchInputConstructor, owner: AbortSignal) {
+// Each demuxer has its own cursor, but opening the same MKV twice should
+// only read its bytes once. Keep libmedia's size and seekability detection.
+export async function openDirectMatroska(url: string, FetchInput: FetchInputConstructor, owner: AbortSignal, previewFetch?: typeof fetch) {
   owner.throwIfAborted();
   const lifetime = new AbortController();
   const signal = AbortSignal.any([owner, lifetime.signal]);
@@ -37,8 +38,13 @@ export async function openDirectMatroska(url: string, FetchInput: FetchInputCons
     signal.throwIfAborted();
   } catch (reason) { close(); throw reason; }
 
-  function segment(start: number, input = new FetchInput({ disableSegment: true, retryCount: 3 })) {
+  // The generic demuxer input does not expose response headers. For indexed
+  // previews, observe the same GETs that fill the shared playback windows.
+  const tracked = previewFetch && directRanges(url, size, previewFetch, signal);
+  if (tracked) stop(first);
+  function segment(start: number, input = tracked ? undefined : new FetchInput({ disableSegment: true, retryCount: 3 })) {
     const limit = Math.min(size, start + segmentSize);
+    const body = tracked?.stream(start, limit - 1);
     const bytes = new Uint8Array(limit - start);
     const window = byteWindow(start, bytes);
     window.end = start;
@@ -46,15 +52,18 @@ export async function openDirectMatroska(url: string, FetchInput: FetchInputCons
     let readers = 0;
     let closed = false;
     function close() {
-      if (!closed) stop(input);
+      if (!closed) {
+        body?.stop();
+        if (input) stop(input);
+      }
       closed = true;
     }
     async function advance() {
-      if (window.end === start && input !== first && await input.open(info, { from: start, to: limit - 1 }) < 0)
+      if (window.end === start && input && input !== first && await input.open(info, { from: start, to: limit - 1 }) < 0)
         throw Error('Cannot open Matroska range');
       if (closed) throw Error('Matroska range closed');
       const offset = window.end - start;
-      const count = await input.read(bytes.subarray(offset, offset + 64 * 1024));
+      const count = await (body ?? input!).read(bytes.subarray(offset, offset + 64 * 1024));
       if (closed) throw Error('Matroska range closed');
       if (count <= 0 || count > limit - window.end) throw Error('Incomplete Matroska range');
       window.end += count;
@@ -100,7 +109,7 @@ export async function openDirectMatroska(url: string, FetchInput: FetchInputCons
       },
     };
   }
-  segments.add(segment(0, first));
+  segments.add(segment(0, tracked ? undefined : first));
   opening = false;
 
   async function readWindow(position: number, cursor: AbortSignal) {
@@ -149,5 +158,6 @@ export async function openDirectMatroska(url: string, FetchInput: FetchInputCons
     }
     return result?.subarray(0, position - start);
   }
-  return { createLoader: (Base: new () => object) => createMatroskaLoader(Base, size, signal, readWindow), bufferedRange, close };
+  return { createLoader: (Base: new () => object) => createMatroskaLoader(Base, size, signal, readWindow),
+    bufferedRange, previewRange: tracked?.previewRange, close };
 }

@@ -435,7 +435,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     if (file && file.size === index.fileSize) return { file, index, signal, bufferedCue: player.bufferedCue.bind(player) };
     if (media.cuePreviewUrl) return { url: media.cuePreviewUrl, index, signal,
       trackClock: media.cluster?.trackClock,
-      bufferedRange: media.cluster?.bufferedRange ?? direct?.bufferedRange, previewRange: media.cluster?.previewRange,
+      bufferedRange: media.cluster?.bufferedRange ?? direct?.bufferedRange,
+      previewRange: media.cluster?.previewRange ?? direct?.previewRange,
       bufferedCue: player.bufferedCue.bind(player) };
   }
   let direct: Awaited<ReturnType<typeof openDirectMatroska>>;
@@ -586,7 +587,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         if (typeof input === 'string' && matroska && media.playMethod === 'DirectPlay' && !media.cluster &&
           !software && !media.isLive && !media.protectedContent && !adaptive && !failure && !retryMuxed &&
           Engine.IOLoader?.CustomIOLoader && Engine.IOLoader.FetchIOLoader) {
-          direct = await openDirectMatroska(input, Engine.IOLoader.FetchIOLoader, signal).catch(() => undefined);
+          direct = await openDirectMatroska(input, Engine.IOLoader.FetchIOLoader, signal,
+            media.cuePreviewUrl ? fetch : undefined).catch(() => undefined);
           signal.throwIfAborted();
         }
         const { host, player } = await loadPlayer(Engine, failure === undefined ? undefined : () => false);

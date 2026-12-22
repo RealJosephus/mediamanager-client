@@ -71,6 +71,110 @@ test('direct previews take immutable contiguous bytes without moving the playbac
   assert.equal(source.bufferedRange(5 * MiB, 5 * MiB), undefined);
 });
 
+test('indexed playback pins the first GET validators without another size probe or cursor movement', async t => {
+  const { Input, ranges, reads, live } = network();
+  const requests: string[] = [];
+  const modified = 'Wed, 21 Oct 2015 07:28:00 GMT';
+  const normal = { ETag: 'W/"cut,a"', 'Last-Modified': modified };
+  let headers = new Headers(normal);
+  const request: typeof fetch = async (target, options) => {
+    assert.equal(target, url);
+    assert.equal(options?.credentials, 'omit');
+    assert.equal(options?.referrerPolicy, 'no-referrer');
+    const sent = new Headers(options?.headers);
+    const range = sent.get('Range')!;
+    assert.deepEqual([...sent.keys()], ['range']);
+    requests.push(range);
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/u.exec(range)!;
+    const start = Number(from), end = Number(to), count = end + 1 - start;
+    if (count < MiB) assert.equal(options?.redirect, 'error');
+    const reply = new Headers(headers);
+    reply.set('Content-Range', 'bytes ' + start + '-' + end + '/' + length);
+    reply.set('Content-Length', String(count));
+    return new Response(new Uint8Array(count).fill(34), { status: 206, headers: reply });
+  };
+  const changed = [
+    new Headers({ ...normal, ETag: 'W/"cut,b"' }), new Headers({ ETag: normal.ETag }),
+    new Headers({ 'Last-Modified': modified }), new Headers({ ...normal, 'Last-Modified': 'Wed, 21 Oct 2015 07:28:01 GMT' }),
+    new Headers({ ...normal, ETag: 'W/"cut,a", W/"cut,a"' }), new Headers({ ...normal, 'X-Stream-Window-Layout': 'sparse' }),
+  ];
+  for (const mismatch of changed) {
+    requests.length = 0;
+    headers = new Headers(normal);
+    const opened = await openDirectMatroska(url, Input, t.signal, request);
+    assert.ok(opened?.previewRange);
+    const a = opened.createLoader(class {}), b = opened.createLoader(class {});
+    await assert.rejects(opened.previewRange(0, 9, t.signal), /Unavailable/);
+    assert.equal(requests.length, 0);
+    assert.deepEqual(await Promise.all([a.read(new Uint8Array(12)), b.read(new Uint8Array(12))]), [12, 12]);
+    assert.deepEqual(requests, ['bytes=0-5242879']);
+    const start = 10 * MiB, end = start + 512 * 1024 - 1;
+    const preview = await opened.previewRange(start, end, t.signal);
+    assert.equal(preview.bytes.length, 512 * 1024);
+    assert.equal(preview.bytes[0], 34);
+    assert.equal(opened.bufferedRange(start, end), undefined);
+    headers = mismatch;
+    await assert.rejects(opened.previewRange(start + 1, end + 1, t.signal), /Changed/);
+    headers = new Headers(normal);
+    await assert.rejects(opened.previewRange(start, end, t.signal), /Unavailable/);
+    assert.equal(await b.read(new Uint8Array(7)), 7);
+    assert.equal(requests.length, 3);
+    opened.close();
+    assert.equal(live.size, 0);
+  }
+  assert.equal(reads.length, 0);
+  assert.equal(ranges.length, changed.length, 'only the initial seekability check goes to the generic input');
+});
+
+test('a capped window and an interrupted transfer resume at the next byte and invalidate stale cues', async t => {
+  const { Input } = network();
+  const starts: number[] = [];
+  const source = await openDirectMatroska(url, Input, t.signal, async (_, options) => {
+    const range = new Headers(options?.headers).get('Range')!;
+    const start = Number(/^bytes=(\d+)-/u.exec(range)![1]);
+    starts.push(start);
+    // The second response ends early. A later request changes representation.
+    return new Response(new Uint8Array(8).fill(start), { status: 206, headers: {
+      'Content-Range': 'Bytes ' + start + '-' + (start === 8 ? 23 : start + 7) + '/' + length,
+      ETag: start === 24 ? '"b"' : '"a"',
+    } });
+  });
+  assert.ok(source?.previewRange);
+  const decoder = source.createLoader(class {}), output = new Uint8Array(8);
+  for (const byte of [0, 8, 16]) {
+    assert.equal(await decoder.read(output), 8);
+    assert.deepEqual(output, new Uint8Array(8).fill(byte));
+  }
+  assert.ok(await decoder.read(output) < 0);
+  assert.deepEqual(output, new Uint8Array(8).fill(16), 'never stitch a replacement into a live cursor');
+  await assert.rejects(source.previewRange(100, 199, t.signal), /Unavailable/);
+  assert.deepEqual(starts, [0, 8, 16, 24]);
+  source.close();
+});
+
+test('cross-origin playback with a hidden byte range never sends an unverifiable preview', async t => {
+  for (const contentRange of [null, 'bytes 0-5242879/*']) {
+    const { Input } = network();
+    let calls = 0, closed = false;
+    const source = await openDirectMatroska(url, Input, t.signal, async () => {
+      ++calls;
+      const headers = new Headers();
+      if (contentRange) headers.set('Content-Range', contentRange);
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new Uint8Array(16)); },
+        cancel() { closed = true; },
+      }), { status: 206, headers });
+    });
+    assert.ok(source?.previewRange);
+    const decoder = source.createLoader(class {});
+    assert.equal(await decoder.read(new Uint8Array(4)), 4);
+    await assert.rejects(source.previewRange(100, 199, t.signal), /Unavailable/);
+    assert.equal(calls, 1);
+    source.close();
+    assert.ok(closed);
+  }
+});
+
 test('direct MKV shares the header, end index and resume range between independent decoders', async t => {
   const { Input, ranges, reads, live } = network();
   const source = await openDirectMatroska(url, Input, t.signal);

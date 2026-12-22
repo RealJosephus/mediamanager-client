@@ -118,7 +118,7 @@ test('previews indexed library video with one bounded Range and leaves the pause
   const user = 'a'.repeat(32), id = 'b'.repeat(32), token = 'c'.repeat(32);
   const movie = { Id: id, Type: 'Movie', Name: 'Cue colors', RunTimeTicks: duration * 1e7 };
   const probes = [], mediaReads = [];
-  let stall, sessions = 0, withSheet = false, sheets = 0;
+  let stall, changed, sessions = 0, withSheet = false, sheets = 0;
   const png = new PNG({ width: 160, height: 90 });
   png.data.fill(255);
   const sheet = PNG.sync.write(png);
@@ -134,10 +134,13 @@ test('previews indexed library video with one bounded Range and leaves the pause
       const range = /^bytes=(\d+)-(\d*)$/u.exec(req.headers.range ?? '');
       const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || bytes.length - 1), bytes.length - 1);
       mediaReads.push([req.method, start, end]);
+      const probe = cueTimes.has(start) && range?.[2] && end - start + 1 <= 512 * 1024;
+      if (req.method === 'GET') res.setHeader('ETag', probe && changed ? '"replacement"' : '"original"');
       if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${bytes.length}`);
       res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/x-matroska', 'Accept-Ranges': 'bytes', 'Content-Length': end + 1 - start });
-      if (cueTimes.has(start) && range?.[2] && end - start + 1 <= 512 * 1024) {
+      if (probe) {
         probes.push({ start, end });
+        changed?.resolve();
         if (stall) {
           res.once('close', stall.closed.resolve);
           res.write(bytes.subarray(start, start + 1));
@@ -259,10 +262,29 @@ test('previews indexed library video with one bounded Range and leaves the pause
   stall = { opened: Promise.withResolvers(), closed: Promise.withResolvers() };
   await hover(125);
   await stall.opened.promise;
-  withSheet = true;
   await stop.click();
   await stall.closed.promise;
   stall = undefined;
+
+  // The replacement has exactly the same length and decodable bytes.
+  // HEAD intentionally omitted the version. Compare the actual movie GET.
+  await playAndPause(5.75);
+  const beforeReplacement = await video.evaluate(v => v.currentTime);
+  changed = Promise.withResolvers();
+  await hover(150);
+  await changed.promise;
+  await page.waitForTimeout(600);
+  assert.equal(await page.locator('.seek-preview img').count(), 0);
+  changed = undefined;
+  await hover(125);
+  await page.waitForTimeout(650);
+  assert.equal(await page.locator('.seek-preview img').count(), 0);
+  assert.equal(probes.length, 6);
+  await hover(5.5);
+  await color(0);
+  assert.equal(await video.evaluate(v => v.currentTime), beforeReplacement);
+  withSheet = true;
+  await stop.click();
   await page.getByRole('button', { name: 'Back to movies' }).click();
   await title.click();
   await playAndPause();
@@ -270,7 +292,7 @@ test('previews indexed library video with one bounded Range and leaves the pause
   await page.waitForFunction(() => document.querySelector('.seek-preview-tile img')?.naturalWidth === 160);
   await page.waitForTimeout(600);
   assert.equal(sheets, 1);
-  assert.equal(probes.length, 5);
+  assert.equal(probes.length, 6);
   await stop.click();
 
   // A WebView can play native files but have no Web Audio for decoded FLAC.
