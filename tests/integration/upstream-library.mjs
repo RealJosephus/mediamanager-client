@@ -541,7 +541,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
         const first = await tagList('Dawn', 0, 1), second = await tagList('Dawn', 1, 1);
         const filtered = await tagList('hills', 0, 5, false);
         const counted = await tagList('Dawn', 0, 1, true), beyond = await tagList('Dawn', 2, 1, true);
-        const reversed = await tagList('Dawn', 0, 2, true, 'Descending');
+        const whole = await tagList('Dawn', 0, 2, true);
+        const descending = await tagList('Dawn', 0, 2, true, 'Descending');
         // The 4.9 endpoint always reports zero. The newer endpoint counts a
         // nonempty page unless disabled, including when a page has only one hit.
         const total = version.startsWith('4.9.') ? 0 : names.length;
@@ -552,9 +553,15 @@ test('upstream source plays real media and persists per-account sessions', { tim
         assert.equal(first.TotalRecordCount, total);
         assert.equal(second.TotalRecordCount, total);
         assert.equal(filtered.TotalRecordCount, 0);
-        assert.deepEqual([...first.Items, ...second.Items].map(row => row.Name), [...names].sort());
-        assert.deepEqual(reversed.Items, [...second.Items, ...first.Items]);
-        assert.equal(reversed.TotalRecordCount, total);
+        // Both releases ignore SortOrder here. Compare to the full page in
+        // this library, where linked record IDs depend on insertion order.
+        assert.deepEqual(whole.Items, [...first.Items, ...second.Items]);
+        assert.deepEqual(descending, whole);
+        assert.equal(whole.TotalRecordCount, total);
+        const byName = (a, b) => a.Name.localeCompare(b.Name);
+        assert.deepEqual(whole.Items.slice().sort(byName),
+          after.TagItems.map(({ Name, Id }) => ({ Name, Id: String(Id) })).sort(byName));
+        assert.deepEqual(whole.Items.map(row => row.Name).sort(), [...names].sort());
         assert.deepEqual(filtered.Items.map(row => row.Name), [names[0]]);
         const tag = after.TagItems.find(row => row.Name === names[0]);
         assert.ok(Number.isSafeInteger(tag.Id) && tag.Id > 0);
