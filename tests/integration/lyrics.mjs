@@ -35,7 +35,8 @@ export async function verifyLyrics(t, account, server) {
   const track = (await account.browseTracks('', 0)).entries.find(row => row.title === 'Clock change');
   assert.ok(track, 'scanned audio item');
   const id = track.id;
-  const details = await account.loadAdminState('metadata:' + id, 'form');
+  assert.equal(track.metadataPage, 'metadata:' + id);
+  const details = await account.loadAdminState(track.metadataPage, 'form');
   const page = details.pages.find(row => row.value === 'metadata:lyrics:' + id);
   assert.ok(page, 'a song links to lyric management');
   async function open() {

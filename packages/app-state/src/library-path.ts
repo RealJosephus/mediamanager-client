@@ -3,7 +3,7 @@ import { appendEntries, checkNextPage } from './home.ts';
 
 type Page<Item> = { entries: readonly Item[]; next: number | null };
 type Visit<Route, Item> = {
-  route: Route; page?: Page<Item>;
+  route: Route; page?: Page<Item>; reads?: number;
   origin?: { index: number; scrollTop?: number };
 };
 
@@ -20,7 +20,7 @@ export function useLibraryPath<Route extends { search: string }, Item extends { 
   const visit = trail.at(-1)!;
   const { route, page: cached } = visit;
   const [edit, setEdit] = useState<{ route: Route; text: string }>();
-  const [request, setRequest] = useState<{ route: Route; offset: number; failed: boolean; pending: boolean }>();
+  const [request, setRequest] = useState<{ route: Route; offset: number; failed: boolean; pending: boolean; refresh: number }>();
   const active = request?.route === route ? request : undefined;
   const loaded = !!cached, remote = !local?.(route);
   const page: Page<Item> = cached ?? { entries: [], next: null };
@@ -29,9 +29,11 @@ export function useLibraryPath<Route extends { search: string }, Item extends { 
   const loading = remote && (active?.pending ?? !loaded);
   const epoch = useRef(0);
 
-  const fetchPage = useCallback(async (offset: number, retrying = false) => {
+  const fetchPage = useCallback(async (offset: number, retrying = false, refresh = 0) => {
     const id = ++epoch.current;
-    setRequest({ route, offset, failed: retrying, pending: true });
+    setRequest({ route, offset, failed: retrying, pending: true, refresh });
+    let updatedEntries: readonly Item[] = [];
+    const key = (item: Item) => item.kind + ':' + item.id;
     try {
       // A server page can consist entirely of filtered companions. Bound automatic
       // reads and leave the next cursor available to the explicit load button.
@@ -39,7 +41,10 @@ export function useLibraryPath<Route extends { search: string }, Item extends { 
         const received = await load(route, offset);
         if (id !== epoch.current) return;
         checkNextPage(received.next, offset);
-        if (!received.entries.length && received.next !== null && attempt < 3) {
+        // After an edit, walk the new cursors up to the number of pages already
+        // requested. Publish the entire replacement at once, including deletions.
+        if (refresh) updatedEntries = appendEntries(updatedEntries, received.entries, key);
+        if (received.next !== null && (refresh ? attempt < refresh : !received.entries.length && attempt < 3)) {
           offset = received.next;
           continue;
         }
@@ -47,14 +52,14 @@ export function useLibraryPath<Route extends { search: string }, Item extends { 
           const path = previous.slotId === slotId ? previous.trail : [root];
           const current = path.at(-1)!;
           if (current.route !== route) return previous;
-          const entries = appendEntries(current.page?.entries ?? [], received.entries, item => item.kind + ':' + item.id);
-          const updated = { ...current, page: { entries, next: received.next } };
+          const entries = refresh ? updatedEntries : appendEntries(current.page?.entries ?? [], received.entries, key);
+          const updated = { ...current, page: { entries, next: received.next }, reads: refresh ? attempt : (current.reads ?? 0) + attempt };
           return { slotId, trail: [...path.slice(0, -1), updated] };
         });
         setRequest(undefined);
         return;
       }
-    } catch { if (id === epoch.current) setRequest({ route, offset, failed: true, pending: false }); }
+    } catch { if (id === epoch.current) setRequest({ route, offset: refresh ? 0 : offset, failed: true, pending: false, refresh }); }
   }, [load, route, slotId, root]);
 
   useEffect(() => {
@@ -71,9 +76,12 @@ export function useLibraryPath<Route extends { search: string }, Item extends { 
     setNavigation({ slotId: source, trail: next });
   }
   function replace(next: Route) { navigate([...trail.slice(0, -1), { route: next }]); }
-  function retry() { if (!loading && active?.failed) void fetchPage(active.offset, true); }
+  function retry() { if (!loading && active?.failed) void fetchPage(active.offset, true, active.refresh); }
   return {
     page, replace,
+    refreshLoaded() {
+      if (expanded && remote && visit.reads) void fetchPage(0, false, visit.reads);
+    },
     update(item: Item, replacement: Item) {
       // Match the exact result, even if a later search returns the same ID.
       // Keep any pages appended while the individual item was loading.

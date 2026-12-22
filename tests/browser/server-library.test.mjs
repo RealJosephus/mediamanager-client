@@ -5445,13 +5445,16 @@ test('changes the server for a merged series before selecting an episode', async
 test('a merged music card opens the selected release and rebinds its tracks when switching accounts', async t => {
   const player = await listen(t, await createPlayerServer());
   const accounts = [
-    { name: 'Archive', user: 'a'.repeat(32), album: '3'.repeat(32), track: '5'.repeat(32) },
+    { name: 'Archive', user: 'a'.repeat(32), album: '3'.repeat(32), track: '5'.repeat(32), administrator: true },
     { name: 'Broadcast', user: 'b'.repeat(32), album: '4'.repeat(32), track: '6'.repeat(32) },
   ];
   const library = '7'.repeat(32), reads = [];
+  const uploads = [];
+  const song = owner => ({ Id: owner.track, Name: 'Solo ' + owner.name + (uploads.length ? ' (updated)' : ''), Type: 'Audio', RunTimeTicks: 1e9 });
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
-    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, if-match');
+    res.setHeader('Access-Control-Expose-Headers', 'ETag');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     const { pathname, searchParams } = new URL(req.url, 'http://localhost');
@@ -5462,12 +5465,27 @@ test('a merged music card opens the selected release and rebinds its tracks when
       for await (const chunk of req) body += chunk;
       const owner = accounts.find(row => row.name === JSON.parse(body).Username);
       if (!owner) return res.writeHead(401).end();
-      return json({ User: { Id: owner.user, Name: owner.name }, AccessToken: owner.user, ServerId: 'record-store' });
+      return json({ User: { Id: owner.user, Name: owner.name, Policy: { IsAdministrator: !!owner.administrator } },
+        AccessToken: owner.user, ServerId: 'record-store' });
     }
     const owner = accounts.find(row => req.headers.authorization?.includes('Token="' + row.user + '"'));
     if (!owner) return res.writeHead(401).end();
     const { name, user, album, track } = owner;
-    if (pathname === '/Users/' + user) return json({ Id: user, Configuration: {} });
+    if (pathname === '/Users/' + user) return json({ Id: user, Configuration: {}, Policy: { IsAdministrator: !!owner.administrator } });
+    if (owner.administrator && pathname === '/Items/' + track + '/MetadataEditor') {
+      res.setHeader('ETag', '"song-' + uploads.length + '"');
+      return json({ ExternalIdInfos: [], Countries: [], Cultures: [], ParentalRatingOptions: [] });
+    }
+    if (owner.administrator && pathname === '/Users/' + user + '/Items/' + track) return json(song(owner));
+    if (owner.administrator && pathname === '/Audio/' + track + '/Lyrics') {
+      if (req.method === 'POST') {
+        const parts = [];
+        for await (const part of req) parts.push(part);
+        uploads.push([user, track, req.headers['if-match'], req.headers['content-type'], searchParams.get('fileName'), Buffer.concat(parts)]);
+      }
+      if (!uploads.length) return res.writeHead(404).end();
+      return json({ Metadata: { IsSynced: true }, Lyrics: [{ Text: 'A new morning', Start: 5500000 }] });
+    }
     if (pathname === '/UserViews') return json({ Items: [{ Id: library, Name: 'Records', CollectionType: 'music' }] });
     if (pathname === '/DisplayPreferences/usersettings') return json({ CustomPrefs: Object.fromEntries(
       Array.from({ length: 10 }, (_, i) => ['homesection' + i, ['smalllibrarytiles', 'latestmedia'][i] ?? 'none'])) });
@@ -5481,7 +5499,7 @@ test('a merged music card opens the selected release and rebinds its tracks when
     if (pathname === '/Users/' + user + '/Items' && searchParams.get('IncludeItemTypes') === 'Audio') {
       reads.push([user, searchParams.get('UserId'), searchParams.get('ParentId')]);
       if (searchParams.get('ParentId') !== album) return res.writeHead(403).end();
-      return json({ Items: [{ Id: track, Name: 'Solo ' + name, Type: 'Audio', RunTimeTicks: 1e9 }], TotalRecordCount: 1 });
+      return json({ Items: [song(owner)], TotalRecordCount: 1 });
     }
     if (pathname === '/Artists' || pathname === '/Users/' + user + '/Items') return json({ Items: [], TotalRecordCount: 0 });
     return res.writeHead(404).end();
@@ -5582,8 +5600,31 @@ test('a merged music card opens the selected release and rebinds its tracks when
     await page.locator('.music-item').filter({ hasText: 'Solo ' + name }).waitFor();
     assert.equal(await page.locator('.music-item').count(), 1);
     assert.deepEqual(reads.at(-1), [user, user, album]);
+    await page.locator('.music-row [aria-haspopup="dialog"]').click();
+    const edit = page.locator('.more-actions').getByRole('button', { name: 'Edit metadata', exact: true });
+    await page.locator('.more-actions').waitFor();
+    if (!step) {
+      assert.equal(await edit.count(), 0);
+      await page.keyboard.press('Escape');
+    } else await edit.click();
   }
   assert.deepEqual(reads.map(row => row[0]), [accounts[1].user, accounts[0].user]);
+  const panel = page.locator('.admin-panel');
+  await panel.getByRole('button', { name: 'Manage lyrics', exact: true }).click();
+  await page.setViewportSize({ width: 360, height: 640 });
+  const choosing = page.waitForEvent('filechooser');
+  await panel.getByRole('button', { name: 'Choose lyrics file' }).click();
+  const bytes = Buffer.from('\uFEFF[00:00.55]A new morning\r\n');
+  await (await choosing).setFiles({ name: 'private-song.LRC', mimeType: 'text/plain', buffer: bytes });
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Choose lyrics file' }).click();
+  await panel.getByText('00:00.550', { exact: true }).waitFor();
+  await panel.getByText('A new morning', { exact: true }).waitFor();
+  assert.deepEqual(uploads, [[accounts[0].user, accounts[0].track, '"song-0"', 'text/plain', 'lyrics.lrc', bytes]]);
+  await checkAdminWidth(panel);
+  await panel.locator('.mm-topbar-end').getByRole('button', { name: 'Back to library' }).click();
+  await page.locator('.music-item').filter({ hasText: 'Solo Archive (updated)' }).waitFor();
+  assert.equal(reads.length, 3);
+  assert.deepEqual(reads.at(-1), [accounts[0].user, accounts[0].user, accounts[0].album]);
 });
 
 test('protects a signed-in profile on return and recovers it with a password', { timeout: 90000 }, async t => {

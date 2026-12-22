@@ -1,4 +1,5 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
+import type { EditMetadata } from '@mediamanager/app-state/admin';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import type { useListNavigation } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
@@ -18,13 +19,14 @@ import { trackDuration } from './music-seek';
 import { focusAndReveal } from './gamepad-navigation';
 import { ListItemTools, useListReorder } from './list-reorder';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
-import { ChoiceMenu, MoreActions } from './selection-controls';
+import { ChoiceMenu, MoreActions, type MenuAction } from './selection-controls';
 import { BrowseSearch, restoreBrowsePosition, usePageAction } from './library-search';
 import { EmptyState, PageFooter, RetryNotice } from './empty-state';
 import { fitViewport } from './window-appearance';
 import './library-music.css';
 
-export default function LibraryMusic({ source, lists, target, consumed, slots, currentSlot, playback, expanded, expand, occupied, formatTime }: {
+export default function LibraryMusic({ source, lists, target, consumed, slots, currentSlot, playback, expanded, expand, occupied, formatTime, editMetadata, editing }: {
+  editMetadata: EditMetadata; editing: boolean;
   source: ReturnType<typeof openLibrarySource>; slots: readonly ConnectionSlot[]; currentSlot?: string;
   lists: ReturnType<typeof useListNavigation>; target?: CatalogCard; consumed(): void;
   playback?: LibraryPlaybackBackend; expanded: boolean; expand(value: boolean): void; occupied: boolean;
@@ -45,7 +47,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
     update: (...args) => source.call('update', ...args),
     retainPlaybackStop: source.retainPlaybackStop,
   }), [source]);
-  const library = useMusicLibrary(api, slots, currentSlot, expanded);
+  const library = useMusicLibrary(api, slots, currentSlot, expanded, editing);
   const profiles = useMemo(() => {
     if (playback) return musicProfiles;
     const audio = document.createElement('audio');
@@ -124,7 +126,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
       </div>
       {!library.queueReady && !library.storageError && <p role="status">{t('library:loading')}</p>}
       {library.queueReady && !listening.readingLyrics && <MusicCatalog library={library} lists={lists} field={field} heading={heading} queueTab={queueTab}
-        pane={pane} />}
+        pane={pane} editMetadata={editMetadata} />}
       {!library.queueReady && library.storageError && <RetryNotice message={t(library.storageError)} emptyIcon="list-tree"
         pending={library.retryingStorage} retry={library.retryStorage} />}
     </section>}
@@ -154,7 +156,8 @@ function QueueSaveError({ message, pending, retry, heading }: {
   return <RetryNotice ref={action} message={message} pending={pending} retry={retry} className="music-save-error" />;
 }
 
-function MusicCatalog({ library, lists, field, heading, queueTab, pane }: {
+function MusicCatalog({ library, lists, field, heading, queueTab, pane, editMetadata }: {
+  editMetadata: EditMetadata;
   lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary>; field: RefObject<HTMLInputElement | null>;
   heading: RefObject<HTMLHeadingElement | null>; queueTab: RefObject<HTMLButtonElement | null>;
   pane: RefObject<HTMLElement | null>;
@@ -195,7 +198,12 @@ function MusicCatalog({ library, lists, field, heading, queueTab, pane }: {
         run: () => lists.add(origin, [item.id], item.title) } : undefined;
       const queue = item.kind === 'track' && queueId === undefined
         ? { icon: 'queue-add' as const, label: t('library:queueTrack'), run: () => library.enqueue([item]) } : undefined;
-      const action = playlist ?? queue;
+      const edit = queueId === undefined && editMetadata(origin, item.metadataPage, item.title, item.metadataPageLabel);
+      const actions: MenuAction[] = [];
+      if (queue) actions.push(queue);
+      if (playlist) actions.push(playlist);
+      if (edit) actions.push({ icon: 'edit', label: item.metadataPageLabel || t('catalog:editMetadata'), run: edit });
+      const action = actions[0];
       function move(to: number) {
         if (queueId === undefined) return;
         reorder.rememberFocus(index);
@@ -231,7 +239,7 @@ function MusicCatalog({ library, lists, field, heading, queueTab, pane }: {
               library.remove(queueId);
             } }}>
             {reorder.handle(index, move, t('catalog:moveItem'))}
-          </ListItemTools> : playlist && queue ? <MoreActions title={item.title} actions={[queue, playlist]} />
+          </ListItemTools> : actions.length > 1 ? <MoreActions title={item.title} actions={actions} />
             : action && <IconButton icon={action.icon} label={action.label} aria-description={item.title} onClick={action.run} />}
         </div>
       </li>;

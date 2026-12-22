@@ -1235,7 +1235,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     else readDetail(active => active.call('resolveMergedEntry', activeMergedEntry), setActiveMergedEntry);
   }
   const detailVisible = detail && !downloadSlot;
-  const expanded = foreground && musicOpen && musicSlots.length > 0 && !musicPriority.occupied;
+  const expanded = foreground && musicOpen && !adminSlot && musicSlots.length > 0 && !musicPriority.occupied;
   const panel = foreground && secondary();
   // Browsing downloads uses the same shell from a detail, a card or the home bar.
   const subpage = connected && !detailVisible && !adminSlot && !book && !localResult
@@ -1258,7 +1258,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       </ForegroundPlayback.Provider>
       {foreground && source.current && musicSlots.length > 0 && <Suspense fallback={musicOpen ? <p role="status">{t('library:loading')}</p> : null}>
         <LibraryMusic key={JSON.stringify(locks.locked)} lists={lists} target={musicTarget} consumed={() => setMusicTarget(undefined)} source={source.current} slots={musicSlots} currentSlot={activeSlotId} playback={playback}
-          expanded={musicOpen} expand={setMusicOpen} occupied={musicPriority.occupied} formatTime={locales.formatTime} />
+          expanded={musicOpen && !adminSlot} expand={setMusicOpen} occupied={musicPriority.occupied} formatTime={locales.formatTime}
+          editMetadata={editMetadata} editing={musicOpen && !!adminEntry} />
       </Suspense>}
       {foreground && lists.route && lists.account && source.current && !sourcesOpen &&
         (lists.route.itemIds || !expanded && !book && !movie && !series && !photosOpen && !liveOpen && !downloadSlotId && !adminSlot && !sync.visible) &&

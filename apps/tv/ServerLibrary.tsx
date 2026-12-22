@@ -227,7 +227,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const musicSlots = originSlots.filter(slot => slot.capabilities.includes('music'));
   const readerSlots = originSlots.filter(slot => slot.capabilities.includes('reader'));
   const occupied = musicPriority.occupied || !!player || !!receiver;
-  const expanded = musicOpen && musicSlots.length > 0 && !occupied;
+  const expanded = musicOpen && !adminSlot && musicSlots.length > 0 && !occupied;
   type FocusButton = PressableInstance & { requestTVFocus?(): void };
   const cards = useRef(new Map<string, FocusButton>());
   const musicButton = useRef<FocusButton>(null);
@@ -858,7 +858,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           visible={sync.visible} api={syncApi} room={sync.room} occupied={!!player || liveOpen} />}
       </ForegroundPlayback.Provider>
       {hub && musicSlots.length > 0 && <MusicLibrary key={JSON.stringify(overview?.locked)} lists={lists} target={musicOpen ? targetCard : undefined} consumed={() => setTargetCard(undefined)} hub={hub} slots={musicSlots} insets={insets} currentSlot={sourceSlot?.slotId}
-        expanded={musicOpen} expand={setMusicOpen} occupied={occupied} compactTitle={compactTitle} />}
+        expanded={musicOpen && !adminSlot} expand={setMusicOpen} occupied={occupied} compactTitle={compactTitle}
+        editMetadata={editMetadata} editing={musicOpen && !!adminEntry} />}
       {hub && lists.route && lists.account && !sources &&
         (lists.route.itemIds || !expanded && !movie && !series && !booksOpen && !photosOpen && !liveOpen && !sync.visible && !adminSlot) &&
         <TVPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.collection, lists.route.itemIds, lists.account.model.revision])}

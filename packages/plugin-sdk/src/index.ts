@@ -157,11 +157,13 @@ export interface SourceVideoArtwork {
   spoilerHidden?: boolean;
   missing?: boolean;
 }
-export interface SourceVideoMetadata extends SourceVideoArtwork {
+export interface SourceItemEditor {
   /** Opaque entry point into the same source's declarative administration session. */
   metadataPage?: string;
   /** Localized action name for a specialized editor. */
   metadataPageLabel?: string;
+}
+export interface SourceVideoMetadata extends SourceVideoArtwork, SourceItemEditor {
   contentRating?: string;
   communityRating?: number;
   genres?: readonly string[];
@@ -485,7 +487,7 @@ export interface SourceVfsEntry {
   modifiedAt?: string;
 }
 
-export interface SourceArtistEntry {
+export interface SourceArtistEntry extends SourceItemEditor {
   id: string;
   title: string;
   posterUrl?: string;
@@ -496,7 +498,7 @@ export interface SourceMusicPage<T> {
   next: number | null;
 }
 
-export interface SourceAlbumEntry {
+export interface SourceAlbumEntry extends SourceItemEditor {
   id: string;
   title: string;
   artist?: string;
@@ -507,7 +509,7 @@ export interface SourceAlbumEntry {
   providerIds?: ProviderIds;
 }
 
-export interface SourceTrackEntry {
+export interface SourceTrackEntry extends SourceItemEditor {
   id: string;
   /** Ephemeral artwork for the current authorized listing. */
   posterUrl?: string;

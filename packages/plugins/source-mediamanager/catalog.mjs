@@ -1,5 +1,6 @@
 // @ts-check
 import { bodyType } from '../artwork-data.mjs';
+import { itemEditor } from '../metadata-page.mjs';
 import { adminOperations, connectAdminKey, subtitleOperations } from '../media-browser-admin.mjs';
 import { storageAdmin } from './storage-admin.mjs';
 import labels from './admin-labels.mjs';
@@ -452,7 +453,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       url.search = new URLSearchParams({ tag: item.ImageTags.Primary, maxWidth: '400', ApiKey: token }).toString();
       posterUrl = url.href;
     }
-    return { id: item.Id, title: item.Name, posterUrl };
+    return { id: item.Id, title: item.Name, posterUrl, ...itemEditor(item, policy ?? {}, false) };
   }
 
   /** @param {string} search @param {number} offset @param {MusicFilter} filter */
@@ -460,6 +461,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     const { rows, next } = await musicPage(audiobook ? 'AudioBook' : 'Audio', search, offset, filter);
     return { next, entries: rows.map(item => ({
       id: item.Id, title: item.Name, albumId: item.AlbumId ?? filter.albumId, albumTitle: item.Album,
+      ...itemEditor(item, policy ?? {}, false),
       ...(audiobook ? { isAudiobook: true, posterUrl: musicCard(item).posterUrl, chapters: movieChapters(item.Chapters, seconds(item.RunTimeTicks)) } : {}),
       ...(Number.isFinite(item.NormalizationGain) ? { replayGainDb: item.NormalizationGain }
         : Number.isFinite(item.AlbumNormalizationGain) ? { replayGainDb: item.AlbumNormalizationGain } : {}),

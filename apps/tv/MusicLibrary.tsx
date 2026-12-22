@@ -1,4 +1,5 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
+import type { EditMetadata } from '@mediamanager/app-state/admin';
 import { colors } from '@mediamanager/design-tokens';
 import type { useListNavigation } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
@@ -17,14 +18,15 @@ import { VideoPlayer, type NetworkPlayback } from './VideoPlayer';
 import { MusicLyrics } from './MusicLyrics';
 
 type Insets = { paddingHorizontal: number; paddingVertical: number };
-export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot, insets, expanded, expand, occupied, compactTitle }: {
+export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot, insets, expanded, expand, occupied, compactTitle, editMetadata, editing }: {
+  editMetadata: EditMetadata; editing: boolean;
   lists: ReturnType<typeof useListNavigation>; target?: CatalogCard; consumed(): void;
   hub: MusicLibraryApi; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets;
   compactTitle: Ref<PressableInstance>;
   expanded: boolean; expand(value: boolean): void; occupied: boolean;
 }) {
   const t = useMessages();
-  const library = useMusicLibrary(hub, slots, currentSlot, expanded);
+  const library = useMusicLibrary(hub, slots, currentSlot, expanded, editing);
   useMusicTarget(library, slots, expanded, target, consumed);
   const { current, route } = library;
   const listening = useMusicListening(hub, musicProfiles, library, expanded, expand, occupied);
@@ -92,12 +94,13 @@ export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot,
         {!current.track.isAudiobook && !readingLyrics && <Action label={t('library:lyrics')} press={listening.openLyrics} />}
       </View>
     </View>}
-    {expanded && library.queueReady && !readingLyrics && <MusicCatalog library={library} slots={slots} lists={lists} />}
+    {expanded && library.queueReady && !readingLyrics && <MusicCatalog library={library} slots={slots} lists={lists} editMetadata={editMetadata} />}
     </View>
   </TVFocusGuideView>;
 }
 
-function MusicCatalog({ library, slots, lists }: { lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary>; slots: readonly ConnectionSlot[] }) {
+function MusicCatalog({ library, slots, lists, editMetadata }: { lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary>;
+  slots: readonly ConnectionSlot[]; editMetadata: EditMetadata }) {
   const t = useMessages(), { route } = library;
   return <>
     {slots.length > 1 && <View className="flex-row flex-wrap gap-2">{accountChoices(slots).map(({ value, label }) => <Action key={value}
@@ -127,6 +130,7 @@ function MusicCatalog({ library, slots, lists }: { lists: ReturnType<typeof useL
         const disc = library.discHeading(index);
         const queueId = item.kind === 'track' ? item.queueId : undefined;
         const origin = item.kind === 'track' && item.queueSlot || library.slot.slotId;
+        const edit = target === 'Cell' && queueId === undefined && editMetadata(origin, item.metadataPage, item.title, item.metadataPageLabel);
         const selected = library.isCurrent(item);
         const detail = item.kind === 'album' ? [item.artist, item.year] : item.kind === 'track'
           ? [item.artist, !route.album && item.albumTitle, item.duration > 0 && (!selected && item.isAudiobook && item.position > 0
@@ -152,6 +156,7 @@ function MusicCatalog({ library, slots, lists }: { lists: ReturnType<typeof useL
             </Pressable>
             {target === 'Cell' && queueId !== undefined && library.count > 1 &&
               <Reorder compact index={index} count={library.count} move={to => library.move(queueId, to)} />}
+            {edit && <Action label={item.metadataPageLabel || t('catalog:editMetadata')} press={edit} />}
             {target === 'Cell' && item.kind !== 'artist' && lists.available(origin) &&
               <Action label={t('catalog:addToPlaylist')} press={() => lists.add(origin, [item.id], item.title)} />}
             {target === 'Cell' && item.kind === 'track' && <Action label={t(queueId === undefined ? 'library:queueTrack' : 'library:removeTrack')}
