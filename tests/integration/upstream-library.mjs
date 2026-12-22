@@ -55,7 +55,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
   const folder = join(media, title + ' (2026)');
   await mkdir(folder, { recursive: true });
   const file = join(folder, title + ' (2026).mp4');
-  if (kind === 'emby') await writeFile(join(folder, title + ' (2026).eng.srt'), subtitleSample);
+  const sidecar = join(folder, title + ' (2026).eng.srt');
+  if (kind === 'emby') await writeFile(sidecar, subtitleSample);
   execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=96x64:r=1',
     '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-t', '600', '-c:v', 'libx264', '-profile:v', 'baseline',
     '-c:a', 'aac', '-b:a', '16k', '-movflags', '+faststart', file]);
@@ -111,6 +112,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
   await admin('Users/New', 'POST', { Name: guest });
   await admin('Library/VirtualFolders?name=Movies&collectionType=movies&refreshLibrary=false', 'POST', {
     LibraryOptions: { PathInfos: [{ Path: process.env.SOURCE_SERVER_MEDIA ?? '/media' }], EnableRealtimeMonitor: false, EnableInternetProviders: false,
+      // Jellyfin 12 saves only to the configured destination. Use its writable metadata store for this read-only library.
+      ...(kind === 'jellyfin' && { SaveSubtitlesWithMedia: false }),
       TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] },
   });
   if (songFile) await admin('Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=false', 'POST', {
@@ -618,9 +621,14 @@ test('upstream source plays real media and persists per-account sessions', { tim
       verifyArtworkProtocol(scenario, kind, indexed.Id, admin));
     await child.test('edit images from the source plugin with decoded PNG and JPEG readback', scenario =>
       verifyArtwork(scenario, account, kind, indexed.Id));
-    await child.test('subtitle management reads the actual source, streams the sidecar and verifies removal', scenario =>
-      verifySubtitles(scenario, account, kind, indexed.Id,
-        async () => (await admin('Users/' + account.userId + '/Items/' + indexed.Id)).json(), admin));
+    await child.test('subtitle management reads the actual source, streams the sidecar and verifies removal', async scenario => {
+      const before = await readFile(file);
+      if (kind === 'emby') assert.equal(await readFile(sidecar, 'utf8'), subtitleSample);
+      await verifySubtitles(scenario, account, kind, indexed.Id,
+        async () => (await admin('Users/' + account.userId + '/Items/' + indexed.Id)).json(), admin);
+      if (kind === 'emby') await assert.rejects(readFile(sidecar), { code: 'ENOENT' });
+      assert.ok(before.equals(await readFile(file)), 'Subtitle management changed the movie');
+    });
     if (kind === 'jellyfin') await child.test('a subtitle manager can upload without elevation and loses access on revocation', scenario =>
       verifySubtitleGrant(scenario, { kind, plugin, address, account, id: indexed.Id,
         provision: (path, body) => admin(path.slice(1), 'POST', body),
