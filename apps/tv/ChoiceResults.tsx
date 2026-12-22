@@ -19,6 +19,7 @@ export function ChoiceResults<T extends { label: string; subtitle?: string }>({
 }) {
   const t = useMessages(), [query, change] = useState('');
   const input = useRef<ComponentRef<typeof TextInput>>(null), first = useRef<FocusButton>(null);
+  const clear = useRef<FocusButton>(null);
   const { results, searching } = searchChoices(choices, query, searchKeywords);
   const ink = light ? 'text-admin-ink text-lg' : overlay ? 'text-osd text-lg' : 'text-ink text-lg';
   return <>
@@ -26,11 +27,12 @@ export function ChoiceResults<T extends { label: string; subtitle?: string }>({
     {searchKeywords && <View className="flex-row items-center gap-2">
       <TextInput ref={input} accessibilityLabel={t('library:search') + ' · ' + label} placeholder={t('library:search')}
         focusable autoCorrect={false} autoCapitalize="none" returnKeyType="search" value={query} onChangeText={change}
-        onSubmitEditing={() => first.current?.requestTVFocus?.()}
+        submitBehavior="blurAndSubmit"
+        onSubmitEditing={() => requestAnimationFrame(() => (first.current ?? clear.current)?.requestTVFocus?.())}
         className={light
           ? 'flex-1 bg-admin-card text-admin-ink border-2 border-secondary focus:border-admin-ink rounded-lg px-4 py-2 text-xl'
           : 'flex-1 bg-stage text-ink border-2 border-secondary focus:border-white rounded-lg px-4 py-2 text-xl'} />
-      {!!query && <Action light={light} overlay={overlay} iconOnly icon="close" label={t('catalog:clearSearch')}
+      {!!query && <Action ref={clear} light={light} overlay={overlay} iconOnly icon="close" label={t('catalog:clearSearch')}
         press={() => { change(''); input.current?.focus(); }} />}
     </View>}
     {searching && results.length === 0 && <Text accessibilityLiveRegion="polite" className={ink}>{t('home:noResults')}</Text>}

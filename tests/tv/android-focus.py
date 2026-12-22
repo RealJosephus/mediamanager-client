@@ -616,6 +616,8 @@ def test_live_guide():
     wait_button("Director 5", present=False)
     wait_button("Off", present=False)
     wait_button("Clear search")
+    remote("ENTER")
+    wait_focus("Director 12")
     remote("BACK")
     wait_focus("Audio and subtitles")
     remote("DPAD_CENTER")

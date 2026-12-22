@@ -120,12 +120,15 @@ const controls = {
             <Text accessibilityRole="header" className={light ? 'text-black text-2xl' : 'text-white text-2xl'}>{label}</Text>
             <ChoiceResults choices={choices} label={label} light={light} panelHint={props.search?.panelHint}
               searchKeywords={props.search && (row => props.search?.keywords.get(row.value) ?? '')}>
-              {(results, first, searching) => <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={actionListContent}>
-                {results.map((option, index) => <Action key={option.value} ref={index === 0 ? first : undefined}
-                  option label={option.label} light={light} multiple={props.multiple}
-                  preferred={!searching && option.value === initial?.value} checked={draft.includes(option.value)} disabled={option.disabled}
-                  press={() => toggle(option.value)} />)}
-              </ScrollView>}
+              {(results, first, searching) => {
+                const target = results.find(option => !option.disabled);
+                return <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={actionListContent}>
+                  {results.map(option => <Action key={option.value} ref={option === target ? first : undefined}
+                    option label={option.label} light={light} multiple={props.multiple}
+                    preferred={!searching && option.value === initial?.value} checked={draft.includes(option.value)} disabled={option.disabled}
+                    press={() => toggle(option.value)} />)}
+                </ScrollView>;
+              }}
             </ChoiceResults>
             <View className="flex-row gap-4">
               <Action label={t('common:cancel')} light={light} press={close} />
