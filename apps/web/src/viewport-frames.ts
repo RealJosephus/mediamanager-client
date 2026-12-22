@@ -21,6 +21,7 @@ async function packagedGraph(plan: ShaderPlan, signal: AbortSignal) {
 
 export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: AbortSignal, headset = false) {
   const binding = '_video' + crypto.randomUUID().replaceAll('-', '');
+  const selecting = new Map<string, symbol>();
   const selected = new Map<string, { document: string; media: number; abort: AbortController; target: ShaderTarget;
     check?(status: FrameStatus): void }>();
   async function send(tab: string, command?: FrameCommand): Promise<FrameStatus | undefined> {
@@ -35,6 +36,7 @@ export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: A
     return status;
   }
   function close(tab: string) {
+    selecting.delete(tab);
     selected.get(tab)?.abort.abort();
     selected.delete(tab);
   }
@@ -107,32 +109,47 @@ export function viewportFrames(exchange: ScriptServices['exchange'], lifetime: A
     async inspect(tab) {
       // A subview can vanish mid-read. Never interrupt ordinary navigation
       // or the plugin worker when a frame probe is unavailable.
-      const current = await send(tab).catch(() => undefined);
       const owner = selected.get(tab);
-      if (!owner || current?.video !== 'available' || current.document !== owner.document || current.media !== owner.media) close(tab);
-      else owner.check?.(current);
+      const request = selecting.get(tab);
+      const current = await send(tab).catch(() => undefined);
+      if (lifetime.aborted) return;
+      if (owner === selected.get(tab) && request === selecting.get(tab)) {
+        if (current?.video !== 'available' || owner && (current.document !== owner.document || current.media !== owner.media)) close(tab);
+        else owner?.check?.(current);
+      }
       if (current?.video === 'available' || current?.video === 'protected' || current?.video === 'unavailable') {
+        const active = selected.get(tab);
         return { mediaKey: current.document + '-' + current.media, status: current.video, spatial: geometry(current),
-          target: selected.has(tab) ? 'webgpu-canvas' : undefined };
+          target: active?.document === current.document && active.media === current.media ? 'webgpu-canvas' : undefined };
       }
     },
-    async select(tab, target) {
+    async select(tab, target, operation) {
       if (target === 'none') {
         close(tab);
         return { active: false, protectedContentBypassed: false };
       }
       if (target !== 'webgpu-canvas') throw Error('Unsupported frame target');
-      const current = await send(tab);
-      lifetime.throwIfAborted();
-      if (current?.video !== 'available') {
-        close(tab);
-        return { active: false, protectedContentBypassed: current?.video === 'protected' };
-      }
-      if (selected.get(tab)?.document !== current.document || selected.get(tab)?.media !== current.media) {
-        close(tab);
-        attach(tab, current.document, current.media);
-      }
-      return { active: true, protectedContentBypassed: false };
+      const request = Symbol();
+      selecting.set(tab, request);
+      try {
+        const current = await send(tab);
+        lifetime.throwIfAborted();
+        operation?.signal.throwIfAborted();
+        if (selecting.get(tab) !== request) throw Error('Viewport changed');
+        if (current?.video !== 'available') {
+          close(tab);
+          return { active: false, protectedContentBypassed: current?.video === 'protected' };
+        }
+        if (operation?.mediaKey && operation.mediaKey !== current.document + '-' + current.media) {
+          close(tab);
+          throw Error('Video changed');
+        }
+        if (selected.get(tab)?.document !== current.document || selected.get(tab)?.media !== current.media) {
+          close(tab);
+          attach(tab, current.document, current.media);
+        }
+        return { active: true, protectedContentBypassed: false };
+      } finally { if (selecting.get(tab) === request) selecting.delete(tab); }
     },
     close,
   };

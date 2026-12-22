@@ -1518,6 +1518,53 @@ test('browser replaces initial redirects, protects address input and dismisses f
   await session.dispose();
 });
 
+test('frame selection remains bound to one document through changes in media and consent', { timeout: 5000 }, async () => {
+  const { transport } = environment();
+  const finish = Promise.withResolvers<void>(), entered = Promise.withResolvers<AbortSignal>();
+  const applied: string[] = [];
+  let key = 'original';
+  transport.frames = {
+    initialization: '',
+    async inspect() { return { status: 'available', mediaKey: key }; },
+    async select(id, target, request) {
+      if (target === 'none') return { active: false, protectedContentBypassed: false };
+      assert.equal(request?.mediaKey, key);
+      entered.resolve(request!.signal);
+      await finish.promise;
+      request!.signal.throwIfAborted();
+      applied.push(id);
+      return { active: true, protectedContentBypassed: false };
+    },
+    close() {},
+  };
+  const host = await createWebEngine(transport), api = host.controller;
+  const url = 'https://test.example/movie';
+  const { tabId } = await api.openTab({ url });
+  await api.readTab(tabId);
+  const preferences = host.shaderPreferences('default');
+  const choice = { provider: 'color', preset: 'scale', values: {}, allowSdr: true };
+  await preferences.write(choice);
+  const enable = () => api.setFrameCaptureTarget!(tabId, 'webgpu-canvas');
+  const pending = enable();
+  const signal = await entered.promise;
+  assert.equal(signal.aborted, false);
+  await preferences.write({ ...choice, preset: '' });
+  await preferences.write(choice);
+  assert.equal(signal.aborted, true);
+  finish.resolve();
+  await assert.rejects(pending, { name: 'AbortError' });
+  const cancelled = enable();
+  await api.setFrameCaptureTarget!(tabId, 'none');
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  assert.deepEqual(applied, []);
+  await api.navigateTab(tabId, url);
+  key = 'replacement';
+  await api.readTab(tabId);
+  assert.ok((await enable()).active);
+  assert.deepEqual(applied, [tabId]);
+  await api.closeTab(tabId);
+});
+
 test('frame consent is a host-only profile setting and cannot survive profile deletion or private teardown', async () => {
   const { transport, storage } = environment();
   const active = new Set<string>();

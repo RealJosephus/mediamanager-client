@@ -188,7 +188,17 @@ test('a separate site renders its original MSE video with no frame transport, st
     await import('/@vite/client');
     const { viewportFrames } = await import('/src/viewport-frames.ts');
     window.activation = new AbortController();
-    window.videoService = viewportFrames(window.exchange, activation.signal);
+    window.videoService = viewportFrames(async (...args) => {
+      const delay = window.holdFrame;
+      window.holdFrame = undefined;
+      const reply = await window.exchange(...args);
+      if (delay) {
+        delay.read.resolve();
+        await delay.resume.promise;
+        if (delay.drop) throw Error('Old viewport closed');
+      }
+      return reply;
+    }, activation.signal);
     return videoService.frames.initialization;
   });
   // Playwright's addInitScript wraps its argument in a function, which
@@ -216,6 +226,30 @@ test('a separate site renders its original MSE video with no frame transport, st
   const select = () => host.evaluate(() => videoService.frames.select('owned', 'webgpu-canvas'));
   assert.deepEqual(errors, []);
   assert.equal((await inspect())?.status, 'available');
+  const delayed = await host.evaluate(async () => {
+    const hold = () => window.holdFrame = { read: Promise.withResolvers(), resume: Promise.withResolvers() };
+    const { frames, target } = videoService;
+    const pending = hold();
+    const opening = frames.select('owned', 'webgpu-canvas').then(result => result.active, error => error.message);
+    await pending.read.promise;
+    await frames.select('owned', 'none');
+    pending.resume.resolve();
+    const cancelled = await opening;
+    const restored = Boolean(target('owned'));
+    const blocked = await frames.select('owned', 'webgpu-canvas', {
+      signal: activation.signal, mediaKey: 'old-document',
+    }).then(result => result.active, error => error.message);
+    const checking = hold();
+    checking.drop = true;
+    const probe = frames.inspect('owned');
+    await checking.read.promise;
+    await frames.select('owned', 'webgpu-canvas');
+    const selected = target('owned');
+    checking.resume.resolve();
+    await probe;
+    return { cancelled, restored, blocked, attached: Boolean(selected) && target('owned') === selected };
+  });
+  assert.deepEqual(delayed, { cancelled: 'Viewport changed', restored: false, blocked: 'Video changed', attached: true });
   assert.equal((await select()).active, true);
   const plan = { ...listVideoShaderPasses().find(item => item.id === 'fsr1'), pluginId: 'shader-pack' };
   await host.evaluate(async plan => {

@@ -15,6 +15,8 @@ export interface CertificateChallenge {
   fingerprint?: string;
 }
 
+type FrameSelection = NonNullable<WebEngineController['setFrameCaptureTarget']>;
+
 export interface WebEngineTransport {
   performance?: {
     initialization: string;
@@ -38,7 +40,7 @@ export interface WebEngineTransport {
   frames?: {
     initialization: string;
     inspect(tabId: string): Promise<WebEngineTabViewport['video']>;
-    select: NonNullable<WebEngineController['setFrameCaptureTarget']>;
+    select(...args: [...Parameters<FrameSelection>, operation?: { signal: AbortSignal; mediaKey?: string }]): ReturnType<FrameSelection>;
     close(tabId: string): void;
   };
 }
@@ -166,6 +168,12 @@ export async function createWebEngine(transport: WebEngineTransport) {
   const catalog = await createWebProfiles(transport);
   const { profiles, stores, removing: removalPending } = catalog;
   const tabs = new Map<string, WebEngineTabViewport>();
+  const frameRequests = new Map<string, AbortController>();
+  function closeFrames(id: string) {
+    frameRequests.get(id)?.abort();
+    frameRequests.delete(id);
+    transport.frames?.close(id);
+  }
   const starting = new Set<{ profileId: string; retired: boolean }>();
   const hibernating = new Set<{ active: string }>();
   async function startViewport<T>(profileId: string, open: (check: () => void) => Promise<T>) {
@@ -274,7 +282,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
         const unique = shaderSettings(value);
         if (!unique.preset) {
           revoked.add(profileId);
-          for (const [id, view] of tabs) if (view.profileId === profileId) transport.frames?.close(id);
+          for (const [id, view] of tabs) if (view.profileId === profileId) closeFrames(id);
         }
         const text = JSON.stringify(unique);
         if (text.length > 65536) throw Error('Shader settings too large');
@@ -400,7 +408,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
     async deleteProfile(profileId) {
       await catalog.remove(profileId, () => {
         for (const [id, view] of tabs) if (view.profileId === profileId) {
-          transport.frames?.close(id);
+          closeFrames(id);
           hits.delete(id);
           lastProbe.delete(id);
           challenges.delete(id);
@@ -517,7 +525,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       tab(tabId);
       challenges.delete(tabId);
       view.certificateWarning = warning(view);
-      transport.frames?.close(tabId);
+      closeFrames(tabId);
       tabs.set(tabId, view);
       return { ...view };
     },
@@ -558,7 +566,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       if (state.crashed) owner?.close(tabId);
       if (transport.frames) {
         if (state.crashed || state.loading) {
-          transport.frames.close(tabId);
+          closeFrames(tabId);
           view.video = undefined;
         } else view.video = await transport.frames.inspect(tabId);
       }
@@ -591,7 +599,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
     },
     async closeTab(tabId) {
       scriptProfiles.get(tab(tabId).profileId)?.close(tabId);
-      transport.frames?.close(tabId);
+      closeFrames(tabId);
       await transport.request({ operation: 'close', tabId });
       hits.delete(tabId);
       lastProbe.delete(tabId);
@@ -607,7 +615,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       finally { hibernating.delete(change); }
       for (const [id, owner] of scriptProfiles) if (id !== activeProfileId) owner.shutdown();
       for (const [id, view] of tabs) if (view.profileId !== activeProfileId) {
-        transport.frames?.close(id);
+        closeFrames(id);
         hits.delete(id);
         lastProbe.delete(id);
         challenges.delete(id);
@@ -659,19 +667,33 @@ export async function createWebEngine(transport: WebEngineTransport) {
     const frames = transport.frames;
     controller.setFrameCaptureTarget = async (id, target) => {
       const view = tab(id);
-      if (view.loading || view.crashed) throw Error('Viewport unavailable');
-      if (target !== 'none') {
-        const settings = await shaderPreferences(view.profileId).read();
-        if (!settings.preset || revoked.has(view.profileId)) throw Error('Frame processing requires a selected preset and user consent');
+      frameRequests.get(id)?.abort();
+      const request = new AbortController();
+      frameRequests.set(id, request);
+      const mediaKey = view.video?.mediaKey;
+      const check = () => {
+        request.signal.throwIfAborted();
         const latest = tab(id);
-        if (latest.loading || latest.crashed || latest.url !== view.url) throw Error('Viewport changed');
-      }
-      const result = await frames.select(id, target);
-      if (result.active && (revoked.has(view.profileId) || !tabs.has(id) || removalPending.has(view.profileId))) {
-        frames.close(id);
-        throw Error('Viewport unavailable');
-      }
-      return result;
+        if (latest.loading || latest.crashed || latest.url !== view.url || mediaKey && latest.video?.mediaKey !== mediaKey)
+          throw Error('Viewport changed');
+      };
+      try {
+        if (target !== 'none') {
+          if (view.loading || view.crashed) throw Error('Viewport unavailable');
+          const settings = await shaderPreferences(view.profileId).read();
+          check();
+          if (!settings.preset || revoked.has(view.profileId)) throw Error('Frame processing requires a selected preset and user consent');
+        }
+        const result = await frames.select(id, target, { signal: request.signal, mediaKey });
+        request.signal.throwIfAborted();
+        if (result.active) {
+          try {
+            check();
+            if (revoked.has(view.profileId) || removalPending.has(view.profileId)) throw Error('Viewport unavailable');
+          } catch (reason) { closeFrames(id); throw reason; }
+        }
+        return result;
+      } finally { if (frameRequests.get(id) === request) frameRequests.delete(id); }
     };
   }
   if (transport.documentScripts) {
@@ -740,7 +762,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
         tab(tabId);
         if (!bounds && !occluded) throw Error('Missing viewport bounds');
       }
-      if (visible && visible !== tabId) transport.frames?.close(visible);
+      if (visible && visible !== tabId) closeFrames(visible);
       const next = JSON.stringify([bounds, occluded]);
       if (visible === tabId && next === previous) return;
       await transport.request({ operation: 'present', tabId, bounds, occluded, pauseMedia: !tabId });
