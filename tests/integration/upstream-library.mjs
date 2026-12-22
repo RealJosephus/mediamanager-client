@@ -18,7 +18,7 @@ import { verifyUpstreamAudio } from './upstream-audio.mjs';
 import { verifyUpstreamBooks } from './upstream-books.mjs';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
-import { verifyCollections } from './collections.mjs';
+import { verifyCollections, verifyPlaylist } from './collections.mjs';
 import { verifyAccountOperations, verifyBranding, verifyLiveSources } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
@@ -226,13 +226,17 @@ test('upstream source plays real media and persists per-account sessions', { tim
       child.diagnostic(JSON.stringify({ scenario, types: Items.map(row => row.Type), tracks: Items.map(describe), count: TotalRecordCount }));
       const ids = Items.map(row => row.Id);
       const [first, second] = songs.map(song => song.id);
-      if (['album', 'direct', 'albumChildren', 'typedAlbum', 'mixed', 'folder'].includes(scenario)) {
-        const expected = { album: [first, second], direct: [second, first], albumChildren: [first, second],
-          typedAlbum: legacy ? [album.Id] : [first, second], folder: [],
-          mixed: legacy ? [second, first, indexed.Id] : [first, second, indexed.Id] };
-        assert.deepEqual(ids, expected[scenario]);
-        assert.equal(TotalRecordCount, ids.length);
-      }
+      const expected = { album: [first, second], direct: [second, first], albumChildren: [first, second],
+        typedAlbum: legacy ? [album.Id] : [first, second], folder: [], artist: [first, second], scoped: [first, second],
+        typedPage: legacy ? [] : [second], typedOrdered: legacy ? [album.Id] : [second, first],
+        grouped: legacy ? [indexed.Id, first, second] : [first, second, indexed.Id],
+        reverse: legacy ? [indexed.Id, second, first] : [first, indexed.Id, second],
+        mixed: legacy ? [second, first, indexed.Id] : [first, second, indexed.Id] };
+      if (scenario === 'typedNotFolder' && legacy) {
+        assert.ok(ids.includes(album.Id));
+        assert.deepEqual(ids.filter(id => id === first || id === second), [first, second]);
+      } else assert.deepEqual(ids, scenario === 'typedNotFolder' ? [first, second] : expected[scenario]);
+      assert.equal(TotalRecordCount, scenario === 'typedPage' && !legacy ? 2 : ids.length);
     }
   });
   await t.test('watched state advances the viewer to the next scanned episode', child =>
@@ -386,6 +390,20 @@ test('upstream source plays real media and persists per-account sessions', { tim
     await child.test('manage live TV sources and verify the actual configuration', () =>
       verifyLiveSources(account, async () => (await admin('System/Configuration/livetv')).json(),
         media, process.env.SOURCE_SERVER_MEDIA ?? '/media', kind));
+    const queue = async (scenario, first, second, itemId, kind) => {
+      for (const [parameter, extra] of [['Ids', {}], ['ParentId', {}], ['ParentId', { Recursive: 'true', IsFolder: 'false' }]]) {
+        const { Items, TotalRecordCount } = await (await admin('Users/' + login.User.Id + '/Items?' +
+          new URLSearchParams({ [parameter]: itemId, ...extra, ProjectToMedia: 'true' }))).json();
+        scenario.diagnostic(JSON.stringify({ kind, parameter, ...extra, count: TotalRecordCount,
+          items: Items.map(row => row.Id === first ? 1 : row.Id === second ? 2 : row.Type) }));
+      }
+    };
+    await child.test('move a playlist member and remove a duplicate with the actual entry semantics', async scenario => {
+      const film = async name => (await account.browseMovies(name, 0)).entries.find(row => row.title === name).id;
+      const first = await film(title), second = await film(mkvTitle);
+      await verifyPlaylist(scenario, account, kind, first, second,
+        kind === 'emby' ? id => queue(scenario, first, second, id, 'playlist') : undefined);
+    });
     await child.test('create a collection, add a second film and remove only the first', async scenario => {
       const film = async name => (await account.browseMovies(name, 0)).entries.find(row => row.title === name).id;
       const first = await film(title), second = await film(mkvTitle);
@@ -415,7 +433,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
         }, () => ({ elapsed, unreadable: true })));
       };
       try {
-        await verifyCollections(account, kind, first, second);
+        const result = await verifyCollections(account, kind, first, second);
+        if (kind === 'emby') await queue(scenario, first, second, result.id, 'collection');
         if (kind === 'jellyfin') {
           assert.deepEqual(writes, [
             ['POST', 'create', 'none'],

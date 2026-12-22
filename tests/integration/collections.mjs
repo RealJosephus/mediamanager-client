@@ -51,3 +51,53 @@ export async function verifyCollections(source, kind, first, second) {
   await members(fresh.revision, [second]);
   return { id, revision: fresh.revision };
 }
+
+export async function verifyPlaylist(t, source, kind, first, second, probe) {
+  const name = 'Opening night & encore';
+  const { revision } = await source.presentation({ television: false });
+  const { id } = await source.editPlaylist(revision, { type: 'create', name, itemIds: [first] });
+  assert.ok(id);
+  const directory = await waitForProjection(async () =>
+    (await source.playlistDirectory(revision, 0)).entries.map(row => ({ id: row.id, kind: row.kind, title: row.title })),
+  entries => entries.some(row => row.id === id));
+  assert.deepEqual(directory.find(row => row.id === id), { title: name, id, kind: 'playlist' });
+  const rows = async (version, expected) => {
+    const list = await source.mediaList(version, id, 0);
+    assert.equal(list.kind, 'playlist');
+    assert.equal(list.next, null);
+    t.diagnostic(JSON.stringify({ kind, editable: list.editable, total: list.total, entries: list.entries.map(row => ({
+      item: row.card.id === first ? 1 : row.card.id === second ? 2 : 0,
+      index: row.index, key: !row.entryId ? 'absent' : row.entryId === row.card.id ? 'media' : 'entry',
+      canMove: row.canMove, canRemove: row.canRemove, removal: row.removal,
+    })) }));
+    assert.equal(list.editable, true);
+    assert.equal(list.total, expected.length);
+    assert.deepEqual(list.entries.map(row => row.card.id), expected);
+    return list.entries;
+  };
+  await rows(revision, [first]);
+  await source.editPlaylist(revision, { type: 'add', id, itemIds: [second, first] });
+  const original = await rows(revision, [first, second, first]);
+  if (probe) await probe(id);
+  const middle = original[1];
+  assert.ok(middle.canMove && middle.entryId);
+  const move = { type: 'move', id, index: middle.index, entryId: middle.entryId, itemId: second, to: 0 };
+  await source.editPlaylist(revision, move);
+  const moved = await rows(revision, [second, first, first]);
+  await assert.rejects(source.editPlaylist(revision, move), /configuration-changed/);
+  const last = moved[2];
+  assert.ok(last.canRemove && last.entryId);
+  const remove = { type: 'remove', id, index: last.index, entryId: last.entryId, itemId: first, confirmAllCopies: false };
+  if (kind === 'emby') {
+    assert.equal(last.removal, 'single');
+    assert.notEqual(last.entryId, moved[1].entryId);
+  } else {
+    assert.equal(last.removal, 'all-copies');
+    await assert.rejects(source.editPlaylist(revision, remove), /configuration-changed/);
+    remove.confirmAllCopies = true;
+  }
+  await source.editPlaylist(revision, remove);
+  const refreshed = await source.presentation({ television: true });
+  await rows(refreshed.revision, kind === 'emby' ? [second, first] : [second]);
+  await assert.rejects(source.editPlaylist(revision, remove), /configuration-changed/);
+}

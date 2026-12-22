@@ -15,7 +15,7 @@ import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
-import { verifyCollections } from './collections.mjs';
+import { verifyCollections, verifyPlaylist } from './collections.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import { makePhotoFixture, verifyPhotos } from './photos.mjs';
@@ -1161,6 +1161,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal(invalid.outcome, 'blocked');
     assert.equal(invalid.messageCode, 'backup.invalid_archive');
     assert.doesNotMatch(JSON.stringify(invalid), /broken\.zip/);
+    await t.test('a viewer reorders a playlist and confirms duplicate removal before restoring its state',
+      child => verifyPlaylist(child, catalog.presentation, 'mediamanager', movie.id, mkv.id));
     await t.test('a delegated collection manager can edit membership until the administrator revokes the grant', async () => {
       const username = 'Collection manager', password = randomUUID();
       const user = await (await provision('/Users/New', { Name: username, Password: password })).json();
