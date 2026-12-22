@@ -64,8 +64,8 @@ test('TV book catalog, manifests, server ticks and SQLite resume use the origina
   await hub.reportBookProgress(epub, { fraction: 0.375 }, a.slotId, first.readingId);
   const other = await hub.bookManifest(comic, b.slotId);
   await hub.reportBookProgress(comic, { page: 2, finished: true }, b.slotId, other.readingId);
-  const legacy = store.scopedPluginStorage(manifest.id, a.slotId, true);
-  await legacy.set('book-position:' + local, JSON.stringify({ page: 9 }));
+  const initial = await hub.bookManifest(local, a.slotId);
+  await hub.reportBookProgress(local, { page: 9 }, a.slotId, initial.readingId);
   const original = await hub.bookManifest(local, a.slotId);
   assert.equal(original.position, 9);
   assert.equal(first.signal.aborted, true);

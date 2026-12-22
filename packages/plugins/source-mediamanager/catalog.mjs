@@ -697,23 +697,12 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       let position = format === 'epub' ? Math.min(1, ticks / 10000000) : Math.floor(ticks / 10000);
       let finished = data.UserData?.Played === true;
       if (!durationKnown && deviceStorage) {
-        const key = 'book-position:' + itemId, current = key + ':' + format;
+        const key = 'book-position:' + itemId + ':' + format;
         try {
-          const [saved, completion, legacy] = await Promise.all([deviceStorage.get(current), deviceStorage.get(current + ':finished'), deviceStorage.get(key)]);
-          // Previous versions stored one untyped JSON record per item.
-          let original;
-          try { original = JSON.parse(legacy ?? 'null'); } catch { /* Ignore damaged legacy entries only. */ }
-          const prior = format === 'epub' ? original?.fraction : original?.page;
-          const valid = typeof prior === 'number' && prior >= 0 && (format === 'epub' ? prior <= 1 : Number.isSafeInteger(prior))
-            && (original.format === undefined || original.format === format);
+          const [saved, completion] = await Promise.all([deviceStorage.get(key), deviceStorage.get(key + ':finished')]);
           const value = Number(saved);
           if (saved === String(value) && value >= 0 && (format === 'epub' ? value <= 1 : Number.isSafeInteger(value))) position = value;
-          else if (valid) position = prior;
-          finished = finished || completion === 'true' || (valid && original.finished === true);
-          if (valid && original.format === undefined && !signal?.aborted && token) {
-            // Associate the old value once, without touching newer position or completion records.
-            await deviceStorage.set(key, JSON.stringify({ ...original, format }));
-          }
+          finished = finished || completion === 'true';
         } catch { /* An unavailable local copy must not prevent reopening the source. */ }
       }
       if (signal?.aborted) throw new Error('forbidden');
