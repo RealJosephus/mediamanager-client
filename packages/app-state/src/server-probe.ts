@@ -2,6 +2,7 @@ import type { SourceFetch, SourcePlugin } from '@mediamanager/plugin-sdk';
 
 type Candidate = { id: string; names: readonly string[]; product?: string; name?: string };
 type Transport = (address: string, pluginId: string) => SourceFetch;
+type ProbeDescriptor = Pick<SourcePlugin['manifest'], 'id' | 'serverProbe'>;
 export type ServerMatch = { id: string; address: string; serverName?: string };
 
 const maxProbeBytes = 65536;
@@ -76,7 +77,9 @@ export async function serverDisplayName(address: string, plugin: SourcePlugin, f
 }
 
 /** Share one anonymous request per path. Never try credentials to disambiguate a server. */
-export async function detectServer(address: string, plugins: readonly SourcePlugin[], fetchSource?: Transport): Promise<ServerMatch | undefined> {
+export async function detectServer(address: string, plugins: readonly ProbeDescriptor[], fetchSource?: Transport,
+  signal?: AbortSignal): Promise<ServerMatch | undefined> {
+  if (signal?.aborted) return;
   const base = new URL(address);
   if (!/^https?:$/.test(base.protocol) || base.username || base.password || base.search || base.hash) throw Error('address');
   base.pathname = base.pathname.replace(/\/+$/, '') + '/';
@@ -86,14 +89,14 @@ export async function detectServer(address: string, plugins: readonly SourcePlug
     list.push(candidate);
     paths.set(path, list);
   }
-  for (const { manifest: { id, serverProbe: probe } } of plugins) {
+  for (const { id, serverProbe: probe } of plugins) {
     if (probe?.info) add(probe.info.path, { id, names: probe.names, product: probe.info.product, name: probe.info.name });
   }
-  for (const { manifest: { id, serverProbe: probe } } of plugins) {
+  for (const { id, serverProbe: probe } of plugins) {
     if (probe) add(probe.path, { id, names: probe.names });
   }
   const attempts = [{ address, base, paths }];
-  for (const { manifest: { id, serverProbe: probe } } of plugins) {
+  for (const { id, serverProbe: probe } of plugins) {
     if (!probe?.alternatePrefix) continue;
     const suffix = '/' + probe.alternatePrefix + '/';
     if (base.pathname.toLowerCase().endsWith(suffix.toLowerCase())) {
@@ -107,7 +110,9 @@ export async function detectServer(address: string, plugins: readonly SourcePlug
     }
   }
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
+  const stop = () => controller.abort();
+  const timeout = setTimeout(stop, 5000);
+  signal?.addEventListener('abort', stop, { once: true });
   try {
     for (const attempt of attempts) {
       const labels = new Map<string, string>();
@@ -117,6 +122,7 @@ export async function detectServer(address: string, plugins: readonly SourcePlug
         if (url.origin !== base.origin || !url.pathname.startsWith(attempt.base.pathname)) continue;
         const transport = fetchSource?.(attempt.address, candidates[0]!.id) ?? fetch;
         const info = await publicInfo(transport, url, controller.signal).catch(() => undefined);
+        if (controller.signal.aborted) return;
         const found = candidates.filter(candidate => {
           const label = candidate.name && displayName(info, candidate.name);
           if (label) labels.set(candidate.id, label);
@@ -130,5 +136,8 @@ export async function detectServer(address: string, plugins: readonly SourcePlug
         }
       }
     }
-  } finally { clearTimeout(timeout); }
+  } finally {
+    signal?.removeEventListener('abort', stop);
+    clearTimeout(timeout);
+  }
 }

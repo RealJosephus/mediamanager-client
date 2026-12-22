@@ -14,11 +14,29 @@ function observe(page) {
   listen('response', response => count(response.request().resourceType() + ':' + response.status()));
   listen('requestfinished', request => pending.delete(request));
   listen('requestfailed', request => { pending.delete(request); count(request.resourceType() + ':failed'); });
+  const libraryWorkers = () => page.workers().filter(worker => worker.url().includes('library-worker'));
+  // Keep the worker's own message loop observable without intercepting commands,
+  // reading their arguments or changing the order of application handlers.
+  const workers = libraryWorkers();
+  for (const worker of workers) {
+    void worker.evaluate(() => {
+      if (performance.getEntriesByName('library-observed').length) return;
+      performance.mark('library-observed');
+      addEventListener('message', event => {
+        const method = event.data?.method;
+        if (method === 'connectSlot' || method === 'restorePersistedState' || method === 'detectSource') {
+          performance.mark('library-' + method);
+        }
+      });
+    }).catch(() => undefined);
+  }
   return {
     async report() {
       const stalled = [...pending].map(request => request.resourceType());
       const documentState = await page.locator('body').evaluate(async body => ({
         ready: body.ownerDocument.readyState,
+        visibility: body.ownerDocument.visibilityState,
+        controlled: Boolean(navigator.serviceWorker?.controller),
         alerts: body.querySelectorAll('[role=alert]').length,
         busy: body.querySelectorAll('[aria-busy=true]').length,
         ...(body.querySelector('.server-login') && {
@@ -41,7 +59,12 @@ function observe(page) {
         commentStatus: !!body.querySelector('.danmaku-status [role=status]'),
         canvas: !!body.querySelector('.danmaku-overlay canvas'),
       }), undefined, { timeout: 1500 }).catch(() => null);
-      return { events, stalled, documentState };
+      const progress = await Promise.all(libraryWorkers().map(worker => Promise.race([
+        worker.evaluate(() => Object.fromEntries(['observed', 'detectSource', 'connectSlot', 'restorePersistedState']
+          .map(key => [key, performance.getEntriesByName('library-' + key).length]))).catch(() => 'closed'),
+        new Promise(resolve => setTimeout(() => resolve('unresponsive'), 1500)),
+      ])));
+      return { events, stalled, documentState, progress };
     },
     close() { for (const [name, handler] of handlers) page.off(name, handler); },
   };

@@ -3,6 +3,7 @@ import type { HomeClient } from '@mediamanager/app-state/home';
 import type { PlaybackPluginInfo, PlaybackPluginPreference } from '@mediamanager/app-state/playback-plugins';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { SyncPlayRoom } from '@mediamanager/app-state/sync-play';
+import { detectServer } from '@mediamanager/app-state/server-probe';
 import type { ProviderRequest } from './provider-channel';
 import { providerWorkers } from './provider-window';
 import { attachLibraryHost, type LibraryHost } from './library-host-port';
@@ -157,6 +158,14 @@ export function openLibrarySource(host?: LibraryHost) {
   updateRealtime();
   return {
     call,
+    async detectSource(address: string, plugins: readonly RegisteredSourcePluginInfo[], signal: AbortSignal) {
+      if (closed || closing || signal.aborted) return;
+      // Public discovery in the browser has no dependency on a storage worker,
+      // account mutations or plugin code. Keep the desktop/mobile host transport.
+      const match = host ? await call('detectSource', address)
+        : await detectServer(address, plugins.filter(plugin => plugin.enabled), undefined, signal);
+      if (!closed && !closing && !signal.aborted) return match;
+    },
     playlists: {
       photo: (...args) => call('photo', ...args),
       playlistDirectory: (...args) => call('playlistDirectory', ...args),

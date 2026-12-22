@@ -1213,7 +1213,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     plugins={enabledPlugins} locale={locale} renewing={renewing} adding={!!connection?.adding} busy={busy} challenge={codePanel}
     error={error} clearError={() => setError(undefined)}
     allowCode={!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId))}
-    detect={url => source.current!.call('detectSource', url)} connect={connectSource} />;
+    detect={(url, signal) => source.current!.detectSource(url, enabledPlugins, signal)} connect={connectSource} />;
 
   const compactEpisodeNav = useCompactEpisodeNav();
   const nextButton = !playlist && canAdvance && !(playing && group) && <NextEpisodeButton compact={compactEpisodeNav}
@@ -1548,7 +1548,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         <StartHubView
           connected={false}
           discoveryLinks={discoveryLinks}
-          products={enabledPlugins.flatMap(plugin => plugin.serverProduct ? [plugin.serverProduct] : [])}
+          products={enabledPlugins.flatMap(plugin => plugin.serverProbe?.names.slice(0, 1) ?? [])}
           localItems={localItems}
           busy={busy && !connecting}
           slots={slots}
@@ -1597,7 +1597,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
                 <StartHubView
                   connected
                   discoveryLinks={discoveryLinks}
-                  products={enabledPlugins.flatMap(plugin => plugin.serverProduct ? [plugin.serverProduct] : [])}
+                  products={enabledPlugins.flatMap(plugin => plugin.serverProbe?.names.slice(0, 1) ?? [])}
                   localItems={localItems}
                   busy={busy}
                   slots={slots}

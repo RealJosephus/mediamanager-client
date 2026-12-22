@@ -68,7 +68,7 @@ export interface RegisteredSourcePluginInfo {
   playable: boolean;
   capabilities: readonly SourceDomainCapability[];
   sourceMark?: string;
-  serverProduct?: string;
+  serverProbe?: SourcePlugin['manifest']['serverProbe'];
   mediaLinks?: readonly MediaLinkRule[];
   uiSchema?: UiSchemaDocument;
 }
@@ -535,7 +535,7 @@ export function createLibraryHub(
         playable: caps.includes('playback'),
         capabilities: caps,
         sourceMark: plugin.manifest.sourceMark,
-        serverProduct: plugin.manifest.serverProbe?.names[0],
+        serverProbe: plugin.manifest.serverProbe,
         mediaLinks: plugin.manifest.mediaLinks,
         uiSchema: plugin.manifest.uiSchema,
       };
@@ -1606,7 +1606,8 @@ export function createLibraryHub(
 
     async detectSource(address: string) {
       const available = (id: string) => !closed && enabledPlugins.has(id) && !disabling.has(id);
-      const detected = await detectServer(address, plugins.filter(plugin => available(plugin.manifest.id)), options.fetchSource);
+      const candidates = plugins.filter(plugin => available(plugin.manifest.id)).map(plugin => plugin.manifest);
+      const detected = await detectServer(address, candidates, options.fetchSource);
       return detected && available(detected.id) ? detected : undefined;
     },
 

@@ -35,17 +35,17 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
   detect, connect }: {
   plugins: Plugin[]; locale: string; renewing?: ProfileRenewal; adding: boolean; busy: boolean;
   error?: MessageKey; challenge?: ReactNode; allowCode: boolean; clearError(): void;
-  detect(address: string): Promise<Match | undefined>; connect(request: ConnectSlotRequest, code: boolean): void;
+  detect(address: string, signal: AbortSignal): Promise<Match | undefined>; connect(request: ConnectSlotRequest, code: boolean): void;
 }) {
   const t = useMessages(), id = useId();
-  const automatic = plugins.find(plugin => plugin.serverProduct);
+  const automatic = plugins.find(plugin => plugin.serverProbe);
   const [manual, select] = useState(renewing?.pluginId ?? (automatic ? undefined : plugins[0]!.id));
   const [result, identify] = useState<string>(), [checking, check] = useState(false);
   const [serverName, setServerName] = useState<string>();
   const [waiting, wait] = useState(false), [invalid, invalidate] = useState(false);
   const [invalidField, report] = useState<{ id: string; message: string }>();
   const [review, reviewAddress] = useReducer(value => value + 1, 0);
-  const pending = useRef<{ address: string; request: Promise<Match | undefined> }>(undefined);
+  const pending = useRef<{ address: string; controller: AbortController; request: Promise<Match | undefined> }>(undefined);
   const plugin = plugins.find(item => item.id === (manual ?? result)) ?? automatic ?? plugins[0]!;
   const [values, set] = useState<PluginFieldValues>(() => ({ ...defaultValuesForSchema(plugin.uiSchema),
     ...renewing?.address && { address: renewing.address }, ...renewing?.username && { username: renewing.username },
@@ -57,7 +57,7 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
   const locked = busy || waiting;
   const schema = plugin.uiSchema;
   const inputs = useMemo(() => ({ ...defaultValuesForSchema(schema), ...values }), [schema, values]);
-  const endpoint = plugin.serverProduct && schema?.sections.flatMap(section => section.fields).find(field => field.id === 'address');
+  const endpoint = plugin.serverProbe && schema?.sections.flatMap(section => section.fields).find(field => field.id === 'address');
   const current = typeof values.address === 'string' ? values.address : '';
   const failed = !manual && result === '';
   const issue = useMemo(() => {
@@ -94,7 +94,7 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
         field?.focus();
       } else if (matchMedia('(pointer: fine)').matches) address.current?.focus({ preventScroll: true });
     });
-    return () => { cancelAnimationFrame(frame); pending.current = undefined; };
+    return () => { cancelAnimationFrame(frame); pending.current?.controller.abort(); pending.current = undefined; };
   }, [renewing, challenge != null]);
 
   useConnectionFeedback(form, locked, issue, failure);
@@ -105,6 +105,7 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
     set(prev => ({ ...prev, [key]: value }));
   }
   function resetProbe() {
+    pending.current?.controller.abort();
     pending.current = undefined;
     identify(undefined); check(false); invalidate(false); setServerName(undefined);
   }
@@ -112,7 +113,7 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
     const target = plugins.find(item => item.id === next) ?? automatic!;
     resetProbe(); clear(); select(next || undefined);
     device.current = undefined;
-    set({ ...defaultValuesForSchema(target.uiSchema), ...target.serverProduct && plugin.serverProduct && {
+    set({ ...defaultValuesForSchema(target.uiSchema), ...target.serverProbe && plugin.serverProbe && {
       address: current, username: values.username ?? '', password: values.password ?? '',
     } });
     if (!next && current) void probe(current);
@@ -121,9 +122,11 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
     const url = serverAddress(value);
     if (!url) { invalidate(true); return; }
     if (pending.current?.address === url) return pending.current;
+    pending.current?.controller.abort();
     identify(undefined); check(true);
-    const request = detect(url).catch(() => undefined);
-    const entry = pending.current = { address: url, request };
+    const controller = new AbortController();
+    const request = detect(url, controller.signal).catch(() => undefined);
+    const entry = pending.current = { address: url, controller, request };
     void request.then(found => {
       if (pending.current !== entry) return;
       identify(found?.id ?? ''); check(false);
@@ -171,8 +174,8 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
   const picker = <ChoiceMenu<string> label={t('library:sourcePlugin')} hideLabel={!!endpoint}
     value={manual ?? ''} disabled={locked || !!renewing}
     choices={[...automatic ? [{ value: '', label: t('library:autoDetect'),
-      triggerLabel: result ? plugin.serverProduct ?? plugin.name : t('common:automatic') }] : [],
-      ...plugins.map(item => ({ value: item.id, label: item.name, triggerLabel: item.serverProduct }))]}
+      triggerLabel: result ? plugin.serverProbe?.names[0] ?? plugin.name : t('common:automatic') }] : [],
+      ...plugins.map(item => ({ value: item.id, label: item.name, triggerLabel: item.serverProbe?.names[0] }))]}
     onChange={changePlugin} />;
   return <form ref={form} className="server-login connection-form" noValidate onSubmit={event => {
     event.preventDefault(); void submit(false);

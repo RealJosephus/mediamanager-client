@@ -47,15 +47,22 @@ for (const engine of [chromium, webkit]) {
     { timeout: 90000 }, t => playFromLibrary(t, engine, multiMp4));
 }
 
-test('only an explicit sign-in brings an unknown or corrected address back above the keyboard', async t => {
+test('only an explicit sign-in brings an unknown or corrected address back above the keyboard', { timeout: 60000 }, async t => {
   const player = await listen(t, await createPlayerServer());
   const requests = [];
   let release;
   const blocked = new Promise(resolve => { release = resolve; });
+  const interrupted = Promise.withResolvers();
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     requests.push([req.method, req.url]);
+    if (req.url.startsWith('/slow/')) {
+      res.once('close', () => interrupted.resolve());
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('{"ProductName":"MediaManager",');
+      return;
+    }
     if (req.url.startsWith('/unknown/')) await blocked;
     if (req.url === '/System/Info/Public') {
       return res.end(JSON.stringify({ ProductName: 'MediaManager', ServerName: 'Screen room' }));
@@ -91,7 +98,16 @@ test('only an explicit sign-in brings an unknown or corrected address back above
   await page.getByRole('button', { name: /^Source plugin/ }).click();
   await page.getByRole('option', { name: 'Detect automatically' }).waitFor();
   await page.keyboard.press('Escape');
+  await url.fill(api + '/slow');
+  const [discovery] = await Promise.all([
+    page.waitForResponse(response => response.url().startsWith(api + '/slow/')),
+    url.press('Enter'),
+  ]);
+  assert.equal(discovery.request().frame(), page.mainFrame());
+  const headers = await discovery.request().allHeaders();
+  for (const header of ['authorization', 'cookie', 'referer']) assert.equal(headers[header], undefined);
   await url.fill(api + '/emby');
+  await interrupted.promise;
   await submit.click();
   await page.getByText('Screen room', { exact: true }).waitFor();
   await url.and(page.locator(':enabled:focus')).waitFor();
@@ -99,6 +115,7 @@ test('only an explicit sign-in brings an unknown or corrected address back above
   assert.equal(await username.inputValue(), 'Ava');
   assert.equal(await error.count(), 0);
   assert.ok(requests.every(([method]) => method === 'GET'));
+  assert.equal(requests.filter(([, path]) => path.startsWith('/slow/')).length, 1);
   assert.ok(requests.slice(count).every(([, path]) => !path.startsWith('/unknown/')));
 });
 

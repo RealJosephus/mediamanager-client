@@ -112,12 +112,12 @@ for (const [engine, secure, backend] of [
       }, true);
     })));
     await Promise.all(forms.map(page => page.getByRole('button', { name: 'Media library', exact: true }).click()));
-    await Promise.all(forms.map(async (page, index) => {
-      await page.getByLabel('Server URL').fill(`${origin}/media`);
-      await page.getByLabel('Username').fill(['Alice', 'Bob', 'Draft'][index]);
-      await page.getByLabel('Password').fill('library-fixture-password');
-    }));
     await observeStep(t, 'concurrent sign-in', forms, async () => {
+      await Promise.all(forms.map(async (page, index) => {
+        await page.getByLabel('Server URL').fill(`${origin}/media`);
+        await page.getByLabel('Username').fill(['Alice', 'Bob', 'Draft'][index]);
+        await page.getByLabel('Password').fill('library-fixture-password');
+      }));
       await Promise.all(pages.map(page => page.getByRole('button', { name: 'Sign in', exact: true }).click()));
       // Another tab can publish the first account while this tab's request is
       // still in flight. Observe both local completions and the shared result.
@@ -126,6 +126,7 @@ for (const [engine, secure, backend] of [
         await librarySettings(page, 2).waitFor();
       }));
       assert.equal(authRequests, 2);
+      assert.ok(probes >= pages.length);
       assert.deepEqual(signIns.map(item => item.name).sort(), ['Alice', 'Bob']);
       assert.equal(new Set(signIns.map(item => item.deviceId)).size, 2);
     }, () => ({ engine: engine.name(), backend, probes, authRequests, signIns: signIns.length, programsChecked, escaped }));

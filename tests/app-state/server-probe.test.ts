@@ -3,13 +3,10 @@ import test from 'node:test';
 import { detectServer } from '../../packages/app-state/src/server-probe.ts';
 import { validatePluginManifest, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
 
-function source(id: string, name: string, alternatePrefix?: string): SourcePlugin {
-  return {
-    manifest: { id, version: '1.0.0', slot: 'source', name, entry: 'index.mjs', serverProbe: {
-      path: 'ping', names: [name], alternatePrefix, info: { path: 'public', product: 'product', name: 'label' },
-    } },
-    async connect() { throw Error('unexpected authentication'); },
-  };
+function source(id: string, name: string, alternatePrefix?: string): SourcePlugin['manifest'] {
+  return { id, version: '1.0.0', slot: 'source', name, entry: 'index.mjs', serverProbe: {
+    path: 'ping', names: [name], alternatePrefix, info: { path: 'public', product: 'product', name: 'label' },
+  } };
 }
 
 const plugins = [source('first', 'Alpha', 'legacy'), source('second', 'Beta')];
@@ -93,6 +90,28 @@ test('detection releases stalled headers and bodies and never accepts a response
   assert.deepEqual(calls, [base + '/public', base + '/public']);
 });
 
+test('cancelling discovery drops late matches and stops all remaining probe paths', async () => {
+  const source = new AbortController();
+  const late = Promise.withResolvers<Response>();
+  const called: string[] = [];
+  const opening = detectServer(base, plugins, () => async (input, init) => {
+    called.push(String(input));
+    assert.ok(init?.signal);
+    return late.promise;
+  }, source.signal);
+  assert.deepEqual(called, [base + '/public']);
+  source.abort();
+  assert.equal(await opening, undefined);
+  const closed = Promise.withResolvers<void>();
+  late.resolve(new Response(new ReadableStream({
+    start(target) { target.enqueue(new TextEncoder().encode('{"product":"Alpha"}')); },
+    cancel() { closed.resolve(); },
+  })));
+  await closed.promise;
+  assert.deepEqual(called, [base + '/public']);
+  assert.equal(await detectServer(base, plugins, () => { throw Error('unexpected network request'); }, source.signal), undefined);
+});
+
 test('oversized anonymous replies are cancelled before trying a smaller advertised probe', async () => {
   for (const declared of [true, false]) {
     let cancelled = false;
@@ -117,7 +136,7 @@ test('server probes reject unsafe endpoints and manifest paths', async () => {
   for (const address of [base + '?q=1', base + '#x', 'ftp://example.test', 'https://user@example.test']) {
     await assert.rejects(detectServer(address, plugins, () => { throw Error('unexpected network request'); }), /address/);
   }
-  const manifest = plugins[0]!.manifest;
+  const manifest = plugins[0]!;
   assert.ok(validatePluginManifest(manifest).valid);
   for (const value of ['../info', 'https://another.example.test', '/root', 'info?token=1', 'user/%2e%2e']) {
     for (const patch of [{ path: value }, { alternatePrefix: value }, { info: { path: value, product: 'product', name: 'label' } }]) {
