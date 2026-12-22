@@ -530,28 +530,36 @@ test('upstream source plays real media and persists per-account sessions', { tim
       const before = await read(detail + '?Fields=ChannelMappingInfo&ExcludeFields=Chapters,MediaSources,MediaStreams,Subviews');
       const path = 'Items/' + indexed.Id;
       const genre = 'Cross country', names = ['Dawn hills', 'Dawn country'];
-      const tagList = async (term, offset, limit) => read('Tags?' + new URLSearchParams({
+      const tagList = async (term, offset, limit, count) => read('Tags?' + new URLSearchParams({
         UserId: account.userId, SearchTerm: term, StartIndex: String(offset), Limit: String(limit),
+        ...(count === undefined ? {} : { EnableTotalRecordCount: String(count) }),
       }));
       try {
         await admin(path, 'POST', { ...before, TagItems: names.map(Name => ({ Name })), GenreItems: [{ Name: genre }] });
         const after = await read(detail);
         const first = await tagList('Dawn', 0, 1), second = await tagList('Dawn', 1, 1);
-        const filtered = await tagList('hills', 0, 5);
-        scenario.diagnostic(JSON.stringify({ kind, version, first, second, filtered, values: {
+        const filtered = await tagList('hills', 0, 5, false);
+        const counted = await tagList('Dawn', 0, 1, true), beyond = await tagList('Dawn', 2, 1, true);
+        scenario.diagnostic(JSON.stringify({ kind, version, first, second, filtered, counted, beyond, values: {
           Tags: after.Tags, TagItems: after.TagItems, Genres: after.Genres, GenreItems: after.GenreItems } }));
         assert.deepEqual(after.TagItems.map(row => row.Name).sort(), [...names].sort());
         assert.deepEqual(after.GenreItems.map(row => row.Name), [genre]);
-        assert.equal(first.TotalRecordCount, 2);
-        assert.equal(second.TotalRecordCount, 2);
+        assert.equal(first.TotalRecordCount, 0);
+        assert.equal(second.TotalRecordCount, 0);
+        assert.equal(filtered.TotalRecordCount, 0);
         assert.deepEqual([...first.Items, ...second.Items].map(row => row.Name), [...names].sort());
         assert.deepEqual(filtered.Items.map(row => row.Name), [names[0]]);
         const tag = after.TagItems.find(row => row.Name === names[0]);
         assert.equal(String(filtered.Items[0].Id), String(tag.Id));
         for (const [ids, expected] of [[tag.Id, true], ['99999999', false]]) {
           const result = await read(base + '?' + new URLSearchParams({ TagIds: String(ids), Recursive: 'true', IncludeItemTypes: 'Movie' }));
+          scenario.diagnostic(JSON.stringify({ ids, idsMatched: result.Items.map(item => item.Id) }));
           assert.equal(result.Items.some(item => item.Id === indexed.Id), expected);
         }
+        assert.deepEqual(counted.Items, first.Items);
+        assert.deepEqual(beyond.Items, []);
+        assert.equal(counted.TotalRecordCount, 2);
+        assert.equal(beyond.TotalRecordCount, 2);
       } finally {
         await admin(path, 'POST', before);
         const restored = await read(detail);
