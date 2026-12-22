@@ -348,7 +348,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       get nativeDisplay() { return status; },
       get nativePreview() {
         const revision = status.trackRevision;
-        return revision && !movie.protectedContent && !movie.isLive && !movie.hasTimelinePreview
+        return revision && !movie.protectedContent && !movie.isLive && !movie.hidePreviews
           ? { revision, open: openNativePreview } : undefined;
       },
       get filterTarget() { return filterTarget; },

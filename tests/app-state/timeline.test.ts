@@ -1,6 +1,42 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chapterIndexAt, chapterTitleAt, resumeChapterIndex, segmentAt, timelineChapters } from '../../packages/app-state/src/timeline.ts';
+import { chapterIndexAt, chapterTitleAt, resumeChapterIndex, segmentAt, timelineChapters, timelineFrame, timelineSheets } from '../../packages/app-state/src/timeline.ts';
+
+test('one broken preview sheet falls back without displacing other frames or surviving a change of player', () => {
+  const source = { kind: 'tiles' as const, urlTemplate: 'https://example.test/{index}.jpg',
+    width: 256, height: 128, columns: 2, rows: 3, intervalSeconds: 1.5, frameCount: 400 };
+  let draws = 0;
+  const sheets = timelineSheets(source, () => { draws++; });
+  const first = sheets.frame(0)!, last = sheets.frame(8.99)!, second = sheets.frame(9)!;
+  assert.deepEqual([last.url, last.column, last.row, last.aspectRatio], [first.url, 1, 2, 2]);
+  assert.notEqual(first.url, second.url);
+  sheets.settle(second.url, true);
+  sheets.settle(first.url, false);
+  sheets.settle(first.url, true);
+  assert.equal(sheets.cached(first.url), false);
+  assert.equal(sheets.frame(0), undefined);
+  assert.equal(sheets.frame(8.99), undefined);
+  assert.equal(sheets.cached(second.url), true);
+  assert.deepEqual(sheets.frame(9), second);
+  assert.equal(draws, 1);
+  assert.deepEqual(timelineSheets(source, () => {}).frame(0), first);
+  for (let index = 2; index < 66; index++) sheets.settle(sheets.frame(index * 9)!.url, true);
+  assert.deepEqual(sheets.frame(0), first);
+  assert.equal(sheets.cached(second.url), false);
+  assert.equal(timelineFrame({ ...source, width: NaN }, 1), undefined);
+  assert.equal(timelineFrame({ ...source, intervalSeconds: Infinity }, 1), undefined);
+  assert.equal(timelineFrame({ ...source, rows: 2.5 }, 1), undefined);
+});
+
+test('a sparse thumbnail list falls back before its first entry and across a missing image only', () => {
+  const sheets = timelineSheets({ kind: 'images', aspectRatio: 2, frames: [
+    { time: 5, url: 'https://example.test/a.jpg' }, { time: 10, url: 'https://example.test/b.jpg' },
+  ] }, () => {});
+  assert.equal(sheets.frame(2), undefined);
+  sheets.settle(sheets.frame(5)!.url, false);
+  assert.equal(sheets.frame(9), undefined);
+  assert.equal(sheets.frame(10)?.url, 'https://example.test/b.jpg');
+});
 
 test('the scrubber omits regular server numbering regardless of language without removing navigation points', () => {
   for (const label of ['章节 N', '第 N 章', 'Chapter 0N', 'Kapitel N', 'N. Bölüm', 'الفصل N', 'チャプターN', 'N', '']) {

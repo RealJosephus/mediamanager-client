@@ -660,7 +660,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       active.opening = playback.open(container, frame, { ...active.stream, localRecovery: options.localRecovery, headsetMovie, protectedContent, title: movie.title, startTime: startPosition, startPaused: options.paused || !!restore,
         renewMatroskaWindows: stream.matroskaWindows?.expiresAtMs ? () => source.call('renewMatroskaWindows', stream.id) : undefined,
         groupTransport: group && groupTransport(group),
-        hasTimelinePreview: 'timelinePreview' in movie && stream.mediaSourceId === movie.versionId && Boolean(movie.timelinePreview) },
+        hidePreviews: live || movie.spoilerHidden },
         signal, playbackFailed, () => { if (!signal.aborted) setError('library:trackError'); });
       const player = await active.opening;
       active.opening = undefined;
@@ -957,8 +957,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       levels: player.levels, state: live ? { ...state, seekable: false } : state, video: player.video,
       liveLabel: live ? t('library:programLive') : undefined,
       onSkipBack: active?.rewind?.skip, cuePreview: player.cuePreview, nativePreview: player.nativePreview,
-      hidePreviews: !!stream?.protectedContent || !live && movie.spoilerHidden,
-      mediaId: stream?.id, timelinePreview: matchingVersion ? movie.timelinePreview : undefined, immersive,
+      hidePreviews: live || !!stream?.protectedContent || movie.protectedContent || movie.spoilerHidden,
+      mediaId: stream && JSON.stringify([stream.slotId, stream.id, stream.mediaSourceId]),
+      timelinePreview: matchingVersion ? movie.timelinePreview : undefined, immersive,
       onToggle: () => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause())),
       onSeek: seek,
       onPip: !group && player.pictureInPicture ? () => void player.pictureInPicture?.().catch(() => {

@@ -298,7 +298,7 @@ export interface NetworkMovie {
   fallbackUrl?: string; streamStripStats?: SourceStreamStripStats;
   matroskaWindows?: SourceMatroskaWindows;
   renewMatroskaWindows?: () => Promise<SourceMatroskaWindows | undefined>;
-  hasTimelinePreview?: boolean;
+  hidePreviews?: boolean;
   audioIndex?: number; audioIndices: readonly number[]; isHls?: boolean; playMethod?: 'DirectPlay' | 'DirectStream' | 'Transcode';
   externalAudio?: readonly SourceExternalAudioFile[];
   audioTracks?: readonly SourceAudioTrack[];
@@ -338,7 +338,9 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
       software: movie.localRecovery === 'software',
       extension: split?.extension ?? movie.extension ?? movie.contentType?.match(/^video\/(mp4|webm|ogg)\b/i)?.[1],
       protectedContent: movie.protectedContent,
-      cuePreviews: !split && !movie.protectedContent && !movie.isLive && !movie.hasTimelinePreview && !movie.isHls && movie.playMethod === 'DirectPlay' && movie.extension === 'mkv'
+      // Share the playback demuxer's index even when a server advertises
+      // thumbnails. A single missing sheet may need one of these keyframes.
+      cuePreviews: !split && !movie.protectedContent && !movie.isLive && !movie.hidePreviews && !movie.isHls && movie.playMethod === 'DirectPlay' && movie.extension === 'mkv'
         && typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function',
       rangeFallback: !filtered && !split && !files?.length && movie.fallbackUrl && input !== movie.fallbackUrl
         ? { url: movie.fallbackUrl, selected() {

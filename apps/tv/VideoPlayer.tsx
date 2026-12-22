@@ -824,7 +824,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, insets, sleep, network,
             time={state?.ended ? duration : rawTime} duration={duration} seekable={canSeek}
             back={back} forward={forward} preview={network?.stream.protectedContent || network?.hideChapters ? undefined : network?.timelinePreview}
             peek={previewTime} nativePreview={canSeek && !network?.hideChapters && !network?.stream.protectedContent
-              && !network?.timelinePreview && state?.trackRevision ? { revision: state.trackRevision, open: openPreview } : undefined}
+              && !network?.stream.isLive && state?.trackRevision ? { revision: state.trackRevision, open: openPreview } : undefined}
             chapters={network?.hideChapters ? undefined : network?.chapters?.length ? network.chapters : localChapters}
             down={transportAnchor} onFocusChange={setScrubbing} seek={seekTo} returnFocus={returnToPlay} />}
           levels={<Action overlay iconOnly icon="info" ref={attachStats} nextFocusUp={timeline} primary={statistics}

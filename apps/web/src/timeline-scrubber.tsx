@@ -1,4 +1,4 @@
-import { chapterTitleAt, timelineChapters, timelineFrame, useNativePreview, type NativePreviewSource, type TimelineFrame } from '@mediamanager/app-state/timeline';
+import { chapterTitleAt, timelineChapters, useTimelineSheets, useNativePreview, type NativePreviewSource, type TimelineFrame } from '@mediamanager/app-state/timeline';
 import type { PadAction } from '@mediamanager/app-state/gamepad';
 import { formatPlaybackTime } from '@mediamanager/host-core/player-osd';
 import type { useMessages } from '@mediamanager/i18n/react';
@@ -96,26 +96,23 @@ function buffered(video: HTMLVideoElement | undefined, seconds: number) {
   return false;
 }
 
-function Thumbnail({ tile, eager, sheets }: { tile: TimelineFrame; eager: boolean; sheets: Map<string, boolean> }) {
+function Thumbnail({ tile, eager, sheets }: { tile: TimelineFrame; eager: boolean; sheets: ReturnType<typeof useTimelineSheets> }) {
   const [target, setTarget] = useState<string>();
   const [loaded, setLoaded] = useState<string>();
   const { url, columns, rows, column, row, aspectRatio } = tile;
   const image = useRef<HTMLImageElement>(null);
   useEffect(() => {
-    const cached = sheets.get(url);
-    if (cached === false) return;
-    if (cached || eager) { setTarget(url); return; }
+    if (sheets.cached(url) || eager) { setTarget(url); return; }
     const timer = setTimeout(() => setTarget(url), 220);
     return () => clearTimeout(timer);
   }, [url, eager, sheets]);
-  const active = target === url && sheets.get(url) !== false;
+  const active = target === url;
   useEffect(() => {
     if (!active || loaded === url) return;
     const element = image.current;
     const timer = setTimeout(() => {
       if (element?.complete && element.naturalWidth) return;
-      sheets.set(url, false);
-      setTarget(undefined);
+      sheets.settle(url, false);
     }, 800);
     return () => clearTimeout(timer);
   }, [active, url, loaded, sheets]);
@@ -125,11 +122,10 @@ function Thumbnail({ tile, eager, sheets }: { tile: TimelineFrame; eager: boolea
     <span className="seek-preview-tile" style={{ aspectRatio: ratio, width: Math.min(1, ratio * 9 / 16) * 100 + '%' }}>
       <img key={url} ref={image} crossOrigin="anonymous" src={url} alt="" referrerPolicy="no-referrer"
         onLoad={() => {
-          if (sheets.size >= 64) sheets.delete(sheets.keys().next().value!);
-          sheets.set(url, true);
+          sheets.settle(url, true);
           setLoaded(url);
         }}
-        onError={() => { sheets.set(url, false); setTarget(undefined); }}
+        onError={() => sheets.settle(url, false)}
         style={{ width: columns * 100 + '%', height: rows * 100 + '%', left: -column * 100 + '%', top: -row * 100 + '%' }} />
     </span>
   </span>;
@@ -141,7 +137,7 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
   const frames = useRef<ReturnType<typeof watchPlayedFrames> | null>(null);
   const cues = useRef<ReturnType<typeof watchMatroskaPreviews> | undefined>(undefined);
   const source = mediaId ?? video;
-  const [sheets, setSheets] = useState(() => new Map<string, boolean>());
+  const sheets = useTimelineSheets(hidePreviews ? undefined : timelinePreview, source);
   const slider = useRef<HTMLInputElement>(null);
   const pending = useRef<number | undefined>(undefined);
   const pointer = useRef<{ id: number; source: Source; input: HTMLInputElement } | null>(null);
@@ -165,14 +161,13 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
   useLayoutEffect(() => {
     pending.current = undefined;
     setPreview(undefined);
-    setSheets(new Map());
     keyboard.reset();
     if (!canSeek) return;
     const cache = video && !hidePreviews ? watchPlayedFrames(video, (start, end, url) => {
       setPreview(p => p && p.source === source && p.seconds >= start && p.seconds < end ? { ...p, url } : p);
     }) : null;
     frames.current = cache;
-    if (cuePreview && previewLoader && !timelinePreview && !hidePreviews) {
+    if (cuePreview && previewLoader && !hidePreviews) {
       cues.current = previewLoader(cuePreview, seconds => !!cache?.at(seconds) || buffered(video, seconds),
         (seconds, url) => setPreview(p => p && p.source === source && p.seconds === seconds && !p.url ? { ...p, url } : p));
     }
@@ -216,9 +211,7 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
     const parent = input.closest('.timeline-row') ?? input.parentElement;
     const rtl = getComputedStyle(input).direction === 'rtl';
     const x = bounds.left - (parent?.getBoundingClientRect().left ?? 0) + (rtl ? 1 - seconds / duration : seconds / duration) * bounds.width;
-    let url = frames.current?.at(seconds);
-    if (!url) url = cues.current?.hover(seconds);
-    else cues.current?.cancel();
+    const url = frames.current?.at(seconds);
     setPreview({ source, seconds, x, url, touch, dragging });
   }
   function move(event: PointerEvent<HTMLInputElement>) {
@@ -262,8 +255,18 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
   const display = swipeTime ?? (visible?.dragging ? visible.seconds : current);
   const currentChapter = chapterTitleAt(markers, display);
   const previewChapter = visible && chapterTitleAt(markers, visible.seconds);
-  const tile = !hidePreviews && visible && timelineFrame(timelinePreview, visible.seconds);
-  const nativeFrame = useNativePreview(!hidePreviews && !timelinePreview && !cuePreview ? nativePreview : undefined, visible?.seconds);
+  const tile = sheets.frame(visible?.seconds);
+  const fallback = hidePreviews || tile || visible?.url ? undefined : visible?.seconds;
+  // An unavailable sheet can change the choice while the pointer stays still.
+  // Keep the demuxer's hover cancelled for every usable server thumbnail.
+  useLayoutEffect(() => {
+    const scheduler = cues.current;
+    if (!scheduler) return;
+    if (fallback === undefined) { scheduler.cancel(); return; }
+    const url = scheduler.hover(fallback);
+    if (url) setPreview(p => p && p.source === source && p.seconds === fallback && !p.url ? { ...p, url } : p);
+  }, [source, fallback, cuePreview, previewLoader]);
+  const nativeFrame = useNativePreview(!hidePreviews && !cuePreview ? nativePreview : undefined, fallback);
   const image = visible?.url ?? nativeFrame;
   const times = { position: formatPlaybackTime(display), duration: formatPlaybackTime(duration) };
   const valueText = currentChapter ? t('player:seekChapterPosition', { ...times, chapter: currentChapter }) : t('player:seekPosition', times);
@@ -348,7 +351,7 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
     </span>
     {visible && <div className="seek-preview" data-touch={visible.touch || undefined} aria-hidden="true"
       style={{ '--preview-x': visible.x + 'px' } as CSSProperties}>
-      {tile ? <Thumbnail tile={tile} eager={buffered(video, visible.seconds)} sheets={sheets} /> :
+      {tile ? <Thumbnail key={tile.url} tile={tile} eager={buffered(video, visible.seconds)} sheets={sheets} /> :
         image && !hidePreviews && <span className="seek-preview-frame"><img src={image} alt="" /></span>}
       {previewChapter && <span className="chapter" dir="auto">{previewChapter}</span>}
       <span className="time" dir="ltr">{formatPlaybackTime(visible.seconds)}</span>

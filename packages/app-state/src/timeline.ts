@@ -166,10 +166,15 @@ export function timelineFrame(source: SourceTimelinePreview | undefined, time: n
       else high = middle;
     }
     const frame = source.frames[low - 1];
-    if (frame) return { url: frame.url, aspectRatio: source.aspectRatio, columns: 1, rows: 1, column: 0, row: 0 };
+    if (frame?.url && Number.isFinite(frame.time) && frame.time >= 0) {
+      return { url: frame.url, aspectRatio: source.aspectRatio, columns: 1, rows: 1, column: 0, row: 0 };
+    }
     return;
   }
-  if (source.frameCount < 1 || source.intervalSeconds <= 0 || source.columns < 1 || source.rows < 1) return;
+  if (!Number.isFinite(source.intervalSeconds) || source.intervalSeconds <= 0 || !source.urlTemplate?.includes('{index}')
+    || ![source.frameCount, source.columns, source.rows, source.width, source.height,
+      source.columns * source.width, source.rows * source.height, source.columns * source.rows]
+      .every(value => Number.isSafeInteger(value) && value > 0)) return;
   const index = Math.min(source.frameCount - 1, Math.floor(time / source.intervalSeconds));
   const framesPerSheet = source.columns * source.rows;
   const tile = index % framesPerSheet;
@@ -178,4 +183,30 @@ export function timelineFrame(source: SourceTimelinePreview | undefined, time: n
     aspectRatio: source.width / source.height, columns: source.columns, rows: source.rows,
     column: tile % source.columns, row: Math.floor(tile / source.columns),
   };
+}
+
+// A library may keep an index while one thumbnail sheet has been removed.
+// Only that sheet falls back to the player's own frames. Never let a late load
+// after its deadline interrupt an in-flight local decode or restart the timer.
+export function timelineSheets(source: SourceTimelinePreview | undefined, redraw: () => void) {
+  const receipts = new Map<string, boolean>();
+  return {
+    frame(seconds: number | undefined) {
+      const tile = seconds === undefined ? undefined : timelineFrame(source, seconds);
+      return tile && receipts.get(tile.url) !== false ? tile : undefined;
+    },
+    cached(url: string) { return receipts.get(url) === true; },
+    settle(url: string, loaded: boolean) {
+      if (receipts.get(url) === false) return;
+      receipts.delete(url);
+      if (receipts.size >= 64) receipts.delete(receipts.keys().next().value!);
+      receipts.set(url, loaded);
+      if (!loaded) redraw();
+    },
+  };
+}
+
+export function useTimelineSheets(source: SourceTimelinePreview | undefined, owner: unknown) {
+  const [, redraw] = useReducer(value => value + 1, 0);
+  return useMemo(() => timelineSheets(source, redraw), [source, owner]);
 }

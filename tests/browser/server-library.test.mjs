@@ -118,7 +118,7 @@ test('previews indexed library video with one bounded Range and leaves the pause
   const user = 'a'.repeat(32), id = 'b'.repeat(32), token = 'c'.repeat(32);
   const movie = { Id: id, Type: 'Movie', Name: 'Cue colors', RunTimeTicks: duration * 1e7 };
   const probes = [], mediaReads = [];
-  let stall, changed, sessions = 0, withSheet = false, sheets = 0;
+  let stall, changed, sessions = 0, withSheet = false, sheets = 0, missingSheets = 0;
   const redirects = [], atServer = [], atStorage = [];
   let denyCors = false;
   const storage = await listen(t, createServer((req, res) => {
@@ -175,11 +175,15 @@ test('previews indexed library video with one bounded Range and leaves the pause
       sheets++;
       return res.writeHead(200, { 'Content-Type': 'image/png' }).end(sheet);
     }
+    if (path === '/media/Videos/' + id + '/Trickplay/160/1.jpg' && url.searchParams.get('ApiKey') === token) {
+      missingSheets++;
+      return res.writeHead(404, { 'Cache-Control': 'no-store' }).end();
+    }
     if (!req.headers.authorization?.includes('Token="' + token + '"')) return res.writeHead(401).end();
     if (path === '/media/Sessions') return json([]);
     if (path === '/media/Users/' + user + '/Items') return json({ Items: [movie], TotalRecordCount: 1 });
     if (path === '/media/Users/' + user + '/Items/' + id) return json({ ...movie, Trickplay: withSheet
-      ? { [id]: { 160: { Width: 160, Height: 90, TileWidth: 1, TileHeight: 1, Interval: 180000, ThumbnailCount: 1 } } } : undefined });
+      ? { [id]: { 160: { Width: 160, Height: 90, TileWidth: 1, TileHeight: 1, Interval: 140000, ThumbnailCount: 2 } } } : undefined });
     if (path === '/media/Items/' + id + '/PlaybackInfo') return json({ PlaySessionId: String(++sessions).padStart(32, 'f'),
       MediaSources: [{ Id: id, Container: 'mkv', SupportsDirectPlay: true, DefaultAudioStreamIndex: 1,
         MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }, { Type: 'Audio', Index: 1, Codec: 'flac' }] }] });
@@ -314,6 +318,23 @@ test('previews indexed library video with one bounded Range and leaves the pause
   await page.waitForTimeout(600);
   assert.equal(sheets, 1);
   assert.equal(probes.length, 6);
+  const redirectedProbes = () => atStorage.filter(row => row.method === 'GET' && cueTimes.has(row.start)
+    && row.end - row.start + 1 <= 512 * 1024);
+  assert.deepEqual(redirectedProbes(), []);
+  const atSheet = await video.evaluate(v => v.currentTime);
+  await hover(150);
+  await color(2);
+  assert.equal(missingSheets, 1);
+  const [probe] = redirectedProbes();
+  assert.ok(probe && Math.abs(cueTimes.get(probe.start) - 150) <= 1);
+  assert.ok(probe.end - probe.start + 1 >= 256 * 1024);
+  await hover(110);
+  await page.waitForFunction(() => document.querySelector('.seek-preview-tile img')?.naturalWidth === 160);
+  await hover(150);
+  await color(2);
+  assert.equal(missingSheets, 1);
+  assert.equal(redirectedProbes().length, 1);
+  assert.equal(await video.evaluate(v => v.currentTime), atSheet);
   // The provider independently refreshes each redirect. The new origin stops
   // allowing cross-origin GETs after the first frames and index have arrived.
   assert.ok(atStorage.some(row => row.method === 'HEAD'));

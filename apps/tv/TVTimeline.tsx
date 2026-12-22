@@ -1,4 +1,4 @@
-import { chapterTitleAt, timelineChapters, timelineFrame, useNativePreview, type NativePreviewSource, type TimelineFrame } from '@mediamanager/app-state/timeline';
+import { chapterTitleAt, timelineChapters, useTimelineSheets, useNativePreview, type NativePreviewSource, type TimelineFrame } from '@mediamanager/app-state/timeline';
 import { tvDesignTokens as tv } from '@mediamanager/design-tokens';
 import { formatPlaybackTime, inlineStep } from '@mediamanager/i18n';
 import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
@@ -21,12 +21,12 @@ const styles = StyleSheet.create({
   time: { color: '#e5e5ea', fontSize: 20, fontVariant: ['tabular-nums'], backgroundColor: '#0a0a0aed', borderRadius: 12, paddingVertical: 6, paddingHorizontal: 12 },
 });
 
-function Thumbnail({ tile, sheets }: { tile: TimelineFrame; sheets: Map<string, boolean> }) {
+function Thumbnail({ tile, sheets }: { tile: TimelineFrame; sheets: ReturnType<typeof useTimelineSheets> }) {
   const { url, columns, rows, row, column } = tile;
-  const [ready, setReady] = useState(sheets.get(url) === true);
+  const [ready, setReady] = useState(sheets.cached(url));
   const [visible, setVisible] = useState(false);
   useEffect(() => {
-    if (sheets.has(url)) return;
+    if (sheets.cached(url)) return;
     let active = true;
     const wait = setTimeout(() => setReady(true), 220);
     void Image.queryCache?.([url]).then(cached => {
@@ -35,9 +35,7 @@ function Thumbnail({ tile, sheets }: { tile: TimelineFrame; sheets: Map<string, 
     return () => { active = false; clearTimeout(wait); };
   }, [url, sheets]);
   const settle = useCallback((loaded: boolean) => {
-    if (sheets.get(url) === false) return;
-    if (sheets.size >= 64) sheets.delete(sheets.keys().next().value!);
-    sheets.set(url, loaded);
+    sheets.settle(url, loaded);
     setVisible(loaded);
     setReady(loaded);
   }, [sheets, url]);
@@ -79,7 +77,7 @@ export function TVTimeline({ time, duration, seekable, peek, chapters, preview, 
   const attach = useCallback((button: PressableInstance | null) => {
     onAnchor(button ? findNodeHandle(button) ?? undefined : undefined);
   }, [onAnchor]);
-  const [sheets] = useState(() => new Map<string, boolean>());
+  const sheets = useTimelineSheets(preview, nativePreview?.revision);
   const [width, setWidth] = useState(0);
   const [draft, setDraft] = useState<number>();
   const position = useRef<number | undefined>(undefined);
@@ -139,8 +137,8 @@ export function TVTimeline({ time, duration, seekable, peek, chapters, preview, 
   const current = Math.max(0, Math.min(duration, draft ?? time));
   const progress = (current / duration * 100 + '%') as `${number}%`;
   const target = draft ?? peek;
-  const tile = target !== undefined ? timelineFrame(preview, target) : undefined;
-  const local = useNativePreview(active && !preview ? nativePreview : undefined, target);
+  const tile = sheets.frame(target);
+  const local = useNativePreview(active ? nativePreview : undefined, tile ? undefined : target);
   const markers = useMemo(() => timelineChapters(chapters), [chapters]);
   const title = chapterTitleAt(markers, target ?? current);
   const values = { position: formatPlaybackTime(current), duration: formatPlaybackTime(duration) };
