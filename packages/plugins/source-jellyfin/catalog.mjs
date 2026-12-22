@@ -1,6 +1,6 @@
 // @ts-check
 import { bodyType } from '../artwork-data.mjs';
-import { adminOperations, connectAdminKey } from '../media-browser-admin.mjs';
+import { adminOperations, connectAdminKey, subtitleOperations } from '../media-browser-admin.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { subtitleTracks, videoLibrary } from '../video-library.mjs';
@@ -224,7 +224,7 @@ function readTrickplay(data, itemId, version, root, token) {
     intervalSeconds: interval / 1000, frameCount: count };
 }
 
-/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, ServerId?: string, Policy?: { IsAdministrator?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableAudioPlaybackTranscoding?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnablePlaybackRemuxing?: boolean, EnableMediaPlayback?: boolean } }, SessionInfo?: { ServerId?: string }, ServerId?: string }} CatalogLogin */
+/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, ServerId?: string, Policy?: { IsAdministrator?: boolean, EnableSubtitleManagement?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableAudioPlaybackTranscoding?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnablePlaybackRemuxing?: boolean, EnableMediaPlayback?: boolean } }, SessionInfo?: { ServerId?: string }, ServerId?: string }} CatalogLogin */
 
 
 /**
@@ -297,10 +297,14 @@ export async function connectJellyfin({ address, username, password, deviceId, v
   /** @type {Promise<void>} */
   let lifecycleLock = Promise.resolve();
   const policy = login.User.Policy;
-  const admin = policy?.IsAdministrator === true ? adminOperations(async (path, options) => {
+  /** @type {import('../media-browser-admin.mjs').AdminRequest} */
+  const authorized = async (path, options) => {
     if (!token) throw new Error('unauthorized');
     return request(path, options);
-  }, root, { currentUser: userId, deviceId, metadataFormat: 'item' }) : undefined;
+  };
+  const admin = policy?.IsAdministrator === true
+    ? adminOperations(authorized, root, { currentUser: userId, deviceId, metadataFormat: 'item' })
+    : policy?.EnableSubtitleManagement === true ? subtitleOperations(authorized, root, userId) : undefined;
   const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
   const liveTv = liveTelevision({ request, userId: login.User.Id, token: () => token,
     resolveUrl: path => resolveServerUrl(path, root),
@@ -645,7 +649,8 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     persistSession: storage => storage.set('session', JSON.stringify({
       address,
       login: { AccessToken: token, ServerId: serverId, User: { Id: login.User.Id, Name: login.User.Name ?? username,
-          Policy: { IsAdministrator: policy?.IsAdministrator, EnableLiveTvAccess: policy?.EnableLiveTvAccess,
+          Policy: { IsAdministrator: policy?.IsAdministrator, EnableSubtitleManagement: policy?.EnableSubtitleManagement,
+            EnableLiveTvAccess: policy?.EnableLiveTvAccess,
             EnableLiveTvManagement: policy?.EnableLiveTvManagement, SyncPlayAccess: policy?.SyncPlayAccess ?? 'None',
             EnableMediaPlayback: policy?.EnableMediaPlayback,
             EnableAudioPlaybackTranscoding: policy?.EnableAudioPlaybackTranscoding,

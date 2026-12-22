@@ -42,7 +42,8 @@
     "devicePlayback",
     "userState",
     "crossSourceSyncHub",
-    "declarativeAdmin"
+    "declarativeAdmin",
+    "declarativeItemAdmin"
   ],
   "uiSchema": {
     "version": 1,

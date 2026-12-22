@@ -6,7 +6,7 @@ import { changes, completeSlots, readSettings } from './presentation-settings.mj
 import { searchable, searchItems } from './search-query.mjs';
 import { collectionCandidate, managesCollections, playlistMethods } from './playlists.mjs';
 import { fetchLibrary } from './library-query.mjs';
-import { metadataPage } from './metadata-page.mjs';
+import { itemEditor } from './metadata-page.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePresentationContract} Contract */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePresentationRequest} Options */
@@ -40,7 +40,7 @@ function list(input) {
  *   deviceStorage?: import('../plugin-sdk/src/index.ts').ScopedStorage;
  *   collectionWrites?: import('./playlists.mjs').CollectionWrites;
  *   playlistRules?: import('./playlists.mjs').PlaylistRules;
- *   onModel?(model: Presentation, config: Row, policy: Row): void; userId: string; variant: boolean; native: boolean; providerIds(raw: Row | undefined): Card['providerIds']}} input
+ *   onModel?(model: Presentation, config: Row, policy: Row, locale?: string): void; userId: string; variant: boolean; native: boolean; providerIds(raw: Row | undefined): Card['providerIds']}} input
  * @returns {Omit<Contract, 'hideFromResume'> & Partial<Pick<Contract, 'hideFromResume'>>}
  */
 export function presentationMethods({ request, userId, root, variant, native, providerIds, onModel, deviceStorage, collectionWrites, playlistRules }) {
@@ -128,7 +128,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
         canDownload: native && policy.EnableContentDownloading !== false, canHide });
       if (!card || card.missing && model.library.hideMissingEpisodes) return;
       if (policy.EnableMediaPlayback === false) card.playable = false;
-      if (model.administrator && !policy.IsDisabled && !card.missing) card.metadataPage = metadataPage(row);
+      if (!card.missing) Object.assign(card, itemEditor(row, policy, variant, options.locale));
       if (model.collectionEditing && !card.missing && collectionCandidate(row, variant)) card.canAddToCollection = true;
       return card;
     }
@@ -147,7 +147,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const result = await load(options, epoch);
     if (epoch !== generation) throw new Error('configuration-changed');
     active = result;
-    onModel?.(result.model, result.config, result.policy);
+    onModel?.(result.model, result.config, result.policy, result.options.locale);
     return result.model;
   }
 

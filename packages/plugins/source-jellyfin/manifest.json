@@ -43,7 +43,8 @@
     "syncPlay",
     "devicePlayback",
     "userState",
-    "declarativeAdmin"
+    "declarativeAdmin",
+    "declarativeItemAdmin"
   ],
   "uiSchema": {
     "version": 1,

@@ -3,7 +3,7 @@ import { cardPage, checkedId, episodeOrder, image, key, mediaCard, record, valid
 import { photoLibrary } from './photos.mjs';
 import { playbackSettings } from './segment-preferences.mjs';
 import { presentationMethods } from './presentation.mjs';
-import { metadataPage } from './metadata-page.mjs';
+import { itemEditor } from './metadata-page.mjs';
 import { label, trackName, videoTerms } from './video-metadata.mjs';
 
 /** @typedef {Record<string, any>} Row */
@@ -124,10 +124,12 @@ export function videoLibrary(options) {
   let config = {};
   /** @type {Row} */
   let policy = {};
+  /** @type {string | undefined} */
+  let editorLocale;
   /** @type {Map<string, Row[]>} */
   const seasons = new Map();
-  const presentation = presentationMethods({ ...options, onModel(next, settings, access) {
-    model = next; config = settings; policy = access; seasons.clear();
+  const presentation = presentationMethods({ ...options, onModel(next, settings, access, locale) {
+    model = next; config = settings; policy = access; editorLocale = locale; seasons.clear();
   } });
   /** @param {string} path */
   async function get(path) {
@@ -148,7 +150,7 @@ export function videoLibrary(options) {
       episodeImages: !inResume || model?.settings.useEpisodeImages === true });
     if (!value || value.missing && model?.library.hideMissingEpisodes) return;
     if (policy.EnableMediaPlayback === false) value.playable = false;
-    if (model?.administrator && !policy.IsDisabled && !value.missing) value.metadataPage = metadataPage(row);
+    if (model && !value.missing) Object.assign(value, itemEditor(row, policy, variant, editorLocale));
     return value;
   }
   /** @param {Card} value @param {string} [seriesId] @param {string} [seasonId] @returns {Episode} */
@@ -302,7 +304,11 @@ export function videoLibrary(options) {
       ?? candidates[0];
     if (!active) throw new Error('unsupported');
     const { source, row, version } = active;
-    if (value.metadataPage && source !== main) value.metadataPage = row && metadataPage(row);
+    if (value.metadataPage && source !== main) {
+      delete value.metadataPage;
+      delete value.metadataPageLabel;
+      if (row) Object.assign(value, itemEditor(row, policy, variant, editorLocale));
+    }
     const { id, position, positionKnown, duration, chapters } = version;
     /** @type {Segment[] | undefined} */
     let segments;

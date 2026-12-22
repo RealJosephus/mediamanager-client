@@ -17,7 +17,7 @@ import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../.
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
-import { verifySubtitles } from './subtitles.mjs';
+import { verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
 import { verifyArtwork } from './artwork.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
@@ -1367,6 +1367,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         assert.equal(subtitleWrites.length, 2);
         assert.notEqual(subtitleWrites[0], subtitleWrites[1]);
       });
+      await child.test('a restored subtitle manager loses write access after revocation', scenario =>
+        verifySubtitleGrant(scenario, { kind: 'mediamanager', plugin: { connectSource, restoreSource }, address,
+          provision, account: manager, id: movie.id, read }));
       const saved = await verifyMetadata(child, manager, 'mediamanager', movie.id, read, async () => {
         const nfo = await readFile(join(dir, 'movie.nfo'), 'utf8');
         assert.match(nfo, /<title>Ridge walk \(revised\)<\/title>/);

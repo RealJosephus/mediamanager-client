@@ -2,7 +2,7 @@
 
 import { fileAttachment } from '../plugin-sdk/src/file-data.ts';
 import { action } from './media-browser-controls.mjs';
-import { metadataPage, validMetadataId } from './metadata-page.mjs';
+import { subtitlePage, subtitlePrefix as prefix, validMetadataId } from './metadata-page.mjs';
 import { records } from './metadata-values.mjs';
 import { key, record, validId } from './presentation-cards.mjs';
 import { subtitleSearch } from './subtitle-search.mjs';
@@ -17,14 +17,7 @@ import { subtitleSearch } from './subtitle-search.mjs';
 /** @typedef {Record<string, any>} Row */
 /** @typedef {import('./subtitle-search.mjs').Search} Search */
 
-const prefix = 'metadata:subtitles:';
 const formats = ['ass', 'mks', 'sami', 'smi', 'srt', 'ssa', 'sub', 'sup', 'vtt'];
-const videos = new Set(['Movie', 'Episode', 'MusicVideo', 'Video', 'Trailer']);
-
-/** @param {Row} item */
-function editable(item) {
-  return videos.has(item.Type) && metadataPage(item) && !item.IsLiveStream && !item.IsVirtualItem;
-}
 
 /** Preserve regional codes. Deduplicate aliases without replacing server-supplied names.
  * @param {unknown} cultures */
@@ -50,8 +43,8 @@ function trackTitle(tr, track) {
 }
 
 /** @param {Translate} tr @param {Request} request @param {() => Promise<string>} authorize
- * @param {boolean} linked @param {Review} [reviewConfiguration] */
-export function subtitleEditor(tr, request, authorize, linked, reviewConfiguration) {
+ * @param {boolean} linked @param {Review} [reviewConfiguration] @param {boolean} [limited] */
+export function subtitleEditor(tr, request, authorize, linked, reviewConfiguration, limited = false) {
   /** @type {WeakMap<Values, Awaited<ReturnType<typeof open>>>} */
   const revisions = new WeakMap();
   /** @type {{page: string, search: Search} | undefined} */
@@ -59,16 +52,21 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
   /** @param {string} page */
   const owns = page => page.startsWith(prefix);
   /** @param {Row} item */
-  const links = item => editable(item) ? [{ value: prefix + item.Id, label: tr('Manage subtitles') }] : [];
+  const links = item => {
+    const value = subtitlePage(item);
+    return value ? [{ value, label: tr('Manage subtitles') }] : [];
+  };
 
   /** @param {string} id */
   async function inspect(id) {
     const user = await authorize();
     const target = 'Items/' + id, path = target + '/MetadataEditor';
-    const review = await reviewConfiguration?.(path);
-    const info = record(review ? review.document : await (await request(path)).json());
+    // The metadata editor and subtitle removal require elevation. A subtitle
+    // manager can read the public language list and their own visible item.
+    const review = limited ? undefined : await reviewConfiguration?.(path);
+    const info = limited ? undefined : record(review ? review.document : await (await request(path)).json());
     const item = record(await (await request('Users/' + user + '/' + target)).json());
-    if (key(item.Id) !== key(id) || !editable(item)) throw new Error('configuration-changed');
+    if (key(item.Id) !== key(id) || !subtitlePage(item)) throw new Error('configuration-changed');
     // Bind edits to the actual edition. Never use the first stream list of an
     // unrelated edition when a different version was opened from the card.
     const sources = records(item.MediaSources);
@@ -86,7 +84,7 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
       if (!Number.isSafeInteger(track.Index) || track.Index < 0 || indexes.has(track.Index)) throw new Error('response');
       indexes.add(track.Index);
     }
-    const choices = languages(info.Cultures?.length ? info.Cultures : await (await request('Localization/Cultures')).json());
+    const choices = languages(info?.Cultures?.length ? info.Cultures : await (await request('Localization/Cultures')).json());
     if (review) await (await review.write(path, { method: 'GET' })).arrayBuffer();
     const version = JSON.stringify([item.Name, item.Type, item.Path, sourceId, source?.Path, review?.revisionTag,
       tracks.map(row => [row.Index, row.Path, row.Codec, row.Title, row.DisplayTitle, row.Language,
@@ -115,7 +113,7 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
     for (const track of tracks) {
       const label = trackTitle(tr, track), external = track.IsExternal === true;
       fields.push({ kind: 'status-card', id: 'track' + track.Index, label, description: external ? tr('External file') : tr('Embedded track') });
-      if (external && !track.IsExternalUrl) {
+      if (!limited && external && !track.IsExternalUrl) {
         const name = 'removeTrack' + track.Index;
         fields.push(action(name, tr('Remove subtitle {index}', { index: tr.number(track.Index) }),
           tr('Delete {track} from {title}? This removes the file from the server.', { track: label, title })));

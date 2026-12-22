@@ -15,7 +15,7 @@ import { subtitleEditor } from './metadata-subtitles.mjs';
 /** @typedef {Record<string, any>} Row */
 
 /** @param {Translate} tr @param {Request} request
- * @param {{ currentUser?: string, metadataFormat?: 'item' | 'linked', reviewConfiguration?: Review,
+ * @param {{ currentUser?: string, metadataFormat?: 'item' | 'linked', reviewConfiguration?: Review, subtitleOnly?: boolean,
  *   metadataLockIds?: Readonly<Record<string, number>> }} options */
 export function metadataEditor(tr, request, options) {
   const { currentUser, metadataFormat, reviewConfiguration } = options;
@@ -26,17 +26,18 @@ export function metadataEditor(tr, request, options) {
 
   /** @param {string} path */
   const read = async path => record(await (await request(path)).json());
-  async function authorize() {
+  async function authorize(subtitleOnly = false) {
     if (!validMetadataId(currentUser)) throw new Error('forbidden');
     const account = await read('Users/' + currentUser);
-    if (key(account.Id) !== key(currentUser) || account.Policy?.IsAdministrator !== true || account.Policy.IsDisabled) {
+    if (key(account.Id) !== key(currentUser) || account.Policy?.IsDisabled ||
+        !(account.Policy?.IsAdministrator === true || subtitleOnly && account.Policy?.EnableSubtitleManagement === true)) {
       throw new Error('forbidden');
     }
     return currentUser;
   }
 
   const images = imageEditor(tr, request, authorize, linked, reviewConfiguration);
-  const subtitles = subtitleEditor(tr, request, authorize, linked, reviewConfiguration);
+  const subtitles = subtitleEditor(tr, request, () => authorize(options.subtitleOnly), linked, reviewConfiguration, options.subtitleOnly);
 
   /** @param {string} page */
   async function open(page) {

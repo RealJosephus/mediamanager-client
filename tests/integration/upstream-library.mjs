@@ -21,7 +21,7 @@ import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
-import { subtitleSample, verifySubtitles } from './subtitles.mjs';
+import { subtitleSample, verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
 import { verifyAccountOperations, verifyBranding, verifyLiveSources } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
@@ -621,6 +621,10 @@ test('upstream source plays real media and persists per-account sessions', { tim
     await child.test('subtitle management reads the actual source, streams the sidecar and verifies removal', scenario =>
       verifySubtitles(scenario, account, kind, indexed.Id,
         async () => (await admin('Users/' + account.userId + '/Items/' + indexed.Id)).json(), admin));
+    if (kind === 'jellyfin') await child.test('a subtitle manager can upload without elevation and loses access on revocation', scenario =>
+      verifySubtitleGrant(scenario, { kind, plugin, address, account, id: indexed.Id,
+        provision: (path, body) => admin(path.slice(1), 'POST', body),
+        read: async () => (await admin('Users/' + account.userId + '/Items/' + indexed.Id)).json() }));
   });
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
     verifyEmbyAdmin(child, { root, admin, eventually, username, password, guest }));

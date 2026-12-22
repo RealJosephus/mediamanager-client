@@ -1,7 +1,28 @@
 // @ts-check
 
+import { localize } from './localize.mjs';
+import subtitleLabels from './subtitle-labels.mjs';
+
 const editable = new Set(['Movie', 'Series', 'Season', 'Episode', 'MusicVideo', 'Video', 'Trailer', 'BoxSet',
   'MusicAlbum', 'MusicArtist', 'Audio', 'AudioBook', 'Book', 'Person', 'Photo', 'PhotoAlbum', 'Studio', 'Genre', 'MusicGenre']);
+const videos = new Set(['Movie', 'Episode', 'MusicVideo', 'Video', 'Trailer']);
+export const subtitlePrefix = 'metadata:subtitles:';
+
+/** @param {Record<string, any>} row */
+export function subtitlePage(row) {
+  return videos.has(row.Type) && metadataPage(row) && !row.IsLiveStream && !row.IsVirtualItem
+    ? subtitlePrefix + row.Id : undefined;
+}
+
+/** @param {Record<string, any>} row @param {Record<string, any>} policy @param {boolean} linked
+ * @param {string} [locale] @returns {Pick<import('../plugin-sdk/src/index.ts').SourceMediaCard, 'metadataPage' | 'metadataPageLabel'>} */
+export function itemEditor(row, policy, linked, locale) {
+  if (policy.IsDisabled) return {};
+  if (policy.IsAdministrator === true) return { metadataPage: metadataPage(row) };
+  if (linked || policy.EnableSubtitleManagement !== true) return {};
+  const page = subtitlePage(row);
+  return page ? { metadataPage: page, metadataPageLabel: localize(subtitleLabels, locale ?? 'en-US')('Manage subtitles') } : {};
+}
 
 /** @param {Record<string, any>} row */
 export function metadataPage(row) {

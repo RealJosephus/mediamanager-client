@@ -12,6 +12,7 @@ import { systemAdmin, systemPage } from './media-browser-system.mjs';
 import { taskSchedule } from './media-browser-schedules.mjs';
 import { libraryAdmin } from './media-browser-libraries.mjs';
 import { metadataEditor } from './media-browser-metadata.mjs';
+import { subtitlePrefix } from './metadata-page.mjs';
 import { liveSourceAdmin } from './media-browser-live.mjs';
 import { packageAdmin } from './media-browser-packages.mjs';
 import { backupAdmin } from './media-browser-backups.mjs';
@@ -296,7 +297,7 @@ function taskLabel(key) {
 /** @param {AdminRequest} request @param {string} root
  * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, reviewConfiguration?: ReviewConfiguration,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, labels?: Record<string, readonly string[]>,
- *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>> }
+ *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>, subtitleOnly?: boolean }
  *   & Parameters<typeof backupAdmin>[2] & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
  *   & Parameters<typeof logAdmin>[2] & Parameters<typeof taskSchedule>[2] & Parameters<typeof liveSourceAdmin>[2]} [options] */
 export function adminOperations(request, root, options = {}) {
@@ -754,6 +755,23 @@ export function adminOperations(request, root, options = {}) {
         if (result) return result;
       }
       return backup.act(action, values, baseline);
+    },
+  };
+}
+
+/** Keep server settings, editing and deletion out of the item-only session.
+ * @param {AdminRequest} request @param {string} root @param {string} currentUser
+ * @returns {Required<Pick<import('../plugin-sdk/src/index.ts').SourceSession, 'loadItemAdminState' | 'performAdminAction'>>} */
+export function subtitleOperations(request, root, currentUser) {
+  const editor = adminOperations(request, root, { currentUser, metadataFormat: 'item', subtitleOnly: true });
+  return {
+    async loadItemAdminState(page, presentation, locale, formats) {
+      if (typeof page !== 'string' || !page.startsWith(subtitlePrefix)) throw new Error('forbidden');
+      return editor.loadAdminState(page, presentation, locale, formats);
+    },
+    async performAdminAction(action, values, baseline, operation) {
+      if (typeof baseline?.page !== 'string' || !baseline.page.startsWith(subtitlePrefix)) throw new Error('forbidden');
+      return editor.performAdminAction(action, values, baseline, operation);
     },
   };
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
-import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
+import { adminOperations, subtitleOperations } from '../../packages/plugins/media-browser-admin.mjs';
 import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
 
 const user = '1'.repeat(32), id = '2'.repeat(32), other = '9'.repeat(32);
@@ -66,6 +66,38 @@ test('uploads are scoped to one reviewed video and one confirmed file', async ()
   await assert.rejects(editor.performAdminAction('uploadSubtitle', upload, next.baselineSnapshot), /configuration-changed/);
   assert.deepEqual(editor.writes, [{ path: 'Videos/' + id + '/Subtitles', method: 'POST',
     body: { Language: 'eng', Format: 'srt', Data: 'YQ==', IsForced: true, IsHearingImpaired: false } }]);
+});
+
+test('a subtitle-only grant permits downloads while isolating the settings root, unrelated items and removal', async () => {
+  const account = { Id: user, Policy: { EnableSubtitleManagement: true, IsAdministrator: false, IsDisabled: false } };
+  const writes: string[] = [];
+  const editor = subtitleOperations(async (path, init) => {
+    if (path === 'Users/' + user) return Response.json(account);
+    if (path === item) return Response.json({ Name: 'Film', Type: 'Movie', Id: id,
+      MediaStreams: [{ Type: 'Subtitle', Index: 3, IsExternal: true }] });
+    if (path === 'Localization/Cultures') return Response.json([{ TwoLetterISOLanguageName: 'zh-tw' }]);
+    if (path === remote + 'zh-tw?IsPerfectMatch=true') return Response.json([{ Id: 'result', Name: 'Caption' }]);
+    if (path === remote + 'result' && init?.method === 'POST') {
+      writes.push(path);
+      return new Response(null, { status: 204 });
+    }
+    throw new Error('Unexpected route ' + path);
+  }, 'https://library.invalid', user);
+  const open = () => editor.loadItemAdminState(page);
+  for (const target of ['', 'users', 'metadata:' + id, 'metadata:images:' + id, page + '/other']) {
+    await assert.rejects(editor.loadItemAdminState(target), /forbidden/);
+  }
+  const first = await open();
+  assert.ok(first.schema.sections.every(section => section.fields.every(field => field.id !== 'removeTrack3')));
+  await assert.rejects(editor.performAdminAction('removeTrack3', {}, first.baselineSnapshot), /invalid-setting|forbidden/);
+  await editor.performAdminAction('searchSubtitles', draft, first.baselineSnapshot);
+  await editor.performAdminAction('downloadSubtitle0', draft, (await open()).baselineSnapshot);
+  const last = await open();
+  account.Policy.EnableSubtitleManagement = false;
+  await assert.rejects(editor.performAdminAction('searchSubtitles', draft, last.baselineSnapshot), /forbidden/);
+  account.Policy.EnableSubtitleManagement = account.Policy.IsDisabled = true;
+  await assert.rejects(open(), /forbidden/);
+  assert.deepEqual(writes, [remote + 'result']);
 });
 
 test('linked sources retain opaque media identifiers for all subtitle actions', async () => {

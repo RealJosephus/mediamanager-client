@@ -1,6 +1,6 @@
 // @ts-check
 import { bodyType } from '../artwork-data.mjs';
-import { adminOperations, connectAdminKey } from '../media-browser-admin.mjs';
+import { adminOperations, connectAdminKey, subtitleOperations } from '../media-browser-admin.mjs';
 import { storageAdmin } from './storage-admin.mjs';
 import labels from './admin-labels.mjs';
 import { nodePackages, packageGuard } from './node-admin.mjs';
@@ -251,7 +251,7 @@ function readTrickplay(data, itemId, version, root, token) {
     intervalSeconds: interval / 1000, frameCount: count };
 }
 
-/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, Policy?: { IsAdministrator?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableAudioPlaybackTranscoding?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnablePlaybackRemuxing?: boolean, EnableMediaPlayback?: boolean } }, ServerId?: string }} CatalogLogin */
+/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, Policy?: { IsAdministrator?: boolean, EnableSubtitleManagement?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableAudioPlaybackTranscoding?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnablePlaybackRemuxing?: boolean, EnableMediaPlayback?: boolean } }, ServerId?: string }} CatalogLogin */
 
 /**
  * @param {string} deviceId
@@ -569,7 +569,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       address,
       login: { AccessToken: token, ServerId: login.ServerId,
         User: { Id: login.User.Id, Name: login.User.Name ?? username,
-          Policy: { IsAdministrator: policy?.IsAdministrator, EnableLiveTvAccess: policy?.EnableLiveTvAccess,
+          Policy: { IsAdministrator: policy?.IsAdministrator, EnableSubtitleManagement: policy?.EnableSubtitleManagement,
+            EnableLiveTvAccess: policy?.EnableLiveTvAccess,
             EnableLiveTvManagement: policy?.EnableLiveTvManagement, SyncPlayAccess: policy?.SyncPlayAccess ?? 'None',
             EnableMediaPlayback: policy?.EnableMediaPlayback,
             EnableAudioPlaybackTranscoding: policy?.EnableAudioPlaybackTranscoding,
@@ -663,8 +664,9 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     serverId: typeof login.ServerId === 'string' ? login.ServerId : '',
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
-    admin: login.User.Policy?.IsAdministrator === true
-      ? adminOperations(request, root, { ...adminCapabilities(request), currentUser: login.User.Id, deviceId, metadataFormat: 'item' }) : undefined,
+    admin: policy?.IsAdministrator === true
+      ? adminOperations(request, root, { ...adminCapabilities(request), currentUser: login.User.Id, deviceId, metadataFormat: 'item' })
+      : policy?.EnableSubtitleManagement === true ? subtitleOperations(request, root, login.User.Id) : undefined,
     browse: videos.browseMovies,
     /** @param {string} search @param {number} offset */
     async browseBooks(search, offset) {
