@@ -3318,6 +3318,7 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
   const film = { Id: '7'.repeat(32), Type: 'Movie', Name: 'Harbor', RunTimeTicks: 900000000 };
   if (editor) Object.assign(film, { Path: '/private/movie.mkv', Overview: 'A seaside journey',
     ProviderIds: { Imdb: 'tt0011223' }, Genres: ['Travel'], People: [{ Name: 'Avery Day', Type: 'Actor', Role: 'Host' }] });
+  if (editor?.subtitles) film.MediaSources = [{ Id: film.Id, MediaStreams: editor.subtitles.tracks }];
   let version = 1;
   const person = { Id: '8'.repeat(32), Name: 'Avery Day', Type: 'Person' };
   const studio = { Id: 'b'.repeat(32), Name: 'North Studios', Type: 'Studio' };
@@ -3360,12 +3361,32 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
       else return res.writeHead(405).end();
       return res.writeHead(204).end();
     }
+    if (editor?.subtitles && path.startsWith('/Videos/' + film.Id + '/Subtitles')) {
+      if (!editor.allowed || !req.headers.authorization?.includes('Token="login"')) return res.writeHead(403).end();
+      const tag = req.headers['if-match'];
+      if (tag !== '"edit-' + version + '"') return res.writeHead(412).end();
+      const { writes, tracks } = editor.subtitles;
+      if (req.method === 'POST' && path.endsWith('/Subtitles')) {
+        let data = '';
+        for await (const chunk of req) data += chunk;
+        const body = JSON.parse(data);
+        writes.push({ tag, body });
+        tracks.push({ Type: 'Subtitle', Index: 3, IsExternal: true, Path: '/private/movie.eng.srt',
+          Language: body.Language, Codec: body.Format, IsForced: body.IsForced });
+      } else if (req.method === 'DELETE' && path.endsWith('/Subtitles/3') && tracks.at(-1)?.Index === 3) {
+        tracks.pop();
+        writes.push({ tag, removed: 3 });
+      } else return res.writeHead(404).end();
+      version++;
+      return res.writeHead(204).end();
+    }
     if (editor && path === '/Items/' + film.Id + '/MetadataEditor') {
       if (!editor.allowed) return res.writeHead(403).end();
       const current = '"edit-' + version + '"';
       if (req.headers['if-match'] && req.headers['if-match'] !== current) return res.writeHead(412).end();
       res.setHeader('ETag', current);
-      return json({ ExternalIdInfos: [{ Key: 'Imdb', Name: 'IMDb' }], Countries: [], Cultures: [], ParentalRatingOptions: [] });
+      const Cultures = editor.subtitles ? [{ DisplayName: 'English', ThreeLetterISOLanguageName: 'eng' }] : [];
+      return json({ ExternalIdInfos: [{ Key: 'Imdb', Name: 'IMDb' }], Countries: [], Cultures, ParentalRatingOptions: [] });
     }
     if (editor && req.method === 'POST' && path === '/Items/' + film.Id + '/Refresh') {
       if (!editor.allowed) return res.writeHead(403).end();
@@ -3550,6 +3571,56 @@ test('a narrow image editor only sends the file after the decoded preview is con
   assert.deepEqual(artwork.writes, [{ method: 'POST', tag: '"art-0"' }, { method: 'DELETE', tag: '"art-1"' }]);
   assert.equal(await panel.locator('.schema-picture').count(), 0);
   assert.ok(!(await panel.innerHTML()).includes(bytes.toString('base64')));
+});
+
+test('a narrow subtitle editor confirms file bytes and deletes only the reviewed external track', { timeout: 90000 }, async t => {
+  const subtitles = { writes: [], tracks: [{ Type: 'Subtitle', Index: 2, IsExternal: false, Codec: 'ass', Language: 'jpn' }] };
+  const { page, button } = await openSearchCatalog(t, { editor: { allowed: true, subtitles } });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
+  const search = page.getByRole('searchbox');
+  await search.fill('Avery');
+  await search.press('Enter');
+  await page.locator('.catalog-grid:visible article[data-kind=movie] .card-actions').click();
+  await button('Edit metadata').click();
+  const panel = page.locator('.admin-panel'), dialog = page.getByRole('alertdialog');
+  await panel.getByRole('button', { name: 'Manage subtitles', exact: true }).click();
+  await panel.getByText('Embedded track').waitFor();
+  assert.equal(await panel.getByRole('button', { name: /Remove subtitle/ }).count(), 0);
+  const section = async name => {
+    await panel.locator('.admin-picker button').click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+  await section('Upload subtitles');
+  const buffer = Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nWhere is the ferry?\n');
+  const choose = async suffix => {
+    const chooser = page.waitForEvent('filechooser');
+    await panel.getByRole('button', { name: 'Choose subtitle file', exact: true }).click();
+    await (await chooser).setFiles({ name: 'private-original.' + suffix, mimeType: 'text/plain', buffer });
+  };
+  await choose('txt');
+  await panel.getByRole('alert').filter({ hasText: 'Choose a non-empty file' }).waitFor();
+  await choose('srt');
+  await dialog.getByText('SRT · ' + buffer.length + ' B').waitFor();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  assert.deepEqual(subtitles.writes, []);
+  await checkAdminWidth(panel);
+  await choose('SRT');
+  await dialog.getByRole('button', { name: 'Choose subtitle file' }).click();
+  await panel.getByText(/Subtitle uploaded/).waitFor();
+  await section('Harbor');
+  await panel.getByText('External file').waitFor();
+  assert.doesNotMatch(await panel.innerHTML(), /private-original|\/private\/movie|Where is the ferry/);
+  assert.ok(!(await panel.innerHTML()).includes(buffer.toString('base64')));
+  await checkAdminWidth(panel);
+  await button('Remove subtitle 3').click();
+  await dialog.getByRole('button', { name: 'Remove subtitle 3' }).click();
+  await panel.getByText('Subtitle removed.').waitFor();
+  await panel.getByText('External file').waitFor({ state: 'detached' });
+  await panel.getByText('Embedded track').waitFor();
+  assert.deepEqual(subtitles.writes, [{ tag: '"edit-1"', body: {
+    Language: 'eng', Format: 'srt', IsForced: false, IsHearingImpaired: false, Data: buffer.toString('base64'),
+  } }, { tag: '"edit-2"', removed: 3 }]);
 });
 
 test('a narrow catalog edits the selected item, merges conflicts and protects unsaved credits on Back', { timeout: 90000 }, async t => {
