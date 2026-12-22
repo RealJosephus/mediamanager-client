@@ -960,7 +960,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const next = series && movie ? series.episodes.findIndex(row => row.id === movie.id) : -1;
     const add = item.slotId && lists.available(item.slotId) ? () => lists.add(item.slotId!, [item.id], mediaHeading(item).text) : undefined;
     const collect = item.slotId && lists.canCollect(item.slotId) ? () => lists.collect(item.slotId!, [item.id], mediaHeading(item).text) : undefined;
-    const edit = item.slotId ? editMetadata(item.slotId, item.metadataPage, mediaHeading(item).text) : undefined;
+    const edit = item.slotId ? editMetadata(item.slotId, item.metadataPage, mediaHeading(item).text, item.metadataPageLabel) : undefined;
     return withMusic(<>
       {movie ? <TVVideoDetail {...shared} key={JSON.stringify([movie.slotId, movie.id, movie.versionId])} movie={movie} trackPreferences={localePrefs.values}
         add={add} collect={collect} edit={edit}

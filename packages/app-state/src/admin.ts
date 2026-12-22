@@ -9,31 +9,32 @@ import type { createLibraryHub } from './library.ts';
 type AdminHost = Pick<ReturnType<typeof createLibraryHub>, 'loadAdminView' | 'saveAdminView' | 'performAdminAction' | 'cancelAdminAction' | 'browseAdminDirectory' | 'readAdminImage'>;
 type AdminView = Awaited<ReturnType<AdminHost['loadAdminView']>>;
 
-export type EditMetadata = (slotId: string, page: string | undefined, title: string) => (() => void) | undefined;
+export type EditMetadata = (slotId: string, page: string | undefined, title: string, label?: string) => (() => void) | undefined;
 
 /** Enter a provider-supplied page directly, without adding the account's administration root to Back. */
 export function useAdminTarget(slots: readonly ConnectionSlot[], unavailable?: readonly string[], locked?: readonly string[]) {
   const t = useMessages();
-  const [target, setTarget] = useState<{ slotId: string; item?: { page: string; title: string; account: string } }>();
+  const [target, setTarget] = useState<{ slotId: string; item?: { page: string; title: string; label?: string; account: string } }>();
   const account = (slot: ConnectionSlot) => JSON.stringify([slot.pluginId, slot.serverId, slot.userId, slot.deviceId]);
-  function available(id: string) {
-    return slots.find(slot => slot.slotId === id && slot.enabled && slot.capabilities.includes('declarativeAdmin')
+  function available(id: string, item = false) {
+    return slots.find(slot => slot.slotId === id && slot.enabled
+      && (slot.capabilities.includes('declarativeAdmin') || item && slot.capabilities.includes('declarativeItemAdmin'))
       && !unavailable?.includes(id) && !locked?.includes(id));
   }
-  const slot = target && available(target.slotId);
+  const slot = target && available(target.slotId, !!target.item);
   const item = target?.item;
   const adminSlot = slot && (!item || account(slot) === item.account) ? slot : undefined;
   useEffect(() => {
     if (target && !adminSlot) setTarget(current => current === target ? undefined : current);
   }, [target, adminSlot]);
-  const editMetadata: EditMetadata = (slotId, page, title) => {
-    const origin = page && available(slotId);
+  const editMetadata: EditMetadata = (slotId, page, title, label) => {
+    const origin = page && available(slotId, true);
     if (!origin || !page) return undefined;
-    return () => setTarget({ slotId, item: { page, title, account: account(origin) } });
+    return () => setTarget({ slotId, item: { page, title, label, account: account(origin) } });
   };
   return {
     adminSlot, editMetadata,
-    adminEntry: item && adminSlot ? { value: item.page, label: t('catalog:editMetadata') + ' · ' + item.title } : undefined,
+    adminEntry: item && adminSlot ? { value: item.page, label: (item.label || t('catalog:editMetadata')) + ' · ' + item.title } : undefined,
     adminKey: adminSlot && JSON.stringify([adminSlot.slotId, account(adminSlot), item?.page]),
     setAdminSlotId: (slotId?: string) => setTarget(slotId ? { slotId } : undefined),
   };

@@ -52,6 +52,7 @@ export type SourceDomainCapability =
   | 'profileLock'
   | 'userState'
   | 'crossSourceSyncHub'
+  | 'declarativeItemAdmin'
   | 'declarativeAdmin';
 
 export type SourcePluginErrorCode = 'address' | 'unauthorized' | 'forbidden' | 'unsupported' | 'response' | 'request';
@@ -159,6 +160,8 @@ export interface SourceVideoArtwork {
 export interface SourceVideoMetadata extends SourceVideoArtwork {
   /** Opaque entry point into the same source's declarative administration session. */
   metadataPage?: string;
+  /** Localized action name for a specialized editor. */
+  metadataPageLabel?: string;
   contentRating?: string;
   communityRating?: number;
   genres?: readonly string[];
@@ -918,6 +921,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   decodeSyncEvent?(message: unknown): SyncEvent | undefined | Promise<SyncEvent | undefined>;
   /** Native forms use the same provider-owned configuration grant without loading page HTML. */
   loadAdminState?(page?: string, presentation?: 'form', uiLocale?: string, formats?: SourceAdminFormats): Promise<SourceAdminState>;
+  /** Item-only accounts never receive a server settings entry point. Revalidate every page and operation. */
+  loadItemAdminState?(page: string, presentation?: 'form', uiLocale?: string, formats?: SourceAdminFormats): Promise<SourceAdminState>;
   /** List roots, or children of a directory previously offered for this field and slot. Values are opaque to the renderer. */
   browseAdminDirectory?(baseline: Readonly<Record<string, unknown>>, fieldId: string, parent?: string): Promise<readonly UiSchemaOption[]>;
   readAdminResource?(baseline: Readonly<Record<string, unknown>>, reference: string, kind: 'script' | 'style'): Promise<string>;
@@ -1656,7 +1661,7 @@ const VALID_SOURCE_CAPS = new Set<string>([
   'manageRecordings',
   'catalog', 'metadata', 'search', 'onlineVideo', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
   'qualitySelection', 'externalMatroskaProxy', 'deviceSignIn', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music', 'audiobooks',
-  'syncPlay', 'devicePlayback', 'profileLock', 'userState', 'crossSourceSyncHub', 'declarativeAdmin',
+  'syncPlay', 'devicePlayback', 'profileLock', 'userState', 'crossSourceSyncHub', 'declarativeAdmin', 'declarativeItemAdmin',
 ]);
 const VALID_UI_KINDS = new Set<string>([
   'text', 'secret', 'number', 'switch', 'select', 'multiselect', 'key-value-table', 'record-list',

@@ -200,7 +200,7 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
   const collectible = card.canAddToCollection && actions.lists?.canCollect(slot.slotId);
   const canFavorite = card.favorite !== undefined && !card.missing && isPersonalMediaSlot(slot) && card.kind !== 'library';
   const { heading, text: actionTitle, subtitle, code, name } = mediaHeading(card);
-  const edit = actions.editMetadata?.(slot.slotId, card.metadataPage, actionTitle);
+  const edit = actions.editMetadata?.(slot.slotId, card.metadataPage, actionTitle, card.metadataPageLabel);
   const options = !!lib || !!entry.musicSources || addable || collectible || !!edit || card.playable || card.seriesId || card.canSetPlayed || canFavorite || card.canHideFromResume || downloadable;
   const favoriteLabel = t(card.favorite ? 'library:unfavorite' : 'library:favorite');
   const playedLabel = t(card.played ? 'home:markUnplayed' : 'home:markPlayed');
@@ -502,7 +502,7 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
               setDialog(undefined); edit();
             }}>
               <Icon name="edit" size={17} />
-              <span className="mm-scope-item-title">{t('catalog:editMetadata')}</span>
+              <span className="mm-scope-item-title">{card.metadataPageLabel || t('catalog:editMetadata')}</span>
             </button>}
             {downloadable && <DownloadAction menu disabled={saving} source={source}
               target={{ slotId: slot.slotId, itemId: card.id, versionId: card.versionId }}

@@ -418,6 +418,7 @@ export function createLibraryHub(
       if (capability === 'offlineDownload') return session.playable && !!session.userId && typeof session.openDownload === 'function';
       if (capability === 'liveTvDvr') return session.listChannels && session.epgGrid;
       if (capability === 'manageRecordings') return session.scheduleRecording && session.cancelRecordingTimer;
+      if (capability === 'declarativeItemAdmin') return !!session.userId && session.accountKind !== 'anonymous' && !!session.loadItemAdminState;
       return capability !== 'declarativeAdmin' || session.loadAdminState;
     });
   }
@@ -859,7 +860,9 @@ export function createLibraryHub(
 
   function requireAdmin(slotId: string) {
     const runtime = runtimes.get(slotId);
-    if (closed || disconnecting.has(slotId) || !runtime?.slot.enabled || !runtime.slot.capabilities.includes('declarativeAdmin') || !runtime.session.loadAdminState) {
+    if (closed || disconnecting.has(slotId) || !runtime?.slot.enabled ||
+      !(runtime.slot.capabilities.includes('declarativeAdmin') && runtime.session.loadAdminState ||
+        runtime.slot.capabilities.includes('declarativeItemAdmin') && runtime.session.loadItemAdminState)) {
       throw new Error('forbidden');
     }
     return runtime.session;
@@ -1748,9 +1751,12 @@ export function createLibraryHub(
 
     async loadAdminView(slotId: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats): Promise<AdminView> {
       const session = requireAdmin(slotId);
+      const root = runtimes.get(slotId)!.slot.capabilities.includes('declarativeAdmin');
+      if (!root && !page) throw new Error('forbidden');
       return adminOperation(slotId, session, 'load', async check => {
         adminSnapshots.delete(slotId);
-        const state = await session.loadAdminState!(page, presentation, locale, formats);
+        const state = root ? await session.loadAdminState!(page, presentation, locale, formats)
+          : await session.loadItemAdminState!(page!, presentation, locale, formats);
         check();
         return publishAdminView(slotId, state, session, presentation);
       });

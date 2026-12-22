@@ -15,6 +15,7 @@ export type SourceLibrarySort = 'title' | 'date-added' | 'release' | 'year' | 'r
 export interface SourceMediaCard extends SourceCatalogEntry {
   /** An item-specific, declarative editor supplied by the owning source. */
   metadataPage?: string;
+  metadataPageLabel?: string;
   kind: SourceCardKind;
   childCount?: number;
   endYear?: number;

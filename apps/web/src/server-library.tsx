@@ -974,7 +974,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     return videoActions(item, {
       add: lists.available(slot) ? () => lists.add(slot, [item.id], mediaHeading(item).text) : undefined,
       collect: lists.canCollect(slot) ? () => lists.collect(slot, [item.id], mediaHeading(item).text) : undefined,
-      edit: editMetadata(slot, item.metadataPage, mediaHeading(item).text),
+      edit: editMetadata(slot, item.metadataPage, mediaHeading(item).text, item.metadataPageLabel),
       favorite: () => {
         if ('type' in item) void run(active => active.call('setFavorite', item, !item.favorite), setMovie);
         else void run(async active => {

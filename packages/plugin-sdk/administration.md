@@ -8,6 +8,8 @@ Declare `declarativeAdmin` in the manifest's `sourceCapabilities`. Implement `lo
 
 The host first calls `loadAdminState(undefined, presentation, uiLocale, formats)`. Subsequent calls pass a page identifier from the previous view's `pages`. Treat that identifier as input and verify access again. Keep provider IDs, server URLs and credentials out of page identifiers. The host can request `'form'` on platforms without an HTML editor.
 
+For a signed-in user who can edit individual items without server administration privileges, declare `declarativeItemAdmin` and implement `loadItemAdminState(page, presentation, uiLocale, formats)`. Return a `metadataPage` on authorized cards and details, with an optional localized `metadataPageLabel`. The item loader requires a page and never opens server settings. The same revision, action and confirmation rules apply. Reject unrelated pages inside the plugin and check the current grant again before each write. Sessions with full administration use `loadAdminState` for both server and item pages.
+
 A read-only screen can return the following value from an authenticated operation. Here `serverName` is the current server's name and `title` and `nameLabel` are localized strings supplied by the plugin.
 
 ```ts

@@ -101,7 +101,7 @@ function TVCardMenu({ entry, actions, hub, home, lists, editMetadata, close }: {
 }) {
   const { slot, card } = entry, t = useMessages();
   const title = mediaHeading(card).text;
-  const edit = editMetadata(slot.slotId, card.metadataPage, title);
+  const edit = editMetadata(slot.slotId, card.metadataPage, title, card.metadataPageLabel);
   const [confirm, ask] = useState(false), [busy, setBusy] = useState(false), [error, failed] = useState(false);
   async function save(remove: boolean) {
     if (busy) return;
@@ -134,7 +134,7 @@ function TVCardMenu({ entry, actions, hub, home, lists, editMetadata, close }: {
             press={() => { close(); lists.add(slot.slotId, [card.id], title); }} />}
           {card.canAddToCollection && lists.canCollect(slot.slotId) && <Action label={t('catalog:addToCollection')} disabled={busy}
             press={() => { close(); lists.collect(slot.slotId, [card.id], title); }} />}
-          {edit && <Action label={t('catalog:editMetadata')} disabled={busy} press={() => { close(); edit(); }} />}
+          {edit && <Action label={card.metadataPageLabel || t('catalog:editMetadata')} disabled={busy} press={() => { close(); edit(); }} />}
           {card.canSetPlayed && <Action label={t(card.played ? 'home:markUnplayed' : 'home:markPlayed')} disabled={busy} press={() => void save(false)} />}
           {card.canHideFromResume && <Action label={t('home:removeResume')} disabled={busy} press={() => ask(true)} />}
         </>}

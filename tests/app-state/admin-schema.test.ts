@@ -224,6 +224,34 @@ test('native and web administrator views forward independent formatting preferen
   assert.deepEqual(calls, [['activity', undefined, 'zh-CN', formats], ['activity', 'form', 'zh-CN', formats]]);
 });
 
+test('a standard item editor can confirm a scoped action without exposing server administration', async () => {
+  const calls: unknown[] = [];
+  const plugin: SourcePlugin = { manifest: { id: 'item-source', version: '1.0.0', slot: 'source', name: 'Test',
+    sourceCapabilities: ['declarativeItemAdmin', 'declarativeAdmin'] }, async connect() {
+    return { serverId: 'server', serverName: 'Server', userId: 'user', playable: true, signOut: async () => {},
+      async loadItemAdminState(page, presentation, language) {
+        if (page !== 'local:42') throw new Error('forbidden');
+        calls.push([page, presentation, language]);
+        return { schema: { version: 1, sections: [{ id: 'edit', title: 'Details',
+          fields: [{ kind: 'danger-action', id: 'apply', label: 'Apply', confirmMessage: 'Apply changes?' }] }] },
+          values: {}, baselineSnapshot: { page, revision: 42 } };
+      },
+      async performAdminAction(action, values, baseline) {
+        calls.push([action, values, baseline]);
+        return { outcome: 'completed', message: 'Applied' };
+      },
+    };
+  } };
+  const hub = createLibraryHub([plugin], '1', { locale: 'zh-CN' });
+  const slot = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: {} });
+  assert.deepEqual(slot.capabilities, ['declarativeItemAdmin']);
+  await assert.rejects(hub.loadAdminView(slot.slotId), /forbidden/);
+  await assert.rejects(hub.loadAdminView(slot.slotId, 'settings'), /forbidden/);
+  const view = await hub.loadAdminView(slot.slotId, 'local:42', 'form');
+  await hub.performAdminAction(slot.slotId, view.revision, 'apply', {});
+  assert.deepEqual(calls, [['local:42', 'form', 'zh-CN'], ['apply', {}, { page: 'local:42', revision: 42 }]]);
+});
+
 test('admin page requests cannot invalidate a newer private editor or return a secret after disconnect', async () => {
   const slow = Promise.withResolvers<void>(), save = Promise.withResolvers<void>();
   const secret = Promise.withResolvers<void>(), resource = Promise.withResolvers<void>();
