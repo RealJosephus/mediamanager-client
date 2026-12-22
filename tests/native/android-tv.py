@@ -27,12 +27,24 @@ def adb(*args):
         try:
             return subprocess.check_output(command, timeout=30, stderr=subprocess.PIPE)
         except subprocess.CalledProcessError as error:
-            if not re.fullmatch(rb"adb: device (?:'emulator-\d+' not found|offline)", error.stderr.strip()):
+            disconnected = re.fullmatch(rb"adb: device (?:'emulator-\d+' not found|offline)", error.stderr.strip())
+            # A large logcat dump can also terminate with 255 and no diagnostic.
+            # Discard the partial bytes and require a complete, successful read.
+            incomplete = args[:2] == ("logcat", "-d") and error.returncode == 255 and not error.stderr.strip()
+            if not disconnected and not incomplete:
                 sys.stderr.buffer.write(error.stderr)
                 raise
-            print("Waiting for the TV emulator to reconnect before reading", *args[:3], flush=True)
+            print("Rechecking the TV emulator before reading", *args[:3],
+                  f"(status {error.returncode}, {len(error.output)} discarded bytes)", flush=True)
             subprocess.run(["adb", "wait-for-device"], check=True, timeout=30)
     return subprocess.check_output(command, timeout=30)
+
+
+def finish_activity(log, *filters):
+    try:
+        (out / log).write_bytes(adb("logcat", "-d", *filters))
+    finally:
+        adb("shell", "am", "force-stop", package)
 
 
 def capture_frame():
@@ -151,8 +163,7 @@ def check_mask_playback():
         adb("shell", "input", "keyevent", "KEYCODE_M")
         assert b"Direct output rejected mask configuration" in adb("logcat", "-d", "-s", "MMTv:I")
     finally:
-        (out / "foreground-mask.log").write_bytes(adb("logcat", "-d"))
-        adb("shell", "am", "force-stop", package)
+        finish_activity("foreground-mask.log")
 
 
 def observe(name, predicate, expected, caption=None, tolerance=30, check_marker=False):
@@ -297,6 +308,5 @@ try:
     observe("high-rate-document-closed", lambda s: s["title"] is None and s["time"] == 0, (0, 0, 0), "clear")
     assert b"Released the television document after switching outputs" in adb("logcat", "-d", "-s", "MMTv:I")
 finally:
-    (out / "device.log").write_bytes(adb("logcat", "-d", "-s", "MMTv:V", "MMPlayback:V", "MediaCodec:I",
-                                         "CCodec:D", "CCodecConfig:D", "SurfaceUtils:D", "AndroidRuntime:E", "DEBUG:F"))
-    adb("shell", "am", "force-stop", package)
+    finish_activity("device.log", "-s", "MMTv:V", "MMPlayback:V", "MediaCodec:I", "CCodec:D",
+                    "CCodecConfig:D", "SurfaceUtils:D", "AndroidRuntime:E", "DEBUG:F")
