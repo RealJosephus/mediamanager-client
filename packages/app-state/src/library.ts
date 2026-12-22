@@ -679,8 +679,12 @@ export function createLibraryHub(
       durationSeconds: Number.isFinite(item.duration) ? Math.max(0, item.duration) : 0, played, updatedAt };
   }
 
+  function playbackSlotId(slotId?: string) {
+    return slotId ?? activeSlotId ?? priorityOrder.find(candidate => runtimes.get(candidate)?.slot.playable);
+  }
+
   function requirePlayable(slotId?: string): SlotRuntime {
-    const id = slotId ?? activeSlotId ?? priorityOrder.find(candidate => runtimes.get(candidate)?.slot.playable);
+    const id = playbackSlotId(slotId);
     const runtime = id ? runtimes.get(id) : undefined;
     if (!runtime || !runtime.slot.playable) throw new Error('unauthorized');
     return runtime;
@@ -756,6 +760,24 @@ export function createLibraryHub(
 
   function readOffline<T>(slotId: string, read: () => Promise<T>, discard?: (result: T) => void) {
     return withPersonalAccess(slotId, 'downloads', read, discard);
+  }
+
+  // Capture before the worker waits on a previous report or negotiation. A
+  // queued request cannot inherit a later unlock, login or implicit account.
+  async function withPlaybackTurn<T>(previous: Promise<void>, slotId: string | undefined, run: () => Promise<T>,
+    purpose: 'online' | 'downloads' = 'online') {
+    const id = playbackSlotId(slotId);
+    const grant = id && personalGrant(id, purpose);
+    const admitted = grant && grant.current();
+    await previous;
+    if (!grant || !admitted || !grant.current() || playbackSlotId(slotId) !== id) throw new Error('forbidden');
+    // Online preparation performs its own persisted check before contacting
+    // the provider. A local position write has no preparation step.
+    if (purpose === 'downloads') {
+      await grant.verify();
+      if (!grant.current()) throw new Error('forbidden');
+    }
+    return run();
   }
 
   function revokeReader(slotId: string) {
@@ -1939,7 +1961,7 @@ export function createLibraryHub(
       }
     },
 
-    readOffline,
+    readOffline, withPlaybackTurn,
     async downloadSource(slotId: string, itemId: string, versionId: string) {
       const { slot, session } = requirePlayable(slotId);
       if (!slot.userId || !isPersonalMediaSlot(slot) || !slot.capabilities.includes('offlineDownload') || !session.downloadSource) {

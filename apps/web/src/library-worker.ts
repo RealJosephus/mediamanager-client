@@ -55,7 +55,8 @@ async function initialize() {
 let filters: ReturnType<typeof createPlaybackFilterCatalog> | undefined;
 const filterCatalog = () => filters ??= createPlaybackFilterCatalog(discoverPluginEntries());
 
-async function execute(command: LibraryRequest) {
+const idle = Promise.resolve();
+async function execute(command: LibraryRequest, previousPlayback = idle) {
   const danmaku = () => danmakuReady ??= initializeDanmaku();
   switch (command.method) {
     case 'playbackFilterProviders': return playback.choices('playback-filter', filterCatalog().providers);
@@ -165,7 +166,8 @@ async function execute(command: LibraryRequest) {
     case 'hideFromResume': return hub.hideFromResume(...command.args);
     case 'liveChannels': return hub.liveChannels(...command.args);
     case 'livePrograms': return hub.livePrograms(...command.args);
-    case 'prepareLiveChannel': return hub.prepareLiveChannel(...command.args);
+    case 'prepareLiveChannel': return hub.withPlaybackTurn(previousPlayback, command.args[0],
+      () => hub.prepareLiveChannel(...command.args));
     case 'recordings': return hub.recordings(...command.args);
     case 'recordingTimers': return hub.recordingTimers(...command.args);
     case 'recordingDefaults': return hub.recordingDefaults(...command.args);
@@ -190,7 +192,8 @@ async function execute(command: LibraryRequest) {
     case 'setQualityDefaults': return hub.setQualityDefaults(...command.args);
     case 'loadMusicQueue': return hub.loadMusicQueue();
     case 'saveMusicQueue': return hub.saveMusicQueue(...command.args);
-    case 'prepareTrack': return hub.prepareTrack(...command.args);
+    case 'prepareTrack': return hub.withPlaybackTurn(previousPlayback, command.args[2],
+      () => hub.prepareTrack(...command.args));
     case 'bookManifest': return hub.bookManifest(...command.args);
     case 'downloadsAvailable': return !!(downloads || native);
     case 'listDownloads': return hub.readOffline(command.args[0], () => manager().list(...command.args));
@@ -208,7 +211,8 @@ async function execute(command: LibraryRequest) {
     case 'pauseDownload': return (await offline(command.args[0].slotId)).pause(...command.args);
     case 'removeDownload': return (await offline(command.args[0].slotId)).remove(...command.args);
     case 'openDownloadedFile': return hub.readOffline(command.args[0].slotId, () => manager().open(...command.args));
-    case 'saveOfflinePosition': return (await offline(command.args[0].slotId)).savePosition(...command.args);
+    case 'saveOfflinePosition': return hub.withPlaybackTurn(previousPlayback, command.args[0].slotId,
+      () => manager().savePosition(...command.args), 'downloads');
     case 'reportBookProgress': return hub.reportBookProgress(...command.args);
     case 'selectSlot': return hub.selectSlot(...command.args);
     case 'moveSlot': return hub.moveSlot(...command.args);
@@ -228,7 +232,7 @@ async function execute(command: LibraryRequest) {
     case 'listWatchStates': return hub.listWatchStates(...command.args);
     case 'setFavorite': return hub.setFavorite(...command.args);
     case 'flushWatchQueue': return hub.flushWatchQueue();
-    case 'prepare': return hub.prepare(...command.args);
+    case 'prepare': return hub.withPlaybackTurn(previousPlayback, command.args[4]?.slotId, () => hub.prepare(...command.args));
     case 'refreshStream': return hub.refreshStream(...command.args);
     case 'renewMatroskaWindows': return hub.renewMatroskaWindows(...command.args);
     case 'matroskaProxyBase': return hub.matroskaProxyBase(...command.args);
@@ -255,7 +259,7 @@ function shaderCatalog(backend: ShaderBackend, store?: Awaited<ReturnType<typeof
 // H-40: Separate slot-lifecycle & playback control lanes from slow browse/search queries so a
 // stalled catalog query never blocks playback stop reports or sign-out cleanup.
 let authLifecycle = Promise.resolve();
-let playbackLane = Promise.resolve();
+let playbackLane = idle;
 
 function respond(data: LibraryRequest, run: () => Promise<unknown>) {
   void run().then(
@@ -294,10 +298,13 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     respond(data, () => next);
     return;
   }
-  if (data.method === 'prepareTrack' || data.method === 'prepareLiveChannel' || data.method === 'prepare' || data.method === 'update'
-    || data.method === 'setReadingDirection' || data.method === 'saveLocalBook' || data.method === 'reportBookProgress' || data.method === 'saveOfflinePosition' || data.method === 'release') {
-    // Playback negotiation and stop/progress updates serialize on their own priority lane.
-    const next = playbackLane.then(() => execute(data));
+  const capture = data.method === 'prepareTrack' || data.method === 'prepareLiveChannel' || data.method === 'prepare'
+    || data.method === 'saveOfflinePosition';
+  if (capture || data.method === 'update' || data.method === 'setReadingDirection' || data.method === 'saveLocalBook'
+    || data.method === 'reportBookProgress' || data.method === 'release') {
+    // Capture account-bound work now. The hub waits for the same predecessor
+    // before starting it, including when the account was already locked.
+    const next = capture ? execute(data, playbackLane) : playbackLane.then(() => execute(data));
     playbackLane = next.then(() => undefined, () => undefined);
     respond(data, () => next);
     return;

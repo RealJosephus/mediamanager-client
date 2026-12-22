@@ -298,6 +298,39 @@ function authorizedStream(id: string): SourcePreparedStream {
     externalSubtitles: [], isHls: false, playMethod: 'DirectPlay' };
 }
 
+test('waiting playback work never switches accounts and local resume writes retain their original admission', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const plugin: SourcePlugin = {
+    manifest: { id: 'media', name: 'Media', version: '1', slot: 'source', sourceCapabilities: ['playback', 'offlineDownload'] },
+    async connect({ username }) {
+      return { serverId: 's', serverName: 'Media', userId: String(username), accountKind: 'user', playable: true,
+        async openDownload() { return new Response('media'); },
+        async signOut() {}, async prepare(id) { return authorizedStream(id); }, async update() {} };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => hub.close());
+  const connect = (username: string) => hub.connectSlot({ pluginId: 'media', deviceId: 'tv', values: { username } });
+  const first = await connect('first'), second = await connect('second');
+  await hub.selectSlot(first.slotId);
+  const blocked = Promise.withResolvers<void>(), ran: string[] = [];
+  const start = (id: string) => async () => { ran.push(id); return id; };
+  const stale = assert.rejects(hub.withPlaybackTurn(blocked.promise, undefined, start('wrong-account')), /forbidden/);
+  const selected = hub.withPlaybackTurn(blocked.promise, first.slotId, start('explicit'));
+  const local = hub.withPlaybackTurn(blocked.promise, first.slotId, start('offline'), 'downloads');
+  await hub.selectSlot(second.slotId);
+  assert.deepEqual(ran, []);
+  blocked.resolve();
+  await stale;
+  assert.deepEqual(await Promise.all([selected, local]), ['explicit', 'offline']);
+  const deleting = Promise.withResolvers<void>();
+  const late = assert.rejects(hub.withPlaybackTurn(deleting.promise, first.slotId, start('deleted'), 'downloads'), /forbidden/);
+  await mediaStore.deleteConnectionSlot(first.slotId);
+  deleting.resolve();
+  await late;
+  assert.deepEqual(ran, ['explicit', 'offline']);
+});
+
 test('locking a profile cuts off video, tuners, music reservations and metadata even after a new unlock', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
@@ -351,7 +384,10 @@ test('locking a profile cuts off video, tuners, music reservations and metadata 
   waiting.push(assert.rejects(reserve('reused'), /response/), assert.rejects(hub.lyrics('song', slotId), /forbidden/),
     assert.rejects(hub.browseAlbums('', 0, slotId), /forbidden/));
   await Promise.race([Promise.all([entered.promise, queued.promise]), ...waiting]);
+  const queuedTurn = () => assert.rejects(hub.withPlaybackTurn(finish.promise, slotId, () => reserve('obsolete')), /forbidden/);
+  waiting.push(queuedTurn());
   await hub.lockProfiles();
+  waiting.push(queuedTurn());
   assert.equal(await hub.unlockProfile(slotId, '7412'), 'accepted');
   const current = await hub.prepareTrack('current', [], slotId);
   await hub.update(current.id, 'start', 0, false);
@@ -439,13 +475,17 @@ test('replacement credentials are promoted only after the previous session retur
   await prepare('current');
   const pending = assert.rejects(prepare('waiting'), /request/);
   await Promise.race([entered.promise, pending]);
+  const turn = Promise.withResolvers<void>();
+  const obsolete = assert.rejects(hub.withPlaybackTurn(turn.promise, slotId, () => prepare('obsolete')), /forbidden/);
   const replacement = connect('second', slotId);
   await Promise.race([draining.promise, replacement]);
   await assert.rejects(prepare('during'), /closed|forbidden/);
   assert.deepEqual(events, ['first/stop/current']);
   finish.resolve();
   await Promise.all([pending, replacement]);
-  const active = await prepare('new');
+  turn.resolve();
+  await obsolete;
+  const active = await hub.withPlaybackTurn(turn.promise, slotId, () => prepare('new'));
   await hub.update(active.id, 'start', 1, false);
   assert.deepEqual(events, ['first/stop/current', 'first/stop/waiting', 'first/disposed', 'second/start/new']);
 });
