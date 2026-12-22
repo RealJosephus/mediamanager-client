@@ -18,6 +18,9 @@ const userId = '1'.repeat(32), movieId = '2'.repeat(32), playSessionId = '3'.rep
 const token = 'tv-fixture-token', title = 'Network television';
 const collection = { Id: 'ce'.repeat(16), Type: 'BoxSet', Name: 'Coastlines', IsFolder: true };
 const programme = { Id: 'af'.repeat(16), Type: 'Playlist', Name: 'Matinee', IsFolder: true, Etag: 'programme-4' };
+const managed = { Id: 'ae'.repeat(16), Type: 'Playlist', Name: 'Double bill', IsFolder: true };
+const managedPath = 'Playlists/' + managed.Id, guest = { Id: 'ae'.repeat(15) + '01', Name: 'Taylor' };
+let sharing = false;
 const shorts = ['Hillside', 'Sunset'].map((Name, index) => {
   const Id = (index ? 'd2' : 'd1').repeat(16), MediaSourceId = (index ? 'e2' : 'e1').repeat(16);
   return { Id, Name, MediaSourceId, Type: 'Movie', RunTimeTicks: 600_000_000,
@@ -179,6 +182,25 @@ const server = createServer(async (req, res) => {
     Policy: { EnableLiveTvAccess: true, EnableLiveTvManagement: true, EnableCollectionManagement: true },
   });
   if (path === 'Users/' + userId + '/Items/' + collection.Id) return json(200, collection);
+  if (path === 'Users/' + userId + '/Items/' + managed.Id) return json(200, managed);
+  if (path === 'Users' && query.get('IsDisabled') === 'false') return json(200, [guest]);
+  if (path === managedPath + '/Users/' + userId) return json(200, { UserId: userId, CanEdit: true });
+  if (path === managedPath + '/Items') return list([]);
+  const permissions = [{ UserId: guest.Id, CanEdit: true }];
+  if (path === managedPath + '/Users') return json(200, sharing ? permissions : []);
+  if (path === managedPath) {
+    if (req.method === 'GET') {
+      record({ sharing });
+      res.setHeader('ETag', sharing ? '"v2"' : '"v1"');
+      return json(200, { Shares: sharing ? permissions : [], OpenAccess: sharing, ItemIds: [] });
+    }
+    if (req.method !== 'POST' || sharing || req.headers['if-match'] !== '"v1"') return json(412, {});
+    if (Object.keys(body ?? {}).length !== 2 || body?.IsPublic !== true || body?.Users?.length !== 1
+      || body.Users[0].UserId !== guest.Id || body.Users[0].CanEdit !== true) return json(400, {});
+    sharing = true;
+    record({ sharing });
+    return res.writeHead(204).end();
+  }
   if (path === 'Users/' + userId + '/Items/' + programme.Id) return json(200, programme);
   if (path === 'Playlists/' + programme.Id + '/Users/' + userId) return json(200, { UserId: userId, CanEdit: false });
   if (path === 'Playlists/' + programme.Id + '/Items') {
@@ -218,7 +240,7 @@ const server = createServer(async (req, res) => {
       : query.get('StudioIds') === movie.Studios[0].Id ? 'studio' : undefined;
     record({ type, filter });
     if (type === 'BoxSet') return list([collection]);
-    if (type === 'Playlist') return list([programme]);
+    if (type === 'Playlist') return list([programme, managed]);
     if (query.get('ParentId') === collection.Id) return list(collected ? [movie] : []);
     if (filter) {
       if (type === 'Movie') return list([movie]);

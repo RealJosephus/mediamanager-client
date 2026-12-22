@@ -85,6 +85,12 @@ assert.ok(requests.indexOf(browse.at(-1)) > requests.indexOf(original.at(-1)), '
 assert.ok(requests.some(r => r.item === 'Network television' && r.method === 'GET' && r.range), 'libmpv must perform a ranged movie read');
 assert.ok(movie[0].position >= 310_000_000 && movie.at(-1).position >= movie[0].position, JSON.stringify(movie));
 
+const sharing = requests.filter(r => r.path === 'Playlists/' + 'ae'.repeat(16));
+const grant = sharing.findIndex(r => r.method === 'POST');
+assert.equal(sharing.filter(r => r.method === 'POST').length, 1, 'Cancelling the review must never send a write');
+assert.ok(grant >= 3 && sharing.slice(0, grant).every(r => r.method === 'GET' && !r.sharing));
+assert.ok(sharing[grant].sharing && sharing.slice(grant + 1).filter(r => r.method === 'GET' && r.sharing).length >= 2,
+  'Confirm the change and load the saved list after leaving the settings screen');
 const opening = session('Hillside'), closing = session('Sunset');
 const programme = requests.filter(r => r.path === 'Playlists/' + 'af'.repeat(16) + '/Items');
 assert.deepEqual(programme.map(r => r.offset), [0, 0], 'Recheck the read-only playlist when starting playback');
