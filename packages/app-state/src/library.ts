@@ -237,6 +237,7 @@ export function createLibraryHub(
 
   const runtimes = new Map<string, SlotRuntime>();
   const locked = new Map<string, SlotRuntime>();
+  const retiring = new WeakMap<SlotRuntime, Promise<void>>();
   const protectedSlots = new Set<string>();
   let lockRevision = 0;
   const pendingDeviceSignIns = new Map<string, PendingDeviceSignIn>();
@@ -448,11 +449,12 @@ export function createLibraryHub(
     const eligible = slots.filter(visibleSlot);
     const ids = new Set(eligible.map(slot => slot.slotId));
     for (const id of [...runtimes.keys(), ...locked.keys()]) if (!ids.has(id)) {
-      await Promise.allSettled(Array.from(playbackSessions, ([key, binding]) => binding.slotId === id && binding.sourceSessionId
-        ? hub.update(key, 'stop', binding.position, binding.paused) : undefined));
-      const session = (runtimes.get(id) ?? locked.get(id))?.session;
+      const runtime = runtimes.get(id) ?? locked.get(id);
+      if (!runtime) continue;
+      await retire(runtime);
+      if ((runtimes.get(id) ?? locked.get(id)) !== runtime) continue;
       removeRuntime(id);
-      await session?.dispose?.();
+      await runtime.session.dispose?.();
     }
     for (const slot of eligible) {
       if (closed || starting.has(slot.slotId) || disconnecting.has(slot.slotId)) continue;
@@ -673,20 +675,24 @@ export function createLibraryHub(
     return runtime;
   }
 
-  // File access, photos, reading, source negotiation and list edits run outside the account
-  // queue. Recheck both the durable identity and the live grant
-  // before publishing anything, including after a lock followed by an unlock.
-  async function withPersonalAccess<T>(slotId: string, purpose: 'online' | 'downloads',
-    read: () => Promise<T>, discard?: (result: T) => void): Promise<T> {
+  // Bind operations outside the account queue to one uninterrupted grant. SQLite
+  // can change in another window, and a lock/unlock can reuse the same runtime.
+  function personalGrant(slotId: string, purpose: 'online' | 'downloads') {
     const runtime = runtimes.get(slotId), epoch = runtime?.grantEpoch, generation = releaseGeneration;
-    async function authorized(previous?: ConnectionSlot) {
+    let previous: ConnectionSlot | undefined;
+    function current() {
+      return !closed && generation === releaseGeneration && !disconnecting.has(slotId) && !locked.has(slotId)
+        && runtimes.get(slotId) === runtime && runtime?.grantEpoch === epoch
+        && (!runtime || (!retiring.has(runtime) && visibleSlot(runtime.slot) && !disabling.has(runtime.slot.pluginId)));
+    }
+    async function verify() {
+      if (!current()) throw new Error('forbidden');
       const [slots, preferences] = mediaStore
         ? await Promise.all([mediaStore.listConnectionSlots(), mediaStore.listPluginEnabledStates()])
         : [savedSlots(), undefined] as const;
       const saved = slots.find(slot => slot.slotId === slotId);
-      if (!saved || closed || generation !== releaseGeneration || disconnecting.has(slotId) || locked.has(slotId)
-        || disabling.has(saved.pluginId) || preferences?.get(saved.pluginId) === false || !visibleSlot(saved)
-        || runtimes.get(slotId) !== runtime || epoch !== runtime?.grantEpoch) throw new Error('forbidden');
+      if (!saved || !current() || disabling.has(saved.pluginId) || preferences?.get(saved.pluginId) === false
+        || !visibleSlot(saved)) throw new Error('forbidden');
       for (const identity of [previous, runtime?.slot]) {
         if (identity && (identity.pluginId !== saved.pluginId || identity.serverId !== saved.serverId
           || identity.userId !== saved.userId || identity.deviceId !== saved.deviceId)) throw new Error('forbidden');
@@ -695,12 +701,21 @@ export function createLibraryHub(
       if (accessibleMediaSlots({ slots: candidates, unavailable: runtime ? [] : [slotId] }, purpose).length !== candidates.length) {
         throw new Error('forbidden');
       }
-      return saved;
+      previous = saved;
     }
-    const account = await authorized();
+    return { current, verify };
+  }
+
+  async function withPersonalAccess<T>(slotId: string, purpose: 'online' | 'downloads',
+    read: () => Promise<T>, discard?: (result: T) => void): Promise<T> {
+    const grant = personalGrant(slotId, purpose);
+    await grant.verify();
+    if (!grant.current()) throw new Error('forbidden');
     const value = await read();
-    try { await authorized(account); }
-    catch (error) { discard?.(value); throw error; }
+    try {
+      await grant.verify();
+      if (!grant.current()) throw new Error('forbidden');
+    } catch (error) { discard?.(value); throw error; }
     return value;
   }
 
@@ -926,7 +941,7 @@ export function createLibraryHub(
     const deadline = runtime?.session.dispose && setTimeout(() => { void runtime.session.dispose?.(); }, 20_000);
     try {
       await stopPlayback(slotId);
-      if (runtime?.session.dispose) await Promise.allSettled(Array.from(negotiating, ([pending, id]) => id === slotId ? pending : undefined));
+      await drainNegotiations(slotId);
       await mediaStore?.deleteConnectionSlot(slotId);
       removeRuntime(slotId);
       await Promise.all([runtime && (async () => {
@@ -942,6 +957,23 @@ export function createLibraryHub(
   async function stopPlayback(slotId?: string) {
     await Promise.allSettled(Array.from(playbackSessions, ([id, binding]) => !slotId || binding.slotId === slotId
       ? hub.update(id, 'stop', binding.position, binding.paused, binding.tracks) : undefined));
+  }
+
+  async function drainNegotiations(slotId: string) {
+    await Promise.allSettled(Array.from(negotiating, ([pending, id]) => id === slotId ? pending : undefined));
+  }
+
+  function retire(runtime: SlotRuntime) {
+    const pending = retiring.get(runtime);
+    if (pending) return pending;
+    const id = runtime.slot.slotId;
+    runtime.grantEpoch = (runtime.grantEpoch ?? 0) + 1;
+    revokePersonalAccess(id);
+    // Let late allocations return their tuner or session with the old credentials
+    // before promoting a new login or tearing down the provider.
+    const drained = Promise.all([stopPlayback(id), drainNegotiations(id)]).then(() => {});
+    retiring.set(runtime, drained);
+    return drained;
   }
 
   function sidecarsBelongToStream(stream: SourcePreparedStream) {
@@ -1004,36 +1036,42 @@ export function createLibraryHub(
   }
 
   function preparePlayback(slotId: string, session: SourceSession, position: number,
-    prepare: () => Promise<SourcePreparedStream>, options: {
+    prepare: (tier?: SourcePrepareOptions['preferredTier']) => Promise<SourcePreparedStream>, options: {
+      tier?: 'Music' | 'Video';
       music?: boolean;
       musicEdition?: string;
       watchFor?: (stream: SourcePreparedStream) => PlaybackBinding['watch'];
     } = {}) {
-    if (closed || disconnecting.has(slotId) || disabling.has(runtimes.get(slotId)?.slot.pluginId ?? '')) throw new Error('closed');
-    const generation = releaseGeneration;
+    const runtime = runtimes.get(slotId);
+    const grant = personalGrant(slotId, 'online');
+    if (!runtime || runtime.session !== session || !grant.current()) throw new Error('closed');
     const pending = (async () => {
-      const stream = await prepare();
-      // A second occurrence must have an independently cancellable session.
-      // Stopping a colliding ID here would also stop the audible occurrence.
-      if (options.music && (typeof stream.id !== 'string' || !stream.id.trim() ||
-        Array.from(playbackSessions.values()).some(binding => binding.slotId === slotId && binding.sourceSessionId === stream.id))) {
-        throw new Error('response');
-      }
-      if (generation !== releaseGeneration || disconnecting.has(slotId) || runtimes.get(slotId)?.session !== session
-        || !currentStream(stream)) {
-        await session.update?.(stream.id, 'stop', position, true);
-        throw new Error('request');
-      }
-      if (options.musicEdition && stream.mediaSourceId !== options.musicEdition) {
-        await session.update?.(stream.id, 'stop', position, true);
-        throw new Error('response');
+      const tier = options.tier ? await preferredTier(options.tier) : undefined;
+      await grant.verify();
+      if (!grant.current()) throw new Error('forbidden');
+      const stream = await prepare(tier);
+      const authorized = await grant.verify().then(() => true, () => false);
+      // Check the ID after the final await. A late allocation must never stop a
+      // newer occurrence with the same provider ID on this account.
+      const collision = Array.from(playbackSessions.values()).some(binding =>
+        binding.slotId === slotId && binding.sourceSessionId === stream.id);
+      if (options.music && (typeof stream.id !== 'string' || !stream.id.trim() || collision)) throw new Error('response');
+      const mismatch = options.musicEdition && stream.mediaSourceId !== options.musicEdition;
+      if (!authorized || !grant.current() || !currentStream(stream) || mismatch) {
+        if (!collision && disabling.has(runtime.slot.pluginId) && runtimes.get(slotId) === runtime) {
+          // The disable transaction owns stop/retry. Keep only the report target,
+          // without publishing an address or recording a watch mutation.
+          playbackSessions.set(createId(), { slotId, sourceSessionId: stream.id, position, paused: true });
+        } else if (!collision) await session.update?.(stream.id, 'stop', position, true);
+        throw new Error(mismatch ? 'response' : 'request');
       }
       // The server's playback ID may be identical on two accounts.
       const id = createId();
       const lease = stream.expiresAtMs !== undefined && session.refreshStream ? { stream } : undefined;
       playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position, paused: true, watch: options.watchFor?.(stream), lease,
         windowEndpoint: stream.matroskaWindows?.expiresAtMs ? stream.matroskaWindows.endpoint : undefined });
-      return publishedStream(stream, id, slotId, !!lease);
+      const published = publishedStream(stream, id, slotId, !!lease);
+      return !options.music && tier ? { ...published, preferredTier: tier } : published;
     })();
     negotiating.set(pending, slotId);
     return pending.finally(() => negotiating.delete(pending));
@@ -1049,6 +1087,7 @@ export function createLibraryHub(
   async function registerConnection(plugin: SourcePlugin, input: ConnectSlotRequest, slotId: string,
     session: SourceSession, signal?: AbortSignal): Promise<ConnectionSlot> {
     let transferred = false;
+    let replaced: SlotRuntime | undefined;
     try {
       if (signal?.aborted) throw new Error('device-sign-in-cancelled');
       const slot = createConnectionSlot({
@@ -1080,8 +1119,12 @@ export function createLibraryHub(
         if (requiresPassword && (pendingDeviceSignIns.has(slotId) || !hasPassword(plugin, input))) throw new Error('unauthorized');
         const old = runtimes.get(target.slotId) ?? locked.get(target.slotId);
         const relocked = () => (requiresPassword || protectedSlots.has(target.slotId)) && renewal.revision !== lockRevision;
-        await stopPlayback(target.slotId);
-        if (closed || signal?.aborted || disconnecting.has(target.slotId) || relocked()) throw new Error('unavailable');
+        if (old) {
+          replaced = old;
+          await retire(old);
+        }
+        if (closed || signal?.aborted || disconnecting.has(target.slotId) || relocked()
+          || (runtimes.get(target.slotId) ?? locked.get(target.slotId)) !== old) throw new Error('unavailable');
         await renewal.promote();
         reauthenticating.delete(slotId);
         const refreshed = { ...target, capabilities: slot.capabilities, address: slot.address,
@@ -1130,6 +1173,8 @@ export function createLibraryHub(
       await session.signOut().catch(() => undefined);
       await session.dispose?.();
       throw error;
+    } finally {
+      if (replaced) retiring.delete(replaced);
     }
   }
 
@@ -1441,10 +1486,9 @@ export function createLibraryHub(
     async prepareLiveChannel(slotId: string, channelId: string, supported: readonly string[], useDecoder: boolean): Promise<LibraryStream> {
       const session = liveSession(slotId);
       if (!session.prepareLiveChannel || !session.update) throw new Error('unsupported');
-      const [stream, tier] = await Promise.all([preparePlayback(slotId, session, 0, async () => ({
+      return preparePlayback(slotId, session, 0, async () => ({
         ...await session.prepareLiveChannel!(channelId, supported, useDecoder), isLive: true,
-      })), preferredTier('Video')]);
-      return tier ? { ...stream, preferredTier: tier } : stream;
+      }), { tier: 'Video' });
     },
     restorePersistedState,
     cancelDeviceSignIn,
@@ -1479,7 +1523,10 @@ export function createLibraryHub(
       } else {
         disabling.add(pluginId);
         try {
-          for (const [id, runtime] of runtimes) if (runtime.slot.pluginId === pluginId) revokePersonalAccess(id);
+          for (const [id, runtime] of runtimes) if (runtime.slot.pluginId === pluginId) {
+            runtime.grantEpoch = (runtime.grantEpoch ?? 0) + 1;
+            revokePersonalAccess(id);
+          }
           for (const start of starting.values()) if (start.pluginId === pluginId) start.controller.abort();
           await Promise.all(Array.from(pendingDeviceSignIns, ([id, pending]) =>
             pending.plugin.manifest.id === pluginId ? cancelDeviceSignIn(id) : undefined));
@@ -1867,38 +1914,36 @@ export function createLibraryHub(
     async browseArtists(search: string, offset: number, slotId: string) {
       const session = musicSession(slotId);
       if (!session.browseArtists) throw new Error('unsupported');
-      return session.browseArtists(search, offset);
+      return withPersonalAccess(slotId, 'online', () => session.browseArtists!(search, offset));
     },
 
     async browseAlbums(search: string, offset: number, slotId: string, artistId?: string) {
       const session = musicSession(slotId);
       if (!session.browseAlbums) throw new Error('unsupported');
-      return session.browseAlbums(search, offset, artistId);
+      return withPersonalAccess(slotId, 'online', () => session.browseAlbums!(search, offset, artistId));
     },
 
     async browseAudiobooks(search: string, offset: number, slotId: string) {
       const session = musicSession(slotId);
       if (!runtimes.get(slotId)?.slot.capabilities.includes('audiobooks') || !session.browseAudiobooks) throw Error('unsupported');
-      return session.browseAudiobooks(search, offset);
+      return withPersonalAccess(slotId, 'online', () => session.browseAudiobooks!(search, offset));
     },
     async browseTracks(search: string, offset: number, slotId: string, artistId?: string) {
       const session = musicSession(slotId);
       if (!session.browseTracks) throw new Error('unsupported');
-      return session.browseTracks(search, offset, artistId);
+      return withPersonalAccess(slotId, 'online', () => session.browseTracks!(search, offset, artistId));
     },
 
     async albumTracks(albumId: string, slotId: string) {
       const session = musicSession(slotId);
       if (!session.albumTracks) throw new Error('unsupported');
-      return session.albumTracks(albumId);
+      return withPersonalAccess(slotId, 'online', () => session.albumTracks!(albumId));
     },
 
     async lyrics(trackId: string, slotId: string, mediaSourceId?: string) {
       const session = musicSession(slotId);
       if (!session.lyrics) return [];
-      const lines = await session.lyrics(trackId, mediaSourceId);
-      if (musicSession(slotId) !== session) throw new Error('forbidden');
-      return lines;
+      return withPersonalAccess(slotId, 'online', () => session.lyrics!(trackId, mediaSourceId));
     },
 
     async loadMusicQueue(): Promise<SavedMusicQueue> {
@@ -1919,17 +1964,16 @@ export function createLibraryHub(
         (trackDurationMs !== undefined && (!Number.isFinite(trackDurationMs) || trackDurationMs <= 0 || trackDurationMs > Number.MAX_SAFE_INTEGER / 10000)))
         throw new Error('request');
       if (mediaSourceId === '' || options.prefetch && (positionMs !== 0 || qualityId)) throw Error('request');
-      return preparePlayback(slotId, session, positionMs / 1000, async () => {
+      return preparePlayback(slotId, session, positionMs / 1000, async tier => {
         if (options.prefetch) return session.prepareNextTrack!(trackId, profiles, {
-          positionMs: 0, trackDurationMs, ...mediaSourceId && { mediaSourceId }, preferredTier: await preferredTier('Music'),
+          positionMs: 0, trackDurationMs, ...mediaSourceId && { mediaSourceId }, preferredTier: tier,
         });
         if (qualityId && session.selectQuality) return session.selectQuality(qualityId, positionMs, {
           itemId: trackId, trackDurationMs, audioProfiles: profiles, supported: profiles.map(profile => profile.contentType),
           useDecoder: false, options: { mediaSourceId, qualityId },
         });
-        const tier = qualityId ? undefined : await preferredTier('Music');
         return session.prepareTrack!(trackId, profiles, tier ? { ...options, preferredTier: tier } : options);
-      }, { music: true, musicEdition: mediaSourceId });
+      }, { tier: qualityId ? undefined : 'Music', music: true, musicEdition: mediaSourceId });
     },
 
     async reportBookProgress(itemId: string, progress: SourceBookProgressInput, slotId: string, readingId: string) {
@@ -2216,16 +2260,17 @@ export function createLibraryHub(
           (!quality.deliveryKind || quality.deliveryKind === 'transcode')) streamOptions.maxBitrate = quality.bitrate;
         else delete streamOptions.maxBitrate;
       }
-      const prepared = await preparePlayback(runtime.slot.slotId, session, position, async () => {
+      const useDefault = !quality && !streamOptions.qualityId && !streamOptions.maxBitrate && !streamOptions.preferredTier;
+      const prepared = await preparePlayback(runtime.slot.slotId, session, position, async tier => {
         if (quality && session.selectQuality) return session.selectQuality(quality.id, position * 1000, {
           itemId, supported, useDecoder, options: streamOptions,
         });
-        if (!quality && !streamOptions.qualityId && !streamOptions.maxBitrate && !streamOptions.preferredTier) {
-          const tier = await preferredTier('Video');
-          if (tier) streamOptions.preferredTier = tier;
-        }
+        if (tier) streamOptions.preferredTier = tier;
         return session.prepare!(itemId, position, supported, useDecoder, streamOptions);
-      }, { watchFor: stream => watchItem && { ...watchItem, itemId, versionId: stream.mediaSourceId ?? streamOptions.mediaSourceId ?? itemId } });
+      }, {
+        tier: useDefault ? 'Video' : undefined,
+        watchFor: stream => watchItem && { ...watchItem, itemId, versionId: stream.mediaSourceId ?? streamOptions.mediaSourceId ?? itemId },
+      });
       const tier = streamOptions.preferredTier;
       return tier ? { ...preferredSeparateVideo(prepared, tier), preferredTier: tier } : prepared;
     },
@@ -2240,11 +2285,15 @@ export function createLibraryHub(
       const previous = lease.stream;
       const session = runtimes.get(slotId)?.session;
       if (!session?.refreshStream || !binding.sourceSessionId) throw new Error('unsupported');
-      const generation = releaseGeneration;
-      const pending = session.refreshStream(binding.sourceSessionId).then(next => {
-        if (closed || generation !== releaseGeneration || disconnecting.has(slotId) || binding.stopping
-          || playbackSessions.get(id) !== binding || runtimes.get(slotId)?.session !== session
-          || Date.now() >= deadline || next.id !== binding.sourceSessionId || !currentStream(next)
+      const grant = personalGrant(slotId, 'online');
+      const current = () => grant.current() && !binding.stopping && playbackSessions.get(id) === binding && Date.now() < deadline;
+      const pending = (async () => {
+        await grant.verify();
+        if (!current()) throw new Error('request');
+        const next = await session.refreshStream!(binding.sourceSessionId!);
+        if (!current()) throw new Error('request');
+        await grant.verify();
+        if (!current() || next.id !== binding.sourceSessionId || !currentStream(next)
           || next.expiresAtMs === undefined || next.expiresAtMs <= deadline
           || next.mediaSourceId !== previous.mediaSourceId || next.selectedQualityId !== previous.selectedQualityId
           || next.audioIndex !== previous.audioIndex || next.playMethod !== previous.playMethod
@@ -2255,7 +2304,7 @@ export function createLibraryHub(
         lease.stream = { ...next, isLive: previous.isLive };
         binding.windowEndpoint = next.matroskaWindows?.expiresAtMs ? next.matroskaWindows.endpoint : undefined;
         return publishedStream(lease.stream, id, slotId, true);
-      });
+      })();
       negotiating.set(pending, slotId);
       lease.pending = pending.finally(() => { negotiating.delete(pending); lease.pending = undefined; });
       return lease.pending;
@@ -2265,10 +2314,12 @@ export function createLibraryHub(
       const binding = playbackSessions.get(id);
       if (!binding?.sourceSessionId || !binding.windowEndpoint || closed || binding.stopping || disconnecting.has(binding.slotId)) return;
       const session = runtimes.get(binding.slotId)?.session;
+      if (!session?.renewMatroskaWindows) return;
       const endpoint = binding.windowEndpoint;
-      const descriptor = await session?.renewMatroskaWindows?.(binding.sourceSessionId, endpoint);
-      if (!closed && !binding.stopping && binding.windowEndpoint === endpoint && !disconnecting.has(binding.slotId)
-        && playbackSessions.get(id) === binding && runtimes.get(binding.slotId)?.session === session) return descriptor;
+      const current = () => !binding.stopping && binding.windowEndpoint === endpoint && playbackSessions.get(id) === binding;
+      const descriptor = await withPersonalAccess(binding.slotId, 'online', async () => current()
+        ? session.renewMatroskaWindows!(binding.sourceSessionId!, endpoint) : undefined);
+      if (current()) return descriptor;
     },
 
     async matroskaProxyBase(slotId: string, value?: string | null) {

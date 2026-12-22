@@ -292,6 +292,185 @@ test('device sign-in keeps the challenge in the hub and commits an approved slot
   assert.equal(polls, 3);
 });
 
+function authorizedStream(id: string): SourcePreparedStream {
+  return { id, url: 'https://media.test/play/' + id, audioIndices: [0], subtitleIndices: [], hasAudio: true,
+    audioTracks: [{ index: 0 }], qualities: [], selectedQualityId: 'original',
+    externalSubtitles: [], isHls: false, playMethod: 'DirectPlay' };
+}
+
+test('locking a profile cuts off video, tuners, music reservations and metadata even after a new unlock', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const network = Promise.withResolvers<void>(), detected = Promise.withResolvers<void>();
+  const seen: string[] = [], events: string[] = [];
+  async function wait(id: string) {
+    seen.push(id);
+    if (seen.length === 7) entered.resolve();
+    await finish.promise;
+    return authorizedStream(id);
+  }
+  const plugin: SourcePlugin = {
+    manifest: { id: 'media', name: 'Media', version: '1', slot: 'source',
+      sourceCapabilities: ['playback', 'profileLock', 'liveTvDvr', 'music'] },
+    async connect() {
+      return {
+        serverId: 's', serverName: 'Media', userId: 'u', accountKind: 'user', playable: true,
+        async profileLockEnabled() { return true; }, async setProfileLock() {},
+        async verifyProfilePin(pin) { return pin === '7412' ? 'accepted' : 'rejected'; },
+        async signOut() {}, async listChannels() { return []; }, async epgGrid() { return []; },
+        async browseArtists() { return { entries: [], next: null }; },
+        async browseAlbums() { await wait('album'); return { entries: [{ id: '1', title: 'Private' }], next: null }; },
+        async browseTracks() { return { entries: [], next: null }; }, async albumTracks() { return []; },
+        async lyrics() { await wait('lyrics'); return [{ text: 'Private' }]; },
+        async prepareTrack(id) { return id === 'current' ? authorizedStream('reused') : wait(id); },
+        prepareNextTrack: wait, prepare: wait, prepareLiveChannel: wait,
+        async update(id, event) { events.push(id + '/' + event); },
+      };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore, qualityNetwork: async () => {
+    network.resolve(); await detected.promise; return 'metered';
+  } });
+  t.after(() => { finish.resolve(); detected.resolve(); return hub.close(); });
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv', values: {} });
+  await hub.setProfileLock(slotId, '7412');
+  const reserve = (id: string) => hub.prepareTrack(id, [], slotId, { positionMs: 0, prefetch: true });
+  const waiting = [hub.prepare('film', 4, [], true, { slotId }), hub.prepareLiveChannel(slotId, 'live', [], true),
+    hub.prepareTrack('song', [], slotId), reserve('next')].map(request => assert.rejects(request, /request/));
+  waiting.push(assert.rejects(reserve('reused'), /response/), assert.rejects(hub.lyrics('song', slotId), /forbidden/),
+    assert.rejects(hub.browseAlbums('', 0, slotId), /forbidden/));
+  await Promise.race([entered.promise, ...waiting]);
+  await hub.lockProfiles();
+  assert.equal(await hub.unlockProfile(slotId, '7412'), 'accepted');
+  const current = await hub.prepareTrack('current', [], slotId);
+  await hub.update(current.id, 'start', 0, false);
+  finish.resolve();
+  await Promise.all(waiting);
+  assert.deepEqual(events.sort(), ['film/stop', 'live/stop', 'next/stop', 'reused/start', 'song/stop']);
+  await hub.update(current.id, 'progress', 3, false);
+  assert.equal(events.at(-1), 'reused/progress');
+
+  await hub.setQualityDefaults({ ...await hub.qualityDefaults(), meteredVideo: 'medium' });
+  const preflight = assert.rejects(hub.prepareLiveChannel(slotId, 'late', [], true), /forbidden/);
+  await Promise.race([network.promise, preflight]);
+  await hub.lockProfiles();
+  assert.equal(await hub.unlockProfile(slotId, '7412'), 'accepted');
+  detected.resolve();
+  await preflight;
+  assert.equal(events.at(-1), 'reused/stop');
+  await mediaStore.deleteConnectionSlot(slotId);
+  await assert.rejects(hub.prepareTrack('deleted', [], slotId), /forbidden/);
+  await assert.rejects(hub.lyrics('song', slotId), /forbidden/);
+  assert.equal(seen.length, 7);
+});
+
+test('a late allocation belongs to the disable transaction until its stop succeeds', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const events: string[] = [];
+  let busy = true;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'media', name: 'Media', version: '1', slot: 'source', sourceCapabilities: ['playback'] },
+    async connect() {
+      return { serverId: 's', serverName: 'Media', userId: 'u', playable: true,
+        async signOut() { events.push('disconnect'); },
+        async prepare(id) { entered.resolve(); await finish.promise; return authorizedStream(id); },
+        async update(id, event) { events.push(id + '/' + event); if (busy) throw Error('busy'); } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => { finish.resolve(); return hub.close(); });
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv', values: {} });
+  const pending = assert.rejects(hub.prepare('movie', 0, [], true, { slotId }), /request/);
+  await Promise.race([entered.promise, pending]);
+  const disabled = assert.rejects(hub.setPluginEnabled(plugin.manifest.id, false), /stop-failed/);
+  finish.resolve();
+  await Promise.all([pending, disabled]);
+  assert.deepEqual(events, ['movie/stop']);
+  assert.equal((await mediaStore.listConnectionSlots()).length, 1);
+  busy = false;
+  await hub.setPluginEnabled(plugin.manifest.id, false);
+  assert.deepEqual(events, ['movie/stop', 'movie/stop', 'disconnect']);
+  assert.equal((await mediaStore.listConnectionSlots()).length, 0);
+});
+
+test('replacement credentials are promoted only after the previous session returns late allocations', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>(), draining = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const plugin: SourcePlugin = {
+    manifest: { id: 'media', name: 'Media', version: '1', slot: 'source', sourceCapabilities: ['playback'] },
+    async connect({ password }, { storage }) {
+      await storage.set('token', String(password));
+      return { serverId: 's', serverName: 'Media', userId: 'u', playable: true,
+        async signOut() { events.push('disconnect'); },
+        async dispose() { events.push(String(password) + '/disposed'); },
+        async prepare(id) {
+          if (id === 'waiting') { entered.resolve(); await finish.promise; }
+          return authorizedStream(id);
+        },
+        async update(id, event) {
+          events.push([await storage.get('token'), event, id].join('/'));
+          if (id === 'current') draining.resolve();
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => { finish.resolve(); return hub.close(); });
+  const connect = (password: string, reauthenticateSlotId?: string) =>
+    hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv', values: { password }, reauthenticateSlotId });
+  const { slotId } = await connect('first');
+  const prepare = (id: string) => hub.prepare(id, 0, [], true, { slotId });
+  await prepare('current');
+  const pending = assert.rejects(prepare('waiting'), /request/);
+  await Promise.race([entered.promise, pending]);
+  const replacement = connect('second', slotId);
+  await Promise.race([draining.promise, replacement]);
+  await assert.rejects(prepare('during'), /closed|forbidden/);
+  assert.deepEqual(events, ['first/stop/current']);
+  finish.resolve();
+  await Promise.all([pending, replacement]);
+  const active = await prepare('new');
+  await hub.update(active.id, 'start', 1, false);
+  assert.deepEqual(events, ['first/stop/current', 'first/stop/waiting', 'first/disposed', 'second/start/new']);
+});
+
+test('lease and window renewals cannot return private URLs after another window removes the account', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const lease = Promise.withResolvers<void>(), windows = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const expiry = Date.now() + 120_000;
+  const descriptor = { endpoint: 'https://media.test/windows', expiresAtMs: expiry, windowParameter: 'bytes', tracksParameter: 'tracks' };
+  let requests = 0;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'media', name: 'Media', version: '1', slot: 'source', sourceCapabilities: ['playback'] },
+    async connect() {
+      return { serverId: 's', serverName: 'Media', userId: 'u', playable: true, async signOut() {}, async update() {},
+        async prepare(id) { return { ...authorizedStream(id), expiresAtMs: expiry, matroskaWindows: descriptor }; },
+        async refreshStream(id) {
+          requests++; lease.resolve(); await finish.promise;
+          return { ...authorizedStream(id), expiresAtMs: expiry + 60_000, url: 'https://media.test/new-token' };
+        },
+        async renewMatroskaWindows() {
+          requests++; windows.resolve(); await finish.promise;
+          return { ...descriptor, expiresAtMs: expiry + 60_000, endpoint: 'https://media.test/new-ticket' };
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => { finish.resolve(); return hub.close(); });
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv', values: {} });
+  const { id } = await hub.prepare('film', 7, [], true, { slotId });
+  const renew = () => [assert.rejects(hub.refreshStream(id, expiry), /forbidden/),
+    assert.rejects(hub.renewMatroskaWindows(id), /forbidden/)];
+  const pending = renew();
+  await Promise.race([Promise.all([lease.promise, windows.promise]), ...pending]);
+  await mediaStore.deleteConnectionSlot(slotId);
+  finish.resolve();
+  await Promise.all(pending);
+  await Promise.all(renew());
+  assert.equal(requests, 2);
+});
+
 test('a late photo or album cannot publish private URLs after a profile lock or removal', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const page = Promise.withResolvers<void>(), detail = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
