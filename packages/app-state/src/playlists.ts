@@ -24,7 +24,8 @@ export function listMemberCaption({ card, firstCopyOnly }: SourceListMember, t: 
 export function useListNavigation(home: LibraryHome) {
   const [stack, update] = useState<ListRoute[]>([]);
   const dirty = useRef<'views' | 'cards' | undefined>(undefined);
-  const route = stack.at(-1), account = home.accounts.find(row => row.slot.slotId === route?.slot);
+  const profiles = [...home.accounts, ...home.searchProfiles.accounts];
+  const route = stack.at(-1), account = profiles.find(row => row.slot.slotId === route?.slot);
   useEffect(() => {
     if (route && !account && !home.pending.some(slot => slot.slotId === route.slot)) {
       update([]); dirty.current = undefined;
@@ -44,8 +45,8 @@ export function useListNavigation(home: LibraryHome) {
   }
   const add: AddToPlaylist = (slot, itemIds, title) => push({ slot, itemIds, title });
   const collect: AddToPlaylist = (slot, itemIds, title) => push({ slot, itemIds, title, collection: true });
-  function available(slot: string) { return !!home.accounts.find(row => row.slot.slotId === slot)?.model.playlists; }
-  function canCollect(slot: string) { return !!home.accounts.find(row => row.slot.slotId === slot)?.model.collectionEditing; }
+  function available(slot: string) { return !!profiles.find(row => row.slot.slotId === slot)?.model.playlists; }
+  function canCollect(slot: string) { return !!profiles.find(row => row.slot.slotId === slot)?.model.collectionEditing; }
   function changed(createdCollection = false) {
     // The first collection can introduce an entirely new library view.
     if (createdCollection && !account?.model.library.views.some(view => view.kind === 'collections')) dirty.current = 'views';

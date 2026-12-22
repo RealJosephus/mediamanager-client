@@ -61,8 +61,9 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const page = await get((variant ? accountPath + '/Views' : 'UserViews') + '?' + params);
     return list(record(page).Items);
   }
-  async function readAccount() {
-    const user = record(await get(accountPath));
+  /** @param {AbortSignal} [signal] */
+  async function readAccount(signal) {
+    const user = record(await (await request(accountPath, { signal })).json());
     if (key(user.Id) !== key(userId)) throw new Error('unauthorized');
     return { config: record(user.Configuration), policy: record(user.Policy ?? {}) };
   }

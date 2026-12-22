@@ -261,7 +261,7 @@ export type SourcePlaylistEdit =
 export interface SourcePlaylistContract {
   playlistDirectory(revision: string, offset: number): Promise<SourceCardPage>;
   mediaList(revision: string, id: string, offset: number): Promise<SourceMediaList>;
-  editPlaylist(revision: string, change: SourcePlaylistEdit): Promise<{ id: string }>;
+  editPlaylist(revision: string, change: SourcePlaylistEdit, signal?: AbortSignal): Promise<{ id: string }>;
 }
 
 /** Collections can be visible to other profiles. Membership has no user-defined order. */
@@ -271,5 +271,5 @@ export type SourceCollectionEdit =
   | { type: 'remove'; id: string; itemId: string; index: number };
 export interface SourceCollectionContract {
   collectionDirectory(revision: string, offset: number): Promise<SourceCardPage>;
-  editCollection(revision: string, change: SourceCollectionEdit): Promise<{ id: string }>;
+  editCollection(revision: string, change: SourceCollectionEdit, signal?: AbortSignal): Promise<{ id: string }>;
 }

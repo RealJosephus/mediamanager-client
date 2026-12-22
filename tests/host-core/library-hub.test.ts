@@ -292,6 +292,61 @@ test('device sign-in keeps the challenge in the hub and commits an approved slot
   assert.equal(polls, 3);
 });
 
+test('a PIN lock revokes a collection edit during preflight even if the same account has already unlocked', async t => {
+  const sources = (await discoverPluginsFromDisk()).filter(source => source.manifest.id === 'source-emby');
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const user = '1'.repeat(32), movie = { Id: '482', Type: 'Movie', Name: 'City' };
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const writes: string[] = [];
+  let preflight: AbortSignal | undefined;
+  const hub = createLibraryHub(sources, '1', { mediaStore, fetchSource: () => async (input, init) => {
+    const url = new URL(String(input)), path = url.pathname;
+    if (path.endsWith('/Users/AuthenticateByName')) return Response.json({ AccessToken: 'session', ServerId: 'server',
+      User: { Id: user, Name: 'Rae' } });
+    if (path.endsWith('/System/Info/Public')) return Response.json({ Id: 'server', Version: '4.8.1.0' });
+    if (path.endsWith('/Users/' + user)) return Response.json({ Id: user, ServerId: 'server', HasConfiguredPassword: true,
+      Configuration: { ProfilePin: '3957' }, Policy: { IsAdministrator: true } });
+    if (path.endsWith('/Users/' + user + '/Views')) return Response.json({ Items: [] });
+    if (path.endsWith('/DisplayPreferences/usersettings')) return Response.json({ CustomPrefs: {} });
+    if (path.endsWith('/Users/' + user + '/Items')) {
+      assert.equal(url.searchParams.get('Ids'), movie.Id);
+      preflight = init?.signal ?? undefined;
+      entered.resolve();
+      // This transport ignores cancellation to exercise the provider's final check.
+      await finish.promise;
+      return Response.json({ Items: [movie] });
+    }
+    if (path.endsWith('/Collections')) {
+      writes.push(url.searchParams.get('Name')!);
+      return Response.json({ Id: '811' });
+    }
+    throw new Error('Unexpected request ' + path);
+  } });
+  t.after(() => hub.close());
+  const { slotId } = await hub.connectSlot({ pluginId: 'source-emby', deviceId: 'tv', values: {
+    address: 'https://movie.test/mount', username: 'Rae', password: 'password',
+  } });
+  assert.equal(await hub.setProfileLock(slotId, '3957'), 'accepted');
+  const { revision } = await hub.presentation(slotId, { television: false });
+  const change = { type: 'create' as const, itemIds: [movie.Id], name: 'Old' };
+  const edit = hub.editCollection(slotId, revision, change);
+  await Promise.race([entered.promise, edit]);
+  assert.ok(preflight && !preflight.aborted);
+  await assert.rejects(hub.editPlaylist(slotId, revision, change), /configuration-changed/);
+  await hub.lockProfiles();
+  assert.ok(preflight.aborted);
+  assert.equal(await hub.unlockProfile(slotId, '3957'), 'accepted');
+  finish.resolve();
+  await assert.rejects(edit, /forbidden|aborted|configuration-changed/);
+  assert.deepEqual(writes, []);
+  const next = await hub.presentation(slotId, { television: true });
+  assert.deepEqual(await hub.editCollection(slotId, next.revision, { ...change, name: 'Fresh' }), { id: '811' });
+  assert.deepEqual(writes, ['Fresh']);
+  await mediaStore.deleteConnectionSlot(slotId);
+  await assert.rejects(hub.editCollection(slotId, next.revision, change), /forbidden/);
+  assert.deepEqual(writes, ['Fresh']);
+});
+
 test('a profile PIN protects only its signed-in account across restores, switches and password recovery', async t => {
   const sources = (await discoverPluginsFromDisk()).filter(source => source.manifest.id === 'source-emby');
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));

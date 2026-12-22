@@ -150,3 +150,17 @@ test('aborting one sidecar read leaves concurrent operations and the parent sess
   await invoke('abortOperation', [1]);
   assert.equal(await first, 'a');
 });
+
+test('isolated list edits receive separate cancellation signals without serializing them into plugin data', async () => {
+  const write = (revision: string, change: { name: string }, signal: AbortSignal) =>
+    new Promise(resolve => signal.addEventListener('abort', () => resolve([revision, change.name])));
+  const session = { editCollection: write, editPlaylist: write };
+  const invoke = sourceEndpoint({ restoreSource: () => session }, {}, () => undefined, () => undefined);
+  await invoke('restore', [{}, {}]);
+  const first = invoke('invoke', [1, 'editCollection', [['r1'], [{ name: 'Films' }]]]);
+  const second = invoke('invoke', [2, 'editPlaylist', [['r2'], [{ name: 'Clips' }]]]);
+  await invoke('abortOperation', [2]);
+  assert.deepEqual(await second, ['r2', 'Clips']);
+  await invoke('abortOperation', [1]);
+  assert.deepEqual(await first, ['r1', 'Films']);
+});

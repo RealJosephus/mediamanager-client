@@ -49,7 +49,7 @@ function entryId(value) {
  * The item endpoint exposes only visible children. Read editable membership separately so hidden children
  * and duplicates outside the visible page cannot silently change the target of an edit.
  * @param {{ userId: string; variant: boolean; root: string | URL; request(path: string, init?: RequestInit): Promise<Response>;
- *   readAccount(): Promise<{ policy: Row }>;
+ *   readAccount(signal?: AbortSignal): Promise<{ policy: Row }>;
  *   check(revision: string): { map(row: Row): Member['card'] | undefined; policy: Row } }} api
  * @returns {Contract}
  */
@@ -57,21 +57,41 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   const accountItems = 'Users/' + encodeURIComponent(id(userId)) + '/Items';
   const user = encodeURIComponent(userId);
   let writing = false;
-  /** @param {string} path */
-  const get = async path => record(await (await request(path)).json());
-  /** @param {string} path */
-  const restricted = async path => {
-    try { return await get(path); }
+  /** @param {AbortSignal} [signal] */
+  function bounded(signal) {
+    if (signal?.aborted) throw new Error('forbidden');
+    return signal && AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
+  }
+  /** @param {string} path @param {RequestInit} init @param {AbortSignal} [signal] */
+  async function send(path, init, signal) {
+    const response = await request(path, { ...init, signal: bounded(signal) });
+    if (signal?.aborted) throw new Error('forbidden');
+    return response;
+  }
+  /** @param {string} path @param {AbortSignal} [signal] */
+  const get = async (path, signal) => record(await (await send(path, {}, signal)).json());
+  /** @param {string} path @param {AbortSignal} [signal] */
+  const restricted = async (path, signal) => {
+    try { return await get(path, signal); }
     catch (reason) {
+      if (signal?.aborted) throw new Error('forbidden');
       if (reason instanceof Error && (reason.message === 'unauthorized' || reason.message === 'configuration-changed')) throw reason;
       return undefined;
     }
   };
 
+  /** @param {string} revision @param {AbortSignal} [signal] */
+  async function collectionGrant(revision, signal) {
+    if (!managesCollections(check(revision).policy)) return false;
+    const { policy } = await readAccount(bounded(signal));
+    check(revision);
+    return managesCollections(policy);
+  }
+
   /** @param {string} revision @param {number} offset @param {'Playlist' | 'BoxSet'} type */
   const directory = async (revision, offset, type) => {
-    const { policy } = check(revision);
-    if (type === 'BoxSet' && !managesCollections(policy)) throw new Error('forbidden');
+    if (type === 'BoxSet' && !await collectionGrant(revision)) throw new Error('forbidden');
+    check(revision);
     const params = pagination(offset);
     params.set('IncludeItemTypes', type);
     if (variant && type === 'BoxSet') params.set('CanEditItems', 'true');
@@ -83,31 +103,31 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       !(variant && type === 'BoxSet' && row.CanEditItems === false) ? state.map(row) : undefined);
   };
 
-  /** @param {string} listId */
-  async function access(listId) {
+  /** @param {string} listId @param {AbortSignal} [signal] */
+  async function access(listId, signal) {
     const encoded = encodeURIComponent(id(listId));
-    const item = await get(accountItems + '/' + encoded);
+    const item = await get(accountItems + '/' + encoded, signal);
     if (key(item.Id) !== key(listId) || !['Playlist', 'BoxSet'].includes(item.Type) || !item.Name) throw new Error('response');
     const collection = item.Type === 'BoxSet';
     const base = 'Playlists/' + encoded;
     if (collection || variant) return { base, item, collection, editable: !collection && item.CanEditItems === true };
-    const grant = await restricted(base + '/Users/' + user);
+    const grant = await restricted(base + '/Users/' + user, signal);
     return { base, item, collection, editable: !!grant && key(grant.UserId) === key(userId) && grant.CanEdit === true };
   }
 
-  /** @type {Contract['mediaList']} */
-  const mediaList = async (revision, listId, offset) => {
+  /** @type {(revision: string, listId: string, offset: number, signal?: AbortSignal) => ReturnType<Contract['mediaList']>} */
+  const mediaList = async (revision, listId, offset, signal) => {
     const params = pagination(offset);
     check(revision);
-    const { base, item, collection, editable: playlistGrant } = await access(listId);
-    const { policy } = check(revision);
-    const editable = collection ? managesCollections(policy) && (!variant || item.CanEditItems !== false) : playlistGrant;
+    const { base, item, collection, editable: playlistGrant } = await access(listId, signal);
+    check(revision);
     params.set('UserId', userId);
     if (collection || variant) params.set('ParentId', listId);
     if (variant && !collection) params.set('SortBy', 'ListItemOrder');
-    const [page, membership] = await Promise.all([
-      get((collection || variant ? accountItems : base + '/Items') + '?' + params),
-      playlistGrant && !variant ? restricted(base) : undefined,
+    const [page, membership, editable] = await Promise.all([
+      get((collection || variant ? accountItems : base + '/Items') + '?' + params, signal),
+      playlistGrant && !variant ? restricted(base, signal) : undefined,
+      collection ? (!variant || item.CanEditItems !== false) && collectionGrant(revision, signal) : playlistGrant,
     ]);
     const state = check(revision);
     if (!Array.isArray(page.Items) || (page.StartIndex != null && page.StartIndex !== offset)) throw new Error('response');
@@ -153,7 +173,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   };
 
   /** @type {Contract['editPlaylist']} */
-  const editPlaylist = async (revision, change) => {
+  const editPlaylist = async (revision, change, signal) => {
     if (writing) throw new Error('configuration-changed');
     writing = true;
     try {
@@ -167,20 +187,23 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
           const name = change.name.trim();
           if (!name || /[\x00-\x1f]/.test(name)) throw new Error('response');
           params.set('Name', name);
-          const created = await request(variant ? 'Playlists?' + params : 'Playlists', { method: 'POST',
-            body: variant ? undefined : JSON.stringify({ Name: name, Ids: ids, UserId: userId, IsPublic: false }) });
-          return { id: id(record(await created.json()).Id) };
+          const created = await send(variant ? 'Playlists?' + params : 'Playlists', { method: 'POST',
+            body: variant ? undefined : JSON.stringify({ Name: name, Ids: ids, UserId: userId, IsPublic: false }) }, signal);
+          const playlistId = id(record(await created.json()).Id);
+          check(revision);
+          return { id: playlistId };
         }
-        const { base, editable } = await access(change.id);
+        const { base, editable } = await access(change.id, signal);
         check(revision);
         if (!editable) throw new Error('forbidden');
-        await request(base + '/Items' + (variant ? '' : '?' + params), { method: 'POST',
-          body: variant ? JSON.stringify({ Ids: ids.join(','), userId, SkipDuplicates: false }) : undefined });
+        await send(base + '/Items' + (variant ? '' : '?' + params), { method: 'POST',
+          body: variant ? JSON.stringify({ Ids: ids.join(','), userId, SkipDuplicates: false }) : undefined }, signal);
+        check(revision);
         return { id: change.id };
       }
       const { index } = change;
       if (!Number.isSafeInteger(index) || index < 0) throw new Error('response');
-      const list = await mediaList(revision, change.id, Math.floor(index / limit) * limit);
+      const list = await mediaList(revision, change.id, Math.floor(index / limit) * limit, signal);
       const member = list.entries.find(row => row.index === index);
       if (!list.editable || list.kind !== 'playlist') throw new Error('forbidden');
       if (!member?.entryId || member.entryId !== change.entryId || member.card.id !== change.itemId) throw new Error('configuration-changed');
@@ -189,21 +212,22 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       if (change.type === 'move') {
         if (!member.canMove || !Number.isSafeInteger(change.to) || change.to < 0 || change.to === index ||
           change.to >= (list.total ?? (list.entries.at(-1)?.index ?? -1) + 1)) throw new Error('forbidden');
-        await request(path + '/' + encodeURIComponent(member.entryId) + '/Move/' + change.to, { method: 'POST' });
+        await send(path + '/' + encodeURIComponent(member.entryId) + '/Move/' + change.to, { method: 'POST' }, signal);
       } else if (change.type === 'remove') {
         if (!member.canRemove || (member.removal !== 'single' && !change.confirmAllCopies)) throw new Error('configuration-changed');
-        await request(path + (variant ? '/Delete' : '') + '?' + new URLSearchParams({ EntryIds: member.entryId }),
-          { method: variant ? 'POST' : 'DELETE' });
+        await send(path + (variant ? '/Delete' : '') + '?' + new URLSearchParams({ EntryIds: member.entryId }),
+          { method: variant ? 'POST' : 'DELETE' }, signal);
       } else throw new Error('unsupported');
+      check(revision);
       return { id: list.id };
     } finally { writing = false; }
   };
-  /** @param {string} revision @param {readonly string[]} ids */
-  async function checkCandidates(revision, ids) {
+  /** @param {string} revision @param {readonly string[]} ids @param {AbortSignal} [signal] */
+  async function checkCandidates(revision, ids, signal) {
     for (let offset = 0; offset < ids.length; offset += limit) {
       const batch = ids.slice(offset, offset + limit);
       const params = new URLSearchParams({ Ids: batch.join(','), EnableImages: 'false', EnableUserData: 'false' });
-      const page = await get(accountItems + '?' + params);
+      const page = await get(accountItems + '?' + params, signal);
       check(revision);
       if (!Array.isArray(page.Items)) throw new Error('response');
       const remaining = new Set(batch.map(key));
@@ -217,24 +241,21 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   }
 
   /** @type {Contract['editCollection']} */
-  const editCollection = async (revision, change) => {
+  const editCollection = async (revision, change, signal) => {
     if (writing) throw new Error('configuration-changed');
     writing = true;
     try {
       if (!managesCollections(check(revision).policy)) throw new Error('forbidden');
-      const { policy } = await readAccount();
-      check(revision);
-      if (!managesCollections(policy)) throw new Error('forbidden');
       if (change.type === 'remove') {
         const { index } = change;
         if (!Number.isSafeInteger(index) || index < 0) throw new Error('response');
-        const list = await mediaList(revision, id(change.id), Math.floor(index / limit) * limit);
+        const list = await mediaList(revision, id(change.id), Math.floor(index / limit) * limit, signal);
         const member = list.entries.find(row => row.index === index);
         if (list.kind !== 'collection' || !list.editable) throw new Error('forbidden');
         if (!member?.canRemove || member.card.id !== id(change.itemId)) throw new Error('configuration-changed');
         const path = 'Collections/' + encodeURIComponent(list.id) + '/Items' + (variant ? '/Delete' : '');
         check(revision);
-        await request(path + '?' + new URLSearchParams({ Ids: member.card.id }), { method: variant ? 'POST' : 'DELETE' });
+        await send(path + '?' + new URLSearchParams({ Ids: member.card.id }), { method: variant ? 'POST' : 'DELETE' }, signal);
         check(revision);
         return { id: list.id };
       }
@@ -242,6 +263,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       if (!Array.isArray(change.itemIds) || !change.itemIds.length) throw new Error('response');
       const ids = change.itemIds.map(id);
       if (new Set(ids.map(key)).size !== ids.length) throw new Error('response');
+      if (!await collectionGrant(revision, signal)) throw new Error('forbidden');
       if (change.type === 'create') {
         const name = change.name.trim();
         if (!name || /[\x00-\x1f]/.test(name)) throw new Error('response');
@@ -252,24 +274,24 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
         } else {
           params.set('IsLocked', String(change.allowOnlineMetadata !== true));
         }
-        await checkCandidates(revision, ids);
+        await checkCandidates(revision, ids, signal);
         check(revision);
-        const response = await request('Collections?' + params, { method: 'POST' });
+        const response = await send('Collections?' + params, { method: 'POST' }, signal);
         const created = id(record(await response.json()).Id);
         check(revision);
         return { id: created };
       }
       const target = id(change.id);
       if (ids.some(value => key(value) === key(target))) throw new Error('forbidden');
-      const { collection, item } = await access(target);
+      const { collection, item } = await access(target, signal);
       check(revision);
       if (!collection || variant && item.CanEditItems === false) throw new Error('forbidden');
-      await checkCandidates(revision, ids);
+      await checkCandidates(revision, ids, signal);
       check(revision);
       const path = 'Collections/' + encodeURIComponent(target) + '/Items';
       const members = ids.join(',');
-      await request(path + (variant ? '' : '?' + new URLSearchParams({ Ids: members })), { method: 'POST',
-        body: variant ? JSON.stringify({ Ids: members, userId, SkipDuplicates: null }) : undefined });
+      await send(path + (variant ? '' : '?' + new URLSearchParams({ Ids: members })), { method: 'POST',
+        body: variant ? JSON.stringify({ Ids: members, userId, SkipDuplicates: null }) : undefined }, signal);
       check(revision);
       return { id: target };
     } finally { writing = false; }

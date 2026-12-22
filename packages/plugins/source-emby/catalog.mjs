@@ -275,7 +275,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     try {
       response = await transport(new URL(path, root), {
         ...options, headers, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
-        signal: AbortSignal.timeout(20000),
+        signal: options?.signal ?? AbortSignal.timeout(20000),
       });
     } catch {
       throw new Error('request');

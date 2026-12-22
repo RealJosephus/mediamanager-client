@@ -118,6 +118,9 @@ function sessionClient(instance: SourceInstance, primary: string | undefined, au
               const meta = await invoke<DownloadDescription>(name, [itemId, versionId, { resume }], operation);
               return instance.download(operation, meta, signal);
             });
+        } else if (name === 'editPlaylist' || name === 'editCollection') {
+          proxy[name] = (revision: string, change: unknown, signal?: AbortSignal) =>
+            withSignal(signal, operation => invoke(name, [revision, change], operation));
         } else if (name === 'readDanmakuSidecar') {
           proxy[name] = (itemId: string, signal?: AbortSignal) =>
             withSignal(signal, operation => invoke(name, [itemId], operation));

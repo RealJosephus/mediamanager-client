@@ -306,6 +306,35 @@ function failedAccount(slot: ConnectionSlot, error: NonNullable<Load['error']>, 
   return { ...slot, error: error.code, retrying: error.revision !== revision };
 }
 
+// Keep search-only profiles at the same lifetime as their detail and list
+// dialogs. The search screen itself can unmount on TV while a detail is open.
+// The identity changes on a scope or client switch, including lock/unlock.
+function useSearchProfiles(scope: Scope, initial: HomeState, revision: string) {
+  const slots = scope.slots.filter(slot => !scope.merged && slot.slotId !== scope.activeSlotId &&
+    slot.enabled && slot.playable && !slot.isApiKeyAdmin && slot.capabilities.includes('search'));
+  const key = JSON.stringify([initial.scope, slots]);
+  const identity = useMemo(() => ({ key, slots }), [initial, key]);
+  const [result, setResult] = useState<{ identity: typeof identity; values: Map<string, Load> }>();
+  const values = result?.identity === identity ? result.values : undefined;
+  function put(slotId: string, value: Load) {
+    setResult(previous => {
+      const current = new Map(previous?.identity === identity ? previous.values : []);
+      current.set(slotId, settlePresentation(current.get(slotId), value, revision));
+      return { identity, values: current };
+    });
+  }
+  const accounts = slots.flatMap(slot => {
+    const load = values?.get(slot.slotId);
+    return load?.model ? [{ slot, model: load.model, presentationState: presentationState(load, revision) }] : [];
+  });
+  const pending = slots.filter(slot => !values?.has(slot.slotId));
+  const failed = slots.flatMap(slot => {
+    const loaded = values?.get(slot.slotId);
+    return loaded?.error ? [failedAccount(slot, loaded.error, revision)] : [];
+  });
+  return { identity, accounts, pending, failed, put };
+}
+
 export function useLibraryHome(client: HomeClient | undefined, scope: Scope, options: SourcePresentationRequest, version: string,
   store: PreferenceStore | null | undefined, plugins: readonly { id: string; sourceMark?: string }[]) {
   const movies = usePreference(store, 'video_shelf_order', 'release');
@@ -326,6 +355,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   const revision = JSON.stringify([version, attempt]);
   const epoch = useRef(0);
   const initial = useMemo<HomeState>(() => ({ scope: key, accounts: new Map(), pages: new Map() }), [key, client]);
+  const searchProfiles = useSearchProfiles(scope, initial, revision);
   const [state, setState] = useState(initial);
   const current = state.scope === key ? state : initial;
   const currentRef = useRef(current);
@@ -483,7 +513,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   }
   const rows = useMemo(() => populateRows(layout.plans, current.pages, scope.merged), [layout.plans, current.pages, scope.merged]);
   const sourceName = sourceNames(scope.slots, undefined, plugins);
-  return { ...layout, rows, request, refresh, refreshCards, replace, key, revision: JSON.stringify([revision, cardVersion]),
+  return { ...layout, searchProfiles, rows, request, refresh, refreshCards, replace, key, revision: JSON.stringify([revision, cardVersion]),
     scope, options, presentationRevision: revision, sourceName, sourceBadges, hero, videoPrefs,
     orders: { movies, series, saveOrder, failed: sortFailed } };
 }
@@ -491,37 +521,21 @@ export type LibraryHome = ReturnType<typeof useLibraryHome>;
 
 /** Search all signed-in accounts without fetching their home rails or changing the active library. */
 export function useSearchLibrary(home: LibraryHome, client: HomeClient, enabled: boolean): LibraryHome {
-  const { scope, presentationRevision: revision } = home;
-  const slots = scope.slots.filter(slot => enabled && !scope.merged && slot.slotId !== scope.activeSlotId &&
-    slot.enabled && slot.playable && !slot.isApiKeyAdmin && slot.capabilities.includes('search'));
-  const key = JSON.stringify([home.key, slots]);
-  const [result, setResult] = useState<{ key: string; accounts: Map<string, Load> }>();
-  const results = result?.key === key ? result.accounts : undefined;
+  const { scope, presentationRevision: revision, searchProfiles } = home;
+  const { identity, accounts, pending, failed } = searchProfiles;
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
-    for (const slot of slots) {
-      const put = (value: Load) => {
-        if (active) setResult(prev => {
-          const accounts = new Map(prev?.key === key ? prev.accounts : []);
-          accounts.set(slot.slotId, settlePresentation(accounts.get(slot.slotId), value, revision));
-          return { key, accounts };
-        });
-      };
+    for (const slot of identity.slots) {
+      const put = (value: Load) => { if (active) searchProfiles.put(slot.slotId, value); };
+      if (scope.locked?.includes(slot.slotId)) { put({ error: { code: 'forbidden', revision } }); continue; }
       if (scope.unavailable.includes(slot.slotId)) { put({ error: { code: 'unavailable', revision } }); continue; }
       void client.presentation(slot.slotId, home.options).then(model => put({ model }), error => put({ error: { code: reason(error), revision } }));
     }
     return () => { active = false; };
-  }, [key, client, revision]);
-  if (!slots.length) return home;
-  const extras = slots.flatMap(slot => {
-    const load = results?.get(slot.slotId);
-    return load?.model ? [{ slot, model: load.model, presentationState: presentationState(load, revision) }] : [];
-  });
-  return { ...home, key, accounts: [...home.accounts, ...extras],
-    pending: [...home.pending, ...slots.filter(slot => !results?.has(slot.slotId))],
-    failed: [...home.failed, ...slots.flatMap(slot => {
-      const loaded = results?.get(slot.slotId);
-      return loaded?.error ? [failedAccount(slot, loaded.error, revision)] : [];
-    })],
-    views: [...home.views, ...extras.flatMap(account => account.model.library.views.map(view => ({ ...account, view })))] };
+  }, [identity, enabled, client, revision]);
+  if (!enabled || !identity.slots.length) return home;
+  return { ...home, key: identity.key, accounts: [...home.accounts, ...accounts],
+    pending: [...home.pending, ...pending], failed: [...home.failed, ...failed],
+    views: [...home.views, ...accounts.flatMap(account => account.model.library.views.map(view => ({ ...account, view })))] };
 }

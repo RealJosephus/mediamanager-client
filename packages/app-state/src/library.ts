@@ -253,6 +253,7 @@ export function createLibraryHub(
     directories: Map<string, Set<string>>; running?: { actionId: string; controller?: AbortController } }>();
   const adminAccess = new Map<string, symbol>();
   const adminPending = new WeakMap<SourceSession, Promise<void>>();
+  const listEdits = new Map<string, AbortController>();
   // The settings list includes locked and temporarily unavailable accounts.
   // Preserve their rank without making their sessions available to readers.
   const priorityOrder: string[] = [];
@@ -379,6 +380,7 @@ export function createLibraryHub(
   }
 
   function removeRuntime(slotId: string, retainPriority = false) {
+    revokeListEdit(slotId);
     locked.delete(slotId);
     protectedSlots.delete(slotId);
     revokeAdmin(slotId);
@@ -670,10 +672,11 @@ export function createLibraryHub(
     return runtime;
   }
 
-  // OPFS assembly, native file lookup and source negotiation all run outside
-  // the account queue. Recheck both the durable identity and the live grant
+  // File access, source negotiation and list edits run outside the account
+  // queue. Recheck both the durable identity and the live grant
   // before publishing anything, including after a lock followed by an unlock.
-  async function readOffline<T>(slotId: string, read: () => Promise<T>, discard?: (result: T) => void): Promise<T> {
+  async function withPersonalAccess<T>(slotId: string, purpose: 'online' | 'downloads',
+    read: () => Promise<T>, discard?: (result: T) => void): Promise<T> {
     const runtime = runtimes.get(slotId), epoch = runtime?.grantEpoch, generation = releaseGeneration;
     async function authorized(previous?: ConnectionSlot) {
       const [slots, preferences] = mediaStore
@@ -688,7 +691,7 @@ export function createLibraryHub(
           || identity.userId !== saved.userId || identity.deviceId !== saved.deviceId)) throw new Error('forbidden');
       }
       const candidates = runtime ? [saved, runtime.slot] : [saved];
-      if (accessibleMediaSlots({ slots: candidates, unavailable: runtime ? [] : [slotId] }, 'downloads').length !== candidates.length) {
+      if (accessibleMediaSlots({ slots: candidates, unavailable: runtime ? [] : [slotId] }, purpose).length !== candidates.length) {
         throw new Error('forbidden');
       }
       return saved;
@@ -698,6 +701,30 @@ export function createLibraryHub(
     try { await authorized(account); }
     catch (error) { discard?.(value); throw error; }
     return value;
+  }
+
+  function readOffline<T>(slotId: string, read: () => Promise<T>, discard?: (result: T) => void) {
+    return withPersonalAccess(slotId, 'downloads', read, discard);
+  }
+
+  function revokeListEdit(slotId: string) {
+    const active = listEdits.get(slotId);
+    listEdits.delete(slotId);
+    active?.abort();
+  }
+
+  async function editList(slotId: string, write: (session: SourceSession, signal: AbortSignal) => Promise<{ id: string }>) {
+    if (listEdits.has(slotId)) throw new Error('configuration-changed');
+    const active = new AbortController();
+    listEdits.set(slotId, active);
+    try {
+      return await withPersonalAccess(slotId, 'online', async () => {
+        if (active.signal.aborted) throw new Error('forbidden');
+        const result = await write(requirePlayable(slotId).session, active.signal);
+        if (active.signal.aborted) throw new Error('forbidden');
+        return result;
+      });
+    } finally { if (listEdits.get(slotId) === active) listEdits.delete(slotId); }
   }
 
   async function changeFavorite(slotId: string | undefined, item: LibraryMovie | Pick<SourceMediaCard, 'id' | 'kind' | 'versionId'>, favorite: boolean) {
@@ -861,6 +888,7 @@ export function createLibraryHub(
   }
 
   async function disconnect(slotId: string) {
+    revokeListEdit(slotId);
     starting.get(slotId)?.controller.abort();
     for (const [id, pending] of reauthenticating) if (pending.target.slotId === slotId) {
       starting.get(id)?.controller.abort();
@@ -1032,6 +1060,7 @@ export function createLibraryHub(
         const refreshed = { ...target, capabilities: slot.capabilities, address: slot.address,
           ...savedConnectionName(target, session) };
         revokeAdmin(target.slotId);
+        revokeListEdit(target.slotId);
         if (closed || signal?.aborted || disconnecting.has(target.slotId)) {
           // The saved account already owns these credentials. Only release the local handle.
           transferred = true;
@@ -1049,6 +1078,7 @@ export function createLibraryHub(
           locked.set(target.slotId, { slot: refreshed, session });
         } else {
           locked.delete(target.slotId);
+          revokeListEdit(target.slotId);
           runtimes.set(target.slotId, { slot: refreshed, session });
           if (!priorityOrder.includes(target.slotId)) priorityOrder.push(target.slotId);
           activeSlotId ??= target.slotId;
@@ -1258,39 +1288,37 @@ export function createLibraryHub(
       return session.libraryPage(revision, query);
     },
     async playlistDirectory(slotId: string, revision: string, offset: number) {
-      const runtime = requirePlayable(slotId);
-      if (!isPersonalMediaSlot(runtime.slot) || !runtime.session.playlistDirectory) throw new Error('forbidden');
-      const page = await runtime.session.playlistDirectory(revision, offset);
-      if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
-      return page;
+      return withPersonalAccess(slotId, 'online', () => {
+        const { session } = requirePlayable(slotId);
+        if (!session.playlistDirectory) throw new Error('forbidden');
+        return session.playlistDirectory(revision, offset);
+      });
     },
     async mediaList(slotId: string, revision: string, id: string, offset: number) {
-      const runtime = requirePlayable(slotId);
-      if (!isPersonalMediaSlot(runtime.slot) || !runtime.session.mediaList) throw new Error('forbidden');
-      const result = await runtime.session.mediaList(revision, id, offset);
-      if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
-      return result;
+      return withPersonalAccess(slotId, 'online', () => {
+        const { session } = requirePlayable(slotId);
+        if (!session.mediaList) throw new Error('forbidden');
+        return session.mediaList(revision, id, offset);
+      });
     },
     async editPlaylist(slotId: string, revision: string, change: SourcePlaylistEdit) {
-      const runtime = requirePlayable(slotId);
-      if (!isPersonalMediaSlot(runtime.slot) || !runtime.session.editPlaylist) throw new Error('forbidden');
-      const result = await runtime.session.editPlaylist(revision, change);
-      if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
-      return result;
+      return editList(slotId, (session, signal) => {
+        if (!session.editPlaylist) throw new Error('forbidden');
+        return session.editPlaylist(revision, change, signal);
+      });
     },
     async collectionDirectory(slotId: string, revision: string, offset: number) {
-      const runtime = requirePlayable(slotId);
-      if (!isPersonalMediaSlot(runtime.slot) || !runtime.session.collectionDirectory) throw new Error('forbidden');
-      const page = await runtime.session.collectionDirectory(revision, offset);
-      if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
-      return page;
+      return withPersonalAccess(slotId, 'online', () => {
+        const { session } = requirePlayable(slotId);
+        if (!session.collectionDirectory) throw new Error('forbidden');
+        return session.collectionDirectory(revision, offset);
+      });
     },
     async editCollection(slotId: string, revision: string, change: SourceCollectionEdit) {
-      const runtime = requirePlayable(slotId);
-      if (!isPersonalMediaSlot(runtime.slot) || !runtime.session.editCollection) throw new Error('forbidden');
-      const result = await runtime.session.editCollection(revision, change);
-      if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
-      return result;
+      return editList(slotId, (session, signal) => {
+        if (!session.editCollection) throw new Error('forbidden');
+        return session.editCollection(revision, change, signal);
+      });
     },
     async searchCatalog(slotId: string, revision: string, query: SourceSearchRequest) {
       const session = requirePlayable(slotId).session;
@@ -1424,6 +1452,7 @@ export function createLibraryHub(
       } else {
         disabling.add(pluginId);
         try {
+          for (const [id, runtime] of runtimes) if (runtime.slot.pluginId === pluginId) revokeListEdit(id);
           for (const start of starting.values()) if (start.pluginId === pluginId) start.controller.abort();
           await Promise.all(Array.from(pendingDeviceSignIns, ([id, pending]) =>
             pending.plugin.manifest.id === pluginId ? cancelDeviceSignIn(id) : undefined));
@@ -2255,6 +2284,7 @@ export function createLibraryHub(
 
     async release(): Promise<void> {
       releaseGeneration++;
+      for (const slotId of listEdits.keys()) revokeListEdit(slotId);
       for (const start of starting.values()) start.controller.abort();
       await queueWrites;
       await Promise.all(Array.from(pendingDeviceSignIns.keys(), cancelDeviceSignIn));

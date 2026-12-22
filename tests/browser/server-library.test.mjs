@@ -5054,6 +5054,8 @@ test('protects a signed-in profile on return and recovers it with a password', {
   const player = await listen(t, await createPlayerServer());
   const user = '1'.repeat(32), other = '2'.repeat(32), library = '3'.repeat(32);
   let logins = 0, views = 0, familyOffline = false, familyViews = 0;
+  const collectionWrites = [];
+  const familyBox = { Id: '10', Name: 'Family viewing', Type: 'BoxSet', CanEditItems: true };
   const submissions = [];
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -5073,7 +5075,16 @@ test('protects a signed-in profile on return and recovers it with a password', {
     }
     if (path === '/System/Info/Public') return json({ Version: '4.8.1.0', Id: 'film-server' });
     if (path === '/Users/' + user) return json({ Id: user, HasConfiguredPassword: true, Configuration: { ProfilePin: '016819' } });
-    if (path === '/Users/' + other) return json({ Id: other, HasConfiguredPassword: true, Configuration: {} });
+    if (path === '/Users/' + other) return json({ Id: other, HasConfiguredPassword: true, Configuration: {},
+      Policy: { EnableCollectionManagement: true } });
+    if (path === '/Users/' + other + '/Items' && new URL(req.url, 'http://localhost').searchParams.get('IncludeItemTypes') === 'BoxSet') {
+      return json({ Items: [familyBox], TotalRecordCount: 1 });
+    }
+    if (path === '/Users/' + other + '/Items/' + familyBox.Id) return json(familyBox);
+    if (path === '/Collections/' + familyBox.Id + '/Items' && req.method === 'POST') {
+      collectionWrites.push({ body: JSON.parse(body), authorized: JSON.stringify(req.headers).includes('login-3') });
+      return json({ ItemAddedCount: 1 });
+    }
     if (path === '/Users/' + user + '/Views') {
       views++;
       return json({ Items: [{ Id: '7', Guid: library, Name: 'Private cinema', CollectionType: 'movies' }] });
@@ -5200,6 +5211,19 @@ test('protects a signed-in profile on return and recovers it with a password', {
   assert.ok(familyViews > attempts);
   assert.equal(await search.inputValue(), 'show');
   await grid.getByText('Private show', { exact: true }).waitFor();
+  // Both accounts returned the same item ID. Only the search-only account
+  // can edit collections. Its directory and credentials must stay paired.
+  await grid.getByRole('button', { name: 'More actions for Family show' }).click();
+  await button('Add to collection').click();
+  await button(familyBox.Name).click();
+  await page.getByText('Added to collection.', { exact: true }).waitFor();
+  await button('Done').click();
+  assert.deepEqual(collectionWrites, [{ body: { Ids: '9', userId: other, SkipDuplicates: null }, authorized: true }]);
+  assert.equal(await search.inputValue(), 'show');
+  await grid.getByRole('button', { name: 'More actions for Private show' }).click();
+  await button('Add to playlist').waitFor();
+  assert.equal(await button('Add to collection').count(), 0);
+  await page.keyboard.press('Escape');
   await button('Home').click();
   await librarySettings(page, 2).click();
   const source = panel('Settings').getByRole('switch', { name: 'Emby Server', exact: true });
@@ -6434,6 +6458,9 @@ test('collection editing respects metadata opt-in, refreshed views, changed memb
   await remove.click();
   await confirm.getByRole('button', { name: 'Remove', exact: true }).click();
   await panel.getByRole('alert').getByText('This account does not have access.').waitFor();
+  await panel.getByRole('button', { name: 'Reload' }).click();
+  await first.locator('.member:focus').waitFor();
+  assert.equal(await remove.count(), 0);
   assert.deepEqual(writes, [
     ['POST', '/Collections', films[0].Name, box.Name, 'false'],
     ['POST', '/Collections/' + id + '/Items', films[1].Name, null, null],
