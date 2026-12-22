@@ -64,7 +64,7 @@ function setup(manager: boolean) {
   const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
     if (path === 'Users/' + user) return Response.json(account);
     if (path === 'Users/' + user + '/Items/' + id) return Response.json(song);
-    if (path === 'Items/' + id + '/MetadataEditor') return Response.json({}, { headers: { ETag: '"review"' } });
+    if (path === 'Items/' + id + '/MetadataEditor') return Response.json({}, { headers: { ETag: '"song-etag-0142"' } });
     if (path === remote) return Response.json(results);
     if (path === local && !init?.method) {
       if (!present) throw Object.assign(new Error('request'), { status: 404 });
@@ -72,7 +72,7 @@ function setup(manager: boolean) {
     }
     assert.ok(init?.method);
     const headers = new Headers(init.headers);
-    assert.equal(headers.get('if-match'), manager ? '"review"' : null);
+    assert.equal(headers.get('if-match'), manager ? '"song-etag-0142"' : null);
     writes.push([path, init.method, headers.get('content-type'), init.body instanceof ArrayBuffer ? Buffer.from(init.body) : init.body]);
     present = init.method !== 'DELETE';
     return present ? Response.json(data) : new Response(null, { status: 204 });
@@ -82,7 +82,7 @@ function setup(manager: boolean) {
   async function open() {
     const state = await editor.loadAdminState(page);
     assert.ok(validateUiSchema(state.schema).valid);
-    assert.doesNotMatch(JSON.stringify(state), /private|review"/);
+    assert.doesNotMatch(JSON.stringify(state), /private|song-etag-0142/);
     const fields = state.schema.sections[0]!.fields;
     return { fields, act: (name: string, values = {}) => editor.performAdminAction(name, values, state.baselineSnapshot) };
   }

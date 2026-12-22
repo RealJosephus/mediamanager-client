@@ -21,13 +21,13 @@ for (const kind of ['jellyfin', 'mediamanager', 'emby']) {
       if (path === 'Users/' + user) return Response.json(owner);
       if (path === 'Users/' + user + '/Items/' + id) return Response.json(movie);
       if (path === 'Items/' + id + '/ExternalIdInfos') return Response.json([{ Key: 'Tmdb', Name: 'Catalog' }]);
-      if (path === 'Items/' + id + '/MetadataEditor') return Response.json({}, { headers: { ETag: '"review"' } });
+      if (path === 'Items/' + id + '/MetadataEditor') return Response.json({}, { headers: { ETag: '"candidate-etag-0198"' } });
       assert.equal(init?.method, 'POST');
       if (path === 'Items/RemoteSearch/Movie') {
         searches.push(String(init?.body));
         return Response.json(rows);
       }
-      assert.equal(new Headers(init?.headers).get('if-match'), manager ? '"review"' : null);
+      assert.equal(new Headers(init?.headers).get('if-match'), manager ? '"candidate-etag-0198"' : null);
       writes.push([path, JSON.parse(String(init?.body))]);
       return new Response(null, { status: 204 });
     };
@@ -36,7 +36,7 @@ for (const kind of ['jellyfin', 'mediamanager', 'emby']) {
     async function open() {
       const state = await editor.loadAdminState(page);
       assert.ok(validateUiSchema(state.schema).valid);
-      assert.doesNotMatch(JSON.stringify(state), /private|images\.example|review"/);
+      assert.doesNotMatch(JSON.stringify(state), /private|images\.example|candidate-etag-0198/);
       return { values: state.values, fields: state.schema.sections[0]!.fields,
         act: (action: string, values = state.values) => editor.performAdminAction(action, values, state.baselineSnapshot),
         preview: (field: string) => editor.readAdminImage(state.baselineSnapshot, field) };
