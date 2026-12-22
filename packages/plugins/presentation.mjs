@@ -38,10 +38,11 @@ function list(input) {
  * @param {{request(path: string, options?: RequestInit): Promise<Response>; root: URL | string;
  *   deviceStorage?: import('../plugin-sdk/src/index.ts').ScopedStorage;
  *   collectionWrites?: import('./playlists.mjs').CollectionWrites;
+ *   playlistRules?: import('./playlists.mjs').PlaylistRules;
  *   onModel?(model: Presentation, config: Row, policy: Row): void; userId: string; variant: boolean; native: boolean; providerIds(raw: Row | undefined): Card['providerIds']}} input
  * @returns {Omit<Contract, 'hideFromResume'> & Partial<Pick<Contract, 'hideFromResume'>>}
  */
-export function presentationMethods({ request, userId, root, variant, native, providerIds, onModel, deviceStorage, collectionWrites }) {
+export function presentationMethods({ request, userId, root, variant, native, providerIds, onModel, deviceStorage, collectionWrites, playlistRules }) {
   const accountPath = 'Users/' + encodeURIComponent(checkedId(userId));
   const homePath = accountPath + '/HomeSections';
   const displayPath = 'DisplayPreferences/usersettings?' + new URLSearchParams({ UserId: userId, Client: 'emby' });
@@ -90,9 +91,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const dictionary = variant && atLeast(version, '4.9.0.23');
     const server = variant && atLeast(version, '4.10.0.4');
     const supportsNextUpOptions = native || !variant && atLeast(version, '10.9');
-    // Jellyfin 10.9 exposes LinkedChild.Id per occurrence. From 10.10
-    // PlaylistItemId identifies the media itself, as it does on MediaManager.
-    const playlistEntryIds = variant || !native && !atLeast(version, '10.10');
+    const { entryIds: playlistEntryIds, move: playlistMove } = playlistRules?.(version) ?? { entryIds: variant, move: undefined };
     const [{ prefs }, dynamicRows] = await Promise.all([
       readDisplay(dictionary),
       server ? get(homePath + '?' + new URLSearchParams({ displayMode: options.television ? 'tv' : 'mobile,desktop' })).then(list) : [],
@@ -128,7 +127,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       if (model.collectionEditing && !card.missing && collectionCandidate(row, variant)) card.canAddToCollection = true;
       return card;
     }
-    return { model, policy, searchableItems: new Set(), dictionary, config, prefs, sources, views, settings, server, options, supportsNextUpOptions, playlistEntryIds, plan, map };
+    return { model, policy, searchableItems: new Set(), dictionary, config, prefs, sources, views, settings, server, options, supportsNextUpOptions, playlistEntryIds, playlistMove, plan, map };
   }
   /** @param {string} revision */
   function check(revision) {

@@ -9,6 +9,9 @@ import { cardPage, checkedId, image, key, record, validId } from './presentation
  *  initial?: InitialCollection;
  *  get(path: string, signal: AbortSignal): Promise<Row>; signal?: AbortSignal }) => Promise<void>} ConfirmCollection */
 /** @typedef {{stageCreation(sources: Row[]): boolean; confirm: ConfirmCollection}} CollectionWrites */
+/** @typedef {(members: readonly string[], from: number, to: number) => { item: string; requested: number; after: string[] }[]} PlaylistMoves */
+/** @typedef {(version: unknown) => { entryIds: boolean; move?: PlaylistMoves }} PlaylistRules */
+/** @typedef {Awaited<ReturnType<Contract['mediaList']>>} MediaList */
 const limit = 40;
 
 /** @param {Row} policy */
@@ -55,7 +58,7 @@ function entryId(value) {
  * and duplicates outside the visible page cannot silently change the target of an edit.
  * @param {{ userId: string; variant: boolean; root: string | URL; request(path: string, init?: RequestInit): Promise<Response>;
  *   readAccount(signal?: AbortSignal): Promise<{ policy: Row }>; collectionWrites?: CollectionWrites;
- *   check(revision: string): { map(row: Row): Member['card'] | undefined; policy: Row; sources: Row[]; playlistEntryIds: boolean } }} api
+ *   check(revision: string): { map(row: Row): Member['card'] | undefined; policy: Row; sources: Row[]; playlistEntryIds: boolean; playlistMove?: PlaylistMoves } }} api
  * @returns {Contract}
  */
 export function playlistMethods({ userId, variant, root, request, check, readAccount, collectionWrites }) {
@@ -131,8 +134,8 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     return { base, item, collection, editable: !!grant && key(grant.UserId) === key(userId) && grant.CanEdit === true };
   }
 
-  /** @type {(revision: string, listId: string, offset: number, signal?: AbortSignal) => ReturnType<Contract['mediaList']>} */
-  const mediaList = async (revision, listId, offset, signal) => {
+  /** @type {(revision: string, listId: string, offset: number, signal?: AbortSignal) => Promise<{ list: MediaList; order?: readonly string[] }>} */
+  const readMediaList = async (revision, listId, offset, signal) => {
     const params = pagination(offset);
     const { playlistEntryIds } = check(revision);
     const { base, item, collection, editable: playlistGrant } = await access(listId, signal);
@@ -152,9 +155,9 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     if (total !== undefined && rows.length && total < end) throw new Error('configuration-changed');
     const more = total === undefined ? rows.length >= limit : end < total;
     if (!rows.length && more) throw new Error('response');
-    /** @type {unknown[] | undefined} */
+    /** @type {string[] | undefined} */
     const members = Array.isArray(membership?.ItemIds) && membership.ItemIds.every(validId)
-      ? membership.ItemIds.map(key) : undefined;
+      ? membership.ItemIds.map((/** @type {string} */ item) => checkedId(key(item))) : undefined;
     const ordered = members && total === members.length && rows.every((/** @type {Row} */ row, /** @type {number} */ i) =>
       members[offset + i] === key(row.Id));
     /** @type {Member[]} */
@@ -169,7 +172,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
         continue;
       }
       const occurrence = entryId(variant ? row.ListItemEntryId ?? row.PlaylistItemId : row.PlaylistItemId);
-      const child = key(card.id);
+      const child = checkedId(key(card.id));
       const first = members?.indexOf(child) ?? -1;
       const duplicates = first >= 0 && first !== members?.lastIndexOf(child);
       const complete = first >= 0 && !!members;
@@ -183,10 +186,14 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     }
     const label = typeof item.Name === 'string' ? item.Name.trim() : '';
     if (!label) throw new Error('response');
-    return { id: listId, title: label, kind: collection ? 'collection' : 'playlist', editable, entries,
+    /** @type {MediaList} */
+    const list = { id: listId, title: label, kind: collection ? 'collection' : 'playlist', editable, entries,
       next: more ? end : null, total, overview: typeof item.Overview === 'string' ? item.Overview : undefined,
       image: image(root, listId, 'Primary', item.ImageTags?.Primary, 600) };
+    return { list, order: ordered ? members : undefined };
   };
+  /** @type {Contract['mediaList']} */
+  const mediaList = async (...args) => (await readMediaList(...args)).list;
 
   /** @type {Contract['editPlaylist']} */
   const editPlaylist = async (revision, change, signal) => {
@@ -219,7 +226,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       }
       const { index } = change;
       if (!Number.isSafeInteger(index) || index < 0) throw new Error('response');
-      const list = await mediaList(revision, change.id, Math.floor(index / limit) * limit, signal);
+      const { list, order } = await readMediaList(revision, change.id, Math.floor(index / limit) * limit, signal);
       const member = list.entries.find(row => row.index === index);
       if (!list.editable || list.kind !== 'playlist') throw new Error('forbidden');
       if (!member?.entryId || member.entryId !== change.entryId || member.card.id !== change.itemId) throw new Error('configuration-changed');
@@ -228,7 +235,22 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       if (change.type === 'move') {
         if (!member.canMove || !Number.isSafeInteger(change.to) || change.to < 0 || change.to === index ||
           change.to >= (list.total ?? (list.entries.at(-1)?.index ?? -1) + 1)) throw new Error('forbidden');
-        await send(path + '/' + encodeURIComponent(member.entryId) + '/Move/' + change.to, { method: 'POST' }, signal);
+        const plan = check(revision).playlistMove;
+        if (plan) {
+          if (!order) throw new Error('configuration-changed');
+          for (const step of plan(order, index, change.to)) {
+            check(revision);
+            await send(path + '/' + encodeURIComponent(id(step.item)) + '/Move/' + step.requested, { method: 'POST' }, signal);
+            // A successful HTTP response alone does not establish a move.
+            // Verify all IDs, visibility and edit access before another write.
+            const result = await readMediaList(revision, change.id, Math.floor(step.requested / limit) * limit, signal);
+            if (!result.list.editable) throw new Error('forbidden');
+            const observed = result.order;
+            if (!observed || observed.length !== step.after.length || !step.after.every((entry, i) => observed[i] === entry)) {
+              throw new Error('configuration-changed');
+            }
+          }
+        } else await send(path + '/' + encodeURIComponent(member.entryId) + '/Move/' + change.to, { method: 'POST' }, signal);
       } else if (change.type === 'remove') {
         if (!member.canRemove || (member.removal !== 'single' && !change.confirmAllCopies)) throw new Error('configuration-changed');
         await send(path + (variant ? '/Delete' : '') + '?' + new URLSearchParams({ EntryIds: member.entryId }),

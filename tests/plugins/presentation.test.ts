@@ -17,6 +17,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   views?: Row[]; prefs?: Row; config?: Row; policy?: Row; version?: string; sections?: Row[];
   collectionWrite?(): Promise<Response>;
   membershipWrite?(method: string, query: URLSearchParams): void;
+  playlistWrite?(path: string): void;
   pager?: (path: string, query: URLSearchParams) => Promise<Response> | Response;
 } = {}) {
   const calls: { path: string; query: URLSearchParams; method: string; body: Row }[] = [];
@@ -36,6 +37,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
           User: { Id: user, Name: 'Viewer' } });
         if (method === 'POST' || method === 'DELETE') {
           if (path === 'Playlists') return Response.json({ Id: set });
+          if (path.startsWith('Playlists/')) initial.playlistWrite?.(path);
           if (path === 'Collections') return initial.collectionWrite ? initial.collectionWrite() : Response.json({ Id: set });
           if (path.startsWith('Collections/')) initial.membershipWrite?.(method, query);
           if (path === 'DisplayPreferences/usersettings') Object.assign(prefs, body.CustomPrefs);
@@ -562,8 +564,8 @@ test('Jellyfin abandons a collection confirmation on revocation and rejects over
     [['POST', 'Users/AuthenticateByName'], ['POST', 'Collections']]);
 });
 
-test('Jellyfin 10.9 uses the linked entry UUID without fetching the later membership endpoint', async () => {
-  const { session, calls } = await fixture(jellyfin, { version: '10.9.11', pager(path) {
+for (const version of ['10.9.11', '10.10.0', '10.10.1']) test('Jellyfin ' + version + ' uses linked entry UUIDs', async () => {
+  const { session, calls } = await fixture(jellyfin, { version, pager(path) {
     if (path === 'Users/' + user + '/Items/' + set) return Response.json({ Id: set, Name: 'Encore', Type: 'Playlist' });
     if (path.endsWith('/Users/' + user)) return Response.json({ UserId: user, CanEdit: true });
     assert.equal(path, 'Playlists/' + set + '/Items');
@@ -579,6 +581,59 @@ test('Jellyfin 10.9 uses the linked entry UUID without fetching the later member
   assert.equal(calls.at(-1)?.query.get('EntryIds'), b);
   assert.equal(calls.at(-1)?.method, 'DELETE');
   assert.ok(calls.every(call => call.path !== 'Playlists/' + set));
+});
+
+for (const version of ['10.10.2', '10.10.7']) test('Jellyfin ' + version + ' reorders without clearing a playlist', async () => {
+  const media = [a, b, song, '6'.repeat(32), '7'.repeat(32)];
+  let order = [...media], writes = 0, conflict = false, revoke = false;
+  const { session } = await fixture(jellyfin, { version, playlistWrite(path) {
+    const match = new RegExp('^Playlists/' + set + '/Items/([a-f0-9]+)/Move/(\\d+)$').exec(path);
+    assert.ok(match);
+    ++writes;
+    const source = order.indexOf(match[1]!), index = Number(match[2]);
+    assert.ok(source >= 0);
+    const before = index > source ? index : Math.max(index - 1, 0);
+    const adjusted = order.indexOf(order[before]!) + 1;
+    const [item] = order.splice(source, 1);
+    if (index >= order.length) order.push(item!);
+    else order.splice(adjusted, 0, item!);
+    if (conflict) order.reverse();
+  }, pager(path, params) {
+    if (path.endsWith('/Items/' + set)) return Response.json({ Type: 'Playlist', Id: set, Name: 'Programme' });
+    if (path.endsWith('/Users/' + user)) return Response.json({ UserId: user, CanEdit: !revoke || !writes });
+    if (path === 'Playlists/' + set) return Response.json({ ItemIds: order });
+    assert.equal(path, 'Playlists/' + set + '/Items');
+    const start = Number(params.get('StartIndex'));
+    return Response.json({ Items: order.slice(start, start + 40).map(Id => ({ Id, Name: 'Song', Type: 'Audio', PlaylistItemId: Id })),
+      TotalRecordCount: order.length, StartIndex: start });
+  } });
+  const { revision } = await session.presentation!({ television: false });
+  const move = (index: number, to: number) => session.editPlaylist!(revision,
+    { type: 'move', id: set, itemId: order[index]!, index, entryId: order[index]!, to });
+  for (const sequence of [media.slice(0, 2), media, Array.from({ length: 44 }, (_, i) => (i + 1).toString(16).padStart(32, '0'))]) {
+    const indices = sequence.length > 40 ? [0, 1, 39, 40, 41, 43] : sequence.map((_, i) => i);
+    for (const from of indices) for (const to of indices) {
+      if (from === to) continue;
+      writes = 0;
+      order = [...sequence];
+      const expected = [...order];
+      expected.splice(to, 0, ...expected.splice(from, 1));
+      await move(from, to);
+      assert.deepEqual(order, expected);
+      assert.ok(writes > 0 && writes <= 3);
+    }
+  }
+  order = [...media];
+  writes = 0;
+  conflict = true;
+  await assert.rejects(move(1, 0), /configuration-changed/);
+  assert.equal(writes, 1);
+  order = [...media];
+  writes = 0;
+  conflict = false;
+  revoke = true;
+  await assert.rejects(move(1, 0), /forbidden/);
+  assert.equal(writes, 1);
 });
 
 test('Emby requires a matching editable playlist when item details omit the write flag', async () => {

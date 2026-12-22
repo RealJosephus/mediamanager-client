@@ -396,13 +396,33 @@ test('upstream source plays real media and persists per-account sessions', { tim
           new URLSearchParams({ [parameter]: itemId, ...extra, ProjectToMedia: 'true' }))).json();
         scenario.diagnostic(JSON.stringify({ kind, parameter, ...extra, count: TotalRecordCount,
           items: Items.map(row => row.Id === first ? 1 : row.Id === second ? 2 : row.Type) }));
+        const expected = kind === 'collection' ? [second] : parameter === 'Ids' ? [] : [first, second, first];
+        assert.deepEqual(Items.map(row => row.Id), expected);
+        assert.equal(TotalRecordCount, expected.length);
       }
     };
     await child.test('move a playlist member and remove a duplicate with the actual entry semantics', async scenario => {
       const film = async name => (await account.browseMovies(name, 0)).entries.find(row => row.title === name).id;
       const first = await film(title), second = await film(mkvTitle);
-      await verifyPlaylist(scenario, account, kind, first, second, { version,
+      const { id, revision } = await verifyPlaylist(scenario, account, kind, first, second, { version,
         probe: kind === 'emby' ? id => queue(scenario, first, second, id, 'playlist') : undefined });
+      if (kind === 'jellyfin' && version.startsWith('10.10.')) {
+        const { Items } = await (await admin('Users/' + login.User.Id + '/Items?Recursive=true&IncludeItemTypes=Episode&Limit=1')).json();
+        const third = Items[0].Id;
+        await account.editPlaylist(revision, { type: 'add', id, itemIds: [first, third] });
+        const members = async (expected) => {
+          const list = await account.mediaList(revision, id, 0);
+          assert.deepEqual(list.entries.map(row => row.card.id), expected);
+          return list.entries;
+        };
+        const original = await members([second, first, third]);
+        const move = (item, to) => account.editPlaylist(revision, { type: 'move', id, index: item.index,
+          entryId: item.entryId, itemId: item.card.id, to });
+        await move(original[2], 0);
+        const changed = await members([third, second, first]);
+        await move(changed[0], 1);
+        await members([second, third, first]);
+      }
     });
     await child.test('create a collection, add a second film and remove only the first', async scenario => {
       const film = async name => (await account.browseMovies(name, 0)).entries.find(row => row.title === name).id;
