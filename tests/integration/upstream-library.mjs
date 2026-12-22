@@ -20,6 +20,7 @@ import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
+import { verifyArtworkProtocol } from './artwork.mjs';
 import { verifyAccountOperations, verifyBranding, verifyLiveSources } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
@@ -90,8 +91,10 @@ test('upstream source plays real media and persists per-account sessions', { tim
   async function admin(path, method = 'GET', body) {
     const headers = { [kind === 'jellyfin' ? 'Authorization' : 'X-Emby-Authorization']: client + (token ? ', Token="' + token + '"' : '') };
     if (token) headers['X-Emby-Token'] = token;
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const response = await fetch(new URL(path, root), { method, headers, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
+    const upload = Buffer.isBuffer(body);
+    if (body !== undefined) headers['Content-Type'] = upload ? 'image/png' : 'application/json';
+    const response = await fetch(new URL(path, root), { method, headers,
+      body: upload ? body.toString('base64') : JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
     assert.ok(response.ok, method + ' ' + path.split('?')[0] + ' returned HTTP ' + response.status);
     return response;
   }
@@ -609,6 +612,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
       assert.equal(query.get('RegenerateTrickplay'), kind === 'jellyfin' && !version.startsWith('10.9.') ? 'false' : null);
       assert.equal(query.get('ReplaceThumbnailImages'), kind === 'emby' && !version.startsWith('4.9.1.0') ? 'false' : null);
     });
+    await child.test('item artwork upload, replacement, backdrop order and removal in the original API', scenario =>
+      verifyArtworkProtocol(scenario, kind, indexed.Id, admin));
   });
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
     verifyEmbyAdmin(child, { root, admin, eventually, username, password, guest }));
