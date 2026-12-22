@@ -524,6 +524,41 @@ test('upstream source plays real media and persists per-account sessions', { tim
     await child.test('edit and restore a movie, its external identity, locks and people', scenario =>
       verifyMetadata(scenario, account, kind, indexed.Id,
         async () => (await admin('Users/' + account.userId + '/Items/' + indexed.Id)).json()));
+    if (kind === 'emby') await child.test('linked tags and genres survive whole-item edits and resolve through the library', async scenario => {
+      const read = async path => (await admin(path)).json();
+      const base = 'Users/' + account.userId + '/Items', detail = base + '/' + indexed.Id;
+      const before = await read(detail + '?Fields=ChannelMappingInfo&ExcludeFields=Chapters,MediaSources,MediaStreams,Subviews');
+      const path = 'Items/' + indexed.Id;
+      const genre = 'Cross country', names = ['Dawn hills', 'Dawn country'];
+      const tagList = async (term, offset, limit) => read('Tags?' + new URLSearchParams({
+        UserId: account.userId, SearchTerm: term, StartIndex: String(offset), Limit: String(limit),
+      }));
+      try {
+        await admin(path, 'POST', { ...before, TagItems: names.map(Name => ({ Name })), GenreItems: [{ Name: genre }] });
+        const after = await read(detail);
+        const first = await tagList('Dawn', 0, 1), second = await tagList('Dawn', 1, 1);
+        const filtered = await tagList('hills', 0, 5);
+        scenario.diagnostic(JSON.stringify({ kind, version, first, second, filtered, values: {
+          Tags: after.Tags, TagItems: after.TagItems, Genres: after.Genres, GenreItems: after.GenreItems } }));
+        assert.deepEqual(after.TagItems.map(row => row.Name).sort(), [...names].sort());
+        assert.deepEqual(after.GenreItems.map(row => row.Name), [genre]);
+        assert.equal(first.TotalRecordCount, 2);
+        assert.equal(second.TotalRecordCount, 2);
+        assert.deepEqual([...first.Items, ...second.Items].map(row => row.Name), [...names].sort());
+        assert.deepEqual(filtered.Items.map(row => row.Name), [names[0]]);
+        const tag = after.TagItems.find(row => row.Name === names[0]);
+        assert.equal(String(filtered.Items[0].Id), String(tag.Id));
+        for (const [ids, expected] of [[tag.Id, true], ['99999999', false]]) {
+          const result = await read(base + '?' + new URLSearchParams({ TagIds: String(ids), Recursive: 'true', IncludeItemTypes: 'Movie' }));
+          assert.equal(result.Items.some(item => item.Id === indexed.Id), expected);
+        }
+      } finally {
+        await admin(path, 'POST', before);
+        const restored = await read(detail);
+        assert.deepEqual(restored.TagItems, before.TagItems);
+        assert.deepEqual(restored.GenreItems, before.GenreItems);
+      }
+    });
   });
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
     verifyEmbyAdmin(child, { root, admin, eventually, username, password, guest }));
