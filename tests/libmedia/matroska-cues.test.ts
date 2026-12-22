@@ -804,11 +804,15 @@ test('rejects ignored, mismatched and oversized Range responses without consumin
   }
   for (const [key, value] of [['Content-Encoding', 'gzip'], ['Content-Length', '3.0'],
     ['Content-Type', 'video/x-matroska, multipart/mixed; boundary=multi'],
+    ['X-Stream-Raw-Bytes', '5'], ['X-Stream-Retained-Bytes', '3'], ['X-Stream-Stripped-Bytes', '2'],
+    ['X-Stream-Stripped-Bytes', '0, 2'], ['X-Stream-Stripped-Tracks', '3'],
     ['X-Stream-Keep-Tracks', '1,2'], ['X-Stream-Window-Layout', 'sparse'], ['X-Stream-Window-Range', 'bytes 2-4/10']] as const) {
     const headers = { 'Content-Range': 'bytes 2-4/10', [key]: value };
     await assert.rejects(readMatroskaRange(new Response(new Uint8Array(3), { status: 206, headers }), 2, 4));
   }
-  const response = (bytes: number) => new Response(new Uint8Array(bytes), { status: 206, headers: { 'Content-Range': 'bytes 2-4/10' } });
+  const response = (bytes: number) => new Response(new Uint8Array(bytes), {
+    status: 206, headers: { 'Content-Range': 'bytes 2-4/10', 'X-Stream-Stripped-Bytes': '0' },
+  });
   await assert.rejects(readMatroskaRange(response(4), 2, 4), /exceeded/);
   await assert.rejects(readMatroskaRange(response(2), 2, 4), /incomplete/);
   assert.equal((await readMatroskaRange(response(3), 2, 4)).bytes.length, 3);

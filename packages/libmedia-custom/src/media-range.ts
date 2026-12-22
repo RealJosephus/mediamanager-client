@@ -42,9 +42,13 @@ export function singleMediaBody(headers: Headers) {
     && !/(?:^|,)\s*multipart\//iu.test(headers.get('Content-Type') ?? '');
 }
 
+const transformHeaders = ['X-Stream-Raw-Bytes', 'X-Stream-Retained-Bytes', 'X-Stream-Stripped-Tracks',
+  'X-Stream-Keep-Tracks', 'X-Stream-Window-Range', 'X-Stream-Window-Layout',
+  'X-Stream-Source-ETag', 'X-Stream-Source-Last-Modified'];
+
 export function originalMediaBytes(headers: Headers) {
-  return singleMediaBody(headers) && !headers.has('X-Stream-Window-Range') && !headers.has('X-Stream-Keep-Tracks') && !headers.has('X-Stream-Window-Layout')
-    && !headers.has('X-Stream-Source-ETag') && !headers.has('X-Stream-Source-Last-Modified');
+  return singleMediaBody(headers) && (headers.get('X-Stream-Stripped-Bytes') ?? '0') === '0'
+    && !transformHeaders.some(name => headers.has(name));
 }
 
 export async function readMediaRange(response: Response, start: number, end: number, expected?: MediaVersion, received?: (bytes: number) => void) {
