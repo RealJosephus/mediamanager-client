@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image
+from android_host_core import watch_emulator
 from android_install import install_apk
 
 apk, fixture, output = map(Path, sys.argv[1:])
@@ -34,7 +35,7 @@ def emulator_status(stage):
         if not process.exists():
             return "exited"
         status = (process / "status").read_text()
-        if re.search(r"^State:\s+[ZX]", status, re.M):
+        if re.search(r"^(?:State:\s+[ZX]|CoreDumping:\s+1$)", status, re.M):
             return "exited"
         threads = [item.name for item in (process / "task").iterdir() if item.name.isdecimal()]
         with pid_file.with_suffix(".tids").open("a") as out:
@@ -459,6 +460,7 @@ logger = subprocess.Popen(["adb", "logcat", "-T", "1", "-b", "all", "-s", "Activ
                            "MMPlayback:I", "MMControls:I"], stdout=log)
 checking_reader = False
 host_gone = False
+watcher = watch_emulator(output)
 try:
     install_apk(apk, package)
     (output / "webview-provider.txt").write_bytes(adb("shell", "dumpsys", "webviewupdate"))
@@ -578,6 +580,7 @@ except Exception:
             print(f"Could not complete the screen reader comparison: {error}", flush=True)
     raise
 finally:
+    watcher.set()
     logger.terminate()
     logger.wait(timeout=10)
     log.close()
