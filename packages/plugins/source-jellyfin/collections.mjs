@@ -50,6 +50,7 @@ export async function confirmCollection({ accountItems, collection, present, abs
     if (lifetime.aborted) break;
     try {
       const current = await observe();
+      if (lifetime.aborted) break;
       if (current !== undefined && current === previous) return;
       previous = current;
     } catch (reason) {

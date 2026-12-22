@@ -490,7 +490,8 @@ test('Jellyfin abandons a collection confirmation on revocation and rejects over
   await assert.rejects(session.editCollection!(revision, change), /configuration-changed/);
   abort.abort();
   await assert.rejects(pending, /forbidden/);
-  assert.equal(calls.filter(item => item.method !== 'GET').length, 1);
+  assert.deepEqual(calls.filter(item => item.method !== 'GET').map(item => [item.method, item.path]),
+    [['POST', 'Users/AuthenticateByName'], ['POST', 'Collections']]);
 });
 
 for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {

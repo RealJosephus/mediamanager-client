@@ -249,6 +249,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     /** @param {string} collection @param {string[]} present @param {string} [absent] */
     async function confirm(collection, present, absent) {
       check(revision);
+      if (signal?.aborted) throw Error('forbidden');
       if (confirmCollection) {
         await confirmCollection({ accountItems, collection, present, absent, signal,
           async get(path, lifetime) {
@@ -258,6 +259,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
             return result;
           } });
         check(revision);
+        if (signal?.aborted) throw Error('forbidden');
       }
       return { id: collection };
     }
