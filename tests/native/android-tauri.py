@@ -76,6 +76,18 @@ def rectangle(node):
     return tuple(map(int, re.findall(r"-?\d+", node.get("bounds"))))
 
 
+def track_panel_height(action):
+    # Read the same hierarchy that supplied the button. The first audio
+    # track itself is reachable in both the compact and expanded layouts.
+    tree = ET.parse(output / "window.xml")
+    drawers = [node for node in tree.iter("node") if label(node) == "Audio and subtitles"
+               and any(label(child) == action for child in node.iter("node"))]
+    assert len(drawers) == 1, (action, len(drawers))
+    left, top, right, bottom = rectangle(drawers[0])
+    assert left < right and top < bottom, action
+    return bottom - top
+
+
 def tap(node, fraction=0.5, vertical=0.5):
     left, top, right, bottom = rectangle(node)
     adb("shell", "input", "tap", round(left + (right - left) * fraction), round(top + (bottom - top) * vertical))
@@ -502,9 +514,14 @@ try:
         tap(find("Playback settings"))
     tap(find("Audio and subtitles"))
     expand = find("Expand panel")
+    compact_height = track_panel_height("Expand panel")
     emulator_status("expanding the track panel")
     tap(expand)
     emulator_status("track panel expansion sent")
+    find("Reduce panel")
+    expanded_height = track_panel_height("Reduce panel")
+    assert expanded_height > compact_height, (compact_height, expanded_height)
+    print(f"Track panel grew from {compact_height} to {expanded_height} pixels", flush=True)
     track = find("Audio track Main · English")
     emulator_status("expanded track controls available")
     tap(track)

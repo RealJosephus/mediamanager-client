@@ -2,11 +2,22 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from android_host_core import crash_worker
+from android_host_core import crash_worker, emulator_summary
 from linux_core import crash_module, fault_evidence
 
 
 class HostModuleTest(unittest.TestCase):
+    def test_environment_uses_known_versions_and_flags_only(self):
+        cpu = b"vendor_id\t: AuthenticAMD\nserial: private\nflags\t: avx2 avx avx512f_fake\n"
+        log = (b"INFO | Android emulator version 37.3.10.0 (build_id 16970787) (CL:private)\n"
+               b"INFO | Selecting Vulkan device: SwiftShader Device (Subzero), Version: 1.3.0\n"
+               b"INFO | Graphics API Version OpenGL ES 3.0 (OpenGL ES 3.0 SwiftShader 4.0.0.1)\n"
+               b"INFO | Emulator at /private/logs\n")
+        self.assertEqual(emulator_summary(log, cpu), "emulator 37.3.10.0/16970787, Vulkan SwiftShader 1.3.0, "
+                         "GLES SwiftShader 4.0.0.1, AMD, avx, avx2")
+        self.assertEqual(emulator_summary(b"Android emulator version private", b"vendor_id: private\n"), "unreported")
+        self.assertEqual(emulator_summary(b"", b"vendor_id: GenuineIntel\nflags: avx512f"), "Intel, avx512f")
+
     def test_worker_does_not_expose_names_or_attribute_a_fault_to_a_loaded_library(self):
         with tempfile.TemporaryDirectory() as root:
             task = Path(root)
@@ -15,6 +26,8 @@ class HostModuleTest(unittest.TestCase):
             for name, category in [
                 ("Thread<03>", "Marl-style worker"), ("CPU 0/KVM", "KVM vCPU"),
                 ("CPU 23/TCG", "TCG vCPU"), ("qemu-system-x86", "QEMU worker"),
+                ("Queue<0x1af>", "queue-style worker"), ("Queue<0x1234fed", "queue-style worker"),
+                ("Queue<0x123", "unclassified worker"), ("Queue<private>", "unclassified worker"),
                 ("Thread<private>", "unclassified worker"), ("other\nprivate", "unclassified worker"),
             ]:
                 (task / "comm").write_text(name + "\n")
