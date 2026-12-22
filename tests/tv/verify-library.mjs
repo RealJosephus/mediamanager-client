@@ -5,6 +5,16 @@ import { DatabaseSync } from 'node:sqlite';
 const [log, sqlite] = process.argv.slice(2);
 const requests = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
 const start = 'Sessions/Playing', progress = start + '/Progress', stop = start + '/Stopped';
+const metadataPath = 'Items/' + '2'.repeat(32);
+const edits = requests.filter(r => r.method === 'POST' && r.path === metadataPath);
+assert.deepEqual(edits.map(r => [r.match, r.lockMetadata]), [['"unlocked"', true]]);
+const reviews = requests.filter(r => r.path === metadataPath + '/MetadataEditor' && r.match);
+assert.ok(reviews.filter(r => r.match === '"unlocked"' && requests.indexOf(r) < requests.indexOf(edits[0])).length >= 2,
+  'Check the item and its choices on open and before submitting');
+const confirmed = reviews.find(r => r.match === '"locked"' && requests.indexOf(r) > requests.indexOf(edits[0]));
+assert.ok(confirmed);
+assert.ok(requests.some(r => r.method === 'GET' && r.path.endsWith('/' + metadataPath)
+  && r.lockMetadata && requests.indexOf(r) > requests.indexOf(confirmed)), 'Return to freshly loaded movie details');
 const collection = requests.filter(r => r.path.startsWith('Collections/'));
 assert.deepEqual(collection.map(r => [r.method, r.collected, r.movieId]), [
   ['POST', true, '2'.repeat(32)], ['DELETE', false, '2'.repeat(32)],

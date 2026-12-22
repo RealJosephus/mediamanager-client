@@ -67,6 +67,7 @@ let seriesRule = { ...program, Name: 'Studio reruns', ProgramId: program.Id, Id:
   RecordAnyChannel: false, RecordNewOnly: true, RecordAnyTime: true, SkipEpisodesInLibrary: true,
   Days: ['Monday', 'Thursday'], KeepUpTo: 4, PrePaddingSeconds: 30, PostPaddingSeconds: 90 };
 let movieRevision = 0, recordingRevision = 0, encoding;
+let lockMetadata = false;
 let position = 32 * 10_000_000;
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
@@ -119,7 +120,7 @@ const server = createServer(async (req, res) => {
   if (path === 'Users/AuthenticateByName' && req.method === 'POST') {
     if (body?.Username !== 'viewer' || body.Pw !== 'tv-fixture-password') return json(401, {});
     record();
-    return json(200, { User: { Id: userId, Name: 'viewer', Policy: { EnableLiveTvAccess: true, EnableLiveTvManagement: true } },
+    return json(200, { User: { Id: userId, Name: 'viewer', Policy: { IsAdministrator: true, EnableLiveTvAccess: true, EnableLiveTvManagement: true } },
       AccessToken: token, ServerId: 'native-tv-library' });
   }
   const song = /^Audio\/([0-9a-f]{32})\/stream$/.exec(path)?.[1];
@@ -174,13 +175,29 @@ const server = createServer(async (req, res) => {
     encoding = undefined;
     return res.writeHead(204).end();
   }
-  const movie = { Id: movieId, Type: 'Movie', Name: title, ProductionYear: 2020, RunTimeTicks: 60 * 10_000_000,
+  const movie = { Id: movieId, Type: 'Movie', Name: title, LockData: lockMetadata, ProductionYear: 2020, RunTimeTicks: 60 * 10_000_000,
     GenreItems: [{ Name: 'Ocean stories', Id: 'c'.repeat(32) }], Studios: [{ Name: 'Harbor Films', Id: 'd'.repeat(32) }],
     ProviderIds: { Tmdb: '221' }, UserData: { Played: false, IsFavorite: false, PlaybackPositionTicks: position } };
   if (path === 'Users/' + userId) return json(200, {
     Id: userId, Configuration: { HidePlayedInLatest: true },
-    Policy: { EnableLiveTvAccess: true, EnableLiveTvManagement: true, EnableCollectionManagement: true },
+    Policy: { IsAdministrator: true, EnableLiveTvAccess: true, EnableLiveTvManagement: true, EnableCollectionManagement: true },
   });
+  if (path === 'Items/' + movieId + '/MetadataEditor') {
+    const tag = lockMetadata ? '"locked"' : '"unlocked"';
+    const match = req.headers['if-match'];
+    if (match && match !== tag) return json(412, {});
+    record({ match, tag });
+    res.setHeader('ETag', tag);
+    return json(200, { ExternalIdInfos: [{ Key: 'Tmdb', Name: 'TMDB' }], Countries: [], Cultures: [], ParentalRatingOptions: [] });
+  }
+  if (path === 'Items/' + movieId && req.method === 'POST') {
+    if (lockMetadata || req.headers['if-match'] !== '"unlocked"') return json(412, {});
+    if (body?.Name !== title || body?.Id !== movieId || body?.ProductionYear !== 2020 || body?.LockData !== true
+      || 'UserData' in body || 'ProviderIds' in body || 'Studios' in body) return json(400, {});
+    lockMetadata = true;
+    record({ lockMetadata, match: req.headers['if-match'] });
+    return res.writeHead(204).end();
+  }
   if (path === 'Users/' + userId + '/Items/' + collection.Id) return json(200, collection);
   if (path === 'Users/' + userId + '/Items/' + managed.Id) return json(200, managed);
   if (path === 'Users' && query.get('IsDisabled') === 'false') return json(200, [guest]);
@@ -259,7 +276,7 @@ const server = createServer(async (req, res) => {
     if (type === 'Audio') return list(query.get('ParentId') === album.Id ? [...tracks].reverse() : []);
     return list([movie]);
   }
-  if (path === `Users/${userId}/Items/${movieId}`) { record(); return json(200, movie); }
+  if (path === `Users/${userId}/Items/${movieId}`) { record({ lockMetadata }); return json(200, movie); }
   if (path === 'LiveTv/Recordings' && req.method === 'GET') {
     const active = query.get('IsInProgress') === 'true';
     record({ active });
