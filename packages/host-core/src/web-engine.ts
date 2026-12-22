@@ -166,6 +166,20 @@ export async function createWebEngine(transport: WebEngineTransport) {
   const catalog = await createWebProfiles(transport);
   const { profiles, stores, removing: removalPending } = catalog;
   const tabs = new Map<string, WebEngineTabViewport>();
+  const starting = new Set<{ profileId: string; retired: boolean }>();
+  const hibernating = new Set<{ active: string }>();
+  async function startViewport<T>(profileId: string, open: (check: () => void) => Promise<T>) {
+    const life = catalog.current(profileId);
+    if ([...hibernating].some(change => change.active !== profileId)) throw Error('Profile is hibernating');
+    const operation = { profileId, retired: false };
+    starting.add(operation);
+    const check = () => {
+      life.signal.throwIfAborted();
+      if (operation.retired) throw Error('Profile hibernated');
+    };
+    try { return await life.run(() => open(check)); }
+    finally { starting.delete(operation); }
+  }
   const challenges = new Map<string, CertificateChallenge>();
   const approved = new Map<string, Set<string>>();
   function warning(view: WebEngineTabViewport) {
@@ -463,18 +477,18 @@ export async function createWebEngine(transport: WebEngineTransport) {
         throw Error('Unsupported viewport layout');
       }
       const mode = contentMode === 'auto' ? controller.defaultContentMode ?? 'desktop' : contentMode;
-      const life = catalog.current(profileId);
-      return life.run(async () => {
+      return startViewport(profileId, async check => {
+        check();
         const profile = profiles.get(profileId);
         if (!profile) throw Error('Unknown profile');
         await restoreExceptions(profileId);
-        life.signal.throwIfAborted();
+        check();
         const tabId = crypto.randomUUID().replaceAll('-', '');
         const view: WebEngineTabViewport = { tabId, profileId, contentMode: mode,
           authenticated: policy?.authProbe ? 'unknown' : undefined, url: destination(url), title: '', loading: true,
           canGoBack: false, canGoForward: false, adblockPaused: paused(profileId, url), scriptsPaused: false };
         const owner = transport.documentScripts && await scripts(profileId);
-        life.signal.throwIfAborted();
+        check();
         view.scriptsPaused = owner?.paused(view.url) ?? false;
         if (owner) Object.assign(view, owner.matchingScripts(view.url));
         const program = owner?.prepare(tabId);
@@ -486,7 +500,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
           initialization: [languages && transport.documentScripts && languageScript(languages), !policy && transport.performance?.initialization,
             transport.frames?.initialization,
             program?.initialization, originalPage ? undefined : policy?.program?.(mode) ?? policy?.initialization].filter(Boolean).join('\n') || undefined });
-        try { life.signal.throwIfAborted(); program?.start(); }
+        try { check(); program?.start(); }
         catch (reason) { await transport.request({ operation: 'close', tabId }); throw reason; }
         tabs.set(tabId, view);
         return { ...view };
@@ -516,7 +530,10 @@ export async function createWebEngine(transport: WebEngineTransport) {
         popups: string[]; contextMenu?: { link?: string; media?: string };
       } &
         Pick<WebEngineTabViewport, 'matches' | 'url' | 'title' | 'loading' | 'canGoBack' | 'canGoForward' | 'crashed'>>({ operation: 'read', tabId });
-      if (tabs.get(tabId) === old) transport.onFullscreen?.(tabId, !state.crashed ? nativeFullscreen : false);
+      // Discard an obsolete read before it can touch script channels, close a
+      // replacement video, or cache a login probe against the wrong document.
+      if (tabs.get(tabId) !== old) return { view: { ...tab(tabId) }, popups: [] };
+      transport.onFullscreen?.(tabId, !state.crashed ? nativeFullscreen : false);
       // Disconnected controllers may return their initial URL, a blank document
       // or stale popups. Restore only the last trusted top-level navigation.
       const view = state.crashed
@@ -531,6 +548,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
           lastProbe.delete(tabId);
         } else if (old.url !== view.url || Date.now() >= (lastProbe.get(tabId) ?? 0)) {
           const result = await transport.request<{ authenticated?: unknown }>({ operation: 'authentication', tabId }).catch(() => undefined);
+          if (tabs.get(tabId) !== old) return { view: { ...tab(tabId) }, popups: [] };
           view.authenticated = typeof result?.authenticated === 'boolean' ? result.authenticated : 'unknown';
           lastProbe.set(tabId, Date.now() + 3000);
         } else view.authenticated = old.authenticated;
@@ -582,7 +600,11 @@ export async function createWebEngine(transport: WebEngineTransport) {
     },
     async hibernateInactiveProfiles(activeProfileId) {
       if (!profiles.has(activeProfileId)) throw Error('Unknown profile');
-      await profileRequest(activeProfileId, { operation: 'hibernate', profileId: activeProfileId });
+      const change = { active: activeProfileId };
+      hibernating.add(change);
+      for (const operation of starting) if (operation.profileId !== activeProfileId) operation.retired = true;
+      try { await profileRequest(activeProfileId, { operation: 'hibernate', profileId: activeProfileId }); }
+      finally { hibernating.delete(change); }
       for (const [id, owner] of scriptProfiles) if (id !== activeProfileId) owner.shutdown();
       for (const [id, view] of tabs) if (view.profileId !== activeProfileId) {
         transport.frames?.close(id);

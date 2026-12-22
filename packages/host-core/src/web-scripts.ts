@@ -244,13 +244,18 @@ export async function createScriptProfile(profile: WebEngineProfile, storage: Sc
     if (!item) throw Error('Unknown script');
     return item;
   }
+  let generation = 0;
+  function shutdown() {
+    generation++;
+    for (const channel of channels.values()) channel.close();
+    approvals.clear();
+  }
   async function replace(items: Installed[], hosts = exceptions) {
     assemble('_check', items.filter(item => item.script.enabled), hosts);
     await save(items, hosts);
-    for (const channel of channels.values()) channel.close();
+    shutdown();
     installed = items;
     exceptions = hosts;
-    approvals.clear();
   }
 
   async function handle(tabId: string, item: Installed, command: Command, page: URL, signal: AbortSignal, send: (frame: object) => Promise<void>) {
@@ -400,8 +405,12 @@ export async function createScriptProfile(profile: WebEngineProfile, storage: Sc
       if (!items.length) return;
       const key = '_mm' + uuid();
       const initialization = assemble(key, items, exceptions);
+      const revision = generation;
+      let started = false;
       return { initialization, start() {
         services.signal.throwIfAborted();
+        if (started || revision !== generation) throw Error('Script configuration changed');
+        started = true;
         channels.get(tabId)?.close();
         if (items.some(item => item.script.grants.some(g => /(?:[Vv]alue|[Rr]equest|MenuCommand)/.test(g)))) {
           channels.set(tabId, startChannel(tabId, key, items, services, handle.bind(null, tabId), () => { channels.delete(tabId); }));
@@ -409,10 +418,7 @@ export async function createScriptProfile(profile: WebEngineProfile, storage: Sc
       } };
     },
     close(tabId: string) { channels.get(tabId)?.close(); },
-    shutdown() {
-      for (const channel of channels.values()) channel.close();
-      approvals.clear();
-    },
+    shutdown,
   };
 }
 

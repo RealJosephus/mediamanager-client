@@ -960,6 +960,68 @@ test('a separate incognito window never opens the normal session or writes navig
   assert.deepEqual(await storage('web-' + blank.activeProfileId).listKeys(), []);
 });
 
+test('a late native open cannot revive retired profiles or disabled script grants', { timeout: 5000 }, async t => {
+  for (const change of ['hibernate', 'disable'] as const) {
+    const { transport, pages } = environment();
+    const request = transport.request, starting = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    t.after(() => finish.resolve());
+    const life = new AbortController();
+    t.after(() => life.abort());
+    transport.documentScripts = (profile, store) => createScriptProfile(profile, store, {
+      signal: life.signal, async confirm() { return true; }, async exchange() { throw Error('Unexpected request'); },
+      async *http() { throw Error('Unexpected request'); },
+    });
+    transport.request = async <T>(command: Record<string, unknown>) => {
+      if (command.operation === 'open') { starting.resolve(); await finish.promise; }
+      return request<T>(command);
+    };
+    const { controller: api } = await createWebEngine(transport);
+    const other = 'a'.repeat(32);
+    await api.ensureProfile(other, { label: 'Second' });
+    const script = await api.registerUserscript!('default', {
+      code: '// ==UserScript==\n// @name Page marker\n// @match https://example.org/*\n// @grant GM.getValue\n// ==/UserScript==\nvoid GM.getValue("key");',
+    });
+    const url = 'https://example.org/watch';
+    const pending = api.openTab({ url });
+    await starting.promise;
+    if (change === 'hibernate') await api.hibernateInactiveProfiles(other);
+    else await api.setUserscriptEnabled!('default', script.id, false);
+    finish.resolve();
+    await assert.rejects(pending, change === 'hibernate' ? /hibernated/ : /configuration changed/);
+    assert.equal(pages.size, 0);
+    const next = await api.openTab({ url, profileId: change === 'hibernate' ? other : 'default' });
+    assert.equal(next.activeScriptCount, 0);
+    assert.deepEqual([...pages.keys()], [next.tabId]);
+    await api.closeTab(next.tabId);
+  }
+});
+
+test('a late crash report from the previous page cannot close a new video on the same tab', async () => {
+  const { transport, pages } = environment();
+  const closed: string[] = [];
+  transport.frames = { initialization: '', async inspect() { return { status: 'available' }; },
+    async select() { return { active: true, protectedContentBypassed: false }; }, close(id) { closed.push(id); } };
+  const { controller: api } = await createWebEngine(transport);
+  const { tabId } = await api.openTab({ url: 'https://example.org/old' });
+  const request = transport.request, finish = Promise.withResolvers<void>();
+  pages.get(tabId)!.crashed = true;
+  transport.request = async <T>(command: Record<string, unknown>) => {
+    const snapshot = await request<T>(command);
+    if (command.operation === 'read') await finish.promise;
+    return snapshot;
+  };
+  const previous = api.readTab(tabId);
+  await api.navigateTab(tabId, 'https://example.org/new');
+  pages.get(tabId)!.crashed = false;
+  assert.deepEqual(closed, [tabId]);
+  finish.resolve();
+  const { view } = await previous;
+  assert.equal(view.url, 'https://example.org/new');
+  assert.equal(view.crashed, undefined);
+  assert.deepEqual(closed, [tabId]);
+  await api.closeTab(tabId);
+});
+
 test('profile deletion drains dispatched writes and closes a late native tab before the name can be reused', { timeout: 5000 }, async () => {
   const { transport, storage, commands, pages } = environment();
   const id = 'a'.repeat(32), other = 'b'.repeat(32);

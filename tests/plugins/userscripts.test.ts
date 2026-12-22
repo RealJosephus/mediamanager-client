@@ -55,6 +55,26 @@ async function until(check: () => boolean) {
   assert.ok(check(), 'Script did not reach the expected state');
 }
 
+test('only the current script configuration can activate a pending viewport once', async t => {
+  const f = fixture();
+  t.after(() => f.lifetime.abort());
+  const { scripts } = await f.load();
+  const script = await scripts.register({ code: program(['grant GM.getValue'], 'void GM.getValue("name")') });
+  const disabled = scripts.prepare('pending')!;
+  await scripts.enable(script.id, false);
+  await scripts.enable(script.id, true);
+  assert.throws(disabled.start, /configuration changed/);
+  const paused = scripts.prepare('pending')!;
+  await scripts.pause('player.example.org', true);
+  assert.throws(paused.start, /configuration changed/);
+  const retired = scripts.prepare('pending')!;
+  scripts.shutdown();
+  assert.throws(retired.start, /configuration changed/);
+  const current = scripts.prepare('pending')!;
+  current.start();
+  assert.throws(current.start, /configuration changed/);
+});
+
 test('a document-start request survives a native evaluation queued without a callback before commit', async t => {
   let calls = 0;
   const f = fixture(async function* () {
