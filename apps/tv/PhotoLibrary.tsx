@@ -1,9 +1,9 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
-import { usePhotoLibrary, type LoadPhotos } from '@mediamanager/app-state/photos';
+import { usePhotoLibrary, type PhotoSource } from '@mediamanager/app-state/photos';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
 import { FlashList } from '@shopify/flash-list';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
 import { BackHandler, Image, Pressable, StyleSheet, View } from 'react-native';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
@@ -12,20 +12,19 @@ import { Action, BrowseSearch, LibraryHeading, PageFooter } from './Action';
 type Insets = { paddingHorizontal: number; paddingVertical: number };
 
 export function PhotoLibrary({ hub, slots, currentSlot, insets, close }: {
-  hub: { browsePhotos: LoadPhotos }; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets; close(): void;
+  hub: PhotoSource; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets; close(): void;
 }) {
   const [selected, setSelected] = useState(currentSlot);
   const slot = slots.find(entry => entry.slotId === selected) ?? slots[0];
-  const load: LoadPhotos = useCallback((...args) => hub.browsePhotos(...args), [hub]);
   if (!slot) return null;
-  return <PhotoGrid key={slot.slotId} slot={slot} slots={slots} load={load} insets={insets} choose={setSelected} close={close} />;
+  return <PhotoGrid key={slot.slotId} slot={slot} slots={slots} client={hub} insets={insets} choose={setSelected} close={close} />;
 }
 
-function PhotoGrid({ slot, slots, insets, load, choose, close }: {
-  slot: ConnectionSlot; slots: readonly ConnectionSlot[]; insets: Insets; load: LoadPhotos; choose(slot: string): void; close(): void;
+function PhotoGrid({ slot, slots, insets, client, choose, close }: {
+  slot: ConnectionSlot; slots: readonly ConnectionSlot[]; insets: Insets; client: PhotoSource; choose(slot: string): void; close(): void;
 }) {
   const t = useMessages();
-  const gallery = usePhotoLibrary(load, slot.slotId);
+  const gallery = usePhotoLibrary(client, slot.slotId);
   const { route, canLoadMore } = gallery;
   const returning = useRef<{ route: typeof route; id: string }>(undefined);
   const photo = returning.current;

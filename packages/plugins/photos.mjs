@@ -25,14 +25,16 @@ export function photoLibrary({ items, get, variant, root, token, isId }) {
   function map(row) {
     const title = label(row?.Name), id = row?.Id;
     if (!title || typeof id !== 'string' || !isId(id) || row.PlayAccess === 'None') return;
+    const tag = label(row.ImageTags?.Primary);
     /** @param {number} size */
     function image(size) {
       const url = new URL('Items/' + encodeURIComponent(id) + '/Images/Primary', root);
       url.search = new URLSearchParams({ MaxWidth: String(size), MaxHeight: String(size),
         [variant ? 'api_key' : 'ApiKey']: token() }).toString();
+      if (tag) url.searchParams.set('tag', tag);
       return url.href;
     }
-    if (row.Type === 'PhotoAlbum') return { kind: 'album', id, title, thumbnailUrl: row.ImageTags?.Primary ? image(480) : undefined };
+    if (row.Type === 'PhotoAlbum') return { kind: 'album', id, title, thumbnailUrl: tag ? image(480) : undefined };
     if (row.Type !== 'Photo' || row.MediaType && String(row.MediaType).toLowerCase() !== 'photo') return;
     return { kind: 'photo', id, title, imageUrl: image(4096), thumbnailUrl: image(480),
       takenAt: date(row.PremiereDate), createdAt: date(row.DateCreated), width: positive(row.Width), height: positive(row.Height),

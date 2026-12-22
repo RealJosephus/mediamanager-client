@@ -760,7 +760,7 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
   test(name + ' preserves the still image identity, page offset and available exposure data', async () => {
     const still = { Id: a, Name: 'Lake', Type: 'Photo', CameraMake: 'Camera', CameraModel: 'Model', Latitude: 45,
       Longitude: 2, DateCreated: '2021-01-05T05:23:00Z', ShutterSpeed: -1, ExposureTime: 2, Aperture: 0,
-      Software: ' ', IsoSpeedRating: 50, FocalLength: 0, Path: 'private' };
+      Software: ' ', IsoSpeedRating: 50, FocalLength: 0, Path: 'private', ImageTags: { Primary: 'night & light' } };
     const { session, calls } = await fixture(connect, { pager: (path, query) => {
       if (path === 'Users/' + user + '/Items/' + a || path.endsWith('/' + b)) return Response.json(still);
       assert.equal(query.get('ParentId'), set);
@@ -785,6 +785,12 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
     assert.doesNotMatch(JSON.stringify(photo), /private|Latitude|Longitude/);
     const query = new URL(photo.imageUrl).searchParams;
     assert.equal(query.get('MaxWidth'), '4096');
+    assert.equal(query.get('tag'), still.ImageTags.Primary);
+    assert.equal(new URL(photo.thumbnailUrl!).searchParams.get('tag'), still.ImageTags.Primary);
+    still.ImageTags.Primary = 'dawn';
+    const updated = await session.photo!(a);
+    assert.notEqual(updated.imageUrl, photo.imageUrl);
+    assert.notEqual(updated.thumbnailUrl, photo.thumbnailUrl);
     assert.equal(query.get(connect === emby ? 'api_key' : 'ApiKey'), 'test-token');
     await assert.rejects(session.photo!(b), /response/);
     const count = calls.length;

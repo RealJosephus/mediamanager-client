@@ -292,6 +292,50 @@ test('device sign-in keeps the challenge in the hub and commits an approved slot
   assert.equal(polls, 3);
 });
 
+test('a late photo or album cannot publish private URLs after a profile lock or removal', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const page = Promise.withResolvers<void>(), detail = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const still = { kind: 'photo' as const, id: 'sun', title: 'The sun', imageUrl: 'https://gallery.test/photo' };
+  let requests = 0;
+  const plugin: SourcePlugin = {
+    manifest: {
+      id: 'personal-gallery', name: 'Gallery', version: '1', slot: 'source',
+      sourceCapabilities: ['playback', 'photos', 'profileLock'],
+      uiSchema: { version: 1, sections: [{ id: 'login', title: 'Login', fields: [
+        { id: 'password', kind: 'secret', label: 'Password', autocomplete: 'current-password' },
+      ] }] },
+    },
+    async connect(values, { storage }) {
+      await storage.set('token', String(values.password));
+      return {
+        serverId: 's1', serverName: 'Server', userId: 'u1', accountKind: 'user', playable: true,
+        async profileLockEnabled() { return await storage.get('lock') === 'on'; },
+        async setProfileLock(enabled) { await storage.set('lock', enabled ? 'on' : 'off'); },
+        async verifyProfilePin(pin) { return pin === '7412' ? 'accepted' : 'rejected'; },
+        async photo() { requests++; detail.resolve(); await release.promise; return still; },
+        async browsePhotos() { requests++; page.resolve(); await release.promise; return { entries: [still], next: null }; },
+        async signOut() {},
+      };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => hub.close());
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv', values: { password: 'secret' } });
+  assert.equal(await hub.setProfileLock(slotId, '7412'), 'accepted');
+  const album = hub.browsePhotos('', 0, slotId), image = hub.photo(slotId, still.id);
+  await Promise.race([Promise.all([page.promise, detail.promise]), album, image]);
+  await hub.lockProfiles();
+  assert.equal(await hub.unlockProfile(slotId, '7412'), 'accepted');
+  release.resolve();
+  await Promise.all([assert.rejects(album, /forbidden/), assert.rejects(image, /forbidden/)]);
+  assert.deepEqual(await hub.photo(slotId, still.id), still);
+  await assert.rejects(hub.photo(slotId, 'moon'), /response/);
+  await mediaStore.deleteConnectionSlot(slotId);
+  await assert.rejects(hub.photo(slotId, still.id), /forbidden/);
+  await assert.rejects(hub.browsePhotos('', 0, slotId), /forbidden/);
+  assert.equal(requests, 4);
+});
+
 test('a reader cannot outlive a lock, credential replacement, or external account removal', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const opening = Promise.withResolvers<AbortSignal>(), reporting = Promise.withResolvers<AbortSignal>();

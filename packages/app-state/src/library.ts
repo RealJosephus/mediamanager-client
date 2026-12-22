@@ -673,7 +673,7 @@ export function createLibraryHub(
     return runtime;
   }
 
-  // File access, reading, source negotiation and list edits run outside the account
+  // File access, photos, reading, source negotiation and list edits run outside the account
   // queue. Recheck both the durable identity and the live grant
   // before publishing anything, including after a lock followed by an unlock.
   async function withPersonalAccess<T>(slotId: string, purpose: 'online' | 'downloads',
@@ -1849,14 +1849,19 @@ export function createLibraryHub(
 
     async photo(slotId: string, id: string) {
       const { session, slot } = requirePlayable(slotId);
-      if (!isPersonalMediaSlot(slot) || !session.photo) throw new Error('unsupported');
-      return session.photo(id);
+      if (!isPersonalMediaSlot(slot)) throw new Error('unsupported');
+      return withPersonalAccess(slotId, 'online', async () => {
+        if (!session.photo) throw new Error('unsupported');
+        const entry = await session.photo(id);
+        if (entry?.kind !== 'photo' || entry.id !== id) throw new Error('response');
+        return entry;
+      });
     },
 
     async browsePhotos(search: string, offset: number, slotId: string, albumId?: string): Promise<SourcePhotoPage> {
       const { session, slot } = requirePlayable(slotId);
       if (!isPersonalMediaSlot(slot) || !session.browsePhotos) throw new Error('unsupported');
-      return session.browsePhotos(search, offset, albumId);
+      return withPersonalAccess(slotId, 'online', () => session.browsePhotos!(search, offset, albumId));
     },
 
     async browseArtists(search: string, offset: number, slotId: string) {

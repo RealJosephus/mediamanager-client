@@ -1,12 +1,12 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { usePhotoLibrary, type LoadPhotos } from '@mediamanager/app-state/photos';
+import { usePhotoLibrary, type PhotoSource } from '@mediamanager/app-state/photos';
 import { useMessages } from '@mediamanager/i18n/react';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
 import { LibraryHeading } from './library-heading';
 import { PageFooter } from './empty-state';
 import { PhotoGrid, PhotoResults } from './photo-grid';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
 import { BrowseSearch, restoreBrowsePosition, usePageAction } from './library-search';
@@ -17,16 +17,19 @@ export function LibraryPhotos({ source, slots, currentSlot, close }: {
 }) {
   const [chosen, setChosen] = useState(currentSlot);
   const slot = slots.find(entry => entry.slotId === chosen) ?? slots[0];
-  const load: LoadPhotos = useCallback((...args) => source.call('browsePhotos', ...args), [source]);
+  const client = useMemo<PhotoSource>(() => ({
+    photo: source.home.photo,
+    browsePhotos: (...args) => source.call('browsePhotos', ...args),
+  }), [source]);
   if (!slot) return null;
-  return <PhotoBrowser key={slot.slotId} slot={slot} slots={slots} load={load} choose={setChosen} close={close} />;
+  return <PhotoBrowser key={slot.slotId} slot={slot} slots={slots} client={client} choose={setChosen} close={close} />;
 }
 
-function PhotoBrowser({ slot, slots, load, choose, close }: {
-  slot: ConnectionSlot; slots: readonly ConnectionSlot[]; load: LoadPhotos; choose(slot: string): void; close(): void;
+function PhotoBrowser({ slot, slots, client, choose, close }: {
+  slot: ConnectionSlot; slots: readonly ConnectionSlot[]; client: PhotoSource; choose(slot: string): void; close(): void;
 }) {
   const t = useMessages();
-  const gallery = usePhotoLibrary(load, slot.slotId);
+  const gallery = usePhotoLibrary(client, slot.slotId);
   const view = useRef<HTMLElement>(null);
   useLayoutEffect(() => fitViewport(view.current!), []);
   const { route, draft, setDraft, canLoadMore } = gallery;

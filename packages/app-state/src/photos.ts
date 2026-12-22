@@ -6,7 +6,9 @@ import { useLibraryPath } from './library-path.ts';
 import { cardKey, type CatalogCard, type HomeClient, type LibraryHome } from './home.ts';
 import type { useCatalogPages } from './catalog.ts';
 
-export type LoadPhotos = (search: string, offset: number, slotId: string, albumId?: string) => Promise<SourcePhotoPage>;
+export type PhotoSource = Pick<HomeClient, 'photo'> & {
+  browsePhotos(search: string, offset: number, slotId: string, albumId?: string): Promise<SourcePhotoPage>;
+};
 type PhotoRoute = { album?: SourcePhotoAlbumEntry; search: string };
 const photoRoot = (): PhotoRoute => ({ search: '' });
 
@@ -17,6 +19,7 @@ export type Slide = {
 export type PhotoFeed = {
   slides: Slide[];
   client?: Pick<HomeClient, 'photo'>;
+  refresh?(entry: SourcePhotoEntry): Promise<void>;
   acquire?(slide: Slide): { photo: SourcePhotoEntry; release(): void };
   loading?: boolean;
   more?(): void;
@@ -47,13 +50,24 @@ export function memberSlides(slotId: string, members: readonly SourceListMember[
   }));
 }
 
-export function usePhotoLibrary(load: LoadPhotos, slotId: string) {
-  const read = useCallback((route: PhotoRoute, offset: number) => load(route.search, offset, slotId, route.album?.id), [load, slotId]);
-  const { browse, page, push } = useLibraryPath(slotId, photoRoot, read);
+export function usePhotoLibrary(client: PhotoSource, slotId: string) {
+  const read = useCallback((route: PhotoRoute, offset: number) =>
+    client.browsePhotos(route.search, offset, slotId, route.album?.id), [client, slotId]);
+  const { browse, page, push, update } = useLibraryPath(slotId, photoRoot, read);
   const [selection, select] = useState<string>();
   const feed: PhotoFeed = {
     loading: browse.loading, more: browse.canLoadMore ? browse.loadMore : undefined, retry: browse.failed ? browse.retry : undefined,
-    slides: page.entries.filter(entry => entry.kind === 'photo').map(photo => ({ key: photo.id, id: photo.id, title: photo.title, photo })),
+    slides: page.entries.filter(entry => entry.kind === 'photo').map(photo => ({ key: photo.id, id: photo.id, title: photo.title, slotId, photo })),
+    async refresh(entry) {
+      try {
+        const fresh = await client.photo(slotId, entry.id);
+        if (fresh.kind !== 'photo' || fresh.id !== entry.id) throw Error('response');
+        update(entry, fresh);
+      } catch (reason) {
+        // A browse-only source can retry the image it supplied with the page.
+        if (!(reason instanceof Error && reason.message === 'unsupported')) throw reason;
+      }
+    },
   };
   return {
     ...browse, page, feed, selection, select,
@@ -101,6 +115,8 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
   const [selection, select] = useState({ key: first, index: 0 });
   const index = slideLocation(slides, selection.key, selection.index);
   const slide = slides[index], key = slide?.key, next = slides[index + 1], previous = slides[index - 1];
+  // A playlist position can be reused by another item or another account.
+  const identity = slide && JSON.stringify([slide.slotId, slide.key, slide.id]);
   const [waiting, wait] = useState<string>();
   const [mode, setMode] = useState<'visible' | 'hidden' | 'playing'>('visible');
   const playing = mode === 'playing', chrome = mode === 'visible';
@@ -108,9 +124,11 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
   const [imageAttempt, loadImage] = useState(0);
   const [resolved, resolve] = useState<{ key: string; photo?: SourcePhotoEntry }>();
   const [loaded, ready] = useState<{ key: string; url: string; error: boolean; width?: number; height?: number }>();
-  const photo = slide?.photo ?? (resolved?.key === key ? resolved?.photo : undefined);
-  const settled = !!photo && loaded?.key === key && loaded?.url === photo.imageUrl;
-  const broken = settled ? loaded?.error : !!slide && !photo && (resolved?.key === key || !acquire && (!client || !slide.slotId));
+  const [refreshing, setRefreshing] = useState<SourcePhotoEntry>();
+  const updating = !!refreshing && refreshing === slide?.photo;
+  const photo = updating ? undefined : slide?.photo ?? (resolved?.key === identity ? resolved?.photo : undefined);
+  const settled = !!photo && loaded?.key === identity && loaded?.url === photo.imageUrl;
+  const broken = settled ? loaded?.error : !updating && !!slide && !photo && (resolved?.key === identity || !acquire && (!client || !slide.slotId));
   const loop = wrap && slides.length > 1;
   const hasNext = !!(next || more || loading || loop);
   const failed = !!retry && !next;
@@ -119,22 +137,22 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
     if (slide && (selection.key !== slide.key || selection.index !== index)) select({ key: slide.key, index });
   }, [key, index]);
   useEffect(() => {
-    if (!slide || slide.photo) return;
+    if (!slide || !identity || slide.photo) return;
     if (acquire) {
       try {
         const lease = acquire(slide);
-        resolve({ key: slide.key, photo: lease.photo });
+        resolve({ key: identity, photo: lease.photo });
         return () => lease.release();
-      } catch { resolve({ key: slide.key }); return; }
+      } catch { resolve({ key: identity }); return; }
     }
     if (!client || !slide.slotId) return;
     let active = true;
-    const token = slide.key;
+    const token = identity;
     void client.photo(slide.slotId, slide.id).then(value => {
       if (active) resolve({ key: token, photo: value.id === slide.id ? value : undefined });
     }, () => { if (active) resolve({ key: token }); });
     return () => { active = false; };
-  }, [client, acquire, key, slide?.id, slide?.slotId, slide?.photo, imageAttempt]);
+  }, [client, acquire, identity, slide?.photo, imageAttempt]);
   useEffect(() => {
     if (slide && index + 3 >= slides.length && !loading && !retry) more?.();
   }, [key, index, slides.length, loading, retry, more]);
@@ -148,14 +166,14 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
     if (target) {
       wait(undefined); ready(undefined); resolve(undefined);
       select({ key: target.key, index: slides.indexOf(target) });
-    } else if (direction === 1 && !failed && (more || loading)) wait(key);
+    } else if (direction === 1 && !failed && (more || loading)) wait(identity);
     else pause();
   }
   useEffect(() => {
     if (!waiting) return;
-    if (waiting !== key || failed || !hasNext) pause();
+    if (waiting !== identity || failed || !hasNext) pause();
     else if (next) advance(1);
-  }, [key, waiting, next?.key, failed, hasNext]);
+  }, [identity, waiting, next?.key, failed, hasNext]);
   const tick = useRef(() => advance(1));
   tick.current = () => advance(1);
   useEffect(() => {
@@ -163,13 +181,17 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
     if (!hasNext || failed) { pause(); return; }
     const timer = setTimeout(() => tick.current(), 5000);
     return () => clearTimeout(timer);
-  }, [playing, waiting, key, settled, broken, failed, hasNext]);
+  }, [playing, waiting, identity, settled, broken, failed, hasNext]);
+  const currentImage = useRef({ identity, photo });
+  currentImage.current = { identity, photo };
   function mark(error: boolean, width?: number, height?: number) {
-    if (key && photo) ready({ key, url: photo.imageUrl, error, width, height });
+    if (identity && photo && currentImage.current.identity === identity && currentImage.current.photo === photo) {
+      ready({ key: identity, url: photo.imageUrl, error, width, height });
+    }
   }
   return { slide, index, photo, broken, pending: !settled && !broken, mark, chrome, details, playing, pause, waiting, failed,
     sequence: slides.length > 1 || hasNext || failed,
-    previous: !!(previous || loop), next: !failed && hasNext, facts: photoFacts(photo && settled && !photo.width && !photo.height
+    previous: !!(previous || loop), next: !failed && hasNext, facts: photoFacts(photo && settled && (!photo.width || !photo.height)
       ? { ...photo, width: loaded?.width, height: loaded?.height } : photo, formatLocale, hourCycle),
     step(direction: -1 | 1) { pause(); advance(direction); },
     jumpToEdge(end: boolean) {
@@ -186,7 +208,17 @@ export function usePhotoViewer(feed: PhotoFeed, first: string) {
       else if (hasNext && !failed) { info(false); setMode('playing'); }
     },
     reload: broken && (slide?.photo || client && slide?.slotId) ? () => {
-      pause(); ready(undefined); resolve(undefined);
+      pause();
+      if (slide?.photo && feed.refresh) {
+        const entry = slide.photo;
+        setRefreshing(entry);
+        void feed.refresh(entry).then(() => {
+          ready(current => current && current.key === identity && current.url === entry.imageUrl ? undefined : current);
+        }, () => { /* Keep the failed image and its reload action. */ })
+          .finally(() => setRefreshing(current => current === entry ? undefined : current));
+        return;
+      }
+      ready(undefined); resolve(undefined);
       loadImage(attempt => attempt + 1);
     } : undefined,
     retry() { if (!loading) { pause(); retry?.(); } },

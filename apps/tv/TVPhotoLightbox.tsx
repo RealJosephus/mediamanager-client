@@ -37,7 +37,9 @@ export function TVPhotoLightbox({ feed, first, close }: {
   return <Modal onRequestClose={() => details ? viewer.toggleDetails() : exit()}>
     <View className="flex-1 bg-black">
       {photo && !broken && <Image key={slide?.key} source={{ uri: photo.imageUrl }} resizeMode="contain" fadeDuration={0}
-        accessibilityLabel={photo.title} style={StyleSheet.absoluteFill} onLoad={() => viewer.mark(false)} onError={() => viewer.mark(true)} />}
+        accessibilityLabel={photo.title} style={StyleSheet.absoluteFill}
+        onLoad={({ nativeEvent }) => viewer.mark(false, nativeEvent.source?.width, nativeEvent.source?.height)}
+        onError={() => viewer.mark(true)} />}
       <View className="flex-1 gap-3" style={insets}>
         {chrome && <TVFocusGuideView style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
           <NavigationAction label={t('player:backToPhotos')} preferred={!!feed.wrap} press={exit} />

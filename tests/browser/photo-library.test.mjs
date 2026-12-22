@@ -17,7 +17,10 @@ for (const engine of [chromium, webkit]) {
     const serve = app.listeners('request')[0];
     app.off('request', serve);
     const queries = [], fullSize = [];
-    const unavailable = new Set([ids.park]);
+    const wrongIdentity = Promise.withResolvers();
+    const freshTag = 'sun after rain';
+    const versions = [];
+    let details = 0;
     const recovery = [Promise.withResolvers(), Promise.withResolvers()];
     const attempts = [0, 0];
     let prefetch = 0;
@@ -32,11 +35,18 @@ for (const engine of [chromium, webkit]) {
       if (image && url.searchParams.get('ApiKey') === token && [ids.album, ids.sunrise, ids.yard, ids.lake, ids.park].includes(image[1])) {
         if (url.searchParams.get('MaxWidth') === '4096') {
           fullSize.push(image[1]);
-          if (unavailable.has(image[1])) return json(503, {});
+          if (image[1] === ids.park) {
+            versions.push(url.searchParams.get('tag'));
+            if (versions.at(-1) !== freshTag) return json(503, {});
+          }
         }
         return response.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': png.length }).end(png);
       }
       if (!request.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
+      if (path === `Users/${ids.user}/Items/${ids.park}`) {
+        if (++details === 1) return wrongIdentity.promise.then(() => json(200, photo('lake', 'Wrong photo')));
+        return json(200, { ...photo('park', 'Green yard'), ImageTags: { Primary: freshTag }, CameraModel: 'Model V' });
+      }
       if (path !== `Users/${ids.user}/Items`) return json(404, {});
       if (url.searchParams.get('IncludeItemTypes') !== 'Photo,PhotoAlbum') {
         return json(200, { Items: [], TotalRecordCount: 0 });
@@ -232,9 +242,18 @@ for (const engine of [chromium, webkit]) {
           button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
       });
     }), 'Failure to load one photo and failure to fetch the next page have separate, reachable actions');
-    unavailable.clear();
+    const requested = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/Items/' + ids.park));
+    await reload.press('Enter');
+    await requested;
+    await reload.waitFor({ state: 'hidden' });
+    wrongIdentity.resolve();
+    await reload.waitFor();
+    assert.deepEqual(versions, [null], 'An unrelated detail response never retries the obsolete image');
     await reload.press('Enter');
     await green.getByRole('img', { name: 'Green yard' }).waitFor();
+    await page.waitForFunction(() => document.querySelector('[role=dialog] img')?.naturalWidth === 512);
+    assert.equal(details, 2);
+    assert.deepEqual(versions, [null, freshTag]);
     const infoBox = await green.getByRole('button', { name: 'Photo information' }).boundingBox();
     const pageRetry = await green.getByRole('button', { name: 'Retry' }).boundingBox();
     assert.ok(infoBox.y + infoBox.height <= pageRetry.y, 'Paging recovery stays clear of the restored image controls');
@@ -253,6 +272,10 @@ for (const engine of [chromium, webkit]) {
     await green.getByRole('button', { name: 'Retry' }).click();
     await green.getByRole('button', { name: 'Next photo' }).and(page.locator(':enabled')).waitFor();
     await page.setViewportSize(originalViewport);
+    await green.getByRole('button', { name: 'Photo information' }).click();
+    await green.getByText('Model V', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await green.getByRole('button', { name: 'Photo information' }).and(page.locator(':focus')).waitFor();
     await green.getByRole('button', { name: 'Start slideshow' }).click();
     await green.locator('header').waitFor({ state: 'hidden' });
     await page.getByRole('dialog', { name: 'Blue lake' }).waitFor({ timeout: 10000 });
@@ -261,6 +284,9 @@ for (const engine of [chromium, webkit]) {
     await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Blue lake');
     await page.keyboard.press('ArrowLeft');
     await page.getByRole('button', { name: 'Green yard' }).and(page.locator(':focus')).waitFor();
+    await page.waitForFunction(tag => [...document.querySelectorAll('.library-photo-grid button')].some(button =>
+      button.textContent.trim() === 'Green yard' && button.querySelector('img') &&
+        new URL(button.querySelector('img').src).searchParams.get('tag') === tag), freshTag);
     await page.keyboard.press('Home');
     await page.getByRole('button', { name: 'Sunrise', exact: true }).and(page.locator(':focus')).waitFor();
     await page.keyboard.press('End');

@@ -74,6 +74,17 @@ export function useLibraryPath<Route extends { search: string }, Item extends { 
   function retry() { if (!loading && active?.failed) void fetchPage(active.offset, true); }
   return {
     page, replace,
+    update(item: Item, replacement: Item) {
+      // Match the exact result, even if a later search returns the same ID.
+      // Keep any pages appended while the individual item was loading.
+      setNavigation(previous => {
+        const current = previous.trail.at(-1)!;
+        if (previous.slotId !== slotId || current.route !== route || !current.page?.entries.includes(item)) return previous;
+        const entries = current.page.entries.map(entry => entry === item ? replacement : entry);
+        const updated = { ...current, page: { ...current.page, entries } };
+        return { slotId, trail: [...previous.trail.slice(0, -1), updated] };
+      });
+    },
     reset(routes: Route[], source = slotId) { navigate(routes.map(route => ({ route })), source); },
     push(child: Route, item?: Item, scrollTop?: number) {
       const index = item ? page.entries.indexOf(item) : -1;
