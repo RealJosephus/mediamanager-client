@@ -588,8 +588,18 @@ test('upstream source plays real media and persists per-account sessions', { tim
       }
     });
     await child.test('find missing metadata through the item editor and read the queued changes', async scenario => {
-      await verifyMetadataRefresh(scenario, account, indexed.Id, join(folder, 'movie.nfo'),
-        async () => (await admin('Users/' + account.userId + '/Items/' + indexed.Id)).json());
+      const readItem = async () => (await admin('Users/' + account.userId + '/Items/' + indexed.Id)).json();
+      if (kind === 'jellyfin') {
+        // Jellyfin skips metadata providers for locked items, even in FullRefresh.
+        // Explicitly save the unlock. The original NFO restores the lock on import.
+        const page = (await account.details(indexed.Id)).metadataPage;
+        const before = await account.loadAdminState(page);
+        assert.equal(before.values.locked, true);
+        await account.saveAdminState({ locked: false }, before.baselineSnapshot);
+        assert.equal((await readItem()).LockData, false);
+      }
+      const updated = await verifyMetadataRefresh(scenario, account, indexed.Id, join(folder, 'movie.nfo'), readItem);
+      if (kind === 'jellyfin') assert.equal(updated.values.locked, true);
       assert.equal(refreshes.length, 1);
       const [query] = refreshes;
       assert.equal(query.get('MetadataRefreshMode'), 'FullRefresh');
