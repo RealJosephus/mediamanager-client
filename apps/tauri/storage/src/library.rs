@@ -33,7 +33,10 @@ pub struct ConnectionSlot {
     deny_unknown_fields
 )]
 pub enum LibraryStorageRequest {
-    ListSlots,
+    ListSlots {
+        #[serde(default)]
+        enabled_only: bool,
+    },
     RememberCatalog {
         slot_id: String,
         domain: String,
@@ -259,13 +262,17 @@ impl MediaStore {
     pub fn library_storage(&mut self, request: LibraryStorageRequest) -> Result<Value> {
         use LibraryStorageRequest::*;
         match request {
-            ListSlots => {
+            ListSlots { enabled_only } => {
                 let mut statement = self.0.prepare(
                     "SELECT slot_id, plugin_id, server_id, server_name, address, user_id, username,
                             device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank, reported_server_name
-                     FROM connection_slot ORDER BY priority_rank ASC, slot_id ASC",
+                     FROM connection_slot
+                     WHERE ?1 = 0 OR (enabled AND NOT EXISTS (
+                       SELECT 1 FROM source_plugin_preference AS p WHERE p.plugin_id = connection_slot.plugin_id AND NOT p.enabled
+                     ))
+                     ORDER BY priority_rank ASC, slot_id ASC",
                 )?;
-                let rows = statement.query_map([], |row| {
+                let rows = statement.query_map([enabled_only], |row| {
                     let capabilities =
                         serde_json::from_str(&row.get::<_, String>(8)?).map_err(|error| {
                             Error::FromSqlConversionFailure(8, Type::Text, Box::new(error))
@@ -772,6 +779,14 @@ mod tests {
             "enabled":true, "isApiKeyAdmin":false
         }}));
         assert_eq!(run(confirm.clone()), true);
+        let enabled = json!({"operation":"listSlots", "enabledOnly":true});
+        let all = json!({"operation":"listSlots"});
+        assert_eq!(run(enabled.clone()), run(all.clone()));
+        run(json!({"operation":"setPluginEnabled", "pluginId":"source-fixture", "enabled":false}));
+        assert_eq!(run(enabled.clone()), json!([]));
+        assert_eq!(run(all.clone())[0]["slotId"], "one");
+        run(json!({"operation":"resetPluginPreference", "pluginId":"source-fixture"}));
+        assert_eq!(run(enabled), run(all));
         run(write.clone());
         assert_eq!(run(read.clone()), "current");
         let mut renewal = confirm.clone();

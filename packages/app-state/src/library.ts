@@ -262,6 +262,7 @@ export function createLibraryHub(
   const playbackSessions = new Map<string, PlaybackBinding>();
   let queueWrites = Promise.resolve();
   let releaseGeneration = 0;
+  let catalogRevision = 0;
   let closed = false;
   let activeSlotId: string | undefined;
   let watchFlush: Promise<unknown> | undefined;
@@ -382,6 +383,7 @@ export function createLibraryHub(
   }
 
   function removeRuntime(slotId: string, retainPriority = false) {
+    catalogRevision++;
     revokePersonalAccess(slotId);
     locked.delete(slotId);
     protectedSlots.delete(slotId);
@@ -445,12 +447,13 @@ export function createLibraryHub(
       if (preferences.get(id) ?? (plugin.manifest.defaultEnabled !== false)) enabledPlugins.add(id);
       else enabledPlugins.delete(id);
     }
-    const slots = await mediaStore.listConnectionSlots();
+    const slots = await mediaStore.listConnectionSlots('enabled');
     const eligible = slots.filter(visibleSlot);
-    const ids = new Set(eligible.map(slot => slot.slotId));
-    for (const id of [...runtimes.keys(), ...locked.keys()]) if (!ids.has(id)) {
+    const admitted = new Map(eligible.map(slot => [slot.slotId, slot] as const));
+    for (const id of [...runtimes.keys(), ...locked.keys()]) {
       const runtime = runtimes.get(id) ?? locked.get(id);
-      if (!runtime) continue;
+      const saved = admitted.get(id);
+      if (!runtime || (saved && sameConnection(runtime.slot, saved))) continue;
       await retire(runtime);
       if ((runtimes.get(id) ?? locked.get(id)) !== runtime) continue;
       removeRuntime(id);
@@ -560,13 +563,17 @@ export function createLibraryHub(
   }
 
   async function catalogPage(runtime: SlotRuntime, domain: 'movie' | 'series', search: string, offset: number, resume = false,
-    order?: import('@mediamanager/plugin-sdk').SourceDiscoveryOrder) {
+    order?: import('@mediamanager/plugin-sdk').SourceDiscoveryOrder, batch?: ReturnType<typeof catalogAccess>) {
+    const access = batch ?? catalogAccess([runtime]);
+    if (!batch) await access.verify();
+    access.check();
     const cachedAt = Date.now();
     const language = runtime.slot.playable ? undefined : metadataLocale;
     const page = await (domain === 'movie'
       ? runtime.session.browseMovies?.(search, offset, resume, language, order)
       : runtime.session.browseSeries?.(search, offset, language, order));
     if (!page) throw new Error('unsupported');
+    access.check();
     if (mediaStore && runtime.slot.playable && page.entries.length && runtimes.get(runtime.slot.slotId) === runtime) {
       const entries = page.entries.map(entry => ({ itemId: entry.id, title: entry.title,
         ...domain === 'series' && { episodeOrder: catalogOrder(entry.episodeOrder) },
@@ -574,6 +581,8 @@ export function createLibraryHub(
       // List membership is short-lived. Never store signed posters or the user's watch state here.
       await mediaStore.rememberCatalog(runtime.slot.slotId, domain, entries, cachedAt, 15 * 60_000);
     }
+    if (!batch) await access.verify();
+    access.check();
     return page;
   }
 
@@ -582,22 +591,24 @@ export function createLibraryHub(
       && left.userId === right.userId && left.serverId === right.serverId;
   }
 
+  function sameConnection(left: ConnectionSlot, right: ConnectionSlot) {
+    return sameWatchAccount(left, right) && left.address === right.address && left.playable === right.playable
+      && left.isApiKeyAdmin === right.isApiKeyAdmin;
+  }
+
   async function watchRoutes() {
-    const [saved, choices, plugins] = await Promise.all([
-      mediaStore?.listConnectionSlots(), mediaStore?.watchSyncDestinations(), mediaStore?.listPluginEnabledStates(),
-    ]);
+    const [saved, choices] = await Promise.all([accountSnapshot(), mediaStore?.watchSyncDestinations()]);
     const preferences = new Map(choices);
     // Choose against saved accounts. A failed restore or a PIN lock must
     // neither select a different recipient nor lose an offline upload.
-    const accounts = (saved ?? savedSlots()).filter(slot => visibleSlot(slot) && isPersonalMediaSlot(slot)
-      && slot.userId && plugins?.get(slot.pluginId) !== false);
+    const accounts = [...saved.values()].filter(slot => isPersonalMediaSlot(slot) && slot.userId);
     function eligible(slot: ConnectionSlot) {
       return !closed && !disconnecting.has(slot.slotId) && !disabling.has(slot.pluginId);
     }
     function authorized(slot: ConnectionSlot) {
       const current = runtimes.get(slot.slotId);
-      return eligible(slot) && !!current && sameWatchAccount(slot, current.slot)
-        && accounts.some(account => sameWatchAccount(account, slot));
+      return eligible(slot) && !!current && sameConnection(slot, current.slot)
+        && accounts.some(account => sameConnection(account, slot));
     }
     function online(slot: ConnectionSlot) {
       const runtime = runtimes.get(slot.slotId);
@@ -675,38 +686,62 @@ export function createLibraryHub(
     return runtime;
   }
 
-  // Bind operations outside the account queue to one uninterrupted grant. SQLite
-  // can change in another window, and a lock/unlock can reuse the same runtime.
-  function personalGrant(slotId: string, purpose: 'online' | 'downloads') {
+  // Share the snapshot only among calls already waiting when the read starts.
+  // Never reuse an in-flight query for a later publication check.
+  let pendingAccounts: Promise<ReadonlyMap<string, ConnectionSlot>> | undefined;
+  function accountSnapshot() {
+    return pendingAccounts ??= Promise.resolve().then(async () => {
+      pendingAccounts = undefined;
+      const saved = mediaStore ? await mediaStore.listConnectionSlots('enabled') : savedSlots();
+      return new Map(saved.filter(visibleSlot).map(slot => [slot.slotId, slot] as const));
+    });
+  }
+
+  type AccountPurpose = 'online' | 'downloads' | 'catalog';
+  // SQLite can change in another window, and a lock/unlock can reuse the same runtime.
+  function personalGrant(slotId: string, purpose: AccountPurpose) {
     const runtime = runtimes.get(slotId), epoch = runtime?.grantEpoch, generation = releaseGeneration;
     let previous: ConnectionSlot | undefined;
     function current() {
       return !closed && generation === releaseGeneration && !disconnecting.has(slotId) && !locked.has(slotId)
         && runtimes.get(slotId) === runtime && runtime?.grantEpoch === epoch
-        && (!runtime || (!retiring.has(runtime) && visibleSlot(runtime.slot) && !disabling.has(runtime.slot.pluginId)));
+        && (runtime ? !retiring.has(runtime) && visibleSlot(runtime.slot) && !disabling.has(runtime.slot.pluginId) : purpose === 'downloads');
     }
-    async function verify() {
-      if (!current()) throw new Error('forbidden');
-      const [slots, preferences] = mediaStore
-        ? await Promise.all([mediaStore.listConnectionSlots(), mediaStore.listPluginEnabledStates()])
-        : [savedSlots(), undefined] as const;
-      const saved = slots.find(slot => slot.slotId === slotId);
-      if (!saved || !current() || disabling.has(saved.pluginId) || preferences?.get(saved.pluginId) === false
-        || !visibleSlot(saved)) throw new Error('forbidden');
+    function accepts(accounts: ReadonlyMap<string, ConnectionSlot>) {
+      const saved = accounts.get(slotId);
+      if (!saved || !current() || disabling.has(saved.pluginId) || !visibleSlot(saved) || saved.isApiKeyAdmin) return false;
       for (const identity of [previous, runtime?.slot]) {
-        if (identity && (identity.pluginId !== saved.pluginId || identity.serverId !== saved.serverId
-          || identity.userId !== saved.userId || identity.deviceId !== saved.deviceId)) throw new Error('forbidden');
+        if (identity && !sameConnection(identity, saved)) return false;
       }
-      const candidates = runtime ? [saved, runtime.slot] : [saved];
-      if (accessibleMediaSlots({ slots: candidates, unavailable: runtime ? [] : [slotId] }, purpose).length !== candidates.length) {
-        throw new Error('forbidden');
+      if (purpose !== 'catalog') {
+        const candidates = runtime ? [saved, runtime.slot] : [saved];
+        if (accessibleMediaSlots({ slots: candidates, unavailable: runtime ? [] : [slotId] }, purpose).length !== candidates.length) return false;
       }
       previous = saved;
+      return true;
     }
-    return { current, verify };
+    async function verify() {
+      if (!current() || !accepts(await accountSnapshot())) throw new Error('forbidden');
+    }
+    return { current, accepts, verify };
   }
 
-  async function withPersonalAccess<T>(slotId: string, purpose: 'online' | 'downloads',
+  function catalogAccess(sources: readonly SlotRuntime[]) {
+    const grants = sources.map(({ slot }) => personalGrant(slot.slotId, 'catalog'));
+    function check() {
+      if (sources.some((runtime, index) => runtimes.get(runtime.slot.slotId) !== runtime || !grants[index]!.current()))
+        throw new Error('unavailable');
+    }
+    async function verify() {
+      check();
+      const accounts = await accountSnapshot();
+      if (grants.some(grant => !grant.accepts(accounts))) throw new Error('unavailable');
+      check();
+    }
+    return { check, verify };
+  }
+
+  async function withPersonalAccess<T>(slotId: string, purpose: AccountPurpose,
     read: () => Promise<T>, discard?: (result: T) => void): Promise<T> {
     const grant = personalGrant(slotId, purpose);
     await grant.verify();
@@ -760,12 +795,18 @@ export function createLibraryHub(
     const runtime = requirePlayable(slotId);
     const { slot, session } = runtime;
     if (!isPersonalMediaSlot(slot) || !session.setFavorite) throw new Error('forbidden');
+    const grant = personalGrant(slot.slotId, 'online');
     const video = 'type' in item || item.kind === 'movie' || item.kind === 'episode';
     const targets = watchSync && video ? await watchTargets(slot, true) : [];
+    await grant.verify();
+    if (!grant.current()) throw new Error('forbidden');
     // Only cross-source video sync needs a resolved edition and provider IDs.
     const movie = 'type' in item ? item : targets.length ? await session.details?.(item.id, item.versionId) : undefined;
-    if (requirePlayable(slot.slotId) !== runtime) throw new Error('configuration-changed');
+    if (!('type' in item) && targets.length) await grant.verify();
+    if (!grant.current()) throw new Error('configuration-changed');
     await session.setFavorite(item.id, favorite);
+    await grant.verify();
+    if (!grant.current()) throw new Error('forbidden');
     if (movie && watchSync && targets.length) {
       const mutation = watchMutation(slot, item.id, movie.versionId, movie, movie.position, movie.played === true);
       await watchSync.recordFavorite({ ...mutation, favorite }, targets, { defer: true });
@@ -841,9 +882,17 @@ export function createLibraryHub(
     return runtime.session;
   }
 
-  function canQueue(slotId: string) {
-    const slot = runtimes.get(slotId)?.slot;
-    return !!slot && isPersonalMediaSlot(slot) && slot.capabilities.includes('music');
+  function queueReader() {
+    // Capture before waiting for a previous save. A subsequent unlock cannot
+    // authorize private titles from an operation submitted by the old view.
+    const grants = new Map(Array.from(runtimes, ([id, runtime]) => [id, runtime.slot.capabilities.includes('music')
+      ? personalGrant(id, 'online') : undefined] as const));
+    return async (queue: unknown) => {
+      const accounts = await accountSnapshot();
+      const allowed = new Set<string>();
+      for (const [id, grant] of grants) if (grant?.accepts(accounts)) allowed.add(id);
+      return readMusicQueue(queue, id => allowed.has(id));
+    };
   }
 
   async function storedQueue(): Promise<unknown> {
@@ -973,6 +1022,7 @@ export function createLibraryHub(
     const pending = retiring.get(runtime);
     if (pending) return pending;
     const id = runtime.slot.slotId;
+    catalogRevision++;
     runtime.grantEpoch = (runtime.grantEpoch ?? 0) + 1;
     revokePersonalAccess(id);
     // Let late allocations return their tuner or session with the old credentials
@@ -1232,8 +1282,11 @@ export function createLibraryHub(
       .filter((rt): rt is SlotRuntime => Boolean(rt && isPersonalMediaSlot(rt.slot)));
     const ids = normalizeProviderIds(entry.providerIds);
     if (!playableRuntimes.length || !Object.keys(ids).length) return { matches: [], unavailable, ids };
+    const access = catalogAccess(playableRuntimes);
+    await access.verify();
     const cached = playableRuntimes.every(rt => known.some(source => source.slotId === rt.slot.slotId)) ? []
       : await mediaStore?.findCatalog(entry.domain, ids, Date.now()) ?? [];
+    access.check();
 
     const seed: CatalogCandidate = {
       slotId: '__seed__',
@@ -1254,7 +1307,7 @@ export function createLibraryHub(
       if (hits.length) return hits.map((row): CatalogCandidate => ({ ...row, domain: entry.domain, playable: true }));
       const loader = entry.domain === 'movie' ? rt.session.browseMovies : rt.session.browseSeries;
       if (!loader) return [];
-      const page = await catalogPage(rt, entry.domain, entry.title, 0);
+      const page = await catalogPage(rt, entry.domain, entry.title, 0, false, undefined, access);
       return page.entries.map((item): CatalogCandidate => ({
         slotId: rt.slot.slotId,
         itemId: item.id,
@@ -1268,9 +1321,10 @@ export function createLibraryHub(
         providerIds: item.providerIds,
       }));
     }));
+    await access.verify();
+    access.check();
     for (const [index, outcome] of settled.entries()) {
       const runtime = playableRuntimes[index]!;
-      if (runtimes.get(runtime.slot.slotId) !== runtime) continue;
       if (outcome.status === 'fulfilled') candidates.push(...outcome.value);
       else unavailable.push({ slotId: runtime.slot.slotId, label: slotLabel(runtime.slot) });
     }
@@ -1347,23 +1401,25 @@ export function createLibraryHub(
       const session = requirePlayable(slotId).session;
       if (!session.presentation || !session.fetchPage) throw new Error('unsupported');
       const { storage, key, account } = layoutCache(slotId, options.television, merged);
-      const [model, orders] = await Promise.all([session.presentation(options),
-        storage.get('library.orders').then(raw => libraryOrders(JSON.parse(raw ?? '{}'))).catch(() => ({}))]);
-      if (requirePlayable(slotId).session !== session) throw new Error('configuration-changed');
-      // The persisted layout is geometry only. Names, titles, images and playback URLs require live authorization.
-      const views = model.home.sections.map(section => section.viewType);
-      void storage.set(key, JSON.stringify({ account, views })).catch(() => {});
-      return { ...model, libraryOrders: orders };
+      return withPersonalAccess(slotId, 'online', async () => {
+        const [model, orders] = await Promise.all([session.presentation!(options),
+          storage.get('library.orders').then(raw => libraryOrders(JSON.parse(raw ?? '{}'))).catch(() => ({}))]);
+        if (requirePlayable(slotId).session !== session) throw new Error('configuration-changed');
+        // The persisted layout is geometry only. Names, titles, images and playback URLs require live authorization.
+        const views = model.home.sections.map(section => section.viewType);
+        void storage.set(key, JSON.stringify({ account, views })).catch(() => {});
+        return { ...model, libraryOrders: orders };
+      });
     },
     async fetchPage(slotId: string, revision: string, sectionId: string, offset: number, order?: SourceLibrarySort, descending?: boolean) {
       const session = requirePlayable(slotId).session;
       if (!session.fetchPage) throw new Error('unsupported');
-      return session.fetchPage(revision, sectionId, offset, order, descending);
+      return withPersonalAccess(slotId, 'online', () => session.fetchPage!(revision, sectionId, offset, order, descending));
     },
     async libraryPage(slotId: string, revision: string, query: SourceLibraryRequest) {
       const session = requirePlayable(slotId).session;
       if (!session.libraryPage) throw new Error('unsupported');
-      return session.libraryPage(revision, query);
+      return withPersonalAccess(slotId, 'online', () => session.libraryPage!(revision, query));
     },
     async playlistDirectory(slotId: string, revision: string, offset: number) {
       return withPersonalAccess(slotId, 'online', () => {
@@ -1401,37 +1457,37 @@ export function createLibraryHub(
     async searchCatalog(slotId: string, revision: string, query: SourceSearchRequest) {
       const session = requirePlayable(slotId).session;
       if (!session.searchCatalog || isMediaAddress(query.text)) throw new Error('unsupported');
-      return session.searchCatalog(revision, query);
+      return withPersonalAccess(slotId, 'online', () => session.searchCatalog!(revision, query));
     },
     async recordSearch(slotId: string, revision: string, ids: readonly string[], selected: boolean) {
       const session = requirePlayable(slotId).session;
       if (!session.recordSearch) throw new Error('unsupported');
-      return session.recordSearch(revision, ids, selected);
+      return withPersonalAccess(slotId, 'online', () => session.recordSearch!(revision, ids, selected));
     },
     async homeEditor(slotId: string, revision: string) {
       const session = requirePlayable(slotId).session;
       if (!session.homeEditor) throw new Error('unsupported');
-      return session.homeEditor(revision);
+      return withPersonalAccess(slotId, 'online', () => session.homeEditor!(revision));
     },
     async editHome(slotId: string, revision: string, change: SourceHomeEdit) {
       const session = requirePlayable(slotId).session;
       if (!session.editHome) throw new Error('unsupported');
-      return session.editHome(revision, change);
+      return withPersonalAccess(slotId, 'online', () => session.editHome!(revision, change));
     },
     async updatePresentation(slotId: string, revision: string, patch: SourcePresentationPatch) {
       const session = requirePlayable(slotId).session;
       if (!session.updatePresentation) throw new Error('unsupported');
-      return session.updatePresentation(revision, patch);
+      return withPersonalAccess(slotId, 'online', () => session.updatePresentation!(revision, patch));
     },
     async refreshItem(slotId: string, revision: string, itemId: string, options: SourceItemRefreshRequest) {
       const session = requirePlayable(slotId).session;
       if (!session.refreshItem) throw new Error('unsupported');
-      return session.refreshItem(revision, itemId, options);
+      return withPersonalAccess(slotId, 'online', () => session.refreshItem!(revision, itemId, options));
     },
     async setPlayed(slotId: string, itemId: string, played: boolean) {
       const session = requirePlayable(slotId).session;
       if (!session.setPlayed) throw new Error('unsupported');
-      await session.setPlayed(itemId, played);
+      await withPersonalAccess(slotId, 'online', () => session.setPlayed!(itemId, played));
     },
     setCardFavorite(slotId: string, card: Pick<SourceMediaCard, 'id' | 'kind' | 'versionId'>, favorite: boolean) {
       return changeFavorite(slotId, card, favorite);
@@ -1439,7 +1495,7 @@ export function createLibraryHub(
     async hideFromResume(slotId: string, itemId: string, hidden: boolean) {
       const session = requirePlayable(slotId).session;
       if (!session.hideFromResume) throw new Error('unsupported');
-      await session.hideFromResume(itemId, hidden);
+      await withPersonalAccess(slotId, 'online', () => session.hideFromResume!(itemId, hidden));
     },
     async liveChannels(slotId: string, offset = 0) {
       const session = liveSession(slotId);
@@ -1529,6 +1585,7 @@ export function createLibraryHub(
       } else {
         disabling.add(pluginId);
         try {
+          catalogRevision++;
           for (const [id, runtime] of runtimes) if (runtime.slot.pluginId === pluginId) {
             runtime.grantEpoch = (runtime.grantEpoch ?? 0) + 1;
             revokePersonalAccess(id);
@@ -1780,16 +1837,18 @@ export function createLibraryHub(
     async searchSyncItems(slotId: string, term: string, offset: number, seriesId?: string) {
       const session = groupSession(slotId);
       if (!session.searchSyncItems) throw new Error('unsupported');
-      const results = await session.searchSyncItems(term, offset, seriesId);
+      const results = await withPersonalAccess(slotId, 'online', () => session.searchSyncItems!(term, offset, seriesId));
       if (groupSession(slotId) !== session) throw new Error('forbidden');
       return results;
     },
     async listSyncGroups(slotId: string) {
       const session = groupSession(slotId);
-      const canCreate = Boolean(session.createSyncGroup) && (await session.canCreateSyncGroup?.() ?? true);
-      const groups = await session.listSyncGroups();
-      if (groupSession(slotId) !== session) throw new Error('forbidden');
-      return { groups, canCreate };
+      return withPersonalAccess(slotId, 'online', async () => {
+        const canCreate = Boolean(session.createSyncGroup) && (await session.canCreateSyncGroup?.() ?? true);
+        const groups = await session.listSyncGroups!();
+        if (groupSession(slotId) !== session) throw new Error('forbidden');
+        return { groups, canCreate };
+      });
     },
     getSyncGroup(slotId: string, groupId: string) { return groupSession(slotId).getSyncGroup(groupId); },
     createSyncGroup(slotId: string, name: string) {
@@ -1805,7 +1864,7 @@ export function createLibraryHub(
     decodeSyncEvent(slotId: string, message: unknown) { return groupSession(slotId).decodeSyncEvent(message); },
     async playbackDevices(slotId: string): Promise<PlaybackDevice[]> {
       const owner = deviceSession(slotId);
-      const devices = await owner.listPlaybackDevices();
+      const devices = await withPersonalAccess(slotId, 'online', () => owner.listPlaybackDevices());
       if (owner !== deviceSession(slotId)) throw Error('configuration-changed');
       return devices.map(device => ({ ...device, slotId }));
     },
@@ -1953,12 +2012,14 @@ export function createLibraryHub(
     },
 
     async loadMusicQueue(): Promise<SavedMusicQueue> {
+      const read = queueReader();
       await queueWrites;
-      return readMusicQueue(await storedQueue(), canQueue);
+      return read(await storedQueue());
     },
 
     saveMusicQueue(queue: SavedMusicQueue) {
-      return changeStoredQueue(() => writeQueue(readMusicQueue(queue, canQueue)));
+      const read = queueReader();
+      return changeStoredQueue(async () => writeQueue(await read(queue)));
     },
 
     async prepareTrack(trackId: string, profiles: readonly SourceDirectAudioProfile[], slotId: string,
@@ -2017,9 +2078,9 @@ export function createLibraryHub(
       if (!runtime) throw new Error('forbidden');
       const revision = lockRevision;
       const status = await runtime.session.verifyProfilePin!(pin);
-      const order = mediaStore ? await mediaStore.listConnectionSlots() : savedSlots();
+      const order = mediaStore ? await mediaStore.listConnectionSlots('enabled') : savedSlots();
       if (revision !== lockRevision || locked.get(slotId) !== runtime || closed || disconnecting.has(slotId)
-        || !order.some(slot => slot.slotId === slotId && slot.enabled)) throw new Error('unavailable');
+        || !order.some(slot => sameConnection(slot, runtime.slot) && visibleSlot(slot))) throw new Error('unavailable');
       if (status !== 'accepted') return status;
       locked.delete(slotId);
       runtimes.set(slotId, runtime);
@@ -2100,7 +2161,7 @@ export function createLibraryHub(
     async seriesSeasons(seriesId: string, slotId?: string): Promise<LibrarySeries> {
       const runtime = requirePlayable(slotId);
       if (!runtime.session.seriesSeasons) throw new Error('unsupported');
-      const show = await runtime.session.seriesSeasons(seriesId);
+      const show = await withPersonalAccess(runtime.slot.slotId, 'online', () => runtime.session.seriesSeasons!(seriesId));
       if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
       return { ...show, slotId: runtime.slot.slotId };
     },
@@ -2108,7 +2169,7 @@ export function createLibraryHub(
     async seasonEpisodes(seriesId: string, seasonId?: string, slotId?: string): Promise<readonly LibraryEpisode[]> {
       const runtime = requirePlayable(slotId);
       if (!runtime.session.seasonEpisodes) throw new Error('unsupported');
-      const entries = await runtime.session.seasonEpisodes(seriesId, seasonId);
+      const entries = await withPersonalAccess(runtime.slot.slotId, 'online', () => runtime.session.seasonEpisodes!(seriesId, seasonId));
       if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
       return entries;
     },
@@ -2117,7 +2178,7 @@ export function createLibraryHub(
       const runtime = requirePlayable(slotId);
       if (!isPersonalMediaSlot(runtime.slot)) throw new Error('forbidden');
       if (!runtime.session.nextUp) throw new Error('unsupported');
-      return runtime.session.nextUp(offset);
+      return withPersonalAccess(runtime.slot.slotId, 'online', () => runtime.session.nextUp!(offset));
     },
 
     async videoExtras(slotId: string, id: string, kind: SourceVideoExtra, offset = 0, filter?: SourceVideoFilter) {
@@ -2128,7 +2189,7 @@ export function createLibraryHub(
       const runtime = discovery ? runtimes.get(slotId) : requirePlayable(slotId);
       if (!runtime || (discovery && (!runtime.slot.enabled || runtime.slot.isApiKeyAdmin))) throw new Error('forbidden');
       if (!runtime.session.videoExtras) throw new Error('unsupported');
-      const result = await runtime.session.videoExtras(id, kind, offset, filter);
+      const result = await withPersonalAccess(slotId, 'catalog', () => runtime.session.videoExtras!(id, kind, offset, filter));
       if (runtimes.get(runtime.slot.slotId) !== runtime || (discovery && !runtime.slot.enabled)) throw new Error('configuration-changed');
       return result;
     },
@@ -2136,23 +2197,25 @@ export function createLibraryHub(
     async details(id: string, selectedVersionId?: string, slotId?: string, revealSpoilers = false): Promise<LibraryMovie> {
       const runtime = requirePlayable(slotId);
       if (!runtime.session.details) throw new Error('unsupported');
-      const detail = await runtime.session.details(id, selectedVersionId, revealSpoilers);
-      const versions = await Promise.all(detail.versions.map(async version => {
-        const saved = await mediaStore?.getWatchProgress(runtime.slot.slotId, id, version.id);
-        if (!saved || saved.synced) return version;
-        const finished = saved.played && saved.durationSeconds > 0 && saved.positionSeconds >= saved.durationSeconds - 0.1;
-        return { ...version, positionKnown: true, position: finished ? 0 : saved.positionSeconds };
-      }));
-      const active = versions.find(version => version.id === detail.versionId);
-      if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
-      return { ...detail, versions, positionKnown: active?.positionKnown, position: active?.position ?? detail.position, slotId: runtime.slot.slotId,
-        ...(runtime.session.readDanmakuSidecar && { canReadDanmakuSidecar: true }) };
+      return withPersonalAccess(runtime.slot.slotId, 'online', async () => {
+        const detail = await runtime.session.details!(id, selectedVersionId, revealSpoilers);
+        const versions = await Promise.all(detail.versions.map(async version => {
+          const saved = await mediaStore?.getWatchProgress(runtime.slot.slotId, id, version.id);
+          if (!saved || saved.synced) return version;
+          const finished = saved.played && saved.durationSeconds > 0 && saved.positionSeconds >= saved.durationSeconds - 0.1;
+          return { ...version, positionKnown: true, position: finished ? 0 : saved.positionSeconds };
+        }));
+        const active = versions.find(version => version.id === detail.versionId);
+        if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
+        return { ...detail, versions, positionKnown: active?.positionKnown, position: active?.position ?? detail.position, slotId: runtime.slot.slotId,
+          ...(runtime.session.readDanmakuSidecar && { canReadDanmakuSidecar: true }) };
+      });
     },
 
     async readDanmakuSidecar(slotId: string, itemId: string, signal?: AbortSignal) {
       const { session } = requirePlayable(slotId);
       if (!session.readDanmakuSidecar) throw new Error('unsupported');
-      return session.readDanmakuSidecar(itemId, signal);
+      return withPersonalAccess(slotId, 'online', () => session.readDanmakuSidecar!(itemId, signal));
     },
 
     async watchSyncDestinations(): Promise<readonly WatchSyncDestination[]> {
@@ -2331,7 +2394,7 @@ export function createLibraryHub(
     async matroskaProxyBase(slotId: string, value?: string | null) {
       const { slot, session } = requirePlayable(slotId);
       if (!isPersonalMediaSlot(slot) || !slot.capabilities.includes('externalMatroskaProxy') || !session.matroskaProxyBase) throw Error('forbidden');
-      return session.matroskaProxyBase(value);
+      return withPersonalAccess(slotId, 'online', () => session.matroskaProxyBase!(value));
     },
 
     async update(
@@ -2424,7 +2487,10 @@ export function createLibraryHub(
 
       const discoveryOrder = activeRuntimes.every(runtime => !runtime.slot.playable) ? browseOptions.discoveryOrder : undefined;
       if (domain === 'trending' && (search || !discoveryOrder || !['day', 'week'].includes(discoveryOrder))) throw new Error('request');
-      const scope = JSON.stringify([domain, search, discoverySlotId, discoveryOrder, metadataLocale, lockRevision,
+      const access = catalogAccess(activeRuntimes);
+      await access.verify();
+      access.check();
+      const scope = JSON.stringify([domain, search, discoverySlotId, discoveryOrder, metadataLocale, lockRevision, catalogRevision, releaseGeneration,
         activeRuntimes.map(runtime => runtime.slot.slotId)]);
       const previous = browseOptions.cursor?.scope === scope ? browseOptions.cursor.sources : undefined;
       const refresh = browseOptions.refresh?.scope === scope ? browseOptions.refresh.pages : undefined;
@@ -2447,7 +2513,7 @@ export function createLibraryHub(
         prior?.entries.forEach(append);
         const page = domain === 'trending'
           ? await runtime.session.browseTrending?.(discoveryOrder === 'week' ? 'week' : 'day', offset, metadataLocale)
-          : await catalogPage(runtime, domain, search, offset, false, discoveryOrder);
+          : await catalogPage(runtime, domain, search, offset, false, discoveryOrder, access);
         if (!page) return { entries: [], next: null, failed: false, pageCount: 0 };
         for (const entry of page.entries) {
           const type = domain === 'trending' ? 'domain' in entry && entry.domain : domain;
@@ -2457,7 +2523,8 @@ export function createLibraryHub(
         return { entries: [...entries.values()], next: invalid ? null : page.next, failed: invalid, pageCount: (prior?.pageCount ?? 0) + 1 };
       }));
 
-      if (activeRuntimes.some(runtime => runtimes.get(runtime.slot.slotId) !== runtime)) throw new Error('unavailable');
+      await access.verify();
+      access.check();
       const sources: MergedBrowseCursor['sources'] = settled.map((outcome, index) => {
         if (outcome.status === 'fulfilled') return outcome.value;
         const prior = previous?.[index];
@@ -2491,7 +2558,7 @@ export function createLibraryHub(
       const runtime = runtimes.get(slotId);
       if (!runtime || runtime.slot.playable || !runtime.slot.enabled || runtime.slot.isApiKeyAdmin) throw new Error('forbidden');
       if (!runtime.session.seasonEpisodes) throw new Error('unsupported');
-      const episodes = await runtime.session.seasonEpisodes(seriesId, seasonId, metadataLocale);
+      const episodes = await withPersonalAccess(slotId, 'catalog', () => runtime.session.seasonEpisodes!(seriesId, seasonId, metadataLocale));
       if (runtimes.get(slotId) !== runtime || !runtime.slot.enabled) throw new Error('configuration-changed');
       return episodes;
     },
@@ -2500,11 +2567,14 @@ export function createLibraryHub(
       if (!entry.allSources.some(source => !source.playable)) return entry;
       const runtime = runtimes.get(entry.targetSlotId);
       if (!runtime || runtime.slot.playable !== entry.playable || !runtime.slot.enabled || runtime.slot.isApiKeyAdmin) throw new Error('forbidden');
+      const access = catalogAccess([runtime]);
+      await access.verify();
+      access.check();
       const read = runtime.slot.playable || entry.unavailableSources?.length && entry.discoveryDetail
         ? undefined : runtime.session.catalogDetails;
       if (read) {
         const detail = await read(entry.domain, entry.targetItemId, metadataLocale);
-        if (runtimes.get(entry.targetSlotId) !== runtime) throw new Error('unauthorized');
+        access.check();
         const ids = normalizeProviderIds(detail.providerIds);
         if (detail.id !== entry.targetItemId || Object.keys(ids).length && Object.keys(entry.providerIds).length &&
           !providerIdsCompatible(entry.providerIds, ids)) throw new Error('response');
@@ -2516,7 +2586,8 @@ export function createLibraryHub(
           providerIds: { ...entry.providerIds, ...ids } };
       }
       const { matches, unavailable, ids } = await lookupSources(entry);
-      if (runtimes.get(entry.targetSlotId) !== runtime) throw new Error('unauthorized');
+      await access.verify();
+      access.check();
       entry = { ...entry, providerIds: ids, unavailableSources: unavailable.length ? unavailable : undefined };
       const primary = matches[0];
       if (!primary) return entry;

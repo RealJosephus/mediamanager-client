@@ -334,18 +334,32 @@ test('locking a profile cuts off video, tuners, music reservations and metadata 
   t.after(() => { finish.resolve(); detected.resolve(); return hub.close(); });
   const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv', values: {} });
   await hub.setProfileLock(slotId, '7412');
+  await hub.saveMusicQueue({ entries: [{ slotId, key: 1, track: { id: 'song', title: 'Private', duration: 40, position: 0 } }],
+    position: 3, current: 1 });
+  const queued = Promise.withResolvers<void>();
+  const loadQueue = mediaStore.readMusicQueue.bind(mediaStore);
+  const reading = t.mock.method(mediaStore, 'readMusicQueue', async () => {
+    const saved = await loadQueue();
+    queued.resolve();
+    await finish.promise;
+    return saved;
+  });
+  const restoring = hub.loadMusicQueue();
   const reserve = (id: string) => hub.prepareTrack(id, [], slotId, { positionMs: 0, prefetch: true });
   const waiting = [hub.prepare('film', 4, [], true, { slotId }), hub.prepareLiveChannel(slotId, 'live', [], true),
     hub.prepareTrack('song', [], slotId), reserve('next')].map(request => assert.rejects(request, /request/));
   waiting.push(assert.rejects(reserve('reused'), /response/), assert.rejects(hub.lyrics('song', slotId), /forbidden/),
     assert.rejects(hub.browseAlbums('', 0, slotId), /forbidden/));
-  await Promise.race([entered.promise, ...waiting]);
+  await Promise.race([Promise.all([entered.promise, queued.promise]), ...waiting]);
   await hub.lockProfiles();
   assert.equal(await hub.unlockProfile(slotId, '7412'), 'accepted');
   const current = await hub.prepareTrack('current', [], slotId);
   await hub.update(current.id, 'start', 0, false);
   finish.resolve();
   await Promise.all(waiting);
+  assert.deepEqual((await restoring).entries, []);
+  reading.mock.restore();
+  assert.equal((await hub.loadMusicQueue()).entries[0]?.track.title, 'Private');
   assert.deepEqual(events.sort(), ['film/stop', 'live/stop', 'next/stop', 'reused/start', 'song/stop']);
   await hub.update(current.id, 'progress', 3, false);
   assert.equal(events.at(-1), 'reused/progress');
@@ -359,6 +373,7 @@ test('locking a profile cuts off video, tuners, music reservations and metadata 
   await preflight;
   assert.equal(events.at(-1), 'reused/stop');
   await mediaStore.deleteConnectionSlot(slotId);
+  assert.deepEqual((await hub.loadMusicQueue()).entries, []);
   await assert.rejects(hub.prepareTrack('deleted', [], slotId), /forbidden/);
   await assert.rejects(hub.lyrics('song', slotId), /forbidden/);
   assert.equal(seen.length, 7);
@@ -469,6 +484,81 @@ test('lease and window renewals cannot return private URLs after another window 
   await Promise.all(pending);
   await Promise.all(renew());
   assert.equal(requests, 2);
+});
+
+test('catalog cursors, late home pages and detail URLs are bound to one profile grant', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  let blocked = false, started = 0, calls = 0;
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  async function gate() {
+    calls++;
+    if (!blocked) return;
+    if (++started === 3) entered.resolve();
+    await finish.promise;
+  }
+  const plugin: SourcePlugin = {
+    manifest: { id: 'cinema', name: 'Movies', version: '1', slot: 'source',
+      sourceCapabilities: ['catalog', 'playback', 'profileLock'] },
+    async connect({ label }) {
+      const film = { id: '1', title: String(label), overview: '', year: 2011, position: 0, duration: 90,
+        posterUrl: 'https://movie.test/' + String(label) + '/signed.jpg', providerIds: { tmdb: '1' } };
+      return { serverId: 's', serverName: 'Media', userId: 'u', accountKind: 'user', playable: true,
+        async signOut() {}, async profileLockEnabled() { return false; }, async setProfileLock() {},
+        async verifyProfilePin(pin) { return pin === '7412' ? 'accepted' : 'rejected'; },
+        async fetchPage() {
+          await gate();
+          return { entries: [{ ...film, kind: 'movie', playable: true }], next: null };
+        },
+        async browseMovies(_, offset) {
+          await gate();
+          if (offset) return { entries: [{ ...film, id: '2', title: 'Late', providerIds: { tmdb: '2' } }], next: null };
+          return { entries: [film], next: 1 };
+        },
+        async details() {
+          await gate();
+          return { ...film, type: 'movie', chapters: [], versionId: '1', versions: [] };
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => { finish.resolve(); return hub.close(); });
+  const signIn = (label: string, reauthenticateSlotId?: string) =>
+    hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv', values: { label }, reauthenticateSlotId });
+  const { slotId } = await signIn('first');
+  const first = await hub.browseMerged('movie');
+  assert.ok(first.cursor);
+  assert.equal(first.entries[0]?.title, 'first');
+  await signIn('replacement', slotId);
+  const fresh = await hub.browseMerged('movie', '', { cursor: structuredClone(first.cursor) });
+  assert.ok(fresh.cursor);
+  assert.deepEqual(fresh.entries.map(item => item.title), ['replacement']);
+  assert.doesNotMatch(JSON.stringify(fresh), /first\/signed/);
+  assert.equal(await hub.setProfileLock(slotId, '7412'), 'accepted');
+
+  blocked = true;
+  const pending = [
+    assert.rejects(hub.browseMerged('movie', '', { cursor: fresh.cursor }), /unavailable/),
+    assert.rejects(hub.fetchPage(slotId, 'r', 'resume', 0), /forbidden/),
+    assert.rejects(hub.details('1', undefined, slotId), /forbidden/),
+  ];
+  await Promise.race([entered.promise, ...pending]);
+  await hub.lockProfiles();
+  assert.equal(await hub.unlockProfile(slotId, '7412'), 'accepted');
+  finish.resolve();
+  await Promise.all(pending);
+  assert.deepEqual((await mediaStore.listCachedMedia('movie')).map(item => item.title), ['replacement']);
+  blocked = false;
+  const list = t.mock.method(mediaStore, 'listConnectionSlots');
+  const pages = await Promise.all(['resume', 'movies', 'recent'].map(row => hub.fetchPage(slotId, 'r', row, 0)));
+  assert.equal(list.mock.callCount(), 2, 'one snapshot before dispatch and a new one before publishing the three rows');
+  assert.ok(pages.every(page => page.entries[0]?.title === 'replacement'));
+  list.mock.restore();
+  await mediaStore.setPluginEnabled(plugin.manifest.id, false);
+  const before = calls;
+  await assert.rejects(hub.fetchPage(slotId, 'r', 'resume', 0), /forbidden/);
+  await assert.rejects(hub.browseMerged('movie', '', { cursor: fresh.cursor }), /unavailable/);
+  await assert.rejects(hub.details('1', undefined, slotId), /forbidden/);
+  assert.equal(calls, before);
 });
 
 test('a late photo or album cannot publish private URLs after a profile lock or removal', async t => {

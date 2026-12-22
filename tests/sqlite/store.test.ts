@@ -94,6 +94,11 @@ test('initializes the shared SQLite schema and persists connections, scoped plug
   ]);
   await store.swapConnectionPriorities(slotA.slotId, slotB.slotId);
   assert.deepEqual((await store.listConnectionSlots()).map(slot => slot.slotId), [slotB.slotId, slotA.slotId]);
+  await store.setPluginEnabled(slotB.pluginId, false);
+  assert.deepEqual((await store.listConnectionSlots('enabled')).map(slot => slot.slotId), [slotA.slotId]);
+  assert.equal((await store.listConnectionSlots()).length, 2);
+  await store.resetPluginPreference(slotB.pluginId);
+  assert.deepEqual(await store.listConnectionSlots('enabled'), await store.listConnectionSlots());
   await store.setActiveSlot(slotA.slotId);
   assert.equal(await store.activeSlot(), slotA.slotId);
   await store.writePreference('preferred_slot', slotA.slotId);

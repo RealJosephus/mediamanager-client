@@ -15,7 +15,8 @@ export type StorageCommand =
   | { operation: 'writeQualityDefaults'; value: string }
   | { operation: 'readMusicQueue' }
   | { operation: 'writeMusicQueue'; value: string }
-  | { operation: 'listSlots' | 'activeSlot' | 'pluginEnabledStates' | 'listUnsyncedWatchProgress' | 'watchSyncDestinations' }
+  | { operation: 'listSlots'; enabledOnly?: boolean }
+  | { operation: 'activeSlot' | 'pluginEnabledStates' | 'listUnsyncedWatchProgress' | 'watchSyncDestinations' }
   | { operation: 'upsertSlot'; slot: ConnectionSlot }
   | { operation: 'setConnectionName'; slotId: string; name: string; original?: string }
   | ({ operation: 'confirmConnection'; capabilities?: ConnectionSlot['capabilities']; credentials?: Readonly<Record<string, string>> }
@@ -154,7 +155,7 @@ export function libraryServicesFromPort(port: MessagePort) {
     writeQualityDefaults: value => call({ operation: 'writeQualityDefaults', value }),
     readMusicQueue: () => call({ operation: 'readMusicQueue' }),
     writeMusicQueue: value => call({ operation: 'writeMusicQueue', value }),
-    listConnectionSlots: () => call({ operation: 'listSlots' }),
+    listConnectionSlots: scope => call({ operation: 'listSlots', enabledOnly: scope === 'enabled' }),
     upsertConnectionSlot: slot => call({ operation: 'upsertSlot', slot }),
     setConnectionName: (slotId, name, original) => call({ operation: 'setConnectionName', slotId, name, original }),
     confirmConnection: (slot, refreshCapabilities, credentials) => {

@@ -206,11 +206,16 @@ export class ClientMediaStore {
     return rows.length === 1;
   }
 
-  async listConnectionSlots(): Promise<(ConnectionSlot & { priorityRank: number })[]> {
+  /** Read the connection and the durable plugin switch in one SQLite snapshot for live operations. */
+  async listConnectionSlots(scope: 'all' | 'enabled' = 'all'): Promise<(ConnectionSlot & { priorityRank: number })[]> {
     const rows = await this.#db.query(
       `SELECT slot_id, plugin_id, server_id, server_name, reported_server_name, address, user_id, username,
               device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank
-       FROM connection_slot ORDER BY priority_rank ASC, slot_id ASC`,
+       FROM connection_slot
+       WHERE ?1 = 0 OR (enabled AND NOT EXISTS (
+         SELECT 1 FROM source_plugin_preference AS p WHERE p.plugin_id = connection_slot.plugin_id AND NOT p.enabled
+       ))
+       ORDER BY priority_rank ASC, slot_id ASC`, [scope === 'enabled' ? 1 : 0],
     );
     return rows.map(row => ({
       slotId: String(row.slot_id),
