@@ -658,6 +658,7 @@ impl InnerWebView {
         let delegate = WryDownloadDelegate::new(
           attributes.download_started_handler,
           attributes.download_completed_handler,
+          attributes.download_monitor,
           mtm,
         );
         Some(delegate)

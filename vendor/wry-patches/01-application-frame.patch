@@ -203,7 +203,61 @@ diff --git a/src/android/mod.rs b/src/android/mod.rs
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -1026,9 +1026,9 @@
+@@ -534,8 +534,33 @@
+ 
+ /// An id for a webview
+ pub type WebViewId<'a> = &'a str;
+ 
++// An accepted transfer has its own lifecycle, independent of the request
++// address. A delegated operation may outlive the initiating view.
++type DownloadMonitor = Rc<dyn Fn(PathBuf, Box<dyn FnOnce()>) -> Box<dyn FnOnce(bool)>>;
++
++#[cfg(not(target_os = "android"))]
++struct DownloadReceipt(Option<Box<dyn FnOnce(bool)>>);
++
++#[cfg(not(target_os = "android"))]
++impl DownloadReceipt {
++  fn finish(mut self, success: bool) {
++    if let Some(done) = self.0.take() {
++      done(success);
++    }
++  }
++}
++
++#[cfg(not(target_os = "android"))]
++impl Drop for DownloadReceipt {
++  fn drop(&mut self) {
++    if let Some(done) = self.0.take() {
++      done(false);
++    }
++  }
++}
++
+ // WebViewAttributes is not stable enough to be pub.
+ struct WebViewAttributes<'a> {
+   /// An id that will be passed when this webview makes requests in certain callbacks.
+   pub id: Option<WebViewId<'a>>,
+@@ -694,8 +719,9 @@
+   ///
+   /// - **macOS**: The second parameter indicating the path the file was saved to, is always empty,
+   ///   due to API limitations.
+   pub download_completed_handler: Option<Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>>,
++  download_monitor: Option<DownloadMonitor>,
+ 
+   /// A new window request handler to decide if incoming url is allowed to be opened.
+   ///
+   /// A new window is requested to be opened by the [window.open] API.
+@@ -867,8 +893,9 @@
+       drag_drop_handler: None,
+       navigation_handler: None,
+       download_started_handler: Some(Box::new(|_, _| true)),
+       download_completed_handler: None,
++      download_monitor: None,
+       new_window_req_handler: None,
+       clipboard: false,
+       #[cfg(debug_assertions)]
+       devtools: true,
+@@ -1026,9 +1053,9 @@
    /// ```
    ///
    /// ## Platform-specific:
@@ -214,7 +268,7 @@ diff --git a/src/lib.rs b/src/lib.rs
    ///
    /// [addDocumentStartJavaScript]: https://developer.android.com/reference/androidx/webkit/WebViewCompat#addDocumentStartJavaScript(android.webkit.WebView,java.lang.String,java.util.Set%3Cjava.lang.String%3E)
    pub fn with_initialization_script_for_main_only<S: Into<String>>(
-@@ -1037,8 +1037,14 @@
+@@ -1037,8 +1064,14 @@
      for_main_frame_only: bool,
    ) -> Self {
      let script = js.into();
@@ -229,10 +283,106 @@ diff --git a/src/lib.rs b/src/lib.rs
          .attrs
          .initialization_scripts
          .push(InitializationScript {
+@@ -1392,8 +1425,19 @@
+     self.attrs.download_completed_handler = Some(Rc::new(download_completed_handler));
+     self
+   }
+ 
++  /// Observe each accepted desktop download by its chosen destination. The
++  /// observer takes a cancellation handle and returns a one-shot completion.
++  /// Rejected requests never receive a handle or a completion.
++  pub fn with_download_monitor(
++    mut self,
++    monitor: impl Fn(PathBuf, Box<dyn FnOnce()>) -> Box<dyn FnOnce(bool)> + 'static,
++  ) -> Self {
++    self.attrs.download_monitor = Some(Rc::new(monitor));
++    self
++  }
++
+   /// Enables clipboard access for the page rendered on **Linux** and **Windows**.
+   ///
+   /// macOS doesn't provide such method and is always enabled by default. But your app will still need to add menu
+   /// item accelerators to use the clipboard shortcuts.
 diff --git a/src/webview2/mod.rs b/src/webview2/mod.rs
 --- a/src/webview2/mod.rs
 +++ b/src/webview2/mod.rs
-@@ -998,9 +998,9 @@
+@@ -908,26 +908,28 @@
+         || attributes.download_completed_handler.is_some()
+       {
+         let mut download_started_handler = attributes.download_started_handler.take();
+         let download_completed_handler = attributes.download_completed_handler.take();
++        let monitor = attributes.download_monitor.take();
+ 
+         let webview4: ICoreWebView2_4 = webview.cast()?;
+         webview4.add_DownloadStarting(
+           &DownloadStartingEventHandler::create(Box::new(move |_, args| {
+             let Some(args) = args else {
+               return Ok(());
+             };
+ 
++            let operation = args.DownloadOperation()?;
+             let uri = {
+               let mut uri = PWSTR::null();
+-              args.DownloadOperation()?.Uri(&mut uri)?;
++              operation.Uri(&mut uri)?;
+               take_pwstr(uri)
+             };
+ 
+             if let Some(download_completed_handler) = &download_completed_handler {
+               let download_completed_handler = download_completed_handler.clone();
+ 
+-              args.DownloadOperation()?.add_StateChanged(
++              operation.add_StateChanged(
+                 &StateChangedEventHandler::create(Box::new(move |download_operation, _| {
+                   let Some(download_operation) = download_operation else {
+                     return Ok(());
+                   };
+@@ -969,12 +971,42 @@
+                 PathBuf::from(&path)
+               };
+ 
+               if download_started_handler(uri, &mut path) {
++                let receipt = monitor.as_ref().map(|observe| {
++                  let cancel = operation.clone();
++                  crate::DownloadReceipt(Some(observe(
++                    path.clone(),
++                    Box::new(move || { let _ = cancel.Cancel(); }),
++                  )))
++                });
+                 let simplified = dunce::simplified(&path);
+                 let path = HSTRING::from(simplified);
+-                args.SetResultFilePath(&path)?;
+-                args.SetHandled(true)?;
++                if let Err(error) = args.SetResultFilePath(&path).and_then(|_| args.SetHandled(true)) {
++                  args.SetCancel(true)?;
++                  return Err(error);
++                }
++                if receipt.is_some() {
++                  let active = Cell::new(receipt);
++                  let result = operation.add_StateChanged(
++                    &StateChangedEventHandler::create(Box::new(move |download, _| {
++                      let Some(download) = download else { return Ok(()) };
++                      let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
++                      download.State(&mut state)?;
++                      if state != COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
++                        if let Some(done) = active.take() {
++                          done.finish(state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED);
++                        }
++                      }
++                      Ok(())
++                    })),
++                    &mut EventRegistrationToken::default(),
++                  );
++                  if result.is_err() {
++                    args.SetCancel(true)?;
++                  }
++                  result?;
++                }
+               } else {
+                 args.SetCancel(true)?;
+               }
+             }
+@@ -998,9 +1030,9 @@
      unsafe {
        Self::add_script_to_execute_on_document_created(
          webview,

@@ -6,7 +6,7 @@ We retain the upstream library, build script, normalized Cargo manifest, README 
 
 - `01-application-frame` confines Tauri initialization and IPC to the application document. WebView2 checks the main frame. Android checks the initial application origin and main frame, with a revocable message port for older WebViews.
 - `02-private-context` shares an in-memory WebKitGTK context across private tabs in one profile.
-- `03-transfer-owner` routes WebKitGTK context-wide download signals to the initiating view.
+- `03-transfer-owner` routes WebKitGTK context-wide download signals to the initiating view. WebKitGTK and WKDownload bind cancellation and completion to each accepted transfer. The shared builder and WebView2 implementation live in `01-application-frame`, which owns those files. Each path belongs to one patch.
 
 ## Updating
 

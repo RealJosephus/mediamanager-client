@@ -15,6 +15,8 @@ use crate::wkwebview::download::{download_did_fail, download_did_finish, downloa
 pub struct WryDownloadDelegateIvars {
   pub started: Option<RefCell<Box<dyn FnMut(String, &mut PathBuf) -> bool + 'static>>>,
   pub completed: Option<Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>>,
+  pub(crate) monitor: Option<crate::DownloadMonitor>,
+  pub(crate) active: RefCell<std::collections::HashMap<usize, crate::DownloadReceipt>>,
 }
 
 define_class!(
@@ -43,7 +45,7 @@ define_class!(
     }
 
     #[unsafe(method(download:didFailWithError:resumeData:))]
-    fn download_did_fail(&self, download: &WKDownload, error: &NSError, resume_data: &NSData) {
+    fn download_did_fail(&self, download: &WKDownload, error: &NSError, resume_data: Option<&NSData>) {
       download_did_fail(self, download, error, resume_data);
     }
   }
@@ -53,6 +55,7 @@ impl WryDownloadDelegate {
   pub fn new(
     download_started_handler: Option<Box<dyn FnMut(String, &mut PathBuf) -> bool + 'static>>,
     download_completed_handler: Option<Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>>,
+    monitor: Option<crate::DownloadMonitor>,
     mtm: MainThreadMarker,
   ) -> Retained<Self> {
     let delegate = mtm
@@ -60,6 +63,8 @@ impl WryDownloadDelegate {
       .set_ivars(WryDownloadDelegateIvars {
         started: download_started_handler.map(|handler| RefCell::new(handler)),
         completed: download_completed_handler,
+        monitor,
+        active: RefCell::default(),
       });
 
     unsafe { msg_send![super(delegate), init] }

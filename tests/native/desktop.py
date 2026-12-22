@@ -137,12 +137,21 @@ class Page(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
         if self.path == "/download" and "login=local" in self.headers.get("Cookie", ""):
-            data = b"authenticated response"
+            first = not self.server.holding_download.is_set()
+            data = self.server.first_file if first else b"authenticated response"
             self.send_response(200)
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Disposition", 'attachment; filename="signed.bin"')
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
+            if first:
+                self.wfile.write(data[:-1])
+                self.wfile.flush()
+                self.server.holding_download.set()
+                if not self.server.finish_download.wait(60):
+                    return
+                data = data[-1:]
             self.wfile.write(data)
             return
         if self.path not in ["/start", "/child"]:
@@ -238,6 +247,9 @@ def exercise_workspace():
         server.languages = []
         server.filtered = False
         server.first = Event()
+        server.first_file = b"first response" + bytes(131072) + b"!"
+        server.holding_download = Event()
+        server.finish_download = Event()
         server.display_events = {name: Event() for name in ("/entered-fullscreen", "/left-fullscreen")}
         Thread(target=server.serve_forever, daemon=True).start()
         try:
@@ -294,11 +306,22 @@ def exercise_workspace():
             command("xdotool", "mousemove", str(x + w // 2), str(y + h // 2), "click", "1")
             wait_for("Popup did not open in a child tab sharing the profile", magenta_pixel)
             assert not find_window("^Viewport$"), "A separate popup window escaped the workspace"
+            # Hold the last byte while the same authenticated URL completes in
+            # another transfer. A context-wide or URL-keyed callback mixes them.
+            command("xdotool", "mousemove", str(x + w // 4), str(y + h // 2), "click", "1")
+            wait_for("First download was never accepted",
+                     lambda: server.holding_download.is_set() and any(
+                         path.is_dir() and len(path.name) == 32 for path in downloads.rglob("*")))
             for name, pos, content in [("signed.bin", 1, b"authenticated response"), ("chunks.bin", 3, b"first" + bytes(131072) + b"last")]:
                 command("xdotool", "mousemove", str(x + w * pos // 4), str(y + h // 2), "click", "1")
                 wait_for("Missing engine download " + name,
                          lambda: any(path.read_bytes() == content for path in downloads.rglob(name)))
                 assert len(list(downloads.rglob(name))) == 1, "Download routed to more than one tab"
+            server.finish_download.set()
+            wait_for("First transfer did not retain its own destination",
+                     lambda: sorted(path.read_bytes() for path in downloads.rglob("signed.bin"))
+                     == [b"authenticated response", server.first_file])
+            assert not list(downloads.rglob("incoming.part")), "A completed transfer left partial data"
             # The last click was in the child WebKit view, not in the host toolbar.
             command("xdotool", "key", "ctrl+t")
             wait_for("New tab shortcut did not leave the focused web page",
@@ -353,6 +376,7 @@ window.scriptDone = GM.xmlHttpRequest({url: '/events', onprogress(event) {
             command("xdotool", "mousemove", str(x + 24), str(y + 26), "click", "1")
             wait_for("The workspace did not release the stage", lambda: not magenta_pixel())
         finally:
+            server.finish_download.set()
             server.shutdown()
 
 

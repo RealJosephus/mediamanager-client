@@ -690,6 +690,7 @@ impl InnerWebView {
         webview,
         attributes.download_started_handler.take(),
         attributes.download_completed_handler.take(),
+        attributes.download_monitor.take(),
       )
     }
   }

@@ -909,6 +909,7 @@ impl InnerWebView {
       {
         let mut download_started_handler = attributes.download_started_handler.take();
         let download_completed_handler = attributes.download_completed_handler.take();
+        let monitor = attributes.download_monitor.take();
 
         let webview4: ICoreWebView2_4 = webview.cast()?;
         webview4.add_DownloadStarting(
@@ -917,16 +918,17 @@ impl InnerWebView {
               return Ok(());
             };
 
+            let operation = args.DownloadOperation()?;
             let uri = {
               let mut uri = PWSTR::null();
-              args.DownloadOperation()?.Uri(&mut uri)?;
+              operation.Uri(&mut uri)?;
               take_pwstr(uri)
             };
 
             if let Some(download_completed_handler) = &download_completed_handler {
               let download_completed_handler = download_completed_handler.clone();
 
-              args.DownloadOperation()?.add_StateChanged(
+              operation.add_StateChanged(
                 &StateChangedEventHandler::create(Box::new(move |download_operation, _| {
                   let Some(download_operation) = download_operation else {
                     return Ok(());
@@ -970,10 +972,40 @@ impl InnerWebView {
               };
 
               if download_started_handler(uri, &mut path) {
+                let receipt = monitor.as_ref().map(|observe| {
+                  let cancel = operation.clone();
+                  crate::DownloadReceipt(Some(observe(
+                    path.clone(),
+                    Box::new(move || { let _ = cancel.Cancel(); }),
+                  )))
+                });
                 let simplified = dunce::simplified(&path);
                 let path = HSTRING::from(simplified);
-                args.SetResultFilePath(&path)?;
-                args.SetHandled(true)?;
+                if let Err(error) = args.SetResultFilePath(&path).and_then(|_| args.SetHandled(true)) {
+                  args.SetCancel(true)?;
+                  return Err(error);
+                }
+                if receipt.is_some() {
+                  let active = Cell::new(receipt);
+                  let result = operation.add_StateChanged(
+                    &StateChangedEventHandler::create(Box::new(move |download, _| {
+                      let Some(download) = download else { return Ok(()) };
+                      let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+                      download.State(&mut state)?;
+                      if state != COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+                        if let Some(done) = active.take() {
+                          done.finish(state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED);
+                        }
+                      }
+                      Ok(())
+                    })),
+                    &mut EventRegistrationToken::default(),
+                  );
+                  if result.is_err() {
+                    args.SetCancel(true)?;
+                  }
+                  result?;
+                }
               } else {
                 args.SetCancel(true)?;
               }

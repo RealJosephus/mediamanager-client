@@ -120,6 +120,7 @@ pub trait WebContextExt {
     owner: &WebView,
     download_started_callback: Option<Box<dyn FnMut(String, &mut PathBuf) -> bool>>,
     download_completed_callback: Option<Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>>,
+    monitor: Option<crate::DownloadMonitor>,
   );
 }
 
@@ -308,6 +309,7 @@ impl WebContextExt for super::WebContext {
     owner: &WebView,
     download_started_handler: Option<Box<dyn FnMut(String, &mut PathBuf) -> bool>>,
     download_completed_handler: Option<Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>>,
+    monitor: Option<crate::DownloadMonitor>,
   ) {
     let context = &self.os.context;
 
@@ -323,6 +325,8 @@ impl WebContextExt for super::WebContext {
       // Failure belongs to this download, not every download in the context.
       let failed = Rc::new(RefCell::new(false));
       let download_started_handler = download_started_handler.clone();
+      let monitor = monitor.clone();
+      let failure = failed.clone();
       download.connect_decide_destination(move |download, suggested_filename| {
         if let Some(uri) = download.request().and_then(|req| req.uri()) {
           let uri = uri.to_string();
@@ -360,6 +364,19 @@ impl WebContextExt for super::WebContext {
             }
 
             if download_started_handler(uri, &mut download_destination) {
+              if let Some(monitor) = &monitor {
+                let cancel = download.clone();
+                let receipt = std::cell::Cell::new(Some(crate::DownloadReceipt(Some(monitor(
+                  download_destination.clone(),
+                  Box::new(move || cancel.cancel()),
+                )))));
+                let failure = failure.clone();
+                download.connect_finished(move |_| {
+                  if let Some(receipt) = receipt.take() {
+                    receipt.finish(!*failure.borrow());
+                  }
+                });
+              }
               download.set_destination(&download_destination.to_string_lossy());
             } else {
               download.cancel();

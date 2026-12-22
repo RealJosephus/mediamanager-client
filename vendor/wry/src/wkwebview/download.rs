@@ -1,6 +1,6 @@
 use std::{env::current_dir, ptr::null_mut};
 
-use objc2::{DeclaredClass, rc::Retained, runtime::ProtocolObject};
+use objc2::{DeclaredClass, Message, rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::{NSData, NSError, NSString, NSURL, NSURLResponse};
 use objc2_web_kit::{WKDownload, WKNavigationAction, WKNavigationResponse};
 
@@ -51,8 +51,10 @@ pub(crate) fn download_policy(
   completion_handler: &block2::Block<dyn Fn(*const NSURL)>,
 ) {
   unsafe {
-    let request = download.originalRequest().unwrap();
-    let url = request.URL().unwrap().absoluteString().unwrap();
+    let Some(url) = download.originalRequest().and_then(|r| r.URL()).and_then(|u| u.absoluteString()) else {
+      (*completion_handler).call((null_mut(),));
+      return;
+    };
     let suggested_filename = suggested_filename.to_string();
     let mut download_destination =
       dirs::download_dir().unwrap_or_else(|| current_dir().unwrap_or_default());
@@ -78,6 +80,18 @@ pub(crate) fn download_policy(
         true => {
           let path = NSString::from_str(&download_destination.display().to_string());
           let ns_url = NSURL::fileURLWithPath_isDirectory(&path, false);
+          if let Some(monitor) = &this.ivars().monitor {
+            let cancel = download.retain();
+            // WKDownload holds a weak delegate. The owner keeps it alive
+            // while the transfer is running, even after the tab is closed.
+            let delegate = this.retain();
+            let done = monitor(download_destination, Box::new(move || {
+              let _delegate = delegate;
+              cancel.cancel(None);
+            }));
+            let id = std::ptr::from_ref(download) as usize;
+            this.ivars().active.borrow_mut().insert(id, crate::DownloadReceipt(Some(done)));
+          }
           (*completion_handler).call((Retained::as_ptr(&ns_url),))
         }
         false => (*completion_handler).call((null_mut(),)),
@@ -90,33 +104,31 @@ pub(crate) fn download_policy(
   }
 }
 
-pub(crate) fn download_did_finish(this: &WryDownloadDelegate, download: &WKDownload) {
+fn complete(this: &WryDownloadDelegate, download: &WKDownload, success: bool) {
   unsafe {
-    let original_request = download.originalRequest().unwrap();
-    let url = original_request.URL().unwrap().absoluteString().unwrap();
+    let _delegate = this.retain();
     if let Some(completed_fn) = this.ivars().completed.clone() {
-      completed_fn(url.to_string(), None, true);
+      if let Some(url) = download.originalRequest().and_then(|r| r.URL()).and_then(|u| u.absoluteString()) {
+        completed_fn(url.to_string(), None, success);
+      }
+    }
+    let id = std::ptr::from_ref(download) as usize;
+    let receipt = this.ivars().active.borrow_mut().remove(&id);
+    if let Some(receipt) = receipt {
+      receipt.finish(success);
     }
   }
+}
+
+pub(crate) fn download_did_finish(this: &WryDownloadDelegate, download: &WKDownload) {
+  complete(this, download, true);
 }
 
 pub(crate) fn download_did_fail(
   this: &WryDownloadDelegate,
   download: &WKDownload,
-  error: &NSError,
-  _resume_data: &NSData,
+  _error: &NSError,
+  _resume_data: Option<&NSData>,
 ) {
-  unsafe {
-    #[cfg(debug_assertions)]
-    {
-      let description = error.localizedDescription().to_string();
-      eprintln!("Download failed with error: {description}");
-    }
-
-    let original_request = download.originalRequest().unwrap();
-    let url = original_request.URL().unwrap().absoluteString().unwrap();
-    if let Some(completed_fn) = this.ivars().completed.clone() {
-      completed_fn(url.to_string(), None, false);
-    }
-  }
+  complete(this, download, false);
 }

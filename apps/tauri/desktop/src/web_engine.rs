@@ -529,6 +529,9 @@ impl SystemWebViewBackend {
 
     fn reset(&mut self) {
         self.detach_viewport();
+        for (_, items) in self.transfers.drain() {
+            items.retire();
+        }
         #[cfg(target_os = "macos")]
         self.extensions.clear();
         self.tabs.clear();
@@ -536,7 +539,6 @@ impl SystemWebViewBackend {
         self.filters = filters::Bank::default();
         self.maintenance = None;
         self.partitions.clear();
-        self.transfers.clear();
         self.scope = None;
     }
 
@@ -1060,6 +1062,9 @@ impl SystemWebViewBackend {
     }
 
     fn discard(&mut self, id: &str) {
+        if let Some(items) = self.transfers.remove(id) {
+            items.retire();
+        }
         #[cfg(target_os = "macos")]
         self.extensions.remove(id);
         self.rules.remove(id);
@@ -1073,7 +1078,6 @@ impl SystemWebViewBackend {
         }
         self.tabs.retain(|_, t| t.profile != id);
         self.partitions.remove(id);
-        self.transfers.remove(id);
         if self
             .visible
             .as_ref()
@@ -1415,6 +1419,9 @@ impl SystemWebViewBackend {
                             .map_err(error)?
                             .cast::<ICoreWebView2_13>()
                             .map_err(error)?;
+                        if let Some(items) = self.transfers.get(&profile_id) {
+                            items.retire();
+                        }
                         web.Profile()
                             .map_err(error)?
                             .cast::<ICoreWebView2Profile8>()

@@ -535,6 +535,31 @@ pub struct NewWindowFeatures {
 /// An id for a webview
 pub type WebViewId<'a> = &'a str;
 
+// An accepted transfer has its own lifecycle, independent of the request
+// address. A delegated operation may outlive the initiating view.
+type DownloadMonitor = Rc<dyn Fn(PathBuf, Box<dyn FnOnce()>) -> Box<dyn FnOnce(bool)>>;
+
+#[cfg(not(target_os = "android"))]
+struct DownloadReceipt(Option<Box<dyn FnOnce(bool)>>);
+
+#[cfg(not(target_os = "android"))]
+impl DownloadReceipt {
+  fn finish(mut self, success: bool) {
+    if let Some(done) = self.0.take() {
+      done(success);
+    }
+  }
+}
+
+#[cfg(not(target_os = "android"))]
+impl Drop for DownloadReceipt {
+  fn drop(&mut self) {
+    if let Some(done) = self.0.take() {
+      done(false);
+    }
+  }
+}
+
 // WebViewAttributes is not stable enough to be pub.
 struct WebViewAttributes<'a> {
   /// An id that will be passed when this webview makes requests in certain callbacks.
@@ -695,6 +720,7 @@ struct WebViewAttributes<'a> {
   /// - **macOS**: The second parameter indicating the path the file was saved to, is always empty,
   ///   due to API limitations.
   pub download_completed_handler: Option<Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>>,
+  download_monitor: Option<DownloadMonitor>,
 
   /// A new window request handler to decide if incoming url is allowed to be opened.
   ///
@@ -868,6 +894,7 @@ impl Default for WebViewAttributes<'_> {
       navigation_handler: None,
       download_started_handler: Some(Box::new(|_, _| true)),
       download_completed_handler: None,
+      download_monitor: None,
       new_window_req_handler: None,
       clipboard: false,
       #[cfg(debug_assertions)]
@@ -1396,6 +1423,17 @@ impl<'a> WebViewBuilder<'a> {
     download_completed_handler: impl Fn(String, Option<PathBuf>, bool) + 'static,
   ) -> Self {
     self.attrs.download_completed_handler = Some(Rc::new(download_completed_handler));
+    self
+  }
+
+  /// Observe each accepted desktop download by its chosen destination. The
+  /// observer takes a cancellation handle and returns a one-shot completion.
+  /// Rejected requests never receive a handle or a completion.
+  pub fn with_download_monitor(
+    mut self,
+    monitor: impl Fn(PathBuf, Box<dyn FnOnce()>) -> Box<dyn FnOnce(bool)> + 'static,
+  ) -> Self {
+    self.attrs.download_monitor = Some(Rc::new(monitor));
     self
   }
 

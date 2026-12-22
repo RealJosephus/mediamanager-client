@@ -3,7 +3,7 @@
 use super::{Reply, error, key_valid, permitted_url};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
@@ -50,7 +50,7 @@ fn safe_name(path: &Path) -> String {
         .unwrap_or("")
         .trim()
         .to_ascii_uppercase();
-    if name.is_empty() || name == "incoming.part" {
+    if name.is_empty() || name.eq_ignore_ascii_case("incoming.part") {
         "download".into()
     } else if matches!(stem.as_str(), "AUX" | "NUL" | "CON" | "PRN")
         || stem.starts_with("COM")
@@ -231,28 +231,69 @@ struct Item {
     playable_in_client: bool,
     readable_in_client: bool,
     #[serde(skip)]
-    request: String,
+    cancel: Option<Box<dyn FnOnce()>>,
     #[serde(skip)]
     path: PathBuf,
 }
 
+fn transfer_directory(path: &Path) -> Option<&Path> {
+    let dir = path.parent()?;
+    (path.file_name()? == "incoming.part"
+        && key_valid(dir.file_name()?.to_str()?)
+        && dir.symlink_metadata().ok()?.is_dir())
+    .then_some(dir)
+}
+
+fn discard_partial(path: &Path) {
+    if let Some(dir) = transfer_directory(path) {
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_dir(dir);
+    }
+}
+
+#[derive(Default)]
+struct Pool {
+    items: RefCell<HashMap<String, Item>>,
+    retired: Cell<bool>,
+}
+
+impl Pool {
+    fn retire(&self) {
+        self.retired.set(true);
+        // A native cancel can synchronously report failure. Detach all
+        // destinations before calling back into the engine.
+        let entries = self.items.take();
+        for item in entries
+            .into_values()
+            .filter(|item| item.status == "downloading")
+        {
+            if let Some(cancel) = item.cancel {
+                cancel();
+            }
+            discard_partial(&item.path);
+        }
+    }
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        self.retire();
+    }
+}
+
 #[derive(Clone, Default)]
-pub(super) struct Transfers(Rc<RefCell<HashMap<String, Item>>>);
+pub(super) struct Transfers(Rc<Pool>);
 
 impl Transfers {
     fn start(&self, root: &Path, profile: &str, request: String, path: &mut PathBuf) -> bool {
-        if !allowed(&request) {
+        if self.0.retired.get() || !allowed(&request) {
             return false;
         }
-        let mut items = self.0.borrow_mut();
-        // WKDownload completion supplies only the original URL. Do not mix two
-        // live transfers of the same request when one of them fails.
-        if items
-            .values()
-            .any(|i| i.status == "downloading" && i.request == request)
-        {
+        let Ok(mut url) = Url::parse(&request) else {
             return false;
-        }
+        };
+        url.set_query(None);
+        url.set_fragment(None);
         let id = Uuid::new_v4().simple().to_string();
         let dir = root.join(&id);
         if fs::create_dir_all(root).is_err() || fs::create_dir(&dir).is_err() {
@@ -260,13 +301,7 @@ impl Transfers {
         }
         let file_name = safe_name(path);
         *path = dir.join("incoming.part");
-        let mut url = match Url::parse(&request) {
-            Ok(u) => u,
-            Err(_) => return false,
-        };
-        url.set_query(None);
-        url.set_fragment(None);
-        items.insert(
+        self.0.items.borrow_mut().insert(
             id.clone(),
             Item {
                 id,
@@ -277,26 +312,59 @@ impl Transfers {
                 status: "downloading",
                 playable_in_client: false,
                 readable_in_client: false,
-                request,
+                cancel: None,
                 path: path.clone(),
             },
         );
         true
     }
 
-    fn finish(&self, request: &str, success: bool) {
-        let mut items = self.0.borrow_mut();
+    pub(super) fn retire(&self) {
+        self.0.retire();
+    }
+
+    fn monitor(&self, path: PathBuf, cancel: Box<dyn FnOnce()>) -> Box<dyn FnOnce(bool)> {
+        let mut items = self.0.items.borrow_mut();
         let Some(item) = items
             .values_mut()
-            .find(|i| i.request == request && i.status == "downloading")
+            .find(|i| i.path == path && i.status == "downloading" && i.cancel.is_none())
+        else {
+            drop(items);
+            cancel();
+            return Box::new(|_| {});
+        };
+        item.cancel = Some(cancel);
+        let owner = Rc::downgrade(&self.0);
+        Box::new(move |success| {
+            if let Some(pool) = owner.upgrade() {
+                Transfers(pool).finish(&path, success);
+            } else {
+                discard_partial(&path);
+            }
+        })
+    }
+
+    fn finish(&self, path: &Path, success: bool) {
+        if self.0.retired.get() {
+            discard_partial(path);
+            return;
+        }
+        let mut items = self.0.items.borrow_mut();
+        let Some(item) = items
+            .values_mut()
+            .find(|i| i.path == path && i.status == "downloading")
         else {
             return;
         };
+        let cancel = item.cancel.take();
         let final_path = item.path.with_file_name(&item.file_name);
-        let file = item.path.symlink_metadata().ok().filter(|m| m.is_file());
         if success
-            && let Some(file) = file
-            && !final_path.exists()
+            && transfer_directory(path).is_some()
+            && let Ok(file) = item.path.symlink_metadata()
+            && file.is_file()
+            && final_path
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
             && fs::rename(&item.path, &final_path).is_ok()
         {
             item.status = "completed";
@@ -305,12 +373,10 @@ impl Transfers {
             item.readable_in_client = readable(&final_path);
         } else {
             item.status = "failed";
-            let _ = fs::remove_file(&item.path);
-            if let Some(dir) = item.path.parent() {
-                let _ = fs::remove_dir(dir);
-            }
+            discard_partial(&item.path);
         }
-        item.request.clear();
+        drop(items);
+        drop(cancel);
     }
 
     pub(super) fn attach<'a>(
@@ -321,8 +387,8 @@ impl Transfers {
         events: Rc<RefCell<super::Events>>,
         rules: super::SiteRules,
     ) -> wry::WebViewBuilder<'a> {
-        let started = self.clone();
-        let done = self.clone();
+        let started = Rc::downgrade(&self.0);
+        let observer = started.clone();
         builder
             .with_download_started_handler(move |url, path| {
                 let state = events.borrow();
@@ -333,13 +399,22 @@ impl Transfers {
                 {
                     return false;
                 }
-                started.start(&root, &profile, url, path)
+                started
+                    .upgrade()
+                    .is_some_and(|pool| Transfers(pool).start(&root, &profile, url, path))
             })
-            .with_download_completed_handler(move |url, _, success| done.finish(&url, success))
+            .with_download_monitor(move |path, cancel| {
+                if let Some(pool) = observer.upgrade() {
+                    Transfers(pool).monitor(path, cancel)
+                } else {
+                    cancel();
+                    Box::new(|_| {})
+                }
+            })
     }
 
     pub(super) fn list(&self) -> Reply {
-        let mut items = self.0.borrow_mut();
+        let mut items = self.0.items.borrow_mut();
         for item in items.values_mut().filter(|i| i.status == "completed") {
             if item
                 .path
@@ -354,7 +429,10 @@ impl Transfers {
             }
         }
         for item in items.values_mut().filter(|i| i.status == "downloading") {
-            if let Ok(meta) = item.path.metadata() {
+            if transfer_directory(&item.path).is_some()
+                && let Ok(meta) = item.path.symlink_metadata()
+                && meta.is_file()
+            {
                 item.received_bytes = meta.len();
             }
         }
@@ -372,9 +450,9 @@ impl Transfers {
         use std::ffi::{CStr, CString, c_char, c_void};
         use wry::WebViewExtMacOS;
         struct Task {
-            owner: Transfers,
+            owner: std::rc::Weak<Pool>,
             rules: super::SiteRules,
-            address: String,
+            temporary: PathBuf,
         }
         // The WebKit delegate is confined to the main thread and relinquishes the box
         // exactly once on completion, rejection, or disposal of the owning viewport.
@@ -386,22 +464,28 @@ impl Transfers {
             let Ok(value) = unsafe { CStr::from_ptr(url) }.to_str() else {
                 return false;
             };
-            permitted_url(value).is_some() && task.rules.allows(value, |rule| rule.downloads)
+            task.owner.upgrade().is_some_and(|pool| !pool.retired.get())
+                && permitted_url(value).is_some()
+                && task.rules.allows(value, |rule| rule.downloads)
         }
         extern "C" fn done(context: *mut c_void, name: *const c_char, ok: bool) {
             let task = unsafe { Box::from_raw(context.cast::<Task>()) };
+            let Some(pool) = task.owner.upgrade() else {
+                discard_partial(&task.temporary);
+                return;
+            };
             if !name.is_null()
                 && let Ok(value) = unsafe { CStr::from_ptr(name) }.to_str()
             {
-                let mut entries = task.owner.0.borrow_mut();
+                let mut entries = pool.items.borrow_mut();
                 if let Some(item) = entries
                     .values_mut()
-                    .find(|i| i.request == task.address && i.status == "downloading")
+                    .find(|i| i.path == task.temporary && i.status == "downloading")
                 {
                     item.file_name = safe_name(Path::new(value));
                 }
             }
-            task.owner.finish(&task.address, ok);
+            Transfers(pool).finish(&task.temporary, ok);
         }
         unsafe extern "C" {
             fn mm_download_target(
@@ -420,9 +504,9 @@ impl Transfers {
         }
         let file = CString::new(path.to_string_lossy().as_bytes()).map_err(error)?;
         let context = Box::new(Task {
-            owner: self.clone(),
+            owner: Rc::downgrade(&self.0),
             rules: rules.clone(),
-            address: address.into(),
+            temporary: path,
         });
         let web = tab.view.webview();
         unsafe {
@@ -493,7 +577,7 @@ impl Transfers {
     }
 
     pub(super) fn forget(&self, id: &str) -> Result<(), String> {
-        let mut items = self.0.borrow_mut();
+        let mut items = self.0.items.borrow_mut();
         if items.get(id).is_some_and(|i| i.status == "downloading") {
             return Err("Download in progress".into());
         }
@@ -606,6 +690,90 @@ mod tests {
     }
 
     #[test]
+    fn identical_requests_finish_independently_and_retirement_cannot_publish_late_bytes() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let transfers = Transfers::default();
+        let request = "https://example.test/clip?session=hidden";
+        let begin = || {
+            let mut path = PathBuf::from("clip.mp4");
+            assert!(transfers.start(&root, "default", request.into(), &mut path));
+            path
+        };
+        let first = begin();
+        let second = begin();
+        assert_ne!(first, second);
+        let failed = transfers.monitor(
+            first.clone(),
+            Box::new(|| panic!("unexpected cancellation")),
+        );
+        let saved = transfers.monitor(
+            second.clone(),
+            Box::new(|| panic!("unexpected cancellation")),
+        );
+        fs::write(&first, [1]).unwrap();
+        fs::write(&second, [2, 3]).unwrap();
+        saved(true);
+        failed(false);
+        let committed = second.with_file_name("clip.mp4");
+        assert_eq!(fs::read(&committed).unwrap(), [2, 3]);
+        assert!(!first.parent().unwrap().exists());
+        let third = begin();
+        fs::write(&third, [4, 5]).unwrap();
+        let count = Rc::new(Cell::new(0));
+        let cancelled = count.clone();
+        let observer = transfers.clone();
+        let done = transfers.monitor(
+            third.clone(),
+            Box::new(move || {
+                assert_eq!(observer.list().unwrap(), serde_json::json!([]));
+                cancelled.set(cancelled.get() + 1);
+            }),
+        );
+        transfers.retire();
+        transfers.retire();
+        assert_eq!(count.get(), 1);
+        assert!(!transfers.start(&root, "default", request.into(), &mut PathBuf::default()));
+        assert!(!third.parent().unwrap().exists());
+        // A platform operation that already held the destination may still finish.
+        fs::create_dir(third.parent().unwrap()).unwrap();
+        fs::write(&third, [4, 5, 6]).unwrap();
+        done(true);
+        assert!(!third.parent().unwrap().exists());
+        assert_eq!(fs::read(&committed).unwrap(), [2, 3]);
+        fs::remove_file(committed).unwrap();
+        fs::remove_dir(second.parent().unwrap()).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn dropping_the_last_owner_cancels_once_even_with_a_reentrant_native_callback() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let transfers = Transfers::default();
+        let mut path = PathBuf::from("Incoming.Part");
+        assert!(transfers.start(
+            &root,
+            "default",
+            "https://example.test/file".into(),
+            &mut path
+        ));
+        assert_eq!(transfers.list().unwrap()[0]["fileName"], "download");
+        fs::write(&path, [1]).unwrap();
+        let callback = Rc::new(Cell::new(None::<Box<dyn FnOnce(bool)>>));
+        let report = callback.clone();
+        let done = transfers.monitor(
+            path.clone(),
+            Box::new(move || {
+                report.take().unwrap()(false);
+            }),
+        );
+        callback.set(Some(done));
+        drop(transfers);
+        assert!(callback.take().is_none());
+        assert!(!path.parent().unwrap().exists());
+        fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
     fn commits_private_transfers_without_exporting_paths_or_request_credentials() {
         let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let transfers = Transfers::default();
@@ -622,7 +790,7 @@ mod tests {
             let id = list[0]["id"].as_str().unwrap();
             assert!(resolve(&root, id, true).is_err());
             assert_eq!(list[0]["receivedBytes"], 3);
-            transfers.finish(request, true);
+            transfers.monitor(path, Box::new(|| panic!("completed download cancelled")))(true);
             let final_path = resolve(&root, id, true).unwrap();
             assert_eq!(final_path.file_name().unwrap(), "clip.mp4");
             transfers.forget(id).unwrap();

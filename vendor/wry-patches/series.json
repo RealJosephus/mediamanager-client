@@ -16,7 +16,10 @@
     ],
     "03-transfer-owner.patch": [
       "src/webkitgtk/mod.rs",
-      "src/webkitgtk/web_context.rs"
+      "src/webkitgtk/web_context.rs",
+      "src/wkwebview/class/wry_download_delegate.rs",
+      "src/wkwebview/download.rs",
+      "src/wkwebview/mod.rs"
     ]
   }
 }

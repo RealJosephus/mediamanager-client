@@ -1,7 +1,7 @@
 diff --git a/src/webkitgtk/mod.rs b/src/webkitgtk/mod.rs
 --- a/src/webkitgtk/mod.rs
 +++ b/src/webkitgtk/mod.rs
-@@ -686,8 +686,9 @@
+@@ -686,10 +686,12 @@
      if attributes.download_started_handler.is_some()
        || attributes.download_completed_handler.is_some()
      {
@@ -9,12 +9,15 @@ diff --git a/src/webkitgtk/mod.rs b/src/webkitgtk/mod.rs
 +        webview,
          attributes.download_started_handler.take(),
          attributes.download_completed_handler.take(),
++        attributes.download_monitor.take(),
        )
      }
+   }
+ 
 diff --git a/src/webkitgtk/web_context.rs b/src/webkitgtk/web_context.rs
 --- a/src/webkitgtk/web_context.rs
 +++ b/src/webkitgtk/web_context.rs
-@@ -116,8 +116,9 @@
+@@ -116,10 +116,12 @@
    fn register_automation(&mut self, webview: WebView);
  
    fn register_download_handler(
@@ -22,9 +25,12 @@ diff --git a/src/webkitgtk/web_context.rs b/src/webkitgtk/web_context.rs
 +    owner: &WebView,
      download_started_callback: Option<Box<dyn FnMut(String, &mut PathBuf) -> bool>>,
      download_completed_callback: Option<Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>>,
++    monitor: Option<crate::DownloadMonitor>,
    );
  }
-@@ -303,16 +304,23 @@
+ 
+ impl WebContextExt for super::WebContext {
+@@ -303,19 +305,29 @@
    }
  
    fn register_download_handler(
@@ -32,6 +38,7 @@ diff --git a/src/webkitgtk/web_context.rs b/src/webkitgtk/web_context.rs
 +    owner: &WebView,
      download_started_handler: Option<Box<dyn FnMut(String, &mut PathBuf) -> bool>>,
      download_completed_handler: Option<Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>>,
++    monitor: Option<crate::DownloadMonitor>,
    ) {
      let context = &self.os.context;
  
@@ -47,4 +54,188 @@ diff --git a/src/webkitgtk/web_context.rs b/src/webkitgtk/web_context.rs
        // Failure belongs to this download, not every download in the context.
        let failed = Rc::new(RefCell::new(false));
        let download_started_handler = download_started_handler.clone();
++      let monitor = monitor.clone();
++      let failure = failed.clone();
        download.connect_decide_destination(move |download, suggested_filename| {
+         if let Some(uri) = download.request().and_then(|req| req.uri()) {
+           let uri = uri.to_string();
+ 
+@@ -351,8 +363,21 @@
+               counter += 1;
+             }
+ 
+             if download_started_handler(uri, &mut download_destination) {
++              if let Some(monitor) = &monitor {
++                let cancel = download.clone();
++                let receipt = std::cell::Cell::new(Some(crate::DownloadReceipt(Some(monitor(
++                  download_destination.clone(),
++                  Box::new(move || cancel.cancel()),
++                )))));
++                let failure = failure.clone();
++                download.connect_finished(move |_| {
++                  if let Some(receipt) = receipt.take() {
++                    receipt.finish(!*failure.borrow());
++                  }
++                });
++              }
+               download.set_destination(&download_destination.to_string_lossy());
+             } else {
+               download.cancel();
+             }
+diff --git a/src/wkwebview/class/wry_download_delegate.rs b/src/wkwebview/class/wry_download_delegate.rs
+--- a/src/wkwebview/class/wry_download_delegate.rs
++++ b/src/wkwebview/class/wry_download_delegate.rs
+@@ -14,8 +14,10 @@
+ 
+ pub struct WryDownloadDelegateIvars {
+   pub started: Option<RefCell<Box<dyn FnMut(String, &mut PathBuf) -> bool + 'static>>>,
+   pub completed: Option<Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>>,
++  pub(crate) monitor: Option<crate::DownloadMonitor>,
++  pub(crate) active: RefCell<std::collections::HashMap<usize, crate::DownloadReceipt>>,
+ }
+ 
+ define_class!(
+   #[unsafe(super(NSObject))]
+@@ -42,9 +44,9 @@
+       download_did_finish(self, download);
+     }
+ 
+     #[unsafe(method(download:didFailWithError:resumeData:))]
+-    fn download_did_fail(&self, download: &WKDownload, error: &NSError, resume_data: &NSData) {
++    fn download_did_fail(&self, download: &WKDownload, error: &NSError, resume_data: Option<&NSData>) {
+       download_did_fail(self, download, error, resume_data);
+     }
+   }
+ );
+@@ -52,15 +54,18 @@
+ impl WryDownloadDelegate {
+   pub fn new(
+     download_started_handler: Option<Box<dyn FnMut(String, &mut PathBuf) -> bool + 'static>>,
+     download_completed_handler: Option<Rc<dyn Fn(String, Option<PathBuf>, bool) + 'static>>,
++    monitor: Option<crate::DownloadMonitor>,
+     mtm: MainThreadMarker,
+   ) -> Retained<Self> {
+     let delegate = mtm
+       .alloc::<WryDownloadDelegate>()
+       .set_ivars(WryDownloadDelegateIvars {
+         started: download_started_handler.map(|handler| RefCell::new(handler)),
+         completed: download_completed_handler,
++        monitor,
++        active: RefCell::default(),
+       });
+ 
+     unsafe { msg_send![super(delegate), init] }
+   }
+diff --git a/src/wkwebview/download.rs b/src/wkwebview/download.rs
+--- a/src/wkwebview/download.rs
++++ b/src/wkwebview/download.rs
+@@ -1,7 +1,7 @@
+ use std::{env::current_dir, ptr::null_mut};
+ 
+-use objc2::{DeclaredClass, rc::Retained, runtime::ProtocolObject};
++use objc2::{DeclaredClass, Message, rc::Retained, runtime::ProtocolObject};
+ use objc2_foundation::{NSData, NSError, NSString, NSURL, NSURLResponse};
+ use objc2_web_kit::{WKDownload, WKNavigationAction, WKNavigationResponse};
+ 
+ #[cfg(target_os = "ios")]
+@@ -50,10 +50,12 @@
+   suggested_filename: &NSString,
+   completion_handler: &block2::Block<dyn Fn(*const NSURL)>,
+ ) {
+   unsafe {
+-    let request = download.originalRequest().unwrap();
+-    let url = request.URL().unwrap().absoluteString().unwrap();
++    let Some(url) = download.originalRequest().and_then(|r| r.URL()).and_then(|u| u.absoluteString()) else {
++      (*completion_handler).call((null_mut(),));
++      return;
++    };
+     let suggested_filename = suggested_filename.to_string();
+     let mut download_destination =
+       dirs::download_dir().unwrap_or_else(|| current_dir().unwrap_or_default());
+ 
+@@ -77,8 +79,20 @@
+       match started_fn(url.to_string(), &mut download_destination) {
+         true => {
+           let path = NSString::from_str(&download_destination.display().to_string());
+           let ns_url = NSURL::fileURLWithPath_isDirectory(&path, false);
++          if let Some(monitor) = &this.ivars().monitor {
++            let cancel = download.retain();
++            // WKDownload holds a weak delegate. The owner keeps it alive
++            // while the transfer is running, even after the tab is closed.
++            let delegate = this.retain();
++            let done = monitor(download_destination, Box::new(move || {
++              let _delegate = delegate;
++              cancel.cancel(None);
++            }));
++            let id = std::ptr::from_ref(download) as usize;
++            this.ivars().active.borrow_mut().insert(id, crate::DownloadReceipt(Some(done)));
++          }
+           (*completion_handler).call((Retained::as_ptr(&ns_url),))
+         }
+         false => (*completion_handler).call((null_mut(),)),
+       };
+@@ -89,34 +103,32 @@
+     }
+   }
+ }
+ 
+-pub(crate) fn download_did_finish(this: &WryDownloadDelegate, download: &WKDownload) {
++fn complete(this: &WryDownloadDelegate, download: &WKDownload, success: bool) {
+   unsafe {
+-    let original_request = download.originalRequest().unwrap();
+-    let url = original_request.URL().unwrap().absoluteString().unwrap();
++    let _delegate = this.retain();
+     if let Some(completed_fn) = this.ivars().completed.clone() {
+-      completed_fn(url.to_string(), None, true);
++      if let Some(url) = download.originalRequest().and_then(|r| r.URL()).and_then(|u| u.absoluteString()) {
++        completed_fn(url.to_string(), None, success);
++      }
++    }
++    let id = std::ptr::from_ref(download) as usize;
++    let receipt = this.ivars().active.borrow_mut().remove(&id);
++    if let Some(receipt) = receipt {
++      receipt.finish(success);
+     }
+   }
++}
++
++pub(crate) fn download_did_finish(this: &WryDownloadDelegate, download: &WKDownload) {
++  complete(this, download, true);
+ }
+ 
+ pub(crate) fn download_did_fail(
+   this: &WryDownloadDelegate,
+   download: &WKDownload,
+-  error: &NSError,
+-  _resume_data: &NSData,
++  _error: &NSError,
++  _resume_data: Option<&NSData>,
+ ) {
+-  unsafe {
+-    #[cfg(debug_assertions)]
+-    {
+-      let description = error.localizedDescription().to_string();
+-      eprintln!("Download failed with error: {description}");
+-    }
+-
+-    let original_request = download.originalRequest().unwrap();
+-    let url = original_request.URL().unwrap().absoluteString().unwrap();
+-    if let Some(completed_fn) = this.ivars().completed.clone() {
+-      completed_fn(url.to_string(), None, false);
+-    }
+-  }
++  complete(this, download, false);
+ }
+diff --git a/src/wkwebview/mod.rs b/src/wkwebview/mod.rs
+--- a/src/wkwebview/mod.rs
++++ b/src/wkwebview/mod.rs
+@@ -657,8 +657,9 @@
+       {
+         let delegate = WryDownloadDelegate::new(
+           attributes.download_started_handler,
+           attributes.download_completed_handler,
++          attributes.download_monitor,
+           mtm,
+         );
+         Some(delegate)
+       } else {
