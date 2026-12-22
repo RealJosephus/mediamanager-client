@@ -67,6 +67,57 @@ test('native prefetch follows queue occurrences, retracts removed streams and ha
   assert.deepEqual(events, [['reserve', b.slotId], ['stop', b.slotId], ['reserve', c.slotId], ['promote', c.key]]);
 });
 
+test('a queued prefetch cannot submit a retired URL after an earlier decoder call returns', async () => {
+  for (const change of ['remove', 'sleep', 'replace', 'close', 'reject']) {
+    const active = { key: 1, track, slotId: 'owner' }, candidate = { key: 2, track, slotId: 'guest' };
+    const third = { key: 3, track, slotId: 'owner' };
+    let sleeping = false, notify = () => {}, reservations = 0;
+    const state = { entries: [active, candidate, third], current: active.key, attached: true, ready: true,
+      storageError: false, retryingStorage: false, position: 0 };
+    const pending = Promise.withResolvers<void>(), writes: Array<[number, string]> = [], stops: string[] = [];
+    const open = createMusicSessions({
+      async prepareTrack() {
+        const id = 'reservation-' + ++reservations;
+        return { ...prepared, id, url: 'https://example.test/' + id };
+      },
+      async update(id, event) { assert.equal(event, 'stop'); stops.push(id); },
+    }, musicProfiles);
+    const queue = musicSuccessor(active, {
+      snapshot: () => ({ ...state, sleep: sleeping ? { preset: 'track' as const } : undefined }),
+      subscribe(listener) { notify = listener; return () => {}; },
+    }, item => open(item, () => assert.fail('Unexpected end'), assert.fail, 0, undefined, true),
+    session => { void session.stop(); }, () => assert.fail('Unexpected promotion'), assert.fail);
+    const write = async (id: number, url: string) => {
+      writes.push([id, url]);
+      if (writes.length === 1) await pending.promise;
+      if (url && change === 'reject') throw Error('Lost bridge acknowledgement');
+    };
+    const clock = { trackRevision: 11, paused: false, ended: false, time: 1, duration: 4 };
+    assert.equal(queue.advance(clock, write), false);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reservations, 1);
+    if (change === 'remove') state.entries = [active, third];
+    if (change === 'sleep') sleeping = true;
+    if (change === 'replace') queue.advance({ ...clock, trackRevision: 12 }, write);
+    if (change === 'close') queue.close();
+    notify();
+    pending.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    notify();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(stops, ['reservation-1'], change);
+    const initial: [number, string] = [11, ''];
+    const replacement = 'https://example.test/reservation-2';
+    assert.deepEqual(writes, change === 'replace' ? [initial, [12, ''], [12, replacement]]
+      : change === 'remove' ? [initial, [11, replacement]]
+      : change === 'reject' ? [initial, [11, 'https://example.test/reservation-1'], [11, '']]
+      : [initial], change);
+    queue.close();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(stops.length, reservations);
+  }
+});
+
 test('disc order is numeric and queue transitions address the particular occurrence of a song', () => {
   const album = [
     { ...track, id: 'd2t1', discNumber: 2, trackNumber: 1 }, { ...track, id: 'd1t10', trackNumber: 10 },

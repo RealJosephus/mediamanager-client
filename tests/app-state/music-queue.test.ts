@@ -26,6 +26,9 @@ test('spoken resumes rewind once and exact chapter selections survive suspension
   assert.equal(next.resumePosition(), 410);
   next.suspend();
   next.seekWhileSuspended(360);
+  assert.equal(saved.entries[0]?.exactCue, true);
+  assert.equal(saved.entries[0]?.track.position, 360);
+  assert.ok(!('exactCue' in saved));
   const restored = createMusicQueue(storage);
   await restored.restore();
   restored.select(1);
@@ -175,7 +178,8 @@ test('queue edits and account removal preserve a live decoder; suspend and resto
 });
 
 test('duplicate occurrences keep independent editions through suspension, edits and a cold launch', async () => {
-  let saved: SavedMusicQueue = { entries: collection, position: 0, current: 1, mediaSourceId: 'original' };
+  let saved: SavedMusicQueue = { entries: collection.map(row => row.key === 1 ? { ...row, mediaSourceId: 'original' } : row),
+    position: 0, current: 1 };
   const storage = { async loadMusicQueue() { return readMusicQueue(saved, () => true); },
     async saveMusicQueue(value: SavedMusicQueue) { saved = structuredClone(value); } };
   const queue = createMusicQueue(storage);
@@ -188,6 +192,10 @@ test('duplicate occurrences keep independent editions through suspension, edits 
   queue.bindEdition(3, 'remaster');
   assert.equal(queue.snapshot().entries[2], current);
   assert.equal(saved.entries[2]?.mediaSourceId, 'remaster');
+  assert.ok(!('mediaSourceId' in saved));
+  const conflicting = readMusicQueue({ ...saved, mediaSourceId: 'studio' }, () => true);
+  assert.equal(conflicting.entries[2]?.mediaSourceId, 'remaster');
+  assert.ok(!('mediaSourceId' in conflicting));
   queue.select(2);
   queue.bindEdition(2, 'guest-mix');
   queue.step(2, -1);

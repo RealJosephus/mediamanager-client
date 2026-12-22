@@ -147,9 +147,18 @@ export function musicSuccessor(entry: QueuedTrack, queue: Pick<QueueControls, 's
   let requested: QueuedTrack | undefined, waiting: TrackSession | undefined;
   let prepared: PreparedTrack | undefined;
   let chain = Promise.resolve();
-  function send(id: number, url: string, gainDb = 0, upcoming?: QueuedTrack, sourcePluginId?: string) {
+  function send(id: number, gainDb: number, track?: PreparedTrack) {
     const enqueue = write!;
-    const operation = chain.then(() => enqueue(id, url, gainDb, upcoming, sourcePluginId));
+    const operation = chain.then(() => {
+      if (id !== revision) return;
+      if (!track) return enqueue(id, '', gainDb);
+      // Another bridge command may have held this write while the account,
+      // occurrence, sleep timer or decoder changed. Do not hand a retired
+      // address to the decoder, even briefly before the next withdrawal.
+      if (closed || waiting !== track.session || following() !== track.entry) return;
+      prepared = track;
+      return enqueue(id, track.stream.url, gainDb, track.entry, track.stream.sourcePluginId);
+    });
     chain = operation.catch(() => undefined);
     return operation;
   }
@@ -162,13 +171,14 @@ export function musicSuccessor(entry: QueuedTrack, queue: Pick<QueueControls, 's
     return next?.track.isAudiobook && next.track.position > 0 ? undefined : next;
   }
   function cancel(withdraw: boolean) {
-    const session = waiting;
+    const session = waiting, issued = prepared;
     requested = undefined;
     waiting = undefined;
     prepared = undefined;
     if (!session) return;
-    if (withdraw && revision && write) {
-      void send(revision, '').catch(() => { if (!closed) fail(); });
+    if (withdraw && issued && revision && write) {
+      const id = revision;
+      void send(id, 0).catch(() => { if (!closed && revision === id) fail(); });
     }
     release(session);
   }
@@ -184,14 +194,14 @@ export function musicSuccessor(entry: QueuedTrack, queue: Pick<QueueControls, 's
     void session.ready.then(async stream => {
       if (closed || waiting !== session || !stream) return;
       if (!queueable(stream) || stream.timelineStartMs) throw Error('unsupported');
-      prepared = { entry: next, session, stream };
-      await send(id, stream.url, musicGainDb(next.track), next, stream.sourcePluginId);
+      await send(id, musicGainDb(next.track), { entry: next, session, stream });
     }).catch(() => {
       // An unsupported source or a rejected prefetch retains ordinary end-of-track negotiation.
       if (waiting === session) {
-        waiting = undefined;
-        prepared = undefined;
-        release(session);
+        // A bridge can reject after the player accepted the entry. Withdraw
+        // it and avoid retrying the same reservation on unrelated edits.
+        cancel(true);
+        requested = next;
       }
     });
   }
@@ -215,7 +225,7 @@ export function musicSuccessor(entry: QueuedTrack, queue: Pick<QueueControls, 's
         revision = clock.trackRevision;
         write = enqueue;
         // Enter music mode even for a one-song queue, including ReplayGain peak protection.
-        void send(revision, '', musicGainDb(entry.track)).catch(() => undefined);
+        void send(revision, musicGainDb(entry.track)).catch(() => undefined);
         reconcile();
       }
       return false;
