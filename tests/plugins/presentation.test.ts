@@ -589,7 +589,7 @@ for (const version of ['10.9.11', '10.10.0', '10.10.1']) test('Jellyfin ' + vers
 test('playlist settings preserve unlisted grants and never clear hidden or repeated media', async () => {
   const hidden = { UserId: song, CanEdit: false }, other = { UserId: b, CanEdit: true };
   const path = 'Playlists/' + set, profile = 'Users/' + user;
-  let grants = [hidden, other], published = false, name = 'Saturday', token = '"one"';
+  let grants = [hidden, other, hidden, { ...other, CanEdit: false }], published = false, name = 'Saturday', token = '"one"';
   let reject = false, lost = false, owner = true, writable = true, conflict = false;
   const writes: Row[] = [];
   const { session, calls } = await fixture(mediaManager, {
@@ -631,7 +631,7 @@ test('playlist settings preserve unlisted grants and never clear hidden or repea
   assert.equal(writes.length, 0);
   const changed = await session.savePlaylistSettings!(revision, { expected: first, public: true, name: '  Encore  ',
     permissions: [{ id: b, access: 'none' }, { id: a, access: 'edit' }] });
-  assert.deepEqual(writes, [{ Name: 'Encore', IsPublic: true, Users: [hidden, { UserId: a, CanEdit: true }] }]);
+  assert.deepEqual(writes, [{ Name: 'Encore', IsPublic: true, Users: [hidden, hidden, { UserId: a, CanEdit: true }] }]);
   assert.equal(changed.revision, '"1"');
   assert.equal(changed.title, 'Encore');
   assert.equal(changed.public, true);

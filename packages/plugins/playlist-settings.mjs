@@ -8,7 +8,7 @@ import { checkedId, key, record, validId } from './presentation-cards.mjs';
 /** @typedef {'members' | 'document' | 'conditional'} SettingsMode */
 /** @typedef {Record<string, any>} Row */
 /** @typedef {{UserId: string; CanEdit: boolean}} Share */
-/** @typedef {{settings: Settings; shares?: Map<string, Share>}} Snapshot */
+/** @typedef {{settings: Settings; shares?: Share[]}} Snapshot */
 
 /** @param {unknown} value */
 function identity(value) { return checkedId(key(checkedId(value))); }
@@ -16,33 +16,31 @@ function identity(value) { return checkedId(key(checkedId(value))); }
 /** @param {unknown} value */
 function shares(value) {
   if (!Array.isArray(value)) throw new Error('response');
-  /** @type {Map<string, Share>} */
-  const result = new Map();
-  for (const raw of value) {
+  return value.map(raw => {
     const { UserId, CanEdit } = record(raw);
-    const id = identity(UserId);
-    if (result.has(id) || typeof CanEdit !== 'boolean') throw new Error('response');
-    result.set(id, { UserId, CanEdit });
-  }
-  return result;
+    if (typeof CanEdit !== 'boolean') throw new Error('response');
+    return { UserId: checkedId(UserId), CanEdit };
+  });
 }
 
-/** @param {Map<string, Share>} a @param {Map<string, Share>} b */
+/** @param {Share[]} a @param {Share[]} b */
 function sameShares(a, b) {
-  if (a.size !== b.size) return false;
-  for (const [id, grant] of a) if (b.get(id)?.CanEdit !== grant.CanEdit) return false;
-  return true;
+  return a.length === b.length && a.every((grant, index) => {
+    const other = b[index];
+    return other && identity(grant.UserId) === identity(other.UserId) && grant.CanEdit === other.CanEdit;
+  });
 }
 
-/** @param {unknown} directory @param {Map<string, Share>} grants @param {string} self @param {boolean} admin */
+/** @param {unknown} directory @param {Share[]} grants @param {string} self @param {boolean} admin */
 function recipients(directory, grants, self, admin) {
   if (!Array.isArray(directory)) throw new Error('response');
   /** @type {Map<string, Recipient>} */
   const result = new Map();
   // Hidden, disabled or deleted recipients must never disappear as a side
   // effect of saving another grant. Keep them unnamed and revocable.
-  for (const [id, grant] of grants) {
-    if (id !== self) result.set(id, { id, access: grant.CanEdit ? 'edit' : 'read' });
+  for (const grant of grants) {
+    const id = identity(grant.UserId);
+    if (id !== self && result.get(id)?.access !== 'edit') result.set(id, { id, access: grant.CanEdit ? 'edit' : 'read' });
   }
   const seen = new Set();
   for (const raw of directory) {
@@ -116,22 +114,30 @@ export function settingsUpdate(snapshot, change, mode) {
     if (settings.public === undefined || typeof change.public !== 'boolean') throw new Error('forbidden');
     if (change.public !== settings.public) body.IsPublic = change.public;
   }
-  const after = new Map(snapshot.shares);
+  let after = snapshot.shares ?? [];
   if (change.permissions !== undefined) {
     if (!Array.isArray(change.permissions) || !snapshot.shares || !settings.recipients) throw new Error('forbidden');
     const known = new Map(settings.recipients.map(person => [person.id, person]));
+    const replace = new Set();
+    /** @type {Share[]} */
+    const additions = [];
     for (const { id, access } of change.permissions) {
       const current = known.get(id);
       if (!current || !['none', 'read', 'edit'].includes(access)) throw new Error('forbidden');
       known.delete(id);
       if (current.access === access) continue;
-      if (access === 'none') after.delete(id);
-      else {
+      replace.add(id);
+      if (access !== 'none') {
         if (!current.name) throw new Error('forbidden');
-        after.set(id, { UserId: after.get(id)?.UserId ?? id, CanEdit: access === 'edit' });
+        additions.push({ UserId: current.id, CanEdit: access === 'edit' });
       }
     }
-    if (!sameShares(snapshot.shares, after)) body.Users = [...after.values()];
+    // Native playlists may contain multiple grants for one account. Preserve
+    // every untouched entry in order. A revocation must remove all copies.
+    if (replace.size) {
+      after = snapshot.shares.filter(row => !replace.has(identity(row.UserId))).concat(additions);
+      body.Users = after;
+    }
   }
   if (!Object.keys(body).length) throw new Error('response');
   return {
