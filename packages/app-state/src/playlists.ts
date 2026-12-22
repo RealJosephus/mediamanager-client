@@ -166,7 +166,17 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
         await load(0, target);
       }
     } catch (reason) {
-      if (serial === generation.current) fail(reason instanceof Error && reason.message || 'request');
+      if (serial !== generation.current) return;
+      const error = reason instanceof Error && reason.message || 'request';
+      if (command.collection && change.type === 'create') {
+        // The server might have created the set even if its response or the
+        // initial links were lost. Return to the directory on a read-only retry.
+        navigation.changed(true);
+        setCreating(false);
+        show(undefined);
+        const denied = error === 'unauthorized' || error === 'forbidden';
+        fail(denied ? error : 'collection-unconfirmed');
+      } else fail(error);
     } finally { writing.current = false; save(false); }
   }
   function create() {
@@ -214,6 +224,7 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   const permissionError = !collection && (directory || list) ? 'catalog:playlistPermission' : 'library:forbidden';
   const retryPage = failed === 'more' && next != null;
   const error = !failed ? undefined : retryPage ? 'library:moreFailed' : failed === 'unauthorized' ? 'library:expired' : failed === 'forbidden' ? permissionError
+    : failed === 'collection-unconfirmed' ? 'catalog:collectionUnconfirmed'
     : failed === 'configuration-changed' ? collection ? 'catalog:collectionChanged' : 'catalog:listChanged' : 'library:requestError';
   function retry() {
     if (!disabled && failed) void load(retryPage ? next ?? 0 : 0, retryAt.current.index, retryAt.current.playlist, true);

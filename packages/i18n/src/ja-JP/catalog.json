@@ -192,6 +192,7 @@
   "removeFromCollection": "コレクションから削除",
   "confirmCollectionRemoval": "この項目をコレクションから削除しますか？ライブラリには残ります。",
   "collectionChanged": "コレクションが変更されました。更新してから編集してください。",
+  "collectionUnconfirmed": "新しいコレクションの内容を確認できませんでした。一覧を再読み込みして、作成されたかどうかを確認してください。",
   "emptyCollection": "このコレクションに表示できる項目はありません。",
   "noCollections": "コレクションはまだありません。",
   "savedList": "プレイリストを保存しました。",

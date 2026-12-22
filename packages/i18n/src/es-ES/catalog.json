@@ -192,6 +192,7 @@
   "removeFromCollection": "Quitar de la colección",
   "confirmCollectionRemoval": "¿Quieres quitar este elemento de la colección? Se conservará en la biblioteca.",
   "collectionChanged": "La colección ha cambiado. Actualízala antes de volver a editarla.",
+  "collectionUnconfirmed": "No se han podido confirmar los elementos de la nueva colección. Vuelve a cargar la lista para comprobar si se ha creado.",
   "emptyCollection": "No hay elementos visibles en esta colección.",
   "noCollections": "Aún no hay colecciones.",
   "savedList": "Lista guardada.",

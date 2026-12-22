@@ -328,7 +328,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
       const first = await film(title), second = await film(mkvTitle);
       // Observe the actual responses without delaying the next edit. Keep
       // identities, metadata, validators and signed URLs out of this trace.
-      const start = Date.now(), tags = new Map(), observations = [];
+      const start = Date.now(), tags = new Map(), observations = [], writes = [];
       let collection;
       function project(item) {
         if (item.Items) return { count: item.TotalRecordCount, first: item.Items.some(row => row.Id === first),
@@ -338,6 +338,11 @@ test('upstream source plays real media and persists per-account sessions', { tim
       }
       if (kind === 'jellyfin') observeCollection = (url, method, response) => {
         const path = url.pathname, elapsed = Date.now() - start;
+        if (method !== 'GET' && /\/Collections(?:\/[^/]+\/Items)?$/iu.test(path)) {
+          const member = url.searchParams.get('Ids');
+          writes.push([method, path.endsWith('/Collections') ? 'create' : 'links',
+            member === null ? 'none' : member === first ? 'first' : member === second ? 'second' : 'other']);
+        }
         if (!response.ok || response.status === 204) return;
         const create = path.endsWith('/Collections') && method === 'POST';
         if (!create && !url.searchParams.has('ParentId') && !/\/Items\/[a-f0-9-]+$/iu.test(path)) return;
@@ -348,6 +353,14 @@ test('upstream source plays real media and persists per-account sessions', { tim
       };
       try {
         await verifyCollections(account, kind, first, second);
+        if (kind === 'jellyfin') {
+          assert.deepEqual(writes, [
+            ['POST', 'create', 'none'],
+            ['POST', 'links', 'first'],
+            ['POST', 'links', 'second'],
+            ['DELETE', 'links', 'first'],
+          ]);
+        }
       } catch (error) {
         await Promise.all(observations);
         if (collection) {
@@ -369,6 +382,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
         throw error;
       } finally {
         observeCollection = undefined;
+        if (writes.length) scenario.diagnostic(JSON.stringify(writes));
         if (observations.length) scenario.diagnostic(JSON.stringify(await Promise.all(observations)));
       }
     });

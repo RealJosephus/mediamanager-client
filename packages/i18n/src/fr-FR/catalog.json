@@ -192,6 +192,7 @@
   "removeFromCollection": "Retirer de la collection",
   "confirmCollectionRemoval": "Retirer cet élément de la collection ? Il restera dans la médiathèque.",
   "collectionChanged": "La collection a changé. Actualisez-la avant de la modifier.",
+  "collectionUnconfirmed": "Impossible de confirmer le contenu de la nouvelle collection. Rechargez la liste pour vérifier si la collection a été créée.",
   "emptyCollection": "Aucun élément visible dans cette collection.",
   "noCollections": "Aucune collection pour le moment.",
   "savedList": "Liste de lecture enregistrée.",

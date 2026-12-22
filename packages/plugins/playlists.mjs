@@ -4,8 +4,11 @@ import { cardPage, checkedId, image, key, record, validId } from './presentation
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaylistContract & import('../plugin-sdk/src/index.ts').SourceCollectionContract} Contract */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceListMember} Member */
 /** @typedef {Record<string, any>} Row */
+/** @typedef {{name: string; locked: boolean}} InitialCollection */
 /** @typedef {(options: { accountItems: string; collection: string; present: string[]; absent?: string;
+ *  initial?: InitialCollection;
  *  get(path: string, signal: AbortSignal): Promise<Row>; signal?: AbortSignal }) => Promise<void>} ConfirmCollection */
+/** @typedef {{stageCreation(sources: Row[]): boolean; confirm: ConfirmCollection}} CollectionWrites */
 const limit = 40;
 
 /** @param {Row} policy */
@@ -51,11 +54,11 @@ function entryId(value) {
  * The item endpoint exposes only visible children. Read editable membership separately so hidden children
  * and duplicates outside the visible page cannot silently change the target of an edit.
  * @param {{ userId: string; variant: boolean; root: string | URL; request(path: string, init?: RequestInit): Promise<Response>;
- *   readAccount(signal?: AbortSignal): Promise<{ policy: Row }>; confirmCollection?: ConfirmCollection;
- *   check(revision: string): { map(row: Row): Member['card'] | undefined; policy: Row } }} api
+ *   readAccount(signal?: AbortSignal): Promise<{ policy: Row }>; collectionWrites?: CollectionWrites;
+ *   check(revision: string): { map(row: Row): Member['card'] | undefined; policy: Row; sources: Row[] } }} api
  * @returns {Contract}
  */
-export function playlistMethods({ userId, variant, root, request, check, readAccount, confirmCollection }) {
+export function playlistMethods({ userId, variant, root, request, check, readAccount, collectionWrites }) {
   const accountItems = 'Users/' + encodeURIComponent(id(userId)) + '/Items';
   const user = encodeURIComponent(userId);
   let writing = false;
@@ -246,12 +249,12 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   const editCollection = async (revision, change, signal) => {
     if (writing) throw new Error('configuration-changed');
     writing = true;
-    /** @param {string} collection @param {string[]} present @param {string} [absent] */
-    async function confirm(collection, present, absent) {
+    /** @param {string} collection @param {string[]} present @param {string} [absent] @param {InitialCollection} [initial] */
+    async function confirm(collection, present, absent, initial) {
       check(revision);
       if (signal?.aborted) throw Error('forbidden');
-      if (confirmCollection) {
-        await confirmCollection({ accountItems, collection, present, absent, signal,
+      if (collectionWrites) {
+        await collectionWrites.confirm({ accountItems, collection, present, absent, signal, initial,
           async get(path, lifetime) {
             check(revision);
             const result = await get(path, lifetime);
@@ -282,10 +285,17 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       const ids = change.itemIds.map(id);
       if (new Set(ids.map(key)).size !== ids.length) throw new Error('response');
       if (!await collectionGrant(revision, signal)) throw new Error('forbidden');
+      /** @param {string} target */
+      const checkTarget = target => {
+        if (ids.some(value => key(value) === key(target))) throw new Error('forbidden');
+      };
+      let target;
       if (change.type === 'create') {
         const name = change.name.trim();
         if (!name || /[\x00-\x1f]/.test(name)) throw new Error('response');
-        const params = new URLSearchParams({ Name: name, Ids: ids.join(',') });
+        const stage = collectionWrites?.stageCreation(check(revision).sources);
+        const params = new URLSearchParams({ Name: name });
+        if (!stage) params.set('Ids', ids.join(','));
         if (variant) {
           if (change.allowOnlineMetadata !== undefined) throw new Error('unsupported');
           params.set('userId', userId);
@@ -295,14 +305,18 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
         await checkCandidates(revision, ids, signal);
         check(revision);
         const response = await send('Collections?' + params, { method: 'POST' }, signal);
-        const created = id(record(await response.json()).Id);
-        return await confirm(created, ids);
+        target = id(record(await response.json()).Id);
+        if (!stage) return await confirm(target, ids);
+        checkTarget(target);
+        await confirm(target, [], undefined, { name, locked: change.allowOnlineMetadata !== true });
+        if (!await collectionGrant(revision, signal)) throw new Error('forbidden');
+      } else {
+        target = id(change.id);
+        checkTarget(target);
+        const { collection, item } = await access(target, signal);
+        check(revision);
+        if (!collection || variant && item.CanEditItems === false) throw new Error('forbidden');
       }
-      const target = id(change.id);
-      if (ids.some(value => key(value) === key(target))) throw new Error('forbidden');
-      const { collection, item } = await access(target, signal);
-      check(revision);
-      if (!collection || variant && item.CanEditItems === false) throw new Error('forbidden');
       await checkCandidates(revision, ids, signal);
       check(revision);
       const path = 'Collections/' + encodeURIComponent(target) + '/Items';

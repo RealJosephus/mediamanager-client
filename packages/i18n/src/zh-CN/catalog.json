@@ -192,6 +192,7 @@
   "removeFromCollection": "从合集中移除",
   "confirmCollectionRemoval": "从合集中移除此项目？媒体库中会保留该项目。",
   "collectionChanged": "合集已更改，请刷新后再编辑。",
+  "collectionUnconfirmed": "无法确认新合集中的条目。请重新加载列表，检查合集是否已创建。",
   "emptyCollection": "合集中没有可见的项目。",
   "noCollections": "暂无合集。",
   "savedList": "已保存播放列表。",

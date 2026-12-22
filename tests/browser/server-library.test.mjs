@@ -6423,6 +6423,8 @@ test('collection editing respects metadata opt-in, refreshed views, changed memb
   const user = '1'.repeat(32), library = '2'.repeat(32), id = '3'.repeat(32);
   const films = ['Low tide', 'High tide'].map((Name, index) => ({ Id: String(index + 4).repeat(32), Name, Type: 'Movie' }));
   const box = { Id: id, Name: 'Sea & sky', Type: 'BoxSet', IsFolder: true };
+  const uncertain = { ...box, Id: '8'.repeat(32), Name: 'Fog bank' };
+  let unconfirmedWrites = 0;
   const writes = [], members = [], refreshed = Promise.withResolvers();
   let permitted = true, created = false;
   const api = await listen(t, createServer(async (req, res) => {
@@ -6447,11 +6449,15 @@ test('collection editing respects metadata opt-in, refreshed views, changed memb
     if (path.endsWith('/Items/Resume')) return json(200, { Items: films });
     if (path === '/Users/' + user + '/Items/' + id) return json(200, box);
     if (path === '/Users/' + user + '/Items') {
-      const items = url.searchParams.get('IncludeItemTypes') === 'BoxSet' ? created ? [box] : []
+      const items = url.searchParams.get('IncludeItemTypes') === 'BoxSet' ? created ? [box, ...unconfirmedWrites ? [uncertain] : []] : []
         : url.searchParams.get('ParentId') === id ? members : films.filter(row => row.Id === url.searchParams.get('Ids'));
       return json(200, { Items: items, TotalRecordCount: items.length });
     }
     if (path === '/Collections' || path === '/Collections/' + id + '/Items') {
+      if (path === '/Collections' && url.searchParams.get('Name') === uncertain.Name) {
+        unconfirmedWrites++;
+        return json(502, {});
+      }
       const film = films.find(row => row.Id === url.searchParams.get('Ids'));
       writes.push([req.method, path, film?.Name, url.searchParams.get('Name'), url.searchParams.get('IsLocked')]);
       if (!film || !permitted) return json(403, {});
@@ -6493,6 +6499,19 @@ test('collection editing respects metadata opt-in, refreshed views, changed memb
     await picker.waitFor({ state: 'detached' });
     if (!index) await refreshed.promise;
   }
+  await button('More actions for ' + films[0].Name).click();
+  await button('Add to collection').click();
+  await picker.getByRole('button', { name: 'Create collection' }).click();
+  const form = dialog('Create collection');
+  await form.getByLabel('New collection name').fill(uncertain.Name);
+  await form.getByRole('button', { name: 'Create and add' }).click();
+  await picker.getByRole('alert').getByText(/Could not confirm the items/).waitFor();
+  assert.equal(await picker.getByRole('textbox').count(), 0);
+  await picker.getByRole('button', { name: 'Reload' }).click();
+  await picker.getByRole('button', { name: uncertain.Name }).waitFor();
+  assert.equal(unconfirmedWrites, 1);
+  await page.keyboard.press('Escape');
+  await picker.waitFor({ state: 'detached' });
   await button('Library').click();
   await page.locator('.library-nav').getByRole('button', { name: 'Collections', exact: true }).click();
   await dialog('Collections').getByRole('button', { name: box.Name }).click();

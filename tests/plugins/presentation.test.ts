@@ -473,6 +473,60 @@ test('Jellyfin waits for a consistent membership beyond the first page without r
   assert.deepEqual((await session.mediaList!(revision, set, 40)).entries.map(row => row.card.id), [keep.Id]);
 });
 
+test('Jellyfin lets a new library settle before committing the first links once', async () => {
+  const films = [a, b].map(Id => ({ Id, Name: 'Film', Type: 'Movie' }));
+  const box = { Id: set, Name: 'Archive', Type: 'BoxSet', LockData: true };
+  let checks = 0, links = false;
+  const { session, calls } = await fixture(jellyfin, { version: '10.9.11', views: defaults.slice(0, 3),
+    policy: { EnableCollectionManagement: true },
+    membershipWrite(method, params) {
+      assert.equal(method, 'POST');
+      assert.equal(checks, 3);
+      assert.equal(params.get('Ids'), a + ',' + b);
+      links = true;
+    },
+    pager(path, params) {
+      if (params.get('Ids')) return Response.json({ Items: films });
+      if (path.endsWith('/' + set)) {
+        return Response.json({ ...box, Etag: ++checks === 1 ? 'before-scan' : 'visible', ChildCount: links ? 2 : 0 });
+      }
+      assert.equal(params.get('ParentId'), set);
+      return Response.json({ Items: links ? films : [], TotalRecordCount: links ? 2 : 0 });
+    } });
+  const { revision } = await session.presentation!({ television: false });
+  assert.deepEqual(await session.editCollection!(revision, { type: 'create', name: box.Name, itemIds: [a, b] }), { id: set });
+  assert.equal(checks, 5);
+  const writes = calls.filter(item => item.method === 'POST' && item.path.startsWith('Collections'));
+  assert.deepEqual(writes.map(item => item.path), ['Collections', 'Collections/' + set + '/Items']);
+  assert.deepEqual(Object.fromEntries(writes[0]!.query), { Name: box.Name, IsLocked: 'true' });
+  assert.equal(calls.filter(item => item.query.get('Ids') && item.method === 'GET').length, 2);
+});
+
+for (const conflict of ['revoked', 'occupied', 'renamed', 'missing-item'] as const) {
+  test('Jellyfin leaves the first collection untouched after ' + conflict + ' during creation', async () => {
+    const policy = { EnableCollectionManagement: true };
+    const film = { Id: a, Name: 'Film', Type: 'Movie' };
+    let created = false;
+    const { session, calls } = await fixture(jellyfin, { views: defaults.slice(0, 3), policy,
+      async collectionWrite() {
+        created = true;
+        if (conflict === 'revoked') policy.EnableCollectionManagement = false;
+        return Response.json({ Id: set });
+      },
+      pager(path, params) {
+        if (params.get('Ids')) return Response.json({ Items: created && conflict === 'missing-item' ? [] : [film] });
+        if (path.endsWith('/' + set)) return Response.json({ Id: set, Type: 'BoxSet', Etag: 'active', LockData: true,
+          Name: conflict === 'renamed' ? 'Other' : 'Archive' });
+        return Response.json({ Items: conflict === 'occupied' ? [film] : [] });
+      } });
+    const { revision } = await session.presentation!({ television: true });
+    await assert.rejects(session.editCollection!(revision, { type: 'create', name: 'Archive', itemIds: [a] }),
+      conflict === 'revoked' ? /forbidden/ : /configuration-changed/);
+    assert.deepEqual(calls.filter(item => item.method === 'POST').map(item => item.path),
+      ['Users/AuthenticateByName', 'Collections']);
+  });
+}
+
 test('Jellyfin abandons a collection confirmation on revocation and rejects overlapping edits', async () => {
   const abort = new AbortController();
   const reading = Promise.withResolvers<void>();

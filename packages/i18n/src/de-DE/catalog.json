@@ -192,6 +192,7 @@
   "removeFromCollection": "Aus der Sammlung entfernen",
   "confirmCollectionRemoval": "Diesen Eintrag aus der Sammlung entfernen? Er bleibt in der Mediathek.",
   "collectionChanged": "Die Sammlung hat sich geändert. Aktualisiere sie vor dem Bearbeiten.",
+  "collectionUnconfirmed": "Der Inhalt der neuen Sammlung konnte nicht bestätigt werden. Lade die Liste neu, um zu prüfen, ob die Sammlung erstellt wurde.",
   "emptyCollection": "In dieser Sammlung sind keine Einträge sichtbar.",
   "noCollections": "Noch keine Sammlungen.",
   "savedList": "Wiedergabeliste gespeichert.",

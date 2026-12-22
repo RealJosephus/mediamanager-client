@@ -192,6 +192,7 @@
   "removeFromCollection": "Remove from collection",
   "confirmCollectionRemoval": "Remove this item from the collection? It will stay in the library.",
   "collectionChanged": "The collection has changed. Refresh it before editing again.",
+  "collectionUnconfirmed": "Could not confirm the items in the new collection. Reload the list to check whether it was created.",
   "emptyCollection": "No items in this collection are visible.",
   "noCollections": "No collections yet.",
   "savedList": "Playlist saved.",

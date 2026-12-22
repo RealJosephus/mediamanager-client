@@ -1,18 +1,29 @@
 // @ts-check
 import { checkedId, key, record } from '../presentation-cards.mjs';
 
+// Adding the first BoxSet creates the library and starts a scan. The scan
+// can save an empty set over the initial links even after POST returns 200.
+// Establish the empty set first, then submit its initial links exactly once.
+/** @type {import('../playlists.mjs').CollectionWrites} */
+export const collectionWrites = {
+  stageCreation: sources => !sources.some(row => row.CollectionType === 'boxsets'),
+  confirm: confirmCollection,
+};
+
 // A collection write queues a second metadata save. Its previous version can
 // briefly be visible again, even after a successful HTTP response. Observe the
 // user's actual BoxSet twice across that save before allowing another edit.
 // Never repeat the write, including a create whose response was lost.
 /** @type {import('../playlists.mjs').ConfirmCollection} */
-export async function confirmCollection({ accountItems, collection, present, absent, get, signal }) {
+async function confirmCollection({ accountItems, collection, present, absent, initial, get, signal }) {
   const deadline = AbortSignal.timeout(12000);
   const lifetime = signal ? AbortSignal.any([signal, deadline]) : deadline;
   const path = accountItems + '/' + encodeURIComponent(collection);
   async function observe() {
     const item = await get(path, lifetime);
     if (item.Type !== 'BoxSet' || key(item.Id) !== key(collection)) throw Error('configuration-changed');
+    if (initial && (!item.Name || initial.locked && item.Name !== initial.name ||
+        item.LockData != null && item.LockData !== initial.locked || item.ChildCount > 0)) throw Error('configuration-changed');
     const missing = new Set(present.map(key));
     const seen = new Set();
     let offset = 0;
@@ -23,6 +34,7 @@ export async function confirmCollection({ accountItems, collection, present, abs
         EnableTotalRecordCount: 'true', EnableImages: 'false', EnableUserData: 'false' });
       const page = await get(accountItems + '?' + params, lifetime);
       if (!Array.isArray(page.Items) || (page.StartIndex != null && page.StartIndex !== offset)) throw Error('response');
+      if (initial && (page.Items.length || page.TotalRecordCount > 0)) throw Error('configuration-changed');
       for (const raw of page.Items) {
         const id = key(checkedId(record(raw).Id));
         if (seen.has(id)) return;

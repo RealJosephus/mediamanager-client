@@ -192,6 +192,7 @@
   "removeFromCollection": "從合集移除",
   "confirmCollectionRemoval": "要從合集移除此項目嗎？媒體庫仍會保留此項目。",
   "collectionChanged": "合集已變更，請重新整理後再編輯。",
+  "collectionUnconfirmed": "無法確認新合集中的項目。請重新載入清單，查看合集是否已建立。",
   "emptyCollection": "合集中沒有可見的項目。",
   "noCollections": "暫無合集。",
   "savedList": "已儲存播放列表。",

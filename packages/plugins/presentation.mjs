@@ -37,11 +37,11 @@ function list(input) {
  * All provider DTOs, including policy, PIN and unknown preference fields, stay inside this instance.
  * @param {{request(path: string, options?: RequestInit): Promise<Response>; root: URL | string;
  *   deviceStorage?: import('../plugin-sdk/src/index.ts').ScopedStorage;
- *   confirmCollection?: import('./playlists.mjs').ConfirmCollection;
+ *   collectionWrites?: import('./playlists.mjs').CollectionWrites;
  *   onModel?(model: Presentation, config: Row, policy: Row): void; userId: string; variant: boolean; native: boolean; providerIds(raw: Row | undefined): Card['providerIds']}} input
  * @returns {Omit<Contract, 'hideFromResume'> & Partial<Pick<Contract, 'hideFromResume'>>}
  */
-export function presentationMethods({ request, userId, root, variant, native, providerIds, onModel, deviceStorage, confirmCollection }) {
+export function presentationMethods({ request, userId, root, variant, native, providerIds, onModel, deviceStorage, collectionWrites }) {
   const accountPath = 'Users/' + encodeURIComponent(checkedId(userId));
   const homePath = accountPath + '/HomeSections';
   const displayPath = 'DisplayPreferences/usersettings?' + new URLSearchParams({ UserId: userId, Client: 'emby' });
@@ -310,5 +310,5 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const hideFromResume = async (itemId, hide) => {
     await request(accountPath + '/Items/' + encodeURIComponent(checkedId(itemId)) + '/HideFromResume?Hide=' + String(hide), { method: 'POST' });
   };
-  return { ...playlistMethods({ root, userId, request, variant, check, readAccount, confirmCollection }), presentation, fetchPage, libraryPage, searchCatalog, recordSearch, homeEditor, editHome, updatePresentation, refreshItem, setPlayed, ...variant ? { hideFromResume } : {} };
+  return { ...playlistMethods({ root, userId, request, variant, check, readAccount, collectionWrites }), presentation, fetchPage, libraryPage, searchCatalog, recordSearch, homeEditor, editHome, updatePresentation, refreshItem, setPlayed, ...variant ? { hideFromResume } : {} };
 }

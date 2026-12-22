@@ -192,6 +192,7 @@
   "removeFromCollection": "הסרה מהאוסף",
   "confirmCollectionRemoval": "להסיר את הפריט מהאוסף? הוא יישאר בספרייה.",
   "collectionChanged": "האוסף השתנה. יש לרענן אותו לפני עריכה נוספת.",
+  "collectionUnconfirmed": "לא ניתן לאמת את הפריטים באוסף החדש. יש לטעון מחדש את הרשימה כדי לבדוק אם האוסף נוצר.",
   "emptyCollection": "אין פריטים שניתן להציג באוסף זה.",
   "noCollections": "עדיין אין אוספים.",
   "savedList": "רשימת ההשמעה נשמרה.",
