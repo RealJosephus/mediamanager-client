@@ -50,6 +50,7 @@ export function artworkFields(tr, rows, start, title) {
     }
     for (let index = begin; index < end; index++) {
       const row = images[index], suffix = multiple ? String(index) : '', id = type + suffix;
+      if (!row) throw new Error('response');
       const target = multiple ? type + '/' + index : type;
       const name = multiple ? group + ' ' + tr.number(index + 1) : group;
       const label = [name, dimensions(tr, row)].filter(Boolean).join(' · ');

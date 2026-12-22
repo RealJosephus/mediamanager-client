@@ -113,7 +113,7 @@ export function imageEditor(tr, request, authorize, linked, reviewConfiguration)
     let options = { method: 'POST' };
     /** @type {string[]} */
     const verify = [];
-    let offset = local?.offset;
+    const offset = local?.offset;
     if (online) {
       const result = online.command(action, values);
       if (result.search) {

@@ -3328,7 +3328,7 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, x-emby-authorization, x-emby-token, content-type, if-match');
     res.setHeader('Access-Control-Expose-Headers', 'ETag');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     const url = new URL(req.url, 'http://localhost'), path = url.pathname.replace(/^\/emby\//, '/');
     const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
@@ -3338,6 +3338,28 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
     const Policy = editor ? { IsAdministrator: editor.allowed } : undefined;
     if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava', Policy }, ServerId: 'tv', AccessToken: 'login' });
     if (path === '/Users/' + user) return json({ Id: user, Configuration: configuration, Policy });
+    if (editor?.artwork && path.startsWith('/Items/' + film.Id + '/Images')) {
+      if (!editor.allowed || !req.headers.authorization?.includes('Token="login"')) return res.writeHead(403).end();
+      const image = editor.artwork, etag = '"art-' + image.writes.length + '"';
+      if (req.headers['if-match'] && req.headers['if-match'] !== etag) return res.writeHead(412).end();
+      if (path.endsWith('/Images')) {
+        if (url.searchParams.get('EnableImageRevision') === 'true') res.setHeader('ETag', etag);
+        return json(image.bytes ? [{ ImageType: 'Primary', Path: '/private/poster.png', Width: 96, Height: 64 }] : []);
+      }
+      if (!path.endsWith('/Primary')) return res.writeHead(404).end();
+      if (req.method === 'GET') return image.bytes ? res.writeHead(200, { 'Content-Type': 'image/png' }).end(image.bytes)
+        : res.writeHead(404).end();
+      if (req.headers['if-match'] !== etag) return res.writeHead(412).end();
+      image.writes.push({ method: req.method, tag: etag });
+      if (req.method === 'POST') {
+        if (req.headers['content-type'] !== 'image/png') return res.writeHead(415).end();
+        let data = '';
+        for await (const chunk of req) data += chunk;
+        image.bytes = Buffer.from(data, 'base64');
+      } else if (req.method === 'DELETE') image.bytes = undefined;
+      else return res.writeHead(405).end();
+      return res.writeHead(204).end();
+    }
     if (editor && path === '/Items/' + film.Id + '/MetadataEditor') {
       if (!editor.allowed) return res.writeHead(403).end();
       const current = '"edit-' + version + '"';
@@ -3485,6 +3507,50 @@ async function checkAdminWidth(panel) {
   });
   assert.deepEqual(overflow, []);
 }
+
+test('a narrow image editor only sends the file after the decoded preview is confirmed', { timeout: 90000 }, async t => {
+  const artwork = { writes: [] };
+  const { page, button } = await openSearchCatalog(t, { editor: { allowed: true, artwork } });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
+  const search = page.getByRole('searchbox');
+  await search.fill('Avery');
+  await search.press('Enter');
+  await page.locator('.catalog-grid:visible article[data-kind=movie] .card-actions').click();
+  await button('Edit metadata').click();
+  const panel = page.locator('.admin-panel'), dialog = page.getByRole('alertdialog');
+  await panel.getByRole('button', { name: 'Edit images', exact: true }).click();
+  const picture = new PNG({ width: 96, height: 64 });
+  picture.data.fill(255);
+  const bytes = PNG.sync.write(picture);
+  const choose = async buffer => {
+    const chooser = page.waitForEvent('filechooser');
+    await panel.getByRole('button', { name: 'Upload Poster', exact: true }).click();
+    await (await chooser).setFiles({ name: 'private-original.png', mimeType: 'image/png', buffer });
+  };
+  await choose(Buffer.from('invalid'));
+  await panel.getByText('Choose a JPEG or PNG up to 22.5 MB and 67 megapixels.').waitFor();
+  await choose(bytes);
+  await dialog.getByText('96 × 64 · PNG').waitFor();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  assert.deepEqual(artwork.writes, []);
+  await choose(bytes);
+  await dialog.getByRole('button', { name: 'Upload Poster' }).click();
+  await button('Replace Poster').waitFor();
+  const preview = panel.getByRole('img', { name: 'Poster · 96 × 64' });
+  await preview.waitFor();
+  await preview.evaluate(img => img.decode());
+  assert.deepEqual(artwork.bytes, bytes);
+  assert.doesNotMatch(await panel.innerHTML(), /private-original|\/private\/poster|Token=|api_key=/i);
+  await checkAdminWidth(panel);
+  await button('Remove Poster').click();
+  await dialog.getByRole('button', { name: 'Remove Poster' }).click();
+  await button('Upload Poster').waitFor();
+  assert.equal(artwork.bytes, undefined);
+  assert.deepEqual(artwork.writes, [{ method: 'POST', tag: '"art-0"' }, { method: 'DELETE', tag: '"art-1"' }]);
+  assert.equal(await panel.locator('.schema-picture').count(), 0);
+  assert.ok(!(await panel.innerHTML()).includes(bytes.toString('base64')));
+});
 
 test('a narrow catalog edits the selected item, merges conflicts and protects unsaved credits on Back', { timeout: 90000 }, async t => {
   const editor = { allowed: true, attempts: [], refreshes: [], race: true };
