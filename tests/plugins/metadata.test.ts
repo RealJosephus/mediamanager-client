@@ -67,6 +67,7 @@ test('scalar saves carry fresh mandatory lists on Jellyfin 10 and omit untouched
     editor.values.ProviderIds = { Unlisted: 'newer' };
     editor.values.Genres = ['Nature'];
     await editor.saveAdminState({ locked: false }, before.baselineSnapshot);
+    assert.ok(editor.posts[0]);
     const post = JSON.parse(editor.posts[0]);
     assert.equal(post.LockData, false);
     assert.ok(!('People' in post));
@@ -76,6 +77,7 @@ test('scalar saves carry fresh mandatory lists on Jellyfin 10 and omit untouched
       for (const key of ['Tags', 'Genres', 'ProviderIds']) delete editor.values[key];
       const state = await editor.loadAdminState(page);
       await editor.saveAdminState({ locked: true }, state.baselineSnapshot);
+      assert.ok(editor.posts[1]);
       const saved = JSON.parse(editor.posts[1]);
       assert.deepEqual([saved.Tags, saved.Genres, saved.ProviderIds], [[], [], {}]);
     }
