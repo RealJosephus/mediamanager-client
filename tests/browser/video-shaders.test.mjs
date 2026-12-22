@@ -1,7 +1,7 @@
 import { openPanel } from './playback-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -34,7 +34,7 @@ async function shaderPage(t) {
 
 function delta(a, b) {
   const left = PNG.sync.read(a), right = PNG.sync.read(b);
-  assert.equal(left.data.length, right.data.length);
+  assert.deepEqual([left.width, left.height], [right.width, right.height]);
   let sum = 0;
   for (let i = 0; i < left.data.length; i++) sum += Math.abs(left.data[i] - right.data[i]);
   return sum / left.data.length;
@@ -68,15 +68,42 @@ test('packaged player applies selected WebGPU passes to decoded frames and resto
   await page.getByRole('button', { name: 'Start playback' }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   const video = page.locator('.surface video'), output = page.locator('.video-shader-output');
-  async function shot() {
+  async function shot(name) {
     // Compositor readback can lag both video presentation and WebGPU work.
     // Require a stationary picture independently of the comparison below.
-    const hide = await page.addStyleTag({ content: '.stage > :not(.surface) {visibility:hidden!important}' });
+    const hide = await page.addStyleTag({ content: '.stage > :not(.surface), .stage:has([data-inline-strip])::after {visibility:hidden!important}' });
     try {
+      const sample = await video.evaluate(async el => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const bounds = node => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return [x, y, width, height];
+        };
+        const canvas = el.parentElement.querySelector('.video-shader-output:not([hidden])');
+        const reference = document.createElement('canvas');
+        reference.width = el.videoWidth;
+        reference.height = el.videoHeight;
+        reference.getContext('2d').drawImage(el, 0, 0);
+        const frame = new VideoFrame(el);
+        try {
+          return { time: frame.timestamp, video: bounds(el), output: canvas && bounds(canvas), decoded: reference.toDataURL() };
+        } finally { frame.close(); }
+      });
+      const { decoded, ...geometry } = sample;
+      t.diagnostic(JSON.stringify({ name, ...geometry }));
+      const directory = process.env.SHADER_FRAME_DIRECTORY;
+      if (directory) {
+        await mkdir(directory, { recursive: true });
+        await writeFile(join(directory, name + '-decoded.png'), Buffer.from(decoded.split(',')[1], 'base64'));
+      }
       let previous = await video.screenshot();
       for (let i = 0; i < 6; i++) {
         const current = await video.screenshot();
-        if (previous.equals(current)) return current;
+        if (directory) await writeFile(join(directory, name + '-presented.png'), current);
+        if (previous.equals(current)) {
+          if (sample.output) assert.deepEqual(sample.output, sample.video, 'The shader must cover the decoded image');
+          return { pixels: current, decoded };
+        }
         previous = current;
       }
       assert.fail('Paused video never presented two identical frames');
@@ -121,29 +148,33 @@ test('packaged player applies selected WebGPU passes to decoded frames and resto
   // Capture the reference in exactly the same panel and scroll position as the effects.
   await seekFrame(2.5);
   assert.equal(await video.evaluate(timestamp), 2_500_000);
-  const original = await shot();
+  const original = await shot('direct');
   await choose('Video shader', 'AMD FSR 1.0');
   await output.waitFor({ state: 'visible' });
   assert.deepEqual(await output.evaluate(el => [el.width, el.height]), [256, 144]);
-  const sharpened = await shot();
+  const sharpened = await shot('fsr');
   assert.equal(await video.evaluate(timestamp), 2_500_000);
-  const difference = delta(original, sharpened);
-  assert.ok(difference > 0.4 && difference < 20, 'FSR / direct mean byte difference ' + difference);
+  const difference = delta(original.pixels, sharpened.pixels);
   assert.deepEqual(assets.map(url => url.split('/').pop()).sort(), ['easu.wgsl', 'rcas.wgsl']);
   await choose('Video shader', 'Off');
   await output.waitFor({ state: 'detached' });
-  const restored = delta(original, await shot());
+  const off = await shot('restored');
+  const restored = delta(original.pixels, off.pixels);
   assert.equal(await video.evaluate(timestamp), 2_500_000);
+  assert.ok(original.decoded === sharpened.decoded && original.decoded === off.decoded, 'The decoded picture changed while paused');
+  assert.ok(difference > 0.4 && difference < 20, 'FSR / direct mean byte difference ' + difference);
   assert.ok(restored < 0.15, 'Restored / direct mean byte difference ' + restored);
   await choose('Video shader', 'Anime4K v4 Fast');
   await output.waitFor({ state: 'visible' });
-  const cnn = await shot();
+  const cnn = await shot('anime');
   assert.equal(await video.evaluate(timestamp), 2_500_000);
-  assert.ok(delta(sharpened, cnn) > 0.25);
+  assert.ok(cnn.decoded === original.decoded, 'The CNN must receive the same input frame as FSR');
+  assert.ok(delta(sharpened.pixels, cnn.pixels) > 0.25);
   await seekFrame(6);
   await output.waitFor({ state: 'visible' });
   assert.equal(await video.evaluate(timestamp), 6_000_000);
-  assert.ok(delta(cnn, await shot()) > 1);
+  const sought = await shot('seek');
+  assert.ok(sought.decoded !== cnn.decoded && delta(cnn.pixels, sought.pixels) > 1);
   await choose('Video shader', 'Deband');
   await page.waitForFunction(() => document.querySelector('.video-shader-output')?.width === 128);
   // Receipt of init data blocks sampling even before keys have been attached.
