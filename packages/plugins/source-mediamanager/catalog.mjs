@@ -681,7 +681,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) throw new Error('response');
       const entries = /** @type {ItemDto[]} */ (result.Items).map(item => {
         if (item.Type !== 'Book' || !guid.test(item.Id ?? '') || typeof item.Name !== 'string') throw new Error('response');
-        return { id: String(item.Id), title: item.Name, overview: item.Overview ?? '', posterUrl: primaryPosterUrl(item, root), duration: 0, position: 0 };
+        return { id: String(item.Id), title: item.Name, overview: item.Overview ?? '', posterUrl: primaryPosterUrl(item, root),
+          duration: 0, position: 0, ...videos.editEntry(item) };
       });
       const next = offset + entries.length;
       return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };

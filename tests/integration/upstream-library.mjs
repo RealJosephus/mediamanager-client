@@ -653,7 +653,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     verifyEmbyAdmin(child, { root, admin, eventually, username, password, guest }));
   if (process.env.SOURCE_BOOKS) {
     await t.test('book ranges and reading state stay with the originating account', child => verifyUpstreamBooks(child, {
-      kind, version, root, serverId: info.Id, plugin, admin, eventually, guest, directory: process.env.SOURCE_BOOKS,
+      kind, version, root, serverId: info.Id, plugin, admin, eventually, username, password, guest, directory: process.env.SOURCE_BOOKS,
       serverDirectory: process.env.SOURCE_SERVER_BOOKS,
     }));
   }

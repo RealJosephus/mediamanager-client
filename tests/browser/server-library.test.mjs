@@ -3320,6 +3320,8 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
     ProviderIds: { Imdb: 'tt0011223' }, Genres: ['Travel'], People: [{ Name: 'Avery Day', Type: 'Actor', Role: 'Host' }] });
   if (editor?.subtitles) film.MediaSources = [{ Id: film.Id, MediaStreams: editor.subtitles.tracks }];
   if (editor?.gallery) Object.assign(film, { Type: 'Photo', MediaType: 'Photo', Path: '/private/harbor.jpg' });
+  if (editor?.shelf) Object.assign(film, { Type: 'Book', MediaType: 'Book', Path: '/private/harbor.pdf',
+    RunTimeTicks: 20000, UserData: { PlaybackPositionTicks: 10000, IsFavorite: true } });
   let version = 1;
   const person = { Id: '8'.repeat(32), Name: 'Avery Day', Type: 'Person' };
   const studio = { Id: 'b'.repeat(32), Name: 'North Studios', Type: 'Studio' };
@@ -3340,6 +3342,14 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
     const Policy = editor ? { IsAdministrator: editor.allowed } : undefined;
     if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava', Policy }, ServerId: 'tv', AccessToken: 'login' });
     if (path === '/Users/' + user) return json({ Id: user, Configuration: configuration, Policy });
+    if (editor?.shelf && path === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Book') {
+      const offset = Number(url.searchParams.get('StartIndex'));
+      editor.shelf.push([url.searchParams.get('SearchTerm'), offset]);
+      if (!url.searchParams.get('SearchTerm')) return json({ Items: [{ Id: person.Id, Name: 'Atlas', Type: 'Book' }], TotalRecordCount: 1 });
+      const first = [{ Id: series, Name: 'Harbor Guide', Type: 'Book' }];
+      if (version > 1) first.push({ Id: episode, Name: 'Harbor Maps', Type: 'Book' });
+      return json({ Items: offset === 0 ? first : offset === first.length ? [film] : [], TotalRecordCount: first.length + 1 });
+    }
     if (editor?.gallery && path === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Photo,PhotoAlbum') {
       const offset = Number(url.searchParams.get('StartIndex'));
       const parent = url.searchParams.get('ParentId');
@@ -3539,6 +3549,38 @@ async function checkAdminWidth(panel) {
   });
   assert.deepEqual(overflow, []);
 }
+
+test('editing a book from a paged shelf keeps the search and leaves reading state out of the update', { timeout: 90000 }, async t => {
+  const editor = { allowed: true, attempts: [], shelf: [] };
+  const { page, button, film } = await openSearchCatalog(t, { editor });
+  await page.setViewportSize({ width: 900, height: 700 });
+  await button('Library').click();
+  await button('Books').click();
+  await page.setViewportSize({ width: 360, height: 640 });
+  const search = page.getByLabel('Search books', { exact: true });
+  await search.fill('Harbor');
+  await search.press('Enter');
+  await button('Harbor Guide').waitFor();
+  await button('Load more books').click();
+  await page.locator('.catalog-grid:visible article[data-kind=book]').filter({ has: button('Harbor') }).locator('.card-actions').click();
+  await button('Edit metadata').click();
+  const panel = page.locator('.admin-panel');
+  await panel.getByLabel('Title', { exact: true }).fill('Harbor Stories');
+  await checkAdminWidth(panel);
+  await panel.locator('.mm-topbar-end').getByRole('button', { name: 'Back to library' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Apply changes' }).click();
+  await button('Harbor Stories').waitFor();
+  await button('Harbor Maps').waitFor();
+  assert.equal(await search.inputValue(), 'Harbor');
+  assert.deepEqual(editor.shelf.slice(-2), [['Harbor', 0], ['Harbor', 2]]);
+  assert.equal(editor.attempts.length, 1);
+  const [{ tag, body }] = editor.attempts;
+  assert.equal(tag, '"edit-1"');
+  assert.equal(body.Id, film.Id);
+  for (const key of ['UserData', 'RunTimeTicks', 'Path']) assert.ok(!Object.hasOwn(body, key));
+  assert.equal(film.RunTimeTicks, 20000);
+  assert.deepEqual(film.UserData, { PlaybackPositionTicks: 10000, IsFavorite: true });
+});
 
 test('photo edits revalidate the paged album and its recursive parent without losing focus', { timeout: 90000 }, async t => {
   const editor = { allowed: true, attempts: [], gallery: [] };

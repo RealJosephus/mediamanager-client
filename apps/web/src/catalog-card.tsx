@@ -149,7 +149,6 @@ function CardCaption({ title, lang, children }: { title: string; lang?: string; 
   </span>;
 }
 
-/** A catalog entry without server-side actions, e.g. a discovery result or a book. */
 // Automatic browse layouts can present the same artwork in a row without replacing the card.
 export const BrowseCardLayout = createContext<'grid' | 'list' | 'queue'>('grid');
 

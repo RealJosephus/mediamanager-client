@@ -9,7 +9,7 @@ type Visit<Route, Item> = {
 
 // Cache only the open path. The parent owns both the loaded rows and the position
 // of the item that opened its child, so back never depends on a fresh request.
-export function useLibraryPath<Route extends { search: string }, Item extends { id: string; kind: string }>(
+export function useLibraryPath<Route extends { search: string }, Item extends { id: string; kind?: string }>(
   slotId: string, initial: () => Route, load: (route: Route, offset: number) => Promise<Page<Item>>,
   expanded = true, local?: (route: Route) => boolean, editing = false,
 ) {
@@ -33,7 +33,7 @@ export function useLibraryPath<Route extends { search: string }, Item extends { 
     const id = ++epoch.current;
     setRequest({ route, offset, failed: retrying, pending: true, refresh });
     let updatedEntries: readonly Item[] = [];
-    const key = (item: Item) => item.kind + ':' + item.id;
+    const key = (item: Item) => (item.kind ?? '') + ':' + item.id;
     try {
       // A server page can consist entirely of filtered companions. Bound automatic
       // reads and leave the next cursor available to the explicit load button.

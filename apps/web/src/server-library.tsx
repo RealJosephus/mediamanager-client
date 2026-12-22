@@ -13,7 +13,7 @@ import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/pro
 import { Icon } from './transport';
 import { CatalogTabs, moveAlongRow } from './catalog-rail';
 import { HoverTitle } from './hover-title';
-import { BrowseCard, CardButton, useCatalogPending, type CatalogActions } from './catalog-card';
+import { CardButton, useCatalogPending, type CatalogActions } from './catalog-card';
 import { IconButton, LibraryHeading } from './library-heading';
 import { RetainedPage } from './retained-page';
 import { Confirmation, Modal } from './modal';
@@ -1403,6 +1403,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     const videos = shows ? seriesPage : episodes ? nextUpPage : page;
     const current = books ? bookPage : merged ?? videos;
     if (!current) return null;
+    const shelf = books && readerSlots.find(slot => slot.slotId === bookPage?.slotId);
     const next = 'nextOffset' in current ? current.nextOffset : current.next;
     const label = books ? t('library:loadMoreBooks') : shows ? t('library:loadMoreShows') :
       episodes ? t('library:loadMoreNextUp') : resume ? t('home:more') : t('library:loadMore');
@@ -1425,11 +1426,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         failure={issue ? { message: issue, pending: busy && paging?.action === (failedPage ? 'more' : 'retry'),
           retry: failedPage ? load : () => browseMerged(shows ? 'series' : 'movie', query, 'retry') } : undefined}
         more={next == null || failedPage ? undefined : { label, load, pending: busy && paging?.action === 'more' }}>
-        {books && bookPage ? bookPage.entries.map(entry => <BrowseCard key={entry.id}
-          title={entry.title} poster={entry.posterUrl} fallback="book-open" busy={busy} open={button => {
-            rememberCard(button);
-            void run(active => active.call('bookManifest', entry.id, bookPage.slotId), setBook);
-          }} />) : merged ? merged.entries.map(entry => entry.mediaCard
+        {books ? shelf && feedActions && bookPage?.entries.map(entry => <CardButton key={entry.id}
+          entry={{ slot: shelf, card: { ...entry, kind: 'book', playable: false } }} actions={feedActions} shape="poster" />)
+        : merged ? merged.entries.map(entry => entry.mediaCard
           ? videoCard({ ...entry.mediaCard, title: entry.title, titleLanguage: entry.titleLanguage,
               posterUrl: entry.posterUrl, year: entry.year }, entry)
           : <DiscoveryCard key={entry.key} entry={entry} sources={mergedMode && hasMultipleSlots ? home.sourceName : undefined}

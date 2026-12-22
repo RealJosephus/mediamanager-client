@@ -22,6 +22,7 @@
     "./playback-plugins": "./src/playback-plugins.ts",
     "./idle-overlay": "./src/idle-overlay.ts",
     "./library": "./src/library.ts",
+    "./library-path": "./src/library-path.ts",
     "./server-probe": "./src/server-probe.ts",
     "./live-tv": "./src/live-tv.ts",
     "./music": "./src/music.ts",

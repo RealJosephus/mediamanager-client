@@ -200,7 +200,7 @@ export type SourceEpisodeOrder =
   | { kind: 'aired' | 'absolute' | 'dvd' | 'digital' | 'storyArc' | 'production' | 'tv' }
   | { kind: 'group'; id: string };
 
-export interface SourceCatalogEntry {
+export interface SourceCatalogEntry extends SourceItemEditor {
   id: string;
   title: string;
   episodeOrder?: SourceEpisodeOrder;

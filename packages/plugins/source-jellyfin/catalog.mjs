@@ -405,7 +405,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         const page = await (await request(itemsPath + '?' + query)).json();
         if (!Array.isArray(page?.Items) || !Number.isSafeInteger(page.TotalRecordCount) || page.TotalRecordCount < 0) throw new Error('response');
         const entries = [];
-        for (const item of page.Items) if (item?.Type === 'Book') entries.push(bookCard(item));
+        for (const item of page.Items) if (item?.Type === 'Book') entries.push({ ...bookCard(item), ...videos.editEntry(item) });
         const end = offset + page.Items.length;
         return { entries, next: page.Items.length && end < page.TotalRecordCount ? end : null };
       },

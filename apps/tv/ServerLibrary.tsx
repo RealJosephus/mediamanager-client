@@ -911,7 +911,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         value => setSeries(current => current === series ? value : current));
       } else home.refresh();
     }} />;
-  if (editor && !(photosOpen && adminEntry && photoSlots.length)) return withMusic(editor);
+  if (editor && !(adminEntry && (photosOpen && photoSlots.length || booksOpen && readerSlots.length))) return withMusic(editor);
   if (player) return withMusic(<VideoPlayer key={player.generation} item={{ uri: player.stream.url, name: player.movie.title }}
     nextInPlaylist={nextPlaylistVideo(player.queue.playlist) && player.queue.steps[player.queue.index]?.role === 'main'
       ? () => stopPlayback(false, true) : undefined}
@@ -935,6 +935,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     editMetadata={editMetadata} editor={editor}
     currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setPhotosOpen(false); setTargetCard(undefined); }} />);
   if (booksOpen && hub && readerSlots.length) return withMusic(<BookLibrary hub={hub} slots={readerSlots} insets={insets}
+    editMetadata={editMetadata} editor={editor}
     initialBook={targetCard?.card.id} currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setBooksOpen(false); setTargetCard(undefined); }} />);
 
   if (hub && !sources && !login && (movie || series || discovery)) {
