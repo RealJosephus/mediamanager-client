@@ -108,8 +108,9 @@ test('upstream source plays real media and persists per-account sessions', { tim
     LibraryOptions: { PathInfos: [{ Path: process.env.SOURCE_SERVER_MUSIC ?? '/music' }], EnableRealtimeMonitor: false, EnableInternetProviders: false,
       TypeOptions: ['MusicArtist', 'MusicAlbum', 'Audio'].map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) },
   });
-  const pictures = kind === 'emby' ? 'homevideos' : 'photos';
-  await admin('Library/VirtualFolders?name=Pictures&collectionType=' + pictures + '&refreshLibrary=false', 'POST', {
+  // The folder creation enum calls this "homevideos", even on servers
+  // that also recognize "photos" as a collection type when reading.
+  await admin('Library/VirtualFolders?name=Pictures&collectionType=homevideos&refreshLibrary=false', 'POST', {
     LibraryOptions: { PathInfos: [{ Path: process.env.SOURCE_SERVER_PHOTOS ?? '/photos' }], EnablePhotos: true,
       EnableRealtimeMonitor: false, EnableInternetProviders: false },
   });

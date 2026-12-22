@@ -215,7 +215,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   await provision('/Library/VirtualFolders?name=Reading&collectionType=books&refreshLibrary=false', {
     LibraryOptions: { PathInfos: [{ Path: spoken }], EnableRealtimeMonitor: false, EnableInternetProviders: false },
   });
-  await provision('/Library/VirtualFolders?name=Pictures&collectionType=photos&refreshLibrary=false', {
+  await provision('/Library/VirtualFolders?name=Pictures&collectionType=homevideos&refreshLibrary=false', {
     LibraryOptions: { PathInfos: [{ Path: photos }], EnablePhotos: true, EnableRealtimeMonitor: false, EnableInternetProviders: false },
   });
   const scan = waitForLibraryScan(runtime.tasks, { signal: AbortSignal.timeout(90000) });
