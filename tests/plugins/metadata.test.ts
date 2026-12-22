@@ -44,7 +44,7 @@ function source(ids?: Readonly<Record<string, number>>, version?: string, linked
     }
     assert.equal(path, 'Items/' + id);
     assert.equal(init?.method, 'POST');
-    assert.equal(match, tag);
+    assert.equal(match, version ? null : tag);
     posts.push(String(init.body));
     Object.assign(values, JSON.parse(posts.at(-1)!));
     return new Response(null, { status: 204 });
@@ -56,6 +56,31 @@ function source(ids?: Readonly<Record<string, number>>, version?: string, linked
   return { ...editor, posts, values, refreshes, lose() { loseReply = true; },
     revoke() { elevated = false; }, change() { tag = '"two"'; }, hideTag() { malformed = true; } };
 }
+
+test('scalar saves carry fresh mandatory lists on Jellyfin 10 and omit untouched optional lists on later servers', async () => {
+  for (const version of ['10.9.11', '10.10.7', '10.11.11', '12.0', '12.4', undefined]) {
+    const editor = source(undefined, version);
+    const before = await editor.loadAdminState(page);
+    const mode = before.schema.sections.flatMap(section => section.fields).find(field => field.id === 'refreshMode');
+    assert.match(mode?.description ?? '', /locked/);
+    editor.values.Tags = ['Upstream edit'];
+    editor.values.ProviderIds = { Unlisted: 'newer' };
+    editor.values.Genres = ['Nature'];
+    await editor.saveAdminState({ locked: false }, before.baselineSnapshot);
+    const post = JSON.parse(editor.posts[0]);
+    assert.equal(post.LockData, false);
+    assert.ok(!('People' in post));
+    assert.deepEqual([post.Tags, post.Genres, post.ProviderIds], version?.startsWith('10.')
+      ? [['Upstream edit'], ['Nature'], { Unlisted: 'newer' }] : [undefined, undefined, undefined]);
+    if (version?.startsWith('10.')) {
+      for (const key of ['Tags', 'Genres', 'ProviderIds']) delete editor.values[key];
+      const state = await editor.loadAdminState(page);
+      await editor.saveAdminState({ locked: true }, state.baselineSnapshot);
+      const saved = JSON.parse(editor.posts[1]);
+      assert.deepEqual([saved.Tags, saved.Genres, saved.ProviderIds], [[], [], {}]);
+    }
+  }
+});
 
 test('refresh options follow the server protocol, release and item type and never become metadata edits', async () => {
   for (const [version, linked, previews] of [

@@ -9,7 +9,7 @@ import { calendarDate, checkExternalId, choices, completeChoices, distinctNames,
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaOption} Choice */
 /** @typedef {{id: string, title: string, fields: Field[]}} Group */
 /** @typedef {Record<string, any>} Row */
-/** @typedef {{linked: boolean, originalLanguage: boolean, dateLocks: boolean, lockIds?: Readonly<Record<string, number>>}} Profile */
+/** @typedef {{linked: boolean, originalLanguage: boolean, dateLocks: boolean, requireLists?: boolean, lockIds?: Readonly<Record<string, number>>}} Profile */
 /** @typedef {(body: Row, value: any) => void} Write */
 
 const video = new Set(['Movie', 'Video', 'MusicVideo', 'Trailer', 'Episode']);
@@ -23,7 +23,7 @@ const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'
 // independently and recalculates inherited fields for some collection
 // types, so leave optional relation arrays absent until explicitly changed.
 /** @param {Row} item @param {Profile} profile */
-function replacement(item, { linked }) {
+function replacement(item, { linked, requireLists }) {
   const keys = ['Id', 'Name', 'OriginalTitle', 'OriginalLanguage', 'ForcedSortName', 'CommunityRating', 'CriticRating',
     'IndexNumber', 'ParentIndexNumber', 'Overview', 'EndDate', 'PremiereDate', 'DateCreated', 'ProductionYear',
     'OfficialRating', 'CustomRating', 'PreferredMetadataCountryCode', 'PreferredMetadataLanguage', 'LockData'];
@@ -35,7 +35,15 @@ function replacement(item, { linked }) {
   if (linked) keys.push('Type', 'SortName', 'SortIndexNumber', 'SortParentIndexNumber', 'TagItems', 'Tags', 'GenreItems',
     'Genres', 'Studios', 'People', 'ProductionLocations', 'Taglines', 'ProviderIds', 'LockedFields', 'ArtistItems',
     'Composers', 'AlbumArtists', 'AirDays', 'AirTime', 'SeriesName', 'DisplayOrder');
-  return /** @type {Row} */ (Object.fromEntries(keys.filter(key => Object.hasOwn(item, key)).map(key => [key, item[key]])));
+  const body = /** @type {Row} */ (Object.fromEntries(keys.filter(key => Object.hasOwn(item, key)).map(key => [key, item[key]])));
+  // Jellyfin 10.x replaces Genres and reads both Tags and ProviderIds
+  // unconditionally, even for a scalar change. Use the fresh detail snapshot.
+  if (requireLists) {
+    body.Genres = strings(item.Genres);
+    body.Tags = strings(item.Tags);
+    body.ProviderIds = item.ProviderIds ?? {};
+  }
+  return body;
 }
 
 /** @param {Translate} tr @param {Row} item @param {Row} info @param {Profile} profile */

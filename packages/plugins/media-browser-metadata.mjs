@@ -49,11 +49,12 @@ export function metadataEditor(tr, request, options) {
     // both reads belong to the same snapshot before exposing any inputs.
     if (review) await (await review.write(path, { method: 'GET' })).arrayBuffer();
     const profile = { linked, lockIds: options.metadataLockIds, originalLanguage: !linked && (!!review || atLeast(version, '12.0')),
+      requireLists: !linked && !review && !atLeast(version, '12.0'),
       previews: ['Video', 'Movie', 'Series', 'Season', 'Episode', 'MusicVideo', 'Trailer', 'BoxSet'].includes(item.Type)
         && (!!review || atLeast(version, linked ? '4.9.1.1' : '10.10.2')),
       dateLocks: linked && atLeast(version, '4.11.0.25') };
     const form = metadataForm(tr, item, info, profile);
-    const refresh = metadataRefresh(tr, page, item.Name, profile);
+    const refresh = metadataRefresh(tr, page, item.Name, profile, item.LockData === true);
     form.schema.sections.push(refresh.section);
     /** @type {AdminState} */
     const state = { schema: form.schema, values: { ...form.values, ...refresh.values }, editableFields: form.editableFields,
