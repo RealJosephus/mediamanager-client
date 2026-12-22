@@ -217,6 +217,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
   }
   await t.test('the restored administrator edits an account through the common settings forms', async child => {
     assert.equal(reader.loadAdminState, undefined);
+    let observeCollection;
     const transport = {
       appVersion: '1.0', locale: 'en-US', deviceId: randomUUID(),
       storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'admin'),
@@ -227,6 +228,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
         assert.doesNotMatch(path, /\/Storage\//i);
         const response = await fetch(url, options);
         child.diagnostic([options.method ?? 'GET', path, response.status].join(' '));
+        observeCollection?.(url, options.method ?? 'GET', response);
         return response;
       },
     };
@@ -321,9 +323,54 @@ test('upstream source plays real media and persists per-account sessions', { tim
     await child.test('manage live TV sources and verify the actual configuration', () =>
       verifyLiveSources(account, async () => (await admin('System/Configuration/livetv')).json(),
         media, process.env.SOURCE_SERVER_MEDIA ?? '/media', kind));
-    await child.test('create a collection, add a second film and remove only the first', async () => {
+    await child.test('create a collection, add a second film and remove only the first', async scenario => {
       const film = async name => (await account.browseMovies(name, 0)).entries.find(row => row.title === name).id;
-      await verifyCollections(account, kind, await film(title), await film(mkvTitle));
+      const first = await film(title), second = await film(mkvTitle);
+      // Observe the actual responses without delaying the next edit. Keep
+      // identities, metadata, validators and signed URLs out of this trace.
+      const start = Date.now(), tags = new Map(), observations = [];
+      let collection;
+      function project(item) {
+        if (item.Items) return { count: item.TotalRecordCount, first: item.Items.some(row => row.Id === first),
+          second: item.Items.some(row => row.Id === second) };
+        if (item.Etag && !tags.has(item.Etag)) tags.set(item.Etag, tags.size + 1);
+        return { version: tags.get(item.Etag), children: item.ChildCount, locked: item.LockData };
+      }
+      if (kind === 'jellyfin') observeCollection = (url, method, response) => {
+        const path = url.pathname, elapsed = Date.now() - start;
+        if (!response.ok || response.status === 204) return;
+        const create = path.endsWith('/Collections') && method === 'POST';
+        if (!create && !url.searchParams.has('ParentId') && !/\/Items\/[a-f0-9-]+$/iu.test(path)) return;
+        observations.push(response.clone().json().then(item => {
+          if (create) collection = item.Id;
+          return { elapsed, ...create ? { created: !!collection } : project(item) };
+        }, () => ({ elapsed, unreadable: true })));
+      };
+      try {
+        await verifyCollections(account, kind, first, second);
+      } catch (error) {
+        await Promise.all(observations);
+        if (collection) {
+          // A lost member and a slow scan need different fixes. Read only,
+          // preserve the failed operation and never retry a collection write.
+          for (const wait of [0, 2000, 8000]) {
+            await delay(wait);
+            try {
+              const [members, tasks] = await Promise.all([
+                admin('Users/' + login.User.Id + '/Items?' + new URLSearchParams({ ParentId: collection })),
+                admin('ScheduledTasks'),
+              ]);
+              const refresh = (await tasks.json()).find(task => task.Key === 'RefreshLibrary');
+              scenario.diagnostic(JSON.stringify({ elapsed: Date.now() - start, ...project(await members.json()),
+                scan: refresh?.State, lastScan: refresh?.LastExecutionResult?.Status }));
+            } catch { scenario.diagnostic('Collection or task status unavailable'); break; }
+          }
+        }
+        throw error;
+      } finally {
+        observeCollection = undefined;
+        if (observations.length) scenario.diagnostic(JSON.stringify(await Promise.all(observations)));
+      }
     });
   });
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
