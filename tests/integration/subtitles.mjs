@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import subtitleLabels from '../../packages/plugins/subtitle-labels.mjs';
@@ -73,6 +77,94 @@ async function externalTracks(read, sourceId, count) {
     await delay(500);
   } while (Date.now() < deadline);
   assert.fail('Expected ' + count + ' external subtitle tracks after refresh');
+}
+
+export async function verifySubtitleProvider(t, { runtime, root, id, read, request, provision, manager, emby }) {
+  const directory = join(root, 'caption-provider'), name = 'observatory-captions';
+  const page = 'metadata:subtitles:' + id, query = { queryLanguage: 'jpn', exactMatch: true };
+  const bytes = Buffer.from(subtitleSample);
+  let downloads = 0, concurrentFailure;
+  const origin = createServer(async (req, res) => {
+    if (req.url !== '/evening.srt') return res.writeHead(404).end();
+    try {
+      if (++downloads === 1) {
+        // Change only the subtitle list while the provider is fetching its bytes.
+        // A write lock held for the whole download would deadlock this request.
+        await provision('/Videos/' + id + '/Subtitles', { Language: 'fra', Format: 'srt',
+          IsForced: false, IsHearingImpaired: false, Data: Buffer.from(subtitleSample.replace('observatory', 'pier')).toString('base64') });
+        await runtime.metadata.drain();
+        await externalTracks(read, id, 1);
+      }
+      res.writeHead(200, { 'Content-Type': 'application/x-subrip' }).end(bytes);
+    } catch (error) {
+      concurrentFailure = error;
+      res.writeHead(500).end();
+    }
+  });
+  origin.listen(0, '127.0.0.1');
+  await once(origin, 'listening');
+  t.after(() => new Promise(resolve => origin.close(resolve)));
+  const url = 'http://127.0.0.1:' + origin.address().port + '/evening.srt';
+  await mkdir(directory);
+  await writeFile(join(directory, 'package.json'), JSON.stringify({
+    name, version: '1.0.0', license: 'GPL-3.0-only', type: 'module',
+    mediamanager: { id: name, name: 'Observatory Captions', entry: 'index.js' },
+  }));
+  await writeFile(join(directory, 'index.js'), [
+    'export async function activate(context) {',
+    '  await context.register("subtitle", { name: "Observatory Captions", supportedMediaTypes: ["Movie"],',
+    '    async search(request, { signal }) {',
+    '      signal.throwIfAborted();',
+    '      if (request.TwoLetterISOLanguageName !== "ja" || !request.IsPerfectMatch) return [];',
+    '      return [{ id: "evening", Name: "Evening edition", Format: "srt", IsHashMatch: true,',
+    '        ThreeLetterISOLanguageName: "jpn", Forced: false, HearingImpaired: true }];',
+    '    },',
+    '    async getSubtitles(id, { signal }) {',
+    '      if (id !== "evening") throw Error("Unknown track");',
+    '      const response = await fetch(' + JSON.stringify(url) + ', { signal });',
+    '      if (!response.ok) throw Error("Subtitle download failed");',
+    '      return { bytes: new Uint8Array(await response.arrayBuffer()), format: "srt", language: "ja", hearingImpaired: true };',
+    '    },',
+    '  });',
+    '}',
+  ].join('\n'));
+  assert.equal((await runtime.plugins.install(directory)).status, 'active');
+  t.after(() => runtime.plugins.uninstall(name));
+  const action = (client, state, key, values = query) => client.performAdminAction(key, values, state.baselineSnapshot);
+  async function search(client) {
+    await action(client, await client.loadAdminState(page, 'form'), 'searchSubtitles');
+    const result = await client.loadAdminState(page, 'form');
+    assert.ok(validateUiSchema(result.schema).valid);
+    return result;
+  }
+  async function download(client) {
+    const result = await search(client);
+    const match = result.schema.sections.flatMap(section => section.fields).find(field => field.id === 'match0');
+    assert.match(match.label, /Observatory Captions.*Evening edition/);
+    assert.match(match.description, /Hearing impaired/);
+    return action(client, result, 'downloadSubtitle0');
+  }
+  async function verify(client, language, content) {
+    const [track] = await externalTracks(read, id, 1);
+    assert.equal(track.Language, language);
+    const stream = await request('Videos/' + id + '/' + id + '/Subtitles/' + track.Index + '/Stream.srt');
+    assert.match(await stream.text(), content);
+    const updated = await client.loadAdminState(page, 'form');
+    await action(client, updated, 'removeTrack' + track.Index, {});
+    await externalTracks(read, id, 0);
+  }
+  await assert.rejects(download(manager), /configuration-changed/);
+  if (concurrentFailure) throw concurrentFailure;
+  assert.equal(downloads, 1);
+  await verify(manager, 'fra', /At the pier/);
+  for (const client of [manager, emby]) {
+    assert.equal((await download(client)).outcome, 'completed');
+    await verify(client, 'jpn', /At the observatory/);
+  }
+  assert.equal(downloads, 3);
+  await runtime.plugins.setEnabled(name, false);
+  const disabled = await search(manager);
+  assert.ok(disabled.schema.sections.some(section => section.fields.some(field => field.id === 'emptyResults')));
 }
 
 export async function verifySubtitles(t, account, kind, id, read, request) {

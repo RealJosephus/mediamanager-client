@@ -17,7 +17,7 @@ import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../.
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
-import { verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
+import { verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
 import { verifyArtwork } from './artwork.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
@@ -1358,18 +1358,25 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         finally { await emby.signOut(); }
         assert.ok(await poster() === original, 'The Emby editor restored the original bytes');
       });
+      const requestSubtitle = async path => {
+        const stream = await fetch(address + '/' + path, { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
+        assert.equal(stream.status, 200);
+        return stream;
+      };
       await child.test('subtitle uploads and deletions bind to the reviewed edition', async scenario => {
-        await verifySubtitles(scenario, manager, 'mediamanager', movie.id, read, async path => {
-          const stream = await fetch(address + '/' + path, { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
-          assert.equal(stream.status, 200);
-          return stream;
-        });
+        await verifySubtitles(scenario, manager, 'mediamanager', movie.id, read, requestSubtitle);
         assert.equal(subtitleWrites.length, 2);
         assert.notEqual(subtitleWrites[0], subtitleWrites[1]);
       });
       await child.test('a restored subtitle manager loses write access after revocation', scenario =>
         verifySubtitleGrant(scenario, { kind: 'mediamanager', plugin: { connectSource, restoreSource }, address,
           provision, account: manager, id: movie.id, read }));
+      await child.test('an independent subtitle provider serves both clients and respects concurrent edits', async scenario => {
+        const emby = await connectEmby({ address, username, password, deviceId: randomUUID(), version: '1' });
+        scenario.after(() => emby.signOut());
+        await verifySubtitleProvider(scenario, { runtime, root, id: movie.id, read, request: requestSubtitle,
+          provision, manager, emby: emby.admin });
+      });
       const saved = await verifyMetadata(child, manager, 'mediamanager', movie.id, read, async () => {
         const nfo = await readFile(join(dir, 'movie.nfo'), 'utf8');
         assert.match(nfo, /<title>Ridge walk \(revised\)<\/title>/);
