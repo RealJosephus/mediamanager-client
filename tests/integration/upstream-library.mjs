@@ -44,7 +44,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
   if (kind === 'emby') root.pathname = '/emby/';
   const plugin = plugins[kind];
   await makeLibraryAudioFixture(media);
-  const songFile = process.env.SOURCE_MUSIC && await makeMusicFixture(process.env.SOURCE_MUSIC);
+  const songFile = process.env.SOURCE_MUSIC && await makeMusicFixture(process.env.SOURCE_MUSIC, kind === 'emby');
   const photos = process.env.SOURCE_PHOTOS;
   assert.ok(photos, 'Expected a separate directory for the photo library');
   await makePhotoFixture(photos);

@@ -259,8 +259,10 @@ for (const { name, connect } of sources) {
     await client.update!(locked.id, 'stop', 3.3125678, true);
     for (const [duration, rate, start] of [
       [16000, 128000, name === 'Emby' ? 6000 : 11000],
-      [16000, 96000, name === 'Emby' ? 1000 : 11000],
-      [16000, 64000, name === 'Emby' ? 1000 : 11000],
+      [16000, 96000, name === 'Emby' ? 0 : 11000],
+      [16000, 64000, name === 'Emby' ? 0 : 11000],
+      [36000, 96000, name === 'Emby' ? 16000 : 31000],
+      [36000, 64000, name === 'Emby' ? 16000 : 31000],
       [4750, 128000, 0], [4750, 96000, 0],
     ] as const) {
       expectedEncoderStart = start * 10000;

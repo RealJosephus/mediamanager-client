@@ -3,11 +3,12 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mkdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { inspectBookChapters } from '../../packages/libmedia-custom/src/local-media.ts';
 import { musicProfiles } from '../../packages/app-state/src/music-profiles.ts';
 
 const title = 'Clock change';
+const longerTitle = 'Clock return';
 
 export async function makeSpokenFixture(directory) {
   const title = 'Tidal Reading', folder = join(directory, title);
@@ -61,19 +62,23 @@ export async function verifySpoken(t, { catalog, file, observer, origin, kind, r
   assert.ok(chapters?.some(chapter => chapter.start === 360 && chapter.title === 'Return'));
 }
 
-export async function makeMusicFixture(directory) {
+export async function makeMusicFixture(directory, includeLongerTrack = false) {
   const album = join(directory, 'Test Orchestra', 'Live');
   await mkdir(album, { recursive: true });
-  const file = join(album, title + '.flac');
-  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=5',
-    '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000:duration=11',
-    '-filter_complex', '[0:a][1:a]concat=n=2:v=0:a=1[out]', '-map', '[out]', '-ac', '2', '-c:a', 'flac',
-    '-metadata', 'title=' + title, '-metadata', 'artist=Test Orchestra', '-metadata', 'album=Live', file]);
-  return file;
+  function make(name, first, second) {
+    const file = join(album, name + '.flac');
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=' + first,
+      '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000:duration=' + second,
+      '-filter_complex', '[0:a][1:a]concat=n=2:v=0:a=1[out]', '-map', '[out]', '-ac', '2', '-c:a', 'flac',
+      '-metadata', 'title=' + name, '-metadata', 'artist=Test Orchestra', '-metadata', 'album=Live', file]);
+    return file;
+  }
+  if (includeLongerTrack) make(longerTitle, 28, 8);
+  return make(title, 5, 11);
 }
 
 export async function verifyMusicQuality(t, { catalog, file, origin, eventually, kind }) {
-  const find = async () => (await catalog.browseTracks('', 0)).entries.find(track => track.title === title);
+  const find = async (name = title) => (await catalog.browseTracks('', 0)).entries.find(track => track.title === name);
   const song = eventually ? await eventually('indexed FLAC', find) : await find();
   assert.ok(song, 'scanned audio track');
   const digest = data => createHash('sha256').update(data).digest('hex');
@@ -106,8 +111,8 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
     assert.ok(original.qualities.some(option => option.id === 'mp3:128000'));
     if (kind !== 'emby') assert.equal(original.qualities.some(option => option.id === 'mp3:320000'), false, 'stereo MP3 ceiling');
   });
-  const select = (qualityId, positionMs) => catalog.prepareTrack(song.id, musicProfiles,
-    { positionMs, trackDurationMs: song.duration * 1000, qualityId, mediaSourceId: original.mediaSourceId });
+  const select = (qualityId, positionMs, track = song, edition = original) => catalog.prepareTrack(track.id, musicProfiles,
+    { positionMs, trackDurationMs: track.duration * 1000, qualityId, mediaSourceId: edition.mediaSourceId });
   // Probe short, low-bitrate streams independently. A completed encoder
   // process does not guarantee that the server returned any media bytes.
   const cues = [[6125, 128000, 8], [14500, 96000, 14.5]];
@@ -116,11 +121,20 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
   for (const [positionMs, rate, stop] of cues) {
     await verifyEncoding(positionMs, rate, stop).catch(error => failures.push(error));
   }
-  async function verifyEncoding(positionMs, rate, stop) {
-    const encoded = await select('mp3:' + rate, positionMs);
+  if (kind === 'emby') {
+    const longer = await eventually('indexed longer FLAC', () => find(longerTitle));
+    const reference = digest(await readFile(join(dirname(file), longerTitle + '.flac')));
+    const edition = await catalog.prepareTrack(longer.id, musicProfiles);
+    await play(edition, 0, 34.5, data => assert.equal(digest(data), reference));
+    for (const rate of [96000, 64000]) {
+      await verifyEncoding(34500, rate, 34.5, longer, edition, 36).catch(error => failures.push(error));
+    }
+  }
+  async function verifyEncoding(positionMs, rate, stop, track = song, edition = original, seconds = 16) {
+    const encoded = await select('mp3:' + rate, positionMs, track, edition);
     await play(encoded, positionMs / 1000, stop, data => {
-      assert.notEqual(encoded.id, original.id);
-      assert.equal(encoded.mediaSourceId, original.mediaSourceId);
+      assert.notEqual(encoded.id, edition.id);
+      assert.equal(encoded.mediaSourceId, edition.mediaSourceId);
       assert.equal(encoded.selectedQualityId, 'mp3:' + rate);
       assert.equal(encoded.playMethod, 'Transcode');
       const bitrate = [...new URL(encoded.url).searchParams].find(([key]) => key.toLowerCase() === 'audiobitrate');
@@ -133,10 +147,11 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
         if (pcm.readInt16LE(i) <= 0 && pcm.readInt16LE(i + 2) > 0) cycles++;
       t.diagnostic(JSON.stringify({ positionMs, start, rate, negotiated: Number(bitrate?.[1]), bytes: data.length, duration, cycles }));
       assert.equal(Number(bitrate?.[1]), rate);
-      const latestStart = kind === 'emby' ? rate <= 96000 ? 1000 : 6000 : 11000;
+      const windowMs = kind === 'emby' ? rate <= 96000 ? 20000 : 10000 : 5000;
+      const latestStart = Math.max(0, seconds * 1000 - windowMs);
       assert.equal(start, Math.min(latestStart, positionMs));
       assert.ok(start >= 0 && start <= positionMs);
-      assert.ok(Math.abs(duration + start / 1000 - 16) < 0.15, 'MP3 duration ' + duration + ' at origin ' + start);
+      assert.ok(Math.abs(duration + start / 1000 - seconds) < 0.15, 'MP3 duration ' + duration + ' at origin ' + start);
       assert.ok(Math.abs(cycles - 880) <= 3, 'expected the second passage, measured ' + cycles + ' Hz');
     });
   }
