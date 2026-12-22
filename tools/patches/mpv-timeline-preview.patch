@@ -39,6 +39,50 @@ diff --git a/player/command.c b/player/command.c
  
      { "seek", cmd_seek,
          {
+diff --git a/stream/stream.h b/stream/stream.h
+--- a/stream/stream.h
++++ b/stream/stream.h
+@@ -315,6 +315,8 @@
+     char *path; // filename (url without protocol prefix)
+     char *effective_url; // url after redirects, if known
+     char *mime_type; // when HTTP streaming is used
++    char *timeline_etag;
++    char *timeline_modified;
+     char *server_filename; // file name reported by the server, if any
+     char *demuxer; // request demuxer to be used
+     char *lavf_type; // name of expected demuxer type for lavf
+diff --git a/stream/stream_lavf.c b/stream/stream_lavf.c
+--- a/stream/stream_lavf.c
++++ b/stream/stream_lavf.c
+@@ -426,6 +426,17 @@
+             av_free(mt);
+         }
+         uint8_t *location = NULL;
++        uint8_t *revision = NULL;
++        if (av_opt_get(avio, "mm_response_etag", AV_OPT_SEARCH_CHILDREN, &revision) >= 0) {
++            if (revision && *revision)
++                stream->timeline_etag = talloc_strdup(stream, revision);
++            av_freep(&revision);
++        }
++        if (av_opt_get(avio, "mm_response_modified", AV_OPT_SEARCH_CHILDREN, &revision) >= 0) {
++            if (revision && *revision)
++                stream->timeline_modified = talloc_strdup(stream, revision);
++            av_freep(&revision);
++        }
+         if (av_opt_get(avio, "location", AV_OPT_SEARCH_CHILDREN, &location) >= 0) {
+             if (*location)
+                 stream->effective_url = talloc_strdup(stream, location);
+diff --git a/demux/stheader.h b/demux/stheader.h
+--- a/demux/stheader.h
++++ b/demux/stheader.h
+@@ -78,6 +78,7 @@
+     bool missing_timestamps;
+ 
+     double seek_preroll;
++    double timeline_codec_delay;
+ 
+     // stream is a picture (such as album art)
+     struct demux_packet *attached_picture;
 diff --git a/demux/demux.c b/demux/demux.c
 --- a/demux/demux.c
 +++ b/demux/demux.c
@@ -81,18 +125,22 @@ diff --git a/demux/demux.c b/demux/demux.c
  
      if (in->cache && in->d_user->opts->disk_cache && !dp->is_wrapped_avframe) {
          int64_t pos = demux_cache_write(in->cache, dp);
-@@ -3602,6 +3608,10 @@
+@@ -3602,6 +3608,14 @@
      mp_mutex_init(&in->lock);
      mp_cond_init(&in->wakeup);
  
 +    struct MPOpts *preview_opts = mp_get_config_group(NULL, global, &mp_opt_root);
 +    in->timeline.disabled = preview_opts->foreground_mask_protected;
 +    talloc_free(preview_opts);
++    if (stream && !in->timeline.disabled) {
++        in->timeline.etag = talloc_strdup(in, stream->timeline_etag);
++        in->timeline.modified = talloc_strdup(in, stream->timeline_modified);
++    }
 +
      *in->d_thread = *demuxer;
  
      in->d_thread->metadata = talloc_zero(in->d_thread, struct mp_tags);
-@@ -3964,6 +3974,8 @@
+@@ -3964,6 +3978,8 @@
      return res;
  }
  
@@ -142,7 +190,15 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
  
  done:
      if (!mkv_d->index_complete)
-@@ -2592,7 +2590,9 @@
+@@ -1575,6 +1573,7 @@
+ 
+     sh->ff_index = idx; // Emulate lavf track index. For backward compatibility.
+     sh->demuxer_id = track->tnum;
++    sh->timeline_codec_delay = track->codec_delay;
+     sh->title = track->name;
+     sh->default_track = track->default_track;
+     sh->forced_track = track->forced_track;
+@@ -2592,7 +2591,9 @@
      }
  
      // If there's only 1 needed element, and it's the cues, defer reading.

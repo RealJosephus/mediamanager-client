@@ -1,31 +1,54 @@
 diff --git a/libavformat/http.c b/libavformat/http.c
 --- a/libavformat/http.c
 +++ b/libavformat/http.c
-@@ -79,6 +79,8 @@
+@@ -79,6 +79,10 @@
      uint64_t chunksize;
      int chunkend;
      uint64_t off, end_off, filesize, range_end;
 +    int64_t preview_size;
 +    uint64_t preview_start;
++    char *mm_response_etag;
++    char *mm_response_modified;
      char *uri;
      char *location;
      HTTPAuthState auth_state;
-@@ -192,6 +194,7 @@
+@@ -192,6 +196,9 @@
      { "location", "The actual location of the data received", OFFSET(location), AV_OPT_TYPE_STRING, { .str = NULL }, 0, 0, D | E },
      { "offset", "initial byte offset", OFFSET(off), AV_OPT_TYPE_INT64, { .i64 = 0 }, 0, INT64_MAX, D },
      { "end_offset", "try to limit the request to bytes preceding this offset", OFFSET(end_off), AV_OPT_TYPE_INT64, { .i64 = 0 }, 0, INT64_MAX, D },
 +    { "mm_preview_size", "require one exact timeline range of a known file", OFFSET(preview_size), AV_OPT_TYPE_INT64, { .i64 = 0 }, 0, INT64_MAX, D },
++    { "mm_response_etag", "ETag of the current HTTP representation", OFFSET(mm_response_etag), AV_OPT_TYPE_STRING, { .str = NULL }, 0, 0, AV_OPT_FLAG_EXPORT | AV_OPT_FLAG_READONLY },
++    { "mm_response_modified", "Last-Modified of the current HTTP representation", OFFSET(mm_response_modified), AV_OPT_TYPE_STRING, { .str = NULL }, 0, 0, AV_OPT_FLAG_EXPORT | AV_OPT_FLAG_READONLY },
      { "method", "Override the HTTP method or set the expected HTTP method from a client", OFFSET(method), AV_OPT_TYPE_STRING, { .str = NULL }, 0, 0, D | E },
      { "reconnect", "auto reconnect after disconnect before EOF", OFFSET(reconnect), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, D },
      { "reconnect_at_eof", "auto reconnect at EOF", OFFSET(reconnect_at_eof), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, D },
-@@ -1379,6 +1382,27 @@
+@@ -1379,6 +1386,46 @@
          p++;
          while (av_isspace(*p))
              p++;
++        // Keep validators private to the input. A redirect or a reconnect
++        // starts a fresh response. Ambiguous values cannot verify a preview.
++        if (!av_strcasecmp(tag, "ETag") || !av_strcasecmp(tag, "Last-Modified")) {
++            char **revision = !av_strcasecmp(tag, "ETag") ?
++                &s->mm_response_etag : &s->mm_response_modified;
++            int invalid = *revision || !*p || strlen(p) > 1024;
++            if (invalid && s->preview_size)
++                return AVERROR_INVALIDDATA;
++            av_freep(revision);
++            *revision = av_strdup(invalid ? "\001" : p);
++            if (!*revision)
++                return AVERROR(ENOMEM);
++        }
 +        // A preview consumes a single byte window. Refuse representation
 +        // changes before reading the body and never retry as a full download.
 +        if (s->preview_size) {
 +            char expected[96];
++            if (!av_strcasecmp(tag, "X-Stream-Window-Range") ||
++                !av_strcasecmp(tag, "X-Stream-Window-Layout") ||
++                !av_strcasecmp(tag, "X-Stream-Keep-Tracks") ||
++                !av_strcasecmp(tag, "X-Stream-Source-ETag") ||
++                !av_strcasecmp(tag, "X-Stream-Source-Last-Modified"))
++                return AVERROR_INVALIDDATA;
 +            if (!av_strcasecmp(tag, "Content-Range")) {
 +                snprintf(expected, sizeof(expected), "bytes %"PRIu64"-%"PRIu64"/%"PRId64,
 +                         s->preview_start, s->end_off - 1, s->preview_size);
@@ -46,15 +69,17 @@ diff --git a/libavformat/http.c b/libavformat/http.c
          if (!av_strcasecmp(tag, "Location")) {
              if ((ret = parse_location(s, p)) < 0)
                  return ret;
-@@ -1778,6 +1802,7 @@
+@@ -1778,6 +1825,9 @@
      s->buf_ptr          = s->buffer;
      s->buf_end          = s->buffer;
      s->line_count       = 0;
 +    s->preview_start    = off;
++    av_freep(&s->mm_response_etag);
++    av_freep(&s->mm_response_modified);
      s->off              = 0;
      s->icy_data_read    = 0;
      s->filesize         = UINT64_MAX;
-@@ -1807,6 +1832,13 @@
+@@ -1807,6 +1857,13 @@
      s->nb_requests++;
      s->sum_latency += latency;
      s->max_latency = FFMAX(s->max_latency, latency);

@@ -19,6 +19,7 @@ typedef struct mkv_index {
 
 struct timeline_cache {
     bool disabled;
+    const char *etag, *modified;
     const mkv_index_t *index;
     size_t count;
     int64_t scale_ns;
@@ -33,6 +34,7 @@ struct timeline_cache {
 
 struct timeline_sample {
     struct demux_packet *packet;
+    const char *etag, *modified;
     bool buffered;
     int64_t offset, size, ticks;
     uint64_t relative;

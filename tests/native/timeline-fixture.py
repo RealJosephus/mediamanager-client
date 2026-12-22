@@ -44,6 +44,16 @@ class Fixture(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "video/x-matroska")
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
+        if self.path in ("/movie.mkv", "/etag.mkv", "/missing.mkv", "/duplicates.mkv"):
+            if not (probe and self.path == "/missing.mkv"):
+                self.send_header("ETag", '"two"' if probe and self.path == "/etag.mkv" else '"one"')
+            if probe and self.path == "/duplicates.mkv":
+                self.send_header("ETag", '"one"')
+        if self.path in ("/movie.mkv", "/modified.mkv"):
+            stamp = "07" if probe and self.path == "/modified.mkv" else "06"
+            self.send_header("Last-Modified", f"Sun, 06 Nov 1994 08:49:{stamp} GMT")
+        if probe and self.path == "/compact.mkv":
+            self.send_header("X-Stream-Window-Range", f"bytes {start}-{end}/{len(movie)}")
         if requested:
             total = len(movie) + int(probe and self.path == "/changed.mkv")
             self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
@@ -84,7 +94,8 @@ def check_pixel(name, channel):
     assert len(pixel) == 3 and pixel[channel] > 170 and max(pixel[:channel] + pixel[channel + 1:]) < 70, (name, pixel)
 
 
-paths = ["/movie.mkv", "/cancel.mkv", "/slow.mkv", "/changed.mkv", "/limited.mkv"]
+paths = ["/movie.mkv", "/cancel.mkv", "/slow.mkv", "/changed.mkv", "/limited.mkv",
+         "/etag.mkv", "/missing.mkv", "/duplicates.mkv", "/modified.mkv", "/compact.mkv"]
 probes, primary, failures = [], [], []
 with tempfile.TemporaryDirectory() as work:
     root = Path(work)

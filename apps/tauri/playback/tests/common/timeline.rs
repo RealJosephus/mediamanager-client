@@ -87,7 +87,18 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
     assert_eq!(request(player, protected, 1, 0.0, "cache"), "empty");
     assert_eq!(request(player, protected, 2, 72.25, "cache"), "empty");
 
-    for name in ["movie", "cancel", "slow", "changed", "limited"] {
+    for name in [
+        "movie",
+        "cancel",
+        "slow",
+        "changed",
+        "limited",
+        "etag",
+        "missing",
+        "duplicates",
+        "modified",
+        "compact",
+    ] {
         let file = format!("{name}.mkv");
         player.open_at_with_options(
             &format!("{url}/{file}"),

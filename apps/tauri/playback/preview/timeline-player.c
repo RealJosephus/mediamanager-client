@@ -6,6 +6,7 @@
 #include <libavutil/avstring.h>
 #include <libavutil/dict.h>
 #include <libavutil/mem.h>
+#include <libavutil/opt.h>
 
 #include "common/av_common.h"
 #include "common/common.h"
@@ -37,6 +38,20 @@ static int interrupted(void *opaque)
 static bool is_http(const char *url)
 {
     return url && (av_stristart(url, "http://", NULL) || av_stristart(url, "https://", NULL));
+}
+
+// An origin can replace the movie without changing its length. Compare
+// response headers locally, without echoing any metadata on a second URL.
+static bool same_revision(AVIOContext *input, const char *option, const char *expected)
+{
+    if (!expected)
+        return true;
+    uint8_t *actual = NULL;
+    bool match = *expected != '\001' &&
+                 av_opt_get(input, option, AV_OPT_SEARCH_CHILDREN, &actual) >= 0 &&
+                 actual && !strcmp((const char *)actual, expected);
+    av_free(actual);
+    return match;
 }
 
 static AVPacket *read_cue(const struct timeline_sample *sample, const char *path,
@@ -71,6 +86,9 @@ static AVPacket *read_cue(const struct timeline_sample *sample, const char *path
     *failed = true;
     if (!bytes || avio_open2(&input, path, AVIO_FLAG_READ, &cb, options) < 0 ||
         av_dict_get(*options, "mm_preview_size", NULL, 0))
+        goto done;
+    if (remote && (!same_revision(input, "mm_response_etag", sample->etag) ||
+                   !same_revision(input, "mm_response_modified", sample->modified)))
         goto done;
     if (!remote && (avio_size(input) != sample->size ||
                     avio_seek(input, start, SEEK_SET) != start))
@@ -126,8 +144,13 @@ void cmd_timeline_preview(void *context)
         (sample.relative == UINT64_MAX || sample.relative < 512 * 1024 - 5)) {
         if (is_http(name)) {
             path = talloc_strdup(NULL, name);
-            if (probe)
+            if (probe) {
+                if (sample.etag)
+                    sample.etag = talloc_strdup(path, sample.etag);
+                if (sample.modified)
+                    sample.modified = talloc_strdup(path, sample.modified);
                 mp_setup_av_network_options(&options, NULL, mpctx->global, mpctx->log);
+            }
         } else if (mp_path_is_absolute(bstr0(name))) {
             path = talloc_strdup(NULL, name);
         } else {

@@ -91,10 +91,15 @@ struct timeline_sample timeline_snapshot(struct sh_stream *stream, double time)
     mp_mutex_lock(&in->lock);
     struct timeline_cache *cache = &in->timeline;
     time -= in->ts_offset;
-    const mkv_index_t *cue = preview_cue(cache, stream->demuxer_id, time);
+    // mpv subtracts CodecDelay when it publishes packet timestamps. Cues
+    // retain their raw segment ticks, as does the block in the probe.
+    const double delay = stream->timeline_codec_delay;
+    const mkv_index_t *cue = preview_cue(cache, stream->demuxer_id, time + delay);
     if (cue && cue->timecode >= 0 && in->stream_size > 0 &&
         cue->filepos > 0 && cue->filepos < (uint64_t)in->stream_size) {
         result.offset = cue->filepos;
+        result.etag = cache->etag;
+        result.modified = cache->modified;
         result.size = in->stream_size;
         result.track = cue->tnum;
         result.ticks = cue->timecode;
@@ -103,7 +108,7 @@ struct timeline_sample timeline_snapshot(struct sh_stream *stream, double time)
 
     struct demux_packet *best = NULL;
     double best_time = MP_NOPTS_VALUE;
-    double minimum = result.offset ? result.ticks * (double)cache->scale_ns / 1e9 - 0.001
+    double minimum = result.offset ? result.ticks * (double)cache->scale_ns / 1e9 - delay - 0.001
                                    : time - 15.0;
     for (int i = cache->used - 1; i >= 0; --i) {
         if (cache->recent[i].stream != stream->index)
