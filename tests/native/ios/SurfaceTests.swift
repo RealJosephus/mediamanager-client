@@ -85,7 +85,10 @@ final class SurfaceTests: XCTestCase {
         app.launchArguments = ["--browser-transfers"]
         app.launch()
         defer { app.terminate() }
-        XCTAssertTrue(app.staticTexts["Browser transfers verified"].waitForExistence(timeout: 75), app.debugDescription)
+        let result = app.staticTexts.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@",
+            "Browser transfers verified", "Transfer failure ")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 75), app.debugDescription)
+        XCTAssertEqual(result.label, "Browser transfers verified", app.debugDescription)
     }
 
 #if MM_LIBMPV

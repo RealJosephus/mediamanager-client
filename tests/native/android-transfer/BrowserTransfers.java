@@ -112,13 +112,15 @@ public final class BrowserTransfers extends Instrumentation {
             page = new WebView(context);
             page.getSettings().setJavaScriptEnabled(true);
             page.setWebViewClient(new WebViewClient() {
-                @Override public void onPageFinished(WebView view, String url) { loaded.countDown(); }
+                @Override public void onPageFinished(WebView view, String url) {
+                    if (url.equals(BASE + "login")) loaded.countDown();
+                }
             });
             cookies = CookieManager.getInstance();
             cookies.setAcceptCookie(true);
             store = new WebTransfers(context, UUID.randomUUID().toString(), "default",
                     target -> !target.startsWith(BASE + "denied"));
-            page.loadDataWithBaseURL(BASE, "<!doctype html><title>Fixture</title>", "text/html", "utf-8", null);
+            page.loadUrl(BASE + "login");
             return null;
         });
         require(loaded.await(15, TimeUnit.SECONDS), "WebView did not load");

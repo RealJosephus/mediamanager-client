@@ -40,10 +40,12 @@ func exerciseBrowserTransfers(_ view: WKWebView) async throws {
     try await waitFor("Authenticated transfer did not finish") { saved.status != "downloading" }
     let file = profile.appendingPathComponent(saved.id).appendingPathComponent("signed.bin")
     let record = saved.snapshot()
-    guard saved.status == "completed", (record["receivedBytes"] as? Int64) == Int64(body.count),
-          !(record["url"] as? String ?? "").contains("private"), try Data(contentsOf: file) == body else {
-        throw Failure("Authenticated file or public metadata changed")
+    guard saved.status == "completed" else { throw Failure("Authenticated transfer \(saved.status)") }
+    guard record["receivedBytes"] as? Int64 == Int64(body.count) else { throw Failure("Incorrect byte count") }
+    guard record["url"] as? String == server.appendingPathComponent("ok").absoluteString else {
+        throw Failure("The public address did not match the final resource")
     }
+    guard try Data(contentsOf: file) == body else { throw Failure("Authenticated file contents changed") }
 
     for endpoint in ["redirect", "short"] {
         let item = await start(endpoint)

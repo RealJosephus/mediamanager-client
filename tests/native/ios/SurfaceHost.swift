@@ -34,6 +34,10 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
         view.addSubview(web)
         video = PlaybackVideoSurface(below: web)
         web.configuration.userContentController.add(self, name: "surface")
+        if ProcessInfo.processInfo.arguments.contains("--browser-transfers") {
+            web.load(URLRequest(url: URL(string: "http://127.0.0.1:17823/login")!))
+            return
+        }
         var buttons = "<button>Metal</button> <button>Sample</button> <button>Close</button>"
 #if MM_LIBMPV
         let sampleMovie = ProcessInfo.processInfo.arguments.contains("--sample-movie")

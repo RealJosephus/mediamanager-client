@@ -14,10 +14,29 @@ class Transfers(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def log_request(self, code="-", size="-"):
+        path = urlsplit(self.path).path
+        if path in {"/login", "/auth", "/ok", "/redirect", "/denied", "/short", "/pending", "/release"}:
+            print("Transfer fixture", path, code, flush=True)
+
     def do_GET(self):
         path = urlsplit(self.path).path
         self.server.visits.add(path)
-        if path in ("/auth", "/redirect"):
+        if path == "/login":
+            # A real first-party page owns the WebKit cookie partition.
+            page = (b'<!doctype html><meta name="viewport" content="width=device-width">'
+                    b'<body style="color:white;background:black"><p role="status">Ready</p>'
+                    b'<script>window.webkit?.messageHandlers?.surface?.postMessage("Ready")</script>')
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Set-Cookie", "fixture=login; Path=/; HttpOnly")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+        elif path == "/auth" and "fixture=login" not in self.headers.get("Cookie", ""):
+            self.send_error(403)
+        elif path in ("/auth", "/redirect"):
             self.send_response(302)
             if path == "/auth":
                 self.send_header("Set-Cookie", "fixture=isolated; Path=/; HttpOnly")
@@ -65,7 +84,7 @@ def main(platform, command):
         thread.start()
         try:
             subprocess.run(command, check=True)
-            missing = {"/auth", "/ok", "/redirect", "/short", "/pending", "/release"} - server.visits
+            missing = {"/login", "/auth", "/ok", "/redirect", "/short", "/pending", "/release"} - server.visits
             if missing or "/denied" in server.visits:
                 raise AssertionError(f"Unexpected transfer endpoints visited: {sorted(server.visits)}")
             print(f"{platform}: authenticated redirect, permission denial, short body and cancellation passed")
