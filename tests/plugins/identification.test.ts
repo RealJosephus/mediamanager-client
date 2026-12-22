@@ -46,8 +46,9 @@ for (const kind of ['jellyfin', 'mediamanager', 'emby']) {
     await assert.rejects(form.act('findMetadata'), /invalid-setting/);
     await assert.rejects(form.act('findMetadata', { ...values, 'lookup:tmdb': 'bad' }), /invalid-setting/);
     await assert.rejects(form.act('findMetadata', { ...values, key: 'secret' }), /invalid-setting/);
-    assert.deepEqual(searches, []);
+    assert.equal(searches.length, 0);
     await form.act('findMetadata', values);
+    assert.equal(searches.length, 1);
     assert.deepEqual(JSON.parse(searches[0]!).SearchInfo, { Name: 'Journey', Year: 2020, ProviderIds: {} });
     assert.ok(searches[0]!.includes('"ItemId":' + (linked ? id : JSON.stringify(id))));
     const matches = await open();
