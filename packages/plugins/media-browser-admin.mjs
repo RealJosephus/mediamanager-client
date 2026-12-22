@@ -12,6 +12,7 @@ import { systemAdmin, systemPage } from './media-browser-system.mjs';
 import { taskSchedule } from './media-browser-schedules.mjs';
 import { libraryAdmin } from './media-browser-libraries.mjs';
 import { metadataEditor } from './media-browser-metadata.mjs';
+import { accountCopy } from './account-copy.mjs';
 import { subtitlePrefix } from './metadata-page.mjs';
 import { liveSourceAdmin } from './media-browser-live.mjs';
 import { packageAdmin } from './media-browser-packages.mjs';
@@ -295,7 +296,7 @@ function taskLabel(key) {
 }
 
 /** @param {AdminRequest} request @param {string} root
- * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, reviewConfiguration?: ReviewConfiguration,
+ * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, copyAccounts?: boolean, reviewConfiguration?: ReviewConfiguration,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, labels?: Record<string, readonly string[]>,
  *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>, subtitleOnly?: boolean }
  *   & Parameters<typeof backupAdmin>[2] & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
@@ -329,6 +330,7 @@ export function adminOperations(request, root, options = {}) {
     },
   });
   const accounts = accountAdmin(tr, request, options);
+  const copy = options.copyAccounts ? accountCopy(tr, request, options.currentUser, options.reviewConfiguration) : undefined;
   const clients = connectedClients(tr, request, options);
   const keys = accessKeys(tr, request, options);
   const logs = logAdmin(tr, request, options);
@@ -352,7 +354,7 @@ export function adminOperations(request, root, options = {}) {
     : page.startsWith('task:') ? 'task'
     : metadata.owns(page) ? 'metadata'
     : page.startsWith('package:') ? 'catalog'
-    : page.startsWith('user:') ? 'account'
+    : page.startsWith('user:') || copy?.owns(page) ? 'account'
     : page.startsWith('plugin:') || page.startsWith('html:') ? 'plugin' : undefined;
   /** @param {AdminState} state @returns {AdminState} */
   function publish(state) {
@@ -402,6 +404,8 @@ export function adminOperations(request, root, options = {}) {
    * @param {PackageConfiguration} [selected] @returns {Promise<AdminState>} */
   async function loadPage(page, presentation, review, selected) {
     const configuration = configurationPages.get(page);
+    if (copy?.owns(page)) return copy.load(page);
+    copy?.reset();
     if (metadata.owns(page)) return metadata.load(page);
     if (systemPage(page)) return system.load(page);
     if (page === 'logs' || page.startsWith('log:')) return logs.load(page);
@@ -553,6 +557,7 @@ export function adminOperations(request, root, options = {}) {
       field.kind !== 'status-card' && field.kind !== 'danger-action').map(field => field.id));
     if (page.startsWith('user:') && typeof record.Name === 'string') {
       sections.push(...accounts.controls(page.slice(5), record.Name, values));
+      if (copy) pages = [copy.link(page.slice(5))];
     }
     return { schema: { version: 1, sections }, values, editableFields, ...(pages && { pages }), baselineSnapshot: { page, record } };
   }
@@ -566,6 +571,7 @@ export function adminOperations(request, root, options = {}) {
       translate = localize(labels, locale);
     }
     if (page !== undefined) return publish(await loadPage(page, presentation));
+    copy?.reset();
     // Older servers do not expose the backup API. Never suppress account or transport errors.
     const [configuration, extra, backups] = await Promise.all([get('System/Configuration'), extension?.load(tr), backup.load()]);
     settingsRecord(configuration);
@@ -736,6 +742,7 @@ export function adminOperations(request, root, options = {}) {
     },
     /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['performAdminAction']>} */
     async performAdminAction(action, values, baseline, operation) {
+      if (typeof baseline?.page === 'string' && copy?.owns(baseline.page)) return copy.act(action, values, resolveForm(baseline));
       if (typeof baseline?.page === 'string' && metadata.owns(baseline.page)) {
         return metadata.act(baseline.page, action, values, resolveForm(baseline));
       }

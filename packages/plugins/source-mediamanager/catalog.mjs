@@ -20,7 +20,7 @@ const pageSize = 40;
 function adminCapabilities(request) {
   return /** @type {const} */ ({
     backups: 'required', linePages: true, listingCatalog: true, labels, extension: storageAdmin(request),
-    accountEditor: accountEditor(request), reviewConfiguration: configurationEditor(request), metadataLockIds,
+    accountEditor: accountEditor(request), copyAccounts: true, reviewConfiguration: configurationEditor(request), metadataLockIds,
     packages: { localRepositories: true, bundledRepository: 'mediamanager://plugins/bundled', pinRepository: true,
       local: nodePackages(request), guard: packageGuard(request) },
   });
