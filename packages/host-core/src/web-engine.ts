@@ -317,13 +317,46 @@ export async function createWebEngine(transport: WebEngineTransport) {
       },
     };
   }
+  const navigating = new Map<string, Promise<void>>();
+  const closingTabs = new Map<string, Promise<void>>();
   function tab(tabId: string) {
     const owned = tabs.get(tabId);
-    if (!owned) throw Error('This viewport has closed');
+    if (!owned || closingTabs.has(tabId)) throw Error('This viewport has closed');
     return owned;
   }
   let visible: string | undefined;
   let previous: string | undefined;
+  function discardDocument(id: string) {
+    const view = tab(id);
+    // Replace the object synchronously so even a read which is already in
+    // flight loses its authority before native navigation is acknowledged.
+    tabs.set(id, { ...view, loading: true, video: undefined, matches: undefined,
+      certificateWarning: warning(view), authenticated: policy?.authProbe ? 'unknown' : undefined });
+    hits.delete(id);
+    lastProbe.delete(id);
+    challenges.delete(id);
+    closeFrames(id);
+  }
+  function forgetTab(id: string) {
+    hits.delete(id);
+    lastProbe.delete(id);
+    challenges.delete(id);
+    tabs.delete(id);
+    if (visible === id) { visible = undefined; previous = undefined; }
+  }
+  function changePage<T>(id: string, operation: (profileId: string) => Promise<T>) {
+    discardDocument(id);
+    // Order only the native navigation commands. Neither page loads nor
+    // polling may hold up Back, Stop or a new address.
+    const before = navigating.get(id);
+    const result = (async () => {
+      if (before) await before;
+      return operation(tab(id).profileId);
+    })();
+    const done = result.then(() => {}, () => {});
+    navigating.set(id, done);
+    return result.finally(() => { if (navigating.get(id) === done) navigating.delete(id); });
+  }
   const removal = transport.dataRemoval && Object.freeze({
     kinds: Object.freeze([...transport.dataRemoval.kinds]), recent: Object.freeze([...transport.dataRemoval.recent]),
     bySite: Object.freeze([...transport.dataRemoval.bySite]), siteScope: transport.dataRemoval.siteScope,
@@ -426,11 +459,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       await catalog.remove(profileId, () => {
         for (const [id, view] of tabs) if (view.profileId === profileId) {
           closeFrames(id);
-          hits.delete(id);
-          lastProbe.delete(id);
-          challenges.delete(id);
-          tabs.delete(id);
-          if (visible === id) visible = undefined;
+          forgetTab(id);
         }
         scriptProfiles.get(profileId)?.shutdown();
         scriptProfiles.delete(profileId);
@@ -539,23 +568,22 @@ export async function createWebEngine(transport: WebEngineTransport) {
       });
     },
     async navigateTab(tabId, url) {
-      hits.delete(tabId);
-      lastProbe.delete(tabId);
-      const view = { ...tab(tabId), url: destination(url), title: '', loading: true, video: undefined };
-      view.adblockPaused = paused(view.profileId, view.url);
-      view.scriptsPaused = scriptProfiles.get(view.profileId)?.paused(view.url) ?? false;
-      Object.assign(view, scriptProfiles.get(view.profileId)?.matchingScripts(view.url));
-      await profileRequest(view.profileId, { operation: 'navigate', tabId, url: view.url });
-      tab(tabId);
-      challenges.delete(tabId);
-      view.certificateWarning = warning(view);
-      view.adblockPaused = paused(view.profileId, view.url);
-      closeFrames(tabId);
-      tabs.set(tabId, view);
-      return { ...view };
+      const address = destination(url);
+      return changePage(tabId, async profileId => {
+        await profileRequest(profileId, { operation: 'navigate', tabId, url: address });
+        const view = { ...tab(tabId), url: address, title: '', loading: true, video: undefined };
+        const owner = scriptProfiles.get(profileId);
+        view.adblockPaused = paused(profileId, address);
+        view.scriptsPaused = owner?.paused(address) ?? false;
+        Object.assign(view, owner?.matchingScripts(address));
+        view.certificateWarning = warning(view);
+        tabs.set(tabId, view);
+        return { ...view };
+      });
     },
     async readTab(tabId) {
       const old = tab(tabId);
+      if (navigating.has(tabId)) return { view: { ...old }, popups: [] };
       const { popups, contextMenu, nativeFullscreen, scriptLink, certificate, ...state } = await transport.request<{
         certificate?: CertificateChallenge | null;
         scriptLink?: string;
@@ -619,17 +647,23 @@ export async function createWebEngine(transport: WebEngineTransport) {
       if (text.length > 4096 || command === 'find' && !text) {
         throw Error('Invalid find query');
       }
-      await transport.request({ operation: command, tabId, text, backwards });
-      if (command !== 'find' && command !== 'clearMatches') challenges.delete(tabId);
+      const action = { operation: command, tabId, text, backwards };
+      if (command === 'find' || command === 'clearMatches') await transport.request(action);
+      else await changePage(tabId, async profileId => {
+        await profileRequest(profileId, action);
+        tab(tabId);
+      });
     },
     async closeTab(tabId) {
-      scriptProfiles.get(tab(tabId).profileId)?.close(tabId);
-      closeFrames(tabId);
-      await transport.request({ operation: 'close', tabId });
-      hits.delete(tabId);
-      lastProbe.delete(tabId);
-      challenges.delete(tabId);
-      tabs.delete(tabId);
+      const pending = closingTabs.get(tabId);
+      if (pending) return pending;
+      const { profileId } = tab(tabId);
+      scriptProfiles.get(profileId)?.close(tabId);
+      discardDocument(tabId);
+      const closing = profileRequest<void>(profileId, { operation: 'close', tabId }).then(() => forgetTab(tabId));
+      closingTabs.set(tabId, closing);
+      try { await closing; }
+      finally { closingTabs.delete(tabId); }
     },
     async hibernateInactiveProfiles(activeProfileId) {
       if (!profiles.has(activeProfileId)) throw Error('Unknown profile');
@@ -641,10 +675,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       for (const [id, owner] of scriptProfiles) if (id !== activeProfileId) owner.shutdown();
       for (const [id, view] of tabs) if (view.profileId !== activeProfileId) {
         closeFrames(id);
-        hits.delete(id);
-        lastProbe.delete(id);
-        challenges.delete(id);
-        tabs.delete(id);
+        forgetTab(id);
       }
     },
   };

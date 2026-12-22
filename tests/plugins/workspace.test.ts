@@ -1068,6 +1068,79 @@ test('a late native open cannot revive retired profiles or disabled script grant
   }
 });
 
+test('history and reload retire document state before native acknowledgement while find keeps the current page', { timeout: 5000 }, async t => {
+  for (const action of ['back', 'forward', 'reload', 'stop'] as const) {
+    const { transport, commands } = environment();
+    const media = 'https://cdn.example/movie.mp4', closed: string[] = [];
+    const request = transport.request, sent = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    t.after(() => finish.resolve());
+    transport.downloadTargets = 'http';
+    transport.frames = { initialization: '', async inspect() { return { status: 'available', mediaKey: 'before' }; },
+      async select() { return { active: true, protectedContentBypassed: false }; }, close(id) { closed.push(id); } };
+    transport.request = async <T>(command: Record<string, unknown>) => {
+      if (command.operation === action) { sent.resolve(); await finish.promise; }
+      const state = await request<T>(command);
+      return command.operation === 'read' ? { ...state, contextMenu: { media } } : state;
+    };
+    const host = await createWebEngine(transport), api = host.controller;
+    const { tabId } = await api.openTab({ url: 'https://watch.example/old' });
+    await host.present(tabId, { x: 0, y: 0, width: 400, height: 600 });
+    assert.equal((await api.readTab(tabId)).view.video?.mediaKey, 'before');
+    await api.controlTab(tabId, 'find', 'title');
+    await api.controlTab(tabId, 'clearMatches');
+    assert.deepEqual(closed, []);
+    const changing = api.controlTab(tabId, action);
+    await sent.promise;
+    assert.deepEqual(closed, [tabId]);
+    const interim = await api.readTab(tabId);
+    assert.equal(interim.view.loading, true);
+    assert.equal(interim.view.video, undefined);
+    assert.equal(commands.filter(row => row.operation === 'read').length, 1);
+    await assert.rejects(host.downloadTarget(tabId, media), /changed/);
+    finish.resolve();
+    await changing;
+    await assert.rejects(host.downloadTarget(tabId, media), /changed/);
+    assert.equal((await api.readTab(tabId)).view.loading, false);
+    await api.closeTab(tabId);
+  }
+});
+
+test('a later address waits for its own tab only and closing retires queued navigation', { timeout: 5000 }, async t => {
+  for (const close of [false, true]) {
+    const { transport, commands, pages } = environment();
+    const { controller: api } = await createWebEngine(transport);
+    const first = await api.openTab({ url: 'https://a.example/first' });
+    const other = await api.openTab({ url: 'https://b.example/first' });
+    const request = transport.request, sent = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    t.after(() => finish.resolve());
+    transport.request = async <T>(command: Record<string, unknown>) => {
+      const reply = await request<T>(command);
+      if (command.url === 'https://a.example/second') { sent.resolve(); await finish.promise; }
+      return reply;
+    };
+    const second = api.navigateTab(first.tabId, 'https://a.example/second');
+    await sent.promise;
+    const third = api.navigateTab(first.tabId, 'https://a.example/third');
+    await api.navigateTab(other.tabId, 'https://b.example/new');
+    assert.equal(pages.get(other.tabId)?.url, 'https://b.example/new');
+    assert.equal(pages.get(first.tabId)?.url, 'https://a.example/second');
+    if (close) {
+      await Promise.all([api.closeTab(first.tabId), api.closeTab(first.tabId)]);
+      finish.resolve();
+      await Promise.all([assert.rejects(second, /closed/), assert.rejects(third, /closed/)]);
+      assert.equal(commands.filter(row => row.operation === 'close').length, 1);
+      assert.ok(!commands.some(row => row.url === 'https://a.example/third'));
+    } else {
+      finish.resolve();
+      assert.equal((await second).url, 'https://a.example/second');
+      assert.equal((await third).url, 'https://a.example/third');
+      assert.equal((await api.readTab(first.tabId)).view.url, 'https://a.example/third');
+      await api.closeTab(first.tabId);
+    }
+    await api.closeTab(other.tabId);
+  }
+});
+
 test('a late crash report from the previous page cannot close a new video on the same tab', async () => {
   const { transport, pages } = environment();
   const closed: string[] = [];
