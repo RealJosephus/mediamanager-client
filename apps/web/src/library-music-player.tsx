@@ -105,7 +105,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
       const opening = nativeCleanup.current.then(async () => {
         if (signal.aborted) return;
         return playback.open(container, stage, { ...stream, title: entry.track.title, startTime, startPaused, musicGainDb: musicGainDb(entry.track) }, signal,
-          () => { if (!signal.aborted) audible.current.output?.failed(); });
+          reason => { if (!signal.aborted) audible.current.output?.failed(reason); });
       });
       let timer: number | undefined;
       void opening.then(player => {
@@ -135,7 +135,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
         refresh();
         if ('onClock' in player && typeof player.onClock === 'function') player.onClock(() => refresh());
         else timer = window.setInterval(refresh, 250);
-      }, () => { if (!signal.aborted) failed(); });
+      }, reason => { if (!signal.aborted) failed(reason); });
       return () => {
         controller.abort();
         window.clearInterval(timer);
@@ -299,6 +299,11 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
         const timeout = setTimeout(abort, 10000);
         try {
           const response = await fetch(stream.url, { credentials: 'omit', signal: window.signal, redirect: 'error' });
+          if (response.status >= 400) {
+            await response.body?.cancel().catch(() => undefined);
+            if (!signal.aborted) failed({ status: response.status });
+            return;
+          }
           if (response.status !== 200 || !response.headers.get('Content-Type')?.startsWith('audio/')) {
             await response.body?.cancel();
           } else {

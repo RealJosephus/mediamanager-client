@@ -13,6 +13,7 @@ export function mediaFailureCode(reason: unknown) {
 export type LocalRecovery = 'software' | 'stereo' | 'hls';
 type Retry = { kind: 'local'; mode: LocalRecovery } | { kind: 'source' };
 type Stream = Pick<SourcePreparedStream, 'recovery' | 'protectedContent' | 'isLive' | 'isHls'>;
+type MusicStream = Stream & Pick<SourcePreparedStream, 'playMethod' | 'mediaSourceId' | 'selectedQualityId' | 'qualities'>;
 
 const stableMs = 30_000;
 
@@ -61,6 +62,18 @@ export class PlaybackRecovery {
     this.local.clear();
     this.alternatives.clear();
     this.refreshed = false;
+  }
+
+  /** An encoder can exit normally while the media endpoint returns an error.
+   * Retry only a reported transient HTTP failure at the exact same quality. */
+  nextMusic(stream: MusicStream, reason: unknown) {
+    const { mediaSourceId, selectedQualityId: qualityId } = stream;
+    if (stream.playMethod !== 'Transcode' || !mediaSourceId || !qualityId
+      || !stream.qualities.some(option => option.id === qualityId)) return;
+    const code = mediaFailureCode(reason);
+    const status = httpFailureStatus(reason) ?? (code?.startsWith('media-http-') ? Number(code.slice(11)) : undefined);
+    if (status === undefined || status !== 408 && status < 500) return;
+    if (this.next(stream, 'media-http-' + status, false)?.kind === 'source') return { mediaSourceId, qualityId };
   }
 
   next(stream: Stream, reason: unknown, native: boolean): Retry | undefined {

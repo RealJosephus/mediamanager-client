@@ -246,6 +246,7 @@ for (const { name, connect } of sources) {
     assert.equal(reports.at(-1)?.body.PositionTicks, 30_000_000);
     const transcode = await client.prepareTrack!(song, musicProfiles);
     assert.equal(transcode.playMethod, 'Transcode');
+    assert.deepEqual(transcode.recovery, { alternatives: [] });
     assert.equal(new URL(transcode.url).pathname, root + 'Audio/' + song + '/stream.mp3');
     assert.deepEqual(new URL(transcode.url).searchParams.getAll(key), [token]);
     await client.update!(transcode.id, 'stop', 0, true);
@@ -254,6 +255,7 @@ for (const { name, connect } of sources) {
       options: { mediaSourceId: alternate } };
     const locked = await client.selectQuality!('mp3:128000', 3312.5678, selection);
     assert.equal(locked.selectedQualityId, 'mp3:128000');
+    assert.deepEqual(locked.recovery, { alternatives: [] });
     assert.equal(locked.timelineStartMs, 3312.5678);
     assert.equal(locked.qualities[0]?.id, 'original');
     await client.update!(locked.id, 'stop', 3.3125678, true);

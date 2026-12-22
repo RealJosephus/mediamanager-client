@@ -17,6 +17,7 @@ for (const quality of [false, true]) test(quality
   const film = { Id: '9'.repeat(32), Type: 'Movie', Name: 'Listening room', RunTimeTicks: 600_000_000 };
   const { intro, main, reports, reads, opened, discReads, lyricReads } = fixture;
   const artistPages = [], firstAppend = Promise.withResolvers();
+  const tailRequests = [];
   if (quality) fixture.transcode = (wave, rate, ticks) => execFileSync('ffmpeg', [
     '-v', 'error', '-i', 'pipe:0', '-ss', String(ticks / 1e7), '-vn', '-ar', '44100', '-c:a', 'libmp3lame',
     '-b:a', String(rate), '-f', 'mp3', 'pipe:1'], { input: wave });
@@ -33,6 +34,10 @@ for (const quality of [false, true]) test(quality
           const chunks = [];
           for await (const chunk of req) chunks.push(chunk);
           const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
+          if (quality && path === '/Audio/' + main + '/stream.mp3' && params.get('AudioBitrate') === '96000') {
+            tailRequests.push(params.get('PlaySessionId'));
+            if (tailRequests.length === 1) return json({ message: 'Encoder unavailable' }, 503);
+          }
           if (path === '/Artists' && params.get('SearchTerm') === 'Live') {
             const offset = Number(params.get('StartIndex'));
             artistPages.push(offset);
@@ -297,6 +302,16 @@ for (const quality of [false, true]) test(quality
     await page.getByRole('group', { name: 'Audio quality' }).getByRole('button', { name: /96 kbps/, disabled: false }).waitFor();
     await page.keyboard.press('Escape');
     const tail = fixture.plans.at(-1);
+    const interrupted = fixture.plans.at(-2);
+    assert.deepEqual(tailRequests, [interrupted.PlaySessionId, tail.PlaySessionId]);
+    assert.notEqual(interrupted.PlaySessionId, tail.PlaySessionId);
+    assert.equal(interrupted.StartTimeTicks, tail.StartTimeTicks);
+    assert.equal(interrupted.MediaSourceId, main);
+    assert.equal(tail.MediaSourceId, main);
+    assert.equal(interrupted.MaxStreamingBitrate, tail.MaxStreamingBitrate);
+    assert.equal(tail.released, interrupted.released + 1);
+    assert.ok(fixture.release[interrupted.released].includes(interrupted.PlaySessionId));
+    assert.ok(!reports.some(report => report.PlaySessionId === interrupted.PlaySessionId));
     assert.equal(tail.StartTimeTicks, 150_000_000);
     assert.equal(tail.lastReport.PlaySessionId, originalPlan.PlaySessionId);
     assert.equal(tail.lastReport.PositionTicks, 185_000_000);

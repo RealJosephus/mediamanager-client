@@ -6,6 +6,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { inspectBookChapters } from '../../packages/libmedia-custom/src/local-media.ts';
 import { musicProfiles } from '../../packages/app-state/src/music-profiles.ts';
+import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery.ts';
 
 const title = 'Clock change';
 const longerTitle = 'Clock return';
@@ -95,7 +96,7 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
       t.diagnostic(JSON.stringify({ operation: 'Audio', message, start: stream.timelineStartMs, quality: stream.selectedQualityId,
         exceptions: [...new Set(names)].slice(0, 5), reasons: error.match(/(?:exited|exit) (?:with )?code:? -?\d+|after \d+ ms|\d+ bytes|premiere|limit|simultaneous|ffmpeg|transcod\w*|not found|denied|already exists/ig)?.slice(0, 8) }));
     }
-    assert.equal(response.status, 200);
+    if (response.status !== 200) throw Object.assign(Error('media-http-' + response.status), { status: response.status });
     return Buffer.from(await response.arrayBuffer());
   }
   async function play(stream, start, end, verify) {
@@ -131,8 +132,9 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
     }
   }
   async function verifyEncoding(positionMs, rate, stop, track = song, edition = original, seconds = 16) {
-    const encoded = await select('mp3:' + rate, positionMs, track, edition);
-    await play(encoded, positionMs / 1000, stop, data => {
+    const recovery = new PlaybackRecovery();
+    let encoded = await select('mp3:' + rate, positionMs, track, edition);
+    const verify = data => {
       assert.notEqual(encoded.id, edition.id);
       assert.equal(encoded.mediaSourceId, edition.mediaSourceId);
       assert.equal(encoded.selectedQualityId, 'mp3:' + rate);
@@ -153,7 +155,21 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
       assert.ok(start >= 0 && start <= positionMs);
       assert.ok(Math.abs(duration + start / 1000 - seconds) < 0.15, 'MP3 duration ' + duration + ' at origin ' + start);
       assert.ok(Math.abs(cycles - 880) <= 3, 'expected the second passage, measured ' + cycles + ' Hz');
-    });
+    };
+    // Use the player's bounded refresh decision. Retire the failed session
+    // before repeating the media request with a new grant for the same cue.
+    try { await play(encoded, positionMs / 1000, stop, verify); }
+    catch (error) {
+      const retry = recovery.nextMusic(encoded, error);
+      if (!retry) throw error;
+      assert.deepEqual(retry, { mediaSourceId: edition.mediaSourceId, qualityId: 'mp3:' + rate });
+      t.diagnostic(JSON.stringify({ operation: 'Refresh audio', positionMs, status: error.status, rate }));
+      const previous = encoded;
+      encoded = await select(retry.qualityId, positionMs, track, retry);
+      assert.notEqual(encoded.id, previous.id);
+      assert.equal(encoded.timelineStartMs, previous.timelineStartMs);
+      await play(encoded, positionMs / 1000, stop, verify);
+    }
   }
   const resumed = await select('original', 14500);
   await play(resumed, 14.5, 15, data => {

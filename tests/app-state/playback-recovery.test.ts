@@ -8,6 +8,29 @@ const terminal = { isHls: true, recovery: { alternatives: [] } };
 const alive = () => false;
 const id = async (value?: string) => value;
 
+test('a transient audio error can only refresh the same opt-in transcode once per stable interval', () => {
+  const music = { ...original, playMethod: 'Transcode' as const, mediaSourceId: 'live-edition',
+    selectedQualityId: 'quiet', qualities: [{ id: 'quiet', label: 'Quiet', original: false }] };
+  const refresh = { mediaSourceId: 'live-edition', qualityId: 'quiet' };
+  for (const reason of [{ status: 408 }, { status: 500 }, 'media-http-502', Error('native: media-http-503')]) {
+    const recovery = new PlaybackRecovery();
+    for (const invalid of [{ recovery: undefined }, { isLive: true }, { protectedContent: true },
+      { playMethod: 'DirectPlay' as const }, { mediaSourceId: '' }, { qualities: [] }]) {
+      assert.equal(recovery.nextMusic({ ...music, ...invalid }, reason), undefined);
+    }
+    for (const terminal of ['media-decoder', 'media-http-401', Error('media-http-403'), { status: 429 },
+      { status: 404 }, { status: 500.5 }, 'playback-limit', undefined]) {
+      assert.equal(recovery.nextMusic(music, terminal), undefined);
+    }
+    assert.deepEqual(recovery.nextMusic(music, reason), refresh);
+    assert.equal(recovery.nextMusic(music, reason), undefined);
+    for (let i = 0; i < 30; i++) recovery.observe(i, false, i * 1000);
+    assert.equal(recovery.nextMusic(music, 'media-http-429'), undefined);
+    recovery.observe(30, false, 30000);
+    assert.deepEqual(recovery.nextMusic(music, reason), refresh);
+  }
+});
+
 test('only opt-in VOD playback errors may spend a recovery attempt', () => {
   const recovery = new PlaybackRecovery();
   for (const stream of [{ isHls: false }, { ...original, protectedContent: true }, { ...original, isLive: true }]) {

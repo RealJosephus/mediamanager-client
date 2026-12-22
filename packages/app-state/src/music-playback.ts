@@ -1,6 +1,7 @@
 import type { SourceDirectAudioProfile } from '@mediamanager/plugin-sdk';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { watchStreamLease } from './stream-lease.ts';
+import { mediaFailureCode, PlaybackRecovery } from './playback-recovery.ts';
 import type { LibraryStream } from './library.ts';
 import type { MusicLibraryApi, QueuedTrack, useMusicLibrary } from './music.ts';
 import { useTrackLyrics } from './music-lyrics.ts';
@@ -33,7 +34,9 @@ export async function alignMusicDecoder<T extends { trackRevision?: number; buff
   const revision = clock.trackRevision;
   if (!revision || !Number.isFinite(target) || target < 0) throw Error('request');
   for (let attempt = 0; attempt < 80; attempt++) {
-    if (!active() || clock.error || clock.trackRevision !== revision || !clock.paused) throw Error('playback');
+    if (!active() || clock.trackRevision !== revision) throw Error('playback');
+    if (clock.error) throw Error(mediaFailureCode(clock.error) ?? 'playback');
+    if (!clock.paused) throw Error('playback');
     if (!clock.buffering && Math.abs(clock.time - target) < 0.05) return clock;
     if (!clock.buffering && attempt % 4 === 0) await seek(target);
     await wait(125);
@@ -66,7 +69,7 @@ export interface MusicOutput {
   startTime: number;
   paused?: boolean;
   observe(state: MusicClock, seeked?: boolean): void;
-  failed(): void;
+  failed(reason?: unknown): void;
 }
 
 /** Serialize preparing, reporting and closing sessions, including skips while negotiation is in flight. */
@@ -246,7 +249,8 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 're
   const [revision, setRevision] = useState(0);
   const [attempt, setAttempt] = useState<Attempt>();
   const carried = useRef<(PreparedTrack & { previous: MusicOutput; clock: MusicDecoderClock }) | undefined>(undefined);
-  const requested = useRef<{ entry: QueuedTrack; time: number; paused: boolean; selection: MusicSelection } | undefined>(undefined);
+  const requested = useRef<{ entry: QueuedTrack; time: number; paused: boolean; selection: MusicSelection;
+    recovery?: PlaybackRecovery } | undefined>(undefined);
   useLayoutEffect(() => {
     const transition = carried.current;
     carried.current = undefined;
@@ -258,6 +262,7 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 're
     if (!entry) { requested.current = undefined; setAttempt(undefined); return; }
     if (requested.current?.entry !== entry) requested.current = undefined;
     const resume = requested.current;
+    const recovery = resume?.recovery ?? new PlaybackRecovery();
     let active = true;
     const startTime = resume?.time ?? controls?.resumePosition() ?? 0;
     let currentTime = adopted?.clock.time ?? startTime, paused = adopted?.clock.paused ?? resume?.paused ?? false;
@@ -290,12 +295,13 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 're
       controls?.bindEdition(entry.key, stream.mediaSourceId);
       cancelLease = watchStreamLease(stream, api.refreshStream, play, failed);
       const currentEntry = entry;
-      function reopen(qualityId: string, time: number) {
+      function reopen(qualityId: string, time: number, continuation?: PlaybackRecovery) {
         if (!active || generation !== token || !stream || !Number.isFinite(time) || time < 0
           || !stream.qualities.some(option => option.id === qualityId)) return;
         active = false;
         cancelLease?.();
-        requested.current = { entry: currentEntry, time, paused, selection: { qualityId, mediaSourceId: stream.mediaSourceId } };
+        requested.current = { entry: currentEntry, time, paused, recovery: continuation,
+          selection: { qualityId, mediaSourceId: stream.mediaSourceId } };
         setRevision(value => value + 1);
       }
       const offset = (stream.timelineStartMs ?? 0) / 1000;
@@ -320,10 +326,16 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 're
         selectQuality(id) { if (id !== stream.selectedQualityId) reopen(id, currentTime); },
         reposition: (offset > 0 || stream.playMethod === 'Transcode') && stream.qualities.some(option => option.id === stream.selectedQualityId)
           ? time => reopen(stream.selectedQualityId, time) : undefined,
-        failed: () => { if (token === generation) failed(); },
+        failed(reason) {
+          if (!active || token !== generation) return;
+          const retry = recovery.nextMusic(stream, reason);
+          if (retry) reopen(retry.qualityId, currentTime, recovery);
+          else failed(reason);
+        },
         observe(state, seeked = false) {
           if (!active || generation !== token) return;
           if (!state.ended) {
+            recovery.observe(state.time, state.paused || !!seeked, Date.now());
             if (Number.isFinite(state.time)) currentTime = Math.max(0, state.time);
             paused = state.paused;
             if (requested.current?.entry === entry) {
@@ -358,7 +370,10 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 're
   // Keep the existing surface mounted through the layout effect that adopts the next session.
   const transitioning = carried.current && carried.current.entry === entry ? carried.current.previous : undefined;
   return { output: current?.output ?? transitioning, failed: current?.failed, reportError: current?.reportError,
-    retry() { setRevision(value => value + 1); } };
+    retry() {
+      if (requested.current && requested.current.entry === entry) requested.current.recovery = undefined;
+      setRevision(value => value + 1);
+    } };
 }
 
 /** A foreground video takes the output while its route is actually playing. Browsing keeps the music session alive. */

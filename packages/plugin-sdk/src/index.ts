@@ -360,7 +360,9 @@ export interface SourceVideoRepresentation {
 export interface SourcePreparedStream {
   /** Opt in to bounded VOD recovery. After local recovery and a fresh prepare,
    * the host may request these opaque alternatives in order for the same edition.
-   * Each successful prepare replaces the list. Never put URLs or tokens here. */
+   * Each successful prepare replaces the list. An audio transcode may request
+   * one same-quality refresh on HTTP 408 or 5xx by declaring an empty list.
+   * Never put URLs or tokens here. */
   recovery?: { alternatives: readonly string[] };
   /** For split delivery, url is the continuous audio resource. Each video maps
    * to a preencoded quality. The player can swap these without a new session. */

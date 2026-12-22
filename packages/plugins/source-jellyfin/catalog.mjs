@@ -624,7 +624,8 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         return { id: music.id, mediaSourceId: music.sourceId, url: url.href, playMethod: music.playMethod,
           contentType: direct ? direct.contentType : 'audio/mpeg', isHls: false, hasAudio: true,
           audioIndex, audioIndices, audioTracks: audioIndices.map(index => ({ index })),
-          externalSubtitles: [], subtitleIndices: [], selectedQualityId: quality, qualities, timelineStartMs };
+          externalSubtitles: [], subtitleIndices: [], selectedQualityId: quality, qualities, timelineStartMs,
+          ...(!direct ? { recovery: { alternatives: [] } } : {}) };
       }
       throw new Error('unsupported');
     });

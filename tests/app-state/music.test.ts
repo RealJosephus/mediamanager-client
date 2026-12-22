@@ -15,6 +15,11 @@ test('a progressive audio seek waits for cached packets and never resumes a repl
   assert.deepEqual(seeks, [3.5, 3.5]);
   await assert.rejects(alignMusicDecoder(3.5, initial, () => true, async () => {},
     async () => ({ ...initial, trackRevision: 43, time: 3.5 }), async () => {}), /playback/);
+  for (const [trackRevision, error, expected] of [[42, 'media-http-500', 'media-http-500'],
+    [42, 'private reason', 'playback'], [43, 'media-http-500', 'playback']] as const) {
+    await assert.rejects(alignMusicDecoder(3.5, initial, () => true, async () => {},
+      async () => ({ ...initial, trackRevision, error }), async () => {}), { message: expected });
+  }
 });
 
 const prepared: LibraryStream = { id: 'server-session', url: 'https://audio.example/audio', hasAudio: true,

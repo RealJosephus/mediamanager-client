@@ -545,7 +545,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         return { id: music.id, mediaSourceId: music.sourceId, ...(direct ? await resolveDelivery(url) : { url: url.href }), playMethod: music.playMethod,
           contentType: direct ? direct.contentType : 'audio/mpeg', isHls: false, hasAudio: true,
           audioIndex, audioIndices, audioTracks: audioIndices.map(index => ({ index })),
-          externalSubtitles: [], subtitleIndices: [], selectedQualityId: quality, qualities, timelineStartMs };
+          externalSubtitles: [], subtitleIndices: [], selectedQualityId: quality, qualities, timelineStartMs,
+          ...(!direct ? { recovery: { alternatives: [] } } : {}) };
       }
       throw new Error('unsupported');
     });
