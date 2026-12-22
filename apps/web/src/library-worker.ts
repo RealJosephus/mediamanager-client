@@ -146,6 +146,8 @@ async function execute(command: LibraryRequest) {
     case 'playlistDirectory': return hub.playlistDirectory(...command.args);
     case 'mediaList': return hub.mediaList(...command.args);
     case 'editPlaylist': return hub.editPlaylist(...command.args);
+    case 'collectionDirectory': return hub.collectionDirectory(...command.args);
+    case 'editCollection': return hub.editCollection(...command.args);
     case 'presentation': return hub.presentation(...command.args);
     case 'saveLibraryOrders': return hub.saveLibraryOrders(...command.args);
     case 'fetchPage': return hub.fetchPage(...command.args);

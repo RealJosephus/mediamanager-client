@@ -1,5 +1,5 @@
 import { catalogCount } from '@mediamanager/app-state/catalog';
-import { listMemberCaption, removalMessage, useMediaList, type ListProps } from '@mediamanager/app-state/playlists';
+import { listMemberCaption, useMediaList, type ListProps } from '@mediamanager/app-state/playlists';
 import { useMessages } from '@mediamanager/i18n/react';
 import { mediaHeading } from '@mediamanager/app-state/video';
 import { FlashList } from '@shopify/flash-list';
@@ -30,7 +30,7 @@ export function TVPlaylists(props: ListProps) {
         style={[styles.modal, { width: '90%', height: '90%' }]}>
         {removing ? <View className="gap-6 justify-center flex-1">
           <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{mediaHeading(removing.card).text}</Text>
-          <Text className="text-ink text-xl">{t(removalMessage(removing))}</Text>
+          <Text className="text-ink text-xl">{state.confirmRemoval}</Text>
           <View className="flex-row gap-4">
             <ConfirmationActions label={t('catalog:playlistRemove')} cancel={state.back} confirm={state.remove} />
           </View>
@@ -43,7 +43,7 @@ export function TVPlaylists(props: ListProps) {
             </View>
           </View>
           {saved ? <Text accessibilityLiveRegion="polite" className="text-ink text-xl">
-            {t('catalog:playlistSaved')}{saved.title && '\n' + saved.title}
+            {state.savedLabel}{saved.title && '\n' + saved.title}
           </Text> :
             list ? <FlashList key={list.id} data={list.entries} keyExtractor={row => String(row.index)}
               initialScrollIndex={selected < 0 ? undefined : selected}
@@ -52,7 +52,7 @@ export function TVPlaylists(props: ListProps) {
                 {list.kind === 'playlist' && !list.editable && <Text className="text-secondary text-lg">{t('catalog:readOnlyList')}</Text>}
                 {list.total != null && list.total > 0 && <Text className="text-secondary text-lg">{catalogCount(list.entries.length, t, list.total)}</Text>}
               </View>}
-              ListEmptyComponent={list.next == null ? <Text className="text-secondary text-lg">{t('catalog:emptyList')}</Text> : undefined}
+              ListEmptyComponent={list.next == null ? <Text className="text-secondary text-lg">{state.emptyLabel}</Text> : undefined}
               ListFooterComponent={footer}
               renderItem={({ item: member, index, target }) => {
                 const { card } = member, { heading, text, subtitle, info, note } = listMemberCaption(member, t);
@@ -76,25 +76,27 @@ export function TVPlaylists(props: ListProps) {
                     <Action label={t('library:moveDown')} disabled={disabled || !after} focusable={target === 'Cell'}
                       press={() => after && state.move(member, after.index)} />
                   </>}
-                  {member.canRemove && <Action label={t('catalog:playlistRemove')} disabled={disabled} focusable={target === 'Cell'}
+                  {member.canRemove && <Action label={state.collection ? state.removeLabel : t('catalog:playlistRemove')} disabled={disabled} focusable={target === 'Cell'}
                     press={() => state.confirm(member)} />}
                 </View>;
               }} /> :
               <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 16, padding: 10 }}>
                 {route.itemIds && <>
                   <Text className="text-ink text-xl">{route.title}</Text>
-                  {state.showForm ? <View className="flex-row gap-4 items-center">
-                    <TextInput className="flex-1 bg-stage text-ink text-xl rounded-lg px-4 py-2" value={state.name} autoFocus={state.creating}
-                      placeholder={t('catalog:playlistName')} accessibilityLabel={t('catalog:playlistName')}
+                  {state.showForm ? <View className="gap-4">
+                    <TextInput className="bg-stage text-ink text-xl rounded-lg px-4 py-2" value={state.name} autoFocus={state.creating}
+                      placeholder={state.nameLabel} accessibilityLabel={state.nameLabel}
                       onChangeText={state.rename} editable={!state.saving} onSubmitEditing={state.create} />
+                    {state.metadataToggle && <Action toggle label={state.metadataToggle.label} disabled={disabled}
+                      checked={state.metadataToggle.checked} press={() => state.metadataToggle?.onChange(!state.metadataToggle.checked)} />}
                     <Action primary label={t('catalog:playlistAddNew')} disabled={disabled || !state.name.trim()} press={state.create} />
-                  </View> : !!directory?.entries.length && <Action icon="plus" label={t('catalog:savePlaylist')}
+                  </View> : !!directory?.entries.length && <Action icon="plus" label={state.createLabel}
                     disabled={disabled} press={state.beginCreate} />}
                 </>}
                 {directory?.entries.map((card, index) => <Action key={card.id} label={card.title} preferred={selected === index} icon={route.itemIds ? 'plus' : 'library'}
                   disabled={state.selectDisabled} press={() => state.choose(card)} />)}
                 {!route.itemIds && directory && !directory.entries.length && !directory.next &&
-                  <Text className="text-secondary text-lg">{t('catalog:playlistNone')}</Text>}
+                  <Text className="text-secondary text-lg">{t(state.collection ? 'catalog:noCollections' : 'catalog:playlistNone')}</Text>}
                 {footer}
               </ScrollView>}
         </>}

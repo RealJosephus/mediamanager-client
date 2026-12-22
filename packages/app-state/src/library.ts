@@ -26,7 +26,7 @@ import {
 } from '@mediamanager/plugin-sdk';
 import { checkPreference, type LibraryPersistence, type PreferenceName } from '@mediamanager/sqlite-engine';
 import { searchGroupStore } from './search-scope.ts';
-import type { SourceItemRefreshRequest, SourcePlaylistEdit, SourcePresentationRequest, SourceHomeView, SourceSearchRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest, SourceLibrarySort } from '@mediamanager/plugin-sdk';
+import type { SourceCollectionEdit, SourceItemRefreshRequest, SourcePlaylistEdit, SourcePresentationRequest, SourceHomeView, SourceSearchRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest, SourceLibrarySort } from '@mediamanager/plugin-sdk';
 import { libraryOrders, type LibraryOrders, type OrderedPresentation } from './library-orders.ts';
 import type { SourceRecordingEdit, SourceRecordingScheduleRequest, SourceRecordingTimer } from '@mediamanager/plugin-sdk';
 
@@ -1274,7 +1274,23 @@ export function createLibraryHub(
     async editPlaylist(slotId: string, revision: string, change: SourcePlaylistEdit) {
       const runtime = requirePlayable(slotId);
       if (!isPersonalMediaSlot(runtime.slot) || !runtime.session.editPlaylist) throw new Error('forbidden');
-      return runtime.session.editPlaylist(revision, change);
+      const result = await runtime.session.editPlaylist(revision, change);
+      if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
+      return result;
+    },
+    async collectionDirectory(slotId: string, revision: string, offset: number) {
+      const runtime = requirePlayable(slotId);
+      if (!isPersonalMediaSlot(runtime.slot) || !runtime.session.collectionDirectory) throw new Error('forbidden');
+      const page = await runtime.session.collectionDirectory(revision, offset);
+      if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
+      return page;
+    },
+    async editCollection(slotId: string, revision: string, change: SourceCollectionEdit) {
+      const runtime = requirePlayable(slotId);
+      if (!isPersonalMediaSlot(runtime.slot) || !runtime.session.editCollection) throw new Error('forbidden');
+      const result = await runtime.session.editCollection(revision, change);
+      if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
+      return result;
     },
     async searchCatalog(slotId: string, revision: string, query: SourceSearchRequest) {
       const session = requirePlayable(slotId).session;

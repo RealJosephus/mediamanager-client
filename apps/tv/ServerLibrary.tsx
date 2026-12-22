@@ -847,7 +847,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         expanded={musicOpen} expand={setMusicOpen} occupied={occupied} compactTitle={compactTitle} />}
       {hub && lists.route && lists.account && !sources &&
         (lists.route.itemIds || !expanded && !movie && !series && !booksOpen && !photosOpen && !liveOpen && !sync.visible && !adminSlot) &&
-        <TVPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.itemIds, lists.account.model.revision])}
+        <TVPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.collection, lists.route.itemIds, lists.account.model.revision])}
           account={lists.account} client={hub} navigation={lists} route={lists.route}
           busy={busy} problem={error} open={entry => openCard(entry, 'open')} />}
     </View>;
@@ -930,9 +930,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       alternatives: choices?.playableSources };
     const next = series && movie ? series.episodes.findIndex(row => row.id === movie.id) : -1;
     const add = item.slotId && lists.available(item.slotId) ? () => lists.add(item.slotId!, [item.id], mediaHeading(item).text) : undefined;
+    const collect = item.slotId && lists.canCollect(item.slotId) ? () => lists.collect(item.slotId!, [item.id], mediaHeading(item).text) : undefined;
     return withMusic(<>
       {movie ? <TVVideoDetail {...shared} key={JSON.stringify([movie.slotId, movie.id, movie.versionId])} movie={movie} trackPreferences={localePrefs.values}
-        add={add}
+        add={add} collect={collect}
         historyTarget={watchHistoryTarget(movie, originSlots, destinations)} play={(at, tracks) => begin(movie, at, tracks)}
         favorite={() => void run(() => hub.setFavorite(movie, !movie.favorite), detail => { changed.current = true; setMovie(detail); })}
         played={() => void run(async () => {
@@ -947,7 +948,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         showSpoiler={() => void run(() => hub.details(movie.id, movie.versionId, movie.slotId, true), setMovie)} />
         : series && <TVVideoDetail {...shared} key={JSON.stringify([series.detail.slotId, series.detail.id, series.seasonId])}
           actions={slot && isPersonalMediaSlot(slot) ? {
-            add,
+            add, collect,
             favorite: () => void run(async () => {
               await hub.setCardFavorite(slot.slotId, { id: item.id, kind: 'series' }, !item.favorite);
               return { ...series.detail, favorite: !item.favorite };

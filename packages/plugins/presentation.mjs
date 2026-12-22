@@ -4,7 +4,7 @@ import { fetchSection, fixedBlocks, homeChoices, homePlan, serverBlock, storedTy
 import { actionChanges, readActions, saveActions } from './segment-preferences.mjs';
 import { changes, completeSlots, readSettings } from './presentation-settings.mjs';
 import { searchable, searchItems } from './search-query.mjs';
-import { playlistMethods } from './playlists.mjs';
+import { collectionCandidate, managesCollections, playlistMethods } from './playlists.mjs';
 import { fetchLibrary } from './library-query.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePresentationContract} Contract */
@@ -104,6 +104,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     /** @type {Presentation} */
     const model = {
       playlists: policy.IsDisabled !== true,
+      collectionEditing: managesCollections(policy) ? { onlineMetadata: !variant } : undefined,
       search: searchable(views, live, variant, variant && atLeast(version, '4.10.0.5')),
       revision: String(epoch), administrator: policy.IsAdministrator === true,
       home: { format: server ? 'dynamic' : 'fixed', sections: plan.sections, allDisabled: plan.allDisabled },
@@ -119,6 +120,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
         canDownload: native && policy.EnableContentDownloading !== false, canHide });
       if (!card || card.missing && model.library.hideMissingEpisodes) return;
       if (policy.EnableMediaPlayback === false) card.playable = false;
+      if (model.collectionEditing && !card.missing && collectionCandidate(row, variant)) card.canAddToCollection = true;
       return card;
     }
     return { model, policy, searchableItems: new Set(), dictionary, config, prefs, sources, views, settings, server, options, supportsNextUpOptions, plan, map };
@@ -306,5 +308,5 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const hideFromResume = async (itemId, hide) => {
     await request(accountPath + '/Items/' + encodeURIComponent(checkedId(itemId)) + '/HideFromResume?Hide=' + String(hide), { method: 'POST' });
   };
-  return { ...playlistMethods({ root, userId, request, variant, check }), presentation, fetchPage, libraryPage, searchCatalog, recordSearch, homeEditor, editHome, updatePresentation, refreshItem, setPlayed, ...variant ? { hideFromResume } : {} };
+  return { ...playlistMethods({ root, userId, request, variant, check, readAccount }), presentation, fetchPage, libraryPage, searchCatalog, recordSearch, homeEditor, editHome, updatePresentation, refreshItem, setPlayed, ...variant ? { hideFromResume } : {} };
 }

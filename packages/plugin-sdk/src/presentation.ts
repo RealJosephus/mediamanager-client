@@ -39,6 +39,7 @@ export interface SourceMediaCard extends SourceCatalogEntry {
   canDownload?: boolean;
   canSetPlayed?: boolean;
   canHideFromResume?: boolean;
+  canAddToCollection?: boolean;
   segments?: readonly SourceMediaSegment[];
 }
 export interface SourceCardPage {
@@ -169,6 +170,7 @@ export interface SourceSearchRequest {
 }
 export interface SourcePresentation {
   playlists?: boolean;
+  collectionEditing?: { onlineMetadata: boolean };
   search?: { groups: readonly SourceSearchGroup[]; empty: 'recent' | 'suggestions' | 'none'; shortTermHint: boolean };
   revision: string;
   home: SourceHomeLayout;
@@ -216,7 +218,7 @@ export interface SourceItemRefreshRequest {
 }
 
 /** Only data crosses the source boundary. Page plans and authorization remain in the session that issued the revision. */
-export interface SourcePresentationContract extends SourcePlaylistContract {
+export interface SourcePresentationContract extends SourcePlaylistContract, SourceCollectionContract {
   presentation(request: SourcePresentationRequest): Promise<SourcePresentation>;
   fetchPage(revision: string, sectionId: string, offset: number, order?: SourceLibrarySort, descending?: boolean): Promise<SourceCardPage>;
   libraryPage(revision: string, query: SourceLibraryRequest): Promise<SourceCardPage>;
@@ -230,7 +232,7 @@ export interface SourcePresentationContract extends SourcePlaylistContract {
   hideFromResume(itemId: string, hide: boolean): Promise<void>;
 }
 
-/** A persistent list is owned by one signed-in profile. Occurrences are never deduplicated. */
+/** Playlist occurrences retain their entry IDs. A collection addresses the item itself. */
 export interface SourceListMember {
   card: SourceMediaCard;
   index: number;
@@ -260,4 +262,14 @@ export interface SourcePlaylistContract {
   playlistDirectory(revision: string, offset: number): Promise<SourceCardPage>;
   mediaList(revision: string, id: string, offset: number): Promise<SourceMediaList>;
   editPlaylist(revision: string, change: SourcePlaylistEdit): Promise<{ id: string }>;
+}
+
+/** Collections can be visible to other profiles. Membership has no user-defined order. */
+export type SourceCollectionEdit =
+  | { type: 'create'; name: string; itemIds: readonly string[]; allowOnlineMetadata?: boolean }
+  | { type: 'add'; id: string; itemIds: readonly string[] }
+  | { type: 'remove'; id: string; itemId: string; index: number };
+export interface SourceCollectionContract {
+  collectionDirectory(revision: string, offset: number): Promise<SourceCardPage>;
+  editCollection(revision: string, change: SourceCollectionEdit): Promise<{ id: string }>;
 }

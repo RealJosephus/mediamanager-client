@@ -16,6 +16,7 @@ import { verifyUpstreamAudio } from './upstream-audio.mjs';
 import { verifyUpstreamBooks } from './upstream-books.mjs';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
+import { verifyCollections } from './collections.mjs';
 import { verifyAccountOperations, verifyBranding, verifyLiveSources } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
@@ -307,6 +308,10 @@ test('upstream source plays real media and persists per-account sessions', { tim
     await child.test('manage live TV sources and verify the actual configuration', () =>
       verifyLiveSources(account, async () => (await admin('System/Configuration/livetv')).json(),
         media, process.env.SOURCE_SERVER_MEDIA ?? '/media', kind));
+    await child.test('create a collection, add a second film and remove only the first', async () => {
+      const film = async name => (await account.browseMovies(name, 0)).entries.find(row => row.title === name).id;
+      await verifyCollections(account, kind, await film(title), await film(mkvTitle));
+    });
   });
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
     verifyEmbyAdmin(child, { root, admin, eventually, username, password, guest }));

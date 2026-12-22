@@ -15,6 +15,7 @@ import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
+import { verifyCollections } from './collections.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
@@ -1137,6 +1138,25 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal(invalid.outcome, 'blocked');
     assert.equal(invalid.messageCode, 'backup.invalid_archive');
     assert.doesNotMatch(JSON.stringify(invalid), /broken\.zip/);
+    await t.test('a delegated collection manager can edit membership until the administrator revokes the grant', async () => {
+      const username = 'Collection manager', password = randomUUID();
+      const user = await (await provision('/Users/New', { Name: username, Password: password })).json();
+      const grant = enabled => provision('/Users/' + user.Id + '/Policy',
+        { ...user.Policy, IsAdministrator: false, EnableCollectionManagement: enabled });
+      await grant(true);
+      const manager = await connectCatalog({ address, username, password, deviceId: randomUUID(), version: '1' });
+      try {
+        const source = manager.presentation;
+        const { id, revision } = await verifyCollections(source, 'mediamanager', movie.id, mkv.id);
+        await grant(false);
+        await assert.rejects(source.editCollection(revision, { type: 'add', id, itemIds: [movie.id] }), /forbidden/);
+        const refreshed = await source.presentation({ television: false });
+        assert.equal(refreshed.collectionEditing, undefined);
+        const list = await source.mediaList(refreshed.revision, id, 0);
+        assert.equal(list.editable, false);
+        assert.deepEqual(list.entries.map(row => [row.card.id, row.canRemove]), [[mkv.id, false]]);
+      } finally { await manager.signOut(); }
+    });
     await reopenedAdmin.signOut();
     assert.equal((await fetch(address + '/Backup', {
       headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },

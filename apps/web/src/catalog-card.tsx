@@ -1,4 +1,4 @@
-import { canAddToList, type AddToPlaylist } from '@mediamanager/app-state/playlists';
+import { canAddToList, type useListNavigation } from '@mediamanager/app-state/playlists';
 import { cardOpenLabel, catalogEmpty, folderItemCount } from '@mediamanager/app-state/catalog';
 import { accountChoices, type SourceName, type SourceBadge as Badge } from '@mediamanager/app-state/accounts';
 import { artwork, cardBadge, cardIcon, cardKey, libraryKindIcon, musicSource, thumbnailShape, type CatalogCard } from '@mediamanager/app-state/home';
@@ -48,7 +48,7 @@ export interface CatalogActions {
   openCard: OpenCard;
   libraryMenu?(entry: CatalogCard): LibraryCardMenu | undefined;
   download?(target?: DownloadTarget): void;
-  lists?: { available(slotId: string): boolean; add: AddToPlaylist };
+  lists?: Pick<ReturnType<typeof useListNavigation>, 'available' | 'add' | 'canCollect' | 'collect' | 'push'>;
   busy: boolean;
   merged: boolean;
   recovery?: { retry(): void; reconnect(slot: ConnectionSlot): void };
@@ -196,8 +196,9 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
   const downloadable = film && actions.download && slot.capabilities.includes('offlineDownload') && card.canDownload;
   const addable = actions.lists?.available(slot.slotId) && (canAddToList(card)
     || (!!lib && !['live-tv', 'playlists', 'photos'].includes(lib.view.kind)));
+  const collectible = card.canAddToCollection && actions.lists?.canCollect(slot.slotId);
   const canFavorite = card.favorite !== undefined && !card.missing && isPersonalMediaSlot(slot) && card.kind !== 'library';
-  const options = !!lib || !!entry.musicSources || addable || card.playable || card.seriesId || card.canSetPlayed || canFavorite || card.canHideFromResume || downloadable;
+  const options = !!lib || !!entry.musicSources || addable || collectible || card.playable || card.seriesId || card.canSetPlayed || canFavorite || card.canHideFromResume || downloadable;
   const favoriteLabel = t(card.favorite ? 'library:unfavorite' : 'library:favorite');
   const playedLabel = t(card.played ? 'home:markUnplayed' : 'home:markPlayed');
   const { heading, text: actionTitle, subtitle, code, name } = mediaHeading(card);
@@ -485,6 +486,14 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
               }}>
                 <Icon name="plus" size={17} />
                 <span className="mm-scope-item-title">{t('catalog:addToPlaylist')}</span>
+              </button>
+            )}
+            {collectible && (
+              <button type="button" className="mm-scope-item" aria-haspopup="dialog" disabled={saving} onClick={() => {
+                setDialog(undefined); actions.lists?.collect(slot.slotId, [card.id], actionTitle);
+              }}>
+                <Icon name="layers" size={17} />
+                <span className="mm-scope-item-title">{t('catalog:addToCollection')}</span>
               </button>
             )}
             {downloadable && <DownloadAction menu disabled={saving} source={source}

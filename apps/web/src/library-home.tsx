@@ -373,8 +373,8 @@ export function LibraryHomeScreen(props: Props) {
     }
     if (section.kind === 'playlists') {
       const firstSlot = rowSources[0]?.slot.slotId;
-      if (!merged && firstSlot && props.lists && 'push' in props.lists && typeof (props.lists as { push?: unknown }).push === 'function' && props.lists.available(firstSlot)) {
-        return () => (props.lists as unknown as { push(route: { slot: string }): void }).push({ slot: firstSlot });
+      if (!merged && firstSlot && props.lists?.available(firstSlot)) {
+        return () => props.lists!.push({ slot: firstSlot });
       }
       const matches = home.views.filter(v => v.view.kind === 'playlists' && rowSources.some(s => s.slot.slotId === v.slot.slotId));
       if (matches.length === 1) return () => openView(matches[0]!);

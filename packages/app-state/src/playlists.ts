@@ -1,4 +1,4 @@
-import type { SourceCardPage, SourceListMember, SourceMediaCard, SourceMediaList, SourcePlaylistEdit } from '@mediamanager/plugin-sdk';
+import type { SourceCardPage, SourceCollectionEdit, SourceListMember, SourceMediaCard, SourceMediaList, SourcePlaylistEdit } from '@mediamanager/plugin-sdk';
 import { memberSlides, type PhotoFeed } from './photos.ts';
 import { useEffect, useRef, useState } from 'react';
 import { appendEntries, checkNextPage, type AccountHome, type CatalogCard, type LibraryHome } from './home.ts';
@@ -6,9 +6,10 @@ import { formatPlaybackTime, message } from '@mediamanager/i18n';
 import { mediaHeading } from './video.ts';
 import type { createLibraryHub } from './library.ts';
 
-type Client = Pick<ReturnType<typeof createLibraryHub>, 'playlistDirectory' | 'mediaList' | 'editPlaylist' | 'photo'>;
+type Client = Pick<ReturnType<typeof createLibraryHub>, 'playlistDirectory' | 'collectionDirectory' | 'mediaList' | 'editPlaylist' | 'editCollection' | 'photo'>;
+type ListEdit = { collection: true; change: SourceCollectionEdit } | { collection: false; change: SourcePlaylistEdit };
 export type AddToPlaylist = (slot: string, ids: string[], title: string) => void;
-export type ListRoute = { slot: string; id?: string; title?: string; itemIds?: string[]; selected?: number; selectedId?: string };
+export type ListRoute = { slot: string; collection?: boolean; id?: string; title?: string; itemIds?: string[]; selected?: number; selectedId?: string };
 
 export function canAddToList(card: SourceMediaCard) {
   return !card.missing && ['movie', 'video', 'episode', 'track', 'album', 'audiobook', 'series', 'season', 'trailer', 'photo'].includes(card.kind);
@@ -22,25 +23,35 @@ export function listMemberCaption({ card, firstCopyOnly }: SourceListMember, t: 
 }
 export function useListNavigation(home: LibraryHome) {
   const [stack, update] = useState<ListRoute[]>([]);
-  const dirty = useRef(false);
+  const dirty = useRef<'views' | 'cards' | undefined>(undefined);
   const route = stack.at(-1), account = home.accounts.find(row => row.slot.slotId === route?.slot);
   useEffect(() => {
     if (route && !account && !home.pending.some(slot => slot.slotId === route.slot)) {
-      update([]); dirty.current = false;
+      update([]); dirty.current = undefined;
     }
   }, [route, account, home.pending]);
   function push(next: ListRoute) { update(rows => [...rows, next]); }
   function back() {
     update(rows => rows.slice(0, -1));
-    if (stack.length === 1 && dirty.current) { dirty.current = false; home.refreshCards(); }
+    if (stack.length === 1 && dirty.current) {
+      if (dirty.current === 'views') home.refresh();
+      else home.refreshCards();
+      dirty.current = undefined;
+    }
   }
   function select(index: number, selectedId?: string) {
     update(rows => rows.map((row, i) => i === rows.length - 1 ? { ...row, selected: index, selectedId } : row));
   }
   const add: AddToPlaylist = (slot, itemIds, title) => push({ slot, itemIds, title });
+  const collect: AddToPlaylist = (slot, itemIds, title) => push({ slot, itemIds, title, collection: true });
   function available(slot: string) { return !!home.accounts.find(row => row.slot.slotId === slot)?.model.playlists; }
-  function changed() { dirty.current = true; }
-  return { route, account, push, back, add, select, changed, available, nested: stack.length > 1, close: () => update([]) };
+  function canCollect(slot: string) { return !!home.accounts.find(row => row.slot.slotId === slot)?.model.collectionEditing; }
+  function changed(createdCollection = false) {
+    // The first collection can introduce an entirely new library view.
+    if (createdCollection && !account?.model.library.views.some(view => view.kind === 'collections')) dirty.current = 'views';
+    else dirty.current ??= 'cards';
+  }
+  return { route, account, push, back, add, collect, select, changed, available, canCollect, nested: stack.length > 1, close: () => update([]) };
 }
 
 export interface ListProps {
@@ -72,6 +83,8 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   const [list, set] = useState<SourceMediaList>();
   const [name, rename] = useState(''), [removing, confirm] = useState<SourceListMember>();
   const [creating, setCreating] = useState(false);
+  const [onlineMetadata, setOnlineMetadata] = useState(false);
+  const collection = list ? list.kind === 'collection' : route.collection === true;
   const [failed, fail] = useState(''), [reading, pending] = useState<number | undefined>(0), [saving, save] = useState(false);
   const [saved, success] = useState<{ title?: string }>();
   const [photo, view] = useState<string>();
@@ -100,10 +113,12 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
           set(members);
           nextPage = page.next;
         } else {
-          const page = await client.playlistDirectory(slot, revision, start);
+          const page = route.collection ? await client.collectionDirectory(slot, revision, start)
+            : await client.playlistDirectory(slot, revision, start);
           if (serial !== generation.current) return;
           checkNextPage(page.next, start);
-          choices = { ...page, entries: appendEntries(choices?.entries ?? [], page.entries, card => card.id) };
+          const visible = route.collection && itemIds ? page.entries.filter(card => !itemIds.includes(card.id)) : page.entries;
+          choices = { ...page, entries: appendEntries(choices?.entries ?? [], visible, card => card.id) };
           show(choices);
           nextPage = page.next;
           // Prefer the same playlist if the directory was re-sorted while it was open.
@@ -128,19 +143,21 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   useEffect(() => {
     void load(0, selected, route.selectedId);
     return () => { ++generation.current; };
-  }, [client, slot, revision, id]);
+  }, [client, slot, revision, id, route.collection]);
 
-  async function edit(change: SourcePlaylistEdit, target?: number) {
+  async function edit(command: ListEdit, target?: number) {
     if (disabled || writing.current || saved) return;
+    const { change } = command;
     writing.current = true;
     retryAt.current = change.type === 'add' ? { index: directory?.entries.findIndex(row => row.id === change.id), playlist: change.id }
       : change.type === 'create' ? {} : { index: change.index };
     const serial = generation.current;
     save(true); fail(''); confirm(undefined);
     try {
-      const result = await client.editPlaylist(slot, revision, change);
+      const result = command.collection ? await client.editCollection(slot, revision, command.change)
+        : await client.editPlaylist(slot, revision, command.change);
       if (serial !== generation.current) return;
-      navigation.changed();
+      navigation.changed(command.collection && change.type === 'create');
       if (itemIds) success({ title: change.type === 'create' ? change.name : directory?.entries.find(row => row.id === result.id)?.title });
       else {
         // Keep the disabled rows in place until the server confirms the new order.
@@ -152,14 +169,18 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
     } finally { writing.current = false; save(false); }
   }
   function create() {
-    if (itemIds?.length && name.trim()) void edit({ type: 'create', itemIds, name: name.trim() });
+    if (!itemIds?.length || !name.trim()) return;
+    const change = { type: 'create' as const, itemIds, name: name.trim() };
+    if (collection && account.model.collectionEditing?.onlineMetadata) {
+      void edit({ collection: true, change: { ...change, allowOnlineMetadata: onlineMetadata } });
+    } else void edit({ collection, change });
   }
   function choose(card: SourceMediaCard) {
     if (selectDisabled) return;
-    if (itemIds) void edit({ type: 'add', itemIds, id: card.id });
+    if (itemIds) void edit({ collection, change: { type: 'add', itemIds, id: card.id } });
     else {
       if (directory) navigation.select(directory.entries.indexOf(card), card.id);
-      navigation.push({ slot, id: card.id, title: card.title });
+      navigation.push({ slot, id: card.id, title: card.title, collection: card.kind === 'collection' });
     }
   }
   function back() {
@@ -178,18 +199,21 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
   }
   function move(member: SourceListMember, to: number) {
     if (!member.canMove || !member.entryId || to === member.index || !id || !list?.entries.some(row => row.index === to)) return;
-    void edit({ type: 'move', id, itemId: member.card.id, entryId: member.entryId, index: member.index, to }, to);
+    if (!collection) void edit({ collection: false, change: { type: 'move', id, itemId: member.card.id, entryId: member.entryId, index: member.index, to } }, to);
   }
   function remove() {
-    if (!removing?.entryId || !removing.canRemove || !id) return;
-    void edit({ type: 'remove', id, itemId: removing.card.id, entryId: removing.entryId, index: removing.index,
-      confirmAllCopies: removing.removal !== 'single' }, Math.max(0, removing.index - 1));
+    if (!removing?.canRemove || !id) return;
+    const change = { type: 'remove' as const, id, itemId: removing.card.id, index: removing.index };
+    const target = Math.max(0, removing.index - 1);
+    if (collection) void edit({ collection, change }, target);
+    else if (removing.entryId) void edit({ collection, change: { ...change, entryId: removing.entryId,
+      confirmAllCopies: removing.removal !== 'single' } }, target);
   }
   // A denied read clears the directory or list. A denied edit leaves it in place.
-  const permissionError = directory || list ? 'catalog:playlistPermission' : 'library:forbidden';
+  const permissionError = !collection && (directory || list) ? 'catalog:playlistPermission' : 'library:forbidden';
   const retryPage = failed === 'more' && next != null;
   const error = !failed ? undefined : retryPage ? 'library:moreFailed' : failed === 'unauthorized' ? 'library:expired' : failed === 'forbidden' ? permissionError
-    : failed === 'configuration-changed' ? 'catalog:listChanged' : 'library:requestError';
+    : failed === 'configuration-changed' ? collection ? 'catalog:collectionChanged' : 'catalog:listChanged' : 'library:requestError';
   function retry() {
     if (!disabled && failed) void load(retryPage ? next ?? 0 : 0, retryAt.current.index, retryAt.current.playlist, true);
   }
@@ -199,10 +223,19 @@ export function useMediaList({ client, route, account, navigation, open, busy }:
     retry: failed ? retry : undefined,
   } : undefined;
   function closePhoto(key: string) { view(undefined); navigation.select(Number(key)); restore(Number(key)); }
-  const title = itemIds ? message(creating && !saved ? 'catalog:savePlaylist' : 'catalog:addToPlaylist')
-    : list?.title ?? route.title ?? message('catalog:playlistTitle');
+  const createLabel = message(collection ? 'catalog:createCollection' : 'catalog:savePlaylist');
+  const title = itemIds ? creating && !saved ? createLabel : message(collection ? 'catalog:addToCollection' : 'catalog:addToPlaylist')
+    : list?.title ?? route.title ?? message(collection ? 'catalog:collections' : 'catalog:playlistTitle');
+  const nameLabel = message(collection ? 'catalog:collectionName' : 'catalog:playlistName');
+  const removeLabel = message(collection ? 'catalog:removeFromCollection' : 'catalog:removeItem');
+  const confirmRemoval = removing && message(collection ? 'catalog:confirmCollectionRemoval' : removalMessage(removing));
+  const savedLabel = message(collection ? 'catalog:collectionSaved' : 'catalog:playlistSaved');
+  const emptyLabel = message(collection ? 'catalog:emptyCollection' : 'catalog:emptyList');
+  const metadataToggle = collection && account.model.collectionEditing?.onlineMetadata
+    ? { label: message('catalog:collectionMetadata'), checked: onlineMetadata, onChange: setOnlineMetadata } : undefined;
   const showForm = !!itemIds && !!directory && (creating || !directory.entries.length);
   return { photo, feed, closePhoto, directory: creating ? undefined : directory, list, saving, saved, name, rename, disabled, loading,
+    collection, metadataToggle, createLabel, nameLabel, savedLabel, removeLabel, confirmRemoval, emptyLabel,
     title, creating, showForm, beginCreate: () => { fail(''); setCreating(true); }, next: creating || error ? undefined : next,
     error, focus, back, removing, confirm, create, choose, selectDisabled, retryPage, retry,
     activate, move, remove, more: () => { if (!disabled && next != null) void load(next, id ? next : directory?.entries.length); },

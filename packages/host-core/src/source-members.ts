@@ -9,6 +9,7 @@ export const sourceMembers = {
   serverId: 'value', serverName: 'value', address: 'value', userId: 'value', username: 'value', playable: 'value',
   accountKind: 'value', isApiKeyAdmin: 'value', deliveryModes: 'value', websocketUrl: 'value', realtime: 'value', seriesTimeBasis: 'value',
   playlistDirectory: 'method', mediaList: 'method', editPlaylist: 'method',
+  collectionDirectory: 'method', editCollection: 'method',
   searchCatalog: 'method', recordSearch: 'method',
   presentation: 'method', fetchPage: 'method', libraryPage: 'method', homeEditor: 'method',
   editHome: 'method', updatePresentation: 'method', refreshItem: 'method', setPlayed: 'method', hideFromResume: 'method',

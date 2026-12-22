@@ -951,6 +951,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     if (!slot || !detailSlot || !isPersonalMediaSlot(detailSlot)) return null;
     return videoActions(item, {
       add: lists.available(slot) ? () => lists.add(slot, [item.id], mediaHeading(item).text) : undefined,
+      collect: lists.canCollect(slot) ? () => lists.collect(slot, [item.id], mediaHeading(item).text) : undefined,
       favorite: () => {
         if ('type' in item) void run(active => active.call('setFavorite', item, !item.favorite), setMovie);
         else void run(async active => {
@@ -970,7 +971,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       },
     }, playing).map(action => <IconButton key={action.key} className="secondary detail-action"
       icon={action.icon} label={action.label} aria-disabled={busy} onClick={action.press} aria-pressed={action.pressed}
-      aria-haspopup={action.key === 'add' ? 'dialog' : undefined} />);
+      aria-haspopup={action.key === 'add' || action.key === 'collect' ? 'dialog' : undefined} />);
   }
   function playbackSource(item: LibraryMovie | LibrarySeries) {
     if (!activeMergedEntry || activeMergedEntry.playableSources.length < 2) {
@@ -1234,7 +1235,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       </Suspense>}
       {foreground && lists.route && lists.account && source.current && !sourcesOpen &&
         (lists.route.itemIds || !expanded && !book && !movie && !series && !photosOpen && !liveOpen && !downloadSlotId && !adminSlot && !sync.visible) &&
-        <LibraryPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.itemIds, lists.account.model.revision])}
+        <LibraryPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.collection, lists.route.itemIds, lists.account.model.revision])}
           account={lists.account} client={source.current.playlists} navigation={lists} route={lists.route}
           busy={busy} problem={error ? t(error) : undefined} open={entry => openCard(entry, 'open', null)} />}
     </BackScope>
@@ -1309,6 +1310,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     {accountChoices(home.accounts.filter(row => row.model.playlists).map(row => row.slot)).map(({ value, label }) =>
       <button key={value} disabled={busy} onClick={navigate(() => lists.push({ slot: value }))}>
         <Icon name="list-tree" size={17} />{t('catalog:playlistTitle')}{mergedMode && ' · ' + label}</button>)}
+    {accountChoices(home.accounts.filter(row => row.model.collectionEditing).map(row => row.slot)).map(({ value, label }) =>
+      <button key={value} disabled={busy} onClick={navigate(() => lists.push({ slot: value, collection: true }))}>
+        <Icon name="layers" size={17} />{t('catalog:collections')}{mergedMode && ' · ' + label}</button>)}
     {openBooks && <button aria-current={selectedSection === 'books' ? 'page' : undefined} disabled={busy} onClick={openBooks}><Icon name="book-open" size={17} />{t('library:books')}</button>}
     {openPhotos && <button aria-current={subpage === 'photos' ? 'page' : undefined} disabled={busy} onClick={openPhotos}><Icon name="photo" size={17} />{t('player:photos')}</button>}
     {openMusic && <button aria-current={subpage === 'music' ? 'page' : undefined} disabled={busy} onClick={openMusic}><Icon name="music" size={17} />{t('library:music')}</button>}

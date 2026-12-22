@@ -1,10 +1,23 @@
 // @ts-check
 import { cardPage, checkedId, image, key, record, validId } from './presentation-cards.mjs';
 
-/** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaylistContract} Contract */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaylistContract & import('../plugin-sdk/src/index.ts').SourceCollectionContract} Contract */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceListMember} Member */
 /** @typedef {Record<string, any>} Row */
 const limit = 40;
+
+/** @param {Row} policy */
+export function managesCollections(policy) {
+  return policy.IsDisabled !== true && (policy.IsAdministrator === true || policy.EnableCollectionManagement === true);
+}
+
+/** @param {Row} row @param {boolean} variant */
+export function collectionCandidate(row, variant) {
+  if (!row.Type || row.CollectionType || row.IsMissing || row.IsPlaceHolder || row.LocationType === 'Virtual' ||
+      row.MediaType === 'Photo' || row.Type === 'Recording' && row.Status !== 'Completed') return false;
+  if (variant && (row.CanEditItems === false || ['BoxSet', 'Tag', 'TvChannel', 'Channel', 'VirtualFolder'].includes(row.Type))) return false;
+  return !['Genre', 'MusicGenre', 'Studio', 'UserView', 'CollectionFolder', 'Audio', 'Photo', 'Program', 'Timer', 'SeriesTimer'].includes(row.Type);
+}
 
 /** @param {unknown} value */
 function id(value) {
@@ -36,10 +49,11 @@ function entryId(value) {
  * The item endpoint exposes only visible children. Read editable membership separately so hidden children
  * and duplicates outside the visible page cannot silently change the target of an edit.
  * @param {{ userId: string; variant: boolean; root: string | URL; request(path: string, init?: RequestInit): Promise<Response>;
+ *   readAccount(): Promise<{ policy: Row }>;
  *   check(revision: string): { map(row: Row): Member['card'] | undefined; policy: Row } }} api
  * @returns {Contract}
  */
-export function playlistMethods({ userId, variant, root, request, check }) {
+export function playlistMethods({ userId, variant, root, request, check, readAccount }) {
   const accountItems = 'Users/' + encodeURIComponent(id(userId)) + '/Items';
   const user = encodeURIComponent(userId);
   let writing = false;
@@ -54,16 +68,19 @@ export function playlistMethods({ userId, variant, root, request, check }) {
     }
   };
 
-  /** @type {Contract['playlistDirectory']} */
-  const playlistDirectory = async (revision, offset) => {
-    check(revision);
+  /** @param {string} revision @param {number} offset @param {'Playlist' | 'BoxSet'} type */
+  const directory = async (revision, offset, type) => {
+    const { policy } = check(revision);
+    if (type === 'BoxSet' && !managesCollections(policy)) throw new Error('forbidden');
     const params = pagination(offset);
-    params.set('IncludeItemTypes', 'Playlist');
+    params.set('IncludeItemTypes', type);
+    if (variant && type === 'BoxSet') params.set('CanEditItems', 'true');
     params.set('Recursive', 'true');
     params.set('SortBy', 'SortName');
     const page = await get(accountItems + '?' + params);
     const state = check(revision);
-    return cardPage(page, offset, limit, row => row.Type === 'Playlist' ? state.map(row) : undefined);
+    return cardPage(page, offset, limit, row => row.Type === type &&
+      !(variant && type === 'BoxSet' && row.CanEditItems === false) ? state.map(row) : undefined);
   };
 
   /** @param {string} listId */
@@ -82,14 +99,15 @@ export function playlistMethods({ userId, variant, root, request, check }) {
   const mediaList = async (revision, listId, offset) => {
     const params = pagination(offset);
     check(revision);
-    const { base, item, collection, editable } = await access(listId);
-    check(revision);
+    const { base, item, collection, editable: playlistGrant } = await access(listId);
+    const { policy } = check(revision);
+    const editable = collection ? managesCollections(policy) && (!variant || item.CanEditItems !== false) : playlistGrant;
     params.set('UserId', userId);
     if (collection || variant) params.set('ParentId', listId);
     if (variant && !collection) params.set('SortBy', 'ListItemOrder');
     const [page, membership] = await Promise.all([
       get((collection || variant ? accountItems : base + '/Items') + '?' + params),
-      editable && !variant ? restricted(base) : undefined,
+      playlistGrant && !variant ? restricted(base) : undefined,
     ]);
     const state = check(revision);
     if (!Array.isArray(page.Items) || (page.StartIndex != null && page.StartIndex !== offset)) throw new Error('response');
@@ -109,6 +127,11 @@ export function playlistMethods({ userId, variant, root, request, check }) {
       const card = state.map(row);
       if (!card) continue;
       const index = offset + position;
+      if (collection) {
+        entries.push({ card, index, firstCopyOnly: false, canMove: false, removal: 'single',
+          canRemove: editable && !card.id.includes(',') });
+        continue;
+      }
       const occurrence = entryId(variant ? row.ListItemEntryId ?? row.PlaylistItemId : row.PlaylistItemId);
       const child = key(card.id);
       const first = members?.indexOf(child) ?? -1;
@@ -120,7 +143,7 @@ export function playlistMethods({ userId, variant, root, request, check }) {
       const firstCopyOnly = !variant && duplicates && first !== index;
       entries.push({ card, index, entryId: occurrence, firstCopyOnly, canRemove,
         canMove: canRemove && (variant ? precise : !!ordered && first === index),
-        removal: variant || collection ? 'single' : duplicates ? 'all-copies' : complete ? 'single' : 'possibly-all' });
+        removal: variant ? 'single' : duplicates ? 'all-copies' : complete ? 'single' : 'possibly-all' });
     }
     const label = typeof item.Name === 'string' ? item.Name.trim() : '';
     if (!label) throw new Error('response');
@@ -159,7 +182,7 @@ export function playlistMethods({ userId, variant, root, request, check }) {
       if (!Number.isSafeInteger(index) || index < 0) throw new Error('response');
       const list = await mediaList(revision, change.id, Math.floor(index / limit) * limit);
       const member = list.entries.find(row => row.index === index);
-      if (!list.editable) throw new Error('forbidden');
+      if (!list.editable || list.kind !== 'playlist') throw new Error('forbidden');
       if (!member?.entryId || member.entryId !== change.entryId || member.card.id !== change.itemId) throw new Error('configuration-changed');
       const path = 'Playlists/' + encodeURIComponent(list.id) + '/Items';
       check(revision);
@@ -175,5 +198,85 @@ export function playlistMethods({ userId, variant, root, request, check }) {
       return { id: list.id };
     } finally { writing = false; }
   };
-  return { playlistDirectory, mediaList, editPlaylist };
+  /** @param {string} revision @param {readonly string[]} ids */
+  async function checkCandidates(revision, ids) {
+    for (let offset = 0; offset < ids.length; offset += limit) {
+      const batch = ids.slice(offset, offset + limit);
+      const params = new URLSearchParams({ Ids: batch.join(','), EnableImages: 'false', EnableUserData: 'false' });
+      const page = await get(accountItems + '?' + params);
+      check(revision);
+      if (!Array.isArray(page.Items)) throw new Error('response');
+      const remaining = new Set(batch.map(key));
+      for (const raw of page.Items) {
+        const row = record(raw);
+        if (!remaining.delete(key(id(row.Id)))) throw new Error('configuration-changed');
+        if (!collectionCandidate(row, variant)) throw new Error('forbidden');
+      }
+      if (remaining.size) throw new Error('configuration-changed');
+    }
+  }
+
+  /** @type {Contract['editCollection']} */
+  const editCollection = async (revision, change) => {
+    if (writing) throw new Error('configuration-changed');
+    writing = true;
+    try {
+      if (!managesCollections(check(revision).policy)) throw new Error('forbidden');
+      const { policy } = await readAccount();
+      check(revision);
+      if (!managesCollections(policy)) throw new Error('forbidden');
+      if (change.type === 'remove') {
+        const { index } = change;
+        if (!Number.isSafeInteger(index) || index < 0) throw new Error('response');
+        const list = await mediaList(revision, id(change.id), Math.floor(index / limit) * limit);
+        const member = list.entries.find(row => row.index === index);
+        if (list.kind !== 'collection' || !list.editable) throw new Error('forbidden');
+        if (!member?.canRemove || member.card.id !== id(change.itemId)) throw new Error('configuration-changed');
+        const path = 'Collections/' + encodeURIComponent(list.id) + '/Items' + (variant ? '/Delete' : '');
+        check(revision);
+        await request(path + '?' + new URLSearchParams({ Ids: member.card.id }), { method: variant ? 'POST' : 'DELETE' });
+        check(revision);
+        return { id: list.id };
+      }
+      if (change.type !== 'create' && change.type !== 'add') throw new Error('unsupported');
+      if (!Array.isArray(change.itemIds) || !change.itemIds.length) throw new Error('response');
+      const ids = change.itemIds.map(id);
+      if (new Set(ids.map(key)).size !== ids.length) throw new Error('response');
+      if (change.type === 'create') {
+        const name = change.name.trim();
+        if (!name || /[\x00-\x1f]/.test(name)) throw new Error('response');
+        const params = new URLSearchParams({ Name: name, Ids: ids.join(',') });
+        if (variant) {
+          if (change.allowOnlineMetadata !== undefined) throw new Error('unsupported');
+          params.set('userId', userId);
+        } else {
+          params.set('IsLocked', String(change.allowOnlineMetadata !== true));
+        }
+        await checkCandidates(revision, ids);
+        check(revision);
+        const response = await request('Collections?' + params, { method: 'POST' });
+        const created = id(record(await response.json()).Id);
+        check(revision);
+        return { id: created };
+      }
+      const target = id(change.id);
+      if (ids.some(value => key(value) === key(target))) throw new Error('forbidden');
+      const { collection, item } = await access(target);
+      check(revision);
+      if (!collection || variant && item.CanEditItems === false) throw new Error('forbidden');
+      await checkCandidates(revision, ids);
+      check(revision);
+      const path = 'Collections/' + encodeURIComponent(target) + '/Items';
+      const members = ids.join(',');
+      await request(path + (variant ? '' : '?' + new URLSearchParams({ Ids: members })), { method: 'POST',
+        body: variant ? JSON.stringify({ Ids: members, userId, SkipDuplicates: null }) : undefined });
+      check(revision);
+      return { id: target };
+    } finally { writing = false; }
+  };
+  return {
+    playlistDirectory: (revision, offset) => directory(revision, offset, 'Playlist'),
+    collectionDirectory: (revision, offset) => directory(revision, offset, 'BoxSet'),
+    mediaList, editPlaylist, editCollection,
+  };
 }

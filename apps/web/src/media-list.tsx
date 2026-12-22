@@ -1,5 +1,6 @@
 import { useId, type ComponentProps } from 'react';
 import { InlineError } from './empty-state';
+import { SettingSwitch } from './setting-switch';
 import { Icon } from './icon';
 import './media-list.css';
 
@@ -16,8 +17,9 @@ export function ListOption({ icon, label, detail, action, ...props }: {
   </button>;
 }
 
-export function ListCreationForm({ label, action, name, rename, create, disabled, busy, maxLength, autoFocus, error }: {
+export function ListCreationForm({ label, action, name, rename, create, disabled, busy, maxLength, autoFocus, error, metadataToggle }: {
   label: string; action: string; name: string; rename(value: string): void; create(): void;
+  metadataToggle?: ComponentProps<typeof SettingSwitch>;
   disabled?: boolean; busy?: boolean; maxLength?: number; autoFocus?: boolean; error?: string;
 }) {
   const feedback = useId();
@@ -27,6 +29,7 @@ export function ListCreationForm({ label, action, name, rename, create, disabled
   }}>
     <label className="login-field">{label}<input type="text" value={name} autoComplete="off" maxLength={maxLength} autoFocus={autoFocus}
       aria-describedby={error ? feedback : undefined} onChange={event => rename(event.currentTarget.value)} disabled={busy} /></label>
+    {metadataToggle && <SettingSwitch {...metadataToggle} disabled={disabled || busy} />}
     <div className="login-actions">
       <button type="submit" className="primary" disabled={!name.trim() || disabled || busy} aria-describedby={error ? feedback : undefined}>
         <Icon name="plus" size={16} />{action}

@@ -7,6 +7,7 @@ on:
       - '.github/workflows/upstream-library.yml'
       - 'tests/integration/upstream-library.mjs'
       - 'tests/integration/server-admin.mjs'
+      - 'tests/integration/collections.mjs'
       - 'tests/integration/upstream-audio.mjs'
       - 'tests/integration/library-audio-fixture.mjs'
       - 'tests/integration/music-quality.mjs'

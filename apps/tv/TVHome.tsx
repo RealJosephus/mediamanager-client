@@ -129,6 +129,8 @@ function TVCardMenu({ entry, actions, hub, home, lists, close }: {
           {card.seriesId && <Action label={t('home:seriesDetail')} press={() => { close(); actions.select(entry, 'series'); }} />}
           {lists.available(slot.slotId) && canAddToList(card) && <Action label={t('catalog:addToPlaylist')} disabled={busy}
             press={() => { close(); lists.add(slot.slotId, [card.id], title); }} />}
+          {card.canAddToCollection && lists.canCollect(slot.slotId) && <Action label={t('catalog:addToCollection')} disabled={busy}
+            press={() => { close(); lists.collect(slot.slotId, [card.id], title); }} />}
           {card.canSetPlayed && <Action label={t(card.played ? 'home:markUnplayed' : 'home:markPlayed')} disabled={busy} press={() => void save(false)} />}
           {card.canHideFromResume && <Action label={t('home:removeResume')} disabled={busy} press={() => ask(true)} />}
         </>}
@@ -226,6 +228,7 @@ export function TVHome(props: Props) {
             <Text className="text-ink text-xl">{[slot.serverName, slot.username].filter(Boolean).join(' · ')}</Text>
             <View className="flex-row flex-wrap gap-3">
               {model.playlists && <Action label={t('catalog:playlistTitle')} press={() => props.lists.push({ slot: slot.slotId })} />}
+              {model.collectionEditing && <Action label={t('catalog:collections')} press={() => props.lists.push({ slot: slot.slotId, collection: true })} />}
               {model.library.views.map(view => <Action key={view.id} label={view.name} press={() =>
                 view.kind === 'live-tv' && live ? live() : push({ type: 'library', viewId: view.id, slotId: slot.slotId })} />)}
             </View>

@@ -6333,3 +6333,111 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   await button('Weekend').waitFor();
   assert.ok(await button('Weekend').evaluate(node => node.matches(':focus')), 'Returning restores the playlist on page two');
 });
+
+test('collection editing respects metadata opt-in, refreshed views, changed membership and revoked permission', { timeout: 90000 }, async t => {
+  const player = await listen(t, await createPlayerServer());
+  const user = '1'.repeat(32), library = '2'.repeat(32), id = '3'.repeat(32);
+  const films = ['Low tide', 'High tide'].map((Name, index) => ({ Id: String(index + 4).repeat(32), Name, Type: 'Movie' }));
+  const box = { Id: id, Name: 'Sea & sky', Type: 'BoxSet', IsFolder: true };
+  const writes = [], members = [], refreshed = Promise.withResolvers();
+  let permitted = true, created = false;
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const url = new URL(req.url, 'http://localhost'), path = url.pathname;
+    const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (path === '/System/Info/Public') return json(200, { ProductName: 'MediaManager' });
+    if (path === '/Users/AuthenticateByName') return json(200, { User: { Id: user, Name: 'Dana' },
+      ServerId: 'film-server', AccessToken: 'collections-session' });
+    if (!req.headers.authorization?.includes('Token="collections-session"')) return json(401, {});
+    if (path === '/Users/' + user) return json(200, { Id: user, Configuration: {}, Policy: { EnableCollectionManagement: permitted } });
+    if (path === '/UserViews') {
+      if (created) refreshed.resolve();
+      return json(200, { Items: [{ Id: library, Name: 'Cinema', CollectionType: 'movies' },
+        ...created ? [{ Id: '7'.repeat(32), Name: 'Film sets', CollectionType: 'boxsets' }] : []] });
+    }
+    if (path === '/DisplayPreferences/usersettings') return json(200, { CustomPrefs: Object.fromEntries(Array.from({ length: 10 },
+      (_, i) => ['homesection' + i, i ? 'none' : 'resume'])) });
+    if (path.endsWith('/Items/Resume')) return json(200, { Items: films });
+    if (path === '/Users/' + user + '/Items/' + id) return json(200, box);
+    if (path === '/Users/' + user + '/Items') {
+      const items = url.searchParams.get('IncludeItemTypes') === 'BoxSet' ? created ? [box] : []
+        : url.searchParams.get('ParentId') === id ? members : films.filter(row => row.Id === url.searchParams.get('Ids'));
+      return json(200, { Items: items, TotalRecordCount: items.length });
+    }
+    if (path === '/Collections' || path === '/Collections/' + id + '/Items') {
+      const film = films.find(row => row.Id === url.searchParams.get('Ids'));
+      writes.push([req.method, path, film?.Name, url.searchParams.get('Name'), url.searchParams.get('IsLocked')]);
+      if (!film || !permitted) return json(403, {});
+      if (req.method === 'POST') members.push(film);
+      else if (req.method === 'DELETE') members.splice(members.indexOf(film), 1);
+      if (path === '/Collections') { created = true; return json(200, { Id: id }); }
+      return res.writeHead(204).end();
+    }
+    return json(404, {});
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser, { hasTouch: true });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const dialog = name => page.getByRole('dialog', { name, exact: true });
+  await page.goto(player);
+  await button('Media library').click();
+  await page.getByLabel('Server URL').fill(api);
+  await page.getByLabel('Username').fill('Dana');
+  await button('Sign in').click();
+  const picker = dialog('Add to collection');
+  for (const [index, film] of films.entries()) {
+    await button('More actions for ' + film.Name).click();
+    await button('Add to collection').click();
+    await picker.getByText(film.Name, { exact: true }).waitFor();
+    if (!index) {
+      const desktop = page.viewportSize();
+      await page.setViewportSize({ width: 390, height: 600 });
+      await picker.getByLabel('New collection name').fill(box.Name);
+      const toggle = picker.getByRole('switch', { name: 'Look up collection metadata online' });
+      assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+      await toggle.press('Space');
+      assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+      await button('Create and add').click();
+      await page.setViewportSize(desktop);
+    } else await picker.getByRole('button', { name: box.Name }).press('Enter');
+    await picker.getByText('Added to collection.').waitFor();
+    await picker.getByRole('button', { name: 'Done' }).press('Enter');
+    await picker.waitFor({ state: 'detached' });
+    if (!index) await refreshed.promise;
+  }
+  await button('Library').click();
+  await page.locator('.library-nav').getByRole('button', { name: 'Collections', exact: true }).click();
+  await dialog('Collections').getByRole('button', { name: box.Name }).click();
+  const panel = dialog(box.Name);
+  const first = panel.locator('[data-member]').first();
+  const remove = first.getByRole('button', { name: 'Remove from collection' });
+  await first.getByText(films[0].Name).waitFor();
+  assert.equal(await panel.locator('[data-reorder-handle]').count(), 0);
+  const confirm = page.getByRole('alertdialog');
+  await remove.click();
+  await confirm.getByText(/stay in the library/).waitFor();
+  members.reverse();
+  await confirm.getByRole('button', { name: 'Remove', exact: true }).click();
+  await panel.getByRole('alert').getByText(/collection has changed/).waitFor();
+  assert.equal(writes.length, 2);
+  await panel.getByRole('button', { name: 'Reload' }).click();
+  await first.getByText(films[1].Name).waitFor();
+  await remove.click();
+  await confirm.getByRole('button', { name: 'Remove', exact: true }).click();
+  await first.getByText(films[0].Name).waitFor();
+  await first.locator('.member:focus').waitFor();
+  permitted = false;
+  await remove.click();
+  await confirm.getByRole('button', { name: 'Remove', exact: true }).click();
+  await panel.getByRole('alert').getByText('This account does not have access.').waitFor();
+  assert.deepEqual(writes, [
+    ['POST', '/Collections', films[0].Name, box.Name, 'false'],
+    ['POST', '/Collections/' + id + '/Items', films[1].Name, null, null],
+    ['DELETE', '/Collections/' + id + '/Items', films[1].Name, null, null],
+  ]);
+  assert.deepEqual(members, [films[0]]);
+});

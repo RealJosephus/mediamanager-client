@@ -14,7 +14,8 @@ const defaults = [{ Id: b, Name: 'B', CollectionType: 'movies' }, { Id: a, Name:
   { Id: song, Name: 'Sound', CollectionType: 'music' }, { Id: set, Name: 'Sets', CollectionType: 'boxsets' }];
 
 async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof emby, initial: {
-  views?: Row[]; prefs?: Row; config?: Row; version?: string; sections?: Row[];
+  views?: Row[]; prefs?: Row; config?: Row; policy?: Row; version?: string; sections?: Row[];
+  collectionWrite?(): Promise<Response>;
   pager?: (path: string, query: URLSearchParams) => Promise<Response> | Response;
 } = {}) {
   const calls: { path: string; query: URLSearchParams; method: string; body: Row }[] = [];
@@ -34,12 +35,13 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
           User: { Id: user, Name: 'Viewer' } });
         if (method === 'POST' || method === 'DELETE') {
           if (path === 'Playlists') return Response.json({ Id: set });
+          if (path === 'Collections') return initial.collectionWrite ? initial.collectionWrite() : Response.json({ Id: set });
           if (path === 'DisplayPreferences/usersettings') Object.assign(prefs, body.CustomPrefs);
           if (path === 'usersettings/' + user + '/Partial') Object.assign(prefs, body);
           if (path === 'Users/' + user + '/Configuration') Object.assign(config, body);
           return new Response(null, { status: 204 });
         }
-        if (path === 'Users/' + user) return Response.json({ Id: user, Configuration: config });
+        if (path === 'Users/' + user) return Response.json({ Id: user, Configuration: config, Policy: initial.policy });
         if (path === 'System/Info/Public') return Response.json({ Version: initial.version ?? (connect === emby ? '4.9.5.0' : '10.11.0') });
         if (path === 'UserViews' || path === 'Users/' + user + '/Views') return Response.json({ Items: views });
         if (path === 'DisplayPreferences/usersettings') return Response.json({ Id: 'display', CustomPrefs: prefs, Client: 'emby' });
@@ -503,6 +505,110 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
     await assert.rejects(session.editPlaylist!(revision, { ...remove, confirmAllCopies: true }), /forbidden/);
     await assert.rejects(session.editPlaylist!('expired', { type: 'create', name: 'Outdated', itemIds: [a] }), /configuration-changed/);
     assert.equal(calls.filter(call => call.method !== 'GET').length, count);
+  });
+
+  test(name + ' keeps collection writes separate from playlist operations and checks the current visible membership', async () => {
+    const variant = connect === emby;
+    const policy = { IsAdministrator: variant, EnableCollectionManagement: !variant, IsDisabled: false };
+    const films = [a, b].map((Id, index) => ({ Id, Name: 'Film ' + index, Type: 'Movie' }));
+    const box = { Id: set, Name: 'Winter & Summer', Type: 'BoxSet', CanEditItems: true };
+    let members = films, missing = false;
+    const { session, calls } = await fixture(connect, { policy, pager(path, params) {
+      const base = 'Users/' + user + '/Items';
+      if (path === base + '/' + set) return Response.json(box);
+      assert.equal(path, base);
+      if (params.has('Ids')) {
+        const filter = params.get('Ids')!.split(',');
+        return Response.json({ Items: missing ? [] : films.filter(row => filter.includes(row.Id)) });
+      }
+      if (params.has('IncludeItemTypes')) {
+        assert.equal(params.get('IncludeItemTypes'), 'BoxSet');
+        assert.equal(params.get('SortBy'), 'SortName');
+        assert.equal(params.get('Recursive'), 'true');
+        assert.equal(params.get('CanEditItems'), variant ? 'true' : null);
+        assert.equal(params.get('StartIndex'), '40');
+        return Response.json({ Items: [box], TotalRecordCount: 41, StartIndex: 40 });
+      }
+      assert.equal(params.get('ParentId'), set);
+      return Response.json({ Items: members, TotalRecordCount: members.length });
+    } });
+    const { revision, collectionEditing } = await session.presentation!({ television: false });
+    assert.deepEqual(collectionEditing, { onlineMetadata: !variant });
+    assert.deepEqual((await session.collectionDirectory!(revision, 40)).entries.map(row => row.id), [set]);
+    const create = { type: 'create' as const, itemIds: [a], name: ' Winter & Summer ' };
+    const edit = session.editCollection!;
+    assert.deepEqual(await edit(revision, create), { id: set });
+    const created = calls.at(-1)!;
+    assert.equal(created.path, 'Collections');
+    assert.equal(created.method, 'POST');
+    assert.equal(created.query.get('Ids'), a);
+    assert.equal(created.query.get('Name'), box.Name);
+    assert.equal(created.query.get('IsLocked'), variant ? null : 'true');
+    assert.equal(created.query.get('userId'), variant ? user : null);
+    if (!variant) {
+      await edit(revision, { ...create, allowOnlineMetadata: true });
+      assert.equal(calls.at(-1)!.query.get('IsLocked'), 'false');
+    } else await assert.rejects(edit(revision, { ...create, allowOnlineMetadata: true }), /unsupported/);
+    const add = { type: 'add' as const, id: set, itemIds: [b] };
+    assert.deepEqual(await edit(revision, add), { id: set });
+    const added = calls.at(-1)!;
+    assert.equal(added.path, 'Collections/' + set + '/Items');
+    assert.equal(added.method, 'POST');
+    if (variant) assert.deepEqual(added.body, { Ids: b, userId: user, SkipDuplicates: null });
+    else assert.equal(added.query.get('Ids'), b);
+    const opened = await session.mediaList!(revision, set, 0);
+    assert.equal(opened.kind, 'collection');
+    assert.ok(opened.editable && opened.entries.every(member => !member.canMove && member.canRemove
+      && !member.entryId && member.card.canAddToCollection && member.removal === 'single'));
+    const remove = { type: 'remove' as const, id: set, itemId: b, index: 1 };
+    await edit(revision, remove);
+    const removed = calls.at(-1)!;
+    assert.equal(removed.path, added.path + (variant ? '/Delete' : ''));
+    assert.equal(removed.method, variant ? 'POST' : 'DELETE');
+    assert.equal(removed.query.get('Ids'), b);
+    assert.ok(!removed.query.has('EntryIds'));
+    const writes = () => calls.filter(call => call.method !== 'GET').length;
+    const count = writes();
+    members = [films[1]!, films[0]!];
+    await assert.rejects(edit(revision, remove), /configuration-changed/);
+    await assert.rejects(session.editPlaylist!(revision, add), /forbidden/);
+    await assert.rejects(session.editPlaylist!(revision, { ...remove, entryId: b, confirmAllCopies: true }), /forbidden/);
+    await assert.rejects(edit(revision, { ...add, itemIds: [set] }), /forbidden/);
+    await assert.rejects(edit(revision, { ...create, itemIds: [a + ',' + b] }), /response/);
+    await assert.rejects(edit(revision, { ...create, itemIds: [a, a] }), /response/);
+    missing = true;
+    await assert.rejects(edit(revision, create), /configuration-changed/);
+    missing = false;
+    if (variant) {
+      box.CanEditItems = false;
+      await assert.rejects(edit(revision, add), /forbidden/);
+    }
+    policy.IsAdministrator = false;
+    policy.EnableCollectionManagement = false;
+    for (const change of [create, add, remove]) await assert.rejects(edit(revision, change), /forbidden/);
+    const denied = await session.presentation!({ television: true });
+    assert.equal(denied.collectionEditing, undefined);
+    await assert.rejects(session.collectionDirectory!(denied.revision, 0), /forbidden/);
+    assert.equal((await session.mediaList!(denied.revision, set, 0)).editable, false);
+    await assert.rejects(edit(revision, create), /configuration-changed/);
+    assert.equal(writes(), count);
+  });
+
+  test(name + ' never submits overlapping list writes or credits the replacement profile for an old collection', async () => {
+    const receipt = Promise.withResolvers<Response>(), submitted = Promise.withResolvers<void>();
+    const { session, calls } = await fixture(connect, { policy: { IsAdministrator: true },
+      pager: () => Response.json({ Items: [{ Id: a, Name: 'Alpine', Type: 'Movie' }] }),
+      collectionWrite() { submitted.resolve(); return receipt.promise; } });
+    const { revision } = await session.presentation!({ television: false });
+    const create = { type: 'create' as const, name: 'Trips', itemIds: [a] };
+    const pending = session.editCollection!(revision, create);
+    await submitted.promise;
+    await assert.rejects(session.editPlaylist!(revision, create), /configuration-changed/);
+    await assert.rejects(session.editCollection!(revision, create), /configuration-changed/);
+    await session.presentation!({ television: true });
+    receipt.resolve(Response.json({ Id: set }));
+    await assert.rejects(pending, /configuration-changed/);
+    assert.equal(calls.filter(call => call.path === 'Collections').length, 1);
   });
 }
 

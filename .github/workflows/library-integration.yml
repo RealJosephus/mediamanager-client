@@ -7,6 +7,7 @@ on:
       - '.github/workflows/library-integration.yml'
       - 'tests/integration/mediamanager-library.mjs'
       - 'tests/integration/server-admin.mjs'
+      - 'tests/integration/collections.mjs'
       - 'tests/native/android-mvc.py'
       - 'tests/native/headset_8k.py'
       - 'apps/tauri/playback/library-profiles.ts'

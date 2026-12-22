@@ -148,7 +148,9 @@ export function openLibrarySource(host?: LibraryHost) {
       playlistDirectory: (...args) => call('playlistDirectory', ...args),
       mediaList: (...args) => call('mediaList', ...args),
       editPlaylist: (...args) => call('editPlaylist', ...args),
-    } satisfies Pick<Hub, 'playlistDirectory' | 'mediaList' | 'editPlaylist' | 'photo'>,
+      collectionDirectory: (...args) => call('collectionDirectory', ...args),
+      editCollection: (...args) => call('editCollection', ...args),
+    } satisfies Pick<Hub, 'playlistDirectory' | 'mediaList' | 'editPlaylist' | 'collectionDirectory' | 'editCollection' | 'photo'>,
     episodes: {
       seriesSeasons: (...args) => call('seriesSeasons', ...args),
       seasonEpisodes: (...args) => call('seasonEpisodes', ...args),

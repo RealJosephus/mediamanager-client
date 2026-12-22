@@ -435,7 +435,7 @@ export function resumeAt(movie: LibraryMovie, settings?: SourceDisplaySettings) 
 
 export type VideoItem = LibraryMovie | LibrarySeries | DiscoveryVideo;
 
-export type VideoActions = { add?(): void; favorite(): void; played(): void };
+export type VideoActions = { add?(): void; collect?(): void; favorite(): void; played(): void };
 
 /** The same action order, availability and toggle states for series, movies and episodes. */
 export function videoActions(item: LibraryMovie | LibrarySeries, actions: VideoActions, playing = false) {
@@ -443,6 +443,7 @@ export function videoActions(item: LibraryMovie | LibrarySeries, actions: VideoA
     label: string; pressed?: boolean; press(): void }[] = [];
   if (!item.slotId || item.missing) return result;
   if (actions.add && !playing) result.push({ key: 'add', icon: 'queue-add', label: message('catalog:addToPlaylist'), press: actions.add });
+  if (actions.collect && !playing) result.push({ key: 'collect', icon: 'layers', label: message('catalog:addToCollection'), press: actions.collect });
   if (item.favorite !== undefined) result.push({ key: 'favorite', icon: item.favorite ? 'heart-filled' : 'heart',
     label: message(item.favorite ? 'library:unfavorite' : 'library:favorite'), pressed: item.favorite, press: actions.favorite });
   if (!playing && ('type' in item || item.played !== undefined)) result.push({ key: 'played', icon: 'check',

@@ -65,8 +65,11 @@
 .media-list .connection-form { display: grid; gap: var(--mm-space-md); font-size: 14px; }
 .media-list .list-creation button { overflow-wrap: anywhere; white-space: normal; }
 .media-list .list-creation button svg { flex: none; }
-.media-list .list-creation .mm-inline-error { grid-column: 1 / -1; }
+.media-list .list-creation :is(.mm-inline-error, .setting-switch) { grid-column: 1 / -1; }
 @media (min-width: 430px) {
+  dialog[data-short] .list-creation:has(.setting-switch) .login-actions {
+    grid-row: 1; grid-column: 2;
+  }
   dialog[data-short] .list-creation {
     grid-template-columns: minmax(0, 1fr) fit-content(55%); gap: var(--mm-space-sm); align-items: end;
   }

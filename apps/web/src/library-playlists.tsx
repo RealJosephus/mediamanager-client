@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { catalogCount } from '@mediamanager/app-state/catalog';
-import { listMemberCaption, removalMessage, useMediaList, type ListProps } from '@mediamanager/app-state/playlists';
+import { listMemberCaption, useMediaList, type ListProps } from '@mediamanager/app-state/playlists';
 import { artwork, cardIcon } from '@mediamanager/app-state/home';
 import { mediaHeading } from '@mediamanager/app-state/video';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -57,7 +57,7 @@ export function LibraryPlaylists(props: ListProps) {
     const before = list?.entries[position - 1], after = list?.entries[position + 1];
     return <ListItemTools title={label} disabled={disabled} move={member.canMove ? {
       up: before && (() => state.move(member, before.index)), down: after && (() => state.move(member, after.index)),
-    } : undefined} remove={member.canRemove ? { label: t('catalog:removeItem'), run: () => state.confirm(member) } : undefined}>
+    } : undefined} remove={member.canRemove ? { label: state.removeLabel, run: () => state.confirm(member) } : undefined}>
       {member.canMove && reorder.handle(member.index, to => state.move(member, to), t('catalog:moveItem'))}
     </ListItemTools>;
   }
@@ -69,25 +69,26 @@ export function LibraryPlaylists(props: ListProps) {
       {state.feed && state.photo && <PhotoLightbox feed={state.feed} first={state.photo} close={(key, index) => {
         state.closePhoto(key); restoreThumbnail(root.current, key, index);
       }} />}
-      {saved ? <EmptyState icon="check" title={t('catalog:playlistSaved')} hint={saved.title || route.title}>
+      {saved ? <EmptyState icon="check" title={state.savedLabel} hint={saved.title || route.title}>
         <button className="primary" type="button" autoFocus onClick={state.back}>{t('common:done')}</button>
       </EmptyState> : <>
         {route.itemIds && <>
           <p className="playlist-selection" dir="auto" title={route.title}>{route.title}</p>
-          {state.showForm ? <ListCreationForm label={t('catalog:playlistName')} action={t('catalog:playlistAddNew')}
+          {state.showForm ? <ListCreationForm label={state.nameLabel} action={t('catalog:playlistAddNew')} metadataToggle={state.metadataToggle}
             name={state.name} rename={state.rename} create={state.create} disabled={disabled} busy={state.saving} autoFocus={state.creating} />
             : !!directory?.entries.length && <div className="list-shortcut">
-              <ListOption ref={createTrigger} icon="plus" label={t('catalog:savePlaylist')} onClick={state.beginCreate} disabled={disabled} />
+              <ListOption ref={createTrigger} icon="plus" label={state.createLabel} onClick={state.beginCreate} disabled={disabled} />
             </div>}
         </>}
-        {!!directory?.entries.length && <ul aria-label={route.itemIds ? t('catalog:chooseList') : undefined} onKeyDown={moveMenuFocus}>
+        {!!directory?.entries.length && <ul aria-label={route.itemIds ? t(state.collection ? 'catalog:chooseCollection' : 'catalog:chooseList') : undefined} onKeyDown={moveMenuFocus}>
           {directory.entries.map((card, index) => <li key={card.id} data-member={index}>
-            <ListOption icon="list-tree" action={route.itemIds ? 'plus' : 'chevron-right'} label={card.title}
+            <ListOption icon={state.collection ? 'layers' : 'list-tree'} action={route.itemIds ? 'plus' : 'chevron-right'} label={card.title}
               disabled={state.selectDisabled} onClick={() => state.choose(card)} />
           </li>)}
         </ul>}
         {!route.itemIds && directory && !directory.entries.length && !directory.next &&
-          <CatalogEmptyState tab="playlists" canEdit={account.model.playlists} />}
+          (state.collection ? <EmptyState icon="layers" title={t('catalog:noCollections')} />
+            : <CatalogEmptyState tab="playlists" canEdit={account.model.playlists} />)}
         {list && <>
           {list.overview && <p dir="auto">{list.overview}</p>}
           {list.kind === 'playlist' && !list.editable && <p>{t('catalog:readOnlyList')}</p>}
@@ -113,7 +114,7 @@ export function LibraryPlaylists(props: ListProps) {
               {controls(member, position, text)}
             </li>;
           })}</ol>
-          {!list.entries.length && !list.next && <EmptyState icon="list-tree" title={t('catalog:emptyList')} />}
+          {!list.entries.length && !list.next && <EmptyState icon={state.collection ? 'layers' : 'list-tree'} title={state.emptyLabel} />}
         </>}
         {state.saving && !loading && <p role="status">{t('library:loading')}</p>}
         {problem && <p role="alert">{problem}</p>}
@@ -125,9 +126,9 @@ export function LibraryPlaylists(props: ListProps) {
           }} />
       </>}
     </div>
-    {removing && <Confirmation title={t('catalog:removeItem')} onCancel={state.back}
+    {removing && <Confirmation title={state.removeLabel} onCancel={state.back}
       action={{ label: t('catalog:playlistRemove'), danger: true, run: state.remove }}>
-      <p dir="auto">{mediaHeading(removing.card).text}</p><p>{t(removalMessage(removing))}</p>
+      <p dir="auto">{mediaHeading(removing.card).text}</p><p>{state.confirmRemoval}</p>
     </Confirmation>}
   </Modal>;
 }
