@@ -16,11 +16,13 @@ export async function verifyMetadata(t, source, kind, id, read, inspectSaved) {
   assert.equal(first.values.locked, original.LockData);
   assert.ok(first.editableFields.includes('provider:imdb'));
   assert.ok(!JSON.stringify(first).includes(original.Path));
+  const fieldLocks = ['Name', 'Tags'];
+  if (kind === 'emby') fieldLocks.push('OriginalTitle', 'SortName', 'CommunityRating', 'CriticRating', 'Tagline');
   const edits = {
     title: 'Ridge walk (revised)', overview: 'A new mountain route.\nAnother day in the highlands.',
     rating: 7.5, critics: 81, tagline: 'Around the summit', sortTitle: 'Highland journey',
     tags: [{ name: 'Ridge' }, { name: 'North' }], genres: [{ name: 'Documentary' }],
-    studios: [{ name: 'Mountain Films' }], 'provider:imdb': 'tt0133093', fieldLocks: ['Name', 'Tags'],
+    studios: [{ name: 'Mountain Films' }], 'provider:imdb': 'tt0133093', fieldLocks,
     people: [{ name: 'Riley Story', job: 'Actor', role: 'Guide' }, { name: 'Jordan Archer', job: 'Director', role: '' }],
   };
   const editor = await source.saveAdminState(edits, first.baselineSnapshot);
@@ -42,7 +44,8 @@ export async function verifyMetadata(t, source, kind, id, read, inspectSaved) {
   assert.deepEqual(names(after.TagItems ?? after.Tags), ['North', 'Ridge']);
   assert.deepEqual(names(after.GenreItems ?? after.Genres), ['Documentary']);
   assert.deepEqual(names(after.Studios), ['Mountain Films']);
-  assert.deepEqual(after.LockedFields.slice().sort(), ['Name', 'Tags']);
+  assert.deepEqual(after.LockedFields.slice().sort(), [...fieldLocks].sort());
+  assert.deepEqual([...changed.values.fieldLocks].sort(), [...fieldLocks].sort());
   assert.deepEqual(names(after.People), ['Jordan Archer', 'Riley Story']);
   assert.equal(after.People.find(row => row.Name === 'Riley Story').Role, 'Guide');
   await inspectSaved?.();
@@ -56,6 +59,7 @@ export async function verifyMetadata(t, source, kind, id, read, inspectSaved) {
   const final = await read();
   assert.equal(final.Name, original.Name);
   assert.equal(final.LockData, original.LockData);
+  assert.deepEqual(final.LockedFields, original.LockedFields);
   assert.deepEqual(names(final.People), names(original.People));
   assert.deepEqual(names(final.TagItems ?? final.Tags), names(original.TagItems ?? original.Tags));
   assert.deepEqual(final.LockedFields, original.LockedFields);
