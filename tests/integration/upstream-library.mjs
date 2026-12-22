@@ -12,7 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture } from './library-audio-fixture.mjs';
 import { makeMusicFixture, verifyMusicQuality } from './music-quality.mjs';
-import { makePhotoFixture, verifyPhotos } from './photos.mjs';
+import { makePhotoFixture, verifyPhotoEditing, verifyPhotos } from './photos.mjs';
 import { makeSeriesFixture, observeNextUp, seriesOptions, verifySeries } from './series.mjs';
 import { verifyUpstreamAudio } from './upstream-audio.mjs';
 import { verifyUpstreamBooks } from './upstream-books.mjs';
@@ -543,6 +543,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
     });
     await child.test('the official server supplies external identity fields and accepts the scoped movie search', scenario =>
       verifyIdentification(scenario, account, indexed.Id));
+    await child.test('edit photo and album captions without touching the camera original', () =>
+      verifyPhotoEditing(account, photos, admin));
     await child.test('edit and restore a movie, its external identity, locks and people', scenario =>
       verifyMetadata(scenario, account, kind, indexed.Id,
         async () => (await admin('Users/' + account.userId + '/Items/' + indexed.Id)).json()));

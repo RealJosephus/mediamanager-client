@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { validImageAttachment, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 
 const albumName = 'Coastal walks';
 const frame = 'Harbour 01';
@@ -74,6 +75,7 @@ export async function verifyPhotos(t, { catalog, origin, kind, query, eventually
   assert.ok(members.Items.some(item => item.Type === 'Video' && item.Name === 'Waves'));
   const root = await catalog.browsePhotos('', 0);
   assert.equal(root.entries.find(item => item.kind === 'album')?.id, album.Id);
+  assert.ok(root.entries.every(item => !item.metadataPage));
   const first = await catalog.browsePhotos('', 0, album.Id);
   assert.equal(first.next, 40);
   const last = await catalog.browsePhotos('', first.next, album.Id);
@@ -98,4 +100,45 @@ export async function verifyPhotos(t, { catalog, origin, kind, query, eventually
   await verifyImage(cover.thumbnailUrl, origin, 480);
   await verifyImage(detail.imageUrl, origin, 960);
   await assert.rejects(catalog.photo(album.Id), /response/);
+}
+
+export async function verifyPhotoEditing(account, directory, request) {
+  const file = join(directory, albumName, frame + '.jpg');
+  const original = await readFile(file);
+  await account.presentation({ television: false });
+  const root = await account.browsePhotos('', 0);
+  const album = root.entries.find(row => row.kind === 'album' && row.title === albumName);
+  assert.ok(album?.metadataPage);
+  const listing = await account.browsePhotos('', 0, album.id);
+  const photo = listing.entries.find(row => row.kind === 'photo' && row.title === frame);
+  assert.ok(photo?.metadataPage);
+  assert.equal((await account.photo(photo.id)).metadataPage, photo.metadataPage);
+  for (const entry of [album, photo]) {
+    const form = await account.loadAdminState(entry.metadataPage, 'form');
+    assert.ok(validateUiSchema(form.schema).valid);
+    assert.equal(form.values.title, entry.title);
+    const inspect = async () => {
+      const response = await request('Users/' + account.userId + '/Items/' + entry.id);
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const prior = await inspect();
+    const caption = 'Recorded during the first crossing in May.';
+    const changed = await account.saveAdminState({ overview: caption }, form.baselineSnapshot);
+    assert.equal(changed.values.overview, caption);
+    assert.equal((await inspect()).Overview, caption);
+    await account.saveAdminState({ overview: prior.Overview ?? '' }, changed.baselineSnapshot);
+    assert.equal((await inspect()).Overview ?? '', prior.Overview ?? '');
+    const editor = await account.loadAdminState('metadata:images:' + entry.id, 'form');
+    assert.ok(validateUiSchema(editor.schema).valid);
+    const fields = editor.schema.sections.flatMap(section => section.fields).map(field => field.id);
+    if (entry === album) assert.ok(fields.includes('uploadPrimary'));
+    else {
+      assert.ok(fields.includes('previewPrimary'));
+      assert.ok(!fields.includes('deletePrimary') && !fields.includes('uploadPrimary'));
+      assert.ok(validImageAttachment(await account.readAdminImage(editor.baselineSnapshot, 'previewPrimary')));
+      await assert.rejects(account.performAdminAction('deletePrimary', {}, editor.baselineSnapshot), /forbidden/);
+    }
+  }
+  assert.deepEqual(await readFile(file), original);
 }

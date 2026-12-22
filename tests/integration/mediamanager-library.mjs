@@ -24,7 +24,7 @@ import { verifyLyrics } from './lyrics.mjs';
 import { verifyArtwork } from './artwork.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
-import { makePhotoFixture, verifyPhotos } from './photos.mjs';
+import { makePhotoFixture, verifyPhotoEditing, verifyPhotos } from './photos.mjs';
 import { makeSeriesFixture, observeNextUp, seriesOptions, verifySeries } from './series.mjs';
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
 import { nativeDirectVideoProfiles } from '../../apps/tauri/playback/library-profiles.ts';
@@ -1359,6 +1359,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         },
       });
       child.after(() => manager.signOut());
+      await child.test('edit photo and album captions without touching the camera original', () =>
+        verifyPhotoEditing(manager, photos, path => fetch(address + '/' + path, {
+          headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
+        })));
       await child.test('the manager and Emby image editors operate on the same film', async artwork => {
         const poster = async () => {
           const response = await fetch(address + target + '/Images/Primary', {
