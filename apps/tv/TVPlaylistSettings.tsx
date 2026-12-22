@@ -3,7 +3,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { FlashList } from '@shopify/flash-list';
 import { useImperativeHandle, type ComponentType, type Ref } from 'react';
 import { TextInput, TVTextScrollView, View, type ScrollViewProps } from 'react-native';
-import { Action, ConfirmationActions, NavigationAction } from './Action';
+import { Action, ConfirmationActions, NavigationAction, useFocusTarget } from './Action';
 import { ChoiceResults } from './ChoiceResults';
 import { Text } from './LocalizedText';
 
@@ -12,6 +12,7 @@ const Review = TVTextScrollView as unknown as ComponentType<Pick<ScrollViewProps
 export function TVPlaylistSettings({ back, ...props }: PlaylistEditorProps & { back: Ref<() => void> }) {
   const state = usePlaylistEditor(props), t = useMessages();
   const { settings, confirmation, busy, disabled, failed } = state;
+  const [saveTarget, attachSave] = useFocusTarget();
   useImperativeHandle(back, () => state.back);
   if (confirmation) return <View className="flex-1 gap-4 justify-center">
     <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{confirmation.title}</Text>
@@ -26,7 +27,7 @@ export function TVPlaylistSettings({ back, ...props }: PlaylistEditorProps & { b
     <View className="flex-row items-center gap-4">
       <NavigationAction preferred={!failed} press={state.back} disabled={busy && !!settings} />
       <Text accessibilityRole="header" className="text-ink text-3xl flex-1 font-semibold">{state.title}</Text>
-      {!!settings && <Action primary label={t('home:save')} disabled={!state.valid} press={state.save} />}
+      {!!settings && <Action ref={attachSave} primary label={t('home:save')} disabled={!state.valid} press={state.save} />}
     </View>
     {busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
     {failed && <View className="flex-row gap-4 items-center">
@@ -38,9 +39,10 @@ export function TVPlaylistSettings({ back, ...props }: PlaylistEditorProps & { b
         <Text className="text-secondary text-lg">{t('catalog:name')}</Text>
         <TextInput className="bg-stage text-ink border-2 border-secondary focus:border-white rounded-lg px-4 py-2 text-xl flex-1"
           value={state.name} focusable={!disabled} editable={!disabled} onChangeText={state.rename}
-          accessibilityLabel={t('catalog:name')} submitBehavior="blurAndSubmit" />
+          nextFocusUp={state.valid ? saveTarget : undefined} accessibilityLabel={t('catalog:name')} submitBehavior="blurAndSubmit" />
       </View>
-      {state.published !== undefined && <Action toggle checked={state.published} disabled={disabled}
+      {/* Avoid entering the editable name when going up to review sharing with the remote. */}
+      {state.published !== undefined && <Action toggle checked={state.published} disabled={disabled} nextFocusUp={state.valid ? saveTarget : undefined}
         label={t('catalog:playlistPublic')} description={t('catalog:playlistVisibilityHint')}
         press={() => state.publish(!state.published)} />}
       {!!settings.recipients?.length && <>
