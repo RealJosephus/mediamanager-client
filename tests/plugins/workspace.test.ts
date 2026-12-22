@@ -812,6 +812,78 @@ test('moving a tab preserves its live view, opener, selection and position acros
   } finally { await restored.registry.disposeAll(); }
 });
 
+test('filter exceptions commit in profile order even if the initiating tab closes or storage fails', { timeout: 5000 }, async t => {
+  for (const fail of [false, true]) {
+    const { transport, storage, commands } = environment();
+    const writing = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    t.after(() => finish.resolve());
+    const key = '@host/filter-exceptions';
+    let first = true;
+    transport.storage = slot => {
+      const store = storage(slot);
+      if (slot !== 'web-default') return store;
+      return { ...store, async set(name, value) {
+        if (name === key && first) {
+          first = false;
+          writing.resolve();
+          await finish.promise;
+          if (fail) throw Error('Filter storage unavailable');
+        }
+        await store.set(name, value);
+      } };
+    };
+    const { controller: api } = await createWebEngine(transport);
+    await assert.rejects(api.setProfileValue('default', key, '[]'), /profile key/);
+    const a = await api.openTab({ url: 'https://a.example/page' });
+    const b = await api.openTab({ url: 'https://b.example/page' });
+    const sibling = await api.openTab({ url: 'https://a.example/other' });
+    const change = assert.rejects(api.setDomainShields!(a.tabId, { adblockPaused: true }),
+      fail ? /storage unavailable/ : /viewport has closed/);
+    await writing.promise;
+    const next = api.setDomainShields!(b.tabId, { adblockPaused: true });
+    const other = 'e'.repeat(32);
+    await api.ensureProfile(other, { label: 'Independent' });
+    const independent = await api.openTab({ profileId: other, url: b.url });
+    assert.equal(independent.adblockPaused, false);
+    await api.closeTab(a.tabId);
+    finish.resolve();
+    await change;
+    assert.equal((await next).adblockPaused, true);
+    assert.equal((await api.readTab(sibling.tabId)).view.adblockPaused, !fail);
+    const hosts = fail ? ['b.example'] : ['a.example', 'b.example'];
+    assert.deepEqual(commands.filter(row => row.operation === 'setFilterExceptions').map(row => row.hosts),
+      fail ? [['a.example'], [], hosts] : [['a.example'], hosts]);
+    assert.equal(await storage('web-default').get(key), JSON.stringify(hosts));
+    const { controller: reopened } = await createWebEngine(transport);
+    assert.equal((await reopened.openTab({ url: a.url })).adblockPaused, !fail);
+    assert.equal((await reopened.openTab({ url: b.url })).adblockPaused, true);
+  }
+});
+
+test('removing a profile retires active and waiting site changes before its name can be reused', { timeout: 5000 }, async t => {
+  const { transport, commands } = environment();
+  const request = transport.request, writing = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  t.after(() => finish.resolve());
+  transport.request = async <T>(command: Record<string, unknown>) => {
+    if (command.operation === 'setFilterExceptions') { writing.resolve(); await finish.promise; }
+    return request<T>(command);
+  };
+  const { controller: api } = await createWebEngine(transport);
+  const profileId = 'c'.repeat(32);
+  await api.ensureProfile(profileId, { label: 'Before' });
+  const a = await api.openTab({ profileId, url: 'https://a.example' });
+  const b = await api.openTab({ profileId, url: 'https://b.example' });
+  const first = assert.rejects(api.setDomainShields!(a.tabId, { adblockPaused: true }), /closed/);
+  await writing.promise;
+  const second = assert.rejects(api.setDomainShields!(b.tabId, { adblockPaused: true }), /closed|aborted/);
+  const removal = api.deleteProfile(profileId);
+  finish.resolve();
+  await Promise.all([first, second, removal]);
+  assert.deepEqual(commands.filter(item => item.operation === 'setFilterExceptions').map(item => item.hosts), [['a.example']]);
+  await api.ensureProfile(profileId, { label: 'After' });
+  for (const { url } of [a, b]) assert.equal((await api.openTab({ profileId, url })).adblockPaused, false);
+});
+
 test('optional subscriptions survive a bad refresh and restore before the first navigation', async () => {
   const { transport, storage, commands } = environment();
   const key = 'filter-subscriptions-v1';
@@ -1637,6 +1709,32 @@ test('a typed HTTP address on a non-default port retains its protocol and port',
   assert.equal(pages.get(page.activeTabId!)?.url, address);
   assert.equal(page.controls?.chrome?.omnibox?.security, 'http');
   await session.dispose();
+});
+
+test('pending permission changes and repeated confirmations cannot race a download through the host', { timeout: 5000 }, async t => {
+  const { transport, commands } = environment();
+  const url = 'https://cdn.example/video.mkv', page = 'https://watch.example/film';
+  const request = transport.request, started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  t.after(() => release.resolve());
+  transport.downloadTargets = 'http';
+  transport.request = async <T>(command: Record<string, unknown>) => {
+    if (command.operation === 'setSitePermissions') { started.resolve(); await release.promise; }
+    const result = await request<T>(command);
+    return command.operation === 'read' ? { ...result, contextMenu: { media: url } } : result;
+  };
+  const host = await createWebEngine(transport), api = host.controller;
+  const { tabId } = await api.openTab({ url: page });
+  await host.present(tabId, { x: 0, y: 0, width: 400, height: 600 });
+  await api.readTab(tabId);
+  const updating = api.setSitePermissions('default', [{ origin: new URL(url).origin, downloads: false, popups: true }]);
+  await started.promise;
+  const blocked = assert.rejects(host.downloadTarget(tabId, url), /unavailable/);
+  release.resolve();
+  await Promise.all([updating, blocked]);
+  assert.ok(!commands.some(item => item.operation === 'downloadTarget'));
+  await api.setSitePermissions('default', []);
+  await Promise.all([host.downloadTarget(tabId, url), assert.rejects(host.downloadTarget(tabId, url), /changed/)]);
+  assert.equal(commands.filter(item => item.operation === 'downloadTarget').length, 1);
 });
 
 test('only the foreground hit can trigger a confirmed download and both origins must allow it', async () => {

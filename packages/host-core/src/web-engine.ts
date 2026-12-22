@@ -221,6 +221,21 @@ export async function createWebEngine(transport: WebEngineTransport) {
     finally { if (openingScripts.get(id) === pending) openingScripts.delete(id); }
   }
   const exceptions = new Map<string, Set<string>>();
+  const exceptionsKey = '@host/filter-exceptions';
+  // Each native command replaces a whole set. Keep the read, publication
+  // and any rollback together, scoped to this incarnation of the profile.
+  const siteChanges = new WeakMap<AbortSignal, Promise<void>>();
+  function inSiteOrder<T>(profileId: string, operation: () => Promise<T>) {
+    const life = catalog.current(profileId);
+    const previous = siteChanges.get(life.signal);
+    const work = life.run(async () => {
+      await previous;
+      life.signal.throwIfAborted();
+      return operation();
+    });
+    siteChanges.set(life.signal, work.then(() => {}, () => {}));
+    return work;
+  }
   function store(profileId: string, name: string) {
     const data = stores.get(profileId);
     if (!data || typeof name !== 'string' || !name || name.startsWith('@host/') || name.length > 512) throw Error('Invalid profile key');
@@ -354,7 +369,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
   }
   async function restoreExceptions(profileId: string) {
     if (exceptions.has(profileId)) return;
-    const saved: unknown = JSON.parse(await stores.get(profileId)!.get('filter-exceptions') ?? '[]');
+    const saved: unknown = JSON.parse(await stores.get(profileId)!.get(exceptionsKey) ?? '[]');
     if (!Array.isArray(saved) || !saved.every(host => typeof host === 'string' && new URL('https://' + host).hostname === host)) {
       throw Error('Invalid filter domains');
     }
@@ -382,9 +397,11 @@ export async function createWebEngine(transport: WebEngineTransport) {
         seen.add(origin);
         return { origin, popups, downloads };
       });
-      await profileRequest(profileId, { operation: 'setSitePermissions', profile: partition(profileId), permissions });
-      catalog.current(profileId);
-      deniedDownloads.set(profileId, new Set(permissions.filter(item => !item.downloads).map(item => item.origin)));
+      await inSiteOrder(profileId, async () => {
+        await profileRequest(profileId, { operation: 'setSitePermissions', profile: partition(profileId), permissions });
+        catalog.current(profileId);
+        deniedDownloads.set(profileId, new Set(permissions.filter(item => !item.downloads).map(item => item.origin)));
+      });
     },
     async listWebDataSites(profileId) {
       if (removal?.siteScope !== 'record') throw Error('Site records unavailable');
@@ -458,24 +475,30 @@ export async function createWebEngine(transport: WebEngineTransport) {
         }
         return { ...tab(tabId) };
       }
-      if (typeof shields.adblockPaused !== 'boolean' || shields.scriptsPaused !== undefined) throw Error('Unsupported shield');
-      const previous = exceptions.get(profileId)!;
-      const data = stores.get(profileId)!;
-      const hosts = new Set(previous);
-      if (shields.adblockPaused) hosts.add(hostname);
-      else hosts.delete(hostname);
-      await applyExceptions(profileId, hosts);
-      try { await data.set('filter-exceptions', JSON.stringify([...hosts])); }
-      catch (reason) {
-        if (stores.get(profileId) === data) await applyExceptions(profileId, previous);
-        throw reason;
-      }
-      tab(tabId);
-      exceptions.set(profileId, hosts);
-      for (const [id, open] of tabs) if (open.profileId === profileId) {
-        tabs.set(id, { ...open, adblockPaused: paused(profileId, open.url) });
-      }
-      return { ...tab(tabId) };
+      const { adblockPaused } = shields;
+      if (typeof adblockPaused !== 'boolean' || shields.scriptsPaused !== undefined) throw Error('Unsupported shield');
+      return inSiteOrder(profileId, async () => {
+        if (new URL(tab(tabId).url).hostname !== hostname) throw Error('Page changed');
+        const previous = exceptions.get(profileId)!;
+        const data = stores.get(profileId)!;
+        const hosts = new Set(previous);
+        if (adblockPaused) hosts.add(hostname);
+        else hosts.delete(hostname);
+        await applyExceptions(profileId, hosts);
+        try { await data.set(exceptionsKey, JSON.stringify([...hosts])); }
+        catch (reason) {
+          if (stores.get(profileId) === data) await applyExceptions(profileId, previous);
+          throw reason;
+        }
+        if (stores.get(profileId) !== data) throw Error('Profile closed');
+        // The initiating tab may have closed while its durable change was
+        // committing. Publish the result to all other tabs before replying.
+        exceptions.set(profileId, hosts);
+        for (const [id, open] of tabs) if (open.profileId === profileId) {
+          tabs.set(id, { ...open, adblockPaused: paused(profileId, open.url) });
+        }
+        return { ...tab(tabId) };
+      });
     },
     async openTab({ profileId = 'default', url, contentMode = 'auto', originalPage = false, userAgent, hardwareAcceleration }, languages) {
       if (hardwareAcceleration !== undefined && (policy || typeof hardwareAcceleration !== 'boolean')) throw Error('Invalid acceleration policy');
@@ -489,7 +512,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
         check();
         const profile = profiles.get(profileId);
         if (!profile) throw Error('Unknown profile');
-        await restoreExceptions(profileId);
+        await inSiteOrder(profileId, () => restoreExceptions(profileId));
         check();
         const tabId = crypto.randomUUID().replaceAll('-', '');
         const view: WebEngineTabViewport = { tabId, profileId, contentMode: mode,
@@ -510,6 +533,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
             program?.initialization, originalPage ? undefined : policy?.program?.(mode) ?? policy?.initialization].filter(Boolean).join('\n') || undefined });
         try { check(); program?.start(); }
         catch (reason) { await transport.request({ operation: 'close', tabId }); throw reason; }
+        view.adblockPaused = paused(profileId, view.url);
         tabs.set(tabId, view);
         return { ...view };
       });
@@ -525,6 +549,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       tab(tabId);
       challenges.delete(tabId);
       view.certificateWarning = warning(view);
+      view.adblockPaused = paused(view.profileId, view.url);
       closeFrames(tabId);
       tabs.set(tabId, view);
       return { ...view };
@@ -745,15 +770,21 @@ export async function createWebEngine(transport: WebEngineTransport) {
     },
     async downloadTarget(tabId: string, url: string) {
       const current = tab(tabId), hit = hits.get(tabId), address = target(url);
-      const permissions = deniedDownloads.get(current.profileId);
       if (!controller.downloadTargets || visible !== tabId || current.crashed || current.loading ||
           !hit?.urls.has(address) || current.url !== hit.page) throw Error('The selected item has changed');
-      const origin = new URL(address).origin, page = new URL(hit.page).origin;
-      if (permissions?.has(page) || permissions?.has(origin) || controller.downloadTargets === 'same-origin' && page !== origin) {
-        throw Error('Download unavailable for this site');
-      }
-      await profileRequest(current.profileId, { operation: 'downloadTarget', tabId, url: address, page: hit.page });
-      if (hits.get(tabId) === hit) hits.delete(tabId);
+      await inSiteOrder(current.profileId, async () => {
+        const view = tab(tabId);
+        if (visible !== tabId || view.crashed || view.loading || hits.get(tabId) !== hit || view.url !== hit.page) {
+          throw Error('The selected item has changed');
+        }
+        const permissions = deniedDownloads.get(current.profileId);
+        const origin = new URL(address).origin, page = new URL(hit.page).origin;
+        if (permissions?.has(page) || permissions?.has(origin) || controller.downloadTargets === 'same-origin' && page !== origin) {
+          throw Error('Download unavailable for this site');
+        }
+        await profileRequest(current.profileId, { operation: 'downloadTarget', tabId, url: address, page: hit.page });
+        if (hits.get(tabId) === hit) hits.delete(tabId);
+      });
     },
     ownsTab: (tabId: string, profileId: string) => tabs.get(tabId)?.profileId === profileId,
     ownsProfile: (id: string) => profiles.has(id),
