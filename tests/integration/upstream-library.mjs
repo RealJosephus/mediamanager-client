@@ -13,7 +13,7 @@ import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../.
 import { makeLibraryAudioFixture } from './library-audio-fixture.mjs';
 import { makeMusicFixture, verifyMusicQuality } from './music-quality.mjs';
 import { makePhotoFixture, verifyPhotos } from './photos.mjs';
-import { makeSeriesFixture, seriesOptions, verifySeries } from './series.mjs';
+import { makeSeriesFixture, observeNextUp, seriesOptions, verifySeries } from './series.mjs';
 import { verifyUpstreamAudio } from './upstream-audio.mjs';
 import { verifyUpstreamBooks } from './upstream-books.mjs';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
@@ -128,6 +128,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
 
   // Exercise the first viewer session before other devices, playback or configuration changes.
   const writes = [];
+  const observe = observeNextUp(t);
   const context = {
     appVersion: '1.0', locale: 'en-US', deviceId: randomUUID(),
     storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'reader'),
@@ -138,6 +139,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
       const path = url.pathname.slice(root.pathname.length);
       if (method !== 'GET' && method !== 'HEAD') writes.push(path);
       const response = await fetch(url, options);
+      await observe(url, response);
       if (!response.ok) t.diagnostic(method + ' ' + path + ' returned HTTP ' + response.status);
       if (path.endsWith('/PlaybackInfo') && response.ok) {
         const { ErrorCode, MediaSources, PlaySessionId } = await response.clone().json();
@@ -202,7 +204,13 @@ test('upstream source plays real media and persists per-account sessions', { tim
     const { Items: albums } = await query({ ParentId: folder.Id, Recursive: 'true', IncludeItemTypes: 'MusicAlbum' });
     const album = albums.find(row => row.Name === 'Live');
     assert.ok(album);
+    const artist = (await query({ ParentId: folder.Id, Recursive: 'true', IncludeItemTypes: 'MusicArtist' })).Items
+      .find(row => row.Name === 'Test Orchestra');
+    const legacy = version.startsWith('4.9.');
     const cases = {
+      ...(artist ? { artist: { Ids: artist.Id } } : {}),
+      grouped: { Ids: [indexed.Id, album.Id].join(',') },
+      typedOrdered: { ParentId: folder.Id, Recursive: 'true', IncludeItemTypes: 'MusicAlbum', SortBy: 'SortName', SortOrder: 'Descending' },
       album: { Ids: album.Id }, albumChildren: { ParentId: album.Id },
       typedAlbum: { ParentId: folder.Id, Recursive: 'true', IncludeItemTypes: 'MusicAlbum' },
       typedNotFolder: { ParentId: folder.Id, Recursive: 'true', IncludeItemTypes: 'MusicAlbum', IsFolder: 'false' },
@@ -216,13 +224,21 @@ test('upstream source plays real media and persists per-account sessions', { tim
       const { Items, TotalRecordCount } = await query({ ...parameters, ProjectToMedia: 'true' });
       const describe = row => songs.findIndex(song => song.id === row.Id);
       child.diagnostic(JSON.stringify({ scenario, types: Items.map(row => row.Type), tracks: Items.map(describe), count: TotalRecordCount }));
-      if (['album', 'direct', 'albumChildren', 'typedAlbum'].includes(scenario)) {
-        assert.deepEqual(Items.map(row => row.Id).sort(), songs.map(row => row.id).sort());
+      const ids = Items.map(row => row.Id);
+      const [first, second] = songs.map(song => song.id);
+      if (['album', 'direct', 'albumChildren', 'typedAlbum', 'mixed', 'folder'].includes(scenario)) {
+        const expected = { album: [first, second], direct: [second, first], albumChildren: [first, second],
+          typedAlbum: legacy ? [album.Id] : [first, second], folder: [],
+          mixed: legacy ? [second, first, indexed.Id] : [first, second, indexed.Id] };
+        assert.deepEqual(ids, expected[scenario]);
+        assert.equal(TotalRecordCount, ids.length);
       }
     }
   });
   await t.test('watched state advances the viewer to the next scanned episode', child =>
     verifySeries(child, { catalog: reader, setPlayed: reader.setPlayed, eventually,
+      legacyProjection: version.startsWith('4.9.'),
+      inspect: async path => (await admin(path.slice(1))).json(),
       projection: kind === 'emby' ? async params => (await admin('Users/' + login.User.Id + '/Items?' +
         new URLSearchParams({ ...params, ProjectToMedia: 'true' }))).json() : undefined }));
   await t.test('the photo album serves decoded stills across pages without its video', child =>

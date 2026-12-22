@@ -24,7 +24,21 @@ export function seriesOptions(directory) {
     TypeOptions: ['Series', 'Season', 'Episode'].map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) } };
 }
 
-export async function verifySeries(t, { catalog, setPlayed, eventually, projection }) {
+export function observeNextUp(t) {
+  const seen = new Set();
+  return async (url, response) => {
+    if (!response.ok || !/\/(?:Shows\/NextUp|PlayedItems\/[^/]+)$/i.test(url.pathname)) return;
+    const data = await response.clone().json();
+    const results = data.Items ?? [data];
+    const evidence = JSON.stringify({ operation: data.Items ? 'NextUp' : 'PlayedItems', total: data.TotalRecordCount,
+      results: results.map(({ Type, Id, ItemId, SeriesId, IndexNumber, Played, LastPlayedDate, UserData }) =>
+        ({ Type, Id, ItemId, SeriesId, IndexNumber, Played: Played ?? UserData?.Played, playedDate: !!(LastPlayedDate ?? UserData?.LastPlayedDate) })) });
+    if (!seen.has(evidence)) t.diagnostic(evidence);
+    seen.add(evidence);
+  };
+}
+
+export async function verifySeries(t, { catalog, setPlayed, eventually, projection, inspect, legacyProjection }) {
   const find = async () => (await catalog.browseSeries('', 0)).entries.find(item => item.title === title);
   const show = eventually ? await eventually('indexed TV series', find) : await find();
   assert.ok(show);
@@ -49,14 +63,31 @@ export async function verifySeries(t, { catalog, setPlayed, eventually, projecti
       typedSeries: { IncludeItemTypes: 'Series', Recursive: 'true', IsFolder: 'false' },
     })) {
       const result = await projection(parameters);
-      t.diagnostic(JSON.stringify({ scenario, types: result.Items.map(item => item.Type), count: result.TotalRecordCount,
-        episodes: result.Items.map(item => episodes.findIndex(row => row.id === item.Id) + 1) }));
+      const selected = result.Items.map(item => item.Id);
+      t.diagnostic(JSON.stringify({ scenario, types: [...new Set(result.Items.map(item => item.Type))],
+        count: result.TotalRecordCount, episodes: selected.map(id => episodes.findIndex(row => row.id === id) + 1).filter(Boolean) }));
+      if (scenario === 'typedSeries' && legacyProjection) {
+        assert.ok(selected.includes(show.id));
+        assert.deepEqual(selected.filter(id => episodes.some(row => row.id === id)), episodes.map(row => row.id));
+      } else {
+        const children = scenario === 'seriesChildren' ? [season.id] : episodes.map(row => row.id);
+        assert.deepEqual(selected, scenario === 'next' ? [second.id] : children);
+        assert.equal(result.TotalRecordCount, children.length);
+      }
     }
   }
   assert.equal(!!first.played, false);
   await setPlayed(first.id, true);
   try {
     assert.equal((await catalog.details(first.id)).played, true);
+    t.diagnostic(JSON.stringify({ show: show.id, premiere: first.id, expected: second.id }));
+    if (inspect) {
+      for (const [scope, suffix] of [['series', '&SeriesId=' + show.id], ['all', '']]) {
+        const result = await inspect('/Shows/NextUp?UserId=' + catalog.userId + suffix);
+        t.diagnostic(JSON.stringify({ scope, total: result.TotalRecordCount,
+          items: result.Items.map(({ Id, SeriesId, IndexNumber }) => ({ Id, SeriesId, IndexNumber })) }));
+      }
+    }
     const next = async () => (await catalog.nextUp(0)).entries.find(item => item.seriesId === show.id);
     const upcoming = eventually ? await eventually('series in Next Up', next) : await next();
     assert.equal(upcoming?.id, second.id);
