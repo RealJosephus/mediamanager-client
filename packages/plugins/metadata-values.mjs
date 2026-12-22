@@ -25,6 +25,29 @@ export function text(current) {
   return String(current);
 }
 
+const fieldNames = ['Cast', 'Genres', 'ProductionLocations', 'Studios', 'Tags', 'Name', 'Overview', 'Runtime', 'OfficialRating'];
+
+/** JSON enum converters can emit an integer for a field added by a newer server.
+ * @param {unknown} raw @param {boolean} linked */
+export function fieldLocks(raw, linked) {
+  /** @type {Set<string>} */
+  const selected = new Set();
+  /** @type {number[]} */
+  const unknown = [];
+  if (raw != null) {
+    if (!Array.isArray(raw)) throw new Error('response');
+    for (const value of raw) {
+      if (typeof value === 'string' && value) selected.add(value);
+      else if (Number.isInteger(value) && value >= -2147483648 && value <= 2147483647) {
+        const name = !linked && fieldNames[value];
+        if (name) selected.add(name);
+        else unknown.push(value);
+      } else throw new Error('response');
+    }
+  }
+  return { selected: [...selected], unknown };
+}
+
 /** @param {string} day @param {string} stored */
 export function calendarDate(day, stored) {
   if (!day) return null;

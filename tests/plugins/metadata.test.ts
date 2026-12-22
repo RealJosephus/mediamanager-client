@@ -77,6 +77,20 @@ test('metadata snapshots stay inside the source and merge untouched fields witho
   assert.match(editor.posts[1]!, /"RunTimeTicks":37231234567[,}]/);
 });
 
+test('known locks are editable while unknown enum values survive a change and take part in conflict checks', async () => {
+  const editor = source();
+  editor.values.LockedFields = [4, 'Overview', 41];
+  const { values, baselineSnapshot } = await editor.loadAdminState(page);
+  assert.deepEqual(values.fieldLocks, ['Tags', 'Overview']);
+  const next = await editor.saveAdminState({ fieldLocks: ['Name', 'Tags'] }, baselineSnapshot);
+  assert.deepEqual(JSON.parse(editor.posts[0]!).LockedFields, ['Name', 'Tags', 41]);
+  editor.values.LockedFields = ['Name', 'Tags', 42];
+  await assert.rejects(editor.saveAdminState({ fieldLocks: [] }, next.baselineSnapshot), /configuration-changed/);
+  editor.values.ProviderIds = {};
+  await assert.rejects(editor.saveAdminState({ 'provider:independent': 'edited' }, next.baselineSnapshot), /configuration-changed/);
+  assert.equal(editor.posts.length, 1);
+});
+
 test('metadata rejects changed fields, malformed values, missing validators and revoked elevation before POST', async () => {
   const editor = source();
   const { baselineSnapshot } = await editor.loadAdminState(page);

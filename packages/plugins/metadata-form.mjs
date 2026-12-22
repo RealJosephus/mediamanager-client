@@ -2,7 +2,7 @@
 
 import { fieldValueIssue } from '../plugin-sdk/src/ui-values.ts';
 import { calendarDate, checkExternalId, choices, completeChoices, distinctNames, durationText, durationUnits,
-  namedItem, records, strings, text } from './metadata-values.mjs';
+  fieldLocks, namedItem, records, strings, text } from './metadata-values.mjs';
 
 /** @typedef {import('./media-browser-admin.mjs').Translate} Translate */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
@@ -272,17 +272,19 @@ export function metadataForm(tr, item, info, profile) {
     if (type === 'Episode') Object.assign(locks, { SortParentIndexNumber: 'Sort season number', SortIndexNumber: 'Sort episode number' });
     if (dateLocks) Object.assign(locks, { PremiereDate: 'Release date', ProductionYear: 'Production year' });
   }
-  const locked = strings(item.LockedFields);
+  const { selected: locked, unknown } = fieldLocks(item.LockedFields, linked);
   input(settings, { id: 'fieldLocks', kind: 'multiselect', label: tr('Locked fields'),
+    description: unknown.length ? tr('Other field locks from this server will be kept.') : undefined,
     options: completeChoices(Object.entries(locks).map(([value, name]) => ({ value, label: tr(name) })), locked) },
-  locked, (body, value) => { body.LockedFields = value; });
+  locked, (body, value) => { body.LockedFields = [...value, ...unknown]; }, [locked, unknown]);
 
   /** @param {Row} before @param {Readonly<Record<string, unknown>>} changes */
   function apply(before, changes) {
     const body = replacement(item, profile);
     for (const [id, value] of Object.entries(changes)) {
       const writer = writers.get(id);
-      if (!writer || !Object.hasOwn(before, id)) throw new Error('forbidden');
+      if (!Object.hasOwn(before, id)) throw new Error('forbidden');
+      if (!writer) throw new Error('configuration-changed');
       if (before[id] !== baseline[id]) throw new Error('configuration-changed');
       if (value === undefined || fieldValueIssue(writer.field, value)) throw new Error('invalid-setting');
       writer.write(body, value);
