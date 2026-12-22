@@ -472,8 +472,12 @@ def test_network_library():
     remote("DPAD_RIGHT")
     wait_focus("Next video in playlist")
     remote("DPAD_CENTER")
-    wait_pixel("playlist-resume", (255, 0, 254))
     wait_focus("Pause")
+    wait_pixel("playlist-resume", (255, 0, 254))
+    # Keep the last transport on screen while traversing its accessible
+    # buttons. On a busy emulator a screenshot can outlast the idle timeout.
+    remote("MEDIA_PAUSE")
+    wait_focus("Play")
     wait_button("Next video in playlist", present=False)
     remote("BACK")
     wait_button("Add to collection")
