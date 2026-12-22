@@ -196,6 +196,7 @@
   "chooseList": "Choisissez la liste de lecture à laquelle ajouter cet élément.",
   "openCollection": "Voir la collection",
   "addToCollection": "Ajouter à une collection",
+  "editMetadata": "Modifier les métadonnées",
   "createCollection": "Créer une collection",
   "collectionName": "Nom de la nouvelle collection",
   "collectionMetadata": "Rechercher les métadonnées de la collection en ligne",

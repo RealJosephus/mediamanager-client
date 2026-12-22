@@ -8,6 +8,7 @@ import { openPlaybackReceiver, type ReceiverState } from '@mediamanager/app-stat
 import type { DeviceTransport, MergedBrowseCursor } from '@mediamanager/app-state/library';
 import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
 import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@mediamanager/app-state/playlists';
+import { useAdminTarget } from '@mediamanager/app-state/admin';
 import { TVPlaylists } from './TVPlaylists';
 import { discoveryWork, firstSeasonId, followingEpisode, watchHistoryTarget, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
   editionFor, episodeHeading, mediaHeading, subtitleTrackLabels, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
@@ -148,7 +149,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [sources, setSources] = useState(false);
-  const [adminSlotId, setAdminSlotId] = useState<string>();
+  const { adminSlot, setAdminSlotId, adminEntry, adminKey, editMetadata } = useAdminTarget(slots, overview?.unavailable, overview?.locked);
   const [destinations, setDestinations] = useState<Awaited<ReturnType<Hub['watchSyncDestinations']>>>([]);
   const [login, setLogin] = useState<RegisteredSourcePluginInfo>();
   const [alias, setAlias] = useState('');
@@ -225,7 +226,6 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const liveSlots = originSlots.filter(slot => slot.capabilities.includes('liveTvDvr'));
   const musicSlots = originSlots.filter(slot => slot.capabilities.includes('music'));
   const readerSlots = originSlots.filter(slot => slot.capabilities.includes('reader'));
-  const adminSlot = slots.find(slot => slot.slotId === adminSlotId && !overview?.unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin'));
   const occupied = musicPriority.occupied || !!player || !!receiver;
   const expanded = musicOpen && musicSlots.length > 0 && !occupied;
   type FocusButton = PressableInstance & { requestTVFocus?(): void };
@@ -895,8 +895,21 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         press={() => { prompt.close(); reauthenticate({ ...prompt.slot, selectAfterSignIn: prompt.select }); }} />}
     </View>
   </View>);
-  if (adminSlot && hub) return withMusic(<LibraryAdmin key={adminSlot.slotId} slot={adminSlot} hub={hub} insets={insets}
-    close={() => setAdminSlotId(undefined)} />);
+  if (adminSlot && hub) return withMusic(<LibraryAdmin key={adminKey} slot={adminSlot} entry={adminEntry} hub={hub} insets={insets}
+    close={() => {
+      setAdminSlotId(undefined);
+      if (!adminEntry) return;
+      const id = adminSlot.slotId;
+      if (movie?.slotId === id) {
+        changed.current = true;
+        void run(() => hub.details(movie.id, movie.versionId, id), detail => setMovie(current => current === movie ? detail : current));
+      } else if (series?.detail.slotId === id) {
+        changed.current = true;
+        void run(async () => ({ ...series, detail: await hub.seriesSeasons(series.detail.id, id),
+          episodes: await hub.seasonEpisodes(series.detail.id, series.seasonId, id) }),
+        value => setSeries(current => current === series ? value : current));
+      } else home.refresh();
+    }} />);
   if (player) return withMusic(<VideoPlayer key={player.generation} item={{ uri: player.stream.url, name: player.movie.title }}
     nextInPlaylist={nextPlaylistVideo(player.queue.playlist) && player.queue.steps[player.queue.index]?.role === 'main'
       ? () => stopPlayback(false, true) : undefined}
@@ -947,9 +960,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const next = series && movie ? series.episodes.findIndex(row => row.id === movie.id) : -1;
     const add = item.slotId && lists.available(item.slotId) ? () => lists.add(item.slotId!, [item.id], mediaHeading(item).text) : undefined;
     const collect = item.slotId && lists.canCollect(item.slotId) ? () => lists.collect(item.slotId!, [item.id], mediaHeading(item).text) : undefined;
+    const edit = item.slotId ? editMetadata(item.slotId, item.metadataPage, mediaHeading(item).text) : undefined;
     return withMusic(<>
       {movie ? <TVVideoDetail {...shared} key={JSON.stringify([movie.slotId, movie.id, movie.versionId])} movie={movie} trackPreferences={localePrefs.values}
-        add={add} collect={collect}
+        add={add} collect={collect} edit={edit}
         historyTarget={watchHistoryTarget(movie, originSlots, destinations)} play={(at, tracks) => begin(movie, at, tracks)}
         favorite={() => void run(() => hub.setFavorite(movie, !movie.favorite), detail => { changed.current = true; setMovie(detail); })}
         played={() => void run(async () => {
@@ -964,7 +978,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         showSpoiler={() => void run(() => hub.details(movie.id, movie.versionId, movie.slotId, true), setMovie)} />
         : series && <TVVideoDetail {...shared} key={JSON.stringify([series.detail.slotId, series.detail.id, series.seasonId])}
           actions={slot && isPersonalMediaSlot(slot) ? {
-            add, collect,
+            add, collect, edit,
             favorite: () => void run(async () => {
               await hub.setCardFavorite(slot.slotId, { id: item.id, kind: 'series' }, !item.favorite);
               return { ...series.detail, favorite: !item.favorite };
@@ -1018,7 +1032,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         <Action label={t('player:thirdPartyNotices')} press={notices} />
       </View>
     </View>;
-    return withMusic(<><TVHome localePrefs={localePrefs} preferredRef={homeCard} lists={lists} hub={hub} plugins={plugins} home={home} insets={insets} merged={!!overview?.merged} busy={busy} message={work ? '' : error || notice}
+    return withMusic(<><TVHome localePrefs={localePrefs} preferredRef={homeCard} lists={lists} editMetadata={editMetadata} hub={hub} plugins={plugins} home={home} insets={insets} merged={!!overview?.merged} busy={busy} message={work ? '' : error || notice}
       location={location} navigate={navigate} open={openCard} files={close} sources={() => { setSettingsTab('sources'); setSources(true); }}
       retry={() => void run(async () => { await hub.restorePersistedState(); return refreshSlots(hub); }, result => {
         applySlots(result); setRevision(value => value + 1);

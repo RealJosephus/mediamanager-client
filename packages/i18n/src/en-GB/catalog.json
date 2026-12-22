@@ -196,6 +196,7 @@
   "chooseList": "Select a playlist to add this item.",
   "openCollection": "View collection",
   "addToCollection": "Add to collection",
+  "editMetadata": "Edit metadata",
   "createCollection": "Create collection",
   "collectionName": "New collection name",
   "collectionMetadata": "Look up collection metadata online",

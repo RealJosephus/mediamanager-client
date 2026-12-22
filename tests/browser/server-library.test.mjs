@@ -3293,11 +3293,14 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('button', { name: 'Choose files' }).waitFor();
 }
 
-async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = false } = {}) {
+async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = false, editor } = {}) {
   const player = await listen(t, await createPlayerServer());
   const [user, library, series, episode, season] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
   const viewId = emby ? '7' : library;
   const film = { Id: '7'.repeat(32), Type: 'Movie', Name: 'Harbor', RunTimeTicks: 900000000 };
+  if (editor) Object.assign(film, { Path: '/private/movie.mkv', Overview: 'A seaside journey',
+    ProviderIds: { Imdb: 'tt0011223' }, Genres: ['Travel'], People: [{ Name: 'Avery Day', Type: 'Actor', Role: 'Host' }] });
+  let version = 1;
   const person = { Id: '8'.repeat(32), Name: 'Avery Day', Type: 'Person' };
   const studio = { Id: 'b'.repeat(32), Name: 'North Studios', Type: 'Studio' };
   const mutations = [], searches = [], titlePages = [];
@@ -3305,7 +3308,8 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
   let favorite = false, played = false;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
-    res.setHeader('Access-Control-Allow-Headers', 'authorization, x-emby-authorization, x-emby-token, content-type');
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, x-emby-authorization, x-emby-token, content-type, if-match');
+    res.setHeader('Access-Control-Expose-Headers', 'ETag');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     const url = new URL(req.url, 'http://localhost'), path = url.pathname.replace(/^\/emby\//, '/');
@@ -3313,8 +3317,33 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
     if (emby && path === '/System/Ping') return res.end('Emby Server');
     if (emby && path === '/System/Info/Public') return json({ Version: '4.8.1.0', Id: 'tv' });
     if (path === '/System/Info/Public') return res.end(JSON.stringify({ ProductName: 'MediaManager' }));
-    if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava' }, ServerId: 'tv', AccessToken: 'login' });
-    if (path === '/Users/' + user) return json({ Id: user, Configuration: configuration });
+    const Policy = editor ? { IsAdministrator: editor.allowed } : undefined;
+    if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava', Policy }, ServerId: 'tv', AccessToken: 'login' });
+    if (path === '/Users/' + user) return json({ Id: user, Configuration: configuration, Policy });
+    if (editor && path === '/Items/' + film.Id + '/MetadataEditor') {
+      if (!editor.allowed) return res.writeHead(403).end();
+      const current = '"edit-' + version + '"';
+      if (req.headers['if-match'] && req.headers['if-match'] !== current) return res.writeHead(412).end();
+      res.setHeader('ETag', current);
+      return json({ ExternalIdInfos: [{ Key: 'Imdb', Name: 'IMDb' }], Countries: [], Cultures: [], ParentalRatingOptions: [] });
+    }
+    if (editor && req.method === 'POST' && path === '/Items/' + film.Id) {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const body = JSON.parse(raw), tag = req.headers['if-match'];
+      editor.attempts.push({ tag, body });
+      if (!editor.allowed) return res.writeHead(403).end();
+      if (editor.race) {
+        editor.race = false;
+        film.Name = 'Another title';
+        film.Overview = 'Updated in another session';
+        version++;
+      }
+      if (tag !== '"edit-' + version + '"') return res.writeHead(412).end();
+      Object.assign(film, body);
+      version++;
+      return res.writeHead(204).end();
+    }
     if (saveConfiguration && req.method === 'POST' && path === '/Users/' + user + '/Configuration') {
       let body = '';
       for await (const chunk of req) body += chunk;
@@ -3416,6 +3445,83 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
     return holdViews;
   } };
 }
+
+test('a narrow catalog edits the selected item, merges conflicts and protects unsaved credits on Back', { timeout: 90000 }, async t => {
+  const editor = { allowed: true, attempts: [], race: true };
+  const { page, button, film } = await openSearchCatalog(t, { editor });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
+  const search = page.getByRole('searchbox');
+  await search.fill('Avery');
+  await search.press('Enter');
+  const movie = page.locator('.catalog-grid:visible article[data-kind=movie]');
+  await movie.locator('.card-actions').click();
+  await button('Edit metadata').click();
+  const panel = page.locator('.admin-panel');
+  const title = panel.getByLabel('Title', { exact: true });
+  const leave = panel.locator('.mm-topbar-end').getByRole('button', { name: 'Back to library' });
+  assert.equal(await title.inputValue(), 'Harbor');
+  assert.doesNotMatch(await panel.innerHTML(), /private\/movie\.mkv|tt0011223/);
+  await title.fill('Harbor at dawn');
+  await button('Apply changes').click();
+  await button('Keep my edits').waitFor();
+  assert.equal(await title.inputValue(), 'Harbor at dawn');
+  assert.equal(await panel.getByLabel('Overview', { exact: true }).inputValue(), 'Updated in another session');
+  assert.equal(film.Name, 'Another title');
+  assert.deepEqual(editor.attempts.map(row => row.tag), ['"edit-1"']);
+  await button('Keep my edits').click();
+  await panel.locator('.admin-picker button').click();
+  await page.getByRole('option', { name: 'Cast and crew', exact: true }).click();
+  await button('Add entry · Credits').click();
+  const name = panel.getByLabel('Person name', { exact: true });
+  await name.fill('Kai Moss');
+  await panel.getByLabel('Character or role', { exact: true }).fill('Pilot');
+  await button('Move up').click();
+  assert.equal(await name.inputValue(), 'Kai Moss');
+  assert.ok(await button('Move up').isDisabled());
+  await button('Add entry · Credits').click();
+  await button('Remove 3').click();
+  assert.equal(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
+  await page.keyboard.press('Escape');
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByRole('button', { name: 'Continue editing' }).click();
+  assert.equal(editor.attempts.length, 1);
+  await leave.click();
+  await dialog.getByRole('button', { name: 'Apply changes' }).click();
+  await panel.waitFor({ state: 'detached' });
+  assert.equal(await search.inputValue(), 'Avery');
+  assert.deepEqual(editor.attempts.map(row => row.tag), ['"edit-1"', '"edit-2"', '"edit-3"']);
+  assert.ok(editor.attempts.every(({ body }) => !Object.hasOwn(body, 'Path')));
+  assert.equal(film.Name, 'Harbor at dawn');
+  assert.equal(film.Overview, 'Updated in another session');
+  assert.deepEqual(film.People.map(row => [row.Name, row.Role]), [['Kai Moss', 'Pilot'], ['Avery Day', 'Host']]);
+  assert.deepEqual(film.ProviderIds, { Imdb: 'tt0011223' });
+  const card = movie.locator('.card-link');
+  await card.filter({ hasText: 'Harbor at dawn' }).click();
+  await page.locator('.detail-sheet').getByRole('button', { name: 'Edit metadata', exact: true }).click();
+  assert.equal(await title.inputValue(), 'Harbor at dawn');
+  await title.fill('Evening harbor');
+  await button('Apply changes').click();
+  await panel.getByText('Changes saved.', { exact: true }).waitFor();
+  await leave.click();
+  await page.locator('.detail-title h1').filter({ hasText: 'Evening harbor' }).waitFor();
+  await button('Edit metadata').click();
+  await title.fill('Discard me');
+  editor.allowed = false;
+  await button('Apply changes').click();
+  await panel.getByRole('alert').getByText('This connection does not have administrator access.').waitFor();
+  await leave.click();
+  await dialog.getByRole('button', { name: 'Discard all changes' }).click();
+  await panel.waitFor({ state: 'detached' });
+  assert.equal(film.Name, 'Evening harbor');
+  assert.equal(editor.attempts.length, 4);
+  await page.locator('.detail-sheet .detail-back').click();
+  await card.filter({ hasText: 'Evening harbor' }).waitFor();
+  assert.equal(await movie.locator('.card-actions').count(), 1);
+  await movie.locator('.card-actions').click();
+  await button('Details').waitFor();
+  assert.equal(await button('Edit metadata').count(), 0);
+});
 
 test('retrying a catalog page retains focus until new results arrive or the user moves on', async t => {
   const reads = [], gates = [Promise.withResolvers(), Promise.withResolvers()];

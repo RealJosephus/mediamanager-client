@@ -49,6 +49,7 @@ export interface CatalogActions {
   libraryMenu?(entry: CatalogCard): LibraryCardMenu | undefined;
   download?(target?: DownloadTarget): void;
   lists?: Pick<ReturnType<typeof useListNavigation>, 'available' | 'add' | 'canCollect' | 'collect' | 'push'>;
+  editMetadata?: import('@mediamanager/app-state/admin').EditMetadata;
   busy: boolean;
   merged: boolean;
   recovery?: { retry(): void; reconnect(slot: ConnectionSlot): void };
@@ -198,10 +199,11 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
     || (!!lib && !['live-tv', 'playlists', 'photos'].includes(lib.view.kind)));
   const collectible = card.canAddToCollection && actions.lists?.canCollect(slot.slotId);
   const canFavorite = card.favorite !== undefined && !card.missing && isPersonalMediaSlot(slot) && card.kind !== 'library';
-  const options = !!lib || !!entry.musicSources || addable || collectible || card.playable || card.seriesId || card.canSetPlayed || canFavorite || card.canHideFromResume || downloadable;
+  const { heading, text: actionTitle, subtitle, code, name } = mediaHeading(card);
+  const edit = actions.editMetadata?.(slot.slotId, card.metadataPage, actionTitle);
+  const options = !!lib || !!entry.musicSources || addable || collectible || !!edit || card.playable || card.seriesId || card.canSetPlayed || canFavorite || card.canHideFromResume || downloadable;
   const favoriteLabel = t(card.favorite ? 'library:unfavorite' : 'library:favorite');
   const playedLabel = t(card.played ? 'home:markUnplayed' : 'home:markPlayed');
-  const { heading, text: actionTitle, subtitle, code, name } = mediaHeading(card);
   const seasonOf = search && card.kind === 'season' && card.seriesName;
   const title = seasonOf || heading;
   const year = card.year && card.endYear && card.endYear > card.year ? card.year + '–' + card.endYear : card.year;
@@ -496,6 +498,12 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
                 <span className="mm-scope-item-title">{t('catalog:addToCollection')}</span>
               </button>
             )}
+            {edit && <button type="button" className="mm-scope-item" disabled={saving || busy} onClick={() => {
+              setDialog(undefined); edit();
+            }}>
+              <Icon name="edit" size={17} />
+              <span className="mm-scope-item-title">{t('catalog:editMetadata')}</span>
+            </button>}
             {downloadable && <DownloadAction menu disabled={saving} source={source}
               target={{ slotId: slot.slotId, itemId: card.id, versionId: card.versionId }}
               save={() => activate('download')} manage={item => { setDialog(undefined); actions.download?.(item); }} />}

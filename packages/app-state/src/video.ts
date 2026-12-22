@@ -435,7 +435,7 @@ export function resumeAt(movie: LibraryMovie, settings?: SourceDisplaySettings) 
 
 export type VideoItem = LibraryMovie | LibrarySeries | DiscoveryVideo;
 
-export type VideoActions = { add?(): void; collect?(): void; favorite(): void; played(): void };
+export type VideoActions = { add?(): void; collect?(): void; edit?(): void; favorite(): void; played(): void };
 
 /** The same action order, availability and toggle states for series, movies and episodes. */
 export function videoActions(item: LibraryMovie | LibrarySeries, actions: VideoActions, playing = false) {
@@ -448,6 +448,7 @@ export function videoActions(item: LibraryMovie | LibrarySeries, actions: VideoA
     label: message(item.favorite ? 'library:unfavorite' : 'library:favorite'), pressed: item.favorite, press: actions.favorite });
   if (!playing && ('type' in item || item.played !== undefined)) result.push({ key: 'played', icon: 'check',
     label: message(item.played ? 'home:markUnplayed' : 'home:markPlayed'), pressed: !!item.played, press: actions.played });
+  if (actions.edit && !playing) result.push({ key: 'edit', icon: 'edit', label: message('catalog:editMetadata'), press: actions.edit });
   return result;
 }
 

@@ -2,6 +2,7 @@ import { accountChoices, sourceLabels, sourceRemovalReview, type SourceRemoval }
 import { ServerLogin } from './server-login';
 import { pluginLabel } from '@mediamanager/i18n';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
+import { useAdminTarget } from '@mediamanager/app-state/admin';
 import { syncItemAction, useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@mediamanager/app-state/playlists';
 import { LibraryPlaylists } from './library-playlists';
@@ -167,7 +168,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   }, [openStartHub]);
   const [standaloneSearch, setStandaloneSearch] = useState(false);
   const shell = useShellActions();
-  const [adminSlotId, setAdminSlotId] = useState<string>();
+  const { adminSlot, setAdminSlotId, adminEntry, adminKey, editMetadata } = useAdminTarget(slots, unavailable, locks.locked);
   const [section, setSection] = useState<LibrarySection>('home');
   const [draft, setDraft] = useState(''), [search, setSearch] = useState('');
   const [seriesDraft, setSeriesDraft] = useState(''), [seriesSearch, setSeriesSearch] = useState('');
@@ -257,7 +258,6 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     }
   }, [foreground, connectOnEntry, restored]);
   const activeSlot = slots.find(slot => slot.slotId === activeSlotId) ?? slots.find(slot => slot.playable) ?? slots[0];
-  const adminSlot = slots.find(slot => slot.slotId === adminSlotId && !unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin'));
   const origin = source.current;
   const syncApi = useMemo<SyncLibraryView | undefined>(() => origin ? ({
     open: origin.openGroup,
@@ -974,6 +974,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     return videoActions(item, {
       add: lists.available(slot) ? () => lists.add(slot, [item.id], mediaHeading(item).text) : undefined,
       collect: lists.canCollect(slot) ? () => lists.collect(slot, [item.id], mediaHeading(item).text) : undefined,
+      edit: editMetadata(slot, item.metadataPage, mediaHeading(item).text),
       favorite: () => {
         if ('type' in item) void run(active => active.call('setFavorite', item, !item.favorite), setMovie);
         else void run(async active => {
@@ -1275,7 +1276,16 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   }
   function secondary() {
     if (adminSlot && source.current) return (<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
-      <LibraryAdmin revision={adminRevisions.get(adminSlot.slotId)} key={adminSlot.slotId} slot={adminSlot} source={source.current} locale={locale} close={() => setAdminSlotId(undefined)} />
+      <LibraryAdmin revision={adminRevisions.get(adminSlot.slotId)} key={adminKey} slot={adminSlot} entry={adminEntry}
+        source={source.current} locale={locale} close={() => {
+          setAdminSlotId(undefined);
+          if (!adminEntry) return;
+          // A discarded draft can still have a newer server value after a conflict.
+          const id = adminSlot.slotId;
+          setInvalidated(previous => new Map(previous).set(id, { cardsOnly: false }));
+          if (movie?.slotId === id) void run(active => active.call('details', movie.id, movie.versionId, id),
+            value => setMovie(current => current === movie ? value : current));
+        }} />
     </Suspense>);
 
     if (localResult && source.current && downloadSlots.some(slot => slot.slotId === localResult.item.slotId)) return <OfflinePlayback
@@ -1363,7 +1373,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     if (downloadSlot) { window.scrollTo(0, 0); return; }
     navigate(() => setDownloadSlotId((downloadSlots.find(slot => slot.slotId === activeSlotId) ?? downloadSlots[0])!.slotId))();
   } : undefined;
-  const sharedCardActions = { busy, lists, openCard, merged: mergedMode, download: downloads, sourceName: home.sourceName,
+  const sharedCardActions = { busy, lists, openCard, editMetadata, merged: mergedMode, download: downloads, sourceName: home.sourceName,
     showSourceBadges: home.sourceBadges.loaded && home.sourceBadges.value === 'true' };
   const feedActions: CatalogActions | null = source.current && {
     ...sharedCardActions, source: source.current,
@@ -1532,7 +1542,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       </header>
       {standaloneSearch && source.current ?
         <CatalogScreen route={{ type: 'search' }} home={home} pinned={false} foreground={foreground}
-          back={() => setStandaloneSearch(false)} actions={{ localItems, source: source.current, openCard, busy,
+          back={() => setStandaloneSearch(false)} actions={{ localItems, source: source.current, openCard, editMetadata, busy,
             merged: false, refresh: home.refreshCards, sourceName: home.sourceName }} />
       : <>
         <StartHubView

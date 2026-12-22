@@ -3,7 +3,7 @@ import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { Confirmation, Modal } from './modal';
 import { adminErrorKey, useLibraryAdmin, useAdminExit } from '@mediamanager/app-state/admin';
 import { recordListSummary, schemaText } from '@mediamanager/app-state/schema-fields';
-import type { SourceAdminFormats, UiSchemaField } from '@mediamanager/plugin-sdk';
+import type { SourceAdminFormats, UiSchemaField, UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage } from '@mediamanager/i18n';
 import { useEffect, useMemo } from 'react';
@@ -16,8 +16,8 @@ import './library-admin.css';
 
 type Source = ReturnType<typeof openLibrarySource>;
 
-export default function LibraryAdmin({ source, slot, locale, revision, close }: {
-  source: Source; slot: ConnectionSlot; locale: string; revision?: number; close(): void;
+export default function LibraryAdmin({ source, slot, locale, revision, entry, close }: {
+  source: Source; slot: ConnectionSlot; locale: string; revision?: number; entry?: UiSchemaOption; close(): void;
 }) {
   const host = useMemo(() => ({
     loadAdminView: (id: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats) =>
@@ -30,7 +30,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
       source.call('performAdminAction', id, revision, action, values),
     cancelAdminAction: (id: string, revision: string, action: string) => source.call('cancelAdminAction', id, revision, action),
   }), [source]);
-  const admin = useLibraryAdmin(host, slot.slotId, undefined, revision);
+  const admin = useLibraryAdmin(host, slot.slotId, undefined, revision, entry);
   const t = useMessages();
   useWindowAppearance('canvas');
   const { selectedSection, selectSection: setSelectedSection } = admin;
@@ -51,7 +51,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
   }, [admin.dirty]);
   const schema = admin.view?.schema;
   const pageTitle = (index: number) => {
-    const page = admin.trail.at(index);
+    const page = (entry ? [entry, ...admin.trail] : admin.trail).at(index);
     return page && schemaText(schema, page.labelKey, page.label, locale);
   };
   const section = schema?.sections.find(group => group.id === selectedSection) ?? schema?.sections[0];
@@ -120,7 +120,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
           : <div className="admin-fields">
             <h2>{schemaText(schema, section.titleKey, section.title, locale)}</h2>
             <PluginFields key={admin.view!.revision + ':' + section.id} schema={schema}
-              sectionId={section.id} locale={locale} scope={JSON.stringify([slot.slotId, admin.trail.at(-1)?.value, section.id])}
+            sectionId={section.id} locale={locale} scope={JSON.stringify([slot.slotId, admin.currentPage, section.id])}
               values={admin.draft} change={admin.setValue} busy={disabled} {...admin.fieldActions(section)} />
           </div>)}
         {section && admin.dirty && <div className="schema-status-card admin-save-bar" role="region" aria-label={t('admin:review')}>

@@ -196,6 +196,7 @@
   "chooseList": "この項目を追加するプレイリストを選んでください。",
   "openCollection": "コレクションを表示",
   "addToCollection": "コレクションに追加",
+  "editMetadata": "メタデータを編集",
   "createCollection": "コレクションを作成",
   "collectionName": "新しいコレクションの名前",
   "collectionMetadata": "コレクションのメタデータをオンラインで検索",

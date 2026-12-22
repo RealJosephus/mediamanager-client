@@ -29,6 +29,7 @@ type Props = {
   plugins: readonly import('@mediamanager/app-state/library').RegisteredSourcePluginInfo[];
   preferredRef: TVCardActions['preferredRef'];
   lists: ReturnType<typeof useListNavigation>;
+  editMetadata: import('@mediamanager/app-state/admin').EditMetadata;
   hub: Awaited<ReturnType<typeof openLibrary>>; home: LibraryHome; merged: boolean;
   location: HomeLocation; navigate(location: HomeLocation): void;
   busy: boolean; message: string; insets: { paddingHorizontal: number; paddingVertical: number };
@@ -94,11 +95,13 @@ function Spotlight({ items, preview, actions }: { items: CatalogCard[]; preview?
   </View>;
 }
 
-function TVCardMenu({ entry, actions, hub, home, lists, close }: {
+function TVCardMenu({ entry, actions, hub, home, lists, editMetadata, close }: {
+  editMetadata: Props['editMetadata'];
   entry: CatalogCard; actions: TVCardActions; hub: Props['hub']; lists: Props['lists']; home: LibraryHome; close(): void;
 }) {
   const { slot, card } = entry, t = useMessages();
   const title = mediaHeading(card).text;
+  const edit = editMetadata(slot.slotId, card.metadataPage, title);
   const [confirm, ask] = useState(false), [busy, setBusy] = useState(false), [error, failed] = useState(false);
   async function save(remove: boolean) {
     if (busy) return;
@@ -131,6 +134,7 @@ function TVCardMenu({ entry, actions, hub, home, lists, close }: {
             press={() => { close(); lists.add(slot.slotId, [card.id], title); }} />}
           {card.canAddToCollection && lists.canCollect(slot.slotId) && <Action label={t('catalog:addToCollection')} disabled={busy}
             press={() => { close(); lists.collect(slot.slotId, [card.id], title); }} />}
+          {edit && <Action label={t('catalog:editMetadata')} disabled={busy} press={() => { close(); edit(); }} />}
           {card.canSetPlayed && <Action label={t(card.played ? 'home:markUnplayed' : 'home:markPlayed')} disabled={busy} press={() => void save(false)} />}
           {card.canHideFromResume && <Action label={t('home:removeResume')} disabled={busy} press={() => ask(true)} />}
         </>}
@@ -290,6 +294,6 @@ export function TVHome(props: Props) {
           })}
         </ScrollView>}
     </View>
-    {menu && <TVCardMenu lists={props.lists} entry={menu} actions={actions} hub={hub} home={home} close={() => setMenu(undefined)} />}
+    {menu && <TVCardMenu lists={props.lists} editMetadata={props.editMetadata} entry={menu} actions={actions} hub={hub} home={home} close={() => setMenu(undefined)} />}
   </View>;
 }

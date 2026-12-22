@@ -6,7 +6,7 @@ import { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage, i18n } from '@mediamanager/i18n';
 import { recordListSummary, schemaText } from '@mediamanager/app-state/schema-fields';
-import type { UiSchemaField } from '@mediamanager/plugin-sdk';
+import type { UiSchemaField, UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useEffect, useState } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, ScrollView, TVFocusGuideView, useColorScheme, View } from 'react-native';
@@ -18,8 +18,8 @@ import type { openLibrary } from './library';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 
-export function LibraryAdmin({ hub, slot, close, insets }: {
-  hub: Hub; slot: ConnectionSlot; close(): void; insets: { paddingHorizontal: number; paddingVertical: number };
+export function LibraryAdmin({ hub, slot, entry, close, insets }: {
+  hub: Hub; slot: ConnectionSlot; entry?: UiSchemaOption; close(): void; insets: { paddingHorizontal: number; paddingVertical: number };
 }) {
   const systemTheme = useColorScheme();
   const t = useMessages();
@@ -35,7 +35,7 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
     resume();
     return () => { subscription.remove(); sockets.replace([]); };
   }, [hub, slot.slotId]);
-  const admin = useLibraryAdmin(hub, slot.slotId, 'form', revision);
+  const admin = useLibraryAdmin(hub, slot.slotId, 'form', revision, entry);
   useEffect(() => {
     if (!admin.disclosure) return;
     if (AppState.currentState !== 'active') admin.dismiss();
@@ -46,7 +46,7 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
   const locale = i18n.resolvedLanguage ?? 'en-US';
   const schema = admin.view?.schema;
   const pageTitle = (index: number) => {
-    const page = admin.trail.at(index);
+    const page = (entry ? [entry, ...admin.trail] : admin.trail).at(index);
     return page && schemaText(schema, page.labelKey, page.label, locale);
   };
   const section = schema?.sections.find(group => group.id === selectedSection) ?? schema?.sections[0];
@@ -90,7 +90,7 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
         label={schemaText(schema, group.titleKey, group.title, locale)} checked={group.id === section.id}
         disabled={admin.busy} press={() => selectSection(group.id)} />)}</View>
       {schema && <PluginFields key={admin.view!.revision + ':' + section.id} schema={schema} sectionId={section.id}
-        scope={JSON.stringify([slot.slotId, admin.trail.at(-1)?.value, section.id])} locale={locale} light={light}
+        scope={JSON.stringify([slot.slotId, admin.currentPage, section.id])} locale={locale} light={light}
         values={admin.draft} change={admin.setValue} busy={admin.busy || !!admin.conflict} {...admin.fieldActions(section)} />}
       </>}
     </ScrollView>

@@ -196,6 +196,7 @@
   "chooseList": "اختر قائمة تشغيل لإضافة هذا العنصر إليها.",
   "openCollection": "عرض المجموعة",
   "addToCollection": "إضافة إلى مجموعة",
+  "editMetadata": "تعديل البيانات الوصفية",
   "createCollection": "إنشاء مجموعة",
   "collectionName": "اسم المجموعة الجديدة",
   "collectionMetadata": "البحث عن بيانات المجموعة الوصفية على الإنترنت",

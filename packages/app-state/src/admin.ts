@@ -1,6 +1,7 @@
 import { different, refreshDraft } from './admin-draft.ts';
 import { i18n } from '@mediamanager/i18n';
-import { useDeviceFormats } from '@mediamanager/i18n/react';
+import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
+import type { ConnectionSlot } from '@mediamanager/host-core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isInputField, isUiFieldEnabled, isUiFieldVisible, type SourceAdminActionResult, type UiSchemaOption, type UiSchemaSection } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
@@ -8,7 +9,37 @@ import type { createLibraryHub } from './library.ts';
 type AdminHost = Pick<ReturnType<typeof createLibraryHub>, 'loadAdminView' | 'saveAdminView' | 'performAdminAction' | 'cancelAdminAction' | 'browseAdminDirectory'>;
 type AdminView = Awaited<ReturnType<AdminHost['loadAdminView']>>;
 
-export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 'form', revision = 0) {
+export type EditMetadata = (slotId: string, page: string | undefined, title: string) => (() => void) | undefined;
+
+/** Enter a provider-supplied page directly, without adding the account's administration root to Back. */
+export function useAdminTarget(slots: readonly ConnectionSlot[], unavailable?: readonly string[], locked?: readonly string[]) {
+  const t = useMessages();
+  const [target, setTarget] = useState<{ slotId: string; item?: { page: string; title: string; account: string } }>();
+  const account = (slot: ConnectionSlot) => JSON.stringify([slot.pluginId, slot.serverId, slot.userId, slot.deviceId]);
+  function available(id: string) {
+    return slots.find(slot => slot.slotId === id && slot.enabled && slot.capabilities.includes('declarativeAdmin')
+      && !unavailable?.includes(id) && !locked?.includes(id));
+  }
+  const slot = target && available(target.slotId);
+  const item = target?.item;
+  const adminSlot = slot && (!item || account(slot) === item.account) ? slot : undefined;
+  useEffect(() => {
+    if (target && !adminSlot) setTarget(current => current === target ? undefined : current);
+  }, [target, adminSlot]);
+  const editMetadata: EditMetadata = (slotId, page, title) => {
+    const origin = page && available(slotId);
+    if (!origin || !page) return undefined;
+    return () => setTarget({ slotId, item: { page, title, account: account(origin) } });
+  };
+  return {
+    adminSlot, editMetadata,
+    adminEntry: item && adminSlot ? { value: item.page, label: t('catalog:editMetadata') + ' · ' + item.title } : undefined,
+    adminKey: adminSlot && JSON.stringify([adminSlot.slotId, account(adminSlot), item?.page]),
+    setAdminSlotId: (slotId?: string) => setTarget(slotId ? { slotId } : undefined),
+  };
+}
+
+export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 'form', revision = 0, entry?: UiSchemaOption) {
   const [view, setView] = useState<AdminView>();
   const [selection, setSelection] = useState<{ id: string; key?: string }>();
   const [draft, setDraft] = useState<Readonly<Record<string, unknown>>>({});
@@ -24,7 +55,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     return () => clearTimeout(timer);
   }, [disclosure, dismiss]);
   const [trail, setTrail] = useState<readonly UiSchemaOption[]>([]);
-  const currentPage = trail.at(-1)?.value;
+  const currentPage = trail.at(-1)?.value ?? entry?.value;
   const operation = useRef(false);
   const { formatLocale, hourCycle } = useDeviceFormats();
   const viewRevision = JSON.stringify([revision, i18n.resolvedLanguage, formatLocale, hourCycle]);
@@ -262,7 +293,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     };
   }
   return { view, draft, busy, cancellation, cancelAction, error, result: disclosure ? undefined : result, disclosure, dismiss,
-    setValue, changes, save, saveDocument, fieldActions, dirty, trail, pages,
+    setValue, changes, save, saveDocument, fieldActions, dirty, trail, pages, currentPage,
     discard, modified, activeInput, actionInput, retryLoad, conflict, selectedSection, selectSection,
     confirmDraft: () => { if (!busy && !conflict?.unavailable) { setConflict(undefined); setError(undefined); } },
     openPage: (option: UiSchemaOption) => navigate([...trail, option]),
