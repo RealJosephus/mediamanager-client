@@ -896,7 +896,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         press={() => { prompt.close(); reauthenticate({ ...prompt.slot, selectAfterSignIn: prompt.select }); }} />}
     </View>
   </View>);
-  if (adminSlot && hub) return withMusic(<LibraryAdmin key={adminKey} slot={adminSlot} entry={adminEntry} hub={hub} insets={insets}
+  const editor = adminSlot && hub && <LibraryAdmin key={adminKey} slot={adminSlot} entry={adminEntry} hub={hub} insets={insets}
     close={() => {
       setAdminSlotId(undefined);
       if (!adminEntry) return;
@@ -910,7 +910,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           episodes: await hub.seasonEpisodes(series.detail.id, series.seasonId, id) }),
         value => setSeries(current => current === series ? value : current));
       } else home.refresh();
-    }} />);
+    }} />;
+  if (editor && !(photosOpen && adminEntry && photoSlots.length)) return withMusic(editor);
   if (player) return withMusic(<VideoPlayer key={player.generation} item={{ uri: player.stream.url, name: player.movie.title }}
     nextInPlaylist={nextPlaylistVideo(player.queue.playlist) && player.queue.steps[player.queue.index]?.role === 'main'
       ? () => stopPlayback(false, true) : undefined}
@@ -931,6 +932,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   if (liveOpen && hub && liveSlots.length) return withMusic(<LiveTv hub={hub} slots={liveSlots} insets={insets}
     target={targetCard?.card} currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setLiveOpen(false); setTargetCard(undefined); }} />);
   if (photosOpen && hub && photoSlots.length) return withMusic(<PhotoLibrary hub={hub} slots={photoSlots} insets={insets}
+    editMetadata={editMetadata} editor={editor}
     currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setPhotosOpen(false); setTargetCard(undefined); }} />);
   if (booksOpen && hub && readerSlots.length) return withMusic(<BookLibrary hub={hub} slots={readerSlots} insets={insets}
     initialBook={targetCard?.card.id} currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setBooksOpen(false); setTargetCard(undefined); }} />);

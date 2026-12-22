@@ -3319,6 +3319,7 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
   if (editor) Object.assign(film, { Path: '/private/movie.mkv', Overview: 'A seaside journey',
     ProviderIds: { Imdb: 'tt0011223' }, Genres: ['Travel'], People: [{ Name: 'Avery Day', Type: 'Actor', Role: 'Host' }] });
   if (editor?.subtitles) film.MediaSources = [{ Id: film.Id, MediaStreams: editor.subtitles.tracks }];
+  if (editor?.gallery) Object.assign(film, { Type: 'Photo', MediaType: 'Photo', Path: '/private/harbor.jpg' });
   let version = 1;
   const person = { Id: '8'.repeat(32), Name: 'Avery Day', Type: 'Person' };
   const studio = { Id: 'b'.repeat(32), Name: 'North Studios', Type: 'Studio' };
@@ -3339,6 +3340,16 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
     const Policy = editor ? { IsAdministrator: editor.allowed } : undefined;
     if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava', Policy }, ServerId: 'tv', AccessToken: 'login' });
     if (path === '/Users/' + user) return json({ Id: user, Configuration: configuration, Policy });
+    if (editor?.gallery && path === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Photo,PhotoAlbum') {
+      const offset = Number(url.searchParams.get('StartIndex'));
+      const parent = url.searchParams.get('ParentId');
+      editor.gallery.push([parent, offset]);
+      if (!parent) return json({ Items: [{ Id: library, Name: 'Coast', Type: 'PhotoAlbum' }, film], TotalRecordCount: 2 });
+      if (parent !== library) return res.writeHead(404).end();
+      const first = [{ Id: series, Name: 'Lighthouse', Type: 'Photo' }];
+      if (version > 1) first.push({ Id: episode, Name: 'Breakwater', Type: 'Photo' });
+      return json({ Items: offset === 0 ? first : offset === first.length ? [film] : [], TotalRecordCount: first.length + 1 });
+    }
     if (editor?.artwork && path.startsWith('/Items/' + film.Id + '/Images')) {
       if (!editor.allowed || !req.headers.authorization?.includes('Token="login"')) return res.writeHead(403).end();
       const image = editor.artwork, etag = '"art-' + image.writes.length + '"';
@@ -3528,6 +3539,36 @@ async function checkAdminWidth(panel) {
   });
   assert.deepEqual(overflow, []);
 }
+
+test('photo edits revalidate the paged album and its recursive parent without losing focus', { timeout: 90000 }, async t => {
+  const editor = { allowed: true, attempts: [], gallery: [] };
+  const { page, button, film } = await openSearchCatalog(t, { editor });
+  await page.setViewportSize({ width: 900, height: 700 });
+  await button('Library').click();
+  await button('Photos').click();
+  await page.setViewportSize({ width: 360, height: 640 });
+  const grid = page.locator('.library-photo-grid:visible');
+  const album = button('Coast Album');
+  await grid.locator('li').filter({ has: album }).getByRole('button', { name: 'Edit metadata' }).waitFor();
+  await album.click();
+  await button('Load more').click();
+  await grid.locator('li').filter({ has: button('Harbor') }).getByRole('button', { name: 'Edit metadata' }).click();
+  const panel = page.locator('.admin-panel');
+  await panel.getByLabel('Title', { exact: true }).fill('Harbor at dawn');
+  await checkAdminWidth(panel);
+  await panel.locator('.mm-topbar-end').getByRole('button', { name: 'Back to library' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Apply changes' }).click();
+  await button('Harbor at dawn').and(page.locator(':focus')).waitFor();
+  assert.equal(film.Name, 'Harbor at dawn');
+  assert.equal(editor.attempts.length, 1);
+  assert.equal(editor.attempts[0].tag, '"edit-1"');
+  await button('Breakwater').waitFor();
+  assert.deepEqual(editor.gallery.slice(-2).map(([, offset]) => offset), [0, 2]);
+  await button('Back to albums').click();
+  await album.and(page.locator(':focus')).waitFor();
+  await grid.getByRole('button', { name: 'Harbor at dawn' }).waitFor();
+  assert.deepEqual(editor.gallery.at(-1), [null, 0]);
+});
 
 test('a narrow image editor only sends the file after the decoded preview is confirmed', { timeout: 90000 }, async t => {
   const artwork = { writes: [] };

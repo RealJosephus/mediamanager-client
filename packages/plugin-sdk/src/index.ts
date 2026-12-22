@@ -567,7 +567,7 @@ export interface SourceDownloadRequest {
   signal: AbortSignal;
 }
 
-export interface SourcePhotoEntry {
+export interface SourcePhotoEntry extends SourceItemEditor {
   kind: 'photo';
   id: string;
   title: string;
@@ -587,7 +587,7 @@ export interface SourcePhotoEntry {
   software?: string;
 }
 
-export interface SourcePhotoAlbumEntry {
+export interface SourcePhotoAlbumEntry extends SourceItemEditor {
   kind: 'album';
   id: string;
   title: string;

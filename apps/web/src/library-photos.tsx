@@ -1,18 +1,22 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
+import type { EditMetadata } from '@mediamanager/app-state/admin';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { usePhotoLibrary, type PhotoSource } from '@mediamanager/app-state/photos';
 import { useMessages } from '@mediamanager/i18n/react';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { LibraryHeading } from './library-heading';
+import { IconButton, LibraryHeading } from './library-heading';
 import { PageFooter } from './empty-state';
 import { PhotoGrid, PhotoResults } from './photo-grid';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
 import { BrowseSearch, restoreBrowsePosition, usePageAction } from './library-search';
 import { fitViewport } from './window-appearance';
 
-export function LibraryPhotos({ source, slots, currentSlot, close }: {
+type Editing = { editMetadata: EditMetadata; editor?: ReactNode };
+const thumbnails = 'button:is([data-slide], [data-album])';
+
+export function LibraryPhotos({ source, slots, currentSlot, close, ...editing }: Editing & {
   source: ReturnType<typeof openLibrarySource>; slots: readonly ConnectionSlot[]; currentSlot?: string; close(): void;
 }) {
   const [chosen, setChosen] = useState(currentSlot);
@@ -22,29 +26,35 @@ export function LibraryPhotos({ source, slots, currentSlot, close }: {
     browsePhotos: (...args) => source.call('browsePhotos', ...args),
   }), [source]);
   if (!slot) return null;
-  return <PhotoBrowser key={slot.slotId} slot={slot} slots={slots} client={client} choose={setChosen} close={close} />;
+  return <PhotoBrowser key={slot.slotId} slot={slot} slots={slots} client={client} choose={setChosen} close={close} {...editing} />;
 }
 
-function PhotoBrowser({ slot, slots, client, choose, close }: {
+function PhotoBrowser({ slot, slots, client, choose, close, editMetadata, editor }: Editing & {
   slot: ConnectionSlot; slots: readonly ConnectionSlot[]; client: PhotoSource; choose(slot: string): void; close(): void;
 }) {
   const t = useMessages();
-  const gallery = usePhotoLibrary(client, slot.slotId);
+  const editing = !!editor;
+  const gallery = usePhotoLibrary(client, slot.slotId, editing);
   const view = useRef<HTMLElement>(null);
-  useLayoutEffect(() => fitViewport(view.current!), []);
+  useLayoutEffect(() => { if (view.current) return fitViewport(view.current); }, [editing]);
   const { route, draft, setDraft, canLoadMore } = gallery;
   const pane = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLUListElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const { action, request } = usePageAction(grid, gallery.loading, 'button', field, route);
+  const { action, request } = usePageAction(grid, gallery.loading, thumbnails, field, route);
+  const returning = useRef<{ index: number; scrollTop?: number }>(undefined);
   useLayoutEffect(() => {
-    if (gallery.origin && pane.current && restoreBrowsePosition(pane.current, '.library-photo-grid button', gallery.origin)) return;
+    if (editing) return;
+    const origin = returning.current ?? gallery.origin;
+    returning.current = undefined;
+    if (origin && pane.current && restoreBrowsePosition(pane.current, thumbnails, origin)) return;
     heading.current?.focus();
-  }, [route.album]);
+  }, [route.album, editing]);
 
   const back = gallery.nested ? gallery.back : close;
-  useBackAction('page', back, gallery.nested ? 2 : 1);
+  useBackAction('page', editing ? undefined : back, gallery.nested ? 2 : 1);
+  if (editor) return editor;
   return <section ref={view} className="server-library library-page photo-library">
     {gallery.selection && <PhotoLightbox feed={gallery.feed} first={gallery.selection} close={(key, index) => {
       gallery.select(undefined); restoreThumbnail(grid.current, key, index);
@@ -59,6 +69,14 @@ function PhotoBrowser({ slot, slots, client, choose, close }: {
     <PhotoResults pane={pane} resetOn={route}>
       {(!!gallery.page.entries.length || !gallery.loading && !gallery.failed && !canLoadMore) &&
         <PhotoGrid entries={gallery.page.entries} root={grid}
+          action={(entry, index) => {
+            const edit = editMetadata(slot.slotId, entry.metadataPage, entry.title, entry.metadataPageLabel);
+            return edit && <IconButton icon="edit" size={17} label={entry.metadataPageLabel || t('catalog:editMetadata')}
+              aria-description={entry.title} onClick={() => {
+                returning.current = { index, scrollTop: pane.current?.scrollTop };
+                edit();
+              }} />;
+          }}
           filter={route.search ? { field, change: setDraft, reset: () => gallery.search('') } : undefined}
           select={entry => {
             if (entry.kind === 'photo') gallery.select(entry.id);

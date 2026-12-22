@@ -1026,6 +1026,21 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
     assert.equal(page.next, 8);
   });
 
+  test(name + ' keeps photo and album administration scoped to the current account', async () => {
+    const album = { Id: set, Name: 'Spring', Type: 'PhotoAlbum' };
+    const photo = { Id: a, Name: 'Lake', Type: 'Photo' };
+    for (const IsAdministrator of [false, true]) {
+      const { session } = await fixture(connect, { policy: { IsAdministrator, EnableSubtitleManagement: true },
+        pager: path => Response.json(path.endsWith('/' + a) ? photo :
+          { Items: [album, photo, { ...photo, Id: b, IsPlaceHolder: true }], TotalRecordCount: 3 }) });
+      await session.presentation!({ television: false });
+      const page = await session.browsePhotos!('', 0);
+      assert.deepEqual(page.entries.map(item => item.metadataPage),
+        IsAdministrator ? ['metadata:' + set, 'metadata:' + a, undefined] : [undefined, undefined, undefined]);
+      assert.equal((await session.photo!(a)).metadataPage, IsAdministrator ? 'metadata:' + a : undefined);
+    }
+  });
+
   test(name + ' preserves the still image identity, page offset and available exposure data', async () => {
     const still = { Id: a, Name: 'Lake', Type: 'Photo', CameraMake: 'Camera', CameraModel: 'Model', Latitude: 45,
       Longitude: 2, DateCreated: '2021-01-05T05:23:00Z', ShutterSpeed: -1, ExposureTime: 2, Aperture: 0,

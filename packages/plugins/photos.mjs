@@ -18,9 +18,9 @@ function positive(value) { return (numeric(value) ?? 0) > 0 ? Number(value) : un
 
 /**
  * @param {{ items: string; get(path: string): Promise<any>; variant?: boolean; root: string | URL;
- * token(): string; isId(id: string): boolean }} config
+ * token(): string; isId(id: string): boolean; editor(row: Row): import('../plugin-sdk/src/index.ts').SourceItemEditor }} config
  */
-export function photoLibrary({ items, get, variant, root, token, isId }) {
+export function photoLibrary({ items, get, variant, root, token, isId, editor }) {
   /** @param {Row} row @returns {Photo | Album | undefined} */
   function map(row) {
     const title = label(row?.Name), id = row?.Id;
@@ -34,9 +34,9 @@ export function photoLibrary({ items, get, variant, root, token, isId }) {
       if (tag) url.searchParams.set('tag', tag);
       return url.href;
     }
-    if (row.Type === 'PhotoAlbum') return { kind: 'album', id, title, thumbnailUrl: tag ? image(480) : undefined };
+    if (row.Type === 'PhotoAlbum') return { kind: 'album', id, title, ...editor(row), thumbnailUrl: tag ? image(480) : undefined };
     if (row.Type !== 'Photo' || row.MediaType && String(row.MediaType).toLowerCase() !== 'photo') return;
-    return { kind: 'photo', id, title, imageUrl: image(4096), thumbnailUrl: image(480),
+    return { kind: 'photo', id, title, ...editor(row), imageUrl: image(4096), thumbnailUrl: image(480),
       takenAt: date(row.PremiereDate), createdAt: date(row.DateCreated), width: positive(row.Width), height: positive(row.Height),
       cameraMake: label(row.CameraMake), cameraModel: label(row.CameraModel), software: label(row.Software),
       apertureValue: numeric(row.Aperture), shutterSpeedValue: numeric(row.ShutterSpeed),

@@ -1276,7 +1276,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     </>;
   }
   function secondary() {
-    if (adminSlot && source.current) return (<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
+    const editor = adminSlot && source.current && (<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
       <LibraryAdmin revision={adminRevisions.get(adminSlot.slotId)} key={adminKey} slot={adminSlot} entry={adminEntry}
         source={source.current} locale={locale} close={() => {
           setAdminSlotId(undefined);
@@ -1289,6 +1289,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         }} />
     </Suspense>);
 
+    if (editor && !(photosOpen && adminEntry && photoSlots.length)) return editor;
     if (localResult && source.current && downloadSlots.some(slot => slot.slotId === localResult.item.slotId)) return <OfflinePlayback
       {...localResult} playback={playback} source={source.current} back={() => setLocalResult(undefined)} />;
     if (downloadSlot && source.current) return (<LibraryDownloads playback={playback} key={downloadSlot.slotId} source={source.current}
@@ -1311,7 +1312,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         target={liveTarget?.card} locale={locales.formatLocale} hourCycle={locales.hourCycle} close={() => { setLiveTarget(undefined); setLiveOpen(false); }} />
     </Suspense>);
     if (photosOpen && source.current && photoSlots.length) return (<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
-      <LibraryPhotos source={source.current} slots={photoSlots} currentSlot={activeSlotId} close={() => setPhotosOpen(false)} />
+      <LibraryPhotos source={source.current} slots={photoSlots} currentSlot={activeSlotId} close={() => setPhotosOpen(false)}
+        editMetadata={editMetadata} editor={editor} />
     </Suspense>);
     return null;
   }

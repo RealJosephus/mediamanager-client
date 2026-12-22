@@ -94,16 +94,8 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
   const [chosen, setChosen] = useState<string>();
   const slot = slots.find(entry => entry.slotId === (chosen ?? currentSlot)) ?? slots[0]!;
   const load = useCallback((route: MusicRoute, offset: number) => loadMusic(api, slot.slotId, route, offset), [api, slot.slotId]);
-  const { browse, page, push, replace, reset, refreshLoaded } = useLibraryPath(slot.slotId, musicRoot, load, expanded, route => route.shelf === 'queue');
+  const { browse, page, push, replace, reset } = useLibraryPath(slot.slotId, musicRoot, load, expanded, route => route.shelf === 'queue', editing);
   const { route } = browse;
-  const editingRoute = useRef<MusicRoute | undefined>(undefined);
-  useEffect(() => {
-    if (editing) editingRoute.current ??= route;
-    else if (expanded && editingRoute.current) {
-      if (editingRoute.current === route) refreshLoaded();
-      editingRoute.current = undefined;
-    }
-  }, [route, editing, expanded, refreshLoaded]);
   const [discChoice, setDiscChoice] = useState<{ route: MusicRoute; number?: number }>();
   const queueView = route.shelf === 'queue';
   const emptyState = route.shelf === 'queue' ? { icon: 'list-tree', title: 'library:musicQueueEmpty' } as const

@@ -32,10 +32,11 @@ export function PhotoResults({ children, resetOn, pane }: { children: ReactNode;
   return <div className="photo-results" ref={results}>{children}</div>;
 }
 
-export function PhotoGrid<T extends Entry>({ entries, root, select, subtitle, filter }: {
+export function PhotoGrid<T extends Entry>({ entries, root, select, subtitle, filter, action }: {
   entries: readonly T[]; root: RefObject<HTMLUListElement | null>; select(entry: T): void;
   filter?: Omit<ComponentProps<typeof EmptySearch>, 'title'>;
   subtitle?(entry: T): string;
+  action?(entry: T, index: number): ReactNode;
 }) {
   const t = useMessages();
   // Only lease object URLs near the viewport. Server artwork uses MediaImage's own lazy loading.
@@ -76,7 +77,7 @@ export function PhotoGrid<T extends Entry>({ entries, root, select, subtitle, fi
       const id = local ? entry.key : entry.id;
       const context = subtitle?.(entry);
       return <li key={(album ? 'album:' : 'photo:') + id}>
-        <button type="button" title={local ? entry.path : entry.title} data-slide={album ? undefined : id}
+        <button type="button" className="photo-open" title={local ? entry.path : entry.title} data-slide={album ? undefined : id}
           data-album={album ? id : undefined} onClick={() => select(entry)}>
           <span className="library-photo-thumbnail">
             {local ? <>
@@ -93,6 +94,7 @@ export function PhotoGrid<T extends Entry>({ entries, root, select, subtitle, fi
           </span>
           {context && <bdi className="photo-directory">{context}</bdi>}
         </button>
+        {action?.(entry, index)}
       </li>;
     })}
   </ul>;

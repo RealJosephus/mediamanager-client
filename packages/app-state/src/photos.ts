@@ -50,10 +50,10 @@ export function memberSlides(slotId: string, members: readonly SourceListMember[
   }));
 }
 
-export function usePhotoLibrary(client: PhotoSource, slotId: string) {
+export function usePhotoLibrary(client: PhotoSource, slotId: string, editing = false) {
   const read = useCallback((route: PhotoRoute, offset: number) =>
     client.browsePhotos(route.search, offset, slotId, route.album?.id), [client, slotId]);
-  const { browse, page, push, update } = useLibraryPath(slotId, photoRoot, read);
+  const { browse, page, push, update } = useLibraryPath(slotId, photoRoot, read, true, undefined, editing);
   const [selection, select] = useState<string>();
   const feed: PhotoFeed = {
     loading: browse.loading, more: browse.canLoadMore ? browse.loadMore : undefined, retry: browse.failed ? browse.retry : undefined,

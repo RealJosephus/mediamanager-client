@@ -11,7 +11,7 @@ type Visit<Route, Item> = {
 // of the item that opened its child, so back never depends on a fresh request.
 export function useLibraryPath<Route extends { search: string }, Item extends { id: string; kind: string }>(
   slotId: string, initial: () => Route, load: (route: Route, offset: number) => Promise<Page<Item>>,
-  expanded = true, local?: (route: Route) => boolean,
+  expanded = true, local?: (route: Route) => boolean, editing = false,
 ) {
   type Level = Visit<Route, Item>;
   const root = useMemo<Level>(() => ({ route: initial() }), [initial, slotId]);
@@ -62,12 +62,20 @@ export function useLibraryPath<Route extends { search: string }, Item extends { 
     } catch { if (id === epoch.current) setRequest({ route, offset: refresh ? 0 : offset, failed: true, pending: false, refresh }); }
   }, [load, route, slotId, root]);
 
+  // Recursive queries on parent pages can contain the same item. Revalidate each
+  // loaded level on return, keeping its scroll position and cached content during I/O.
+  const stale = useRef(new Set<Route>());
   useEffect(() => {
-    if (!expanded) return;
+    if (editing) stale.current = new Set(trail.map(level => level.route));
+  }, [editing, trail]);
+  useEffect(() => {
+    if (!expanded || editing) return;
+    const refresh = stale.current.delete(route);
     if (remote && !loaded) void fetchPage(0);
+    else if (remote && refresh && visit.reads) void fetchPage(0, false, visit.reads);
     else setRequest(undefined);
     return () => { ++epoch.current; };
-  }, [remote, loaded, fetchPage, expanded]);
+  }, [remote, loaded, fetchPage, expanded, editing]);
 
   function navigate(next: Level[], source = slotId) {
     ++epoch.current;
@@ -79,9 +87,6 @@ export function useLibraryPath<Route extends { search: string }, Item extends { 
   function retry() { if (!loading && active?.failed) void fetchPage(active.offset, true, active.refresh); }
   return {
     page, replace,
-    refreshLoaded() {
-      if (expanded && remote && visit.reads) void fetchPage(0, false, visit.reads);
-    },
     update(item: Item, replacement: Item) {
       // Match the exact result, even if a later search returns the same ID.
       // Keep any pages appended while the individual item was loading.

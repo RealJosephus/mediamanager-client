@@ -413,7 +413,8 @@ export function videoLibrary(options) {
     if (kind === 'parts' && (entries.length !== data.length || !entries.length)) throw new Error('parts-incomplete');
     return { entries, next: null, total: entries.length };
   }
-  return { ...photoLibrary({ ...options, get, items }), presentation, browse, browseMovies, browseSeries, searchSyncItems, seriesSeasons, seasonEpisodes, nextUp, details, videoExtras };
+  const photos = photoLibrary({ ...options, get, items, editor: row => itemEditor(row, policy, !!variant, editorLocale) });
+  return { ...photos, presentation, browse, browseMovies, browseSeries, searchSyncItems, seriesSeasons, seasonEpisodes, nextUp, details, videoExtras };
 }
 
 /** @param {unknown} reason */
