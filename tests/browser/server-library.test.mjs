@@ -3517,8 +3517,10 @@ test('search distinguishes folders and collections from films with the same titl
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
   await page.getByRole('searchbox').fill('Voyage');
-  const cards = page.locator('.catalog-grid:visible .media-card');
+  // Loading placeholders share the dimensions and class of a real card.
+  const cards = page.locator('.catalog-grid:visible').getByRole('article');
   await cards.nth(2).waitFor();
+  assert.equal(await cards.getByText('Voyage', { exact: true }).count(), 3);
   assert.deepEqual(await cards.locator('.card-caption small').allTextContents(), ['Folder', '2025', 'Collection']);
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
@@ -3538,7 +3540,7 @@ test('search keeps profile tiles aligned and offers a way out of empty filters',
   await input.fill('Avery');
   await input.press('Enter');
   const results = page.locator('.catalog-grid:visible');
-  const portraits = results.locator('[data-kind=person][data-tile] .card-art');
+  const portraits = results.locator('article[data-kind=person][data-tile] .card-art');
   await portraits.nth(2).waitFor();
   assert.equal(await results.locator('.card-backdrop').count(), 0);
   const positions = await portraits.evaluateAll(tiles => tiles.map(tile => tile.getBoundingClientRect().top));
