@@ -16,6 +16,7 @@ import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
+import { verifyMetadata } from './metadata.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import { makePhotoFixture, verifyPhotos } from './photos.mjs';
@@ -1244,6 +1245,54 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         assert.equal(list.editable, false);
         assert.deepEqual(list.entries.map(row => [row.card.id, row.canRemove]), [[mkv.id, false]]);
       } finally { await manager.signOut(); }
+    });
+    await t.test('a metadata editor respects concurrent changes, credit order and loss of elevation', async child => {
+      const username = 'Metadata manager', password = randomUUID();
+      const user = await (await provision('/Users/New', { Name: username, Password: password })).json();
+      const grant = enabled => provision('/Users/' + user.Id + '/Policy',
+        { ...user.Policy, IsAdministrator: enabled, EnableAllFolders: true });
+      await grant(true);
+      const writes = [];
+      const target = '/Items/' + movie.id;
+      const read = async () => {
+        const reply = await fetch(address + '/Users/' + user.Id + target, {
+          headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
+        });
+        assert.equal(reply.status, 200);
+        return reply.json();
+      };
+      let race = false;
+      const manager = await connectSource({ address, username, password }, {
+        deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
+        storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'metadata'),
+        async fetch(input, init) {
+          if (new URL(input).pathname === target && init.method === 'POST') {
+            const tag = new Headers(init.headers).get('if-match');
+            assert.match(tag, /^"[0-9a-f]{64}"$/);
+            writes.push(tag);
+            if (race) {
+              race = false;
+              const { Name, ProductionYear, LockData } = await read();
+              await provision(target, { Name, ProductionYear, LockData, Overview: 'Another editor saved first' });
+            }
+          }
+          return fetch(input, init);
+        },
+      });
+      child.after(() => manager.signOut());
+      const saved = await verifyMetadata(child, manager, 'mediamanager', movie.id, read);
+      assert.equal(writes.length, 2);
+      assert.notEqual(writes[0], writes[1]);
+      race = true;
+      await assert.rejects(manager.saveAdminState({ overview: 'Lost race' }, saved.baselineSnapshot), /configuration-changed/);
+      assert.equal(writes.length, 3);
+      assert.equal((await read()).Overview, 'Another editor saved first');
+      const page = (await manager.details(movie.id)).metadataPage;
+      const current = await manager.loadAdminState(page);
+      await grant(false);
+      await assert.rejects(manager.saveAdminState({ overview: 'Lost access' }, current.baselineSnapshot), /forbidden|unauthorized/);
+      assert.equal(writes.length, 3);
+      assert.equal((await read()).Overview, 'Another editor saved first');
     });
     await reopenedAdmin.signOut();
     assert.equal((await fetch(address + '/Backup', {

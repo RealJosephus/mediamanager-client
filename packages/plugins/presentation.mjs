@@ -6,6 +6,7 @@ import { changes, completeSlots, readSettings } from './presentation-settings.mj
 import { searchable, searchItems } from './search-query.mjs';
 import { collectionCandidate, managesCollections, playlistMethods } from './playlists.mjs';
 import { fetchLibrary } from './library-query.mjs';
+import { metadataPage } from './metadata-page.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePresentationContract} Contract */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePresentationRequest} Options */
@@ -127,6 +128,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
         canDownload: native && policy.EnableContentDownloading !== false, canHide });
       if (!card || card.missing && model.library.hideMissingEpisodes) return;
       if (policy.EnableMediaPlayback === false) card.playable = false;
+      if (model.administrator && !policy.IsDisabled && !card.missing) card.metadataPage = metadataPage(row);
       if (model.collectionEditing && !card.missing && collectionCandidate(row, variant)) card.canAddToCollection = true;
       return card;
     }

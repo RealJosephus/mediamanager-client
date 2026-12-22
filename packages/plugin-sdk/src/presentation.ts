@@ -13,6 +13,8 @@ export type SourceLibraryKind = 'movies' | 'series' | 'music' | 'books' | 'audio
 export type SourceLibrarySort = 'title' | 'date-added' | 'release' | 'year' | 'rating' | 'recent' | 'duration' | 'random' | 'order';
 
 export interface SourceMediaCard extends SourceCatalogEntry {
+  /** An item-specific, declarative editor supplied by the owning source. */
+  metadataPage?: string;
   kind: SourceCardKind;
   childCount?: number;
   endYear?: number;

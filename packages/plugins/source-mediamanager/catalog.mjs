@@ -663,7 +663,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
     admin: login.User.Policy?.IsAdministrator === true
-      ? adminOperations(request, root, { ...adminCapabilities(request), currentUser: login.User.Id, deviceId }) : undefined,
+      ? adminOperations(request, root, { ...adminCapabilities(request), currentUser: login.User.Id, deviceId, metadataFormat: 'item' }) : undefined,
     browse: videos.browseMovies,
     /** @param {string} search @param {number} offset */
     async browseBooks(search, offset) {

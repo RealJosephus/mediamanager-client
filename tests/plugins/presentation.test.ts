@@ -364,6 +364,22 @@ test('search suggestions and recent selections are scoped to a confirmed revisio
 });
 
 for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
+  test(label + ' limits metadata editor links to administrators and the requested edition', async () => {
+    const film = { Id: a, Name: 'Film', Type: 'Movie', MediaSources: [{ Id: a }, { Id: b }, { Id: set }] };
+    for (const IsAdministrator of [false, true]) {
+      const { session } = await fixture(connect, { policy: { IsAdministrator }, pager(path) {
+        if (path.endsWith('/' + a)) return Response.json(film);
+        if (path.endsWith('/' + b)) return Response.json({ ...film, Id: b, Name: 'Edition' });
+        if (path.endsWith('/' + set)) return new Response(null, { status: 404 });
+        return Response.json({ Items: [film], TotalRecordCount: 1 });
+      } });
+      await session.presentation!({ television: false });
+      assert.equal((await session.details!(a, a)).metadataPage, IsAdministrator ? 'metadata:' + a : undefined);
+      assert.equal((await session.details!(a, b)).metadataPage, IsAdministrator ? 'metadata:' + b : undefined);
+      assert.equal((await session.details!(a, set)).metadataPage, undefined);
+    }
+  });
+
   test(label + ' exposes edition tracks and extras without playback and distinguishes unavailable progress', async () => {
     const item = { Type: 'Movie', Id: a, Name: 'Film', PartCount: 2, SpecialFeatureCount: 1, LocalTrailerCount: 1,
       People: [{ Id: show, Name: 'Director', Type: 'Director', PrimaryImageTag: 'portrait' }],

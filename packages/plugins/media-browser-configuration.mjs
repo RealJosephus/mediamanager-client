@@ -75,11 +75,15 @@ export function writeTaskTriggers(rows) {
 export async function readConfiguration(path, response) {
   if (/^ScheduledTasks\/[^/]+$/.test(path)) return readTask(await response.text());
   if (path !== 'System/Configuration') return response.json();
-  const source = await response.text();
+  return readInt64Field(await response.text(), threshold);
+}
+
+/** @param {string} source @param {string} name */
+export function readInt64Field(source, name) {
   const record = JSON.parse(source);
-  if (typeof record?.[threshold] !== 'number') return record;
-  if (Number.isSafeInteger(record[threshold])) {
-    record[threshold] = String(record[threshold]);
+  if (typeof record?.[name] !== 'number') return record;
+  if (Number.isSafeInteger(record[name])) {
+    record[name] = String(record[name]);
     return record;
   }
   // The input is valid JSON. Consume entire strings so quoted examples and
@@ -90,13 +94,13 @@ export async function readConfiguration(path, response) {
     const token = match[0];
     if (token === '{' || token === '[') depth++;
     else if (token === '}' || token === ']') depth--;
-    else if (depth === 1 && JSON.parse(token) === threshold) {
+    else if (depth === 1 && JSON.parse(token) === name) {
       const field = /^\s*:\s*(-?\d+)\s*(?=,|})/.exec(source.slice(tokens.lastIndex));
       if (field) literal = field[1];
     }
   }
   if (!literal || !validInt64(literal)) throw new Error('response');
-  record[threshold] = literal;
+  record[name] = literal;
   return record;
 }
 
@@ -104,8 +108,13 @@ export async function readConfiguration(path, response) {
 export function writeConfiguration(path, document) {
   if (path !== 'System/Configuration' || !document || typeof document !== 'object'
     || !Object.prototype.hasOwnProperty.call(document, threshold)) return JSON.stringify(document);
-  const { [threshold]: value, ...rest } = /** @type {Record<string, unknown>} */ (document);
+  return writeInt64Field(/** @type {Record<string, unknown>} */ (document), threshold);
+}
+
+/** @param {Record<string, unknown>} document @param {string} name */
+export function writeInt64Field(document, name) {
+  const { [name]: value, ...rest } = document;
   if (typeof value !== 'string' || !validInt64(value)) throw new Error('invalid-setting');
   const others = JSON.stringify(rest);
-  return '{"SlowResponseThresholdMs":' + value + (others === '{}' ? '}' : ',' + others.slice(1));
+  return '{' + JSON.stringify(name) + ':' + value + (others === '{}' ? '}' : ',' + others.slice(1));
 }

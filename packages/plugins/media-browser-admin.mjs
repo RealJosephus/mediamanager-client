@@ -11,6 +11,7 @@ import { logAdmin } from './media-browser-logs.mjs';
 import { systemAdmin, systemPage } from './media-browser-system.mjs';
 import { taskSchedule } from './media-browser-schedules.mjs';
 import { libraryAdmin } from './media-browser-libraries.mjs';
+import { metadataEditor } from './media-browser-metadata.mjs';
 import { liveSourceAdmin } from './media-browser-live.mjs';
 import { packageAdmin } from './media-browser-packages.mjs';
 import { backupAdmin } from './media-browser-backups.mjs';
@@ -295,7 +296,7 @@ function taskLabel(key) {
 /** @param {AdminRequest} request @param {string} root
  * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, reviewConfiguration?: ReviewConfiguration,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, labels?: Record<string, readonly string[]>,
- *   encodingFields?: readonly AdminField[] }
+ *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked' }
  *   & Parameters<typeof backupAdmin>[2] & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
  *   & Parameters<typeof logAdmin>[2] & Parameters<typeof taskSchedule>[2] & Parameters<typeof liveSourceAdmin>[2]} [options] */
 export function adminOperations(request, root, options = {}) {
@@ -337,6 +338,7 @@ export function adminOperations(request, root, options = {}) {
   const libraries = libraryAdmin(tr, request, (name, record, prefix, values) =>
     settingsSection(name, record, prefix, values, undefined, tr), postDeletes, options.reviewConfiguration);
   const live = liveSourceAdmin(tr, request, options);
+  const metadata = metadataEditor(tr, request, options);
   // Keep the original wire records on this connection. Bound retention to one
   // revision per fixed settings page and one per kind of record editor.
   const sessionId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
@@ -347,6 +349,7 @@ export function adminOperations(request, root, options = {}) {
   const slot = page => configurationPages.has(page) || page === 'repositories' || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
     : page === 'libraries' ? page : page.startsWith('library:') ? 'library'
     : page.startsWith('task:') ? 'task'
+    : metadata.owns(page) ? 'metadata'
     : page.startsWith('package:') ? 'catalog'
     : page.startsWith('user:') ? 'account'
     : page.startsWith('plugin:') || page.startsWith('html:') ? 'plugin' : undefined;
@@ -398,6 +401,7 @@ export function adminOperations(request, root, options = {}) {
    * @param {PackageConfiguration} [selected] @returns {Promise<AdminState>} */
   async function loadPage(page, presentation, review, selected) {
     const configuration = configurationPages.get(page);
+    if (metadata.owns(page)) return metadata.load(page);
     if (systemPage(page)) return system.load(page);
     if (page === 'logs' || page.startsWith('log:')) return logs.load(page);
     if (manager.owns(page)) return manager.load(page);
@@ -587,6 +591,7 @@ export function adminOperations(request, root, options = {}) {
 
   /** @param {string} page @param {Readonly<Record<string, unknown>>} baseline @param {Readonly<Record<string, unknown>>} changes @param {'form'} [presentation] */
   async function savePage(page, baseline, changes, presentation) {
+    if (metadata.owns(page)) return metadata.save(page, baseline, changes);
     const original = settingsRecord(baseline.record);
     const [type, id] = page.split(':');
     const resource = configurationPages.has(page) ? configurationPath(page)

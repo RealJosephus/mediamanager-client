@@ -154,6 +154,8 @@ export interface SourceVideoArtwork {
   missing?: boolean;
 }
 export interface SourceVideoMetadata extends SourceVideoArtwork {
+  /** Opaque entry point into the same source's declarative administration session. */
+  metadataPage?: string;
   contentRating?: string;
   communityRating?: number;
   genres?: readonly string[];

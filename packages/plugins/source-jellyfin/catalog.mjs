@@ -299,7 +299,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
   const admin = policy?.IsAdministrator === true ? adminOperations(async (path, options) => {
     if (!token) throw new Error('unauthorized');
     return request(path, options);
-  }, root, { currentUser: userId, deviceId }) : undefined;
+  }, root, { currentUser: userId, deviceId, metadataFormat: 'item' }) : undefined;
   const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
   const liveTv = liveTelevision({ request, userId: login.User.Id, token: () => token,
     resolveUrl: path => resolveServerUrl(path, root),

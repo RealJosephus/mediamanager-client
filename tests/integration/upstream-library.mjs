@@ -19,6 +19,7 @@ import { verifyUpstreamBooks } from './upstream-books.mjs';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
+import { verifyMetadata } from './metadata.mjs';
 import { verifyAccountOperations, verifyBranding, verifyLiveSources } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
@@ -520,6 +521,9 @@ test('upstream source plays real media and persists per-account sessions', { tim
         if (observations.length) scenario.diagnostic(JSON.stringify(await Promise.all(observations)));
       }
     });
+    await child.test('edit and restore a movie, its external identity, locks and people', scenario =>
+      verifyMetadata(scenario, account, kind, indexed.Id,
+        async () => (await admin('Users/' + account.userId + '/Items/' + indexed.Id)).json()));
   });
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
     verifyEmbyAdmin(child, { root, admin, eventually, username, password, guest }));
