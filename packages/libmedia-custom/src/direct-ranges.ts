@@ -12,6 +12,15 @@ function identity(headers: Headers) {
 
 class InvalidRange extends Error {}
 
+function storageOrigin(entry: string, response: Response) {
+  if (!response.redirected) return '';
+  try {
+    const target = new URL(response.url);
+    if (target.username || target.password || target.hash) return;
+    if (target.protocol === 'https:' || target.protocol === 'http:' && new URL(entry).protocol === 'http:') return target.origin;
+  } catch { /* An opaque redirect cannot authorize a preview. */ }
+}
+
 export interface DirectRangeFallback {
   url: string;
   selected(): void;
@@ -22,12 +31,19 @@ export interface DirectRangeFallback {
 export function directRanges(url: string, size: number, fetcher: typeof fetch, owner: AbortSignal, fallback?: DirectRangeFallback) {
   // Keep the source-issued entry point, never a response's temporary redirect.
   let active = url;
+  const origins = new Map<string, string>();
   let version: ReturnType<typeof identity>, blocked = false, ambiguous = false;
-  function observe(response: Response, switching: boolean) {
+  function observe(entry: string, response: Response, switching: boolean) {
     const current = identity(response.headers);
     if (switching && (ambiguous || !current || (version && (version.etag !== current.etag || version.modified !== current.modified))))
       throw new InvalidRange('Matroska fallback representation changed');
     if (!current) { blocked = ambiguous = true; return; }
+    // Let the same movie entry obtain another short-lived address only after
+    // a playback GET exposed a stable storage origin and a strong entity tag.
+    const origin = storageOrigin(entry, response);
+    if (origin === undefined || (origin && !current.etag?.startsWith('"'))
+      || (origins.has(entry) && origins.get(entry) !== origin)) blocked = true;
+    else origins.set(entry, origin);
     if (version && (version.etag !== current.etag || version.modified !== current.modified)) {
       blocked = true;
       if ((version.etag && current.etag && version.etag !== current.etag) ||
@@ -41,7 +57,8 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     signal.throwIfAborted();
     return fetcher(entry, {
       headers: { Range: 'bytes=' + start + '-' + end }, credentials: 'omit', referrerPolicy: 'no-referrer', signal,
-      ...(fallback || preview ? { cache: 'no-store' } : {}), ...(preview && { redirect: 'error' }),
+      ...(fallback || preview ? { cache: 'no-store' } : {}),
+      ...(preview && { redirect: origins.get(entry) ? 'follow' : 'error' }),
     });
   }
 
@@ -79,7 +96,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
       if (!range || whole || unknownSize) blocked = true;
       responseEnd = whole ? size - 1 : range?.end ?? end;
       reader = response.body.getReader();
-      observe(response, switching);
+      observe(entry, response, switching);
     }
     async function read(output: Uint8Array) {
       signal.throwIfAborted();
@@ -139,9 +156,11 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     signal.throwIfAborted();
     if (blocked || !version || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 ||
         end < start || end >= size || end - start >= 512 * 1024) throw Error('Unavailable preview range');
-    const response = await request(active, start, end, signal, true);
+    const entry = active;
+    const response = await request(entry, start, end, signal, true);
     const current = identity(response.headers);
-    if (blocked || !current || version.etag !== current.etag || version.modified !== current.modified) {
+    if (blocked || !current || origins.get(entry) !== storageOrigin(entry, response)
+      || version.etag !== current.etag || version.modified !== current.modified) {
       blocked = true;
       await response.body?.cancel().catch(() => undefined);
       throw Error('Changed Matroska preview source');

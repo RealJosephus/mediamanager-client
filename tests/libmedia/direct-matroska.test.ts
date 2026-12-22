@@ -126,6 +126,44 @@ test('indexed playback pins the first GET validators without another size probe 
   assert.equal(ranges.length, changed.length, 'only the initial seekability check goes to the generic input');
 });
 
+test('a preview follows only an observed movie redirect and verifies the returned storage origin', async t => {
+  for (const [location, tag, allowed] of [
+    ['https://store.example/signed/1', '"original"', true],
+    ['https://store.example/signed/1', 'W/"weak"', false],
+    ['https://store.example/signed/1', '', false],
+    ['http://store.example/downgrade', '"original"', false],
+    ['https://user@store.example/signed', '"original"', false],
+    ['', '"original"', false],
+  ] as const) {
+    const { Input } = network();
+    let calls = 0;
+    const source = await openDirectMatroska(url, Input, t.signal, async (entry, init) => {
+      assert.equal(entry, url);
+      assert.equal(init?.credentials, 'omit');
+      assert.equal(init?.referrerPolicy, 'no-referrer');
+      assert.deepEqual([...new Headers(init?.headers).keys()], ['range']);
+      const range = new Headers(init?.headers).get('Range')!;
+      const start = Number(/^bytes=(\d+)-/u.exec(range)![1]);
+      const headers = new Headers({ 'Content-Range': 'bytes ' + start + '-' + (start + 15) + '/' + length });
+      if (tag) headers.set('ETag', tag);
+      const response = new Response(new Uint8Array(16).fill(91), { status: 206, headers });
+      calls++;
+      if (calls > 1) assert.equal(init?.redirect, 'follow');
+      const target = calls === 1 ? location : calls === 2 ? 'https://store.example/signed/2' : 'https://other.example/signed/3';
+      return Object.defineProperties(response, { redirected: { value: true }, url: { value: target } });
+    });
+    assert.ok(source?.previewRange);
+    assert.equal(await source.createLoader(class {}).read(new Uint8Array(8)), 8);
+    if (allowed) {
+      assert.equal((await source.previewRange(5 * MiB, 5 * MiB + 15, t.signal)).bytes[0], 91);
+      await assert.rejects(source.previewRange(6 * MiB, 6 * MiB + 15, t.signal), /Changed/);
+    }
+    await assert.rejects(source.previewRange(7 * MiB, 7 * MiB + 15, t.signal), /Unavailable/);
+    assert.equal(calls, allowed ? 3 : 1);
+    source.close();
+  }
+});
+
 test('a rotated redirect resumes the missing suffix and shares the validated route with audio and previews', async t => {
   const { Input } = network();
   const backup = url + '?server';
