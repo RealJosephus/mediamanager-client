@@ -52,7 +52,9 @@ export async function verifyCollections(source, kind, first, second) {
   return { id, revision: fresh.revision };
 }
 
-export async function verifyPlaylist(t, source, kind, first, second, probe) {
+export async function verifyPlaylist(t, source, kind, first, second, { version, probe } = {}) {
+  // Jellyfin 10.9 through 10.11 filter already linked IDs on append.
+  const distinct = kind === 'jellyfin' && /^10\.(9|10|11)\./u.test(version);
   const name = 'Opening night & encore';
   const { revision } = await source.presentation({ television: false });
   const { id } = await source.editPlaylist(revision, { type: 'create', name, itemIds: [first] });
@@ -77,18 +79,21 @@ export async function verifyPlaylist(t, source, kind, first, second, probe) {
   };
   await rows(revision, [first]);
   await source.editPlaylist(revision, { type: 'add', id, itemIds: [second, first] });
-  const original = await rows(revision, [first, second, first]);
+  const original = await rows(revision, distinct ? [first, second] : [first, second, first]);
   if (probe) await probe(id);
   const middle = original[1];
   assert.ok(middle.canMove && middle.entryId);
   const move = { type: 'move', id, index: middle.index, entryId: middle.entryId, itemId: second, to: 0 };
   await source.editPlaylist(revision, move);
-  const moved = await rows(revision, [second, first, first]);
+  const moved = await rows(revision, distinct ? [second, first] : [second, first, first]);
   await assert.rejects(source.editPlaylist(revision, move), /configuration-changed/);
-  const last = moved[2];
+  const last = moved.at(-1);
   assert.ok(last.canRemove && last.entryId);
   const remove = { type: 'remove', id, index: last.index, entryId: last.entryId, itemId: first, confirmAllCopies: false };
-  if (kind === 'emby') {
+  if (distinct) {
+    assert.equal(last.removal, 'single');
+    assert.equal(last.entryId === first, !version.startsWith('10.9.'));
+  } else if (kind === 'emby') {
     assert.equal(last.removal, 'single');
     assert.notEqual(last.entryId, moved[1].entryId);
   } else {

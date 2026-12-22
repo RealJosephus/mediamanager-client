@@ -562,6 +562,44 @@ test('Jellyfin abandons a collection confirmation on revocation and rejects over
     [['POST', 'Users/AuthenticateByName'], ['POST', 'Collections']]);
 });
 
+test('Jellyfin 10.9 uses the linked entry UUID without fetching the later membership endpoint', async () => {
+  const { session, calls } = await fixture(jellyfin, { version: '10.9.11', pager(path) {
+    if (path === 'Users/' + user + '/Items/' + set) return Response.json({ Id: set, Name: 'Encore', Type: 'Playlist' });
+    if (path.endsWith('/Users/' + user)) return Response.json({ UserId: user, CanEdit: true });
+    assert.equal(path, 'Playlists/' + set + '/Items');
+    return Response.json({ Items: [{ Type: 'Audio', Name: 'Live', Id: a, PlaylistItemId: b }], TotalRecordCount: 1 });
+  } });
+  const { revision } = await session.presentation!({ television: false });
+  const { entries } = await session.mediaList!(revision, set, 0);
+  assert.equal(entries[0]?.canMove, true);
+  assert.equal(entries[0]?.removal, 'single');
+  const remove = { type: 'remove' as const, id: set, index: 0, entryId: a, itemId: a, confirmAllCopies: false };
+  await assert.rejects(session.editPlaylist!(revision, remove), /configuration-changed/);
+  await session.editPlaylist!(revision, { ...remove, entryId: b });
+  assert.equal(calls.at(-1)?.query.get('EntryIds'), b);
+  assert.equal(calls.at(-1)?.method, 'DELETE');
+  assert.ok(calls.every(call => call.path !== 'Playlists/' + set));
+});
+
+test('Emby requires a matching editable playlist when item details omit the write flag', async () => {
+  let allowed = true;
+  const { session, calls } = await fixture(emby, { pager(path, params) {
+    const item = { Id: set, Name: 'Encore', Type: 'Playlist' };
+    if (path.endsWith('/Items/' + set)) return Response.json(item);
+    if (params.get('IncludeItemTypes') === 'Playlist') {
+      assert.equal(params.get('Ids'), set);
+      assert.equal(params.get('CanEditItems'), 'true');
+      return Response.json({ Items: [{ ...item, Id: allowed ? set : b }] });
+    }
+    return Response.json({ Items: [{ Type: 'Audio', Name: 'Live', Id: a, PlaylistItemId: '37' }], TotalRecordCount: 1 });
+  } });
+  const { revision } = await session.presentation!({ television: false });
+  assert.equal((await session.mediaList!(revision, set, 0)).entries[0]?.canRemove, true);
+  allowed = false;
+  await assert.rejects(session.editPlaylist!(revision, { type: 'add', id: set, itemIds: [a] }), /forbidden/);
+  assert.ok(calls.every(call => call.method === 'GET' || call.path === 'Users/AuthenticateByName'));
+});
+
 for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
   test(name + ' authorizes playlist writes and addresses repeated tracks using provider membership semantics', async () => {
     const precise = connect === emby;

@@ -401,8 +401,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
     await child.test('move a playlist member and remove a duplicate with the actual entry semantics', async scenario => {
       const film = async name => (await account.browseMovies(name, 0)).entries.find(row => row.title === name).id;
       const first = await film(title), second = await film(mkvTitle);
-      await verifyPlaylist(scenario, account, kind, first, second,
-        kind === 'emby' ? id => queue(scenario, first, second, id, 'playlist') : undefined);
+      await verifyPlaylist(scenario, account, kind, first, second, { version,
+        probe: kind === 'emby' ? id => queue(scenario, first, second, id, 'playlist') : undefined });
     });
     await child.test('create a collection, add a second film and remove only the first', async scenario => {
       const film = async name => (await account.browseMovies(name, 0)).entries.find(row => row.title === name).id;

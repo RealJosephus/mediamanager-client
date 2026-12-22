@@ -55,7 +55,7 @@ function entryId(value) {
  * and duplicates outside the visible page cannot silently change the target of an edit.
  * @param {{ userId: string; variant: boolean; root: string | URL; request(path: string, init?: RequestInit): Promise<Response>;
  *   readAccount(signal?: AbortSignal): Promise<{ policy: Row }>; collectionWrites?: CollectionWrites;
- *   check(revision: string): { map(row: Row): Member['card'] | undefined; policy: Row; sources: Row[] } }} api
+ *   check(revision: string): { map(row: Row): Member['card'] | undefined; policy: Row; sources: Row[]; playlistEntryIds: boolean } }} api
  * @returns {Contract}
  */
 export function playlistMethods({ userId, variant, root, request, check, readAccount, collectionWrites }) {
@@ -115,7 +115,18 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     if (key(item.Id) !== key(listId) || !['Playlist', 'BoxSet'].includes(item.Type) || !item.Name) throw new Error('response');
     const collection = item.Type === 'BoxSet';
     const base = 'Playlists/' + encoded;
-    if (collection || variant) return { base, item, collection, editable: !collection && item.CanEditItems === true };
+    if (collection) return { base, item, collection, editable: false };
+    if (variant) {
+      if (typeof item.CanEditItems === 'boolean') return { base, item, collection, editable: item.CanEditItems };
+      // Some Emby releases omit affirmative flags from the detail DTO. Ask
+      // for this playlist through the same editable list as the add dialog.
+      const filters = new URLSearchParams({ Ids: listId, Recursive: 'true', IncludeItemTypes: 'Playlist',
+        CanEditItems: 'true', EnableImages: 'false', EnableUserData: 'false', Limit: '1' });
+      const result = await restricted(accountItems + '?' + filters, signal);
+      const candidate = Array.isArray(result?.Items) && result.Items.length === 1 ? result.Items[0] : undefined;
+      return { base, item, collection, editable: candidate?.Type === 'Playlist' &&
+        key(candidate.Id) === key(listId) && candidate.CanEditItems !== false };
+    }
     const grant = await restricted(base + '/Users/' + user, signal);
     return { base, item, collection, editable: !!grant && key(grant.UserId) === key(userId) && grant.CanEdit === true };
   }
@@ -123,7 +134,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   /** @type {(revision: string, listId: string, offset: number, signal?: AbortSignal) => ReturnType<Contract['mediaList']>} */
   const mediaList = async (revision, listId, offset, signal) => {
     const params = pagination(offset);
-    check(revision);
+    const { playlistEntryIds } = check(revision);
     const { base, item, collection, editable: playlistGrant } = await access(listId, signal);
     check(revision);
     params.set('UserId', userId);
@@ -131,7 +142,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     if (variant && !collection) params.set('SortBy', 'ListItemOrder');
     const [page, membership, editable] = await Promise.all([
       get((collection || variant ? accountItems : base + '/Items') + '?' + params, signal),
-      playlistGrant && !variant ? restricted(base, signal) : undefined,
+      playlistGrant && !playlistEntryIds ? restricted(base, signal) : undefined,
       collection ? (!variant || item.CanEditItems !== false) && collectionGrant(revision, signal) : playlistGrant,
     ]);
     const state = check(revision);
@@ -162,13 +173,13 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       const first = members?.indexOf(child) ?? -1;
       const duplicates = first >= 0 && first !== members?.lastIndexOf(child);
       const complete = first >= 0 && !!members;
-      const precise = variant && !!occurrence && rows.filter((/** @type {Row} */ candidate) =>
-        entryId(candidate.ListItemEntryId ?? candidate.PlaylistItemId) === occurrence).length === 1;
-      const canRemove = editable && !!occurrence && (variant ? precise : key(occurrence) === child);
-      const firstCopyOnly = !variant && duplicates && first !== index;
+      const precise = playlistEntryIds && !!occurrence && (variant || key(occurrence) !== child) && rows.filter((/** @type {Row} */ candidate) =>
+        entryId(variant ? candidate.ListItemEntryId ?? candidate.PlaylistItemId : candidate.PlaylistItemId) === occurrence).length === 1;
+      const canRemove = editable && !!occurrence && (playlistEntryIds ? precise : key(occurrence) === child);
+      const firstCopyOnly = !playlistEntryIds && duplicates && first !== index;
       entries.push({ card, index, entryId: occurrence, firstCopyOnly, canRemove,
-        canMove: canRemove && (variant ? precise : !!ordered && first === index),
-        removal: variant ? 'single' : duplicates ? 'all-copies' : complete ? 'single' : 'possibly-all' });
+        canMove: canRemove && (playlistEntryIds ? precise : !!ordered && first === index),
+        removal: playlistEntryIds ? 'single' : duplicates ? 'all-copies' : complete ? 'single' : 'possibly-all' });
     }
     const label = typeof item.Name === 'string' ? item.Name.trim() : '';
     if (!label) throw new Error('response');
