@@ -614,9 +614,9 @@ test('playlist settings preserve unlisted grants and never clear hidden or repea
         { headers: { ETag: token } });
       assert.equal(route, 'Users');
       assert.equal(query.get('IsDisabled'), 'false');
-      assert.equal(query.get('IsHidden'), 'false');
+      assert.equal(query.has('IsHidden'), false);
       return Response.json([{ Id: user, Name: 'Self' }, { Id: a, Name: 'Chris', Policy: { AuthenticationProviderId: 'private' } },
-        { Id: b, Name: 'Rue' }, { Id: show, Name: 'Disabled', Policy: { IsDisabled: true } }]);
+        { Id: b, Name: 'Rue', Policy: { IsHidden: true } }, { Id: show, Name: 'Disabled', Policy: { IsDisabled: true } }]);
     },
   });
   const { revision } = await session.presentation!({ television: false });

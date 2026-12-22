@@ -211,7 +211,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     const { base, item, collection, editable } = await access(id(listId), signal);
     check(revision);
     if (collection || !editable) throw new Error('forbidden');
-    const snapshot = await readSettings({ base, listId, item, userId, mode, admin: current.IsAdministrator === true,
+    const snapshot = await readSettings({ base, listId, item, userId, mode,
       read(path) { check(revision); return send(path, {}, signal); } });
     check(revision);
     if (signal?.aborted) throw new Error('forbidden');

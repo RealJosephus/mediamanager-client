@@ -31,12 +31,12 @@ function sameShares(a, b) {
   });
 }
 
-/** @param {unknown} directory @param {Share[]} grants @param {string} self @param {boolean} admin */
-function recipients(directory, grants, self, admin) {
+/** @param {unknown} directory @param {Share[]} grants @param {string} self */
+function recipients(directory, grants, self) {
   if (!Array.isArray(directory)) throw new Error('response');
   /** @type {Map<string, Recipient>} */
   const result = new Map();
-  // Hidden, disabled or deleted recipients must never disappear as a side
+  // Unlisted, disabled or deleted recipients must never disappear as a side
   // effect of saving another grant. Keep them unnamed and revocable.
   for (const grant of grants) {
     const id = identity(grant.UserId);
@@ -48,17 +48,17 @@ function recipients(directory, grants, self, admin) {
     const id = identity(Id);
     if (seen.has(id)) throw new Error('response');
     seen.add(id);
-    if (id === self || Policy?.IsDisabled === true || (!admin && Policy?.IsHidden === true)) continue;
+    if (id === self || Policy?.IsDisabled === true) continue;
     if (typeof Name !== 'string' || !Name.trim()) throw new Error('response');
     result.set(id, { id, name: Name, access: result.get(id)?.access ?? 'none' });
   }
   return [...result.values()];
 }
 
-/** @param {{userId: string; mode: SettingsMode; listId: string; item: Row; base: string; admin: boolean;
+/** @param {{userId: string; mode: SettingsMode; listId: string; item: Row; base: string;
  *  read(path: string): Promise<Response>}} input
  * @returns {Promise<Snapshot>} */
-export async function readSettings({ userId, mode, listId, item, base, admin, read }) {
+export async function readSettings({ userId, mode, listId, item, base, read }) {
   const title = typeof item.Name === 'string' && item.Name.trim();
   if (!title) throw new Error('response');
   /** @type {Settings} */
@@ -84,8 +84,10 @@ export async function readSettings({ userId, mode, listId, item, base, admin, re
     if (!sameShares(grants, shares(document.Shares))) throw new Error('configuration-changed');
     settings.public = document.OpenAccess;
   }
-  const query = 'Users?IsDisabled=false' + (admin ? '' : '&IsHidden=false');
-  settings.recipients = recipients(await (await read(query)).json(), grants, identity(userId), admin);
+  // IsHidden controls anonymous sign-in tiles. Use the authenticated
+  // directory that the server exposes to this owner, never Users/Public.
+  const directory = await (await read('Users?IsDisabled=false')).json();
+  settings.recipients = recipients(directory, grants, identity(userId));
   return { settings, shares: grants };
 }
 
