@@ -295,6 +295,51 @@ test('a capped window and an interrupted transfer resume at the next byte and in
   source.close();
 });
 
+test('a direct decoder rejects transformed or inconsistently framed responses before consuming their bodies', async t => {
+  const normal = { 'Content-Range': 'bytes 0-7/' + length, 'Content-Length': '8' };
+  for (const [status, headers] of [
+    [206, { ...normal, 'Content-Type': 'video/webm, MULTIPART/byteranges; boundary=a' }],
+    [206, { ...normal, 'Content-Encoding': 'gzip' }],
+    [206, { ...normal, 'Content-Length': '7' }],
+    [206, { ...normal, 'X-Stream-Window-Layout': 'sparse' }],
+    [206, { 'Content-Length': '6000000' }],
+    [200, normal],
+    [200, { 'Content-Length': String(length + 1) }],
+  ] as const) {
+    let cancelled = false;
+    const { Input } = network();
+    const source = await openDirectMatroska(url, Input, t.signal, async () => new Response(new ReadableStream<Uint8Array>({
+      pull() { assert.fail('Unexpected media body read'); },
+      cancel() { cancelled = true; },
+    }, { highWaterMark: 0 }), { status, headers }));
+    assert.ok(source);
+    const out = new Uint8Array(4).fill(42);
+    assert.ok(await source.createLoader(class {}).read(out) < 0);
+    assert.deepEqual(out, new Uint8Array(4).fill(42));
+    assert.equal(cancelled, true);
+    source.close();
+  }
+});
+
+test('capped CORS reads with only a visible length continue without a transport retry', async t => {
+  const { Input } = network(), starts: number[] = [];
+  const source = await openDirectMatroska(url, Input, t.signal, async (entry, init) => {
+    assert.equal(entry, url);
+    const start = Number(new Headers(init?.headers).get('Range')!.slice(6).split('-')[0]);
+    starts.push(start);
+    return new Response(new Uint8Array(8).fill(start), { status: 206, headers: { 'Content-Length': '8' } });
+  }, { url: url + '?server', selected() { assert.fail('No transport failure'); } });
+  assert.ok(source?.previewRange);
+  const loader = source.createLoader(class {}), output = new Uint8Array(8);
+  for (const value of [0, 8, 16]) {
+    assert.equal(await loader.read(output), 8);
+    assert.deepEqual(output, new Uint8Array(8).fill(value));
+  }
+  await assert.rejects(source.previewRange(100, 199, t.signal), /Unavailable/);
+  assert.deepEqual(starts, [0, 8, 16]);
+  source.close();
+});
+
 test('cross-origin playback with a hidden byte range never sends an unverifiable preview', async t => {
   for (const contentRange of [null, 'bytes 0-5242879/*']) {
     const { Input } = network();

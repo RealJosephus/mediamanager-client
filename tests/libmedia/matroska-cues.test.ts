@@ -431,11 +431,65 @@ test('a superseded raw read cancels HTTP without retiring the preferred route', 
   await io.stop();
 });
 
+test('a seek during fallback cannot move another cursor to an unverified server route', { timeout: 5000 }, async t => {
+  const file = indexedMovie();
+  for (const stage of ['probe', 'window', 'after-probe', 'original']) {
+    const calls: string[] = [];
+    const waiting = Promise.withResolvers<void>();
+    let restored = false, cancelled = false;
+    const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/auto',
+      fallbackEndpoint: 'https://library.example/server', windowParameter: 'extent', tracksParameter: 'retain' },
+      audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+      async fetcher(input, init) {
+        const url = new URL(String(input)), server = url.pathname === '/server';
+        const window = url.searchParams.get('extent');
+        const [start, end] = (window ?? new Headers(init?.headers).get('Range')!.slice(6)).split('-').map(Number) as [number, number];
+        const request = window ? 'window' : start === 0 ? 'prefix' : end - start === 11 ? 'probe' : 'original';
+        calls.push(url.pathname + '/' + request);
+        if (!restored && !server && (window || request === 'probe' && ['probe', 'after-probe'].includes(stage)))
+          throw TypeError('Storage unavailable');
+        if (server && (request === stage || request === 'window' && stage === 'after-probe')) {
+          waiting.resolve();
+          return new Promise<Response>((_, reject) => {
+            init!.signal!.addEventListener('abort', () => { cancelled = true; reject(init!.signal!.reason); }, { once: true });
+          });
+        }
+        const extent = 'bytes ' + start + '-' + end + '/' + file.length;
+        if (window) return new Response(compactWindow, { headers: {
+          'X-Stream-Window-Range': extent, 'X-Stream-Keep-Tracks': '1,3',
+          'X-Stream-Raw-Bytes': String(end - start + 1), 'X-Stream-Strip-Mode': 'redirect-proxy',
+          'X-Stream-Source-ETag': server ? '"different"' : '"movie"',
+        } });
+        return new Response(file.slice(start, end + 1), { status: 206, headers: { 'Content-Range': extent, ETag: '"movie"' } });
+      } });
+    assert.ok(stream);
+    const video = stream.createLoader(class {}), audio = stream.createLoader(class {});
+    await video.seek(70000n);
+    const pending = video.read(new Uint8Array(8));
+    await waiting.promise;
+    assert.equal(stream.stats().fallbackReason, undefined, stage);
+    await video.seek(71000n);
+    assert.equal(await pending, -(1 << 20) + 4);
+    assert.ok(cancelled, stage);
+    assert.equal(stream.stats().fallbackReason, undefined, stage);
+    restored = true;
+    const before = calls.length;
+    await audio.seek(70000n);
+    const out = new Uint8Array(8).fill(99);
+    assert.equal(await audio.read(out), 8);
+    assert.deepEqual(out, new Uint8Array(8));
+    assert.deepEqual(calls.slice(before), ['/auto/probe', '/auto/window']);
+    assert.equal(stream.stats().deliveryMode, 'redirect-proxy');
+    await video.stop();
+    await audio.stop();
+  }
+});
+
 test('a failed origin read or mismatched compact edition switches to the validated server route', async () => {
   const bytes = indexedMovie();
   const descriptor = { endpoint: 'https://library.example/media?route=auto', fallbackEndpoint: 'https://library.example/media?route=server',
     windowParameter: 'window', tracksParameter: 'tracks' };
-  for (const fault of ['blocked-prefix', 'blocked-probe', 'different-edition', 'missing-tag', 'wrong-size', 'raw-validator', 'encoded', 'both-replaced']) {
+  for (const fault of ['blocked-prefix', 'blocked-probe', 'different-edition', 'missing-tag', 'wrong-size', 'raw-validator', 'encoded', 'multipart', 'both-replaced']) {
     const calls: string[] = [];
     const stream = await openMatroskaWindows({ descriptor, audioIndices: [3, 7], selectedAudioIndex: 7,
       signal: new AbortController().signal,
@@ -456,6 +510,7 @@ test('a failed origin read or mismatched compact edition switches to the validat
           'X-Stream-Source-ETag': fault === 'both-replaced' || preferred && fault === 'different-edition' ? '"v2"' : '"v1"' });
         if (preferred && fault === 'raw-validator') headers.set('ETag', '"v1"');
         if (preferred && fault === 'encoded') headers.set('Content-Encoding', 'gzip');
+        if (preferred && fault === 'multipart') headers.set('Content-Type', 'Multipart/byteranges; boundary=multi');
         if (preferred && fault === 'missing-tag') headers.delete('X-Stream-Source-ETag');
         return new Response(compactWindow, { headers });
       } });
@@ -716,6 +771,7 @@ test('rejects ignored, mismatched and oversized Range responses without consumin
     assert.equal(cancelled, true);
   }
   for (const [key, value] of [['Content-Encoding', 'gzip'], ['Content-Length', '3.0'],
+    ['Content-Type', 'video/x-matroska, multipart/mixed; boundary=multi'],
     ['X-Stream-Keep-Tracks', '1,2'], ['X-Stream-Window-Layout', 'sparse'], ['X-Stream-Window-Range', 'bytes 2-4/10']] as const) {
     const headers = { 'Content-Range': 'bytes 2-4/10', [key]: value };
     await assert.rejects(readMatroskaRange(new Response(new Uint8Array(3), { status: 206, headers }), 2, 4));

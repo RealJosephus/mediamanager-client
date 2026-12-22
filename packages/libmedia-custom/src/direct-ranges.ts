@@ -84,8 +84,12 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
       const range = parseContentRange(unknownSize ? raw!.slice(0, -1) + size : raw);
       const whole = offset === 0 && response.status === 200;
       const length = response.headers.get('Content-Length');
-      const malformed = !range || unknownSize || length !== null && (!/^\d+$/u.test(length) || Number(length) !== range.end + 1 - offset);
-      if (signal.aborted || !response.body || switching && (whole || malformed) || !whole && (response.status !== 206 ||
+      const count = Number(length);
+      const expected = whole ? size : range ? range.end + 1 - offset : undefined;
+      const invalidLength = length !== null && (!/^\d+$/u.test(length) || !Number.isSafeInteger(count) || count === 0
+        || (expected === undefined ? count > end + 1 - offset : count !== expected));
+      if (signal.aborted || !response.body || !originalMediaBytes(response.headers) || invalidLength || whole && raw !== null
+        || switching && (whole || !range || unknownSize) || !whole && (response.status !== 206 ||
           raw !== null && (!range || range.start !== offset || range.end > end || range.size !== size))) {
         void response.body?.cancel().catch(() => undefined);
         signal.throwIfAborted();
@@ -94,7 +98,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
       // Playback can still consume an origin which hides Content-Range from
       // cross-origin requests. A speculative read cannot verify its offsets.
       if (!range || whole || unknownSize) blocked = true;
-      responseEnd = whole ? size - 1 : range?.end ?? end;
+      responseEnd = whole ? size - 1 : range?.end ?? (length ? offset + count - 1 : end);
       reader = response.body.getReader();
       observe(entry, response, switching);
     }

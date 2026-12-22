@@ -20,9 +20,13 @@ export function rangeValidator(version?: MediaVersion) {
   return strongTag(version?.etag) ?? version?.modified;
 }
 
-export function originalMediaBytes(headers: Headers) {
+export function singleMediaBody(headers: Headers) {
   return (headers.get('Content-Encoding') ?? 'identity').toLowerCase() === 'identity'
-    && !headers.has('X-Stream-Window-Range') && !headers.has('X-Stream-Keep-Tracks') && !headers.has('X-Stream-Window-Layout')
+    && !/(?:^|,)\s*multipart\//iu.test(headers.get('Content-Type') ?? '');
+}
+
+export function originalMediaBytes(headers: Headers) {
+  return singleMediaBody(headers) && !headers.has('X-Stream-Window-Range') && !headers.has('X-Stream-Keep-Tracks') && !headers.has('X-Stream-Window-Layout')
     && !headers.has('X-Stream-Source-ETag') && !headers.has('X-Stream-Source-Last-Modified');
 }
 

@@ -1,4 +1,4 @@
-import { boundedBody, parseContentRange, rangeValidator, readMediaRange as readMatroskaRange, type MediaVersion } from './media-range.ts';
+import { boundedBody, parseContentRange, rangeValidator, readMediaRange as readMatroskaRange, singleMediaBody, type MediaVersion } from './media-range.ts';
 export { readMatroskaRange };
 import { CLUSTER_ID, matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex, validateClusterPayload,
   type IndexedBlock, type TrackClock } from './matroska-cues.ts';
@@ -140,8 +140,18 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     return readMatroskaRange(response, start, end, expected, account);
   }
   async function raw(start: number, end: number, expected?: MediaVersion, cursor?: AbortSignal,
-    { account = received, attachment = false }: { account?: typeof received; attachment?: boolean } = {}) {
+    { account = received, attachment = false, select = useServer, serverOnly = false }: {
+      account?: typeof received; attachment?: boolean; select?: typeof useServer; serverOnly?: boolean;
+    } = {}) {
     const read = (url: URL) => readRange(url, start, end, expected, cursor, account);
+    async function server(url: URL) {
+      const result = await read(url);
+      signal.throwIfAborted();
+      cursor?.throwIfAborted();
+      if (!attachment) select(url);
+      return result;
+    }
+    if (serverOnly && fallbackUrl) return server(fallbackUrl);
     if (fallbackReason && original) return read(original);
     let address: URL | undefined;
     try {
@@ -152,10 +162,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     } catch (error) {
       signal.throwIfAborted();
       cursor?.throwIfAborted();
-      if (fallbackUrl && address?.href !== fallbackUrl.href) {
-        if (!attachment) useServer(fallbackUrl);
-        return read(fallbackUrl);
-      }
+      if (fallbackUrl && address?.href !== fallbackUrl.href) return server(fallbackUrl);
       if (!original || !expected) throw error;
       if (!attachment) useOriginal();
       return read(original);
@@ -224,10 +231,11 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   const clusters = [...new Set(entries.map(cue => cue.clusterOffset).concat(header.firstCluster ?? []))]
     .filter(offset => offset >= header.segmentDataOffset && offset < prefix.size).sort((a, b) => a - b);
   if (!clusters.length || (!descriptor.layoutParameter && clusters.every(cluster => indexed.has(cluster)))) return;
-  const pending = new Map<number, { controller: AbortController; readers: number; result: Promise<ByteWindow | null> }>();
+  type ClusterRead = ByteWindow | 'server-range' | null;
+  const pending = new Map<number, { controller: AbortController; readers: number; result: Promise<ClusterRead> }>();
   const buffered = new Map<number, ByteWindow | null>();
 
-  async function compactCluster(start: number, limit: number, request: AbortSignal): Promise<ByteWindow | null> {
+  async function compactCluster(start: number, limit: number, request: AbortSignal): Promise<ClusterRead> {
     let positions = indexed.get(start);
     limit = Math.min(limit, boundaries[floorIndex(boundaries, start) + 1] ?? prefix.size);
     if (delegated && fallbackReason || (positions && !descriptor.layoutParameter) || limit - start <= clusterHeaderProbe) return null;
@@ -235,20 +243,26 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     // Other decoders and previews can be downloading unrelated ranges concurrently.
     let downloaded = 0;
     function account(count: number) { downloaded += count; received(count); }
-    const probe = await raw(start, start + clusterHeaderProbe - 1, prefix, request, { account });
+    // A replacement probe proves only twelve bytes. Keep its route private
+    // until the cursor receives a verified Cluster or original range.
+    let recover = false;
+    const rawRoute = () => recover ? 'server-range' as const : null;
+    const probe = await raw(start, start + clusterHeaderProbe - 1, prefix, request, {
+      account, select: () => { recover = true; },
+    });
     request.throwIfAborted();
     const header = matroskaElementHeader(probe.bytes);
-    if (!header || header.id !== CLUSTER_ID) return null;
+    if (!header || header.id !== CLUSTER_ID) return rawRoute();
     // Unknown-size Clusters need an exact map, even without relative cues.
     // The following indexed sibling or Segment end supplies the upper bound.
     if (header.payloadLength === Infinity) {
-      if (!descriptor.layoutParameter) return null;
+      if (!descriptor.layoutParameter) return rawRoute();
       positions ??= new Map();
     }
     const end = header.payloadLength === Infinity ? limit : start + header.headerLength + header.payloadLength;
     const length = end - start;
-    if (end > limit || length > maxClusterBytes) return null;
-    for (const candidate of new Set([activeUrl, fallbackUrl])) {
+    if (end > limit || length > maxClusterBytes) return rawRoute();
+    for (const candidate of new Set([recover ? fallbackUrl : activeUrl, fallbackUrl])) {
       if (!candidate || delegated && fallbackReason) continue;
       try {
         const url = new URL(candidate === initialUrl ? await endpoint() : candidate);
@@ -261,7 +275,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
         const original = parseContentRange(response.headers.get('X-Stream-Window-Range'));
         if (response.status !== 200 || response.headers.has('Content-Range') || response.headers.has('ETag') || response.headers.has('Last-Modified')
           || response.headers.get('X-Stream-Window-Layout') !== (positions ? 'sparse' : null)
-          || response.headers.has('Accept-Ranges') || (response.headers.get('Content-Encoding') ?? 'identity').toLowerCase() !== 'identity'
+          || response.headers.has('Accept-Ranges') || !singleMediaBody(response.headers)
           || original?.start !== start || original.end !== end - 1 || original.size !== prefix.size
           || response.headers.get('X-Stream-Raw-Bytes') !== String(length)
           || prefix.etag !== null && response.headers.get('X-Stream-Source-ETag') !== prefix.etag
@@ -294,21 +308,23 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
           append(result, payload);
           if (result.end !== end) {
             const length = end - result.end, padding = ebmlVoid(length);
-            if (!padding) return null;
+            if (!padding) return rawRoute();
             append(result, padding, length);
           }
         }
         if (result.end !== end) throw Error('Invalid reconstructed Cluster length');
+        request.throwIfAborted();
+        if (candidate === fallbackUrl) useServer(candidate);
         strippedBytes += Math.max(0, length - downloaded);
         if (!fallbackReason) deliveryMode = response.headers.get('X-Stream-Strip-Mode') ?? deliveryMode;
         return result;
       } catch {
         request.throwIfAborted();
         if (original) useOriginal();
-        if (fallbackUrl && candidate !== fallbackUrl) useServer(fallbackUrl);
+        if (fallbackUrl && candidate !== fallbackUrl) recover = true;
       }
     }
-    return null;
+    return rawRoute();
   }
 
   // Keep active reads separate from the LRU. Each decoder owns one subscription
@@ -325,8 +341,11 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     if (!active) {
       const controller = new AbortController();
       const request = AbortSignal.any([signal, controller.signal]);
-      const result = compactCluster(start, limit, request).then(window => {
+      const result = compactCluster(start, limit, request).then<ClusterRead>(window => {
         request.throwIfAborted();
+        // A failed fallback is specific to the current subscribers. Never
+        // remember it on behalf of a later seek to the same Cluster.
+        if (window === 'server-range') return window;
         if (buffered.size >= 3) buffered.delete(buffered.keys().next().value!);
         buffered.set(start, window);
         return window;
@@ -355,16 +374,18 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   async function readWindow(position: number, cursor: AbortSignal): Promise<ByteWindow> {
     const index = floorIndex(clusters, position);
     const start = clusters[index], limit = clusters[index + 1] ?? prefix.size;
+    let serverOnly = false;
     if (start !== undefined && position - start < maxClusterBytes) {
       const compact = await sharedCluster(start, limit, cursor);
       cursor.throwIfAborted();
-      if (compact && position < compact.end) return compact;
+      if (compact === 'server-range') serverOnly = true;
+      else if (compact && position < compact.end) return compact;
     }
     if (position < prefix.bytes.length) {
       const end = Math.min(prefix.bytes.length, limit);
       return byteWindow(start ?? 0, prefix.bytes.subarray(start ?? 0, end));
     }
-    const { bytes } = await raw(position, Math.min(limit - 1, position + readAheadBytes - 1), prefix, cursor);
+    const { bytes } = await raw(position, Math.min(limit - 1, position + readAheadBytes - 1), prefix, cursor, { serverOnly });
     return byteWindow(position, bytes);
   }
 
