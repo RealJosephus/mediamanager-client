@@ -1,8 +1,66 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
+import lyricLabels from '../../packages/plugins/lyric-labels.mjs';
+
+export async function verifyLyricGrant(t, { plugin, address, provision, account, runtime }) {
+  const username = 'Lyric editor', password = randomUUID();
+  const user = await (await provision('/Users/New', { Name: username, Password: password })).json();
+  const grant = enabled => provision('/Users/' + user.Id + '/Policy', { ...user.Policy, IsAdministrator: false,
+    EnableAllFolders: true, EnableSubtitleManagement: false, EnableLyricManagement: enabled });
+  const writes = [], privileged = [];
+  const context = {
+    deviceId: randomUUID(), appVersion: '1', locale: 'zh-CN',
+    storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'lyric-access'),
+    async fetch(input, init) {
+      const path = new URL(input).pathname;
+      if (path.endsWith('/MetadataEditor') || path.startsWith('/System/Configuration')) privileged.push(path);
+      if (path.endsWith('/Lyrics') && ['POST', 'DELETE'].includes(init?.method)) writes.push(init.method);
+      return fetch(input, init);
+    },
+  };
+  await grant(true);
+  await plugin.connectSource({ address, username, password }, context);
+  const session = await plugin.restoreSource(context);
+  t.after(() => session.signOut());
+  assert.equal(session.loadAdminState, undefined);
+  assert.equal(session.saveAdminState, undefined);
+  async function song() {
+    await session.presentation({ television: false, locale: 'zh-CN' });
+    const track = (await session.browseTracks('', 0)).entries.find(row => row.title === 'Clock change');
+    assert.ok(track);
+    return track;
+  }
+  const track = await song(), page = track.metadataPage;
+  assert.equal(page, 'metadata:lyrics:' + track.id);
+  assert.equal(track.metadataPageLabel, lyricLabels['Manage lyrics'][1]);
+  const open = () => session.loadItemAdminState(page, 'form', 'zh-CN');
+  await assert.rejects(session.loadItemAdminState('metadata:' + track.id), /forbidden/);
+  await assert.rejects(session.loadItemAdminState('metadata:subtitles:' + track.id), /forbidden/);
+  const first = await open();
+  assert.ok(validateUiSchema(first.schema).valid);
+  const upload = { uploadLyrics: 'lrc:' + Buffer.from('[00:01.00]First crossing\n').toString('base64') };
+  await session.performAdminAction('uploadLyrics', upload, first.baselineSnapshot);
+  await runtime.metadata.drain();
+  assert.equal((await account.lyrics(track.id))[0]?.text, 'First crossing');
+  const saved = await open();
+  await grant(false);
+  await assert.rejects(session.performAdminAction('deleteLyrics', {}, saved.baselineSnapshot), /forbidden/);
+  await assert.rejects(open(), /forbidden/);
+  assert.equal((await song()).metadataPage, undefined);
+  assert.deepEqual(writes, ['POST']);
+  await grant(true);
+  assert.equal((await song()).metadataPage, page);
+  await session.performAdminAction('deleteLyrics', {}, (await open()).baselineSnapshot);
+  await runtime.metadata.drain();
+  assert.deepEqual(await account.lyrics(track.id), []);
+  await grant(false);
+  assert.deepEqual(writes, ['POST', 'DELETE']);
+  assert.deepEqual(privileged, []);
+}
 
 async function installLyrics(t, { runtime, root }) {
   const name = 'concert-lyrics', directory = join(root, name);

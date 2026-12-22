@@ -2,7 +2,7 @@
 
 import { attachmentBytes, fileAttachment } from '../plugin-sdk/src/file-data.ts';
 import { action } from './media-browser-controls.mjs';
-import { metadataPage, validMetadataId } from './metadata-page.mjs';
+import { lyricPage, lyricPrefix as prefix, validMetadataId } from './metadata-page.mjs';
 import { records } from './metadata-values.mjs';
 import { key, record } from './presentation-cards.mjs';
 
@@ -16,10 +16,7 @@ import { key, record } from './presentation-cards.mjs';
 /** @typedef {{id: string, label: string, document: Row, identity: string}} Candidate */
 /** @typedef {{version: string, page: string, start: number, results?: Candidate[], selected?: Candidate}} Cursor */
 
-const prefix = 'metadata:lyrics:', formats = ['lrc', 'elrc', 'txt'];
-
-/** @param {Row} item */
-const audio = item => (item.Type === 'Audio' || item.Type === 'AudioBook') && metadataPage(item) && !item.IsLiveStream;
+const formats = ['lrc', 'elrc', 'txt'];
 
 /** @param {unknown} ticks */
 function timestamp(ticks) {
@@ -53,9 +50,10 @@ function lyricText(row) {
   return [row.Text || '♪', ...words].join('\n');
 }
 
-/** @param {Translate} tr @param {Request} request @param {() => Promise<string>} authorize @param {Review} [reviewConfiguration] */
-export function lyricEditor(tr, request, authorize, reviewConfiguration) {
-  const maxBytes = reviewConfiguration ? 16 * 1024 * 1024 : undefined;
+/** @param {Translate} tr @param {Request} request @param {() => Promise<string>} authorize @param {Review} [reviewConfiguration]
+ * @param {boolean} [native] */
+export function lyricEditor(tr, request, authorize, reviewConfiguration, native = false) {
+  const maxBytes = reviewConfiguration || native ? 16 * 1024 * 1024 : undefined;
   /** @type {WeakMap<Values, Awaited<ReturnType<typeof open>>>} */
   const revisions = new WeakMap();
   /** @type {Cursor | undefined} */
@@ -63,7 +61,7 @@ export function lyricEditor(tr, request, authorize, reviewConfiguration) {
   /** @param {string} page */
   const owns = page => page.startsWith(prefix);
   /** @param {Row} item */
-  const links = item => audio(item) ? [{ value: prefix + item.Id, label: tr('Manage lyrics') }] : [];
+  const links = item => lyricPage(item) ? [{ value: prefix + item.Id, label: tr('Manage lyrics') }] : [];
 
   /** @param {string} id */
   async function inspect(id) {
@@ -71,7 +69,7 @@ export function lyricEditor(tr, request, authorize, reviewConfiguration) {
     const itemPath = 'Items/' + id, editor = itemPath + '/MetadataEditor';
     const review = await reviewConfiguration?.(editor);
     const item = record(await (await request('Users/' + user + '/' + itemPath)).json());
-    if (key(item.Id) !== key(id) || !audio(item)) throw new Error('configuration-changed');
+    if (key(item.Id) !== key(id) || !lyricPage(item)) throw new Error('configuration-changed');
     const local = 'Audio/' + id + '/Lyrics', remote = 'Audio/' + id + '/RemoteSearch/Lyrics';
     let current;
     try { current = document(await (await request(local)).json()); }

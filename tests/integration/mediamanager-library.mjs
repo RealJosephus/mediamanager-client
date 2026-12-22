@@ -20,7 +20,7 @@ import { verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './m
 import { verifyVersions } from './video-versions.mjs';
 import { verifyAccountCopy } from './account-copy.mjs';
 import { verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
-import { verifyLyrics } from './lyrics.mjs';
+import { verifyLyricGrant, verifyLyrics } from './lyrics.mjs';
 import { verifyArtwork } from './artwork.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
@@ -1408,6 +1408,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         scenario.after(() => emby.signOut());
         await verifyLyrics(scenario, manager, { runtime, root, emby });
       });
+      await child.test('a lyric editor loses and regains access in the same restored account', scenario =>
+        verifyLyricGrant(scenario, { plugin: { connectSource, restoreSource }, address, provision, account: manager, runtime }));
       await child.test('group and separate indexed films with a validator for each selected item', scenario =>
         verifyVersions(scenario, manager, movie.id, mkvTitle, async id => {
           const response = await fetch(address + '/Users/' + user.Id + '/Items/' + id, {

@@ -1,7 +1,6 @@
 // @ts-check
 import { bodyType } from '../artwork-data.mjs';
-import { itemEditor } from '../metadata-page.mjs';
-import { adminOperations, connectAdminKey, subtitleOperations } from '../media-browser-admin.mjs';
+import { adminOperations, connectAdminKey, sidecarOperations } from '../media-browser-admin.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { subtitleTracks, videoLibrary } from '../video-library.mjs';
@@ -225,7 +224,7 @@ function readTrickplay(data, itemId, version, root, token) {
     intervalSeconds: interval / 1000, frameCount: count };
 }
 
-/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, ServerId?: string, Policy?: { IsAdministrator?: boolean, EnableSubtitleManagement?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableAudioPlaybackTranscoding?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnablePlaybackRemuxing?: boolean, EnableMediaPlayback?: boolean } }, SessionInfo?: { ServerId?: string }, ServerId?: string }} CatalogLogin */
+/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, ServerId?: string, Policy?: { IsAdministrator?: boolean, EnableSubtitleManagement?: boolean, EnableLyricManagement?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableAudioPlaybackTranscoding?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnablePlaybackRemuxing?: boolean, EnableMediaPlayback?: boolean } }, SessionInfo?: { ServerId?: string }, ServerId?: string }} CatalogLogin */
 
 
 /**
@@ -305,7 +304,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
   };
   const admin = policy?.IsAdministrator === true
     ? adminOperations(authorized, root, { currentUser: userId, deviceId, metadataFormat: 'item' })
-    : policy?.EnableSubtitleManagement === true ? subtitleOperations(authorized, root, userId) : undefined;
+    : policy?.EnableSubtitleManagement === true || policy?.EnableLyricManagement === true ? sidecarOperations(authorized, root, userId) : undefined;
   const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
   const liveTv = liveTelevision({ request, userId: login.User.Id, token: () => token,
     resolveUrl: path => resolveServerUrl(path, root),
@@ -537,7 +536,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
       url.search = new URLSearchParams({ tag: item.ImageTags.Primary, maxWidth: '400', ApiKey: token }).toString();
       posterUrl = url.href;
     }
-    return { id: item.Id, title: item.Name, posterUrl, ...itemEditor(item, policy ?? {}, false) };
+    return { id: item.Id, title: item.Name, posterUrl, ...videos.editEntry(item) };
   }
 
   /** @param {string} search @param {number} offset @param {MusicFilter} filter */
@@ -545,7 +544,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     const { rows, next } = await musicPage(audiobook ? 'AudioBook' : 'Audio', search, offset, filter);
     return { next, entries: rows.map(item => ({
       id: item.Id, title: item.Name, albumId: item.AlbumId ?? filter.albumId, albumTitle: item.Album,
-      ...itemEditor(item, policy ?? {}, false),
+      ...videos.editEntry(item),
       ...(audiobook ? { isAudiobook: true, posterUrl: musicCard(item).posterUrl, chapters: extractChapters(item.Chapters, seconds(item.RunTimeTicks)) } : {}),
       ...(Number.isFinite(item.NormalizationGain) ? { replayGainDb: item.NormalizationGain }
         : Number.isFinite(item.AlbumNormalizationGain) ? { replayGainDb: item.AlbumNormalizationGain } : {}),
@@ -640,7 +639,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
   }
 
   const videos = videoLibrary({ request, collectionWrites, playlistRules, deviceStorage: proxyStorage, userId: String(login.User.Id), root, providerIds: extractProviderIds,
-      variant: false, native: false, token: () => token,
+      variant: false, native: false, token: () => token, loginPolicy: policy,
     isId: id => guid.test(id), isSourceId: validSourceId, preferItemSource: true, chapters: extractChapters, spatial: videoMetadata,
     segments: readMediaSegments, preview: readTrickplay });
   return {
@@ -652,6 +651,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
       address,
       login: { AccessToken: token, ServerId: serverId, User: { Id: login.User.Id, Name: login.User.Name ?? username,
           Policy: { IsAdministrator: policy?.IsAdministrator, EnableSubtitleManagement: policy?.EnableSubtitleManagement,
+            EnableLyricManagement: policy?.EnableLyricManagement,
             EnableLiveTvAccess: policy?.EnableLiveTvAccess,
             EnableLiveTvManagement: policy?.EnableLiveTvManagement, SyncPlayAccess: policy?.SyncPlayAccess ?? 'None',
             EnableMediaPlayback: policy?.EnableMediaPlayback,

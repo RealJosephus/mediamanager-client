@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
-import { adminOperations, subtitleOperations } from '../../packages/plugins/media-browser-admin.mjs';
+import { adminOperations, sidecarOperations } from '../../packages/plugins/media-browser-admin.mjs';
 import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
 
 const user = '1'.repeat(32), id = '2'.repeat(32), other = '9'.repeat(32);
@@ -71,7 +71,7 @@ test('uploads are scoped to one reviewed video and one confirmed file', async ()
 test('a subtitle-only grant permits downloads while isolating the settings root, unrelated items and removal', async () => {
   const account = { Id: user, Policy: { EnableSubtitleManagement: true, IsAdministrator: false, IsDisabled: false } };
   const writes: string[] = [];
-  const editor = subtitleOperations(async (path, init) => {
+  const editor = sidecarOperations(async (path, init) => {
     if (path === 'Users/' + user) return Response.json(account);
     if (path === item) return Response.json({ Name: 'Film', Type: 'Movie', Id: id,
       MediaStreams: [{ Type: 'Subtitle', Index: 3, IsExternal: true }] });
@@ -84,7 +84,7 @@ test('a subtitle-only grant permits downloads while isolating the settings root,
     throw new Error('Unexpected route ' + path);
   }, 'https://library.invalid', user);
   const open = () => editor.loadItemAdminState(page);
-  for (const target of ['', 'users', 'metadata:' + id, 'metadata:images:' + id, page + '/other']) {
+  for (const target of ['', 'users', 'metadata:' + id, 'metadata:images:' + id, 'metadata:lyrics:' + id, page + '/other']) {
     await assert.rejects(editor.loadItemAdminState(target), /forbidden/);
   }
   const first = await open();

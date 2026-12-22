@@ -13,7 +13,7 @@ import { taskSchedule } from './media-browser-schedules.mjs';
 import { libraryAdmin } from './media-browser-libraries.mjs';
 import { metadataEditor } from './media-browser-metadata.mjs';
 import { accountCopy } from './account-copy.mjs';
-import { subtitlePrefix } from './metadata-page.mjs';
+import { lyricPrefix, subtitlePrefix } from './metadata-page.mjs';
 import { liveSourceAdmin } from './media-browser-live.mjs';
 import { packageAdmin } from './media-browser-packages.mjs';
 import { backupAdmin } from './media-browser-backups.mjs';
@@ -298,7 +298,7 @@ function taskLabel(key) {
 /** @param {AdminRequest} request @param {string} root
  * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, copyAccounts?: boolean, reviewConfiguration?: ReviewConfiguration,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, labels?: Record<string, readonly string[]>,
- *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>, subtitleOnly?: boolean }
+ *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>, sidecarsOnly?: boolean, selfPolicy?: boolean }
  *   & Parameters<typeof backupAdmin>[2] & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
  *   & Parameters<typeof logAdmin>[2] & Parameters<typeof taskSchedule>[2] & Parameters<typeof liveSourceAdmin>[2]} [options] */
 export function adminOperations(request, root, options = {}) {
@@ -766,18 +766,20 @@ export function adminOperations(request, root, options = {}) {
   };
 }
 
-/** Keep server settings, editing and deletion out of the item-only session.
- * @param {AdminRequest} request @param {string} root @param {string} currentUser
+/** Route only sidecar pages. Each editor verifies its own grant on every use.
+ * @param {AdminRequest} request @param {string} root @param {string} currentUser @param {boolean} [selfPolicy]
  * @returns {Required<Pick<import('../plugin-sdk/src/index.ts').SourceSession, 'loadItemAdminState' | 'performAdminAction'>>} */
-export function subtitleOperations(request, root, currentUser) {
-  const editor = adminOperations(request, root, { currentUser, metadataFormat: 'item', subtitleOnly: true });
+export function sidecarOperations(request, root, currentUser, selfPolicy = false) {
+  const editor = adminOperations(request, root, { currentUser, metadataFormat: 'item', sidecarsOnly: true, selfPolicy });
+  /** @param {unknown} page */
+  const supported = page => typeof page === 'string' && (page.startsWith(subtitlePrefix) || page.startsWith(lyricPrefix));
   return {
     async loadItemAdminState(page, presentation, locale, formats) {
-      if (typeof page !== 'string' || !page.startsWith(subtitlePrefix)) throw new Error('forbidden');
+      if (!supported(page)) throw new Error('forbidden');
       return editor.loadAdminState(page, presentation, locale, formats);
     },
     async performAdminAction(action, values, baseline, operation) {
-      if (typeof baseline?.page !== 'string' || !baseline.page.startsWith(subtitlePrefix)) throw new Error('forbidden');
+      if (!supported(baseline?.page)) throw new Error('forbidden');
       return editor.performAdminAction(action, values, baseline, operation);
     },
   };

@@ -1,11 +1,56 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
-import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
+import { adminOperations, sidecarOperations } from '../../packages/plugins/media-browser-admin.mjs';
+import { itemEditor } from '../../packages/plugins/metadata-page.mjs';
+import lyricLabels from '../../packages/plugins/lyric-labels.mjs';
 import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
 
 const user = '1'.repeat(32), id = '2'.repeat(32);
 const page = 'metadata:lyrics:' + id, local = 'Audio/' + id + '/Lyrics', remote = 'Audio/' + id + '/RemoteSearch/Lyrics';
+
+test('a lyric grant is specific to the signed-in user and audio sidecars', async () => {
+  for (const self of [true, false]) {
+    const policy = { IsAdministrator: false, EnableLyricManagement: true, EnableSubtitleManagement: false };
+    const track = { Id: id, Type: 'Audio', Name: 'Arrival' };
+    const writes: string[] = [];
+    let active = user;
+    const session = sidecarOperations(async (path, init) => {
+      if (path === (self ? 'Users/Me' : 'Users/' + user)) return Response.json({ Id: active, Policy: policy });
+      if (path === 'Users/' + user + '/Items/' + id) return Response.json(track);
+      if (path === local && !init?.method) return Response.json({ Lyrics: [{ Text: 'Above the hills' }] });
+      if (path === local && init?.method === 'DELETE') {
+        writes.push(path);
+        return new Response(null, { status: 204 });
+      }
+      throw new Error('Unexpected request ' + path);
+    }, 'https://library.invalid', user, self);
+    assert.deepEqual(itemEditor(track, policy, false, 'zh-CN'), { metadataPage: page, metadataPageLabel: lyricLabels['Manage lyrics']![1] });
+    assert.deepEqual(itemEditor(track, policy, true), {});
+    assert.deepEqual(itemEditor({ ...track, Type: 'MusicAlbum' }, policy, false), {});
+    assert.deepEqual(itemEditor({ ...track, Type: 'Movie' }, policy, false), {});
+    const open = () => session.loadItemAdminState(page);
+    for (const invalid of ['users', 'metadata:' + id, 'metadata:subtitles:' + id, 'metadata:images:' + id]) {
+      await assert.rejects(session.loadItemAdminState(invalid), /forbidden/);
+    }
+    const state = await open();
+    assert.ok(validateUiSchema(state.schema).valid);
+    const upload = state.schema.sections[0]!.fields.find(field => field.id === 'uploadLyrics');
+    assert.ok(upload);
+    assert.equal(upload.maxBytes, self ? 16 * 1024 * 1024 : undefined);
+    const remove = () => session.performAdminAction('deleteLyrics', {}, state.baselineSnapshot);
+    active = id;
+    await assert.rejects(remove(), /forbidden/);
+    active = user;
+    policy.EnableLyricManagement = false;
+    await assert.rejects(remove(), /forbidden/);
+    assert.deepEqual(itemEditor(track, policy, false), {});
+    assert.equal(writes.length, 0);
+    policy.EnableLyricManagement = true;
+    await session.performAdminAction('deleteLyrics', {}, (await open()).baselineSnapshot);
+    assert.deepEqual(writes, [local]);
+  }
+});
 
 function setup(manager: boolean) {
   const account = { Id: user, Policy: { IsAdministrator: true } };

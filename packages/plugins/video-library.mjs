@@ -105,6 +105,7 @@ export function insertSpecials(episodes, specials, season) {
 /**
  * Keep the selected account's presentation and the old library entry points on one mapping path.
  * @param {Parameters<typeof presentationMethods>[0] & {
+ *   loginPolicy?: Row;
  *   token(): string;
  *   isId(id: string): boolean;
  *   isSourceId?(id: string): boolean;
@@ -413,8 +414,10 @@ export function videoLibrary(options) {
     if (kind === 'parts' && (entries.length !== data.length || !entries.length)) throw new Error('parts-incomplete');
     return { entries, next: null, total: entries.length };
   }
-  const photos = photoLibrary({ ...options, get, items, editor: row => itemEditor(row, policy, !!variant, editorLocale) });
-  return { ...photos, presentation, browse, browseMovies, browseSeries, searchSyncItems, seriesSeasons, seasonEpisodes, nextUp, details, videoExtras };
+  /** @param {Row} row */
+  const editEntry = row => itemEditor(row, model ? policy : options.loginPolicy ?? {}, variant, editorLocale);
+  const photos = photoLibrary({ ...options, get, items, editor: editEntry });
+  return { ...photos, editEntry, presentation, browse, browseMovies, browseSeries, searchSyncItems, seriesSeasons, seasonEpisodes, nextUp, details, videoExtras };
 }
 
 /** @param {unknown} reason */

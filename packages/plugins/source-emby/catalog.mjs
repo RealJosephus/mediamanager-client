@@ -1,6 +1,5 @@
 // @ts-check
 import { bodyType } from '../artwork-data.mjs';
-import { itemEditor } from '../metadata-page.mjs';
 import { key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { atLeast } from '../presentation.mjs';
@@ -618,7 +617,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
       url.search = new URLSearchParams({ tag: item.ImageTags.Primary, maxWidth: '400', api_key: token }).toString();
       posterUrl = url.href;
     }
-    return { id: item.Id, title: item.Name, posterUrl, ...itemEditor(item, policy ?? {}, true) };
+    return { id: item.Id, title: item.Name, posterUrl, ...videos.editEntry(item) };
   }
 
   /** @param {string} search @param {number} offset @param {MusicFilter} filter */
@@ -626,7 +625,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     const { rows, next } = await musicPage(audiobook ? 'AudioBook' : 'Audio', search, offset, filter);
     return { next, entries: rows.map(item => ({
       id: item.Id, title: item.Name, albumId: item.AlbumId ?? filter.albumId, albumTitle: item.Album,
-      ...itemEditor(item, policy ?? {}, true),
+      ...videos.editEntry(item),
       ...(audiobook ? { isAudiobook: true, posterUrl: musicCard(item).posterUrl, chapters: extractChapters(item.Chapters, seconds(item.RunTimeTicks)) } : {}),
       ...(Number.isFinite(item.NormalizationGain) ? { replayGainDb: item.NormalizationGain }
         : Number.isFinite(item.AlbumNormalizationGain) ? { replayGainDb: item.AlbumNormalizationGain } : {}),
@@ -721,7 +720,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
   }
 
   const videos = videoLibrary({ request, userId: String(login.User.Id), root, providerIds: extractProviderIds,
-      variant: true, native: false, token: () => token,
+      variant: true, native: false, token: () => token, loginPolicy: policy,
     isId: isSafePathSegment, chapters: (entries, duration) => extractChapters(entries, duration, true), spatial: videoMetadata,
     segments: readMarkers, preview: readThumbnails });
   return {

@@ -37,13 +37,13 @@ function list(input) {
 /**
  * All provider DTOs, including policy, PIN and unknown preference fields, stay inside this instance.
  * @param {{request(path: string, options?: RequestInit): Promise<Response>; root: URL | string;
- *   deviceStorage?: import('../plugin-sdk/src/index.ts').ScopedStorage;
+ *   deviceStorage?: import('../plugin-sdk/src/index.ts').ScopedStorage; selfPolicy?: boolean;
  *   collectionWrites?: import('./playlists.mjs').CollectionWrites;
  *   playlistRules?: import('./playlists.mjs').PlaylistRules;
  *   onModel?(model: Presentation, config: Row, policy: Row, locale?: string): void; userId: string; variant: boolean; native: boolean; providerIds(raw: Row | undefined): Card['providerIds']}} input
  * @returns {Omit<Contract, 'hideFromResume'> & Partial<Pick<Contract, 'hideFromResume'>>}
  */
-export function presentationMethods({ request, userId, root, variant, native, providerIds, onModel, deviceStorage, collectionWrites, playlistRules }) {
+export function presentationMethods({ request, userId, root, variant, native, providerIds, onModel, deviceStorage, collectionWrites, playlistRules, selfPolicy }) {
   const accountPath = 'Users/' + encodeURIComponent(checkedId(userId));
   const homePath = accountPath + '/HomeSections';
   const displayPath = 'DisplayPreferences/usersettings?' + new URLSearchParams({ UserId: userId, Client: 'emby' });
@@ -66,7 +66,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   }
   /** @param {AbortSignal} [signal] */
   async function readAccount(signal) {
-    const user = record(await (await request(accountPath, { signal })).json());
+    const user = record(await (await request(selfPolicy ? 'Users/Me' : accountPath, { signal })).json());
     if (key(user.Id) !== key(userId)) throw new Error('unauthorized');
     return { config: record(user.Configuration), policy: record(user.Policy ?? {}) };
   }

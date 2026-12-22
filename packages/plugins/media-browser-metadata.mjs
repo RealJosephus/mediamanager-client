@@ -18,7 +18,7 @@ import { versionEditor } from './metadata-versions.mjs';
 /** @typedef {Record<string, any>} Row */
 
 /** @param {Translate} tr @param {Request} request
- * @param {{ currentUser?: string, metadataFormat?: 'item' | 'linked', reviewConfiguration?: Review, subtitleOnly?: boolean,
+ * @param {{ currentUser?: string, metadataFormat?: 'item' | 'linked', reviewConfiguration?: Review, sidecarsOnly?: boolean, selfPolicy?: boolean,
  *   metadataLockIds?: Readonly<Record<string, number>> }} options */
 export function metadataEditor(tr, request, options) {
   const { currentUser, metadataFormat, reviewConfiguration } = options;
@@ -29,21 +29,22 @@ export function metadataEditor(tr, request, options) {
 
   /** @param {string} path */
   const read = async path => record(await (await request(path)).json());
-  async function authorize(subtitleOnly = false) {
+  /** @param {'EnableSubtitleManagement' | 'EnableLyricManagement'} [permission] */
+  async function authorize(permission) {
     if (!validMetadataId(currentUser)) throw new Error('forbidden');
-    const account = await read('Users/' + currentUser);
+    const account = await read(options.selfPolicy ? 'Users/Me' : 'Users/' + currentUser);
     if (key(account.Id) !== key(currentUser) || account.Policy?.IsDisabled ||
-        !(account.Policy?.IsAdministrator === true || subtitleOnly && account.Policy?.EnableSubtitleManagement === true)) {
+        !(account.Policy?.IsAdministrator === true || options.sidecarsOnly && permission && account.Policy?.[permission] === true)) {
       throw new Error('forbidden');
     }
     return currentUser;
   }
 
   const images = imageEditor(tr, request, authorize, linked, reviewConfiguration);
-  const subtitles = subtitleEditor(tr, request, () => authorize(options.subtitleOnly), linked, reviewConfiguration, options.subtitleOnly);
-  const lyrics = linked || options.subtitleOnly ? undefined : lyricEditor(tr, request, authorize, reviewConfiguration);
-  const identify = options.subtitleOnly ? undefined : identificationEditor(tr, request, authorize, linked, reviewConfiguration);
-  const versions = options.subtitleOnly ? undefined : versionEditor(tr, request, authorize, linked, reviewConfiguration);
+  const subtitles = subtitleEditor(tr, request, () => authorize('EnableSubtitleManagement'), linked, reviewConfiguration, options.sidecarsOnly);
+  const lyrics = linked ? undefined : lyricEditor(tr, request, () => authorize('EnableLyricManagement'), reviewConfiguration, options.selfPolicy);
+  const identify = options.sidecarsOnly ? undefined : identificationEditor(tr, request, authorize, linked, reviewConfiguration);
+  const versions = options.sidecarsOnly ? undefined : versionEditor(tr, request, authorize, linked, reviewConfiguration);
   const editors = [images, subtitles, lyrics, identify, versions];
 
   /** @param {string} page */
