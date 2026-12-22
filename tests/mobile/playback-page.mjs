@@ -56,21 +56,50 @@ async function waitForOfflineWorker() {
   } finally { listeners.abort(); clearTimeout(timeout); }
 }
 
-async function immersiveFrame(session) {
+async function immersiveFrame(session, finishFirst) {
   const { video } = session;
-  const ended = video.ended;
-  let callback, timer;
-  // Subscribe before resizing. A slow simulator can reach the last frame of the short clip during the transition.
+  const listeners = new AbortController();
+  let callback, timer, replay;
   try {
-    return await new Promise((resolve, reject) => {
-      callback = video.requestVideoFrameCallback((_, frame) => resolve(frame));
+    // Let one clip finish naturally before resizing. On busy simulators the other clips
+    // may also reach the end while entering immersive mode.
+    if (finishFirst && !video.ended) {
+      await new Promise((resolve, reject) => {
+        video.addEventListener('ended', resolve, { once: true, signal: listeners.signal });
+        timer = setTimeout(() => reject(Error('The first clip did not finish')), 12000);
+      });
+      clearTimeout(timer);
+    }
+    const presented = await new Promise((resolve, reject) => {
+      function observe() {
+        callback = video.requestVideoFrameCallback((_, frame) => {
+          if (video.seeking || video.ended) { observe(); return; }
+          if (replay) replay.then(() => resolve(frame), reject);
+          else resolve(frame);
+        });
+      }
+      function restart() {
+        if (replay) return;
+        if (callback !== undefined) video.cancelVideoFrameCallback(callback);
+        video.currentTime = 0;
+        replay = video.play();
+        replay.catch(reject);
+        observe();
+      }
       timer = setTimeout(() => reject(Error('No immersive frame at ' + video.currentTime
         + 's (readyState=' + video.readyState + ', paused=' + video.paused + ', ended=' + video.ended + ')')), 12000);
-      video.loop = true;
+      video.addEventListener('ended', restart, { once: true, signal: listeners.signal });
       session.setImmersive(true);
-      if (ended) { video.currentTime = 0; video.play().catch(reject); }
+      if (video.ended || (video.duration > 0 && video.currentTime >= video.duration)) restart();
+      else observe();
     });
+    if (finishFirst) {
+      if (!replay || !(presented.mediaTime >= 0 && presented.mediaTime < video.duration)) throw Error('Missing replay frame');
+      result.replayed = { time: presented.mediaTime, duration: video.duration };
+    }
+    return presented;
   } finally {
+    listeners.abort();
     clearTimeout(timer);
     if (callback !== undefined) video.cancelVideoFrameCallback(callback);
   }
@@ -89,7 +118,7 @@ async function play() {
       contentType: 'video/mp4; codecs="avc1.42C00A"', hasAudio: false, metadata: { title: 'Mobile playback' } },
       openEngine: () => { throw Error('A direct source unexpectedly required a decoder'); } });
     try {
-      const presented = await immersiveFrame(session);
+      const presented = await immersiveFrame(session, i === 0);
       const bounds = container.getBoundingClientRect();
       if (presented.width !== 128 || presented.height !== 72 || !session.video.playsInline) throw Error('Missing inline video frame');
       if (Math.abs(bounds.width - visualViewport.width) > 2 || Math.abs(bounds.height - visualViewport.height) > 2) {

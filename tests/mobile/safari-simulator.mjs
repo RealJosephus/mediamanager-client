@@ -63,6 +63,7 @@ try {
         assert.ok(result);
         assert.deepEqual(result.errors, []);
         assert.equal(result.done, true); assert.equal(result.completed, 20); assert.equal(result.directHeaps, 0);
+        assert.ok(result.replayed.time >= 0 && result.replayed.time < result.replayed.duration);
         assert.equal(result.audioSession, 'playback'); assert.equal(result.mediaState, 'playing');
         assert.equal(result.workerState, 'activated', result.workerError);
         assert.ok(result.offlineIconBytes > 0);
