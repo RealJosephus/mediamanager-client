@@ -5,7 +5,7 @@ import { createRealtimeSockets } from '@mediamanager/app-state/realtime-sockets'
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage, i18n } from '@mediamanager/i18n';
-import { schemaText } from '@mediamanager/app-state/schema-fields';
+import { recordListSummary, schemaText } from '@mediamanager/app-state/schema-fields';
 import type { UiSchemaField } from '@mediamanager/plugin-sdk';
 import { useEffect, useState } from 'react';
 import { Text } from './LocalizedText';
@@ -54,6 +54,7 @@ export function LibraryAdmin({ hub, slot, close, insets }: {
   const review = schema?.sections.flatMap(group => admin.modified(group).map(field => ({ field, group }))) ?? [];
   const privateValue = (field: UiSchemaField, value: unknown) => {
     if (['secret', 'key-value-table', 'rule-io'].includes(field.kind)) return t('admin:private');
+    if (field.kind === 'record-list') return recordListSummary(field, value, schema, locale);
     if (typeof value === 'boolean') return t(value ? 'common:on' : 'common:off');
     if (field.options && (field.kind === 'select' || field.kind === 'multiselect')) {
       return field.options.filter(item => Array.isArray(value) ? value.includes(item.value) : value === item.value)

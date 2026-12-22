@@ -51,6 +51,7 @@
   "listedDirectory": "请选择列表中的目录。",
   "missingKey": "请为每个条目填写键。",
   "emptyTable": "请至少添加一个条目。",
+  "invalidRecords": "请检查每一项的字段。",
   "emptyRules": "请至少添加一条规则。",
   "uniquePath": "请为每条规则填写唯一的绝对路径前缀。",
   "missingRule": "请为每条规则选择值。",

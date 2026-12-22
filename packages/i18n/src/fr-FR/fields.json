@@ -51,6 +51,7 @@
   "listedDirectory": "Choisissez un dossier de la liste.",
   "missingKey": "Saisissez une clé pour chaque entrée.",
   "emptyTable": "Ajoutez au moins une entrée.",
+  "invalidRecords": "Vérifiez les champs de chaque entrée.",
   "emptyRules": "Ajoutez au moins une règle.",
   "uniquePath": "Saisissez un préfixe de chemin absolu unique pour chaque règle.",
   "missingRule": "Choisissez une valeur pour chaque règle.",

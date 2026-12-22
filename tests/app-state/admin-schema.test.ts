@@ -8,6 +8,33 @@ import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-
 import { adminActionMessage, applyLocaleEnvironment, i18n, serverSchemaText } from '../../packages/i18n/src/index.ts';
 import chinese from '../../packages/i18n/src/zh-CN/contracts.json' with { type: 'json' };
 
+test('ordered records preserve duplicates and validate every text cell and declared choice', () => {
+  const name = { id: 'name', label: 'Name', required: true };
+  const actor = { label: 'Actor', value: 'actor' };
+  const job = { id: 'job', label: 'Job', options: [actor, { label: 'Writer', value: 'writer' }] };
+  const field = { id: 'team', label: 'Team', kind: 'record-list' as const, columns: [name, job], required: true };
+  const schema: UiSchemaDocument = { version: 1, sections: [{ id: 'details', title: 'Details', fields: [field] }] };
+  const rows = [{ name: 'Taylor', job: 'writer' }, { name: 'Taylor', job: 'actor' }, { name: 'Taylor', job: 'writer' }];
+  assert.ok(validateUiSchema(schema).valid);
+  assert.deepEqual(defaultValuesForSchema(schema), { team: [] });
+  assert.equal(fieldValueIssue(field, []), 'emptyTable');
+  assert.equal(fieldValueIssue(field, [{ name: ' ', job: 'actor' }]), 'required');
+  assert.equal(fieldValueIssue(field, [{ name: 'Taylor', job: 'producer' }]), 'select');
+  assert.equal(fieldValueIssue({ ...field, columns: [name, { ...job, options: [actor,
+    { ...job.options[1]!, disabled: true }] }] }, rows), 'select');
+  for (const value of [{}, ['one'], new Array(1), [null], [{ name: 'Taylor' }],
+    [{ name: 7, job: 'writer' }], [...rows, { ...rows[0], unexpected: 'x' }]]) {
+    assert.equal(fieldValueIssue(field, value), 'invalidRecords');
+    assert.deepEqual(restoreSchemaValues(schema, { team: value }), { team: [] });
+  }
+  assert.deepEqual(pluginInputValues(schema, { team: rows }), { team: rows });
+  assert.deepEqual(restoreSchemaValues(schema, { team: rows }), { team: rows });
+  for (const columns of [undefined, [], [name, name], [null], [{ ...name, label: '' }],
+    [{ ...job, options: [] }], [{ ...job, options: [actor, actor] }], [{ ...job, options: [{ ...actor, disabled: true }] }]]) {
+    assert.equal(validateUiSchema({ version: 1, sections: [{ ...schema.sections[0], fields: [{ ...field, columns }] }] }).valid, false);
+  }
+});
+
 test('server vocabulary is opt-in and survives task detail, account selection and policy writes', async t => {
   const connect: SourcePlugin['connect'] = connectSource;
   const id = 'a'.repeat(32), name = 'Clean Log Directory';

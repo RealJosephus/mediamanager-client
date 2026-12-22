@@ -9,6 +9,21 @@ function baseline(values: Record<string, unknown>, editableFields = Object.keys(
     values, editableFields, baselineSnapshot: {} };
 }
 
+test('record drafts follow label translations but never switch column identities or permissions', () => {
+  const state = (id: string, label: string, disabled: boolean): SourceAdminState => ({
+    ...baseline({ locations: [] }),
+    schema: { version: 1, sections: [{ id: 'edit', title: 'Place', fields: [{
+      id: 'locations', kind: 'record-list', label, columns: [{ id, label, options: [{ value: 'west', label, disabled }] }],
+    }] }] },
+  });
+  const before = state('area', 'Region', false);
+  const draft = { locations: [{ area: 'west' }] };
+  assert.deepEqual(refreshDraft(before, draft, state('area', 'Territory', false)).values, draft);
+  for (const next of [state('code', 'Region', false), state('area', 'Region', true)]) {
+    assert.deepEqual(refreshDraft(before, draft, next), { values: { locations: [] }, pending: [], locked: ['locations'] });
+  }
+});
+
 test('retains user edits, adopts untouched server fields and never resubmits revoked fields', () => {
   const before = baseline({ a: 'one', b: 'two', c: 'three', d: 'four' });
   const latest = baseline({ a: 'server', b: 'new', c: 'read only', d: 'applied' }, ['a', 'b', 'd']);

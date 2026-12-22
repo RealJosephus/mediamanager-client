@@ -54,10 +54,11 @@ export type SourceDomainCapability =
 export type SourcePluginErrorCode = 'address' | 'unauthorized' | 'forbidden' | 'unsupported' | 'response' | 'request';
 
 /** Multi-choice values are option IDs, key-value tables are string maps and path rules preserve row order. */
-export type UiFieldValue = string | number | boolean | readonly string[] | Readonly<Record<string, string>> | readonly UiPathRule[];
+export type UiFieldValue = string | number | boolean | readonly string[] | Readonly<Record<string, string>> | readonly UiPathRule[]
+  | readonly Readonly<Record<string, string>>[];
 export type SourcePluginFieldValues = Readonly<Record<string, UiFieldValue | undefined>>;
 export { defaultValuesForSchema, restoreSchemaValues, isInputField, isUiFieldVisible, isUiFieldEnabled, schemaInputError, schemaInputIssue, pluginInputValues, fieldValueError, fieldValueIssue, type FieldValueIssue, validRuleText, httpOrigins,
-  isStringMap, isPathRuleList, ruleFileLimit } from './ui-values.ts';
+  isStringMap, isPathRuleList, isRecordList, ruleFileLimit } from './ui-values.ts';
 
 export interface SourceRequestInit extends RequestInit {
   timeoutMs?: number;
@@ -1498,6 +1499,7 @@ export type UiFieldKind =
   | 'select'
   | 'multiselect'
   | 'key-value-table'
+  | 'record-list'
   | 'path-rules'
   | 'directory-picker'
   | 'status-card'
@@ -1524,6 +1526,15 @@ export interface UiPathRule {
   value: string;
 }
 
+/** One string cell in an ordered record. Options restrict it to a single listed value. */
+export interface UiRecordColumn {
+  id: string;
+  label: string;
+  labelKey?: string;
+  required?: boolean;
+  options?: readonly UiSchemaOption[];
+}
+
 export interface UiSchemaField {
   id: string;
   kind: UiFieldKind;
@@ -1542,6 +1553,8 @@ export interface UiSchemaField {
   max?: number;
   step?: number;
   options?: readonly UiSchemaOption[];
+  /** Only record-list fields declare columns. Duplicates and row order are significant. */
+  columns?: readonly UiRecordColumn[];
   confirmMessage?: string;
   confirmMessageKey?: string;
   /** Expose a cancel command for this action while the provider is working. */
@@ -1633,7 +1646,7 @@ const VALID_SOURCE_CAPS = new Set<string>([
   'syncPlay', 'devicePlayback', 'profileLock', 'userState', 'crossSourceSyncHub', 'declarativeAdmin',
 ]);
 const VALID_UI_KINDS = new Set<string>([
-  'text', 'secret', 'number', 'switch', 'select', 'multiselect', 'key-value-table',
+  'text', 'secret', 'number', 'switch', 'select', 'multiselect', 'key-value-table', 'record-list',
   'path-rules', 'directory-picker', 'status-card', 'danger-action', 'rule-io', 'sandbox-html-link',
 ]);
 const PORTABLE_ENTRY_EXT = /\.(?:mjs|js)$/i;
@@ -1653,6 +1666,31 @@ function isSafeRelativePath(path: string): boolean {
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function validateOptions(field: Record<string, unknown>, errors: string[]) {
+  if (!Array.isArray(field.options) || ((field.kind === 'select' || field.kind === 'multiselect') && !field.options.length)) {
+    errors.push(`Field ${String(field.id)} requires non-empty options.`);
+  } else {
+    const optionValues = new Set<string>();
+    for (const rawOption of field.options) {
+      if (!isPlainRecord(rawOption) || typeof rawOption.value !== 'string'
+        || (!rawOption.value.trim() && !(rawOption.value === '' && field.kind === 'select' && field.required === false))
+        || (rawOption.disabled !== undefined && typeof rawOption.disabled !== 'boolean')
+        || typeof rawOption.label !== 'string' || !rawOption.label.trim()) {
+        errors.push(`Field ${String(field.id)} contains an invalid option entry.`);
+        continue;
+      }
+      if (rawOption.labelKey !== undefined && (typeof rawOption.labelKey !== 'string' || !rawOption.labelKey.trim())) {
+        errors.push(`Field ${String(field.id)} option ${rawOption.value} has an invalid labelKey.`);
+      }
+      if (optionValues.has(rawOption.value)) {
+        errors.push(`Field ${String(field.id)} contains duplicate option value: ${rawOption.value}`);
+      } else {
+        optionValues.add(rawOption.value);
+      }
+    }
+  }
 }
 
 export function validateUiSchema(input: unknown): { valid: true; schema: UiSchemaDocument } | { valid: false; errors: string[] } {
@@ -1693,29 +1731,31 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
           || Object.values(field.textParameters).some(value => typeof value !== 'string' && !Number.isFinite(value)))) {
           errors.push(`Field ${String(field.id)} has invalid translation parameters.`);
         }
-        if (field.kind === 'select' || field.kind === 'multiselect' || field.options !== undefined) {
-          if (!Array.isArray(field.options) || ((field.kind === 'select' || field.kind === 'multiselect') && !field.options.length)) {
-            errors.push(`Field ${String(field.id)} requires non-empty options.`);
+        if (field.kind === 'record-list') {
+          if (!Array.isArray(field.columns) || !field.columns.length || field.options !== undefined) {
+            errors.push(`Field ${String(field.id)} requires non-empty columns and per-column options.`);
           } else {
-            const optionValues = new Set<string>();
-            for (const rawOption of field.options) {
-              if (!isPlainRecord(rawOption) || typeof rawOption.value !== 'string'
-                || (!rawOption.value.trim() && !(rawOption.value === '' && field.kind === 'select' && field.required === false))
-                || (rawOption.disabled !== undefined && typeof rawOption.disabled !== 'boolean')
-                || typeof rawOption.label !== 'string' || !rawOption.label.trim()) {
-                errors.push(`Field ${String(field.id)} contains an invalid option entry.`);
+            const ids = new Set<string>();
+            for (const column of field.columns) {
+              if (!isPlainRecord(column) || typeof column.id !== 'string' || !column.id.trim() || ids.has(column.id)
+                || typeof column.label !== 'string' || !column.label.trim()
+                || column.labelKey !== undefined && (typeof column.labelKey !== 'string' || !column.labelKey.trim())
+                || column.required !== undefined && typeof column.required !== 'boolean') {
+                errors.push(`Field ${String(field.id)} contains an invalid or duplicate column.`);
                 continue;
               }
-              if (rawOption.labelKey !== undefined && (typeof rawOption.labelKey !== 'string' || !rawOption.labelKey.trim())) {
-                errors.push(`Field ${String(field.id)} option ${rawOption.value} has an invalid labelKey.`);
-              }
-              if (optionValues.has(rawOption.value)) {
-                errors.push(`Field ${String(field.id)} contains duplicate option value: ${rawOption.value}`);
-              } else {
-                optionValues.add(rawOption.value);
+              ids.add(column.id);
+              if (column.options !== undefined) {
+                validateOptions({ ...column, kind: 'select' }, errors);
+                if (Array.isArray(column.options) && !column.options.some(option => isPlainRecord(option) && !option.disabled)) {
+                  errors.push(`Column ${column.id} requires a selectable option.`);
+                }
               }
             }
           }
+        } else if (field.columns !== undefined) errors.push(`Unexpected columns for ${String(field.id)}.`);
+        if (field.kind === 'select' || field.kind === 'multiselect' || field.options !== undefined) {
+          validateOptions(field, errors);
         }
         if (field.format !== undefined && field.format !== 'url'
           && !(field.format === 'http-origins' && field.kind === 'text' && field.multiline === true)) {

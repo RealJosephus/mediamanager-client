@@ -1,6 +1,6 @@
 import { message as t, resolvedUiLocale, serverSchemaText } from '@mediamanager/i18n';
 import { fieldValueIssue, schemaInputIssue, type FieldValueIssue, type SourcePluginFieldValues, isInputField, isPathRuleList, isStringMap, isUiFieldEnabled, isUiFieldVisible, resolveSchemaText, validRuleText,
-  type UiFieldValue, type UiSchemaDocument, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
+  isRecordList, type UiFieldValue, type UiSchemaDocument, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 
 export function schemaText(schema: UiSchemaDocument | undefined, key: string | undefined, fallback: string,
@@ -78,6 +78,7 @@ export interface SchemaFieldsProps extends FieldActions {
 }
 
 interface FieldProps extends FieldActions {
+  schema: UiSchemaDocument; locale: string;
   controls: FieldControls; field: UiSchemaField; scope: string; value: unknown; disabled: boolean; issue?: string;
   label: string; description: string; confirmation: string; choices: readonly UiSchemaOption[]; set(value: UiFieldValue): void;
 }
@@ -111,6 +112,65 @@ function MapField({ controls: { Group, Input, Button, Notice, Dialog }, value, l
       }} />
       <Button label={t('fields:cancelEdit')} press={finish} />
     </Dialog>}
+  </Group>;
+}
+
+function recordCells(field: UiSchemaField, row: Readonly<Record<string, string>>, schema: UiSchemaDocument, locale: string) {
+  return field.columns!.map(column => {
+    const cell = row[column.id]!;
+    const option = column.options?.find(choice => choice.value === cell);
+    return option ? schemaText(schema, option.labelKey, option.label, locale) : cell;
+  }).filter(Boolean).join(' · ');
+}
+
+export function recordListSummary(field: UiSchemaField, value: unknown, schema: UiSchemaDocument | undefined, locale: string) {
+  if (!schema || !isRecordList(value, field.columns)) return t('fields:invalidRecords');
+  return value.map((row, index) => (index + 1) + '. ' + recordCells(field, row, schema, locale)).join('\n') || '—';
+}
+
+// Render one editable row at a time. A large cast should not mount hundreds
+// of native controls, and a duplicate name must keep its own position.
+function Records({ controls: { Group, Input, Button, Choices, Notice }, field, value, label, set, disabled, schema, locale }: FieldProps) {
+  const [cursor, select] = useState(0);
+  const rows = value ?? [], columns = field.columns;
+  if (!columns || !isRecordList(rows, columns)) return <Notice label={label} text={t('fields:invalidRecords')} error />;
+  const index = Math.min(cursor, rows.length - 1), row = rows[index];
+  const options = rows.map((item, i) => ({ value: String(i), label: (i + 1) + '. ' + recordCells(field, item, schema, locale) }));
+  const change = (key: string, value: string) => set(rows.map((item, i) => i === index ? { ...item, [key]: value } : item));
+  const move = (to: number) => {
+    if (!row || to < 0 || to >= rows.length) return;
+    const reordered = rows.slice();
+    reordered.splice(index, 1);
+    reordered.splice(to, 0, row);
+    set(reordered);
+    select(to);
+  };
+  return <Group label={label}>
+    {!!row && <>
+      <Choices label={label} choices={options} disabled={disabled} selected={[String(index)]} choose={next => select(Number(next))} />
+      {columns.map(column => {
+        const name = schemaText(schema, column.labelKey, column.label, locale);
+        const cell = row[column.id]!;
+        return column.options ? <Choices key={column.id} label={name} disabled={disabled} selected={[cell]}
+          choices={column.options.map(option => ({ ...option, label: schemaText(schema, option.labelKey, option.label, locale) }))}
+          choose={next => change(column.id, next)} /> :
+          <Input key={column.id} label={name} value={cell} disabled={disabled}
+            issue={column.required && !cell.trim() ? t('fields:required') : undefined} change={next => change(column.id, next)} />;
+      })}
+      {rows.length > 1 && <>
+        <Button label={t('library:moveUp')} disabled={disabled || index <= 0} press={() => move(index - 1)} />
+        <Button label={t('library:moveDown')} disabled={disabled || index === rows.length - 1} press={() => move(index + 1)} />
+      </>}
+      <Button label={t('fields:removeEntry', { key: String(index + 1) })} disabled={disabled} press={() => {
+        set(rows.filter((_, i) => i !== index));
+        select(Math.max(0, Math.min(index, rows.length - 2)));
+      }} />
+    </>}
+    <Button label={t('fields:addEntry') + ' · ' + label} disabled={disabled} press={() => {
+      const blank = Object.fromEntries(columns.map(column => [column.id, column.options?.find(option => !option.disabled)?.value ?? '']));
+      set([...rows, blank]);
+      select(rows.length);
+    }} />
   </Group>;
 }
 
@@ -228,6 +288,7 @@ function SchemaField(props: FieldProps) {
       return <Choices label={label} choices={choices} disabled={disabled} selected={selected} multiple choose={set} />;
     }
     case 'key-value-table': return <MapField {...props} />;
+    case 'record-list': return <Records {...props} />;
     case 'path-rules': return <PathRules {...props} />;
     case 'directory-picker': return <DirectoryField {...props} />;
     case 'rule-io': return <RuleEditor {...props} />;
@@ -273,7 +334,8 @@ export function SchemaFields({ controls, schema, sectionId, locale, scope, busy,
         const submitted = validation?.issue?.id === field.id ? validation.issue.message : undefined;
         const input = field.kind === 'text' || field.kind === 'secret' || field.kind === 'number';
         return <Group key={field.id}>
-          <SchemaField {...actions} controls={controls} field={field} value={value} scope={scope} label={label} description={description} issue={submitted}
+          <SchemaField {...actions} controls={controls} schema={schema} locale={locale}
+            field={field} value={value} scope={scope} label={label} description={description} issue={submitted}
             confirmation={text(field.confirmMessageKey, field.confirmMessage ?? label, field.textParameters)} disabled={disabled}
             choices={(field.options ?? []).map(option => ({ ...option, label: text(option.labelKey, option.label) }))}
             set={next => { if (!disabled) change(field.id, next); }} />

@@ -51,6 +51,7 @@
   "listedDirectory": "Wähle ein Verzeichnis aus der Liste.",
   "missingKey": "Gib für jeden Eintrag einen Schlüssel ein.",
   "emptyTable": "Füge mindestens einen Eintrag hinzu.",
+  "invalidRecords": "Prüfe die Felder jedes Eintrags.",
   "emptyRules": "Füge mindestens eine Regel hinzu.",
   "uniquePath": "Gib für jede Regel ein eindeutiges absolutes Pfadpräfix ein.",
   "missingRule": "Wähle für jede Regel einen Wert.",

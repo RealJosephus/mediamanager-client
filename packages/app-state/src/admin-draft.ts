@@ -40,11 +40,19 @@ function rebaseDocument(before: unknown, draft: unknown, latest: unknown) {
   return JSON.stringify(Object.fromEntries(merged));
 }
 
+function draftFieldTypes(state: Baseline) {
+  return new Map(state.schema.sections.flatMap(section => section.fields.map(field => {
+    const type = field.kind === 'record-list' ? JSON.stringify([field.kind, field.columns?.map(column => [
+      column.id, !!column.required, column.options?.map(option => [option.value, !!option.disabled]),
+    ])]) : field.kind;
+    return [field.id, type] as const;
+  })));
+}
+
 export function refreshDraft(before: Baseline, draft: Values, latest: Baseline, saved: Values = {}) {
   const values = { ...latest.values };
   const pending: string[] = [], locked: string[] = [];
-  const previous = new Map(before.schema.sections.flatMap(section => section.fields.map(field => [field.id, field.kind] as const)));
-  const fields = new Map(latest.schema.sections.flatMap(section => section.fields.map(field => [field.id, field.kind] as const)));
+  const previous = draftFieldTypes(before), fields = draftFieldTypes(latest);
   const actions = new Map(Object.entries(latest.actionDraftKeys ?? {}).map(([id, key]) => [key, id]));
   for (const [id, key] of Object.entries(before.actionDraftKeys ?? {})) {
     if (Object.hasOwn(saved, id) || !different(before.values[id], draft[id])) continue;

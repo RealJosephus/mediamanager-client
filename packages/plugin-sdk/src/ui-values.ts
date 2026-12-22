@@ -31,7 +31,7 @@ export function isUiFieldEnabled(field: UiSchemaField, values: Readonly<Record<s
 export function isInputField(field: UiSchemaField) {
   switch (field.kind) {
     case 'text': case 'secret': case 'number': case 'switch': case 'select': case 'multiselect':
-    case 'key-value-table': case 'path-rules': case 'directory-picker': case 'rule-io': return true;
+    case 'key-value-table': case 'record-list': case 'path-rules': case 'directory-picker': case 'rule-io': return true;
     default: return false;
   }
 }
@@ -43,6 +43,13 @@ export function isStringMap(value: unknown): value is Record<string, string> {
 
 export function isPathRuleList(value: unknown): value is UiPathRule[] {
   return Array.isArray(value) && value.every(row => row && typeof row.path === 'string' && typeof row.value === 'string');
+}
+
+export function isRecordList(value: unknown, columns: UiSchemaField['columns']): value is Record<string, string>[] {
+  if (!columns?.length || !Array.isArray(value)) return false;
+  for (const row of value) if (!isStringMap(row) || Object.keys(row).length !== columns.length
+    || !columns.every(column => Object.hasOwn(row, column.id) && typeof row[column.id] === 'string')) return false;
+  return true;
 }
 
 export function validRuleText(text: string, format: UiSchemaField['ruleFormat']) {
@@ -66,6 +73,7 @@ const validationMessages = {
   listedDirectory: 'Choose a listed directory.',
   missingKey: 'Enter a key for every entry.',
   emptyTable: 'Add at least one entry.',
+  invalidRecords: 'Check the fields in each entry.',
   invalidPaths: 'Invalid path rules.',
   emptyRules: 'Add at least one rule.',
   uniquePath: 'Enter a unique absolute path prefix for every rule.',
@@ -143,6 +151,16 @@ export function fieldValueIssue(field: UiSchemaField, value: unknown): FieldValu
       if (!isStringMap(value) || Object.keys(value).some(key => !key.trim())) return 'missingKey';
       if (field.required && !Object.keys(value).length) return 'emptyTable';
       break;
+    case 'record-list': {
+      if (!isRecordList(value, field.columns)) return 'invalidRecords';
+      if (field.required && !value.length) return 'emptyTable';
+      for (const row of value) for (const column of field.columns!) {
+        const cell = row[column.id]!;
+        if (column.required && !cell.trim()) return 'required';
+        if (column.options && !column.options.some(option => option.value === cell && !option.disabled)) return 'select';
+      }
+      break;
+    }
     case 'path-rules': {
       if (!isPathRuleList(value)) return 'invalidPaths';
       if (field.required && !value.length) return 'emptyRules';
@@ -173,7 +191,7 @@ export function defaultValuesForSchema(schema?: UiSchemaDocument): Record<string
       switch (field.kind) {
         case 'switch': value = false; break;
         case 'select': value = field.options?.[0]?.value ?? ''; break;
-        case 'multiselect': case 'path-rules': value = []; break;
+        case 'multiselect': case 'path-rules': case 'record-list': value = []; break;
         case 'key-value-table': value = {}; break;
         default: value = '';
       }

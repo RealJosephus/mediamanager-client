@@ -51,6 +51,7 @@
   "listedDirectory": "Choose a listed directory.",
   "missingKey": "Enter a key for every entry.",
   "emptyTable": "Add at least one entry.",
+  "invalidRecords": "Check the fields in each entry.",
   "emptyRules": "Add at least one rule.",
   "uniquePath": "Enter a unique absolute path prefix for every rule.",
   "missingRule": "Choose a value for every rule.",

@@ -51,6 +51,7 @@
   "listedDirectory": "Elige un directorio de la lista.",
   "missingKey": "Introduce una clave para cada entrada.",
   "emptyTable": "Añade al menos una entrada.",
+  "invalidRecords": "Revisa los campos de cada entrada.",
   "emptyRules": "Añade al menos una regla.",
   "uniquePath": "Introduce un prefijo de ruta absoluta único para cada regla.",
   "missingRule": "Elige un valor para cada regla.",

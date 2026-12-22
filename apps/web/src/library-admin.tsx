@@ -2,7 +2,7 @@ import { useWindowAppearance } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { Confirmation, Modal } from './modal';
 import { adminErrorKey, useLibraryAdmin, useAdminExit } from '@mediamanager/app-state/admin';
-import { schemaText } from '@mediamanager/app-state/schema-fields';
+import { recordListSummary, schemaText } from '@mediamanager/app-state/schema-fields';
 import type { SourceAdminFormats, UiSchemaField } from '@mediamanager/plugin-sdk';
 import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage } from '@mediamanager/i18n';
@@ -63,6 +63,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, close }: 
   const document = admin.view?.document;
   const summary = (field: UiSchemaField, value: unknown) => {
     if (document || field.kind === 'secret' || field.kind === 'rule-io' || field.kind === 'key-value-table') return t('admin:private');
+    if (field.kind === 'record-list') return recordListSummary(field, value, schema, locale);
     if (typeof value === 'boolean') return t(value ? 'common:on' : 'common:off');
     if (field.options && (field.kind === 'select' || field.kind === 'multiselect')) return field.options.filter(item => Array.isArray(value) ? value.includes(item.value) : value === item.value)
       .map(item => schemaText(schema, item.labelKey, item.label, locale)).join(', ') || '—';
