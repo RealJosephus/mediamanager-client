@@ -43,8 +43,16 @@ final class QuestWebDisplay implements QuestStreamLease.Viewport {
     private int index;
     private float oldX, oldY, alpha;
     private volatile boolean closed;
-    private volatile Bundle state = new Bundle();
-    private volatile long lastUpdate;
+    private static final class Sample {
+        final int generation;
+        final Bundle values;
+        final long updated = SystemClock.elapsedRealtime();
+        Sample(int generation, Bundle values) { this.generation = generation; this.values = values; }
+    }
+
+    // Atomically publish the clock, caption and identity of the attached
+    // display. A detached compositor has no readable or controllable player.
+    private volatile Sample current;
     private int revision;
 
     QuestWebDisplay(Activity host, WebView view, JSONObject args, Runnable onReturn) throws Exception {
@@ -108,8 +116,8 @@ final class QuestWebDisplay implements QuestStreamLease.Viewport {
         window.show();
         window.getWindow().setLayout(-1, -1);
         view.onResume();
-        lastUpdate = SystemClock.elapsedRealtime();
         int generation = ++revision;
+        current = new Sample(generation, new Bundle());
         view.postOnAnimation(() -> evaluate(generation, "'enter',subtitles:" + subtitles));
     }
 
@@ -132,7 +140,7 @@ final class QuestWebDisplay implements QuestStreamLease.Viewport {
                 sample.putBoolean("seekable", json.getBoolean("seekable"));
                 String caption = json.optString("caption", "");
                 if (subtitles && caption.length() <= 4096) sample.putString("caption", caption);
-                state = sample;
+                current = new Sample(generation, sample);
                 if (curtain != null && operation.startsWith("'enter'")) {
                     view.postVisualStateCallback(generation, new WebView.VisualStateCallback() {
                         @Override public void onComplete(long id) {
@@ -143,7 +151,6 @@ final class QuestWebDisplay implements QuestStreamLease.Viewport {
                         }
                     });
                 }
-                lastUpdate = SystemClock.elapsedRealtime();
             } catch (Exception failure) {
                 close(true);
                 return;
@@ -156,6 +163,7 @@ final class QuestWebDisplay implements QuestStreamLease.Viewport {
     }
 
     private void disconnect(boolean restore) {
+        current = null;
         ++revision;
         curtain = null;
         commands.clear();
@@ -200,17 +208,26 @@ final class QuestWebDisplay implements QuestStreamLease.Viewport {
                 }
             });
             ui.post(transition);
-            try { return transition.get(5, TimeUnit.SECONDS) ? state : null; }
+            try { return transition.get(5, TimeUnit.SECONDS) ? new Bundle() : null; }
             catch (Exception timeout) { ui.post(() -> close(true)); return null; }
         }
-        if (SystemClock.elapsedRealtime() - lastUpdate > 5000) { ui.post(() -> close(true)); return null; }
+        Sample sample = current;
+        if (sample == null) return null;
+        if (SystemClock.elapsedRealtime() - sample.updated > 5000) {
+            ui.post(() -> { if (revision == sample.generation) close(true); });
+            return null;
+        }
         if (op != QuestStreamLease.READ) {
             String command = op == QuestStreamLease.PLAY ? "'play'" : op == QuestStreamLease.PAUSE ? "'pause'" : "'seek',seconds:" + seconds;
             ui.post(() -> {
-                if (!closed && commands.size() < 32) commands.addLast(command);
+                if (closed || revision != sample.generation || display == null) return;
+                // Keep the last target and transport state in input order. A
+                // trigger drag can outpace JavaScript and must keep its endpoint.
+                commands.removeIf(prior -> prior.startsWith("'seek'") == (op == QuestStreamLease.SEEK));
+                commands.addLast(command);
             });
         }
-        return state;
+        return sample.values;
     }
 
     @Override public void sampled(QuestStreamLease value) {}

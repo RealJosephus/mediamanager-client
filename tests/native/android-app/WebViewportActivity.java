@@ -18,6 +18,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import java.nio.ByteBuffer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
@@ -28,6 +30,7 @@ public final class WebViewportActivity extends Activity {
     private FrameLayout panel;
     private WebView tab;
     private QuestWebDisplay screen;
+    private boolean protectionCheck;
     private int attempts;
     private final int[] reference = new int[2];
 
@@ -98,9 +101,9 @@ public final class WebViewportActivity extends Activity {
                     .put("document", status.getString("document")).put("media", status.getInt("media"))
                     .put("width", 320).put("height", 180).put("layout", new JSONObject().put("subtitleDistanceMetres", 2));
                 screen = new QuestWebDisplay(this, tab, args, () -> screen = null);
-                Intent intent = new Intent(this, Receiver.class).putExtra("sender", Process.myPid());
+                Intent intent = new Intent(this, Receiver.class).putExtra("sender", Process.myPid()).putExtra("protection", protectionCheck);
                 screen.launch(intent);
-                startActivityForResult(intent, 1);
+                startActivityForResult(intent, protectionCheck ? 2 : 1);
             } catch (Exception failure) { throw new AssertionError(failure); }
         });
     }
@@ -110,6 +113,16 @@ public final class WebViewportActivity extends Activity {
         if (screen != null) screen.close(true);
         if (code != RESULT_OK || tab.getParent() != panel || tab.getAlpha() != 1)
             throw new AssertionError("The original tab was not restored");
+        if (request == 2) {
+            tab.evaluateJavascript("document.querySelector('video')===window.original && original.paused && " +
+                "original.currentTime>=7.9 && original.controls && original.textTracks[0].mode==='showing' && " +
+                "!document.documentElement.hasAttribute('data-mm-screen') && JSON.parse(" + BINDING + "()).video==='protected'", result -> {
+                    if (!"true".equals(result)) throw new AssertionError("The protected video did not return to the original tab");
+                    Log.i("MMViewport", "Protection event revoked the display and restored the original video");
+                    finish();
+                });
+            return;
+        }
         int[] output = data.getIntArrayExtra("samples");
         if (output == null || output.length != 10) throw new AssertionError("Incomplete display samples");
         for (int i = 0; i < output.length; i++) {
@@ -124,7 +137,10 @@ public final class WebViewportActivity extends Activity {
             "!document.documentElement.hasAttribute('data-mm-screen')", result -> {
                 if (!"true".equals(result)) throw new AssertionError("Lost playback state on return");
                 Log.i("MMViewport", "Restored web video, controls and captions");
-                finish();
+                protectionCheck = true;
+                attempts = 0;
+                tab.evaluateJavascript("original.addEventListener('seeked',()=>{" +
+                    "if(original.currentTime>=7.9)original.dispatchEvent(new Event('encrypted'))})", ignored -> probe());
             });
     }
 
@@ -142,10 +158,26 @@ public final class WebViewportActivity extends Activity {
             try (QuestStreamService.Connection connection = new QuestStreamService.Connection(this);
                  ImageReader video = ImageReader.newInstance(320, 180, PixelFormat.RGBA_8888, 4);
                  ImageReader text = ImageReader.newInstance(512, 128, PixelFormat.RGBA_8888, 4)) {
-                QuestStreamLease.Client client = connection.connect(intent.getStringExtra(QuestStreamLease.EXTRA), () -> {});
+                CountDownLatch cancelled = new CountDownLatch(1);
+                QuestStreamLease.Client client = connection.connect(intent.getStringExtra(QuestStreamLease.EXTRA), cancelled::countDown);
                 Bundle source = client.open();
                 if (!source.getBoolean("viewport") || source.size() != 1 || client.open() != null)
                     throw new AssertionError("The display lease was not private and single use");
+                if (intent.getBooleanExtra("protection", false)) {
+                    try (QuestWebFrames frames = new QuestWebFrames(client, text.getSurface())) {
+                        frames.attach(video.getSurface());
+                        long until = SystemClock.elapsedRealtime() + 10000;
+                        while (SystemClock.elapsedRealtime() < until && !frames.read().getBoolean("seekable")) SystemClock.sleep(32);
+                        if (!frames.read().getBoolean("seekable")) throw new AssertionError("No second display");
+                        frames.send(QuestStreamLease.SEEK, 8);
+                        if (!cancelled.await(5, TimeUnit.SECONDS) || frames.read() != null ||
+                                client.screen(QuestStreamLease.PLAY, null, 0) != null)
+                            throw new AssertionError("A protected video remained accessible");
+                    }
+                    client.finish(8, 10, true, false, QuestStreamLease.RETURNED);
+                    runOnUiThread(() -> { setResult(RESULT_OK); finish(); });
+                    return;
+                }
                 try (QuestWebFrames frames = new QuestWebFrames(client, text.getSurface())) {
                     frames.attach(video.getSurface());
                     int phase = 0;
@@ -182,11 +214,7 @@ public final class WebViewportActivity extends Activity {
                         }
                         try (Image subtitle = text.acquireLatestImage()) {
                             if (subtitle != null) {
-                                Image.Plane plane = subtitle.getPlanes()[0];
-                                int count = 0;
-                                ByteBuffer pixels = plane.getBuffer();
-                                for (int y = 0; y < 128; y++) for (int x = 0; x < 512; x++)
-                                    if (pixels.get(y * plane.getRowStride() + x * plane.getPixelStride() + 3) != 0) count++;
+                                int count = captionPixels(subtitle);
                                 ink |= count > 100;
                                 clear |= ink && count == 0;
                             }
@@ -208,9 +236,71 @@ public final class WebViewportActivity extends Activity {
                         ", final RGB " + Integer.toHexString(previous) + ", frames " + green + "/" + magenta +
                         ", subtitles " + ink + "/" + clear);
                 }
+                if (client.screen(QuestStreamLease.READ, null, 0) != null ||
+                    client.screen(QuestStreamLease.SEEK, null, 7) != null)
+                    throw new AssertionError("A detached display retained its clock or accepted a seek");
+                replaceDisplay(client);
                 client.finish(5, 10, true, false, QuestStreamLease.RETURNED);
                 runOnUiThread(() -> { setResult(RESULT_OK, new Intent().putExtra("samples", output)); finish(); });
             } catch (Exception failure) { throw new AssertionError(failure); }
+        }
+
+        private static int captionPixels(Image frame) {
+            Image.Plane plane = frame.getPlanes()[0];
+            ByteBuffer pixels = plane.getBuffer();
+            int ink = 0;
+            for (int y = 0; y < frame.getHeight(); y++) for (int x = 0; x < frame.getWidth(); x++)
+                if (pixels.get(y * plane.getRowStride() + x * plane.getPixelStride() + 3) != 0) ink++;
+            return ink;
+        }
+
+        private static void replaceDisplay(QuestStreamLease.Client client) throws Exception {
+            try (ImageReader video = ImageReader.newInstance(320, 180, PixelFormat.RGBA_8888, 4);
+                 ImageReader text = ImageReader.newInstance(512, 128, PixelFormat.RGBA_8888, 4);
+                 QuestWebFrames frames = new QuestWebFrames(client, text.getSurface())) {
+                frames.attach(video.getSurface());
+                long until = SystemClock.elapsedRealtime() + 20000;
+                int phase = 0;
+                boolean frameSeen = false, textSeen = false;
+                while (SystemClock.elapsedRealtime() < until) {
+                    Bundle state = frames.read();
+                    if (state == null) throw new AssertionError("Replacement display closed");
+                    boolean caption = phase == 1;
+                    double expectedTime = caption ? 1 : 5;
+                    try (Image frame = video.acquireLatestImage()) {
+                        if (frame != null) {
+                            Image.Plane plane = frame.getPlanes()[0];
+                            ByteBuffer pixels = plane.getBuffer();
+                            int i = plane.getRowStride() * 90 + plane.getPixelStride() * 160;
+                            int rgb = Color.rgb(pixels.get(i) & 255, pixels.get(i + 1) & 255, pixels.get(i + 2) & 255);
+                            frameSeen |= picture(rgb, caption ? 0 : 1);
+                        }
+                    }
+                    try (Image frame = text.acquireLatestImage()) {
+                        if (frame != null) {
+                            int ink = captionPixels(frame);
+                            textSeen |= caption ? ink > 100 : ink == 0;
+                        }
+                    }
+                    if (state.getBoolean("paused") && state.getBoolean("seekable") && frameSeen && textSeen &&
+                            Math.abs(state.getDouble("time") - expectedTime) < 0.05 &&
+                            state.getString("caption", "").equals(caption ? "Viewport captions" : "")) {
+                        if (phase == 2) {
+                            Log.i("MMViewport", "Reattached the same video and verified both endpoints and the separate caption surface");
+                            return;
+                        }
+                        if (phase == 0) {
+                            for (int i = 0; i < 80; i++) frames.send(QuestStreamLease.SEEK, 5 + i / 100.0);
+                            frames.send(QuestStreamLease.PAUSE, 0);
+                            frames.send(QuestStreamLease.SEEK, 1);
+                        } else frames.send(QuestStreamLease.SEEK, 5);
+                        frameSeen = textSeen = false;
+                        phase++;
+                    }
+                    SystemClock.sleep(32);
+                }
+                throw new AssertionError("Replacement display failed at " + phase + ", video=" + frameSeen + ", text=" + textSeen);
+            }
         }
     }
 }

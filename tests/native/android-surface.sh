@@ -189,7 +189,11 @@ timeout 20 bash -c 'until adb logcat -d -s MMLayouts:I | grep -F "Restored two s
 adb shell am force-stop dev.mediamanager.surfacetest
 adb logcat -c
 adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.WebViewportActivity
-timeout 55 bash -c 'until adb logcat -d -s MMViewport:I | grep -F "Restored web video, controls and captions"; do sleep 0.5; done' || status=1
+timeout 70 bash -c 'until adb logcat -d -s MMViewport:I | grep -F "Protection event revoked the display"; do sleep 0.5; done' || status=1
+mkdir -p "$out/../quest"
+adb logcat -d -s MMViewport:I > "$out/../quest/android-web-viewport.txt"
+grep -F 'Reattached the same video' "$out/../quest/android-web-viewport.txt" || status=1
+grep -F 'Restored web video, controls and captions' "$out/../quest/android-web-viewport.txt" || status=1
 adb logcat -d -s MMViewport:I AndroidRuntime:E chromium:W
 adb shell am force-stop dev.mediamanager.surfacetest
 for gpu in false true; do
