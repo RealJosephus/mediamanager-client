@@ -1,9 +1,11 @@
-"""Check the actual merged Android manifest, including the private immersive process boundary."""
+"""Check the merged Android manifest and the JNI surface of the packaged client."""
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+import quest_jni
 
 
 android = "{http://schemas.android.com/apk/res/android}"
@@ -62,3 +64,6 @@ for optional in ("android.hardware.vr.headtracking", "com.oculus.feature.PASSTHR
     if features.get(optional) != "false":
         raise ValueError(f"Expected optional Android feature {optional}")
 print("Verified APK panel, private library service, separate immersive activity and OpenXR declarations")
+bridge = quest_jni.verify(sys.argv[1], tool, Path(__file__).resolve().parents[1] / ".test-input/quest")
+if len(sys.argv) == 3:
+    Path(sys.argv[2]).with_name("android-quest-jni.json").write_text(json.dumps(bridge, indent=2) + "\n", encoding="utf-8")

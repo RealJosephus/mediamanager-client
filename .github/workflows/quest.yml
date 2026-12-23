@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/quest.yml'
       - 'apps/tauri/quest/**'
+      - 'apps/tauri/android/java/**'
+      - 'tools/quest_jni.py'
       - 'tests/native/quest-*'
       - 'tests/native/android-cube-fixtures.py'
       - 'tools/android-toolchain.sh'
@@ -42,7 +44,7 @@ jobs:
       - name: Compile the headset runtime and verify native layers for both eyes
         run: |
           version=28.2.13676358
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$version"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$version" 'platforms;android-36' 'build-tools;36.0.0'
           export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/$version"
           work="$PWD/.test-input/quest"
           for abi in arm64-v8a x86_64 armeabi-v7a; do
@@ -69,3 +71,14 @@ jobs:
             apps/tauri/quest/color-space.c tests/native/quest-color-space.c -o "$work/color-space-test"
           "$work/color-space-test"
           python3 tests/native/quest-manifest.py "$work/arm64-v8a/loader-manifest.xml"
+      - name: Match compiled OpenXR callbacks and exports to Android bytecode
+        run: |
+          work="$PWD/.test-input/quest"
+          api="$ANDROID_HOME/platforms/android-36/android.jar"
+          sdk="$ANDROID_HOME/build-tools/36.0.0"
+          jar cf "$work/classes.jar" -C "$work/java-arm64-v8a/classes" .
+          "$sdk/d8" --min-api 24 --lib "$api" --output "$work" "$work/classes.jar"
+          "$sdk/aapt2" compile --dir tests/native/android-app/res -o "$work/resources.zip"
+          "$sdk/aapt2" link -I "$api" --manifest tests/native/android-app/AndroidManifest.xml "$work/resources.zip" -o "$work/bridge.apk"
+          (cd "$work" && zip -q bridge.apk classes.dex)
+          python3 -B tests/native/quest-jni.py "$work"

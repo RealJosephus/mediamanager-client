@@ -29,6 +29,7 @@ on:
       - 'tools/build-quest-runtime.sh'
       - 'tools/configure-quest-app.py'
       - 'tools/verify-quest-apk.py'
+      - 'tools/quest_jni.py'
       - 'apps/tauri/.cargo/config.toml'
       - 'apps/tauri/mobile/Cargo.toml'
       - 'apps/tauri/mobile/build.rs'
@@ -168,7 +169,7 @@ jobs:
             apps/tauri/mobile/gen/android/app/src/main/java/dev/mediamanager/client/generated/RustWebViewClient.kt
           apk=$(find apps/tauri/mobile/gen/android/app/build/outputs/apk -name '*-debug.apk' -print -quit)
           test -s "$apk"
-          python3 tools/verify-quest-apk.py "$apk"
+          python3 -B tools/verify-quest-apk.py "$apk"
           for lib in openxr_loader mediamanager_quest; do unzip -Z1 "$apk" | grep -Fx "lib/$ABI/lib$lib.so"; done
           unzip -Z1 "$apk" | grep -Fx 'assets/licenses/openxr/LICENSE'
           unzip -p "$apk" assets/licenses/sqlite/rusqlite-MIT.txt | cmp - apps/tauri/storage/licenses/rusqlite-MIT.txt

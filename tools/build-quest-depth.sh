@@ -12,6 +12,7 @@ dest="$work/$abi"
 src="$root/apps/tauri/depth"
 test -s "$dest/libmediamanager_quest.so"
 "$compiler++" -std=c++17 -Wall -Wextra -Werror -fPIC -shared -O2 -pthread \
+  -include "$work/java-$abi/headers/dev_mediamanager_playback_QuestDepth.h" \
   -isystem "$ncnn/include/ncnn" -I"$root/apps/tauri/quest" \
   "$src"/{android-input,vulkan-model,shared-depth,movie-inference,movie-renderer,quest-depth}.cpp \
   -L"$dest" -L"$ncnn/lib" -lmediamanager_quest -lncnn -lvulkan -lEGL -lGLESv3 -lmediandk -landroid -ldl -llog \
