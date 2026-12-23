@@ -71,6 +71,7 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
     assert.equal((await select(restored, 'bitrate:4000000')).selectedQualityId, 'bitrate:4000000');
     assert.equal((await select(restored, 'auto')).selectedQualityId, 'auto');
     await assert.rejects(select(restored, 'bitrate:Infinity'), /unsupported/);
+    await assert.rejects(select(restored, 'bitrate:3500000'), /unsupported/);
     await restored.prepare(itemId, 34.021333, [], true, { preferredTier: 'medium' });
     allowed = false;
     const restricted = await provider.connectSource({ address: 'https://test.invalid/media', username: 'Reader', password: '' }, context);

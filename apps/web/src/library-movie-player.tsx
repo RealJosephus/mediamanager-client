@@ -595,7 +595,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
             mediaSourceId: options.previous?.mediaSourceId ?? (!movie.versionIdIsPlaceholder ? movie.versionId :
               resolvedEdition.current?.item === movie.id && resolvedEdition.current.slot === movie.slotId ? resolvedEdition.current.id : undefined),
             recoveryId, preferredTier: options.previous?.preferredTier, subtitleStreamIndex: restore?.tracks.subtitle ?? selection?.subtitle,
-            quality: options.quality, audioStreamIndex: options.audioStreamIndex ?? failure?.audioStreamIndex ?? selection?.audio,
+            qualityId: options.quality?.id, audioStreamIndex: options.audioStreamIndex ?? failure?.audioStreamIndex ?? selection?.audio,
             supportsExternalAudio: decoder && !movie.protectedContent && (playback.nativeSurface === true ||
               typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function' && (typeof MediaSource === 'function' || 'ManagedMediaSource' in window)),
             supportsMatroskaWindows: decoder && playback.supportsMatroskaWindows && !movie.protectedContent,

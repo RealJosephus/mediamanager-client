@@ -33,16 +33,22 @@ test('the device preference survives a restart and does not override a manual so
   await assert.rejects(saved.setQualityDefaults({ ...settings, network: 'free' as never }), /Invalid/);
   await saved.close();
   const hints: unknown[] = [];
+  const expiresAtMs = Date.now() + 120000;
+  const stream = { id: 'play', url: 'https://media.example/audio', hasAudio: true, expiresAtMs,
+    audioIndices: [0], audioTracks: [{ index: 0 }], subtitleIndices: [], externalSubtitles: [],
+    playMethod: 'DirectPlay' as const, isHls: false, selectedQualityId: 'one', qualities,
+    separateVideo: qualities.map(({ id }) => ({ qualityId: id, url: 'https://media.example/' + id, extension: 'mp4' })) };
   const plugin: SourcePlugin = {
     manifest: { id: 'video', name: 'Video', version: '1.0.0', slot: 'source', sourceCapabilities: ['playback'] },
     async connect() {
       return { serverId: 's', serverName: 'Media', userId: 'user', playable: true, async signOut() {}, async update() {},
         async prepare(_, __, ___, ____, options) {
           hints.push(options);
-          return { id: 'play', url: 'https://media.example/audio', hasAudio: true,
-            audioIndices: [0], audioTracks: [{ index: 0 }], subtitleIndices: [], externalSubtitles: [],
-            playMethod: 'DirectPlay', isHls: false, selectedQualityId: options?.qualityId ?? 'one', qualities,
-            separateVideo: qualities.map(({ id }) => ({ qualityId: id, url: 'https://media.example/' + id, extension: 'mp4' })) };
+          return { ...stream, selectedQualityId: options?.qualityId ?? 'one' };
+        },
+        async refreshStream() {
+          return { ...stream, expiresAtMs: expiresAtMs + 60000,
+            qualities: qualities.map<QualityOption>(q => ({ ...q, tierHint: q.id === 'one' ? 'low' : 'ultra' })) };
         } };
     },
   };
@@ -51,9 +57,14 @@ test('the device preference survives a restart and does not override a manual so
   const { slotId } = await hub.connectSlot({ pluginId: 'video', deviceId: 'abc', values: { address: 'https://media.example' } });
   const first = await hub.prepare('film', 0, [], true, { slotId });
   assert.equal(first.selectedQualityId, 'two');
+  const refreshed = await hub.refreshStream(first.id, expiresAtMs);
+  assert.equal(refreshed.selectedQualityId, 'two');
+  assert.equal(refreshed.preferredTier, 'medium');
   await hub.update(first.id, 'stop', 5, true);
-  const second = await hub.prepare('film', 5, [], true, { slotId, quality: qualities[0] });
+  const second = await hub.prepare('film', 5, [], true, { slotId, qualityId: 'one', preferredTier: first.preferredTier });
   assert.equal(second.selectedQualityId, 'one');
+  assert.equal(second.preferredTier, undefined);
+  assert.equal((await hub.refreshStream(second.id, expiresAtMs)).selectedQualityId, 'one');
   assert.deepEqual(hints, [{ preferredTier: 'medium' }, { qualityId: 'one' }]);
   await hub.close();
 });

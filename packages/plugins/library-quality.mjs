@@ -60,7 +60,7 @@ export function progressiveVideoPlan(options, policy, canPlayHls) {
   const videoTranscoding = policy?.EnableVideoPlaybackTranscoding !== false;
   const requestedBitrate = qualityBudget(options, videoTranscoding, canPlayHls);
   const allowDirectPlay = stage === undefined && options.qualityId !== 'auto' && (requestedBitrate === undefined
-    || options.qualityId === undefined && options.maxBitrate === undefined && !!options.preferredTier);
+    || options.qualityId === undefined && !!options.preferredTier);
   if (stage !== undefined && (locked || !(stage === 'remux' && allowRemux || stage === 'transcode' && videoTranscoding && canPlayHls))) {
     throw new Error('unsupported');
   }
@@ -100,14 +100,13 @@ export function qualityBudget(options, permitted, canPlayHls = true) {
     if (!permitted) throw new Error('forbidden');
     return;
   }
-  if (id !== undefined && !/^bitrate:[1-9]\d{0,9}$/.test(id)) throw new Error('unsupported');
-  const rate = id === undefined ? options.maxBitrate : Number(id.slice('bitrate:'.length));
-  if (rate === undefined) {
+  if (id === undefined) {
     if (!canPlayHls || !permitted || !options.preferredTier) return;
     return budgets.filter(step => step.tierHint === options.preferredTier).slice(-1)[0]?.bitrate;
   }
+  const rate = budgets.find(step => step.id === id)?.bitrate;
+  if (!rate) throw new Error('unsupported');
   if (!permitted) throw new Error('forbidden');
-  if (!Number.isSafeInteger(rate) || rate <= 0 || rate > 2147483647) throw new Error('unsupported');
   return rate;
 }
 
@@ -144,10 +143,6 @@ export function buildQualities(sourceBitrate, original, transcode, requested, st
     if (!sourceBitrate || (step.bitrate ?? 0) < sourceBitrate || step.bitrate === requested || step.bitrate === 720000) {
       list.push({ ...step, deliveryKind: 'transcode' });
     }
-  }
-  if (requested && !list.some(entry => entry.deliveryKind === 'transcode' && entry.bitrate === requested)) {
-    list.push({ id: 'bitrate:' + requested, bitrate: requested, label: Math.round(requested / 1000) + ' kbps',
-      deliveryKind: 'transcode', original: false });
   }
   return list;
 }

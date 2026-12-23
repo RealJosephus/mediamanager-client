@@ -454,7 +454,8 @@ export interface SourceQualityRequest {
   itemId: string;
   supported: readonly string[];
   useDecoder: boolean;
-  options: SourcePrepareOptions;
+  /** selectQuality supplies the option ID separately and supersedes any automatic tier. */
+  options: Omit<SourcePrepareOptions, 'qualityId' | 'preferredTier'>;
 }
 
 export interface SourcePrepareOptions {
@@ -469,7 +470,6 @@ export interface SourcePrepareOptions {
   /** The consumer can reconstruct seekable Matroska from compact Cluster windows. */
   supportsMatroskaWindows?: boolean;
   mediaSourceId?: string;
-  maxBitrate?: number;
   audioStreamIndex?: number;
   directVideoProfiles?: readonly SourceDirectVideoProfile[];
   videoLimits?: SourceVideoLimits;

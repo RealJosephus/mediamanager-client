@@ -222,7 +222,7 @@ test('negotiates controlled HLS DirectStream and Transcode under a base path and
 
     // Bitrate-capped transcode request disables DirectPlay and includes quality options below source bitrate.
     transcodeMode = 'transcode';
-    const capped = await catalog.prepare(itemId, 20, playbackTypes, true, { maxBitrate: 4000000, audioStreamIndex: 2 });
+    const capped = await catalog.prepare(itemId, 20, playbackTypes, true, { qualityId: 'bitrate:4000000', audioStreamIndex: 2 });
     assert.equal(capped.playMethod, 'Transcode');
     assert.equal(capped.selectedQualityId, 'bitrate:4000000');
     assert.equal(capped.audioIndex, 2);
@@ -252,7 +252,7 @@ test('negotiates controlled HLS DirectStream and Transcode under a base path and
 
     // Reject cross-origin TranscodingUrl responses.
     transcodeMode = 'cross-origin';
-    await assert.rejects(catalog.prepare(itemId, 0, playbackTypes, true, { maxBitrate: 720000 }), /response/);
+    await assert.rejects(catalog.prepare(itemId, 0, playbackTypes, true, { qualityId: 'bitrate:720000' }), /response/);
   } finally {
     await catalog.signOut();
   }

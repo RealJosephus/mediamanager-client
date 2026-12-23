@@ -22,7 +22,7 @@ function setup(item = replay) {
       calls.push(args);
       const id = 'stream-' + calls.length;
       await ready;
-      const options = args[4], low = options?.quality?.id === 'low';
+      const options = args[4], low = options?.qualityId === 'low';
       return { id, url: 'https://media.example/' + id, mediaSourceId: edition, hasAudio: true,
         audioIndices: [1, 2], audioTracks: [{ index: 1 }, { index: 2 }], audioIndex: options?.audioStreamIndex ?? 1,
         serverAudioSelection: true, subtitleIndices: [3], externalSubtitles: [],
@@ -74,9 +74,9 @@ test('television recording switches audio and quality in order and reports a com
   await second.switchStream!({ audioIndex: 1 }, delays, levels);
   const third = run.network();
   assert.equal(third.stream.audioIndex, 1);
-  assert.deepEqual(run.calls.slice(1).map(([id, seconds, , , options]) => [id, seconds, options?.slotId, options?.quality,
+  assert.deepEqual(run.calls.slice(1).map(([id, seconds, , , options]) => [id, seconds, options?.slotId, options?.qualityId,
     options?.mediaSourceId, options?.audioStreamIndex, options?.subtitleStreamIndex]),
-  [2, 1].map(audio => ['episode', 23, 'slot', quality, edition, audio, -1]));
+  [2, 1].map(audio => ['episode', 23, 'slot', quality.id, edition, audio, -1]));
   third.observe({ ...state, time: 58 }, async () => ({ audio: 1, subtitle: -1 }));
   third.observe({ ...state, time: 59, ended: true }, async () => ({ audio: 1, subtitle: -1 }));
   await setImmediate();

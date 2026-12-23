@@ -64,7 +64,7 @@ test('pre-encoded options with equal bitrates preserve source identity, edition 
           assert.equal(Math.round(positionMs * 10_000), 127_893_000, 'preserve the final reported sub-millisecond position');
           assert.deepEqual(supported, ['video/mp4']);
           assert.ok(useDecoder);
-          assert.deepEqual(options, { mediaSourceId: 'edition', audioStreamIndex: 2, qualityId: 'sdr-avc' });
+          assert.deepEqual(options, { mediaSourceId: 'edition', audioStreamIndex: 2 });
           events.push(id);
           return { id: 'provider-session', mediaSourceId: 'edition', url: 'https://media.example/sdr.mp4',
             audioIndices: [2], subtitleIndices: [], hasAudio: true, audioTracks: [], externalSubtitles: [],
@@ -77,7 +77,7 @@ test('pre-encoded options with equal bitrates preserve source identity, edition 
   const hub = createLibraryHub([plugin], '1');
   const account = await hub.connectSlot({ pluginId: plugin.manifest.id, values: { address: 'https://media.example' }, deviceId: 'test' });
   const result = await hub.prepare('film', 12.7893, ['video/mp4'], true, { slotId: account.slotId,
-    mediaSourceId: 'edition', audioStreamIndex: 2, maxBitrate: 3500000, quality: qualities[1] });
+    mediaSourceId: 'edition', audioStreamIndex: 2, preferredTier: 'low', qualityId: qualities[1]!.id });
   assert.equal(result.selectedQualityId, 'sdr-avc');
   await hub.update(result.id, 'stop', 13, true);
   assert.deepEqual(events, ['sdr-avc', 'provider-session/stop']);
@@ -185,6 +185,11 @@ test('only clear split streams with distinct authorized HTTP video resources can
     }))]) await assert.rejects(play(), /request/);
   assert.equal(stopped, 7);
   override = {};
+  for (const qualityId of ['', ' ', '\t']) await assert.rejects(hub.prepare('film', 0, [], true, { slotId, qualityId }), /request/);
+  for (const position of [NaN, -1, Infinity, Number.MAX_SAFE_INTEGER]) await assert.rejects(hub.prepare('film', position, [], true, { slotId }), /request/);
+  assert.equal(stopped, 7);
+  await assert.rejects(hub.prepare('film', 0, [], true, { slotId, qualityId: 'high' }), /response/);
+  assert.equal(stopped, 8, 'a substituted selection is stopped before reaching the decoder');
   const session = await play();
   assert.deepEqual(session.separateVideo, [video]);
   await hub.update(session.id, 'stop', 0, true);

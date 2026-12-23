@@ -893,7 +893,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
         if (!DirectPlayProfiles.length && !canPlayHls) throw new Error('unsupported');
         const maxBitrate = requestedBitrate ?? 2147483647;
         const allowDirectPlay = stage === undefined && options.qualityId !== 'auto' && (requestedBitrate === undefined
-          || options.qualityId === undefined && options.maxBitrate === undefined && !!options.preferredTier);
+          || options.qualityId === undefined && !!options.preferredTier);
         const result = await playbackInfo(itemId, {
           MediaSourceId: options?.mediaSourceId, StartTimeTicks: ticks(position), AudioStreamIndex: requestedAudio,
           SubtitleStreamIndex: requestedSubtitle,

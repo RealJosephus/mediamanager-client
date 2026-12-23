@@ -563,7 +563,7 @@ test('M-43: Emby HLS transcode negotiation, quality ladder and ActiveEncodings t
   );
   const plan = await session.prepare!('vid1', 0, embyTypes, false, {
     mediaSourceId: 'src-emby-1',
-    maxBitrate: 4_000_000,
+    qualityId: 'bitrate:4000000',
   });
   assert.equal(lastMaxBitrate, 4_000_000);
   assert.equal(plan.playMethod, 'Transcode');

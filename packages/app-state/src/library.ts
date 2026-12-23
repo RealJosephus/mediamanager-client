@@ -16,7 +16,7 @@ import {
 } from '@mediamanager/host-core';
 import {
   createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, schemaInputError,
-  fieldValueError, fileAttachment, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type QualityOption, type CrossSourceWatchState,
+  fieldValueError, fileAttachment, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
   isMediaAddress, type MediaLinkRule, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
   type SourceCatalogDetail, type SourceDirectAudioProfile, type SourceTrackEntry,
   type SourceDownloadRequest,
@@ -111,7 +111,7 @@ export type LibraryStream = SourcePreparedStream & { slotId?: string; renewable?
   preferredTier?: SourcePrepareOptions['preferredTier'] };
 export type LibraryBook = SourceBookManifest & BookState & { slotId: string; readingId: string; signal: AbortSignal };
 type WatchItem = Pick<SourceVideoDetail, 'type' | 'providerIds' | 'duration' | 'played'>;
-type WatchOptions = SourcePrepareOptions & { slotId?: string; watchItem?: WatchItem; quality?: QualityOption };
+type WatchOptions = SourcePrepareOptions & { slotId?: string; watchItem?: WatchItem };
 
 export interface WatchSyncDestination {
   originSlotId: string;
@@ -190,7 +190,8 @@ export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFi
 };
 
 interface PlaybackBinding {
-  lease?: { stream: SourcePreparedStream; pending?: Promise<LibraryStream> };
+  lease?: { stream: SourcePreparedStream; selectedQualityId: string; preferredTier?: SourcePrepareOptions['preferredTier'];
+    pending?: Promise<LibraryStream> };
   windowEndpoint?: string;
   slotId: string;
   sourceSessionId?: string;
@@ -1103,6 +1104,7 @@ export function createLibraryHub(
     const output: LibraryStream = { ...stream, id, slotId, renewable, sourcePluginId: pluginId };
     // A provider cannot turn arbitrary output fields into decoder options.
     delete output.mediaReferrer;
+    delete output.preferredTier;
     const manifest = pluginId && pluginMap.get(pluginId)?.manifest;
     if (manifest && manifest.mediaReferrer && manifest.networkOrigins?.includes(manifest.mediaReferrer)
       && manifest.requiredHostCapabilities?.includes('rawHttpHeaders')) output.mediaReferrer = manifest.mediaReferrer;
@@ -1127,6 +1129,8 @@ export function createLibraryHub(
   function preparePlayback(slotId: string, session: SourceSession, position: number,
     prepare: (tier?: SourcePrepareOptions['preferredTier']) => Promise<SourcePreparedStream>, options: {
       tier?: 'Music' | 'Video';
+      preferredTier?: SourcePrepareOptions['preferredTier'];
+      qualityId?: string;
       music?: boolean;
       musicEdition?: string;
       watchFor?: (stream: SourcePreparedStream) => PlaybackBinding['watch'];
@@ -1135,7 +1139,9 @@ export function createLibraryHub(
     const grant = personalGrant(slotId, 'online');
     if (!runtime || runtime.session !== session || !grant.current()) throw new Error('closed');
     const pending = (async () => {
-      const tier = options.tier ? await preferredTier(options.tier) : undefined;
+      const { qualityId } = options;
+      if (qualityId !== undefined && (typeof qualityId !== 'string' || !qualityId.trim())) throw Error('request');
+      const tier = qualityId === undefined ? options.preferredTier ?? (options.tier ? await preferredTier(options.tier) : undefined) : undefined;
       await grant.verify();
       if (!grant.current()) throw new Error('forbidden');
       const stream = await prepare(tier);
@@ -1145,7 +1151,9 @@ export function createLibraryHub(
       const collision = Array.from(playbackSessions.values()).some(binding =>
         binding.slotId === slotId && binding.sourceSessionId === stream.id);
       if (options.music && (typeof stream.id !== 'string' || !stream.id.trim() || collision)) throw new Error('response');
-      const mismatch = options.musicEdition && stream.mediaSourceId !== options.musicEdition;
+      const mismatch = options.musicEdition && stream.mediaSourceId !== options.musicEdition
+        || qualityId !== undefined && (stream.selectedQualityId !== qualityId || !Array.isArray(stream.qualities)
+          || stream.qualities.filter(option => option?.id === qualityId).length !== 1);
       if (!authorized || !grant.current() || !currentStream(stream) || mismatch) {
         if (!collision && disabling.has(runtime.slot.pluginId) && runtimes.get(slotId) === runtime) {
           // The disable transaction owns stop/retry. Keep only the report target,
@@ -1156,10 +1164,15 @@ export function createLibraryHub(
       }
       // The server's playback ID may be identical on two accounts.
       const id = createId();
-      const lease = stream.expiresAtMs !== undefined && session.refreshStream ? { stream } : undefined;
+      // The decoder may start on a different split-video representation than
+      // the provider's default. Check renewal against the provider's choice,
+      // then publish the same decoder choice even if the variants reordered.
+      const selected = options.music ? stream : preferredSeparateVideo(stream, tier);
+      const lease = stream.expiresAtMs !== undefined && session.refreshStream
+        ? { stream, selectedQualityId: selected.selectedQualityId, preferredTier: options.music ? undefined : tier } : undefined;
       playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position, paused: true, watch: options.watchFor?.(stream), lease,
         windowEndpoint: stream.matroskaWindows?.expiresAtMs ? stream.matroskaWindows.endpoint : undefined });
-      const published = publishedStream(stream, id, slotId, !!lease);
+      const published = publishedStream(selected, id, slotId, !!lease);
       return !options.music && tier ? { ...published, preferredTier: tier } : published;
     })();
     negotiating.set(pending, slotId);
@@ -2120,7 +2133,7 @@ export function createLibraryHub(
       const session = musicSession(slotId);
       if (!session.prepareTrack || !session.update || options.prefetch && !session.prepareNextTrack) throw new Error('unsupported');
       const { positionMs, mediaSourceId, qualityId, trackDurationMs } = options;
-      if (!Number.isFinite(positionMs) || positionMs < 0 || positionMs > Number.MAX_SAFE_INTEGER / 10000 || qualityId === '' ||
+      if (!Number.isFinite(positionMs) || positionMs < 0 || positionMs > Number.MAX_SAFE_INTEGER / 10000 ||
         (trackDurationMs !== undefined && (!Number.isFinite(trackDurationMs) || trackDurationMs <= 0 || trackDurationMs > Number.MAX_SAFE_INTEGER / 10000)))
         throw new Error('request');
       if (mediaSourceId === '' || options.prefetch && (positionMs !== 0 || qualityId)) throw Error('request');
@@ -2130,10 +2143,11 @@ export function createLibraryHub(
         });
         if (qualityId && session.selectQuality) return session.selectQuality(qualityId, positionMs, {
           itemId: trackId, trackDurationMs, audioProfiles: profiles, supported: profiles.map(profile => profile.contentType),
-          useDecoder: false, options: { mediaSourceId, qualityId },
+          useDecoder: false, options: { mediaSourceId },
         });
-        return session.prepareTrack!(trackId, profiles, tier ? { ...options, preferredTier: tier } : options);
-      }, { tier: qualityId ? undefined : 'Music', music: true, musicEdition: mediaSourceId });
+        return session.prepareTrack!(trackId, profiles, { positionMs, ...trackDurationMs && { trackDurationMs },
+          ...mediaSourceId && { mediaSourceId }, ...qualityId && { qualityId }, ...tier && { preferredTier: tier } });
+      }, { tier: 'Music', preferredTier: options.preferredTier, qualityId, music: true, musicEdition: mediaSourceId });
     },
 
     async reportBookProgress(itemId: string, progress: SourceBookProgressInput, slotId: string, readingId: string) {
@@ -2410,32 +2424,22 @@ export function createLibraryHub(
       useDecoder = false,
       options?: WatchOptions,
     ): Promise<LibraryStream> {
-      const { slotId, watchItem, quality, ...streamOptions } = options ?? {};
+      const { slotId, watchItem, qualityId, preferredTier, ...streamOptions } = options ?? {};
       const runtime = requirePlayable(slotId);
       const session = runtime.session;
       if (!session.prepare) throw new Error('unsupported');
-      if (quality) {
-        if (!quality.id || !Number.isFinite(position) || position < 0) throw new Error('request');
-        streamOptions.qualityId = quality.id;
-        // Only legacy server-budget providers need a bitrate passed by the host.
-        // Pre-encoded, automatic and original entries may advertise measured rates.
-        if (!session.selectQuality && !quality.original && !quality.auto &&
-          (!quality.deliveryKind || quality.deliveryKind === 'transcode')) streamOptions.maxBitrate = quality.bitrate;
-        else delete streamOptions.maxBitrate;
-      }
-      const useDefault = !quality && !streamOptions.qualityId && !streamOptions.maxBitrate && !streamOptions.preferredTier;
-      const prepared = await preparePlayback(runtime.slot.slotId, session, position, async tier => {
-        if (quality && session.selectQuality) return session.selectQuality(quality.id, position * 1000, {
+      if (!Number.isFinite(position) || position < 0 || position > Number.MAX_SAFE_INTEGER / 1000) throw Error('request');
+      return preparePlayback(runtime.slot.slotId, session, position, async tier => {
+        if (qualityId && session.selectQuality) return session.selectQuality(qualityId, position * 1000, {
           itemId, supported, useDecoder, options: streamOptions,
         });
-        if (tier) streamOptions.preferredTier = tier;
-        return session.prepare!(itemId, position, supported, useDecoder, streamOptions);
+        return session.prepare!(itemId, position, supported, useDecoder, {
+          ...streamOptions, ...qualityId && { qualityId }, ...tier && { preferredTier: tier },
+        });
       }, {
-        tier: useDefault ? 'Video' : undefined,
+        tier: 'Video', preferredTier, qualityId,
         watchFor: stream => watchItem && { ...watchItem, itemId, versionId: stream.mediaSourceId ?? streamOptions.mediaSourceId ?? itemId },
       });
-      const tier = streamOptions.preferredTier;
-      return tier ? { ...preferredSeparateVideo(prepared, tier), preferredTier: tier } : prepared;
     },
 
     async refreshStream(id: string, deadline: number): Promise<LibraryStream> {
@@ -2466,7 +2470,8 @@ export function createLibraryHub(
           throw new Error('request');
         lease.stream = { ...next, isLive: previous.isLive };
         binding.windowEndpoint = next.matroskaWindows?.expiresAtMs ? next.matroskaWindows.endpoint : undefined;
-        return publishedStream(lease.stream, id, slotId, true);
+        const renewed = publishedStream({ ...lease.stream, selectedQualityId: lease.selectedQualityId }, id, slotId, true);
+        return lease.preferredTier ? { ...renewed, preferredTier: lease.preferredTier } : renewed;
       })();
       negotiating.set(pending, slotId);
       lease.pending = pending.finally(() => { negotiating.delete(pending); lease.pending = undefined; });

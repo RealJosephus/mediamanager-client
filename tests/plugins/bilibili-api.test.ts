@@ -101,6 +101,10 @@ test('standalone source pairs, restores, browses and renews independent split pl
   assert.ok(state.signed >= 5);
   await user.update!(changed.id, 'stop', 80, true);
   assert.equal((await user.browseMovies!('', 0, true)).entries.length, 0);
+  const low = await user.prepare!(bvid, 0, [], true, { ...options, preferredTier: 'low' });
+  assert.equal(low.selectedQualityId, 'dash:64:h264');
+  await user.update!(low.id, 'stop', 0, true);
+  await assert.rejects(user.selectQuality!('auto', 0, { itemId: bvid, options, supported: [], useDecoder: true }), /unsupported/);
   await user.signOut();
   await assert.rejects(packed.restoreSource(context), /unauthorized/);
 });

@@ -50,17 +50,16 @@ function videoOption(track, formats, limits) {
   } };
 }
 
-function preferred(options, available, audioRate) {
-  if (options.qualityId && options.qualityId !== 'auto') {
+function preferred(options, available) {
+  if (options.qualityId !== undefined) {
     const chosen = available.find(item => item.option.id === options.qualityId);
     if (!chosen) throw Error('unsupported');
     return chosen;
   }
   const cap = tiers.indexOf(options.preferredTier);
-  const eligible = available.filter(({ option }) => cap < 0 || tiers.indexOf(option.tierHint) <= cap);
-  const choices = eligible.length ? eligible : available;
-  return choices.find(({ option }) => !options.maxBitrate || option.bitrate + audioRate <= options.maxBitrate)
-    ?? choices.reduce((min, item) => min.option.bitrate <= item.option.bitrate ? min : item);
+  const eligible = available.find(({ option }) => cap < 0 || tiers.indexOf(option.tierHint) <= cap);
+  return eligible ?? available.reduce((lowest, item) =>
+    tiers.indexOf(lowest.option.tierHint) <= tiers.indexOf(item.option.tierHint) ? lowest : item);
 }
 
 export async function play(request, id, itemId, part, codec, options, previous) {
@@ -84,7 +83,7 @@ export async function play(request, id, itemId, part, codec, options, previous) 
     });
   const available = Array.from(new Map(all.map(item => [item.option.id, item])).values());
   if (!available.length) throw Error('unsupported');
-  const chosen = preferred(options, available, audio.track.bandwidth);
+  const chosen = preferred(options, available);
   const deadlines = [audio, ...available].map(item => item.expires).filter(Boolean);
   const expiresAtMs = deadlines.length ? Math.min(...deadlines) : undefined;
   if (previous && (!expiresAtMs || expiresAtMs <= previous.stream.expiresAtMs
