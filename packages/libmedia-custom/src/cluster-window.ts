@@ -208,8 +208,9 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   const timed = new Map<number, Map<number, Set<number>>>();
   const videoTracks = new Set(tracks.filter(track => track.type === 1).map(track => track.number));
   const clocks = new Map<number, TrackClock>();
-  for (const track of tracks) if (track.timestampScale !== undefined || track.codecDelayNs) {
-    clocks.set(track.number, { scale: track.timestampScale ?? 1, delayTicks: (track.codecDelayNs ?? 0) / header.timestampScaleNs });
+  for (const track of tracks) if (track.timestampScale !== undefined || track.codecDelayNs || track.lacing === false) {
+    clocks.set(track.number, { scale: track.timestampScale ?? 1, delayTicks: (track.codecDelayNs ?? 0) / header.timestampScaleNs,
+      ...(track.lacing === false && { lacing: false }) });
   }
   for (const { clusterOffset, relativePosition, trackNumber, timeSeconds } of entries) {
     if (!keptTracks.has(trackNumber)) continue;

@@ -70,7 +70,7 @@ test('relative subtitle and video Cues survive sparse audio removal, arbitrary r
   const padding = ebmlElement([0xec], new Uint8Array(removed.length - 4));
   assert.equal(removed.length, padding.length);
   const expected = concat(cluster.subarray(0, headerSize), timestamp, padding, video, padding, subtitle);
-  for (const fault of ['', 'missing-layout', 'short', 'misplaced', 'oversize', 'truncated', 'track', 'wrong-time', 'invalid-header']) {
+  for (const fault of ['', 'missing-layout', 'short', 'misplaced', 'oversize', 'truncated', 'track', 'wrong-time', 'invalid-header', 'lace']) {
     let filtered = 0, raw = 0;
     const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/media',
       windowParameter: 'extent', tracksParameter: 'retain', layoutParameter: 'layout' },
@@ -94,6 +94,7 @@ test('relative subtitle and video Cues survive sparse audio removal, arbitrary r
         if (fault === 'missing-layout') headers.delete('X-Stream-Window-Layout');
         const sample = video.slice();
         if (fault === 'track') sample[2] = 0x82;
+        if (fault === 'lace') sample[5] = 0x84;
         if (fault === 'wrong-time') sample[4] = 1;
         const delta = fault === 'misplaced' ? 1 : 0;
         const first = gap(fault === 'oversize' ? 0xffffffff : removed.length - delta);
@@ -825,11 +826,40 @@ test('extracts only the first packet of fixed, Xiph and EBML laces', () => {
     [2, [], [12, 13, 14, 15]],
     [1, [2, 1], [12, 13, 14]],
     [3, [0x82, 0xbe], [12, 13, 14]], // Two bytes followed by a one-byte frame (delta -1).
+    [3, [0x82, 1, 0x7f, 255, 255, 255, 255, 255, 254], [12, 13, 14]],
   ] as const) {
     const block = ebmlElement([0xa3], concat(Uint8Array.of(0x81, 0, 0, 0x80 | (mode << 1), 2, ...sizes), first, Uint8Array.from(remaining)));
     const cluster = ebmlElement([0x1f, 0x43, 0xb6, 0x75], concat(timestamp, block));
     assert.deepEqual(matroskaCuePacket(cluster, range, 1, 1_000_000), first);
+    const track = { scale: 1, delayTicks: 0, lacing: false };
+    const payload = concat(timestamp, block);
+    assert.deepEqual(validateClusterPayload(payload, payload.length, undefined, new Set([1])), []);
+    assert.throws(() => validateClusterPayload(payload, payload.length, undefined, new Set([1]), undefined, new Map([[1, track]])), /lacing/);
+    assert.equal(matroskaCuePacket(cluster, range, 1, 1_000_000, track), undefined);
   }
+});
+
+test('invalid laces cannot reach the decoder in compact or sparse Clusters', () => {
+  const timestamp = ebmlElement([0xe7], ebmlUint(0));
+  for (const data of [[2, 1, 255], [2, 1, 2, 1, 2], [4, 0, 1], [4, 1, 1, 2, 3], [6, 1, 0x20, 1], [6, 2, 0x81, 0xbe, 1, 2, 3]]) {
+    const bytes = Uint8Array.of(0x81, 0, 0, ...data);
+    for (const element of [ebmlElement([0xa3], bytes), ebmlElement([0xa0], ebmlElement([0xa1], bytes))]) {
+      const payload = concat(timestamp, element);
+      for (const index of [undefined, new Map([[timestamp.length, { track: 1, time: 0 }]])]) {
+        assert.throws(() => validateClusterPayload(payload, payload.length, index, new Set([1])), /lacing/);
+      }
+    }
+  }
+});
+
+test('the header records explicit lacing restrictions and rejects conflicting track flags', () => {
+  const header = (...flags: number[]) => concat(ebmlElement([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array()),
+    ebmlElement([0x18, 0x53, 0x80, 0x67], ebmlElement([0x16, 0x54, 0xae, 0x6b], ebmlElement([0xae], concat(
+      ebmlElement([0xd7], ebmlUint(1)), ebmlElement([0x83], ebmlUint(1)),
+      ...flags.map(flag => ebmlElement([0x9c], ebmlUint(flag))))))));
+  for (const flag of [0, 1]) assert.equal(parseMatroskaHeaderIndex(header(flag))?.tracks?.[0]?.lacing, !!flag);
+  assert.equal(parseMatroskaHeaderIndex(header(2)), undefined);
+  assert.equal(parseMatroskaHeaderIndex(header(0, 1)), undefined);
 });
 
 test('checks buffering again before dispatch and caches each keyframe in a shared Cluster separately', async () => {

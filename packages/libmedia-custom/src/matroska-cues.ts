@@ -13,6 +13,7 @@ const TRACKS_ID = 0x1654ae6b;
 const TRACK_ENTRY_ID = 0xae;
 const TRACK_NUMBER_ID = 0xd7;
 const TRACK_TYPE_ID = 0x83;
+const FLAG_LACING_ID = 0x9c;
 const TRACK_TIMESTAMP_SCALE_ID = 0x23314f;
 const CODEC_DELAY_ID = 0x56aa;
 export const CLUSTER_ID = 0x1f43b675;
@@ -27,19 +28,23 @@ const CUE_TRACK_ID = 0xf7;
 const CUE_CLUSTER_POSITION_ID = 0xf1;
 const CUE_RELATIVE_POSITION_ID = 0xf0;
 
-function readVint(bytes: Uint8Array, at: number, end: number, kind: 'id' | 'size' | 'number') {
+function readVint(bytes: Uint8Array, at: number, end: number, kind: 'id' | 'size' | 'number' | 'delta') {
   const first = bytes[at];
   if (!first) return;
   const width = 1 + Math.clz32(first << 24);
   if (at + width > end || (kind === 'id' && width > 4)) return;
   const mask = 255 >> width;
   let value = kind === 'id' ? first : first & mask;
+  // Subtract the high bit before accumulating the remaining octets. Even
+  // an eight-byte biased VINT can represent a one-byte difference exactly.
+  if (kind === 'delta') value -= (mask + 1) / 2;
   let unknown = kind === 'size' && value === mask;
   for (let i = 1; i < width; i++) {
     const byte = bytes[at + i]!;
     value = value * 256 + byte;
     unknown &&= byte === 255;
   }
+  if (kind === 'delta') value++;
   if (unknown || Number.isSafeInteger(value)) return { value: unknown ? Infinity : value, next: at + width };
 }
 
@@ -66,6 +71,7 @@ function readUint(data: Uint8Array, element: EbmlElement): number | undefined {
 interface MatroskaTrack {
   number: number;
   type: number;
+  lacing?: boolean;
   timestampScale?: number;
   codecDelayNs?: number;
 }
@@ -135,6 +141,7 @@ export function parseMatroskaHeaderIndex(header: Uint8Array): MatroskaHeaderInde
           if (!entry.complete) return;
           let number: number | undefined, type: number | undefined;
           let timestampScale: number | undefined, codecDelayNs: number | undefined;
+          let lacing: boolean | undefined;
           let end = entry.start;
           for (const field of ebmlElements(header, entry)) {
             if (!field.complete) return;
@@ -143,6 +150,10 @@ export function parseMatroskaHeaderIndex(header: Uint8Array): MatroskaHeaderInde
               if (number !== undefined || !(number = readUint(header, field))) return;
             } else if (field.id === TRACK_TYPE_ID) {
               if (type !== undefined || !(type = readUint(header, field))) return;
+            } else if (field.id === FLAG_LACING_ID) {
+              const flag = readUint(header, field);
+              if (lacing !== undefined || flag !== 0 && flag !== 1) return;
+              lacing = flag === 1;
             } else if (field.id === TRACK_TIMESTAMP_SCALE_ID) {
               if (timestampScale !== undefined || (field.size !== 4 && field.size !== 8)) return;
               const value = new DataView(header.buffer, header.byteOffset + field.start, field.size);
@@ -155,7 +166,7 @@ export function parseMatroskaHeaderIndex(header: Uint8Array): MatroskaHeaderInde
             }
           }
           if (!number || !type || end !== entry.end) return;
-          tracks.push({ number, type, ...(timestampScale === undefined ? {} : { timestampScale }),
+          tracks.push({ number, type, ...(lacing === undefined ? {} : { lacing }), ...(timestampScale === undefined ? {} : { timestampScale }),
             ...(codecDelayNs === undefined ? {} : { codecDelayNs }) });
         }
       } else if (child.id === CLUSTER_ID && firstCluster === undefined) {
@@ -227,7 +238,7 @@ export interface CueByteRange {
 }
 
 export interface IndexedBlock { track: number; time?: number }
-export interface TrackClock { scale: number; delayTicks: number }
+export interface TrackClock { scale: number; delayTicks: number; lacing?: boolean }
 
 // The signed Block offset uses track ticks. Cluster timestamps and CueTime use Segment ticks.
 function segmentDelta(delta: number, clock?: TrackClock) {
@@ -291,7 +302,12 @@ export function validateClusterPayload(payload: Uint8Array, size: number, cues: 
       }
       const track = block && readVint(payload, block.start, block.end, 'number');
       if (!block || !track || track.next + 3 >= block.end || !keep.has(track.value)) throw Error('Unexpected Cluster track');
-      const delta = segmentDelta(view.getInt16(track.next), clocks?.get(track.value));
+      const clock = clocks?.get(track.value);
+      const lace = (payload[track.next + 2]! >> 1) & 3;
+      if (lace && (clock?.lacing === false || !firstBlockFrame(payload, track.next + 3, block.end, lace))) {
+        throw Error('Invalid Cluster frame lacing');
+      }
+      const delta = segmentDelta(view.getInt16(track.next), clock);
       if (!Number.isSafeInteger(delta)) throw Error('Invalid Block timestamp');
       if (videoTimes?.has(track.value)) {
         let seen = deltas.get(track.value);
@@ -348,11 +364,10 @@ function firstBlockFrame<T extends ArrayBufferLike>(bytes: Uint8Array<T>, start:
         length += byte;
       } while (byte === 255);
     } else {
-      const field = readVint(bytes, start, end, 'number');
+      const field = readVint(bytes, start, end, i ? 'delta' : 'number');
       if (!field) return;
-      const width = field.next - start;
       start = field.next;
-      length = i === 0 ? field.value : length + field.value - (2 ** (7 * width - 1) - 1);
+      length += field.value;
     }
     if (length <= 0 || length > end - start - total) return;
     if (i === 0) first = length;
@@ -391,7 +406,9 @@ export function matroskaCuePacket<T extends ArrayBufferLike>(bytes: Uint8Array<T
     if (element.id === 0xa3 && !(flags & 0x80)) continue;
     const delta = new DataView(bytes.buffer, bytes.byteOffset + timeAt, 2).getInt16(0);
     if (timestamp + segmentDelta(delta, clock) !== cueTicks) continue;
-    return firstBlockFrame(bytes, timeAt + 3, block.end, (flags >> 1) & 3);
+    const lace = (flags >> 1) & 3;
+    if (lace && clock?.lacing === false) return;
+    return firstBlockFrame(bytes, timeAt + 3, block.end, lace);
   }
 }
 
