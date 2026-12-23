@@ -38,6 +38,26 @@ with tempfile.TemporaryDirectory() as work:
     subprocess.run([home / "build-tools/36.0.0/aapt2", "link", "-I", home / "platforms/android-36/android.jar",
                     "--manifest", manifest, "--min-sdk-version", "24", "--target-sdk-version", "36", "-o", apk], check=True)
     quest_manifest.read_apk(apk)
+    # Match the representation printed for the packaged Tauri arm64 APK.
+    linked = ET.fromstring(first)
+    linked.find(meta + "uses-metavr-sdk").tag = "uses-metavr-sdk"
+    linked.find("application/activity[2]").set(android + "screenOrientation", "0")
+    quest_manifest.validate(linked, linked=True)
+    for damage in ("numeric-portrait", "wrong-namespace", "duplicate-sdk"):
+        changed = ET.fromstring(ET.tostring(linked))
+        sdk = changed.find("uses-metavr-sdk")
+        if damage == "numeric-portrait":
+            changed.find("application/activity[2]").set(android + "screenOrientation", "1")
+        elif damage == "wrong-namespace":
+            sdk.set("minSdkVersion", sdk.attrib.pop(meta + "minSdkVersion"))
+        else:
+            ET.SubElement(changed, meta + "uses-metavr-sdk", sdk.attrib)
+        try:
+            quest_manifest.validate(changed, linked=True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Accepted broken linked declaration: {damage}")
     for path, attribute, replacement in [
         (meta + "uses-metavr-sdk", meta + "targetSdkVersion", "68"),
         ("queries/provider", android + "authorities", "org.khronos.openxr.runtime_broker"),

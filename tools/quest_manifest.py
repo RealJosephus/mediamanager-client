@@ -14,10 +14,10 @@ def read_apk(apk, evidence=None):
     manifest = subprocess.check_output([analyzer, "manifest", "print", apk])
     if evidence:
         Path(evidence).write_bytes(manifest)
-    validate(ET.fromstring(manifest))
+    validate(ET.fromstring(manifest), linked=True)
 
 
-def validate(root):
+def validate(root, *, linked=False):
     app = root.find("application")
     package = root.attrib["package"]
 
@@ -57,7 +57,9 @@ def validate(root):
         raise ValueError("The stream lease must use an explicit connection to its owner")
     check_entry(panel, {"android.intent.category.DEFAULT", "android.intent.category.LAUNCHER", "com.oculus.intent.category.2D"})
     check_entry(immersive, {"android.intent.category.DEFAULT", "com.oculus.intent.category.VR", "org.khronos.openxr.intent.category.IMMERSIVE_HMD"})
-    if immersive.get(android + "screenOrientation") != "landscape":
+    # apkanalyzer prints ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE as 0.
+    orientation = immersive.get(android + "screenOrientation")
+    if orientation != "landscape" and not (linked and orientation == "0"):
         raise ValueError("Missing landscape orientation on the immersive activity")
     if any(node.get(android + "name") in {"android.intent.category.LAUNCHER", "com.oculus.intent.category.2D"}
            for node in immersive.findall("intent-filter/category")):
@@ -84,7 +86,10 @@ def validate(root):
     for broker in ("runtime_broker", "system_runtime_broker"):
         if "org.khronos.openxr." + broker not in brokers:
             raise ValueError(f"OpenXR provider discovery missing {broker}")
-    sdk = root.findall(meta + "uses-metavr-sdk")
-    if (len(sdk) != 1 or int(sdk[0].get(meta + "minSdkVersion", "0"), 0) != 69
+    # In the linked manifest the element can lose its prefix, but both
+    # attributes must still belong to the Horizon SDK namespace.
+    sdk = root.findall(meta + "uses-metavr-sdk") + root.findall("uses-metavr-sdk")
+    if (len(sdk) != 1 or (not linked and sdk[0].tag != meta + "uses-metavr-sdk")
+            or int(sdk[0].get(meta + "minSdkVersion", "0"), 0) != 69
             or int(sdk[0].get(meta + "targetSdkVersion", "0"), 0) < 69):
         raise ValueError("Missing Horizon OS hybrid activity SDK levels")
