@@ -97,7 +97,22 @@ for (const [engine, secure, backend] of [
       : await engine.launchPersistentContext('', { locale: 'en-US' });
     t.after(() => (browser ?? context).close());
     async function openLibrary(page) {
-      await page.goto(origin);
+      const pending = new Map(), milestones = [];
+      const track = request => pending.set(request, request.resourceType());
+      const settled = request => pending.delete(request);
+      const committed = () => milestones.push('committed');
+      const ready = () => milestones.push('domcontentloaded');
+      page.on('request', track).on('requestfinished', settled).on('requestfailed', settled)
+        .on('framenavigated', committed).on('domcontentloaded', ready);
+      try {
+        await page.goto(origin);
+      } catch (error) {
+        t.diagnostic(JSON.stringify({ engine: engine.name(), backend, milestones, pending: [...pending.values()] }));
+        throw error;
+      } finally {
+        page.off('request', track).off('requestfinished', settled).off('requestfailed', settled)
+          .off('framenavigated', committed).off('domcontentloaded', ready);
+      }
       assert.equal(await page.evaluate(() => isSecureContext), secure);
     }
     const pages = await Promise.all([context.newPage(), context.newPage()]);
