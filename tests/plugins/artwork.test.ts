@@ -89,6 +89,53 @@ for (const kind of ['jellyfin', 'mediamanager', 'emby']) test(kind + ' protects 
   assert.equal(location, null);
 });
 
+test('a hidden splashscreen path uses the displayed image as a private revision', async () => {
+  let enabled = false, image = '', writes = 0, denied = false;
+  const editor = adminOperations(async (path, init) => {
+    if (path === 'System/Info/Public') return Response.json({ Version: '10.10.7' });
+    if (path === 'System/Configuration/branding') {
+      if (init?.method === 'POST') {
+        enabled = JSON.parse(String(init.body)).SplashscreenEnabled;
+        image = '';
+        writes++;
+        return new Response(null, { status: 204 });
+      }
+      return Response.json({ SplashscreenEnabled: enabled });
+    }
+    if (path === 'Branding/Splashscreen?Format=Png') {
+      assert.equal(enabled, true);
+      if (denied) throw Object.assign(Error('forbidden'), { status: 403 });
+      if (!image) throw Object.assign(Error('request'), { status: 404 });
+      return new Response(Buffer.from(image, 'base64'));
+    }
+    assert.equal(path, 'Branding/Splashscreen');
+    assert.equal(init?.method, 'POST');
+    image = String(init.body);
+    writes++;
+    return new Response(null, { status: 204 });
+  }, 'https://library.invalid/', { splashscreen: { exposesLocation: version => version !== '10.10.7' } });
+  const open = () => editor.loadAdminState('Branding');
+  const disabled = await open();
+  assert.ok(disabled.values.brandingWarning);
+  assert.ok(!disabled.editableFields?.includes('brandingWarning'));
+  const upload = { uploadSplashscreen: preview };
+  await assert.rejects(editor.performAdminAction('uploadSplashscreen', upload, disabled.baselineSnapshot), /forbidden/);
+  const active = await editor.saveAdminState({ SplashscreenEnabled: true }, disabled.baselineSnapshot);
+  assert.ok(validateUiSchema(active.schema).valid);
+  await editor.performAdminAction('uploadSplashscreen', upload, active.baselineSnapshot);
+  const current = await open();
+  assert.ok(!JSON.stringify(current).includes(png));
+  assert.equal(await editor.readAdminImage(current.baselineSnapshot, 'previewSplashscreen'), preview);
+  denied = true;
+  await assert.rejects(editor.performAdminAction('deleteSplashscreen', {}, current.baselineSnapshot), /forbidden/);
+  denied = false;
+  image = '';
+  await assert.rejects(editor.readAdminImage(current.baselineSnapshot, 'previewSplashscreen'), /configuration-changed/);
+  await assert.rejects(editor.performAdminAction('deleteSplashscreen', {}, current.baselineSnapshot), /configuration-changed/);
+  await assert.rejects(editor.saveAdminState({ CustomCss: 'body {}' }, current.baselineSnapshot), /configuration-changed/);
+  assert.equal(writes, 2);
+});
+
 for (const kind of ['jellyfin', 'emby', 'mediamanager']) test(kind + ' profile pictures stay bound to the reviewed account and image', async () => {
   const route = 'Users/' + user, photo = route + '/Images/Primary';
   const page = 'user:' + user;

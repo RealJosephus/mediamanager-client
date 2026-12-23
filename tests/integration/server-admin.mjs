@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, isInputField, isUiFieldVisible, validImageAttachment, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { artworkSamples, assertArtwork } from './artwork.mjs';
 
-export async function verifyBranding(owner, read, restore, kind = 'mediamanager') {
+export async function verifyBranding(owner, read, restore, kind = 'mediamanager', version = '') {
   const original = await read();
   const text = { LoginDisclaimer: 'Welcome\nPrivate library', CustomCss: 'body {\n  color: #333;\n}' };
   try {
@@ -22,7 +22,7 @@ export async function verifyBranding(owner, read, restore, kind = 'mediamanager'
       assert.equal(changed.values[key], value);
       assert.equal(actual[key], value);
     }
-    const cleared = await owner.saveAdminState({ CustomCss: '' }, changed.baselineSnapshot);
+    let cleared = await owner.saveAdminState({ CustomCss: '' }, changed.baselineSnapshot);
     assert.equal(cleared.values.CustomCss, '');
     assert.equal(cleared.values.LoginDisclaimer, text.LoginDisclaimer);
     assert.equal((await read()).CustomCss ?? '', '');
@@ -31,9 +31,19 @@ export async function verifyBranding(owner, read, restore, kind = 'mediamanager'
       assert.equal(pictures(cleared), undefined);
       return;
     }
-    assert.deepEqual(pictures(cleared).map(field => field.id), ['uploadSplashscreen']);
+    const hidden = kind === 'jellyfin' && /^10\.(?:9|10)\./.test(version);
+    if (hidden) {
+      assert.equal(Object.hasOwn(await read(), 'SplashscreenLocation'), false);
+      assert.ok(cleared.values.brandingWarning);
+      if (!cleared.values.SplashscreenEnabled) {
+        assert.deepEqual(pictures(cleared).map(field => field.id), ['deleteSplashscreen']);
+        cleared = await owner.saveAdminState({ SplashscreenEnabled: true }, cleared.baselineSnapshot);
+      }
+      assert.equal((await read()).SplashscreenEnabled, true);
+    } else assert.deepEqual(pictures(cleared).map(field => field.id), ['uploadSplashscreen']);
     const colors = ['red', 'blue'];
     let active = cleared;
+    let lastImage;
     for (const [index, bytes] of artworkSamples().entries()) {
       const upload = pictures(active).find(field => field.id === 'uploadSplashscreen');
       assert.equal(upload.attachment, 'image');
@@ -49,10 +59,16 @@ export async function verifyBranding(owner, read, restore, kind = 'mediamanager'
       const data = await owner.readAdminImage(active.baselineSnapshot, field.id);
       assert.ok(validImageAttachment(data));
       await assertArtwork(await fetch(data), colors[index]);
+      lastImage = data;
     }
     await owner.performAdminAction('deleteSplashscreen', {}, active.baselineSnapshot);
     const removed = await owner.loadAdminState('Branding');
-    assert.deepEqual(pictures(removed).map(field => field.id), ['uploadSplashscreen']);
+    const generated = pictures(removed).find(field => field.kind === 'image-preview');
+    if (hidden && generated) {
+      const restored = await owner.readAdminImage(removed.baselineSnapshot, generated.id);
+      assert.ok(validImageAttachment(restored));
+      assert.ok(restored !== lastImage, 'Deleting the custom image must remove the blue upload');
+    } else assert.deepEqual(pictures(removed).map(field => field.id), ['uploadSplashscreen']);
     assert.equal(removed.values.LoginDisclaimer, text.LoginDisclaimer);
   } finally {
     await restore(original);

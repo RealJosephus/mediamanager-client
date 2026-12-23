@@ -307,7 +307,7 @@ function taskLabel(key) {
 
 /** @param {AdminRequest} request @param {string} root
  * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, copyAccounts?: boolean | (() => Promise<boolean>), reviewConfiguration?: ReviewConfiguration,
- *   accountTemplate?: import('./account-copy.mjs').AccountTemplate, splashscreen?: boolean,
+ *   accountTemplate?: import('./account-copy.mjs').AccountTemplate, splashscreen?: boolean | { exposesLocation(version: unknown): boolean },
  *   policy?: Pick<import('./media-browser-policy.mjs').PolicyOptions, 'unrated' | 'dayGroups'>,
  *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, labels?: Record<string, readonly string[]>,
@@ -355,7 +355,8 @@ export function adminOperations(request, root, options = {}) {
   const libraries = libraryAdmin(tr, request, (name, record, prefix, values) =>
     settingsSection(name, record, prefix, values, undefined, tr), postDeletes, options.reviewConfiguration, options.libraryEditor);
   const live = liveSourceAdmin(tr, request, options);
-  const branding = options.splashscreen ? splashscreenAdmin(tr, request, options.reviewConfiguration) : undefined;
+  const branding = options.splashscreen ? splashscreenAdmin(tr, request, options.reviewConfiguration,
+    typeof options.splashscreen === 'object' ? options.splashscreen.exposesLocation : undefined) : undefined;
   const metadata = metadataEditor(tr, request, options);
   // Keep the original wire records on this connection. Bound retention to one
   // revision per fixed settings page and one per kind of record editor.
@@ -580,9 +581,15 @@ export function adminOperations(request, root, options = {}) {
       if (copy) pages = await copy.links(page.slice(5));
     }
     if (page === 'Branding' && branding && typeof record.SplashscreenEnabled === 'boolean') {
-      sections.push(branding.controls(record));
+      const displayed = await branding.inspect(record);
+      if (displayed !== undefined && sections[0]) {
+        const warning = { id: 'brandingWarning', kind: /** @type {const} */ ('status-card'), label: tr('Custom splash screen') };
+        sections[0] = { ...sections[0], fields: [warning, ...sections[0].fields] };
+        values[warning.id] = tr('Saving branding settings on this server resets the custom image. Save your settings and enable the splash screen before uploading.');
+      }
+      sections.push(branding.controls(record, displayed));
       return { schema: { version: 1, sections }, values, editableFields,
-        baselineSnapshot: { page, record, brandingTag: review?.revisionTag } };
+        baselineSnapshot: { page, record, displayed, brandingTag: review?.revisionTag } };
     }
     return { schema: { version: 1, sections }, values, editableFields, ...(pages && { pages }), baselineSnapshot: { page, record } };
   }
@@ -662,6 +669,7 @@ export function adminOperations(request, root, options = {}) {
       return loadPage(page);
     }
     const user = page.startsWith('user:');
+    if (page === 'Branding' && baseline.displayed !== latest.baselineSnapshot.displayed) throw new Error('configuration-changed');
     if (user && original.Name !== record.Name) throw new Error('configuration-changed');
     const policy = user && section.id === 'policy.';
     const part = policy ? 'Policy' : 'Configuration';

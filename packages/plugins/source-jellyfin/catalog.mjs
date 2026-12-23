@@ -4,6 +4,7 @@ import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
 import { adminOperations, connectAdminKey, sidecarOperations } from '../media-browser-admin.mjs';
 import { devicePlayback } from '../device-playback.mjs';
+import { atLeast } from '../presentation.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { subtitleTracks, videoLibrary } from '../video-library.mjs';
 import { collectionWrites } from './collections.mjs';
@@ -16,6 +17,7 @@ import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, authorizationHeader, authenticatePlayback, playbackAddress } from '../media-browser-auth.mjs';
 
 const androidClient = { name: 'Jellyfin for Android', version: '2.7.3', device: 'Android' };
+const splashscreen = { exposesLocation: (/** @type {unknown} */ version) => atLeast(version, '10.11') };
 const pageSize = 40;
 const guid = /^(?:[\da-f]{32}|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i;
 const hlsMime = 'application/vnd.apple.mpegurl';
@@ -299,7 +301,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     return request(path, options);
   };
   const admin = policy?.IsAdministrator === true
-    ? adminOperations(authorized, root, { currentUser: userId, deviceId, metadataFormat: 'item', splashscreen: true })
+    ? adminOperations(authorized, root, { currentUser: userId, deviceId, metadataFormat: 'item', splashscreen })
     : policy?.EnableSubtitleManagement === true || policy?.EnableLyricManagement === true ? sidecarOperations(authorized, root, userId) : undefined;
   const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
   const liveTv = liveTelevision({ request, userId: login.User.Id, token: () => token,
@@ -903,7 +905,7 @@ function openAdminKey(address, token, context, serverId) {
   const root = serverRoot(address);
   return connectAdminKey('Jellyfin', address, token, context.storage,
     credential => createRequest(root, sourceAuthorization(context), context.fetch ?? fetch, credential),
-    request => adminOperations(request, root, { deviceId: context.deviceId, adminToken: token, splashscreen: true }), serverId);
+    request => adminOperations(request, root, { deviceId: context.deviceId, adminToken: token, splashscreen }), serverId);
 }
 
 /** @param {Parameters<typeof connectSource>[1]} context */
