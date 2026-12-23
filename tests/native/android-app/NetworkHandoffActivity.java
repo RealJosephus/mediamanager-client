@@ -15,7 +15,7 @@ import android.util.Log;
 /** Keep the media grant in the library process while the immersive process owns playback. */
 public final class NetworkHandoffActivity extends Activity implements QuestStreamLease.Listener {
     private static final String TAG = "MMQuestStream";
-    private static final int NO_RUNTIME = 1, PLAY = 2, DENIED = 3, SPATIAL = 4, REOPEN = 5;
+    private static final int NO_RUNTIME = 1, PLAY = 2, DENIED = 3, SPATIAL = 4, REOPEN = 5, REWIND = 6;
     private QuestStreamLease current;
     private long opened;
     private volatile int outcome, samples;
@@ -33,7 +33,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         Bundle stream = new Bundle();
         stream.putString("url", base + "/movie.ssif?grant=" + test);
         if (test == REOPEN) stream.putString("mediaReferrer", "https://media.example");
-        if (test == PLAY || test == REOPEN) stream.putString("sourcePluginId", "source-emby");
+        if (test == PLAY || test == REOPEN || test == REWIND) stream.putString("sourcePluginId", "source-emby");
         if (test == SPATIAL) stream.putString("sourcePluginId", "source-jellyfin");
         // Even a grant containing a sidecar must not open it if the viewer
         // turned headset subtitles off while preserving the panel selection.
@@ -43,11 +43,13 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         outcome = -1;
         samples = 0;
         playing = revoked = false;
+        double position = test == REWIND ? 2.5 : 0.5;
         current = new QuestStreamLease(stream, System.currentTimeMillis() + 60000,
-            new QuestStreamLease.Clock(0.5, 4, true, false), this);
+            new QuestStreamLease.Clock(position, 4, true, false), this);
         opened = SystemClock.elapsedRealtime();
         Intent request = new Intent(this, test == NO_RUNTIME ? QuestActivity.class : Receiver.class)
-            .putExtra("position", 0.5).putExtra("duration", 4.0).putExtra("paused", true)
+            .putExtra("position", position).putExtra("duration", 4.0).putExtra("paused", true)
+            .putExtra("rewind", test == REWIND)
             .putExtra("flatSubtitleTrack", 3)
             .putExtra("width", 256).putExtra("height", 72).putExtra("packing", 1)
             .putExtra("mvcStereo", true).putExtra("owner", Process.myPid());
@@ -101,10 +103,15 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
             if (outcome != QuestStreamLease.RETURNED || !playing || revoked || !clock.paused || clock.ended ||
                     clock.time < 1.9 || clock.time > 2.75 || samples < 4)
                 throw new AssertionError("Reattaching the decoder changed the paused network clock");
+            launch(REWIND);
+        } else if (test == REWIND) {
+            if (outcome != QuestStreamLease.RETURNED || playing || revoked || !clock.paused || clock.ended ||
+                    clock.time != 0 || samples < 4)
+                throw new AssertionError("Lost a paused seek to the first picture during surface replacement");
             launch(DENIED);
         } else {
             if (outcome != QuestStreamLease.STREAM_FAILED) throw new AssertionError("A denied request could be reopened");
-            Log.i(TAG, "Returned and retired all five remote grants");
+            Log.i(TAG, "Returned and retired all six remote grants");
             finish();
         }
     }
@@ -144,11 +151,12 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
                 } catch (android.system.ErrnoException error) { throw new AssertionError(error); }
             }
             String result = readSurfaces(width, height, spatial, reopen, false);
-            if (!reopen || result != null || shouldExit(false)) return result;
+            boolean rewind = getIntent().getBooleanExtra("rewind", false);
+            if ((!reopen && !rewind) || result != null || shouldExit(false)) return result;
             // The session destroys its decoder when it becomes invisible. On visibility
             // restoration both output surfaces start empty, under the same bound lease.
-            Log.i(TAG, "Reattaching the paused movie to fresh video and caption surfaces");
-            return readSurfaces(width, height, true, true, true);
+            Log.i(TAG, "Reattaching the paused movie to fresh surfaces");
+            return readSurfaces(width, height, spatial, reopen, true);
         }
 
         private String readSurfaces(int width, int height, boolean spatial, boolean reopen, boolean restored) {
@@ -160,7 +168,9 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
                 if (!startVideo(output.getSurface(), spatial ? captions.getSurface() : null,
                         spatial ? SUB_WIDTH : 0, spatial ? SUB_HEIGHT : 0)) return "Decoder setup failed";
                 try {
-                    int phase = restored ? 1 : 0, ink = -1;
+                    boolean rewind = getIntent().getBooleanExtra("rewind", false);
+                    // Phase zero is red/blue. Only the rewind starts on the second pair.
+                    int phase = restored != rewind ? 1 : 0, ink = -1;
                     boolean eyesReady = false;
                     long resumeAfter = 0;
                     long deadline = SystemClock.uptimeMillis() + 25000;
@@ -181,13 +191,26 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
                                     Log.i(TAG, "Read remote eyes " + Integer.toHexString(left) + " " + Integer.toHexString(right));
                                     eyesReady = true;
                                     // Cross the cached-process freeze interval with the library off screen.
-                                    if (phase == 0 && !spatial) resumeAfter = SystemClock.uptimeMillis() + 13000;
+                                    if (rewind) resumeAfter = SystemClock.uptimeMillis() + 500;
+                                    else if (phase == 0 && !spatial) resumeAfter = SystemClock.uptimeMillis() + 13000;
                                 }
                             }
                         }
                         boolean expectCaption = phase == 0 || reopen;
                         if (eyesReady && SystemClock.uptimeMillis() >= resumeAfter &&
                                 (!spatial || (expectCaption ? ink > 100 && ink < SUB_WIDTH * SUB_HEIGHT / 4 : ink == 0))) {
+                            if (rewind) {
+                                if (restored) {
+                                    Log.i(TAG, "Paused rewind restored the first red and blue pictures");
+                                    return null;
+                                }
+                                // Release at the very start of the timeline and lose the display before
+                                // polling the next clock. The previous pair was magenta and cyan.
+                                drawControls(panel.getSurface(), 576, 44, QuestControls.HIT | QuestControls.WAKE);
+                                drawControls(panel.getSurface(), 576, 44, QuestControls.HIT | QuestControls.DOWN | QuestControls.HELD);
+                                drawControls(panel.getSurface(), 146, 44, QuestControls.HIT | QuestControls.UP);
+                                return null;
+                            }
                             if (restored) {
                                 Log.i(TAG, "Restored both eyes and " + ink + " visible caption pixels");
                                 return null;

@@ -260,10 +260,17 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_position(
     _: JClass,
     id: jlong,
 ) -> jdouble {
-    checked(
-        &mut env,
-        with_player(id, |p| Ok(p.status().position.unwrap_or(0.0))),
-    )
+    let result = with_player(id, |p| {
+        let state = p.status();
+        // Surface replacement can interrupt opening or a seek. Zero is a
+        // valid decoder timestamp and must not stand in for a missing clock.
+        Ok(if state.buffering || state.track_revision == 0 {
+            f64::NAN
+        } else {
+            state.position.unwrap_or(f64::NAN)
+        })
+    });
+    checked(&mut env, result)
 }
 
 #[unsafe(no_mangle)]
@@ -689,7 +696,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_snapshot(
             "playbackFilters": state.playback_filters,
             "videoShaderAvailable": state.video_shader_available,
             "buffering": state.buffering,
-            "time": state.position.unwrap_or_default(),
+            "time": state.position.filter(|time| time.is_finite() && *time >= 0.0),
             "duration": state.duration.unwrap_or_default(),
             "seekable": state.seekable,
             "paused": state.paused,

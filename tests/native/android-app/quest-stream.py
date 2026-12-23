@@ -23,7 +23,7 @@ class Stream(BaseHTTPRequestHandler):
         if self.path.startswith("/movie.ssif?grant="):
             movie_referrers.append((self.path, self.headers.get_all("Referer", [])))
             movie_agents.append((self.path, self.headers.get_all("User-Agent", [])))
-        if self.path in ("/movie.ssif?grant=2", "/movie.ssif?grant=4", "/movie.ssif?grant=5"):
+        if self.path in ("/movie.ssif?grant=2", "/movie.ssif?grant=4", "/movie.ssif?grant=5", "/movie.ssif?grant=6"):
             data, mime = movie, "video/mp2t"
         elif self.path == "/subtitle.srt?grant=4":
             data, mime = spatial_caption, "application/x-subrip"
@@ -75,11 +75,13 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Stream) as server:
         deadline = time.monotonic() + 85
         while True:
             log = adb("logcat", "-d", "-s", "MMQuestStream:I", "MMOpenXR:W", "AndroidRuntime:E")
-            done = "Returned and retired all five remote grants" in log
+            done = "Returned and retired all six remote grants" in log
             if done or "FATAL EXCEPTION" in log or time.monotonic() >= deadline:
                 print(log, flush=True)
                 assert done and "FATAL EXCEPTION" not in log
-                assert log.count("Read remote eyes") == 7
+                assert log.count("Read remote eyes") == 9
+                assert "Paused rewind restored the first red and blue pictures" in log
+                assert re.search(r"Case 6 outcome=0 samples=\d+ time=0\.0 paused=true", log)
                 assert re.search(r"Remote subtitle pixels at phase 0 = [1-9]\d+", log)
                 assert "Remote subtitle pixels at phase 1 = 0" in log
                 assert re.search(r"Restored both eyes and [1-9]\d+ visible caption pixels", log)
@@ -102,12 +104,14 @@ for path, headers in movie_agents:
         assert not any(value in (emby, jellyfin) for value in headers), (path, headers)
     else:
         assert headers == [jellyfin if path == "/movie.ssif?grant=4" else emby], (path, headers)
-for grant in (2, 4, 5):
+for grant in (2, 4, 5, 6):
     assert any(method == "GET" and path == f"/movie.ssif?grant={grant}" and byte_range
                for method, path, byte_range in requests), requests
-assert not any(path == "/subtitle.srt?grant=2" for _, path, _ in requests), requests
+for grant in (2, 6):
+    assert not any(path == f"/subtitle.srt?grant={grant}" for _, path, _ in requests), requests
+assert sum(method == "GET" and path == "/movie.ssif?grant=6" for method, path, _ in requests) >= 2, requests
 for grant in (4, 5):
     assert any(method == "GET" and path == f"/subtitle.srt?grant={grant}" for method, path, _ in requests), requests
 assert any(path == "/movie.ssif?grant=3" for _, path, _ in requests), requests
 assert sum(method == "GET" and path == "/subtitle.srt?grant=5" for method, path, _ in requests) >= 2, requests
-print("Verified remote SSIF ranges, timed external subtitles, decoder reattachment, OpenXR fallback, revocation and HTTP denial")
+print("Verified remote SSIF ranges, timed external subtitles, paused rewind, decoder reattachment, OpenXR fallback, revocation and HTTP denial")

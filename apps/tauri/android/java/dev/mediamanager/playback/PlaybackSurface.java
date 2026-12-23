@@ -330,7 +330,12 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (tvOutput != null) tvOutput.interrupt();
     }
 
-    public double currentTime() { requireOpen(); return player == 0 ? resumeTime : position(player); }
+    static double resumePosition(long player, double fallback) {
+        double time = player == 0 ? Double.NaN : position(player);
+        return time >= 0 && !Double.isInfinite(time) ? time : fallback;
+    }
+
+    public double currentTime() { requireOpen(); return resumePosition(player, resumeTime); }
     public Uri currentDocument() { requireOpen(); return document; }
     public int preferredAudioTrack() { requireOpen(); return audioTrack; }
     public int preferredSubtitleTrack() { requireOpen(); return subtitleTrack; }
@@ -357,7 +362,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         }
         if (reopen) {
             // MediaCodec and EGL must relinquish the native window before the other output acquires it.
-            resumeTime = position(player);
+            resumeTime = resumePosition(player, resumeTime);
             reopenOnOutput(direct);
         } else { setDirectVideoOutput(direct); }
         tvOutput.setPreference(selected);
@@ -374,8 +379,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     private void checkTvOutput() {
         if (player == 0) return;
-        double time = position(player);
-        if (time > 0) resumeTime = time;
+        double time = resumePosition(player, resumeTime);
+        resumeTime = time;
         try {
             JSONObject state = new JSONObject(info(player));
             Display display = picture.getDisplay();
@@ -423,7 +428,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         pause(player, true);
         // Keep the frame already presented by the running GPU decoder as the color reference.
         // Seeking here would flush it and compare two decoder startup frames.
-        double anchor = position(player);
+        double anchor = resumePosition(player, resumeTime);
         colorCheck = new TvSurfaceColorCheck(main, new TvSurfaceColorCheck.Player() {
             @Override public SurfaceView picture() { return picture; }
 
@@ -509,6 +514,9 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
             try {
                 audioRoute.apply(player);
                 state = new JSONObject(snapshot(player));
+                if (state.optLong("trackRevision") > 0 && !state.optBoolean("buffering") && !state.isNull("time"))
+                    resumeTime = state.getDouble("time");
+                else state.put("time", resumeTime);
             }
             catch (IllegalStateException error) {
                 // Changing the video surface cannot resolve a refused HTTP request.
@@ -660,7 +668,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         surfaceReady = false;
         if (tvOutput != null) tvOutput.interrupt();
         cancelOpening();
-        try { if (player != 0) resumeTime = position(player); }
+        try { resumeTime = resumePosition(player, resumeTime); }
         finally { releasePlayer(); }
     }
 

@@ -41,7 +41,7 @@ public class QuestActivity extends Activity {
     private QuestWebFrames web;
     private double webSeek = Double.NaN;
     private boolean restoredTracks, streamFailed, externalSubtitles;
-    private boolean paused, ended;
+    private boolean paused, ended, pendingSeek;
     private String failure;
     private PanoramaRenderer panorama;
     private long depthModel, depthRenderer;
@@ -181,6 +181,7 @@ public class QuestActivity extends Activity {
         if (Double.isFinite(target)) {
             position = target;
             if (web != null) webSeek = target;
+            else pendingSeek = true;
         }
         return result;
     }
@@ -320,10 +321,9 @@ public class QuestActivity extends Activity {
     final void stopVideo() {
         try {
             if (web != null) { web.close(); web = null; webSeek = Double.NaN; }
-            if (player != 0) {
-                double next = PlaybackSurface.position(player);
-                if (next > 0) position = next;
-            }
+            // A just-issued seek can still expose the previous picture until
+            // the decoder restarts. Keep the requested position across that gap.
+            if (player != 0 && !pendingSeek) position = PlaybackSurface.resumePosition(player, position);
         } catch (RuntimeException error) {
             if (failure == null) failure = error.toString();
         } finally {
@@ -371,8 +371,12 @@ public class QuestActivity extends Activity {
                 JSONObject state = new JSONObject(PlaybackSurface.snapshot(player));
                 if (state.optLong("trackRevision") > 0) {
                     boolean buffering = state.optBoolean("buffering");
-                    if (!buffering) position = state.optDouble("time", position);
-                    duration = state.optDouble("duration", duration);
+                    if (!buffering && !state.isNull("time")) {
+                        position = state.getDouble("time");
+                        pendingSeek = false;
+                    }
+                    double length = state.optDouble("duration");
+                    if (Double.isFinite(length) && length > 0) duration = length;
                     paused = state.optBoolean("paused", paused);
                     seekable = duration > 0 && Double.isFinite(duration) && state.optBoolean("seekable");
                     if (stream != null && !restoredTracks && !buffering) {
