@@ -35,6 +35,7 @@
     "qualitySelection",
     "externalMatroskaProxy",
     "deviceSignIn",
+    "connectionFlow",
     "reader",
     "photos",
     "liveTvDvr",

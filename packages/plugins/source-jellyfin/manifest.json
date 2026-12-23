@@ -33,6 +33,7 @@
     "qualitySelection",
     "externalMatroskaProxy",
     "deviceSignIn",
+    "connectionFlow",
     "approveDeviceSignIn",
     "reader",
     "photos",

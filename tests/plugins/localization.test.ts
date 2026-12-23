@@ -5,6 +5,7 @@ import { resolveSchemaText, validatePluginManifest } from '../../packages/plugin
 import { applyLocaleEnvironment, pluginLabel, supportedLocaleCatalog } from '../../packages/i18n/src/index.ts';
 import { createMessageLookup } from '../../packages/plugin-sdk/src/locale.ts';
 import adminLabels from '../../packages/plugins/media-browser-labels.mjs';
+import accessLabels from '../../packages/plugins/access-labels.mjs';
 import managerLabels from '../../packages/plugins/source-mediamanager/admin-labels.mjs';
 import embyLabels from '../../packages/plugins/source-emby/admin-labels.mjs';
 import { storageAdmin } from '../../packages/plugins/source-mediamanager/storage-admin.mjs';
@@ -16,12 +17,16 @@ import { localize } from '../../packages/plugins/localize.mjs';
 test('shared administrator translations preserve placeholders, user data and server command identifiers', async () => {
   const fields = (text: string) => text.match(/\{\w+\}/g)?.sort() ?? [];
   const dictionary: Record<string, readonly string[]> = adminLabels;
-  for (const table of [adminLabels, managerLabels, embyLabels]) for (const [source, row] of Object.entries(table)) {
+  for (const table of [adminLabels, accessLabels, managerLabels, embyLabels]) for (const [source, row] of Object.entries(table)) {
     assert.equal(row.length, supportedLocaleCatalog.length - 1, source);
     for (const label of row) {
       assert.ok(label.trim(), source);
       assert.deepEqual(fields(label), fields(source), source);
     }
+  }
+  for (const module of ['access', 'setup']) {
+    const code = await readFile(new URL('../../packages/plugins/media-browser-' + module + '.mjs', import.meta.url), 'utf8');
+    for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(accessLabels[match[1]!] ?? dictionary[match[1]!], match[1]);
   }
   for (const module of ['accounts', 'admin', 'backups', 'clients', 'keys', 'libraries', 'lineups', 'live', 'logs', 'mappings', 'packages', 'schedules', 'system']) {
     const code = await readFile(new URL('../../packages/plugins/media-browser-' + module + '.mjs', import.meta.url), 'utf8');

@@ -8,6 +8,8 @@ on:
       - 'tests/integration/mediamanager-library.mjs'
       - 'tests/integration/server-admin.mjs'
       - 'tests/integration/guide-account.mjs'
+      - 'tests/integration/first-run.mjs'
+      - 'packages/plugins/access-labels.mjs'
       - 'tests/integration/tuner-discovery.mjs'
       - 'packages/plugins/guide-labels.mjs'
       - 'tests/integration/collections.mjs'

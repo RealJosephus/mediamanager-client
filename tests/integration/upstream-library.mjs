@@ -11,6 +11,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture } from './library-audio-fixture.mjs';
+import { provisionFirstAccount } from './first-run.mjs';
 import { makeMusicFixture, verifyMusicQuality } from './music-quality.mjs';
 import { makePhotoFixture, verifyPhotoEditing, verifyPhotos } from './photos.mjs';
 import { makeSeriesFixture, observeNextUp, seriesOptions, verifySeries } from './series.mjs';
@@ -105,9 +106,12 @@ test('upstream source plays real media and persists per-account sessions', { tim
     return response;
   }
   const username = 'Fixture admin', password = randomUUID();
-  await admin('Startup/User');
-  await admin('Startup/User', 'POST', { Name: username, Password: password });
-  await admin('Startup/Complete', 'POST');
+  await provisionFirstAccount({ begin: plugin.beginConnectionFlow, address, kind, username, password });
+  if (kind === 'emby') {
+    await admin('Startup/User');
+    await admin('Startup/User', 'POST', { Name: username, Password: password });
+    await admin('Startup/Complete', 'POST');
+  }
   const login = await (await admin('Users/AuthenticateByName', 'POST', { Username: username, Pw: password })).json();
   token = login.AccessToken;
   assert.ok(token);

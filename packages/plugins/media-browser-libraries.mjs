@@ -16,6 +16,7 @@ const types = [
   ['movies', 'Movies'], ['tvshows', 'Shows'], ['music', 'Music'], ['books', 'Books'],
   ['musicvideos', 'Music videos'], ['homevideos', 'Home videos and photos'], ['mixed', 'Mixed content'],
 ].map(([value = '', label = '']) => ({ value, label }));
+export { types as libraryTypes };
 
 /** @param {Folder} folder */
 function identity(folder) {
@@ -30,6 +31,16 @@ function libraryName(name) {
   if (typeof name !== 'string' || !name.trim() || name !== name.trim() || /[/\\\u0000-\u001f]/.test(name)
     || name === '.' || name === '..') throw new Error('invalid-setting');
   return name;
+}
+
+/** @param {Readonly<Record<string, unknown>>} inputs */
+export function newLibrary(inputs) {
+  const name = libraryName(inputs.libraryName), collectionType = inputs.collection, path = inputs.libraryPath;
+  if (typeof path !== 'string' || !path.trim() || /[\u0000-\u001f]/.test(path) || typeof collectionType !== 'string'
+    || !types.some(type => type.value === collectionType)) throw new Error('invalid-setting');
+  const query = new URLSearchParams({ name, collectionType, refreshLibrary: String(inputs.scanAfterCreate === true) });
+  return { name, path, collectionType, url: endpoint + '?' + query,
+    body: JSON.stringify({ LibraryOptions: { PathInfos: [{ Path: path }] } }) };
 }
 
 /** @param {Folder} folder */
@@ -160,12 +171,9 @@ export function libraryAdmin(tr, request, fields, postDeletes, reviewConfigurati
     const rows = await folders(snapshot);
     const path = inputs.libraryPath;
     if (root && operation === 'createLibrary') {
-      const name = libraryName(inputs.libraryName), collectionType = inputs.collection;
-      if (typeof path !== 'string' || !path || typeof collectionType !== 'string'
-        || !types.some(type => type.value === collectionType)) throw new Error('invalid-setting');
-      if (rows.some(row => row.Name.toLowerCase() === name.toLowerCase())) throw new Error('configuration-changed');
-      const query = new URLSearchParams({ name, collectionType, refreshLibrary: String(inputs.scanAfterCreate === true) });
-      await write(endpoint + '?' + query, { method: 'POST', body: JSON.stringify({ LibraryOptions: { PathInfos: [{ Path: path }] } }) });
+      const creating = newLibrary(inputs);
+      if (rows.some(row => row.Name.toLowerCase() === creating.name.toLowerCase())) throw new Error('configuration-changed');
+      await write(creating.url, { method: 'POST', body: creating.body });
     } else if (root && /^(rename|remove)Library:\d+$/.test(operation)) {
       const index = Number(operation.split(':')[1]);
       const prior = Array.isArray(baseline.rows) && baseline.rows[index];

@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { beginConnectionFlow as manager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { beginConnectionFlow as jellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
+import { beginConnectionFlow as emby } from '../../packages/plugins/source-emby/catalog.mjs';
+import {
+  createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, validateUiSchema,
+  type SourceConnectionFlow, type SourceFetch, type SourcePluginFieldValues,
+} from '../../packages/plugin-sdk/src/index.ts';
+
+function context(transport: SourceFetch, locale = 'en-US') {
+  return { deviceId: 'Living room', appVersion: '1.0', locale, address: 'https://test.invalid/mounted', nativeApi: true,
+    storage: createScopedStorage(createMemoryBackend(), 'source-fixture', 'operation'), fetch: transport };
+}
+
+function driver(flow: SourceConnectionFlow) {
+  let page = flow.page;
+  function inputs() {
+    assert.ok(page.schema && validateUiSchema(page.schema).valid);
+    return defaultValuesForSchema(page.schema);
+  }
+  return { get page() { return page; }, inputs, async submit(changes: SourcePluginFieldValues = {}) {
+    const values = pluginInputValues(page.schema, { ...inputs(), ...changes });
+    page = await flow.submit(values, AbortSignal.timeout(2000));
+    return page;
+  } };
+}
+
+for (const [family, begin, version] of [
+  ['MediaManager', manager, '13.0.0'], ['Jellyfin', jellyfin, '10.9.11'], ['Jellyfin', jellyfin, '10.11.11'],
+  ['Emby', emby, '4.9.1.0'],
+] as const) test(family + ' ' + version + ' reviews multiple libraries, credentials and supported settings before writing', async () => {
+  const older = version === '10.9.11', foreign = family === 'Emby';
+  let complete = false, firstName = 'Initial';
+  const base = foreign ? '/mounted/emby/' : '/mounted/';
+  const writes: string[] = [], paths: string[] = [];
+  const settings = { ...!older && !foreign && { ServerName: 'Initial' }, UICulture: 'en-US',
+    PreferredMetadataLanguage: 'en', MetadataCountryCode: 'US', Future: { Preserve: true } };
+  const ctx = context(async (input, init) => {
+    const url = new URL(String(input)), headers = new Headers(init?.headers);
+    assert.ok(url.pathname.startsWith(base));
+    assert.equal(url.origin, 'https://test.invalid');
+    assert.equal(init?.credentials, 'omit');
+    assert.equal(init?.redirect, 'error');
+    const auth = headers.get(foreign ? 'X-Emby-Authorization' : 'Authorization');
+    assert.ok(auth && !auth.includes('Token='));
+    if (family !== 'MediaManager') assert.match(auth, /Android/i);
+    const path = url.pathname.slice(base.length);
+    if (path === 'System/Info/Public') return Response.json({ ProductName: family, Id: 'one', Version: version,
+      ServerName: 'Private server', StartupWizardCompleted: complete });
+    if (path === 'Localization/Countries') return Response.json([{ DisplayName: 'Canada', TwoLetterISORegionName: 'CA' }]);
+    if (path === 'Localization/Cultures') return Response.json([{ DisplayName: 'French', TwoLetterISOLanguageName: 'fr' }]);
+    if (path === 'Localization/Options') return Response.json([{ Name: 'English', Value: 'en-US' }]);
+    if (path === 'Environment/Drives') return Response.json([{ Type: 'Directory', Path: '/films' }]);
+    if (path === 'Environment/DirectoryContents') {
+      if (foreign) assert.equal(JSON.parse(String(init?.body)).path, '/films');
+      else assert.equal(url.searchParams.get('path'), '/films');
+      return Response.json([{ Type: 'File', Path: '/films/private' }]);
+    }
+    if (init?.method !== 'POST') {
+      if (path === 'Startup/Configuration') return Response.json(settings, { headers: { ETag: '"review"' } });
+      if (path === 'Startup/User') return Response.json({ Name: firstName, Password: null });
+      assert.equal(path, 'Library/VirtualFolders' + (foreign ? '/Query' : ''));
+      return Response.json(foreign ? { Items: [] } : []);
+    }
+    writes.push(path);
+    const body = init.body && JSON.parse(String(init.body));
+    if (path === 'Startup/User') {
+      assert.deepEqual(body, { Name: 'Owner', Password: 'a + b' });
+      firstName = body.Name;
+    } else if (path === 'Startup/Configuration') {
+      assert.deepEqual(body, { ...settings, PreferredMetadataLanguage: 'fr', MetadataCountryCode: 'CA' });
+      assert.equal(headers.get('if-match'), family === 'MediaManager' ? '"review"' : null);
+    } else if (path === 'Library/VirtualFolders') {
+      assert.equal(url.searchParams.get('refreshLibrary'), 'false');
+      paths.push(body.LibraryOptions.PathInfos[0].Path);
+    } else if (path === 'Startup/RemoteAccess') {
+      assert.deepEqual(body, { ...!foreign && { EnableRemoteAccess: true },
+        ...(older || foreign) && { EnableAutomaticPortMapping: false } });
+    } else if (path === 'Startup/Complete') complete = true;
+    else assert.fail(path);
+    return new Response(null, { status: 204 });
+  });
+  const session = driver(await begin(ctx));
+  const initial = session.inputs();
+  assert.equal(Object.hasOwn(initial, 'ServerName'), !older && !foreign);
+  assert.equal(Object.hasOwn(initial, 'mapping'), older || foreign);
+  if (foreign) assert.match((await session.submit()).description!, /accept the terms/);
+  await session.submit({ network: true, remote: true, terms: true, PreferredMetadataLanguage: 'fr', MetadataCountryCode: 'CA' });
+  await session.submit({ action: 'browse' });
+  await session.submit({ action: '0' });
+  assert.doesNotMatch(JSON.stringify(session.page), /private/);
+  await session.submit({ action: 'use' });
+  await session.submit({ libraryName: 'Movies', scanAfterCreate: false });
+  await session.submit({ action: 'manual' });
+  await session.submit({ libraryName: 'Shows', libraryPath: '/series', collection: 'tvshows', scanAfterCreate: false });
+  const review = await session.submit();
+  assert.match(review.description!, /Movies.*\/films/);
+  assert.match(review.description!, /Shows.*\/series/);
+  const mismatch = await session.submit({ username: 'Owner', password: 'a + b', confirm: 'other' });
+  assert.doesNotMatch(JSON.stringify(mismatch), /a \+ b/);
+  assert.deepEqual(writes, []);
+  const done = await session.submit({ username: 'Owner', password: 'a + b', confirm: 'a + b' });
+  assert.equal(done.title, 'Server setup complete');
+  assert.deepEqual(paths, ['/films', '/series']);
+  assert.deepEqual(writes, ['Startup/User', 'Startup/Configuration', 'Library/VirtualFolders', 'Library/VirtualFolders',
+    'Startup/RemoteAccess', 'Startup/Complete']);
+  assert.deepEqual(await ctx.storage.listKeys(), []);
+});
+
+test('a replaced setup target or a changed configuration invalidates the entire review before a write', async () => {
+  for (const change of ['id', 'revision', 'settings', 'account', 'library']) {
+    let changed = false;
+    const writes: string[] = [];
+    const flow = driver(await manager(context(async (input, init) => {
+      const path = new URL(String(input)).pathname.slice('/mounted/'.length);
+      if (init?.method === 'POST') { writes.push(path); return new Response(null, { status: 204 }); }
+      const replaced = changed ? change : '';
+      if (path === 'System/Info/Public') return Response.json({ Id: replaced === 'id' ? 'two' : 'one',
+        Version: '13.0.0', StartupWizardCompleted: false });
+      if (path === 'Startup/Configuration') return Response.json({ ServerName: replaced === 'settings' ? 'New' : 'Old' },
+        { headers: { ETag: replaced === 'revision' ? '"next"' : '"first"' } });
+      if (path === 'Startup/User') return Response.json({ Name: replaced === 'account' ? 'Changed' : 'Owner' });
+      if (path === 'Library/VirtualFolders') return Response.json(replaced === 'library' ? [{ Name: 'MOVIES' }] : []);
+      return Response.json([{ Name: 'English', Value: 'en-US', DisplayName: 'Sample',
+        TwoLetterISORegionName: 'US', TwoLetterISOLanguageName: 'en' }]);
+    })));
+    await flow.submit();
+    await flow.submit({ action: 'manual' });
+    await flow.submit({ libraryName: 'Movies', libraryPath: '/films' });
+    await flow.submit();
+    changed = true;
+    await assert.rejects(flow.submit({ password: 'new', confirm: 'new' }), /configuration-changed/);
+    assert.deepEqual(writes, []);
+  }
+});
+
+test('resuming a partially configured instance requires review and keeps the original password and network policy', async () => {
+  const writes: string[] = [];
+  const flow = driver(await manager(context(async (input, init) => {
+    const path = new URL(String(input)).pathname.slice('/mounted/'.length);
+    if (init?.method === 'POST') {
+      writes.push(path);
+      return new Response(null, { status: path === 'Startup/User' ? 403 : 204 });
+    }
+    if (path === 'System/Info/Public') return Response.json({ Id: 'one', Version: '13.0.0',
+      StartupWizardCompleted: writes.includes('Startup/Complete') });
+    if (path === 'Startup/Configuration') return Response.json({ ServerName: 'Current' }, { headers: { ETag: '"review"' } });
+    if (path === 'Startup/User') return Response.json({ Name: 'Owner' });
+    if (path === 'Library/VirtualFolders') return Response.json([{ Name: 'Existing library' }]);
+    return Response.json([{ Name: 'English', Value: 'en-US', DisplayName: 'Sample',
+      TwoLetterISORegionName: 'US', TwoLetterISOLanguageName: 'en' }]);
+  })));
+  await flow.submit();
+  await flow.submit();
+  const resume = await flow.submit({ password: 'attempted', confirm: 'attempted' });
+  assert.match(resume.description!, /already has a password/);
+  assert.doesNotMatch(JSON.stringify(resume), /attempted/);
+  assert.deepEqual(writes, ['Startup/User']);
+  assert.deepEqual(flow.inputs(), { action: 'finish' });
+  assert.equal((await flow.submit()).title, 'Server setup complete');
+  assert.deepEqual(writes, ['Startup/User', 'Startup/Configuration', 'Startup/Complete']);
+});
+
+test('recovery posts secrets only in the selected server body and discards rejected codes', async () => {
+  for (const begin of [manager, jellyfin, emby]) {
+    const foreign = begin === emby;
+    let attempts = 0;
+    const ctx = context(async (input, init) => {
+      const url = new URL(String(input));
+      assert.equal(url.search, '');
+      const path = url.pathname.slice((foreign ? '/mounted/emby/' : '/mounted/').length);
+      if (path === 'System/Info/Public') return Response.json({ Id: 'one', Version: '12.4', StartupWizardCompleted: true });
+      const type = new Headers(init?.headers).get('Content-Type');
+      assert.equal(type, foreign ? 'application/x-www-form-urlencoded; charset=UTF-8' : 'application/json');
+      const body = foreign ? Object.fromEntries(new URLSearchParams(String(init?.body))) : JSON.parse(String(init?.body));
+      if (path === 'Users/ForgotPassword') {
+        assert.deepEqual(body, { EnteredUsername: 'Test + owner' });
+        return Response.json({ Action: 'PinCode', PinFile: '/private/pin.json' });
+      }
+      assert.equal(path, 'Users/ForgotPassword/Pin');
+      attempts++;
+      if (attempts === 1) return new Response(null, { status: 404 });
+      assert.deepEqual(body, { Pin: 'AC-81-00-2B' });
+      return Response.json({ Success: true, UsersReset: ['Test + owner'] });
+    });
+    const flow = driver(await begin(ctx));
+    assert.match((await flow.submit({ username: 'Test + owner' })).description!, /private\/pin/);
+    const retry = await flow.submit({ pin: 'expired-value' });
+    assert.equal(flow.inputs().pin, '');
+    assert.doesNotMatch(JSON.stringify(retry), /expired-value/);
+    const done = await flow.submit({ pin: 'AC-81-00-2B' });
+    assert.match(done.description!, foreign ? /blank password/ : /code you entered/);
+    assert.doesNotMatch(JSON.stringify(done), /AC-81-00-2B/);
+    assert.deepEqual(await ctx.storage.listKeys(), []);
+  }
+});

@@ -1,5 +1,6 @@
 // @ts-check
 import { bodyType } from '../artwork-data.mjs';
+import { connectionFlow } from '../media-browser-access.mjs';
 import { key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { atLeast } from '../presentation.mjs';
@@ -255,24 +256,23 @@ function readThumbnails(data, itemId, version, root, token) {
 }
 
 
-/**
- * Connect to an Emby server with the user's account.
- * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, version: string, clientIdentity?: string, deviceName?: string, transport?: typeof fetch, proxyStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage, locale?: string, restored?: boolean }} input
- */
-export async function connectEmby({ address, username, password, deviceId, version, clientIdentity, deviceName, loginSnapshot, transport = fetch, proxyStorage, locale = 'en-US', restored = false }) {
-  const root = embyRoot(address);
-  const authHeader = authorizationHeader(deviceId, version, deviceName, clientIdentity);
-  let token = '';
-
+/** @param {string} root @param {string} authHeader
+ * @param {import('../../plugin-sdk/src/index.ts').SourceFetch} transport @param {() => string} [currentToken] */
+function createRequest(root, authHeader, transport, currentToken = () => '') {
   /** @param {string} path @param {import('../../plugin-sdk/src/index.ts').SourceRequestInit} [options] */
-  async function request(path, options) {
+  return async function request(path, options) {
+    const token = currentToken();
     const headers = new Headers({
       'X-Emby-Authorization': token ? authHeader + ', Token="' + token + '"' : authHeader,
     });
     if (token) headers.set('X-Emby-Token', token);
     const ifMatch = options?.headers && new Headers(options.headers).get('If-Match');
     if (ifMatch) headers.set('If-Match', ifMatch);
-    if (options?.body) headers.set('Content-Type', bodyType(options.headers));
+    if (options?.body) {
+      const form = 'application/x-www-form-urlencoded; charset=UTF-8';
+      const recovery = path === 'Users/ForgotPassword' || path === 'Users/ForgotPassword/Pin';
+      headers.set('Content-Type', recovery && new Headers(options.headers).get('Content-Type') === form ? form : bodyType(options.headers));
+    }
     let response;
     try {
       response = await transport(new URL(path, root), {
@@ -285,7 +285,19 @@ export async function connectEmby({ address, username, password, deviceId, versi
     if (!response.ok) throw Object.assign(new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' :
       response.status === 412 || response.status === 409 ? 'configuration-changed' : 'request'), { status: response.status });
     return response;
-  }
+  };
+}
+
+/**
+ * Connect to an Emby server with the user's account.
+ * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, version: string, clientIdentity?: string, deviceName?: string, transport?: typeof fetch, proxyStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage, locale?: string, restored?: boolean }} input
+ */
+export async function connectEmby({ address, username, password, deviceId, version, clientIdentity, deviceName, loginSnapshot, transport = fetch, proxyStorage, locale = 'en-US', restored = false }) {
+  const root = embyRoot(address);
+  const authHeader = authorizationHeader(deviceId, version, deviceName, clientIdentity);
+  let token = '';
+
+  const request = createRequest(root, authHeader, transport, () => token);
 
   /** @type {CatalogLogin} */
   const login = loginSnapshot ?? await (await request('Users/AuthenticateByName', {
@@ -1136,6 +1148,15 @@ async function signInRequest(transport, url, options) {
   } catch { throw new Error('request'); }
   if (!response.ok) throw new Error(response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : 'request');
   return response.json();
+}
+
+/** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginConnectionFlow']>} */
+export async function beginConnectionFlow(context) {
+  const root = embyRoot(context.address ?? '');
+  const identity = context.nativeApi ? androidClient : { name: clientName, version: context.appVersion, device: clientName };
+  const authorization = authorizationHeader(context.deviceId, identity.version, identity.device, identity.name);
+  const request = createRequest(root, authorization, context.fetch ?? fetch);
+  return connectionFlow(request, context, 'emby');
 }
 
 /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginDeviceSignIn']>} */

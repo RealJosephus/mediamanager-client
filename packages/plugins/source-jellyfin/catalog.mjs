@@ -1,5 +1,6 @@
 // @ts-check
 import { bodyType } from '../artwork-data.mjs';
+import { connectionFlow } from '../media-browser-access.mjs';
 import { adminOperations, connectAdminKey, sidecarOperations } from '../media-browser-admin.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
@@ -1042,6 +1043,13 @@ function openAdminKey(address, token, context, serverId) {
 function sourceAuthorization(context) {
   return context.nativeApi ? authorizationHeader(context.deviceId, androidClient.version, androidClient.device, androidClient.name)
     : authorizationHeader(context.deviceId, context.appVersion);
+}
+
+/** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginConnectionFlow']>} */
+export async function beginConnectionFlow(context) {
+  const root = serverRoot(context.address ?? '');
+  const request = createRequest(root, sourceAuthorization(context), context.fetch ?? fetch);
+  return connectionFlow(request, context, 'jellyfin');
 }
 
 /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginDeviceSignIn']>} */

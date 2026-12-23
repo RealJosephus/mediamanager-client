@@ -1,5 +1,6 @@
 // @ts-check
 import { bodyType } from '../artwork-data.mjs';
+import { connectionFlow } from '../media-browser-access.mjs';
 import { adminOperations, connectAdminKey, sidecarOperations } from '../media-browser-admin.mjs';
 import { storageAdmin } from './storage-admin.mjs';
 import labels from './admin-labels.mjs';
@@ -1088,6 +1089,13 @@ async function openAdminKey(address, token, context, storedServerId) {
   return connectAdminKey('MediaManager', address, token, context.storage,
     credential => createRequest(root, authorizationHeader(context.deviceId, context.appVersion), context.fetch ?? fetch, credential),
     request => adminOperations(request, root, { ...adminCapabilities(request), deviceId: context.deviceId, adminToken: token }), storedServerId);
+}
+
+/** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginConnectionFlow']>} */
+export async function beginConnectionFlow(context) {
+  const root = serverRoot(context.address ?? '');
+  const request = createRequest(root, authorizationHeader(context.deviceId, context.appVersion), context.fetch ?? fetch);
+  return connectionFlow(request, context, 'mediamanager');
 }
 
 /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginDeviceSignIn']>} */

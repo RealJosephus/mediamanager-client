@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { beginConnectionFlow, beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { verifyFirstRun } from './first-run.mjs';
 import { connectEmby } from '../../packages/plugins/source-emby/catalog.mjs';
 import { connectJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery.ts';
@@ -52,6 +53,13 @@ async function verifyOriginalRanges(url, path) {
     assert.ok(received.equals(bytes.subarray(start, end + 1)), `Original bytes ${start}-${end} changed`);
   }
 }
+
+test('a source plugin configures a fresh MediaManager instance and recovers its administrator after restart', async t => {
+  const checkout = process.env.MEDIAMANAGER_SERVER_ROOT;
+  assert.ok(checkout && process.env.MEDIAMANAGER_TEST_POSTGRES);
+  const { freshInstance } = await import(pathToFileURL(resolve(checkout, 'tests/helpers/fresh-instance.ts')).href);
+  await verifyFirstRun(t, freshInstance, beginConnectionFlow);
+});
 
 test('streams a scanned MediaManager library, resumes per account and strips a delegated Matroska stream', async t => {
   const checkout = process.env.MEDIAMANAGER_SERVER_ROOT;
