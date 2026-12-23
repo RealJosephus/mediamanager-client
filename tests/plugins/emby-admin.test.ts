@@ -127,7 +127,7 @@ test('new Emby users follow the Web template choices independently of existing-a
     };
     const admin = embyAdmin(request, owner, 'server', 'en-US', 'https://fixture.invalid/emby/');
     const state = await admin.loadAdminState('user-template:' + target);
-    const field = state.schema.sections[0].fields.find(field => field.id === 'copyOptions');
+    const field = state.schema.sections[0]!.fields.find(field => field.id === 'copyOptions');
     assert.deepEqual(field?.options?.map(choice => choice.value), expected, Version);
     assert.equal(options, reads);
     await assert.rejects(admin.loadAdminState('user-copy:' + target), /forbidden/);
