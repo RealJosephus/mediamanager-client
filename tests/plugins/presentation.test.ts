@@ -758,14 +758,16 @@ test('Emby checks every appended occurrence across pages, including album and se
         song, { ...song, Id: '402' }, song, { ...song, Id: firstPages === 2 ? '999' : '401' },
         episode, { ...episode, Id: '502' },
       ];
-      const rows = [...existing, ...suffix].map((row, i) => ({ ...row, ListItemEntryId: String(1000 + i) }));
+      // The first complete order still has provisional occurrence IDs.
+      const generation = firstPages === 3 ? 2000 : 1000;
+      const rows = [...existing, ...suffix].map((row, i) => ({ ...row, ListItemEntryId: String(generation + i) }));
       return Response.json({ Items: rows.slice(start, start + 40), TotalRecordCount: rows.length, StartIndex: start });
     },
   });
   const { revision } = await session.presentation!({ television: false });
   await session.editPlaylist!(revision, { type: 'add', id: set, itemIds: ['400', '401', '401', '500'] });
-  assert.equal(firstPages, 3);
-  assert.equal(secondPages, 2);
+  assert.equal(firstPages, 5);
+  assert.equal(secondPages, 4);
   assert.equal(writes, 1);
 });
 
@@ -825,6 +827,7 @@ test('revoking a slot stops delayed Emby readback and releases its write lock wi
   t.mock.timers.tick(10000);
   assert.equal(calls.length, count);
   assert.equal(writes, 1);
+  t.mock.timers.reset();
   visible = true;
   await session.editPlaylist!(revision, add);
   assert.equal(writes, 2);

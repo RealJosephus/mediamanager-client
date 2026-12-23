@@ -229,13 +229,23 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
    * @param {(page: MediaList, rows: Row[], offset: number) => boolean | Promise<boolean>} confirmed @param {AbortSignal} [signal] */
   async function confirmOrder(revision, listId, index, confirmed, signal) {
     const offset = Math.floor(index / limit) * limit;
-    for (const delay of [0, 80, 160, 320, 640, 1280, 2560]) {
+    const delays = [0, 80, 160, 320, 640, 1280, 2560];
+    /** @type {string | undefined} */
+    let prior;
+    for (let attempt = 0; attempt < delays.length || attempt === delays.length && prior !== undefined; attempt++) {
+      const delay = prior === undefined ? delays[attempt] : 80;
       if (delay) await waitForOrder(delay, signal);
       check(revision);
       const { list, rows } = await readMediaList(revision, listId, offset, signal);
       if (signal?.aborted) throw new Error('forbidden');
       if (!list.editable || list.kind !== 'playlist') throw new Error('forbidden');
-      if (await confirmed(list, rows, offset)) return;
+      if (!await confirmed(list, rows, offset)) { prior = undefined; continue; }
+      // Another edit can follow immediately. Do not expose a transient
+      // projection or hand its occurrence IDs to the next command.
+      const current = JSON.stringify([list.total, list.membershipRevision,
+        list.entries.map(row => [row.index, row.card.id, row.entryId])]);
+      if (current === prior) return;
+      prior = current;
     }
     throw new Error('configuration-changed');
   }

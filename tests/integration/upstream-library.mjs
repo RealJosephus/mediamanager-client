@@ -303,7 +303,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
   }
   await t.test('the restored administrator edits an account through the common settings forms', async child => {
     assert.equal(reader.loadAdminState, undefined);
-    let observeCollection;
+    let observeMembership;
     const refreshes = [];
     const transport = {
       appVersion: '1.0', locale: 'en-US', deviceId: randomUUID(),
@@ -320,7 +320,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
           assert.ok(!new Headers(options.headers).has('If-Match'));
           refreshes.push(url.searchParams);
         }
-        observeCollection?.(url, options.method ?? 'GET', response);
+        observeMembership?.(url, options.method ?? 'GET', response);
         return response;
       },
     };
@@ -473,9 +473,49 @@ test('upstream source plays real media and persists per-account sessions', { tim
           assert.ok(Items.every(row => row.MediaSources?.length > 0));
         }
       }
-      const { id, revision } = await verifyPlaylist(scenario, account, kind, first, second, { version,
-        playback: kind === 'jellyfin' ? playback : undefined,
-        probe: kind === 'emby' ? id => queue(scenario, first, second, id, 'playlist') : undefined });
+      // Compare occurrence lifetimes across actual responses without storing
+      // any item IDs, user IDs, validators, query strings or media URLs.
+      const handles = new Map(), events = [], writes = [], start = Date.now();
+      let playlist, verified;
+      function handle(value) {
+        if (value == null) return null;
+        if (!handles.has(value)) handles.set(value, handles.size + 1);
+        return handles.get(value);
+      }
+      const project = items => items.map(row => [row.Id === first ? 1 : row.Id === second ? 2 : 0,
+        handle(row.ListItemEntryId), handle(row.PlaylistItemId)]);
+      if (kind === 'emby') observeMembership = (url, method, response) => {
+        const elapsed = Date.now() - start;
+        if (method === 'POST' && /\/Playlists(?:\/|$)/iu.test(url.pathname)) {
+          const action = url.pathname.includes('/Move/') ? 'move' : url.pathname.endsWith('/Delete') ? 'remove'
+            : url.pathname.endsWith('/Items') ? 'append' : 'create';
+          writes.push(action);
+          events.push({ elapsed, action, status: response.status });
+        }
+        if (url.searchParams.get('SortBy') !== 'ListItemOrder') return;
+        playlist = url.searchParams.get('ParentId');
+        events.push(response.clone().json().then(result => ({ elapsed, order: project(result.Items) }))
+          .catch(() => ({ elapsed, unreadable: true })));
+      };
+      try {
+        verified = await verifyPlaylist(scenario, account, kind, first, second, { version,
+          playback: kind === 'jellyfin' ? playback : undefined,
+          probe: kind === 'emby' ? id => queue(scenario, first, second, id, 'playlist') : undefined });
+        if (kind === 'emby') assert.deepEqual(writes, ['create', 'append', 'move', 'remove']);
+      } catch (error) {
+        if (playlist) for (const order of [{}, { SortBy: 'ListItemOrder', SortOrder: 'Ascending' }]) {
+          try {
+            const params = new URLSearchParams({ ParentId: playlist, ...order });
+            const response = await admin('Users/' + login.User.Id + '/Items?' + params);
+            events.push({ sort: order.SortBy ?? 'default', order: project((await response.json()).Items) });
+          } catch { events.push({ sort: order.SortBy ?? 'default', unreadable: true }); }
+        }
+        throw error;
+      } finally {
+        observeMembership = undefined;
+        if (events.length) scenario.diagnostic(JSON.stringify({ version, events: await Promise.all(events) }));
+      }
+      const { id, revision } = verified;
       if (kind === 'jellyfin' && version.startsWith('10.10.')) {
         const { Items } = await (await admin('Users/' + login.User.Id + '/Items?Recursive=true&IncludeItemTypes=Episode&Limit=1')).json();
         const third = Items[0].Id;
@@ -509,7 +549,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
         if (item.Etag && !tags.has(item.Etag)) tags.set(item.Etag, tags.size + 1);
         return { version: tags.get(item.Etag), children: item.ChildCount, locked: item.LockData };
       }
-      if (kind === 'jellyfin') observeCollection = (url, method, response) => {
+      if (kind === 'jellyfin') observeMembership = (url, method, response) => {
         const path = url.pathname, elapsed = Date.now() - start;
         if (method !== 'GET' && /\/Collections(?:\/[^/]+\/Items)?$/iu.test(path)) {
           const member = url.searchParams.get('Ids');
@@ -555,7 +595,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
         }
         throw error;
       } finally {
-        observeCollection = undefined;
+        observeMembership = undefined;
         if (writes.length) scenario.diagnostic(JSON.stringify(writes));
         if (observations.length) scenario.diagnostic(JSON.stringify(await Promise.all(observations)));
       }
