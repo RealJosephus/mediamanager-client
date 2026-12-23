@@ -16,11 +16,13 @@ for (const kind of ['jellyfin', 'emby', 'mediamanager']) test(kind + ' profile p
   const page = 'user:' + user;
   const account = { Id: user, Name: 'Reader', PrimaryImageTag: '', Configuration: { PlayDefaultAudioTrack: true },
     Policy: { EnableMediaPlayback: true } };
-  let writes = 0, conflict = false;
+  let writes = 0, conflict = false, previews = 0, replaceWhileReading = false;
   const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
     if (path === route) return Response.json(account, { headers: { ETag: token } });
     if (path.startsWith(photo + '?')) {
+      previews++;
       assert.equal(new URLSearchParams(path.split('?')[1]).get('Tag'), account.PrimaryImageTag);
+      if (replaceWhileReading) account.PrimaryImageTag = 'replaced-in-flight';
       return new Response(Buffer.from(png, 'base64'), { headers: { 'Content-Type': 'image/png' } });
     }
     const headers = new Headers(init?.headers);
@@ -64,6 +66,12 @@ for (const kind of ['jellyfin', 'emby', 'mediamanager']) test(kind + ' profile p
   account.PrimaryImageTag = 'changed/elsewhere';
   const remove = () => editor.performAdminAction('deleteProfileImage', {}, updated.baselineSnapshot);
   await assert.rejects(editor.readAdminImage(updated.baselineSnapshot, 'previewProfileImage'), /configuration-changed/);
+  assert.equal(previews, 1);
+  const pending = await editor.loadAdminState(page);
+  replaceWhileReading = true;
+  await assert.rejects(editor.readAdminImage(pending.baselineSnapshot, 'previewProfileImage'), /configuration-changed/);
+  assert.equal(previews, 2);
+  await assert.rejects(editor.performAdminAction('deleteProfileImage', {}, pending.baselineSnapshot), /configuration-changed/);
   await assert.rejects(remove(), /configuration-changed/);
   assert.equal(writes, 1);
   const last = await editor.loadAdminState(page);

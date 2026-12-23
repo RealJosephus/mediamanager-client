@@ -114,8 +114,12 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
   async function readImage(baseline, field) {
     const { id, path, tag, name } = profile(baseline);
     if (field !== 'previewProfileImage' || !tag) throw new Error('forbidden');
+    const verify = async () => {
+      if (imageTag((await current(id, name)).PrimaryImageTag) !== tag) throw new Error('configuration-changed');
+    };
+    await verify();
     const preview = await readArtwork(request, path, tag);
-    if (imageTag((await current(id, name)).PrimaryImageTag) !== tag) throw new Error('configuration-changed');
+    await verify();
     return preview;
   }
 
