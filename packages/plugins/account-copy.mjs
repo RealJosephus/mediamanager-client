@@ -25,8 +25,9 @@ function selection(input, choices) {
   return [...input];
 }
 
-/** @param {Translate} tr @param {Request} request @param {string | undefined} currentUser @param {Review} [review] */
-export function accountCopy(tr, request, currentUser, review) {
+/** @param {Translate} tr @param {Request} request @param {string | undefined} currentUser @param {Review} [review]
+ * @param {() => Promise<boolean>} [available] */
+export function accountCopy(tr, request, currentUser, review, available = async () => true) {
   /** @type {Step | undefined} */
   let next;
   /** @type {WeakMap<Values, Awaited<ReturnType<typeof open>>>} */
@@ -51,7 +52,7 @@ export function accountCopy(tr, request, currentUser, review) {
   /** @param {string} page */
   async function directory(page) {
     const id = page.slice(prefix.length);
-    if (!owns(page) || !adminGuid.test(id)) throw new Error('forbidden');
+    if (!owns(page) || !adminGuid.test(id) || !await available()) throw new Error('forbidden');
     const data = record(await (await request('Users/CopyDataOptions')).json());
     const supported = new Map([
       ['userpolicy', tr('Permissions and parental controls')],
@@ -179,5 +180,5 @@ export function accountCopy(tr, request, currentUser, review) {
     return { outcome: 'completed', message: tr('Account data copied.') };
   }
 
-  return { owns, link, load, act, reset() { next = undefined; } };
+  return { owns, link, available, load, act, reset() { next = undefined; } };
 }

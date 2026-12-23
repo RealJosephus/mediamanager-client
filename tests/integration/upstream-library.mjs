@@ -422,8 +422,19 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.equal(reverted.values[key], before);
     await child.test('create, rename, protect and remove an isolated account', () =>
       verifyAccountOperations(account, address, plugin.connectSource, kind));
-    if (kind === 'emby') await child.test('review and copy all advertised user data between temporary accounts', scenario =>
-      verifyAccountCopy(scenario, account, indexed.Id, admin));
+    if (kind === 'emby') {
+      if (info.Version === '4.9.1.0') {
+        await child.test('legacy account settings exclude unsupported copy operations', async () => {
+          const copy = 'user-copy:' + reader.userId;
+          assert.ok(!settings.pages?.some(page => page.value === copy));
+          await assert.rejects(account.loadAdminState(copy), /forbidden/);
+          assert.equal((await account.loadAdminState(selected.value)).values[key], before);
+        });
+      } else {
+        await child.test('review and copy all advertised user data between temporary accounts', scenario =>
+          verifyAccountCopy(scenario, account, indexed.Id, admin));
+      }
+    }
     await child.test('manage live TV sources and verify the actual configuration', () =>
       verifyLiveSources(account, async () => (await admin('System/Configuration/livetv')).json(),
         media, process.env.SOURCE_SERVER_MEDIA ?? '/media', kind));

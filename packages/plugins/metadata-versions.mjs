@@ -12,8 +12,9 @@ import { key, record, validId } from './presentation-cards.mjs';
 /** @typedef {import('./media-browser-admin.mjs').AdminField} Field */
 /** @typedef {Readonly<Record<string, unknown>>} Values */
 /** @typedef {Record<string, any>} Row */
-/** @typedef {{id: string, type: string, title: string, description: string, version: string, tag?: string, grouped: boolean}} Item */
-/** @typedef {{page: string, version: string, query: string, offset?: number, selected: Map<string, string>, review?: Item[]}} Cursor */
+/** @typedef {{id: string, title: string, identity: string[]}} Candidate */
+/** @typedef {Candidate & {type: string, description: string, version: string, tag?: string, grouped: boolean}} Item */
+/** @typedef {{page: string, version: string, query: string, offset?: number, selected: Map<string, Candidate>, review?: Item[]}} Cursor */
 
 const prefix = 'metadata:versions:', limit = 12;
 const types = new Set(['Movie', 'Episode', 'MusicVideo', 'Video']);
@@ -25,6 +26,15 @@ const supported = item => types.has(item.Type) && metadataPage(item) && !item.Is
 function title(item) {
   const part = item.Type === 'Episode' ? [item.ParentIndexNumber, item.IndexNumber].filter(Number.isInteger).join('×') : '';
   return [text(item.SeriesName), part, text(item.Name), text(item.ProductionYear)].filter(Boolean).join(' · ');
+}
+
+/** Search pages can omit the year and episode context supplied by details.
+ * Bind every displayed component, then review the full identity before writing.
+ * @param {Row} item */
+function candidate(item) {
+  const identity = [text(item.Name), text(item.ProductionYear), text(item.SeriesName)];
+  if (item.Type === 'Episode') identity.push(text(item.ParentIndexNumber), text(item.IndexNumber));
+  return { id: String(item.Id), title: title(item), identity };
 }
 
 /** Media source IDs are opaque and can differ from library IDs.
@@ -69,7 +79,7 @@ export function versionEditor(tr, request, authorize, linked, reviewConfiguratio
     }
     const version = JSON.stringify([key(id), item.Type, title(item), item.Path, item.ParentId, tag,
       sources.map(row => JSON.stringify(row.version)).sort()]);
-    return { id, title: title(item), description: sources.map(row => row.label).filter(Boolean).join('\n'),
+    return { ...candidate(item), id, description: sources.map(row => row.label).filter(Boolean).join('\n'),
       type: item.Type, tag, version, grouped: sources.some(row => row.grouped) };
   }
 
@@ -89,7 +99,7 @@ export function versionEditor(tr, request, authorize, linked, reviewConfiguratio
     const fields = [{ id: 'currentVersion', kind: 'status-card', label: item.title, description: item.description }];
     /** @type {Record<string, string | boolean>} */
     const values = {};
-    /** @type {Map<string, {id: string, title: string}>} */
+    /** @type {Map<string, Candidate>} */
     const candidates = new Map();
     /** @param {string} name @param {string} label */
     function link(name, label) { fields.push(action(name, label, label)); }
@@ -127,7 +137,7 @@ export function versionEditor(tr, request, authorize, linked, reviewConfiguratio
         seen.add(key(row.Id));
         const name = 'pickVersion' + index;
         const description = editions(row).map(source => source.label).filter(Boolean).join('\n');
-        candidates.set(name, { id: row.Id, title: title(row) });
+        candidates.set(name, candidate(row));
         values[name] = selected.has(row.Id);
         fields.push({ id: name, kind: 'switch', label: title(row), description });
       }
@@ -188,7 +198,7 @@ export function versionEditor(tr, request, authorize, linked, reviewConfiguratio
 
     const selected = new Map(cursor.selected);
     for (const [field, row] of view.candidates) {
-      if (values[field]) selected.set(row.id, row.title);
+      if (values[field]) selected.set(row.id, row);
       else selected.delete(row.id);
     }
     /** @type {Cursor} */
@@ -202,9 +212,11 @@ export function versionEditor(tr, request, authorize, linked, reviewConfiguratio
     else if (name === 'reviewVersions') {
       if (!selected.size) throw new Error('invalid-setting');
       target.review = [];
-      for (const [id, label] of selected) {
+      for (const [id, choice] of selected) {
         const row = await inspect(user, id);
-        if (row.type !== item.type || row.title !== label) throw new Error('configuration-changed');
+        if (row.type !== item.type || choice.identity.some((part, i) => part && part !== row.identity[i])) {
+          throw new Error('configuration-changed');
+        }
         target.review.push(row);
       }
     } else if (name !== 'backToVersions') throw new Error('forbidden');

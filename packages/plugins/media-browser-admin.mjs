@@ -296,7 +296,7 @@ function taskLabel(key) {
 }
 
 /** @param {AdminRequest} request @param {string} root
- * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, copyAccounts?: boolean, reviewConfiguration?: ReviewConfiguration,
+ * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, copyAccounts?: boolean | (() => Promise<boolean>), reviewConfiguration?: ReviewConfiguration,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, labels?: Record<string, readonly string[]>,
  *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>, sidecarsOnly?: boolean, selfPolicy?: boolean }
  *   & Parameters<typeof backupAdmin>[2] & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
@@ -330,7 +330,8 @@ export function adminOperations(request, root, options = {}) {
     },
   });
   const accounts = accountAdmin(tr, request, options);
-  const copy = options.copyAccounts ? accountCopy(tr, request, options.currentUser, options.reviewConfiguration) : undefined;
+  const copy = options.copyAccounts ? accountCopy(tr, request, options.currentUser, options.reviewConfiguration,
+    typeof options.copyAccounts === 'function' ? options.copyAccounts : undefined) : undefined;
   const clients = connectedClients(tr, request, options);
   const keys = accessKeys(tr, request, options);
   const logs = logAdmin(tr, request, options);
@@ -557,7 +558,7 @@ export function adminOperations(request, root, options = {}) {
       field.kind !== 'status-card' && field.kind !== 'danger-action').map(field => field.id));
     if (page.startsWith('user:') && typeof record.Name === 'string') {
       sections.push(...accounts.controls(page.slice(5), record.Name, values));
-      if (copy) pages = [copy.link(page.slice(5))];
+      if (copy && await copy.available()) pages = [copy.link(page.slice(5))];
     }
     return { schema: { version: 1, sections }, values, editableFields, ...(pages && { pages }), baselineSnapshot: { page, record } };
   }

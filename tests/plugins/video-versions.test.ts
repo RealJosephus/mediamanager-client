@@ -26,7 +26,9 @@ for (const kind of ['jellyfin', 'mediamanager', 'emby']) {
         assert.equal(query.get('SearchTerm'), 'Cinema');
         assert.equal(query.get('IncludeItemTypes'), 'Movie');
         const start = Number(query.get('StartIndex'));
-        return Response.json({ Items: rows.slice(start, start + Number(query.get('Limit'))), TotalRecordCount: rows.length });
+        const page = rows.slice(start, start + Number(query.get('Limit')));
+        return Response.json({ Items: page.map(row => linked && row === other ? { ...row, ProductionYear: undefined } : row),
+          TotalRecordCount: rows.length });
       }
       for (const row of rows) {
         if (path === 'Users/' + user + '/Items/' + row.Id) return Response.json(row);
@@ -62,6 +64,12 @@ for (const kind of ['jellyfin', 'mediamanager', 'emby']) {
     await second.act('previousVersions', { ...second.values, pickVersion1: true });
     const previous = await open();
     assert.equal(previous.values.pickVersion1, true);
+    other.Name = 'Replacement';
+    await assert.rejects(previous.act('reviewVersions'), /configuration-changed/);
+    other.Name = 'Cinema 2';
+    last.ProductionYear++;
+    await assert.rejects(previous.act('reviewVersions'), /configuration-changed/);
+    last.ProductionYear--;
     await previous.act('reviewVersions');
     const review = await open();
     assert.deepEqual(review.fields.filter(field => field.kind === 'status-card').map(row => row.label),

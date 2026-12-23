@@ -4,6 +4,7 @@
 /** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaOption} UiSchemaOption */
 import { isUiFieldEnabled, isUiFieldVisible } from '../../plugin-sdk/src/ui-values.ts';
 import { localize } from '../localize.mjs';
+import { atLeast } from '../presentation.mjs';
 import { adminOperations, settingsPages } from '../media-browser-admin.mjs';
 import adminLabels from './admin-labels.mjs';
 import { applyEdits, display, needsPremiere, record, rows, translateEditor } from './generic-edit.mjs';
@@ -101,7 +102,13 @@ function options(pages) {
 export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, storageInfo: false,
     linePages: true, queryLogs: true, wakeTrigger: true, backups: 'none', postDeletes: true, initialPassword: false,
-    listingCatalog: true, mapChannels: false, metadataFormat: 'linked', copyAccounts: true,
+    listingCatalog: true, mapChannels: false, metadataFormat: 'linked',
+    async copyAccounts() {
+      // Older servers dispatch CopyDataOptions as a user ID and return 500.
+      const info = await json(await request('System/Info/Public', { cache: 'no-store' }));
+      if (!record(info) || info.Id !== serverId) throw new Error('unauthorized');
+      return atLeast(info.Version, '4.10.0.40');
+    },
     encodingFields: [
       { id: 'TranscodingTempPath', label: 'Transcoding temp path', kind: 'directory-picker' },
       { id: 'EnableThrottling', label: 'Enable throttling', kind: 'switch' },

@@ -79,6 +79,31 @@ test('GenericEdit rejects stale, protected, disabled, undeclared and out-of-rang
   assert.throws(() => translateEditor(poison, true, true, false), /response/);
 });
 
+test('copies to existing users require server support and the authenticated server identity', async () => {
+  const owner = '1'.repeat(32), target = '2'.repeat(32);
+  const info = { Id: 'server', Version: '4.9.1.0' };
+  const request = async (path: string) => {
+    if (path === 'System/Info/Public') return Response.json(info);
+    if (path === 'Users/' + owner) return Response.json({ Id: owner, ServerId: info.Id, Policy: { IsAdministrator: true } });
+    if (path === 'Users/' + target) return Response.json({ Id: target, Name: 'Reader', Policy: { IsAdministrator: false },
+      Configuration: { EnableNextEpisodeAutoPlay: true } });
+    throw new Error('Unexpected request: ' + path);
+  };
+  const admin = embyAdmin(request, owner, 'server', 'en-US', 'https://fixture.invalid/emby/');
+  const page = 'user:' + target, copy = 'user-copy:' + target;
+  for (const version of ['4.8.11.0', '4.9.1.0', '4.10.0.39']) {
+    info.Version = version;
+    const form = await admin.loadAdminState(page);
+    assert.equal(form.values['preferences.EnableNextEpisodeAutoPlay'], true);
+    assert.ok(!form.pages?.some(entry => entry.value === copy));
+    await assert.rejects(admin.loadAdminState(copy), /forbidden/);
+  }
+  info.Version = '4.10.0.40';
+  assert.ok((await admin.loadAdminState(page)).pages?.some(entry => entry.value === copy));
+  info.Id = 'different';
+  await assert.rejects(admin.loadAdminState(copy), /forbidden/);
+});
+
 test('Emby scopes confirmed commands and editor revisions to the issuing administrator session and advertised page', async () => {
   const owner = '01234567-0123-4567-89ab-0123456789ab', id = '012345:Fixture';
   let admin = true, advertised = true, allowSave = true;
