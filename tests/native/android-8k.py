@@ -10,6 +10,9 @@ import tempfile
 import time
 from headset_8k import ENCODERS, WIDTH, HEIGHT, encode, source
 
+sys.path.insert(0, str(Path(__file__).with_name("android-app")))
+from quest_http import MediaRequest, forward
+
 
 REMOTE = "/data/local/tmp/mediamanager-codecs"
 PACKAGE = "dev.mediamanager.surfacetest"
@@ -55,6 +58,7 @@ with tempfile.TemporaryDirectory() as work:
     raw = Path(work) / "stereo.yuv"
     source(raw)
     evidence = {name: verify(raw, name) for name in ENCODERS}
+    encoded = {name: (raw.parent / f"headset-{name}.mp4").read_bytes() for name in ENCODERS}
 
 
 def inspect(codec):
@@ -90,15 +94,61 @@ def inspect(codec):
         time.sleep(1)
 
 
+def network(codec):
+    movie = encoded[codec]
+    assert hashlib.sha256(movie).hexdigest() == evidence[codec]["fileSha256"]
+    requests = []
+
+    class Movie(MediaRequest):
+        def do_GET(self):
+            valid = self.path == "/movie.mp4?grant=9"
+            requests.append((self.command, valid, self.headers.get("Range")))
+            if not valid:
+                self.send_error(403)
+                return
+            self.send_media(movie, "video/mp4")
+
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("logcat", "-c")
+    with forward(Movie) as port:
+        print(codec, adb("shell", "am", "start", "-W", "-n",
+                         PACKAGE + "/dev.mediamanager.playback.NetworkHandoffActivity",
+                         "--ei", "port", str(port), "--ez", "eightK", "true"), flush=True)
+        deadline = time.monotonic() + 165
+        while True:
+            log = adb("logcat", "-d", "-s", "MMQuestStream:I", "AndroidRuntime:E", "libc:F")
+            done = "Returned the paused 8K movie" in log
+            crashed = "FATAL EXCEPTION" in log or "Fatal signal" in log
+            if done or crashed or time.monotonic() >= deadline:
+                print(log, flush=True)
+                if crashed or not done:
+                    return False
+                break
+            time.sleep(0.5)
+    ranges = [header for method, valid, header in requests if method == "GET" and valid and header]
+    eyes = [{"frame": int(frame), "leftArgb": left, "rightArgb": right} for frame, left, right in
+            re.findall(r"8K pair (\d+) eyes ([0-9a-f]+) ([0-9a-f]+)", log)]
+    clock = re.search(r"Case 9 outcome=0 samples=(\d+) time=0\.0 paused=true", log)
+    if not clock or [row["frame"] for row in eyes] != [0, 1, 2, 0] or not all(valid for _, valid, _ in requests):
+        return False
+    if not any(re.fullmatch(r"bytes=0-\d*", header) for header in ranges):
+        return False
+    evidence[codec]["network"] = {"ranges": ranges, "eyes": eyes, "samples": int(clock[1]),
+                                  "finalTime": 0, "paused": True, "xrCompositor": False}
+    return True
+
+
 # A decoder crash must not prevent the remaining formats from being exercised.
 try:
-    failed = [codec for codec in ENCODERS if not inspect(codec)]
-    assert not failed, failed
+    failed = [(test.__name__, codec) for test in (inspect, network) for codec in ENCODERS if not test(codec)]
 finally:
     adb("shell", "am", "force-stop", PACKAGE)
 if len(sys.argv) > 1:
     report = {"environment": "Android emulator", "commit": os.environ.get("GITHUB_SHA"),
               "width": WIDTH, "height": HEIGHT, "nominalFps": 60, "framesPerClip": 3,
               "sustainedFpsMeasured": False, "codecs": evidence}
-    Path(sys.argv[1]).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-print("All four 8192 x 4096 10-bit streams match. Three frames per stream do not establish sustained 60 fps.")
+    path = Path(sys.argv[1])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+assert not failed, failed
+print("Verified all four 8192 x 4096 10-bit movies locally and over HTTP. Three frames do not establish sustained 60 fps.")

@@ -16,6 +16,7 @@ import android.util.Log;
 public final class NetworkHandoffActivity extends Activity implements QuestStreamLease.Listener {
     private static final String TAG = "MMQuestStream";
     private static final int NO_RUNTIME = 1, PLAY = 2, DENIED = 3, SPATIAL = 4, REOPEN = 5, REWIND = 6, TRACKS = 7, RENEW = 8;
+    private static final int EIGHT_K = 9;
     private volatile long renewBefore;
     private volatile String renewalBase;
     private QuestStreamLease current;
@@ -25,7 +26,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        launch(NO_RUNTIME);
+        launch(getIntent().hasExtra("eightK") ? EIGHT_K : NO_RUNTIME);
     }
 
     private void launch(int test) {
@@ -33,13 +34,15 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         if (port <= 0 || port > 65535) throw new AssertionError("Missing range server");
         String base = "http://127.0.0.1:" + port;
         Bundle stream = new Bundle();
-        stream.putString("url", base + (test == TRACKS ? "/tracks.mkv?grant=" : "/movie.ssif?grant=") + test);
+        String path = test == EIGHT_K ? "/movie.mp4" : test == TRACKS ? "/tracks.mkv" : "/movie.ssif";
+        stream.putString("url", base + path + "?grant=" + test);
+        if (test == EIGHT_K) stream.putString("sourcePluginId", "source-mediamanager");
         if (test == REOPEN) stream.putString("mediaReferrer", "https://media.example");
         if (test == PLAY || test == REOPEN || test == REWIND || test == RENEW) stream.putString("sourcePluginId", "source-emby");
         if (test == SPATIAL) stream.putString("sourcePluginId", "source-jellyfin");
         // Even a grant containing a sidecar must not open it if the viewer
         // turned headset subtitles off while preserving the panel selection.
-        stream.putString("subtitleUrl", base + "/subtitle.srt?grant=" + test);
+        if (test != EIGHT_K) stream.putString("subtitleUrl", base + "/subtitle.srt?grant=" + test);
         reopening = test == REOPEN;
         stream.putDouble("subtitleDelay", test == SPATIAL || reopening || test == RENEW ? 375 : 125);
         outcome = -1;
@@ -47,7 +50,8 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         playing = revoked = false;
         double position = test == REWIND ? 2.5 : test == TRACKS ? 3.0 : 0.5;
         double duration = test == TRACKS ? 60 : 4;
-        long deadline = System.currentTimeMillis() + 60000;
+        if (test == EIGHT_K) { position = 0; duration = 3.0 / 60; }
+        long deadline = System.currentTimeMillis() + (test == EIGHT_K ? 180000 : 60000);
         renewBefore = test == RENEW ? deadline : 0;
         renewalBase = base;
         current = new QuestStreamLease(stream, deadline,
@@ -67,6 +71,8 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         if (test == TRACKS) request.putExtra("audioTrack", 1).putExtra("subtitleTrack", 2)
             .putExtra("subtitleDistanceMetres", 2f).putExtra("height", 144).putExtra("packing", 0)
             .putExtra("mvcStereo", false).putExtra("tracks", true);
+        if (test == EIGHT_K) request.putExtra("width", 8192).putExtra("height", 4096)
+            .putExtra("mvcStereo", false).putExtra("projection", 2).putExtra("eightK", true);
         startActivityForResult(request, test);
     }
 
@@ -101,7 +107,13 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         Log.i(TAG, "Case " + test + " outcome=" + outcome + " samples=" + samples + " time=" + clock.time + " paused=" + clock.paused);
         if (data.getDoubleExtra("position", -1) != clock.time || data.getBooleanExtra("paused", false) != (clock.paused || clock.ended))
             throw new AssertionError("Activity and Binder clocks diverged");
-        if (test == NO_RUNTIME) {
+        if (test == EIGHT_K) {
+            if (outcome != QuestStreamLease.RETURNED || playing || revoked || !clock.paused || clock.ended ||
+                    clock.time != 0 || Math.abs(clock.duration - 0.05) > 0.001 || samples < 5)
+                throw new AssertionError("Lost the first 8K frame or the remote pause on return");
+            Log.i(TAG, "Returned the paused 8K movie");
+            finish();
+        } else if (test == NO_RUNTIME) {
             if (outcome != QuestStreamLease.VIEW_FAILED || clock.time != 0.5 || !clock.paused || samples != 0)
                 throw new AssertionError("Unavailable OpenXR runtime consumed a stream grant");
             launch(PLAY);
@@ -164,6 +176,12 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
                                  float widthMetres, float distanceMetres, float arcDegrees, float convergenceDegrees,
                                  float subtitleDistanceMetres, float yaw, float pitch, float roll, float lensDegrees,
                                  boolean surroundings, boolean toneMap, boolean depth, boolean traceDepth) {
+            if (getIntent().getBooleanExtra("eightK", false)) {
+                if (getIntent().getIntExtra("owner", -1) == Process.myPid() || width != 8192 || height != 4096 ||
+                        pixelAspect != 1f || packing != 1 || projection != 2 || swapEyes || depth)
+                    throw new AssertionError("Invalid 8K VR180 full-width stereo handoff");
+                return QuestNetworkPictures.run(this, width, height);
+            }
             boolean tracks = getIntent().getBooleanExtra("tracks", false);
             if (getIntent().getIntExtra("owner", -1) == Process.myPid() || width != 256 || height != (tracks ? 144 : 72) ||
                     pixelAspect != 1f || packing != (tracks ? 0 : 1))

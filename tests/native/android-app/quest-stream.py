@@ -2,11 +2,9 @@
 import json
 import os
 import re
-import subprocess
 import sys
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from quest_http import MediaRequest, adb, forward
 from pathlib import Path
 
 
@@ -21,7 +19,7 @@ movie_agents = []
 movie_referrers = []
 
 
-class Stream(BaseHTTPRequestHandler):
+class Stream(MediaRequest):
     def do_GET(self):
         requests.append((self.command, self.path, self.headers.get("Range")))
         if self.path.startswith("/movie.ssif?grant="):
@@ -45,70 +43,33 @@ class Stream(BaseHTTPRequestHandler):
         else:
             self.send_error(403)
             return
-        start, end = 0, len(data) - 1
-        partial = self.headers.get("Range")
-        if partial:
-            match = re.fullmatch(r"bytes=(\d+)-(\d*)", partial)
-            if not match or int(match[1]) > min(end, int(match[2] or end)):
-                self.send_response(416)
-                self.send_header("Content-Range", f"bytes */{len(data)}")
-                self.end_headers()
-                return
-            start, end = int(match[1]), min(end, int(match[2] or end))
-        self.send_response(206 if partial else 200)
-        if partial:
-            self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
-        self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Content-Type", mime)
-        self.send_header("Content-Length", str(end - start + 1))
-        self.end_headers()
-        if self.command == "GET":
-            try:
-                self.wfile.write(data[start:end + 1])
-            except (BrokenPipeError, ConnectionResetError):
-                pass  # The player changed ranges or closed the decoder.
-
-    do_HEAD = do_GET
+        self.send_media(data, mime)
 
 
-def adb(*args):
-    return subprocess.check_output(["adb", *args], text=True, timeout=30).strip()
-
-
-with ThreadingHTTPServer(("127.0.0.1", 0), Stream) as server:
-    worker = threading.Thread(target=server.serve_forever)
-    worker.start()
-    port = None
-    try:
-        port = int(adb("reverse", "tcp:0", f"tcp:{server.server_port}"))
-        adb("logcat", "-c")
-        print(adb("shell", "am", "start", "-W", "-n",
-                  "dev.mediamanager.surfacetest/dev.mediamanager.playback.NetworkHandoffActivity",
-                  "--ei", "port", str(port)))
-        deadline = time.monotonic() + 85
-        while True:
-            log = adb("logcat", "-d", "-s", "MMQuestStream:I", "MMOpenXR:W", "AndroidRuntime:E")
-            done = "Returned and retired all eight remote grants" in log
-            if done or "FATAL EXCEPTION" in log or time.monotonic() >= deadline:
-                print(log, flush=True)
-                assert done and "FATAL EXCEPTION" not in log
-                assert log.count("Read remote eyes") == 11
-                assert "Paused rewind restored the first red and blue pictures" in log
-                assert log.count("Verified audio and caption selection on decoder") == 3
-                assert re.search(r"Case 6 outcome=0 samples=\d+ time=0\.0 paused=true", log)
-                assert "Case 3 outcome=403 " in log
-                assert "Case 8 outcome=0 " in log
-                assert re.search(r"Remote subtitle pixels at phase 0 = [1-9]\d+", log)
-                assert "Remote subtitle pixels at phase 1 = 0" in log
-                assert re.search(r"Restored both eyes and [1-9]\d+ visible caption pixels", log)
-                assert len(set(re.findall(r"Bound owner pid=(\d+)", log))) == 1
-                break
-            time.sleep(0.5)
-    finally:
-        server.shutdown()
-        worker.join()
-        if port is not None:
-            adb("reverse", "--remove", f"tcp:{port}")
+with forward(Stream) as port:
+    adb("logcat", "-c")
+    print(adb("shell", "am", "start", "-W", "-n",
+              "dev.mediamanager.surfacetest/dev.mediamanager.playback.NetworkHandoffActivity",
+              "--ei", "port", str(port)))
+    deadline = time.monotonic() + 85
+    while True:
+        log = adb("logcat", "-d", "-s", "MMQuestStream:I", "MMOpenXR:W", "AndroidRuntime:E")
+        done = "Returned and retired all eight remote grants" in log
+        if done or "FATAL EXCEPTION" in log or time.monotonic() >= deadline:
+            print(log, flush=True)
+            assert done and "FATAL EXCEPTION" not in log
+            assert log.count("Read remote eyes") == 11
+            assert "Paused rewind restored the first red and blue pictures" in log
+            assert log.count("Verified audio and caption selection on decoder") == 3
+            assert re.search(r"Case 6 outcome=0 samples=\d+ time=0\.0 paused=true", log)
+            assert "Case 3 outcome=403 " in log
+            assert "Case 8 outcome=0 " in log
+            assert re.search(r"Remote subtitle pixels at phase 0 = [1-9]\d+", log)
+            assert "Remote subtitle pixels at phase 1 = 0" in log
+            assert re.search(r"Restored both eyes and [1-9]\d+ visible caption pixels", log)
+            assert len(set(re.findall(r"Bound owner pid=(\d+)", log))) == 1
+            break
+        time.sleep(0.5)
 
 assert not any("grant=1" in path for _, path, _ in requests), requests
 assert set(caption_requests) == {(False, False), (True, True)}, caption_requests
