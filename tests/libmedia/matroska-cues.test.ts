@@ -4,49 +4,7 @@ import { openMatroskaWindows, readMatroskaRange } from '../../packages/libmedia-
 import {
   createCuesThumbnailScheduler, lookupCueByteRange, matroskaCuePacket, parseMatroskaCues, parseMatroskaHeaderIndex, validateClusterPayload,
 } from '../../packages/libmedia-custom/src/matroska-cues.ts';
-
-function ebmlVintSize(value: number): Uint8Array {
-  if (value < 0x7f) return Uint8Array.of(0x80 | value);
-  if (value < 0x3fff) return Uint8Array.of(0x40 | (value >> 8), value & 0xff);
-  return Uint8Array.of(0x20 | (value >> 16), (value >> 8) & 0xff, value & 0xff);
-}
-
-function ebmlUint(value: number): Uint8Array {
-  if (value === 0) return Uint8Array.of(0);
-  const bytes: number[] = [];
-  let remaining = value;
-  while (remaining > 0) { bytes.unshift(remaining & 0xff); remaining = Math.floor(remaining / 256); }
-  return Uint8Array.from(bytes);
-}
-
-function ebmlElement(idBytes: readonly number[], payload: Uint8Array): Uint8Array {
-  const size = ebmlVintSize(payload.length);
-  const out = new Uint8Array(idBytes.length + size.length + payload.length);
-  out.set(idBytes, 0);
-  out.set(size, idBytes.length);
-  out.set(payload, idBytes.length + size.length);
-  return out;
-}
-
-function concat(...arrays: readonly Uint8Array[]): Uint8Array {
-  const total = arrays.reduce((sum, a) => sum + a.length, 0);
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const a of arrays) { out.set(a, offset); offset += a.length; }
-  return out;
-}
-
-const compactFrame = Uint8Array.of(0xe7, 0x81, 0, 0xa3, 0x85, 0x81, 0, 0, 0x80, 55);
-const compactWindow = Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff, ...compactFrame);
-function indexedMovie(payload = concat(compactFrame, ebmlElement([0xec], new Uint8Array(120000).fill(42)))) {
-  const tracks = ebmlElement([0x16, 0x54, 0xae, 0x6b], concat(...[1, 2, 2].map((type, i) =>
-    ebmlElement([0xae], concat(ebmlElement([0xd7], ebmlUint(i + 1)), ebmlElement([0x83], ebmlUint(type)))))));
-  const cues = (offset: number) => ebmlElement([0x1c, 0x53, 0xbb, 0x6b], ebmlElement([0xbb], concat(
-    ebmlElement([0xb3], ebmlUint(0)), ebmlElement([0xb7], concat(ebmlElement([0xf7], ebmlUint(1)), ebmlElement([0xf1], Uint8Array.of(offset)))))));
-  const cluster = ebmlElement([0x1f, 0x43, 0xb6, 0x75], payload);
-  return concat(ebmlElement([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array()), ebmlElement([0x18, 0x53, 0x80, 0x67],
-    concat(tracks, cues(tracks.length + cues(0).length), cluster)));
-}
+import { compactWindow, concat, ebmlElement, ebmlUint, ebmlVintSize, indexedMovie } from './ebml.ts';
 
 test('relative subtitle and video Cues survive sparse audio removal, arbitrary reads and malformed gap fallback', async t => {
   const tracks = ebmlElement([0x16, 0x54, 0xae, 0x6b], concat(...[1, 2, 2, 17].map((type, i) =>
@@ -571,7 +529,7 @@ test('a failed origin read or mismatched compact edition switches to the validat
 
 test('date-only media checks each route, counts rejected window bodies and refuses stale previews', async t => {
   const bytes = indexedMovie(), date = 'Sun, 06 Nov 1994 08:49:37 GMT', next = 'Sun, 06 Nov 1994 08:49:38 GMT';
-  for (const fault of ['stale', 'missing', 'incomplete']) {
+  for (const fault of ['stale', 'missing', 'incomplete', 'appearing-tag']) {
     let replaced = false, windowLength = 0;
     const calls: (string | null)[] = [];
     const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/auto',
@@ -590,6 +548,7 @@ test('date-only media checks each route, counts rejected window bodies and refus
           'X-Stream-Source-Last-Modified': date, 'X-Stream-Raw-Bytes': String(windowLength) });
         if (url.pathname === '/auto') {
           if (fault === 'missing') headers.delete('X-Stream-Source-Last-Modified');
+          if (fault === 'appearing-tag') headers.set('X-Stream-Source-ETag', '"new-edition"');
           if (fault === 'stale') headers.set('X-Stream-Source-Last-Modified', next);
           if (fault === 'incomplete') return new Response(Uint8Array.of(0x1f, 0x43), { headers });
         }
@@ -725,7 +684,8 @@ test('parses Matroska SeekHead, Info TimestampScale and Cues into bounded keyfra
   ));
   const seekHead = ebmlElement([0x11, 0x4d, 0x9b, 0x74], seekEntry);
   const info = ebmlElement([0x15, 0x49, 0xa9, 0x66], ebmlElement([0x2a, 0xd7, 0xb1], ebmlUint(1_000_000)));
-  const segment = ebmlElement([0x18, 0x53, 0x80, 0x67], concat(seekHead, info));
+  // Only the prefix of this two-megabyte Segment is available initially.
+  const segment = concat(Uint8Array.of(0x18, 0x53, 0x80, 0x67), ebmlVintSize(2_000_000), seekHead, info);
   const header = concat(ebmlHeader, segment);
 
   const index = parseMatroskaHeaderIndex(header);

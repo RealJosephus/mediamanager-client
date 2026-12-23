@@ -78,6 +78,7 @@ interface MatroskaTrack {
 
 export interface MatroskaHeaderIndex {
   segmentDataOffset: number;
+  segmentEnd?: number;
   timestampScaleNs: number;
   cuesOffset?: number;
   cuesInline?: Uint8Array;
@@ -96,7 +97,8 @@ export function matroskaElementHeader(bytes: Uint8Array) {
  * Inspect the initial Matroska/WebM header bytes to locate Segment data origin,
  * TimestampScale, and the Cues element offset (via SeekHead or inline Cues).
  */
-export function parseMatroskaHeaderIndex(header: Uint8Array): MatroskaHeaderIndex | undefined {
+export function parseMatroskaHeaderIndex(header: Uint8Array, fileSize?: number): MatroskaHeaderIndex | undefined {
+  if (fileSize !== undefined && (!Number.isSafeInteger(fileSize) || fileSize < header.length)) return;
   let sawEbml = false;
   for (const root of ebmlElements(header)) {
     if (root.id === EBML_HEADER_ID) { sawEbml = true; continue; }
@@ -107,38 +109,74 @@ export function parseMatroskaHeaderIndex(header: Uint8Array): MatroskaHeaderInde
     let firstCluster: number | undefined;
     let tracks: MatroskaTrack[] | undefined;
     const boundaries = new Set<number>();
-    if (Number.isSafeInteger(root.start + root.size)) boundaries.add(root.start + root.size);
+    const segmentEnd = root.size === Infinity ? fileSize : root.start + root.size;
+    if (segmentEnd !== undefined) {
+      if (!Number.isSafeInteger(segmentEnd) || fileSize !== undefined && segmentEnd > fileSize) return;
+      boundaries.add(segmentEnd);
+    }
+    let scanned = root.start;
+    let scaleSeen = false;
     for (const child of ebmlElements(header, root)) {
+      if (child.id === SEGMENT_ID || child.id === EBML_HEADER_ID) return;
+      if (child.size === Infinity ? child.id !== CLUSTER_ID
+        : !Number.isSafeInteger(child.start + child.size) || segmentEnd !== undefined && child.start + child.size > segmentEnd) return;
+      scanned = child.end;
+      if (segmentElements.has(child.id)) boundaries.add(child.offset);
       if (child.id === INFO_ID && child.complete) {
+        let end = child.start;
         for (const field of ebmlElements(header, child)) {
+          if (!field.complete) return;
+          end = field.end;
           if (field.id === TIMESTAMP_SCALE_ID) {
             const parsed = readUint(header, field);
-            if (!parsed) return;
+            if (!parsed || scaleSeen) return;
+            scaleSeen = true;
             timestampScaleNs = parsed;
           }
         }
+        if (end !== child.end) return;
       } else if (child.id === SEEK_HEAD_ID && child.complete) {
+        let end = child.start;
         for (const seek of ebmlElements(header, child)) {
-          if (seek.id !== SEEK_ID || !seek.complete) continue;
+          if (!seek.complete) return;
+          end = seek.end;
+          if (seek.id !== SEEK_ID) continue;
           let targetId: number | undefined, pos: number | undefined;
+          let fieldEnd = seek.start;
           for (const field of ebmlElements(header, seek)) {
-            if (field.id === SEEK_TARGET_ID) targetId = readUint(header, field);
-            if (field.id === SEEK_POSITION_ID) pos = readUint(header, field);
+            if (!field.complete) return;
+            fieldEnd = field.end;
+            if (field.id === SEEK_TARGET_ID) {
+              if (targetId !== undefined || field.size !== 4) return;
+              targetId = readUint(header, field);
+            } else if (field.id === SEEK_POSITION_ID) {
+              if (pos !== undefined) return;
+              pos = readUint(header, field);
+              if (pos === undefined) return;
+            }
           }
-          if (targetId !== undefined && segmentElements.has(targetId) && pos !== undefined && Number.isSafeInteger(root.start + pos)) {
-            boundaries.add(root.start + pos);
-            if (targetId === CUES_ID) cuesOffset ??= root.start + pos;
+          if (fieldEnd !== seek.end || targetId === undefined || pos === undefined) return;
+          const offset = root.start + pos;
+          if (!Number.isSafeInteger(offset) || segmentEnd !== undefined && offset >= segmentEnd) return;
+          if (segmentElements.has(targetId)) boundaries.add(offset);
+          if (targetId === CUES_ID) {
+            if (cuesOffset !== undefined && cuesOffset !== offset) return;
+            cuesOffset = offset;
           }
         }
+        if (end !== child.end) return;
       } else if (child.id === CUES_ID) {
+        if (cuesOffset !== undefined && cuesOffset !== child.offset) return;
         cuesOffset = child.offset;
-        boundaries.add(child.offset);
         if (child.complete) cuesInline = header.subarray(child.start, child.end);
       } else if (child.id === TRACKS_ID && child.complete) {
+        if (tracks) return;
         tracks = [];
+        let trackEnd = child.start;
         for (const entry of ebmlElements(header, child)) {
-          if (entry.id !== TRACK_ENTRY_ID) continue;
           if (!entry.complete) return;
+          trackEnd = entry.end;
+          if (entry.id !== TRACK_ENTRY_ID) continue;
           let number: number | undefined, type: number | undefined;
           let timestampScale: number | undefined, codecDelayNs: number | undefined;
           let lacing: boolean | undefined;
@@ -169,11 +207,14 @@ export function parseMatroskaHeaderIndex(header: Uint8Array): MatroskaHeaderInde
           tracks.push({ number, type, ...(lacing === undefined ? {} : { lacing }), ...(timestampScale === undefined ? {} : { timestampScale }),
             ...(codecDelayNs === undefined ? {} : { codecDelayNs }) });
         }
+        if (trackEnd !== child.end) return;
       } else if (child.id === CLUSTER_ID && firstCluster === undefined) {
         firstCluster = child.offset;
       }
     }
-    return { segmentDataOffset: root.start, timestampScaleNs, cuesOffset, cuesInline, boundaries: [...boundaries].sort((a, b) => a - b),
+    if ((root.complete || fileSize === header.length) && scanned !== root.end) return;
+    return { segmentDataOffset: root.start, ...(segmentEnd === undefined ? {} : { segmentEnd }),
+      timestampScaleNs, cuesOffset, cuesInline, boundaries: [...boundaries].sort((a, b) => a - b),
       ...(tracks?.length ? { tracks } : {}), ...(firstCluster === undefined ? {} : { firstCluster }) };
   }
 }
@@ -193,40 +234,68 @@ export function parseMatroskaCues(
   bytes: Uint8Array,
   segmentDataOffset: number,
   timestampScaleNs = 1_000_000,
+  segmentEnd = Infinity,
 ): MatroskaCueEntry[] {
+  if (!Number.isSafeInteger(segmentDataOffset) || segmentDataOffset < 0
+    || !Number.isSafeInteger(timestampScaleNs) || timestampScaleNs <= 0
+    || segmentEnd !== Infinity && (!Number.isSafeInteger(segmentEnd) || segmentEnd <= segmentDataOffset)) return [];
   let bounds: Bounds = { start: 0, end: bytes.length };
   const first = ebmlElements(bytes).next().value;
-  if (first && first.id === CUES_ID) {
-    if (!first.complete) return [];
-    bounds = { start: first.start, end: first.end };
+  if (first?.id === CUES_ID) {
+    if (!first.complete || first.end !== bytes.length) return [];
+    bounds = first;
   }
+  // Dropping one malformed entry could extend an unknown-size Cluster into
+  // its sibling or remove a required relative block position from validation.
   const entries: MatroskaCueEntry[] = [];
+  let end = bounds.start;
   for (const point of ebmlElements(bytes, bounds)) {
-    if (point.id !== CUE_POINT_ID || !point.complete) continue;
+    if (!point.complete) return [];
+    end = point.end;
+    if (point.id !== CUE_POINT_ID) continue;
     let cueTime: number | undefined;
-    const positions: { trackNumber: number; clusterOffset: number; relativePosition?: number }[] = [];
+    const positions: Omit<MatroskaCueEntry, 'timeSeconds'>[] = [];
+    let fieldEnd = point.start;
     for (const field of ebmlElements(bytes, point)) {
-      if (field.id === CUE_TIME_ID) cueTime = readUint(bytes, field);
-      else if (field.id === CUE_TRACK_POSITIONS_ID && field.complete) {
+      if (!field.complete) return [];
+      fieldEnd = field.end;
+      if (field.id === CUE_TIME_ID) {
+        if (cueTime !== undefined) return [];
+        cueTime = readUint(bytes, field);
+        if (cueTime === undefined) return [];
+      } else if (field.id === CUE_TRACK_POSITIONS_ID) {
         let trackNumber: number | undefined;
         let clusterPos: number | undefined;
         let relativePosition: number | undefined;
-        for (const posField of ebmlElements(bytes, field)) {
-          if (posField.id === CUE_TRACK_ID) trackNumber = readUint(bytes, posField);
-          else if (posField.id === CUE_CLUSTER_POSITION_ID) clusterPos = readUint(bytes, posField);
-          else if (posField.id === CUE_RELATIVE_POSITION_ID) relativePosition = readUint(bytes, posField);
+        let positionEnd = field.start;
+        for (const item of ebmlElements(bytes, field)) {
+          if (!item.complete) return [];
+          positionEnd = item.end;
+          if (item.id === CUE_TRACK_ID) {
+            if (trackNumber !== undefined || !(trackNumber = readUint(bytes, item))) return [];
+          } else if (item.id === CUE_CLUSTER_POSITION_ID) {
+            if (clusterPos !== undefined) return [];
+            clusterPos = readUint(bytes, item);
+            if (clusterPos === undefined) return [];
+          } else if (item.id === CUE_RELATIVE_POSITION_ID) {
+            if (relativePosition !== undefined) return [];
+            relativePosition = readUint(bytes, item);
+            if (relativePosition === undefined) return [];
+          }
         }
-        if (trackNumber !== undefined && clusterPos !== undefined) {
-          positions.push({ trackNumber, clusterOffset: segmentDataOffset + clusterPos, relativePosition });
-        }
+        if (!trackNumber || clusterPos === undefined || positionEnd !== field.end) return [];
+        const clusterOffset = segmentDataOffset + clusterPos;
+        if (!Number.isSafeInteger(clusterOffset) || clusterOffset >= segmentEnd) return [];
+        if (relativePosition !== undefined && (!Number.isSafeInteger(clusterOffset + relativePosition)
+          || relativePosition >= segmentEnd - clusterOffset - 5)) return [];
+        positions.push({ trackNumber, clusterOffset, relativePosition });
       }
     }
-    if (cueTime === undefined) continue;
+    if (fieldEnd !== point.end || cueTime === undefined || !positions.length) return [];
     const timeSeconds = (cueTime * timestampScaleNs) / 1e9;
-    for (const pos of positions) {
-      entries.push({ timeSeconds, ...pos });
-    }
+    for (const pos of positions) entries.push({ timeSeconds, ...pos });
   }
+  if (end !== bounds.end) return [];
   return entries.sort((a, b) => a.timeSeconds - b.timeSeconds || a.clusterOffset - b.clusterOffset);
 }
 

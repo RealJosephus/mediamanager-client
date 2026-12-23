@@ -1,4 +1,4 @@
-import { boundedBody, checkMediaStatus, MediaHttpError, parseContentRange, rangeValidator,
+import { boundedBody, checkMediaStatus, matchesMediaVersion, MediaHttpError, parseContentRange, rangeValidator,
   readMediaRange as readMatroskaRange, singleMediaBody, type MediaVersion } from './media-range.ts';
 export { readMatroskaRange };
 import { CLUSTER_ID, matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex, validateClusterPayload,
@@ -175,15 +175,16 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   }
   const prefix = await raw(0, sizeProbe - 1);
   const validator = rangeValidator(prefix);
-  let header = parseMatroskaHeaderIndex(prefix.bytes);
+  let header = parseMatroskaHeaderIndex(prefix.bytes, prefix.size);
   if (!header?.tracks && prefix.size > sizeProbe) {
     const extended = await raw(sizeProbe, Math.min(4 * readAheadBytes, prefix.size) - 1, prefix);
     const bytes = new Uint8Array(prefix.bytes.length + extended.bytes.length);
     bytes.set(prefix.bytes); bytes.set(extended.bytes, prefix.bytes.length);
-    header = parseMatroskaHeaderIndex(bytes);
+    header = parseMatroskaHeaderIndex(bytes, prefix.size);
   }
   if (!header?.tracks?.length || header.cuesOffset === undefined) return;
   const tracks = header.tracks;
+  const segmentEnd = header.segmentEnd ?? prefix.size;
   const boundaries = header.boundaries;
   const audio = tracks.filter(track => track.type === 2);
   if (audio.length !== audioIndices.length || tracks.some(track => track.number > 255)
@@ -193,16 +194,18 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   let cues = header.cuesInline;
   if (!cues) {
     const start = header.cuesOffset;
-    if (start + clusterHeaderProbe > prefix.size) return;
+    if (start + clusterHeaderProbe > segmentEnd) return;
     const probe = await raw(start, start + clusterHeaderProbe - 1, prefix);
     const element = matroskaElementHeader(probe.bytes);
     if (!element || element.id !== 0x1c53bb6b || !(element.payloadLength > 0 && element.payloadLength <= maxClusterBytes)) return;
     const payload = start + element.headerLength;
-    if (payload + element.payloadLength > prefix.size) return;
+    if (payload + element.payloadLength > segmentEnd) return;
     cues = (await raw(payload, payload + element.payloadLength - 1, prefix)).bytes;
   }
-  const entries = parseMatroskaCues(cues, header.segmentDataOffset, header.timestampScaleNs);
+  const entries = parseMatroskaCues(cues, header.segmentDataOffset, header.timestampScaleNs, segmentEnd);
   if (!entries.length) return;
+  const trackNumbers = new Set(tracks.map(track => track.number));
+  const firstPossibleCluster = header.firstCluster ?? header.segmentDataOffset;
   const keptTracks = new Set(keep);
   const indexed = new Map<number, Map<number, IndexedBlock>>();
   const timed = new Map<number, Map<number, Set<number>>>();
@@ -213,6 +216,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
       ...(track.lacing === false && { lacing: false }) });
   }
   for (const { clusterOffset, relativePosition, trackNumber, timeSeconds } of entries) {
+    if (!trackNumbers.has(trackNumber) || clusterOffset < firstPossibleCluster || clusterOffset > segmentEnd - 5) return;
     if (!keptTracks.has(trackNumber)) continue;
     const time = videoTracks.has(trackNumber) ? Math.round(timeSeconds * 1e9 / header.timestampScaleNs) : undefined;
     if (time !== undefined && !Number.isSafeInteger(time)) return;
@@ -234,8 +238,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     if (prior && (prior.track !== trackNumber || prior.time !== time)) return;
     positions.set(relativePosition, time === undefined ? { track: trackNumber } : { track: trackNumber, time });
   }
-  const clusters = [...new Set(entries.map(cue => cue.clusterOffset).concat(header.firstCluster ?? []))]
-    .filter(offset => offset >= header.segmentDataOffset && offset < prefix.size).sort((a, b) => a - b);
+  const clusters = [...new Set(entries.map(cue => cue.clusterOffset).concat(header.firstCluster ?? []))].sort((a, b) => a - b);
   if (!clusters.length || (!descriptor.layoutParameter && clusters.every(cluster => indexed.has(cluster)))) return;
   type ClusterRead = ByteWindow | 'server-range' | null;
   const pending = new Map<number, { controller: AbortController; readers: number; result: Promise<ClusterRead> }>();
@@ -285,8 +288,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
           || response.headers.has('Accept-Ranges') || !singleMediaBody(response.headers)
           || original?.start !== start || original.end !== end - 1 || original.size !== prefix.size
           || response.headers.get('X-Stream-Raw-Bytes') !== String(length)
-          || prefix.etag !== null && response.headers.get('X-Stream-Source-ETag') !== prefix.etag
-          || prefix.modified !== undefined && response.headers.get('X-Stream-Source-Last-Modified') !== prefix.modified
+          || !matchesMediaVersion(prefix, response.headers.get('X-Stream-Source-ETag'), response.headers.get('X-Stream-Source-Last-Modified'))
           || response.headers.get('X-Stream-Keep-Tracks') !== keep.join(',')
           || delegated && response.headers.get('X-Stream-Strip-Mode') !== 'client-proxy') {
           await response.body?.cancel();
@@ -383,7 +385,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     const index = floorIndex(clusters, position);
     const start = clusters[index], limit = clusters[index + 1] ?? prefix.size;
     let serverOnly = false;
-    if (start !== undefined && position - start < maxClusterBytes) {
+    if (start !== undefined && position < segmentEnd && position - start < maxClusterBytes) {
       const compact = await sharedCluster(start, limit, cursor);
       cursor.throwIfAborted();
       if (compact === 'server-range') serverOnly = true;
