@@ -350,7 +350,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     });
     await child.test('edit multiline branding and restore the original settings', () =>
       verifyBranding(account, async () => (await admin('System/Configuration/branding')).json(),
-        original => admin('System/Configuration/branding', 'POST', original)));
+        original => admin('System/Configuration/branding', 'POST', original), kind));
     const tasks = await account.loadAdminState('tasks');
     assert.ok(tasks.pages.length > 0);
     const schedule = await account.loadAdminState(tasks.pages[0].value);

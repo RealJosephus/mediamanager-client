@@ -5,6 +5,7 @@ import adminLabels from './media-browser-labels.mjs';
 import { adminGuid, configurationPath } from './media-browser-controls.mjs';
 import { readConfiguration, writeConfiguration } from './media-browser-configuration.mjs';
 import { accountAdmin } from './media-browser-accounts.mjs';
+import { splashscreenAdmin } from './media-browser-branding.mjs';
 import { connectedClients } from './media-browser-clients.mjs';
 import { accessKeys } from './media-browser-keys.mjs';
 import { logAdmin } from './media-browser-logs.mjs';
@@ -149,7 +150,7 @@ function settingsSection(name, record, prefix, values, page, tr, controls) {
   const fields = [];
   for (const [key, value] of Object.entries(record)) {
     // Repository changes must go through the dedicated, source-aware editor.
-    if (page === 'server' && key === 'PluginRepositories') continue;
+    if (page === 'server' && key === 'PluginRepositories' || page === 'Branding' && key === 'SplashscreenLocation') continue;
     const id = prefix + key, label = settingLabel(key);
     const labelKey = page || prefix ? 'server:setting_' + key : undefined;
     if (key.startsWith(clearPrefix)) throw new Error('response');
@@ -163,10 +164,6 @@ function settingsSection(name, record, prefix, values, page, tr, controls) {
       if (value != null && typeof value !== 'string') throw new Error('response');
       fields.push({ id, label, labelKey, kind: 'text', multiline: true });
       values[id] = value ?? '';
-    } else if (page === 'Branding' && key === 'SplashscreenLocation') {
-      // The branding writer preserves the active image location independently.
-      fields.push({ id, label, labelKey, kind: 'status-card', ...!value && { statusKey: 'server:noEntries' } });
-      values[id] = typeof value === 'string' ? value : '';
     } else if (prefix === 'policy.' && (key === 'BlockedChannels' || key === 'BlockedMediaFolders')) {
       fields.push({ id, label: label + ' (read only)', labelKey: 'server:readOnly/' + key, kind: 'status-card',
         statusKey: Array.isArray(value) && value.length ? undefined : 'server:choice_None' });
@@ -297,7 +294,7 @@ function taskLabel(key) {
 
 /** @param {AdminRequest} request @param {string} root
  * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, copyAccounts?: boolean | (() => Promise<boolean>), reviewConfiguration?: ReviewConfiguration,
- *   accountTemplate?: import('./account-copy.mjs').AccountTemplate,
+ *   accountTemplate?: import('./account-copy.mjs').AccountTemplate, splashscreen?: boolean,
  *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, labels?: Record<string, readonly string[]>,
  *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>, sidecarsOnly?: boolean, selfPolicy?: boolean }
@@ -344,6 +341,7 @@ export function adminOperations(request, root, options = {}) {
   const libraries = libraryAdmin(tr, request, (name, record, prefix, values) =>
     settingsSection(name, record, prefix, values, undefined, tr), postDeletes, options.reviewConfiguration, options.libraryEditor);
   const live = liveSourceAdmin(tr, request, options);
+  const branding = options.splashscreen ? splashscreenAdmin(tr, request, options.reviewConfiguration) : undefined;
   const metadata = metadataEditor(tr, request, options);
   // Keep the original wire records on this connection. Bound retention to one
   // revision per fixed settings page and one per kind of record editor.
@@ -493,6 +491,7 @@ export function adminOperations(request, root, options = {}) {
     let record;
     let pages;
     if (configuration) {
+      if (page === 'Branding' && branding) review ??= await options.reviewConfiguration?.(configurationPath(page));
       record = review ? { ...settingsRecord(review.document) } : settingsRecord(await get(configurationPath(page)));
       // The native serializer omits null text. Leave absent fields undefined so
       // unrelated edits do not turn an omitted setting into an empty string.
@@ -562,6 +561,11 @@ export function adminOperations(request, root, options = {}) {
     if (page.startsWith('user:') && typeof record.Name === 'string') {
       sections.push(...accounts.controls(page.slice(5), record.Name, values, record.PrimaryImageTag));
       if (copy) pages = await copy.links(page.slice(5));
+    }
+    if (page === 'Branding' && branding && typeof record.SplashscreenEnabled === 'boolean') {
+      sections.push(branding.controls(record));
+      return { schema: { version: 1, sections }, values, editableFields,
+        baselineSnapshot: { page, record, brandingTag: review?.revisionTag } };
     }
     return { schema: { version: 1, sections }, values, editableFields, ...(pages && { pages }), baselineSnapshot: { page, record } };
   }
@@ -678,7 +682,8 @@ export function adminOperations(request, root, options = {}) {
     /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['readAdminImage']>} */
     async readAdminImage(baseline, fieldId) {
       if (typeof baseline.page !== 'string') throw new Error('forbidden');
-      const owner = metadata.owns(baseline.page) ? metadata : baseline.page.startsWith('user:') ? accounts : undefined;
+      const owner = metadata.owns(baseline.page) ? metadata : baseline.page.startsWith('user:') ? accounts
+        : baseline.page === 'Branding' ? branding : undefined;
       if (!owner) throw new Error('forbidden');
       const image = await owner.readImage(resolveForm(baseline), fieldId);
       resolveForm(baseline);
@@ -758,6 +763,7 @@ export function adminOperations(request, root, options = {}) {
       if (typeof baseline?.page === 'string' && (baseline.page === 'users' || baseline.page.startsWith('user:'))) {
         return accounts.act(action, values, resolveForm(baseline), () => resolveForm(baseline));
       }
+      if (baseline?.page === 'Branding' && branding) return branding.act(action, values, resolveForm(baseline), () => resolveForm(baseline));
       if (baseline?.page === 'sessions' || baseline?.page === 'devices') return clients.act(action, values, baseline);
       if (baseline?.page === 'keys') return keys.act(action, values, baseline);
       if (baseline?.page === 'live-sources' || baseline?.page === 'live-discover') return live.act(action, values, baseline);

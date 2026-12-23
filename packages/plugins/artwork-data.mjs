@@ -1,6 +1,6 @@
 // @ts-check
 
-import { imageAttachment, validImageAttachment } from '../plugin-sdk/src/image-data.ts';
+import { imageAttachment, maxImageBytes, validImageAttachment } from '../plugin-sdk/src/image-data.ts';
 
 /** Only explicit media uploads can override normal JSON requests.
  * @param {HeadersInit | undefined} headers */
@@ -34,9 +34,8 @@ function encode(bytes) {
   return parts.join('') + block;
 }
 
-/** @param {Response} response */
-async function bytes(response) {
-  const limit = 4 * 1024 * 1024;
+/** @param {Response} response @param {number} limit */
+async function bytes(response, limit) {
   if (Number(response.headers.get('content-length')) > limit) {
     await response.body?.cancel();
     throw new Error('response');
@@ -46,30 +45,36 @@ async function bytes(response) {
     if (data.byteLength > limit) throw new Error('response');
     return new Uint8Array(data);
   }
-  const reader = response.body.getReader(), chunks = [];
-  let length = 0;
+  const reader = response.body.getReader();
+  let length = 0, data = new Uint8Array(0);
   try {
     for (;;) {
       const part = await reader.read();
       if (part.done) break;
-      length += part.value.length;
-      if (length > limit) { await reader.cancel(); throw new Error('response'); }
-      chunks.push(part.value);
+      const end = length + part.value.length;
+      if (end > limit) { await reader.cancel(); throw new Error('response'); }
+      if (end > data.length) {
+        const next = new Uint8Array(Math.min(limit, Math.max(end, 4096, data.length * 2)));
+        next.set(data);
+        data = next;
+      }
+      data.set(part.value, length);
+      length = end;
     }
   } finally { reader.releaseLock(); }
-  const data = new Uint8Array(length);
-  let p = 0;
-  for (const chunk of chunks) { data.set(chunk, p); p += chunk.length; }
-  return data;
+  return data.subarray(0, length);
 }
 
 /** Keep the authenticated fetch inside the source. Never put the server key
  * or a private filesystem path into the host's schema.
- * @param {import('./media-browser-admin.mjs').AdminRequest} request @param {string} resource @param {string} [tag] */
-export async function readArtwork(request, resource, tag) {
-  const result = await request(resource + '?Format=Png&MaxWidth=640&MaxHeight=640&EnableImageEnhancers=false'
+ * @param {import('./media-browser-admin.mjs').AdminRequest} request @param {string} resource @param {string} [tag]
+ * @param {'Png'|'Jpg'} [originalFormat] */
+export async function readArtwork(request, resource, tag, originalFormat) {
+  // The splash screen API accepts only format and tag, with no scaling.
+  const query = originalFormat ? '?Format=' + originalFormat : '?Format=Png&MaxWidth=640&MaxHeight=640&EnableImageEnhancers=false';
+  const result = await request(resource + query
     + (tag ? '&Tag=' + encodeURIComponent(tag) : ''));
-  const image = imageAttachment(encode(await bytes(result)));
+  const image = imageAttachment(encode(await bytes(result, originalFormat ? maxImageBytes : 4 * 1024 * 1024)));
   if (!image) throw new Error('response');
   return image.source;
 }

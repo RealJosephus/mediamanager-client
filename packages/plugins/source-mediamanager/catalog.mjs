@@ -22,7 +22,7 @@ function adminCapabilities(request) {
   return /** @type {const} */ ({
     backups: 'required', linePages: true, listingCatalog: true, tunerDefaults: true, labels, extension: storageAdmin(request),
     accountEditor: accountEditor(request), libraryEditor: libraryEditor(request), copyAccounts: true,
-    reviewConfiguration: configurationEditor(request), metadataLockIds,
+    reviewConfiguration: configurationEditor(request), metadataLockIds, splashscreen: true,
     accountTemplate: { path: 'emby/Users/New', password: true },
     packages: { localRepositories: true, bundledRepository: 'mediamanager://plugins/bundled', pinRepository: true,
       local: nodePackages(request), guard: packageGuard(request) },

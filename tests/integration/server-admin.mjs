@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, isInputField, isUiFieldVisible, validImageAttachment, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { artworkSamples, assertArtwork } from './artwork.mjs';
 
-export async function verifyBranding(owner, read, restore) {
+export async function verifyBranding(owner, read, restore, kind = 'mediamanager') {
   const original = await read();
   const text = { LoginDisclaimer: 'Welcome\nPrivate library', CustomCss: 'body {\n  color: #333;\n}' };
   try {
@@ -26,6 +26,34 @@ export async function verifyBranding(owner, read, restore) {
     assert.equal(cleared.values.CustomCss, '');
     assert.equal(cleared.values.LoginDisclaimer, text.LoginDisclaimer);
     assert.equal((await read()).CustomCss ?? '', '');
+    const pictures = state => state.schema.sections.find(section => section.id === 'splashscreen')?.fields;
+    if (kind === 'emby') {
+      assert.equal(pictures(cleared), undefined);
+      return;
+    }
+    assert.deepEqual(pictures(cleared).map(field => field.id), ['uploadSplashscreen']);
+    const colors = ['red', 'blue'];
+    let active = cleared;
+    for (const [index, bytes] of artworkSamples().entries()) {
+      const upload = pictures(active).find(field => field.id === 'uploadSplashscreen');
+      assert.equal(upload.attachment, 'image');
+      const result = await owner.performAdminAction(upload.id, { [upload.id]: 'data:image/png;base64,' + bytes.toString('base64') },
+        active.baselineSnapshot);
+      assert.equal(result.outcome, 'completed');
+      active = await owner.loadAdminState('Branding');
+      assert.ok(validateUiSchema(active.schema).valid);
+      assert.doesNotMatch(JSON.stringify(active), /splashscreen-upload|data:image/);
+      assert.equal(active.values.LoginDisclaimer, text.LoginDisclaimer);
+      assert.equal(active.values.SplashscreenEnabled, cleared.values.SplashscreenEnabled);
+      const field = pictures(active).find(value => value.kind === 'image-preview');
+      const data = await owner.readAdminImage(active.baselineSnapshot, field.id);
+      assert.ok(validImageAttachment(data));
+      await assertArtwork(await fetch(data), colors[index]);
+    }
+    await owner.performAdminAction('deleteSplashscreen', {}, active.baselineSnapshot);
+    const removed = await owner.loadAdminState('Branding');
+    assert.deepEqual(pictures(removed).map(field => field.id), ['uploadSplashscreen']);
+    assert.equal(removed.values.LoginDisclaimer, text.LoginDisclaimer);
   } finally {
     await restore(original);
     const restored = await read();

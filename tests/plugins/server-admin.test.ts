@@ -91,7 +91,7 @@ test('branding reads and writes the same named cache as the public branding cont
   await assert.rejects(session.saveAdminState({ SplashscreenLocation: '/other' }, view.baselineSnapshot), /forbidden/);
   const saved = await session.saveAdminState({ CustomCss: 'body { color: red }' }, view.baselineSnapshot);
   assert.equal(saved.values.CustomCss, 'body { color: red }');
-  assert.equal(saved.values.SplashscreenLocation, '/images/active.png');
+  assert.ok(!JSON.stringify(saved).includes('/images/active.png'));
 });
 
 test('branding text is editable from a fresh server and preserves missing, null and concurrent fields', async () => {

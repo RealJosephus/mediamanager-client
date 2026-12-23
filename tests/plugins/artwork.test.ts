@@ -11,6 +11,84 @@ const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQU
 const preview = 'data:image/png;base64,' + png;
 const token = '"private-tag"';
 
+for (const kind of ['jellyfin', 'mediamanager', 'emby']) test(kind + ' protects splashscreen previews, replacements and deletes', async () => {
+  const asset = 'Branding/Splashscreen';
+  const file = '/private/branding/custom.png';
+  let version = 0, location: string | null = null, race = false, writes = 0, lost = false;
+  const tag = () => '"brand-' + version + '"';
+  const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
+    if (path === 'System/Configuration/branding') {
+      assert.equal(init?.method, undefined);
+      return Response.json({ SplashscreenEnabled: false, SplashscreenLocation: location }, { headers: { ETag: tag() } });
+    }
+    if (path === asset + '?Format=Png') {
+      if (race) {
+        version++;
+        if (kind === 'jellyfin') location = null;
+      }
+      return new Response(Buffer.from(png, 'base64'), { headers: { 'Content-Type': 'image/png' } });
+    }
+    assert.equal(path, asset);
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get('if-match'), kind === 'mediamanager' ? tag() : null);
+    writes++;
+    version++;
+    if (init?.method === 'POST') {
+      assert.equal(headers.get('content-type'), 'image/png');
+      assert.equal(init.body, png);
+      location = file;
+    } else {
+      assert.equal(init?.method, 'DELETE');
+      location = null;
+    }
+    if (lost) throw Error('request');
+    return new Response(null, { status: 204 });
+  };
+  const editor = adminOperations(request, 'https://library.invalid/', { splashscreen: kind !== 'emby',
+    ...(kind === 'mediamanager' && { reviewConfiguration: configurationEditor(request) }) });
+  const open = async () => {
+    const view = await editor.loadAdminState('Branding', undefined, 'zh-CN');
+    assert.ok(validateUiSchema(view.schema).valid);
+    assert.deepEqual(Object.keys(view.baselineSnapshot).sort(), ['page', 'revision']);
+    assert.doesNotMatch(JSON.stringify(view), /private|brand-\d|data:image/);
+    assert.ok(!view.editableFields?.includes('SplashscreenLocation'));
+    return view;
+  };
+  const before = await open();
+  const upload = 'uploadSplashscreen', remove = 'deleteSplashscreen', field = 'previewSplashscreen';
+  const section = before.schema.sections.find(group => group.id === 'splashscreen');
+  if (kind === 'emby') {
+    assert.equal(section, undefined);
+    await assert.rejects(editor.readAdminImage(before.baselineSnapshot, field), /forbidden/);
+    await assert.rejects(editor.performAdminAction(upload, { [upload]: preview }, before.baselineSnapshot));
+    assert.equal(writes, 0);
+    return;
+  }
+  assert.deepEqual(section?.fields.map(value => value.id), [upload]);
+  assert.equal(section?.fields[0]?.attachment, 'image');
+  await assert.rejects(editor.performAdminAction(remove, {}, before.baselineSnapshot), /forbidden/);
+  await assert.rejects(editor.performAdminAction(upload, { [upload]: 'text' }, before.baselineSnapshot), /invalid-setting/);
+  await assert.rejects(editor.performAdminAction(upload, { [upload]: preview, CustomCss: 'x' }, before.baselineSnapshot), /invalid-setting/);
+  await editor.performAdminAction(upload, { [upload]: preview }, before.baselineSnapshot);
+  await assert.rejects(editor.performAdminAction(upload, { [upload]: preview }, before.baselineSnapshot), /configuration-changed/);
+  const current = (await open()).baselineSnapshot;
+  assert.equal(await editor.readAdminImage(current, field), preview);
+  race = true;
+  await assert.rejects(editor.readAdminImage(current, field), /configuration-changed/);
+  await assert.rejects(editor.performAdminAction(remove, {}, current), /configuration-changed/);
+  assert.equal(writes, 1);
+  race = false;
+  location = file;
+  lost = true;
+  const stale = (await open()).baselineSnapshot;
+  await assert.rejects(editor.performAdminAction(upload, { [upload]: preview }, stale), /request/);
+  await assert.rejects(editor.performAdminAction(remove, {}, stale), /configuration-changed/);
+  lost = false;
+  await editor.performAdminAction(remove, {}, (await open()).baselineSnapshot);
+  assert.equal(writes, 3);
+  assert.equal(location, null);
+});
+
 for (const kind of ['jellyfin', 'emby', 'mediamanager']) test(kind + ' profile pictures stay bound to the reviewed account and image', async () => {
   const route = 'Users/' + user, photo = route + '/Images/Primary';
   const page = 'user:' + user;
