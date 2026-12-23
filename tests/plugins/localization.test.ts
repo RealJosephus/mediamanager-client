@@ -53,6 +53,7 @@ test('shared administrator translations preserve placeholders, user data and ser
   const id = 'a'.repeat(32);
   const source = adminOperations(async path => {
     if (path === 'System/Configuration/network') return Response.json({ CertificatePassword: 'private-value' });
+    if (path === 'System/Info/Public') return Response.json({ Version: '10.11.0' });
     if (path === 'Users') return Response.json([{ Id: id, Name: 'Create account' }]);
     if (path === 'System/Configuration/livetv') return Response.json({
       TunerHosts: [{ Type: 'm3u', Id: 'tuner', FriendlyName: 'Live TV sources', AllowStreamSharing: true }], ListingProviders: [],

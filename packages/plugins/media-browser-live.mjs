@@ -3,6 +3,7 @@ import { fieldValueIssue, isInputField, isUiFieldVisible } from '../plugin-sdk/s
 import { action, configurationPath } from './media-browser-controls.mjs';
 import { channelMappings } from './media-browser-mappings.mjs';
 import { guideLineups } from './media-browser-lineups.mjs';
+import { configuredDevice, deviceIdentity, discoverTuners, tunerTemplate } from './media-browser-tuners.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
@@ -10,7 +11,8 @@ import { guideLineups } from './media-browser-lineups.mjs';
 /** @typedef {{ Id: string, Type: string, FriendlyName?: string, Url?: string, Path?: string, [key: string]: unknown }} Entry */
 /** @typedef {{ TunerHosts: Entry[], ListingProviders: Entry[] }} Sources */
 /** @typedef {keyof Sources} Group */
-/** @typedef {{ group: Group, section: Section, prefix: string, type: string, row?: Entry }} Editor */
+/** @typedef {import('./media-browser-tuners.mjs').Device} Device */
+/** @typedef {{ group: Group, section: Section, prefix: string, type: string, row?: Entry, device?: Device }} Editor */
 
 const tuner = 'TunerHosts', guide = 'ListingProviders';
 const tunerSettings = {
@@ -31,7 +33,7 @@ function strings(value) {
   return Array.isArray(value) && value.every(item => typeof item === 'string');
 }
 
-/** @param {Entry} row */
+/** @param {Entry | Device} row */
 function displayName(row) {
   const name = row.FriendlyName;
   return name && name !== row.Url && name !== row.Path && !/[?&=/:\\]/.test(name) ? name : '';
@@ -50,8 +52,10 @@ function text(value) {
 
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{postDeletes?: boolean, listingCatalog?: boolean, mapChannels?: boolean, reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration}} options */
-export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatalog = false, mapChannels = true, reviewConfiguration }) {
+ * @param {{postDeletes?: boolean, listingCatalog?: boolean, mapChannels?: boolean, tunerDefaults?: boolean,
+ * legacyDiscovery?: boolean, reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration}} options */
+export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatalog = false, mapChannels = true,
+  tunerDefaults = false, legacyDiscovery = false, reviewConfiguration }) {
   let revision = 0;
   let nextDraft = 0;
   /** @type {Map<string, string>} */
@@ -98,9 +102,15 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
     return new Set(rows.map(entry => entry.Id.toLowerCase()));
   }
 
-  /** @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminState>} */
-  async function load() {
-    const [{ sources: record }, supported, listings] = await Promise.all([read(), types(tuner), types(guide)]);
+  /** @param {boolean} [discover] @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminState>} */
+  async function load(discover = false) {
+    const devices = discover ? await discoverTuners(request, legacyDiscovery) : [];
+    const [{ sources: record }, supported, listings] = await Promise.all([read(), types(tuner), discover ? new Set() : types(guide)]);
+    const additions = discover ? [] : ['m3u', 'hdhomerun'].filter(type => supported.has(type));
+    const jellyfin = additions.length && !tunerDefaults
+      ? (await (await request('System/Info/Public', { cache: 'no-store' })).json())?.Version : null;
+    const defaults = new Map(await Promise.all(additions.map(async type =>
+      /** @type {const} */ ([type, await tunerTemplate(request, type, jellyfin)]))));
     /** @type {Record<string, string>} */
     const actionDraftKeys = {};
     /** @type {Map<string, string>} */
@@ -115,46 +125,54 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
     /** @param {Entry} row */
     const sourceTitle = row => row.Type.toLowerCase() === 'schedulesdirect'
       ? 'Schedules Direct · ' + (displayName(row) || '#' + tr.number(accounts.indexOf(row) + 1)) : title(row);
-    /** @param {Group} group @param {string} type @param {string} index @param {Entry} [row] */
-    function editor(group, type, index, row) {
+    /** @param {Group} group @param {string} type @param {string} index @param {Entry} [row] @param {Device} [device] */
+    function editor(group, type, index, row, device) {
       const key = group + ':' + index;
       const prefix = key + ':';
-      const source = row ? sourceTitle(row) : type === 'hdhomerun' ? 'HDHomeRun' : type.toUpperCase();
+      const family = type === 'hdhomerun' ? 'HDHomeRun' : type.toUpperCase();
+      const source = row ? sourceTitle(row) : device
+        ? [family, displayName(device), '#' + tr.number(sections.length + 1)].filter(Boolean).join(' · ') : family;
       const name = row ? source : tr('Add {type}', { type: source });
       /** @type {Field[]} */
       const fields = [];
       const section = { id: key, title: name, fields };
-      const entry = { group, type, prefix, section, row };
+      const entry = { group, type, prefix, section, row, device };
       /** @param {Field} field @param {unknown} value */
       function add(field, value) {
         const id = prefix + field.id;
         fields.push({ ...field, id });
         values[id] = value;
-        if (field.kind !== 'secret' && field.id !== 'clearAgent') {
+        if (field.kind !== 'secret' && field.id !== 'clearAgent' && field.id !== 'clearReferrer') {
           // Display ordinals are not identities. Keep the actual source and
           // option IDs in the plugin even when several rows share a name.
-          const identity = JSON.stringify([group, type, row?.Id ?? null, field.id, field.options?.map(option => option.value).sort()]);
+          const identity = JSON.stringify([group, type, row?.Id ?? (device && deviceIdentity(device)), field.id,
+            field.options?.map(option => option.value).sort()]);
           const token = identities.get(identity) ?? 'source-' + ++nextDraft;
           currentIdentities.set(identity, token);
           actionDraftKeys[id] = token;
         }
       }
       const editable = group === guide ? type === 'xmltv' && listings.has(type)
-        : supported.has(type) && (type === 'm3u' || type === 'hdhomerun');
+        : supported.has(type) && (device || type === 'm3u' || type === 'hdhomerun');
       if (editable) {
         // Never put stored subscription URLs, passwords or request headers in the form.
-        add({ id: group === tuner ? 'Url' : 'Path', kind: 'secret', required: !row,
+        if (!device) add({ id: group === tuner ? 'Url' : 'Path', kind: 'secret', required: !row,
           label: row ? tr('New path or URL (blank to keep)') : tr('Server path or URL') }, '');
         if (group === tuner) {
-          add({ id: 'FriendlyName', kind: 'text', label: tr('Display name') }, row ? displayName(row) : '');
+          const settings = row ?? device ?? defaults.get(type) ?? {};
+          add({ id: 'FriendlyName', kind: 'text', label: tr('Display name') }, row ? displayName(row) : device ? displayName(device) : '');
           if (type === 'm3u') add({ id: 'TunerCount', kind: 'number', label: tr('Simultaneous streams (0 for unlimited)'),
-            min: 0, max: 2147483647, step: 1, required: true }, row?.TunerCount ?? 0);
+            min: 0, max: 2147483647, step: 1, required: true }, settings.TunerCount ?? 0);
           for (const [id, label] of Object.entries(tunerSettings)) {
-            if (typeof row?.[id] !== 'boolean' || (id === 'ImportFavoritesOnly' && type !== 'hdhomerun')) continue;
-            add({ id, label: tr(label), kind: 'switch' }, row[id]);
+            if (typeof settings[id] !== 'boolean' || (id === 'ImportFavoritesOnly' && type === 'm3u')) continue;
+            add({ id, label: tr(label), kind: 'switch' }, settings[id]);
           }
-          if (typeof row?.FallbackMaxStreamingBitrate === 'number') add({ id: 'FallbackMaxStreamingBitrate',
-            label: tr('Fallback bitrate (bit/s)'), kind: 'number', min: 0, max: 2147483647, step: 1, required: true }, row.FallbackMaxStreamingBitrate);
+          if (typeof settings.FallbackMaxStreamingBitrate === 'number') add({ id: 'FallbackMaxStreamingBitrate',
+            label: tr('Fallback bitrate (bit/s)'), kind: 'number', min: 0, max: 2147483647, step: 1, required: true }, settings.FallbackMaxStreamingBitrate);
+          if (type === 'm3u' && Object.hasOwn(settings, 'Referrer')) {
+            add({ id: 'Referrer', label: row ? tr('New referrer (blank to keep)') : tr('Referrer'), kind: 'secret' }, '');
+            if (row?.Referrer) add({ id: 'clearReferrer', label: tr('Remove referrer'), kind: 'switch' }, false);
+          }
         } else {
           const selected = row?.EnabledTuners;
           const choices = record.TunerHosts.map(host => ({ value: host.Id, label: title(host) }));
@@ -174,7 +192,7 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
           }
           if (row) add({ id: 'MoviePrefix', label: tr('Movie prefix'), kind: 'text' }, row.MoviePrefix ?? '');
         }
-        if (type !== 'hdhomerun') {
+        if (type === 'm3u' || type === 'xmltv') {
           add({ id: 'UserAgent', label: row ? tr('New user agent (blank to keep)') : 'User-Agent', kind: 'secret' }, '');
           if (row?.UserAgent) add({ id: 'clearAgent', label: tr('Remove custom user agent'), kind: 'switch' }, false);
         }
@@ -189,34 +207,44 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
       }
       sections.push(section);
     }
-    for (const type of ['m3u', 'hdhomerun']) if (supported.has(type)) editor(tuner, type, type);
+    for (const type of additions) editor(tuner, type, type);
     if (listings.has('xmltv')) editor(guide, 'xmltv', 'xmltv');
-    for (const group of /** @type {const} */ ([tuner, guide])) {
+    if (discover) {
+      for (const device of devices) {
+        const type = device.Type.toLowerCase();
+        if (!supported.has(type) || configuredDevice(device, record.TunerHosts)) continue;
+        editor(tuner, type, 'device-' + sections.length, undefined, device);
+      }
+    } else for (const group of /** @type {const} */ ([tuner, guide])) {
       record[group].forEach((row, i) => editor(group, row.Type.toLowerCase(), String(i), row));
     }
     const guides = record.ListingProviders.filter(row => listings.has(row.Type.toLowerCase()));
     const mappable = mapChannels ? guides.filter(row => row.Type.toLowerCase() !== 'schedulesdirect' || row.ListingsId) : [];
     const pages = [...mappings.links(mappable, sourceTitle), ...lineups.links(accounts, listings.has('schedulesdirect'), sourceTitle)];
-    if (!sections.length) sections.push({ id: 'empty', title: tr('Live TV sources'), fields: pages.length ? [] : [
-      { id: 'empty', kind: 'status-card', label: tr('Live TV sources'), statusKey: 'server:noEntries' },
+    if (!discover && supported.size) pages.push({ value: 'live-discover', label: tr('Discover new tuners') });
+    const heading = discover ? tr('Discover new tuners') : tr('Live TV sources');
+    if (!sections.length) sections.push({ id: 'empty', title: heading, fields: pages.length ? [] : [
+      { id: 'empty', kind: 'status-card', label: heading, statusKey: 'server:noEntries' },
     ] });
     editors = next;
     identities = currentIdentities;
     tuners = record.TunerHosts;
     return { schema: { version: 1, sections }, values, editableFields: [], actionDraftKeys, pages,
-      baselineSnapshot: { page: 'live-sources', revision: ++revision } };
+      baselineSnapshot: { page: discover ? 'live-discover' : 'live-sources', revision: ++revision } };
   }
 
   /** @param {Editor} entry @param {Snapshot} inputs */
-  function payload({ section, prefix, row, type, group }, inputs) {
+  function payload({ section, prefix, row, device, type, group }, inputs) {
     /** @type {Record<string, unknown>} */
-    const body = row ? { ...row } : { Type: type };
+    const body = row ? { ...row } : device ? { Type: device.Type, Url: device.Url, DeviceId: device.DeviceId,
+      TunerCount: device.TunerCount, Source: device.Source } : { Type: type };
     const fields = section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, inputs));
     if (Object.keys(inputs).some(key => !fields.some(field => field.id === key))) throw Error('forbidden');
     for (const field of fields) {
       const key = field.id.slice(prefix.length), value = inputs[field.id];
       if (fieldValueIssue(field, value)) throw Error('invalid-setting');
-      if (value === undefined || key === 'clearAgent' || (row && key === 'FriendlyName' && value === displayName(row))) continue;
+      if (value === undefined || key === 'clearAgent' || key === 'clearReferrer'
+        || (row && key === 'FriendlyName' && value === displayName(row))) continue;
       if (field.kind === 'secret') {
         const path = text(value);
         if (path) body[key] = path;
@@ -231,6 +259,10 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
       if (inputs[prefix + 'UserAgent']) throw Error('invalid-setting');
       body.UserAgent = null;
     }
+    if (inputs[prefix + 'clearReferrer'] === true) {
+      if (inputs[prefix + 'Referrer']) throw Error('invalid-setting');
+      body.Referrer = null;
+    }
     if (group === guide && inputs[prefix + 'EnableAllTuners'] === true && !row?.EnableAllTuners) body.EnabledTuners = [];
     return body;
   }
@@ -241,13 +273,18 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
     if (!revision || baseline.revision !== revision) throw Error('configuration-changed');
     const entry = editors.get(id);
     if (!entry) throw Error('forbidden');
-    const { row, group, type } = entry;
+    const { row, group, type, device } = entry;
+    if ((device ? 'live-discover' : 'live-sources') !== baseline.page) throw Error('forbidden');
     const deleting = id.startsWith('remove:');
     const body = deleting ? undefined : payload(entry, inputs);
+    if (device) {
+      const found = (await discoverTuners(request, legacyDiscovery)).find(item => deviceIdentity(item) === deviceIdentity(device));
+      if (!found || found.TunerCount !== device.TunerCount || found.Source !== device.Source) throw Error('configuration-changed');
+    }
     if (!deleting && !(await types(group)).has(type)) throw Error('configuration-changed');
     const { sources: latest, write } = await read();
     const previous = latest[group].find(item => item.Id === row?.Id);
-    if (baseline.revision !== revision || JSON.stringify(previous) !== JSON.stringify(row)
+    if (baseline.revision !== revision || device && configuredDevice(device, latest.TunerHosts) || JSON.stringify(previous) !== JSON.stringify(row)
       || (group === guide && !deleting && JSON.stringify(latest.TunerHosts) !== JSON.stringify(tuners))) {
       throw Error('configuration-changed');
     }
@@ -269,7 +306,8 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
       || (!row && latest[group].some(item => item.Id === result.Id))) throw Error('response');
     const saved = (await read()).sources[group].find(item => item.Id === result.Id);
     const location = group === tuner ? 'Url' : 'Path';
-    if (!saved || saved.Type.toLowerCase() !== type || saved[location] !== result[location]) throw Error('configuration-changed');
+    if (!saved || saved.Type.toLowerCase() !== type || saved[location] !== result[location]
+      || (device && (saved.Url !== device.Url || device.DeviceId && saved.DeviceId !== device.DeviceId))) throw Error('configuration-changed');
     return { outcome: 'completed', message: tr('Source saved.') };
   }
 

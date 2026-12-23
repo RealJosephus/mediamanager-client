@@ -107,7 +107,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   }
   const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, storageInfo: false,
     linePages: true, queryLogs: true, wakeTrigger: true, backups: 'none', postDeletes: true, initialPassword: false,
-    listingCatalog: true, mapChannels: false, metadataFormat: 'linked',
+    listingCatalog: true, mapChannels: false, metadataFormat: 'linked', tunerDefaults: true, legacyDiscovery: true,
     async copyAccounts() {
       // Older servers dispatch CopyDataOptions as a user ID and return 500.
       return atLeast(await version(), '4.10.0.40');
@@ -310,7 +310,8 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       }
       if (page === undefined) return publish(await index());
       if (sharedPages().some(item => item.value === page) || page === 'live-sources' || page.startsWith('log:') || page.startsWith('activity:')
-        || page.startsWith('live-lineup:') || page.startsWith('user:') || page.startsWith('user-copy:') || page.startsWith('user-template:')
+        || page === 'live-discover' || page.startsWith('live-lineup:') || page.startsWith('user:')
+        || page.startsWith('user-copy:') || page.startsWith('user-template:')
         || page.startsWith('task:') || page.startsWith('library:') || page.startsWith('metadata:')) {
         return publish(await shared.loadAdminState(page, undefined, clientLocale, formats), undefined, true);
       }

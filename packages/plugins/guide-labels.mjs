@@ -1,6 +1,10 @@
 // Columns follow the language order in localize.mjs.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Discover new tuners": ["Discover new tuners", "发现新调谐器", "尋找新調諧器", "搜尋新調諧器", "新しいチューナーを検索", "새 튜너 검색", "Neue Tuner suchen", "Rechercher de nouveaux tuners", "Buscar nuevos sintonizadores", "البحث عن موالفات جديدة", "חיפוש מקלטים חדשים"],
+  "Referrer": ["Referrer", "来源网址", "來源網址", "來源網址", "参照元 URL", "참조 URL", "Verweisende URL", "URL de provenance", "URL de referencia", "عنوان الإحالة", "כתובת מפנה"],
+  "New referrer (blank to keep)": ["New referrer (blank to keep)", "新来源网址（留空保留原值）", "新來源網址（留空以保留原值）", "新來源網址（留空以保留原值）", "新しい参照元 URL（空欄で変更なし）", "새 참조 URL(비워 두면 유지)", "Neue verweisende URL (leer lassen, um die bisherige zu behalten)", "Nouvelle URL de provenance (laisser vide pour la conserver)", "Nueva URL de referencia (dejar en blanco para conservarla)", "عنوان الإحالة الجديد (اتركه فارغًا للاحتفاظ بالحالي)", "כתובת מפנה חדשה (להשאיר ריק לשמירת הערך הקיים)"],
+  "Remove referrer": ["Remove referrer", "移除来源网址", "移除來源網址", "移除來源網址", "参照元 URL を削除", "참조 URL 삭제", "Verweisende URL entfernen", "Supprimer l’URL de provenance", "Eliminar URL de referencia", "إزالة عنوان الإحالة", "הסרת הכתובת המפנה"],
   "Find lineups": ["Find lineups", "查找节目单", "尋找節目表", "搜尋節目表", "チャンネル一覧を検索", "채널 목록 찾기", "Senderlisten suchen", "Rechercher des bouquets", "Buscar listas de canales", "البحث عن باقات القنوات", "חיפוש חבילות ערוצים"],
   "Country list unavailable.": ["Country list unavailable.", "暂时无法获取国家列表。", "暫時無法取得國家清單。", "暫時無法取得國家清單。", "国の一覧を取得できません。", "국가 목록을 불러올 수 없습니다.", "Länderliste nicht verfügbar.", "Liste des pays indisponible.", "Lista de países no disponible.", "قائمة البلدان غير متاحة.", "רשימת המדינות אינה זמינה."],
   "Reload countries": ["Reload countries", "重新加载国家列表", "重新載入國家清單", "重新載入國家清單", "国の一覧を再読み込み", "국가 목록 새로 고침", "Länderliste neu laden", "Recharger les pays", "Volver a cargar los países", "إعادة تحميل البلدان", "טעינה מחדש של רשימת המדינות"],

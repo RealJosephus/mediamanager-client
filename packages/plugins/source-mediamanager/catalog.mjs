@@ -20,7 +20,7 @@ const pageSize = 40;
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request */
 function adminCapabilities(request) {
   return /** @type {const} */ ({
-    backups: 'required', linePages: true, listingCatalog: true, labels, extension: storageAdmin(request),
+    backups: 'required', linePages: true, listingCatalog: true, tunerDefaults: true, labels, extension: storageAdmin(request),
     accountEditor: accountEditor(request), libraryEditor: libraryEditor(request), copyAccounts: true,
     reviewConfiguration: configurationEditor(request), metadataLockIds,
     accountTemplate: { path: 'emby/Users/New', password: true },

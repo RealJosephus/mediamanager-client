@@ -21,6 +21,7 @@ function setup(jellyfin = false) {
   let version = 0;
   const request: import('../../packages/plugins/media-browser-admin.mjs').AdminRequest = async (path, init) => {
     calls.push(path);
+    if (path === 'System/Info/Public') return Response.json({ Version: '10.11.0' });
     if (path === 'System/Configuration/livetv') return Response.json({ TunerHosts: hosts, ListingProviders: sources },
       { headers: { ETag: '"' + version + '"' } });
     if (path === 'LiveTv/TunerHosts/Types') return Response.json([{ Id: 'm3u' }]);
@@ -160,7 +161,7 @@ test('guide actions recheck source changes, lineup membership, active providers 
   controls.enabled = false;
   await assert.rejects(act(disabled, 'saveLineup', selection), /configuration-changed/);
   await assert.rejects(load(page), /configuration-changed/);
-  assert.deepEqual((await list()).pages, []);
+  assert.deepEqual((await list()).pages?.map(item => item.value), ['live-discover']);
   assert.equal(writes.length, 3);
 });
 

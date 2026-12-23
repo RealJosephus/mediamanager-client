@@ -22,6 +22,7 @@ test('live TV edits never echo subscriptions and merge unrelated settings withou
   const config = { TunerHosts: [tuner], ListingProviders: [provider], GuideDays: 5 };
   const writes: string[] = [];
   const session = adminOperations(async (path, options) => {
+    if (path === 'System/Info/Public') return Response.json({ Version: '10.11.0' });
     if (path === 'LiveTv/TunerHosts/Types') return Response.json([{ Id: 'm3u' }]);
     if (path === 'System/Configuration/livetv' && !options?.method) return Response.json(config);
     writes.push(path);
@@ -735,6 +736,7 @@ test('conditional live source writes bind the last read and cannot replay a stal
   let version = 1;
   const mutations: string[] = [];
   const request = async (path: string, init?: RequestInit) => {
+    if (path === 'System/Info/Public') return Response.json({ Version: '10.11.0' });
     if (path === 'LiveTv/TunerHosts/Types') return Response.json([{ Id: 'm3u' }]);
     const tag = '"' + String(version).repeat(64) + '"';
     if (path === 'System/Configuration/livetv') return Response.json({ TunerHosts: [tuner], ListingProviders: [],

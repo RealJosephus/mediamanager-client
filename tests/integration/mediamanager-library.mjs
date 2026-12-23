@@ -26,6 +26,7 @@ import { verifyLyricGrant, verifyLyrics } from './lyrics.mjs';
 import { verifyArtwork } from './artwork.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
 import { guideAccount } from './guide-account.mjs';
+import { tunerDiscovery } from './tuner-discovery.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import { makePhotoFixture, verifyPhotoEditing, verifyPhotos } from './photos.mjs';
 import { makeSeriesFixture, observeNextUp, seriesOptions, verifySeries } from './series.mjs';
@@ -196,8 +197,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   await writeFile(storageConfiguration, JSON.stringify(storage));
   database = await createPostgresTestDatabase(null, 'client_library');
   const guide = guideAccount();
+  const tuners = await tunerDiscovery(t);
   runtime = await createTestRuntime({ database, importedMarkerReader: true, serverId: randomUUID().replaceAll('-', ''),
-    pluginOptions: { options: { 'schedules-direct': { fetch: guide.service } } },
+    pluginOptions: { options: { 'schedules-direct': { fetch: guide.service }, hdhomerun: tuners.options } },
     programDataPath: join(root, 'program'), configurationDirectoryPath: join(root, 'config'), storageConfiguration,
     environment: { ...process.env, MEDIAMANAGER_STREAM_PROXY_URL: proxy,
       MEDIAMANAGER_STREAM_PROXY_EDGE_URL: edge + '/edge/',
@@ -764,6 +766,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         await guide.verify(editor, () => readConfiguration('/LiveTv'));
         assert.deepEqual(operations, [['POST', 'ValidateLogin'], ['POST', 'ValidateListings'], ['DELETE', 'Id']]);
       } finally { editor.dispose?.(); }
+    });
+    await t.test('discover a tuner by UDP, review its settings and add it only once', async () => {
+      await tuners.verify(reopenedAdmin, () => readConfiguration('/LiveTv'));
     });
     await t.test('replace and clear the certificate password without returning it to the settings view', async () => {
       const original = await readConfiguration('/network');
