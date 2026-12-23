@@ -17,10 +17,11 @@ export function TVPlaylists(props: ListProps) {
   const state = useMediaList(props);
   const editorBack = useRef<() => void>(null);
   const { list, directory, removing, disabled, saved, error, loading } = state;
+  const mixing = state.mixNotice === 'library:loading';
   const footer = <View className="gap-3 p-3">
     {state.saving && !loading && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
     {!!problem && <Text accessibilityRole="alert" className="text-red-200 text-lg">{problem}</Text>}
-    <PageFooter more={state.next != null} loading={loading} disabled={props.busy || state.saving}
+    <PageFooter more={state.next != null} loading={loading && !mixing} disabled={props.busy || state.saving || mixing}
       error={error && t(error)} retryLabel={state.retryPage ? undefined : t('catalog:refresh')}
       preferred={!!error} load={state.more} retry={state.retry} />
   </View>;
@@ -44,6 +45,8 @@ export function TVPlaylists(props: ListProps) {
               <Text accessibilityRole="header" className="text-ink text-3xl font-semibold" numberOfLines={2}>{state.title}</Text>
               <Text className="text-secondary text-lg">{[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')}</Text>
             </View>
+            {state.startMix && <Action icon="music" label={t(mixing ? 'common:cancel' : 'library:instantMix')}
+              disabled={!mixing && disabled} press={mixing ? state.cancelMix : state.startMix} />}
             {state.openSettings && <Action icon="settings" label={t('catalog:playlistSettings')}
               disabled={disabled} press={state.openSettings} />}
           </View>
@@ -53,6 +56,7 @@ export function TVPlaylists(props: ListProps) {
             list ? <FlashList key={list.id} data={list.entries} keyExtractor={row => String(row.index)}
               initialScrollIndex={selected < 0 ? undefined : selected}
               ListHeaderComponent={<View className="gap-3">
+                {state.mixNotice && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t(state.mixNotice)}</Text>}
                 {state.settingsSaved && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{t('catalog:playlistUpdated')}</Text>}
                 {!!list.overview && <Text className="text-secondary text-lg">{list.overview}</Text>}
                 {list.kind === 'playlist' && !list.editable && <Text className="text-secondary text-lg">{t('catalog:readOnlyList')}</Text>}

@@ -5,7 +5,7 @@ import type { createLibraryHub } from './library.ts';
 import { catalogEmpty } from './catalog.ts';
 import type { CardSource, CatalogCard } from './home.ts';
 import { useLibraryPath } from './library-path.ts';
-import { createMusicQueue, type MusicQueueInput } from './music-queue.ts';
+import { createMusicQueue, musicQueueTrack, type MusicQueueInput } from './music-queue.ts';
 export { sleepLabel, sleepPresets, type SleepPreset, stepMusicQueue, type QueuedTrack } from './music-queue.ts';
 export { useTrackLyrics, lyricText, type TrackLyrics } from './music-lyrics.ts';
 
@@ -80,10 +80,7 @@ export function useMusicTarget(library: ReturnType<typeof useMusicLibrary>, slot
     if (card.kind === 'artist') library.open({ ...card, kind: 'artist' }, target.musicSources);
     else if (card.kind === 'album') library.open({ ...card, kind: 'album' }, target.musicSources);
     else {
-      const tracks = (musicSequence?.cards ?? [card]).map(item => ({
-        id: item.id, title: item.title, position: item.position, duration: item.duration, versionId: item.versionId,
-        posterUrl: item.posterUrl, isAudiobook: item.kind === 'audiobook',
-      }));
+      const tracks = musicSequence?.tracks ?? [musicQueueTrack(card)];
       library.enqueue(tracks, musicSequence?.start ?? 0);
       if (musicSequence) library.chooseShelf('queue');
     }

@@ -1,4 +1,4 @@
-import type { SourceTrackEntry } from '@mediamanager/plugin-sdk';
+import type { SourceMediaCard, SourceTrackEntry } from '@mediamanager/plugin-sdk';
 import { moved } from './reorder.ts';
 
 export const sleepPresets = [0, 15, 30, 45, 60, 'track'] as const;
@@ -18,6 +18,13 @@ export interface QueuedTrack {
 }
 
 export type MusicQueueInput = SourceTrackEntry & { versionId?: string };
+
+export function musicQueueTrack(item: SourceMediaCard): MusicQueueInput {
+  return {
+    id: item.id, title: item.title, position: item.position, duration: item.duration, versionId: item.versionId,
+    posterUrl: item.posterUrl, isAudiobook: item.kind === 'audiobook',
+  };
+}
 
 export interface MusicQueue {
   entries: readonly QueuedTrack[];

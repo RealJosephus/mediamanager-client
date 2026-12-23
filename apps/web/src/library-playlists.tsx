@@ -24,6 +24,7 @@ export function LibraryPlaylists(props: ListProps) {
   const { route, account, problem } = props, t = useMessages();
   const state = useMediaList(props);
   const { list, directory, removing, disabled, saved, error, loading } = state;
+  const mixing = state.mixNotice === 'library:loading';
   const reorder = useListReorder(disabled);
   const header = useRef<HTMLElement>(null);
   const root = useRef<HTMLDivElement>(null), intent = useRef<'page' | 'reload'>(undefined);
@@ -98,6 +99,11 @@ export function LibraryPlaylists(props: ListProps) {
           {state.settingsSaved && <p role="status">{t('catalog:playlistUpdated')}</p>}
           {list.overview && <p dir="auto">{list.overview}</p>}
           {list.kind === 'playlist' && !list.editable && <p>{t('catalog:readOnlyList')}</p>}
+          {state.startMix && <div className="list-shortcut">
+            <ListOption icon="music" label={t(mixing ? 'common:cancel' : 'library:instantMix')}
+              disabled={!mixing && disabled} onClick={mixing ? state.cancelMix : state.startMix} />
+          </div>}
+          {state.mixNotice && <p role="status">{t(state.mixNotice)}</p>}
           {list.total != null && list.total > 0 && <p>{catalogCount(list.entries.length, t, list.total)}</p>}
           <ol className="list-rows" onKeyDown={moveMenuFocus}>{list.entries.map((member, position) => {
             const { card, index } = member, { heading, text, code, name, info, note } = listMemberCaption(member, t);
@@ -124,7 +130,7 @@ export function LibraryPlaylists(props: ListProps) {
         </>}
         {state.saving && !loading && <p role="status">{t('library:loading')}</p>}
         {problem && <p role="alert">{problem}</p>}
-        <PageFooter ref={action} more={state.next != null} loading={loading} disabled={props.busy || state.saving}
+        <PageFooter ref={action} more={state.next != null} loading={loading && !mixing} disabled={props.busy || state.saving || mixing}
           error={error && t(error)} retryLabel={state.retryPage ? undefined : t('catalog:refresh')}
           load={() => page(state.more)} retry={() => {
             if (state.retryPage) page(state.retry);

@@ -4,11 +4,12 @@ import { useEffect, useRef, useState } from 'react';
 import { appendEntries, checkNextPage, type AccountHome, type CatalogCard, type LibraryHome, type VideoPlaylist } from './home.ts';
 import { formatPlaybackTime, message } from '@mediamanager/i18n';
 import { mediaHeading } from './video.ts';
+import { musicQueueTrack } from './music-queue.ts';
 import type { createLibraryHub, LibraryMovie } from './library.ts';
 import type { PlaylistEditorClient, PlaylistEditorProps } from './playlist-settings.ts';
 export { usePlaylistEditor, type PlaylistEditorProps } from './playlist-settings.ts';
 
-type Client = PlaylistEditorClient & Pick<ReturnType<typeof createLibraryHub>, 'playlistDirectory' | 'collectionDirectory' | 'mediaList' | 'editPlaylist' | 'editCollection' | 'photo'>;
+type Client = PlaylistEditorClient & Pick<ReturnType<typeof createLibraryHub>, 'playlistDirectory' | 'collectionDirectory' | 'mediaList' | 'editPlaylist' | 'editCollection' | 'photo' | 'instantMix'>;
 type ListEdit = { collection: true; change: SourceCollectionEdit } | { collection: false; change: SourcePlaylistEdit };
 export type AddToPlaylist = (slot: string, ids: string[], title: string) => void;
 export type ListRoute = { slot: string; collection?: boolean; id?: string; title?: string; itemIds?: string[]; selected?: number; selectedId?: string };
@@ -74,7 +75,7 @@ export function mergeMembers(old: SourceMediaList | undefined, page: SourceMedia
     old.membershipRevision !== page.membershipRevision ||
     (old.total !== undefined && page.total !== undefined && old.total !== page.total) || old.editable !== page.editable ||
     page.entries.some(entry => entry.index < offset)) throw new Error('configuration-changed');
-  return { ...page, entries: [...old.entries, ...page.entries] };
+  return { ...page, ...(old.canMix && { canMix: true }), entries: [...old.entries, ...page.entries] };
 }
 function videoMember(card: SourceMediaCard) {
   return card.playable && !card.missing && ['movie', 'episode', 'video', 'trailer'].includes(card.kind);
@@ -99,13 +100,14 @@ export async function playlistVideoDetail(playlist: VideoPlaylist,
 /** Resolve a complete playback order before replacing a listener's queue.
  * Members may have gaps (hidden or unsupported types) and repeated media
  * IDs. Their server positions, not array offsets, identify the selection. */
-export async function playlistSequence(list: SourceMediaList, chosen: SourceListMember,
-  read: (offset: number) => Promise<SourceMediaList>, current: () => boolean, media: 'audio' | 'video') {
+async function reviewPlaylist(list: SourceMediaList, chosen: SourceListMember | undefined,
+  read: (offset: number) => Promise<SourceMediaList>, current: () => boolean, media: 'audio' | 'video' | 'mix') {
   const cards: SourceMediaCard[] = [];
   const visible = new Map(list.entries.map(row => [row.index, row]));
   let start = -1, offset = 0, last = -1;
   const conflict = () => new Error('configuration-changed');
-  if (list.kind !== 'playlist' || visible.size !== list.entries.length || visible.get(chosen.index) !== chosen) throw conflict();
+  if (list.kind !== 'playlist' || visible.size !== list.entries.length || (chosen && visible.get(chosen.index) !== chosen)) throw conflict();
+  let canMix = false;
   for (;;) {
     if (!current()) return;
     const page = await read(offset);
@@ -113,6 +115,7 @@ export async function playlistSequence(list: SourceMediaList, chosen: SourceList
     checkNextPage(page.next, offset);
     if (list.id !== page.id || page.kind !== 'playlist' || list.membershipRevision !== page.membershipRevision ||
         list.total !== page.total || page.next !== null && page.total !== undefined && page.next > page.total) throw conflict();
+    canMix ||= !!page.canMix;
     for (const row of page.entries) {
       if (!Number.isSafeInteger(row.index) || row.index <= last || row.index < offset ||
           row.index >= (page.next ?? page.total ?? Infinity)) throw new Error('response');
@@ -125,15 +128,32 @@ export async function playlistSequence(list: SourceMediaList, chosen: SourceList
       const { card } = row;
       if (media === 'video' ? videoMember(card)
         : !card.missing && card.playable && (card.kind === 'track' || card.kind === 'audiobook')) {
-        if (row.index === chosen.index) start = cards.length;
+        if (row.index === chosen?.index) start = cards.length;
         cards.push(card);
       }
     }
-    if (page.next == null) break;
+    // The source computes a mix. Only revalidate what the user saw, without
+    // loading the rest of a potentially very large playlist into the client.
+    if (page.next == null || media === 'mix' && page.next === list.next) break;
     offset = page.next;
   }
-  if (visible.size || start < 0) throw conflict();
+  if (visible.size || (media === 'mix' ? !canMix || !cards.some(card => card.kind === 'track') : start < 0)) throw conflict();
   return { cards, start };
+}
+
+export function playlistSequence(list: SourceMediaList, chosen: SourceListMember,
+  read: (offset: number) => Promise<SourceMediaList>, current: () => boolean, media: 'audio' | 'video') {
+  return reviewPlaylist(list, chosen, read, current, media);
+}
+
+export async function playlistMix(list: SourceMediaList, read: (offset: number) => Promise<SourceMediaList>,
+  mix: (id: string) => ReturnType<Client['instantMix']>, current: () => boolean) {
+  if (!list.canMix || list.kind !== 'playlist') throw new Error('unsupported');
+  if (!current()) return;
+  const tracks = await mix(list.id);
+  if (!current()) return;
+  if (!tracks.length) return tracks;
+  if (await reviewPlaylist(list, undefined, read, current, 'mix') && current()) return tracks;
 }
 export function removalMessage(member: SourceListMember) {
   return member.removal === 'all-copies' ? 'catalog:removeCopies' as const : member.removal === 'possibly-all'
@@ -153,6 +173,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   const [failed, fail] = useState(''), [reading, pending] = useState<number | undefined>(0), [saving, save] = useState(false);
   const [saved, success] = useState<{ title?: string }>();
   const [photo, view] = useState<string>();
+  const [mixNotice, setMixNotice] = useState<'library:loading' | 'library:mixEmpty' | 'library:mixFailed'>();
   const [focus, restore] = useState(selected);
   const retryAt = useRef<{ index?: number; playlist?: string }>({});
   const generation = useRef(0), writing = useRef(false);
@@ -178,6 +199,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   } : undefined;
   async function load(offset = 0, target?: number, playlist?: string, retrying = false) {
     const serial = ++generation.current;
+    setMixNotice(undefined);
     retryAt.current = { index: target, playlist };
     pending(offset);
     if (!retrying) fail('');
@@ -288,6 +310,40 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
     navigation.select(member.index);
     void playFrom(list, member, 'video');
   }
+  const canMix = list?.kind === 'playlist' && list.id === id && list.canMix && !itemIds && !failed &&
+    account.slot.playable && !account.slot.isApiKeyAdmin && account.slot.capabilities.includes('music') &&
+    account.slot.capabilities.includes('instantMix');
+  function cancelMix() {
+    if (mixNotice !== 'library:loading') return;
+    ++generation.current;
+    pending(undefined);
+    setMixNotice(undefined);
+  }
+  async function startMix() {
+    if (!canMix || !list || disabled || editor || removing) return;
+    const serial = ++generation.current;
+    const current = () => serial === generation.current;
+    pending(0);
+    setMixNotice('library:loading');
+    try {
+      const tracks = await playlistMix(list, offset => client.mediaList(slot, revision, list.id, offset, { playback: true }),
+        seed => client.instantMix(seed, slot), current);
+      if (!current() || !tracks) return;
+      const first = tracks[0];
+      if (!first) { setMixNotice('library:mixEmpty'); return; }
+      setMixNotice(undefined);
+      open({ slot: account.slot, card: { id: first.id, title: first.title, duration: first.duration, position: first.position,
+        overview: '', playable: true, kind: 'track' }, musicSequence: { tracks, start: 0 } });
+    } catch (reason) {
+      if (!current()) return;
+      const error = reason instanceof Error ? reason.message : '';
+      if (['forbidden', 'unauthorized', 'configuration-changed'].includes(error)) {
+        setMixNotice(undefined);
+        set(undefined);
+        fail(error);
+      } else setMixNotice('library:mixFailed');
+    } finally { if (current()) pending(undefined); }
+  }
   async function playFrom(playlist: SourceMediaList, member: SourceListMember, media: 'audio' | 'video') {
     const serial = ++generation.current;
     retryAt.current = { index: member.index };
@@ -299,7 +355,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
         () => serial === generation.current, media);
       if (!sequence || serial !== generation.current) return;
       const card = sequence.cards[sequence.start]!;
-      if (media === 'audio') open({ slot: account.slot, card, musicSequence: sequence });
+      if (media === 'audio') open({ slot: account.slot, card, musicSequence: { tracks: sequence.cards.map(musicQueueTrack), start: sequence.start } });
       else open({ slot: account.slot, card, videoSequence: { slotId: slot, index: sequence.start,
         entries: sequence.cards.map(({ id, versionId }) => ({ id, versionId })) } });
     } catch (reason) {
@@ -361,6 +417,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
     ? { label: message('catalog:collectionMetadata'), checked: onlineMetadata, onChange: setOnlineMetadata } : undefined;
   const showForm = !!itemIds && !!directory && (creating || !directory.entries.length);
   return { photo, feed, closePhoto, directory: creating ? undefined : directory, list, saving, saved, name, rename, disabled, loading,
+    startMix: canMix ? startMix : undefined, mixNotice, cancelMix,
     editor, openSettings, settingsSaved: !!editorKey && updated === editorKey && !failed && !loading,
     collection, metadataToggle, createLabel, nameLabel, savedLabel, removeLabel, confirmRemoval, emptyLabel,
     title, creating, showForm, beginCreate: () => { fail(''); setCreating(true); }, next: creating || error ? undefined : next,

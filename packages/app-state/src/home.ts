@@ -7,6 +7,7 @@ import type {
 } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { createLibraryHub, MergedCatalogEntry } from './library.ts';
+import type { MusicQueueInput } from './music-queue.ts';
 import { mergeCatalogCards, orderCatalogCards } from './catalog-merge.ts';
 import { orderKey, selectedOrder, type LibraryOrder, type LibraryOrders, type OrderedPresentation } from './library-orders.ts';
 import { usePreference, useVideoPreferences, type PreferenceStore } from './preferences.ts';
@@ -65,8 +66,8 @@ export interface CatalogCard extends CardSource {
   viewId?: string;
   merged?: MergedCatalogEntry;
   musicSources?: readonly CardSource[];
-  /** One authorized playlist in visible occurrence order, including repeats. */
-  musicSequence?: { cards: readonly SourceMediaCard[]; start: number };
+  /** An authorized playlist or mix in source order, including repeats and edition choices. */
+  musicSequence?: { tracks: readonly MusicQueueInput[]; start: number };
   videoSequence?: VideoPlaylist;
 }
 export interface VideoPlaylist {

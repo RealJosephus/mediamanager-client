@@ -92,6 +92,21 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
     }
     if (kind !== 'emby') assert.equal(tracks[0].id, song.id);
   });
+  await t.test('a playlist is a distinct mix seed for the listening account', async () => {
+    const source = kind === 'mediamanager' ? catalog.presentation : catalog;
+    const { revision } = await source.presentation({ television: false });
+    const { id } = await source.editPlaylist(revision, { type: 'create', name: 'Concert radio', itemIds: [song.id] });
+    const list = await source.mediaList(revision, id, 0);
+    assert.equal(list.canMix, true);
+    assert.deepEqual(list.entries.map(row => row.card.id), [song.id]);
+    const tracks = await catalog.instantMix(list.id);
+    const reviewed = await source.mediaList(revision, id, 0, { playback: true });
+    assert.equal(reviewed.canMix, true);
+    assert.equal(reviewed.membershipRevision, list.membershipRevision);
+    assert.ok(tracks.length > 0 && tracks.length <= 200);
+    const visible = (await catalog.browseTracks('', 0)).entries;
+    assert.ok(tracks.every(entry => visible.some(track => track.id === entry.id && track.title === entry.title)));
+  });
   const digest = data => createHash('sha256').update(data).digest('hex');
   const hash = digest(await readFile(file));
   t.diagnostic('FLAC SHA-256 ' + hash);

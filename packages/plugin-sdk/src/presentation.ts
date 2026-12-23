@@ -246,6 +246,8 @@ export interface SourceMediaList {
   id: string;
   title: string;
   kind: 'playlist' | 'collection';
+  /** The source accepts this playlist ID as an instant mix seed. Independent of edit access. */
+  canMix?: boolean;
   /** Opaque membership revision, when the source provides one. */
   membershipRevision?: string;
   /** Opening the settings editor still requires a fresh permission check. */

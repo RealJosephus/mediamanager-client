@@ -10,7 +10,9 @@ import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { createMusicFixture } from '../integration/music-source.mjs';
 
-for (const scenario of ['album', 'quality', 'playlist', 'mix']) test(scenario === 'mix'
+for (const scenario of ['album', 'quality', 'playlist', 'playlist-mix', 'mix']) test(scenario === 'playlist-mix'
+  ? 'a read-only playlist starts its own mix after cancellation and rechecks just the displayed page'
+  : scenario === 'mix'
   ? 'an instant mix preserves the old queue through cancellation, empty results and failures before playing in source order'
   : scenario === 'playlist'
   ? 'playing a repeated playlist member crosses a page boundary and restores the same occurrence and edition'
@@ -62,7 +64,7 @@ for (const scenario of ['album', 'quality', 'playlist', 'mix']) test(scenario ==
           }
           if (fixture.respond(path.slice(1), params, req, res, body)) return;
           if (!req.headers.authorization?.includes('Token="' + token + '"')) return json({}, 401);
-          if (scenario === 'mix' && path.endsWith('/InstantMix')) {
+          if (scenario.endsWith('mix') && path.endsWith('/InstantMix')) {
             if (params.get('UserId') !== user || params.get('Limit') !== '200') return json({}, 400);
             mixRequests.push(path.split('/')[2]);
             if (mixRequests.length === 1) return json({ Items: [], TotalRecordCount: 0 });
@@ -77,7 +79,7 @@ for (const scenario of ['album', 'quality', 'playlist', 'mix']) test(scenario ==
               { Id: intro, Type: 'Audio', Name: 'Prelude', RunTimeTicks: 7000000, IndexNumber: 1 },
             ], TotalRecordCount: 2 });
           }
-          if (scenario === 'playlist') {
+          if (scenario.startsWith('playlist')) {
             if (path === '/Users/' + user) return json({ Id: user, Configuration: {} });
             if (path === '/UserViews') return json({ Items: [{ Id: '8'.repeat(32), Name: 'Recitals', CollectionType: 'music' }] });
             if (path === '/DisplayPreferences/usersettings') return json({ CustomPrefs: Object.fromEntries(
@@ -142,10 +144,37 @@ for (const scenario of ['album', 'quality', 'playlist', 'mix']) test(scenario ==
   const scope = await bar.locator('.mm-brand-capsule-peer').innerText();
   const destinations = await bar.locator('nav button').allTextContents();
   await button('Library').click();
-  if (scenario === 'playlist') {
+  if (scenario.startsWith('playlist')) {
     await button('Your playlists').click();
     await button('Evening concert').click();
     const sheet = page.getByRole('dialog', { name: playlist.Name, exact: true });
+    if (scenario === 'playlist-mix') {
+      await page.setViewportSize({ width: 360, height: 640 });
+      const start = sheet.getByRole('button', { name: 'Instant mix', exact: true });
+      await start.click();
+      await sheet.getByText('No songs matched this selection.').waitFor();
+      await start.click();
+      await sheet.getByText(/Your queue is unchanged/).waitFor();
+      await start.click();
+      await received.promise;
+      await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+      assert.deepEqual(opened, []);
+      await start.click();
+      await page.waitForFunction(() => document.querySelector('.music-item[aria-current] strong')?.textContent === 'Finale'
+        && document.querySelector('audio')?.currentTime > 0);
+      const late = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/InstantMix'));
+      delayed.resolve();
+      await (await late).finished();
+      await button('Pause').click();
+      assert.deepEqual(mixRequests, Array(4).fill(playlist.Id));
+      assert.deepEqual(pages, [0, 0]);
+      assert.equal(grants, 1);
+      assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Finale', 'Prelude']);
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await Promise.all([stopped(), button('Stop playback').click()]);
+      assert.deepEqual(errors, []);
+      return;
+    }
     await sheet.locator('[data-member="39"] .member').click();
     const current = page.locator('.music-item[aria-current] strong');
     await page.waitForFunction(() => {

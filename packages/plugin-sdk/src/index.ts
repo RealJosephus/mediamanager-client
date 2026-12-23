@@ -885,7 +885,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   browseAudiobooks?(search: string, offset: number): Promise<SourceMusicPage<SourceTrackEntry>>;
   browseTracks?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceTrackEntry>>;
   albumTracks?(albumId: string): Promise<readonly SourceTrackEntry[]>;
-  /** One source-ordered mix for a track, album or artist in this account.
+  /** One source-ordered mix for a track, album, artist or eligible playlist in this account.
    * Return up to 200 tracks, including any seed in its intended position.
    * An empty result leaves the current queue intact. No playback is started here. */
   instantMix?(seedId: string): Promise<readonly SourceTrackEntry[]>;

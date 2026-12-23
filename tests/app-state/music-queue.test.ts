@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SourceListMember, SourceMediaList } from '../../packages/plugin-sdk/src/index.ts';
-import { mergeMembers, playlistSequence } from '../../packages/app-state/src/playlists.ts';
+import { mergeMembers, playlistMix, playlistSequence } from '../../packages/app-state/src/playlists.ts';
 import { lyricText, lyricTimeline } from '../../packages/app-state/src/music-lyrics.ts';
 import { createMusicQueue, readMusicQueue, type SavedMusicQueue } from '../../packages/app-state/src/music-queue.ts';
 
@@ -22,6 +22,29 @@ const list: SourceMediaList = { id: 'list', title: 'Reprises', kind: 'playlist',
     member(4, 'blocked', { playable: false }), encore], next: 6, total: 9, editable: true };
 const tail: SourceMediaList = { ...list, editable: false, next: null,
   entries: [member(7, 'spoken', { kind: 'audiobook', id: 'story' }), member(8, 'acoustic')] };
+
+test('a playlist mix rechecks the visible read-only selection and retains the returned tracks verbatim', async () => {
+  const first = { ...list, canMix: true, editable: false };
+  const order = [track, { ...track, artist: 'Quartet', replayGainDb: -3 }];
+  const mix = async (id: string) => { assert.equal(id, list.id); return order; };
+  const reads: number[] = [];
+  const read = async (offset: number) => { reads.push(offset); return offset ? tail : first; };
+  assert.equal(await playlistMix(first, read, mix, () => true), order);
+  assert.deepEqual(reads.splice(0), [0]);
+  const full = mergeMembers(first, tail, 6);
+  assert.equal(await playlistMix(full, read, mix, () => true), order);
+  assert.deepEqual(reads.splice(0), [0, 6]);
+  for (const change of [{ membershipRevision: 'new' }, { canMix: false }, { total: 8 },
+    { entries: [member(0, 'remix'), ...first.entries.slice(1)] }]) {
+    await assert.rejects(playlistMix(first, async () => ({ ...first, ...change }), mix, () => true), /configuration-changed/);
+  }
+  await assert.rejects(playlistMix({ ...first, kind: 'collection' }, read, mix, () => true), /unsupported/);
+  await assert.rejects(playlistMix(first, async () => { throw new Error('forbidden'); }, mix, () => true), /forbidden/);
+  let active = true;
+  assert.deepEqual(await playlistMix(first, read, async () => [], () => active), []);
+  assert.equal(await playlistMix(first, read, async () => { active = false; return order; }, () => active), undefined);
+  assert.deepEqual(reads, []);
+});
 
 test('a playlist uses visible positions across gaps, keeping a separate edition on each repeated track', async () => {
   const reads: number[] = [];

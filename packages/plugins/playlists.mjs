@@ -191,6 +191,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     if (!label) throw new Error('response');
     /** @type {MediaList} */
     const list = { id: listId, title: label, kind: collection ? 'collection' : 'playlist', editable, entries,
+      ...(!collection && entries.some(({ card }) => card.kind === 'track' && card.playable && !card.missing) ? { canMix: true } : {}),
       ...(!collection && editable && state.playlistSettingsMode ? { canEditSettings: true } : {}),
       ...(validId(item.Etag) ? { membershipRevision: item.Etag } : {}),
       next: more ? end : null, total, overview: typeof item.Overview === 'string' ? item.Overview : undefined,
