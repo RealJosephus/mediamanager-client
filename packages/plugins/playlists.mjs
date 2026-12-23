@@ -203,6 +203,22 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   const mediaList = async (revision, listId, offset, options) =>
     (await readMediaList(revision, listId, offset, undefined, options?.playback === true)).list;
 
+  /** @param {number} delay @param {AbortSignal} [signal] @returns {Promise<void>} */
+  function waitForOrder(delay, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) { reject(new Error('forbidden')); return; }
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', abort);
+        resolve();
+      }, delay);
+      function abort() {
+        clearTimeout(timer);
+        reject(new Error('forbidden'));
+      }
+      signal?.addEventListener('abort', abort, { once: true });
+    });
+  }
+
   // Emby acknowledges writes before ListItemOrder is always visible. Only
   // repeat reads, keeping the write lock until the occurrence is observable.
   /** @param {string} revision @param {string} listId @param {number} index
@@ -210,9 +226,10 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   async function confirmOrder(revision, listId, index, confirmed, signal) {
     const offset = Math.floor(index / limit) * limit;
     for (const delay of [0, 80, 160, 320, 640, 1280, 2560]) {
-      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      if (delay) await waitForOrder(delay, signal);
       check(revision);
       const { list } = await readMediaList(revision, listId, offset, signal);
+      if (signal?.aborted) throw new Error('forbidden');
       if (!list.editable || list.kind !== 'playlist') throw new Error('forbidden');
       if (confirmed(list)) return;
     }

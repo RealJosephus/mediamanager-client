@@ -734,6 +734,67 @@ for (const version of ['10.10.2', '10.10.7']) test('Jellyfin ' + version + ' reo
   assert.equal(writes, 1);
 });
 
+test('Emby checks the destination page and rejects a replaced edition before a cross-page move', async () => {
+  const ids = Array.from({ length: 42 }, (_, index) => String(100 + index));
+  const members = ids.map((Id, index) => ({ Type: 'Audio', Id, Name: 'Track ' + index, ListItemEntryId: String(500 + index) }));
+  let edited = false, changeDuringReview = true, reads = 0, writes = 0;
+  const { session } = await fixture(emby, {
+    playlistWrite(path) {
+      writes++;
+      assert.equal(path, 'Playlists/' + set + '/Items/539/Move/40');
+      edited = true;
+      members.splice(40, 0, ...members.splice(39, 1));
+    },
+    pager(path, params) {
+      if (path.endsWith('/' + set)) {
+        const Etag = edited || changeDuringReview && reads > 0 ? 'revised' : 'initial';
+        return Response.json({ Id: set, Name: 'Live', Type: 'Playlist', Etag, CanEditItems: true });
+      }
+      reads++;
+      const start = Number(params.get('StartIndex'));
+      return Response.json({ Items: members.slice(start, start + 40), TotalRecordCount: members.length, StartIndex: start });
+    },
+  });
+  const { revision } = await session.presentation!({ television: false });
+  const move = { type: 'move' as const, id: set, index: 39, itemId: '139', entryId: '539', to: 40 };
+  await assert.rejects(session.editPlaylist!(revision, move), /configuration-changed/);
+  assert.equal(writes, 0);
+  changeDuringReview = false;
+  assert.deepEqual(await session.editPlaylist!(revision, move), { id: set });
+  assert.equal(writes, 1);
+  assert.equal(members[40]?.Id, '139');
+});
+
+test('revoking a slot stops delayed Emby readback and releases its write lock without another request', async t => {
+  const controller = new AbortController();
+  const checking = Promise.withResolvers<void>();
+  let writes = 0, visible = false;
+  const { session, calls } = await fixture(emby, {
+    playlistWrite() { writes++; },
+    pager(path) {
+      if (path.endsWith('/' + set)) return Response.json({ Id: set, Name: 'Live', Type: 'Playlist', CanEditItems: true });
+      if (writes === 1) checking.resolve();
+      const items = visible && writes === 2 ? [{ Id: a, Name: 'Prelude', Type: 'Audio', ListItemEntryId: '101' }] : [];
+      return Response.json({ Items: items, TotalRecordCount: items.length });
+    },
+  });
+  const { revision } = await session.presentation!({ television: false });
+  const add = { type: 'add' as const, id: set, itemIds: [a] };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const result = session.editPlaylist!(revision, add, controller.signal);
+  await checking.promise;
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const count = calls.length;
+  controller.abort();
+  await assert.rejects(result, /forbidden/);
+  t.mock.timers.tick(10000);
+  assert.equal(calls.length, count);
+  assert.equal(writes, 1);
+  visible = true;
+  await session.editPlaylist!(revision, add);
+  assert.equal(writes, 2);
+});
+
 test('Emby requires a matching editable playlist when item details omit the write flag', async () => {
   let allowed = true;
   const { session, calls } = await fixture(emby, { pager(path, params) {
