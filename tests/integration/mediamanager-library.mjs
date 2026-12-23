@@ -861,6 +861,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       async function manage(verb, version) {
         const installed = await view('installed');
         const row = installed.schema.sections.find(section => section.title === 'Dashboard fixture ' + version);
+        assert.ok(row, 'Expected version ' + version + ' among ' + installed.schema.sections.map(section => section.title).join(', '));
         const control = row.fields.find(field => field.id.startsWith('plugin:' + verb + ':'));
         await act(installed, control.id);
         assert.equal(runtime.plugins.configurationPages().some(item => item.name === 'FixtureEditor'), verb === 'Enable');
@@ -897,6 +898,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.ok(index >= 0);
       await act(current, 'repository:remove:' + index);
       assert.deepEqual((await view('repositories')).values, before.values);
+      // Local package review starts from the original release, independently of the catalog upgrade.
+      await writeFile(join(source, 'package.json'), JSON.stringify(manifest));
       const local = (await view('plugins')).pages.find(entry => entry.value === 'local-packages');
       assert.ok(local);
       const inspect = async () => {
