@@ -63,6 +63,9 @@ const installStarted = Promise.withResolvers(), installCancelled = Promise.withR
 const attempt = '6'.repeat(32);
 const schedule = '7'.repeat(32);
 const scheduleTag = '"' + 'd'.repeat(64) + '"';
+const portrait = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const picturePath = 'Users/' + user + '/Images/Primary';
+let portraitPresent = false;
 const originalTriggers = '[{"Type":"IntervalTrigger","IntervalTicks":9223372036854775807,"MaxRuntimeTicks":-9223372036854775808}]';
 let triggers = originalTriggers;
 const binary = Uint8Array.from({ length: 192 * 1024 + 19 }, (_, i) => i % 251);
@@ -138,6 +141,33 @@ const server = createServer(async (req, res) => {
   if (route === 'Auth/Keys' || route === 'Users') {
     if (!req.headers.authorization?.includes('Token="admin-test-key"')) return json({}, 403);
     return json(route === 'Users' ? [{ Id: user, Name: 'Viewer' }] : { Items: [] });
+  }
+  if (req.headers.authorization?.includes('Token="admin-test-key"')) {
+    if (route === 'Channels') return json({ Items: [] });
+    if (route === 'Library/SelectableMediaFolders') return json([]);
+    if (route === 'Users/' + user) {
+      res.setHeader('ETag', portraitPresent ? '"profile-with-picture"' : '"empty-profile"');
+      return json({ ...login.User, PrimaryImageTag: portraitPresent ? 'picture-1' : null,
+        Configuration: { PlayDefaultAudioTrack: true }, Policy: { EnableLyricManagement: false,
+          EnabledFolders: [], BlockedMediaFolders: [], EnabledChannels: [], BlockedChannels: [] } });
+    }
+    if (route === picturePath) {
+      if (req.method === 'GET') {
+        assert.ok(portraitPresent);
+        assert.equal(url.searchParams.get('Tag'), 'picture-1');
+        return res.writeHead(200, { 'Content-Type': 'image/png' }).end(Buffer.from(portrait, 'base64'));
+      }
+      if (req.method === 'POST') {
+        assert.equal(req.headers['content-type'], 'image/png');
+        assert.equal(body.toString(), portrait);
+        portraitPresent = true;
+      } else {
+        assert.equal(req.method, 'DELETE');
+        assert.ok(portraitPresent);
+        portraitPresent = false;
+      }
+      return res.writeHead(204).end();
+    }
   }
   if (route === 'ScheduledTasks/' + schedule || route === 'ScheduledTasks/' + schedule + '/Triggers') {
     if (!req.headers.authorization?.includes('Token="admin-test-key"')) return json({}, 403);
@@ -262,6 +292,19 @@ try {
     assert.equal(connected.accountKind, 'admin-api-key');
     assert.equal(connected.playable, false);
     assert.equal((await connected.loadAdminState('users')).pages[0].label, 'Viewer');
+    const profile = await connected.loadAdminState('user:' + user);
+    const image = 'data:image/png;base64,' + portrait;
+    const uploaded = await connected.performAdminAction('uploadProfileImage', { uploadProfileImage: image }, profile.baselineSnapshot);
+    assert.equal(uploaded.outcome, 'completed');
+    const pictureWrite = () => calls.findLast(call => call.path.endsWith('/' + picturePath) && call.method !== 'GET');
+    assert.equal(pictureWrite().headers['if-match'], pluginId === 'source-mediamanager' ? '"empty-profile"' : undefined);
+    const refreshed = await connected.loadAdminState('user:' + user);
+    assert.doesNotMatch(JSON.stringify(refreshed), /admin-test-key|picture-1|data:image/);
+    assert.equal(await connected.readAdminImage(refreshed.baselineSnapshot, 'previewProfileImage'), image);
+    const removed = await connected.performAdminAction('deleteProfileImage', {}, refreshed.baselineSnapshot);
+    assert.equal(removed.outcome, 'completed');
+    assert.equal(pictureWrite().headers['if-match'], pluginId === 'source-mediamanager' ? '"profile-with-picture"' : undefined);
+    assert.equal(portraitPresent, false);
     const task = await connected.loadAdminState('task:' + schedule);
     assert.equal(task.values['trigger:0:interval'], '256204778:48:05.4775807');
     assert.equal(task.values['trigger:0:limit'], '-256204778:48:05.4775808');
