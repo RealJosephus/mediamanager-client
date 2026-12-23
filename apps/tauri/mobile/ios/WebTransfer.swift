@@ -2,6 +2,37 @@ import Darwin
 import Foundation
 import WebKit
 
+/// WebKit can drop a start callback when its network process exits. Bound
+/// only the handoff to WKDownload, leaving the transfer itself unrestricted.
+@MainActor final class WebDownloadStart {
+    private var completion: ((WKDownload?) -> Void)?
+    private var deadline: Task<Void, Never>?
+
+    init(_ completion: @escaping (WKDownload?) -> Void, timeout: UInt64 = 15_000_000_000) {
+        self.completion = completion
+        deadline = Task { [self] in
+            do { try await Task.sleep(nanoseconds: timeout) } catch { return }
+            finish(nil)
+        }
+    }
+
+    func finish(_ download: WKDownload?) {
+        guard let completion else {
+            download?.cancel(nil)
+            return
+        }
+        self.completion = nil
+        deadline?.cancel()
+        deadline = nil
+        completion(download)
+    }
+
+    static func start(_ request: URLRequest, in view: WKWebView, completion: @escaping (WKDownload?) -> Void) {
+        let handoff = WebDownloadStart(completion)
+        view.startDownload(using: request) { handoff.finish($0) }
+    }
+}
+
 /// One WKDownload delegate per accepted transfer. Keep only the public snapshot
 /// after completion so a signed original request cannot outlive its operation.
 @MainActor final class WebTransfer: NSObject, WKDownloadDelegate {
@@ -96,8 +127,12 @@ import WebKit
                   decisionHandler: @escaping @MainActor @Sendable (WKDownload.RedirectPolicy) -> Void) {
         guard task === download, let next = request.url, allows(next),
               response.url?.scheme?.lowercased() != "https" || next.scheme?.lowercased() == "https" else {
-            if task === download { settle() }
-            decisionHandler(.cancel)
+            guard task === download else { decisionHandler(.cancel); return }
+            // Cancel the pending network task while the redirect is still
+            // suspended. Otherwise a 302 body can request a destination
+            // after WebKit has already retired the download proxy.
+            settle()
+            task.cancel { _ in decisionHandler(.cancel) }
             return
         }
         decisionHandler(.allow)

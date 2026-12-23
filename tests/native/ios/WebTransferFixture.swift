@@ -23,11 +23,21 @@ func exerciseBrowserTransfers(_ view: WKWebView) async throws {
         throw Failure(description)
     }
 
-    func start(_ endpoint: String) async -> WebTransfer {
+    var expired = 0
+    let lost = WebDownloadStart({ _ in expired += 1 }, timeout: 1_000_000)
+    try await waitFor("Start callback did not expire") { expired == 1 }
+    lost.finish(nil)
+    guard expired == 1 else { throw Failure("A late start completed twice") }
+
+    func start(_ endpoint: String) async throws -> WebTransfer {
         let folder = profile.appendingPathComponent(UUID().uuidString)
         let request = URLRequest(url: URL(string: endpoint + "?ticket=private", relativeTo: server)!.absoluteURL)
-        return await withCheckedContinuation { result in
-            view.startDownload(using: request) { operation in
+        return try await withCheckedThrowingContinuation { result in
+            WebDownloadStart.start(request, in: view) { operation in
+                guard let operation else {
+                    result.resume(throwing: Failure("Download did not start at " + endpoint))
+                    return
+                }
                 let transfer = WebTransfer(operation, profile: "default", folder: folder) { address in
                     address.host == server.host && address.port == server.port && address.path != "/denied"
                 }
@@ -36,7 +46,7 @@ func exerciseBrowserTransfers(_ view: WKWebView) async throws {
         }
     }
 
-    let saved = await start("auth")
+    let saved = try await start("auth")
     try await waitFor("Authenticated transfer did not finish") { saved.status != "downloading" }
     let file = profile.appendingPathComponent(saved.id).appendingPathComponent("signed.bin")
     let record = saved.snapshot()
@@ -47,8 +57,8 @@ func exerciseBrowserTransfers(_ view: WKWebView) async throws {
     }
     guard try Data(contentsOf: file) == body else { throw Failure("Authenticated file contents changed") }
 
-    for endpoint in ["redirect", "short"] {
-        let item = await start(endpoint)
+    for endpoint in ["redirect", "redirect", "short"] {
+        let item = try await start(endpoint)
         try await waitFor("Failed response still active at \(endpoint)") { item.status != "downloading" }
         guard item.status == "failed" else { throw Failure("Published a rejected response at \(endpoint)") }
         try await waitFor("Rejected destination remained at \(endpoint)") {
@@ -56,7 +66,14 @@ func exerciseBrowserTransfers(_ view: WKWebView) async throws {
         }
     }
 
-    let pending = await start("pending")
+    let resumed = try await start("ok")
+    try await waitFor("Transfer after rejection did not finish") { resumed.status != "downloading" }
+    let next = profile.appendingPathComponent(resumed.id).appendingPathComponent("signed.bin")
+    guard resumed.status == "completed", resumed.id != saved.id, try Data(contentsOf: next) == body else {
+        throw Failure("Authenticated transfer failed after a rejected redirect")
+    }
+
+    let pending = try await start("pending")
     let destination = profile.appendingPathComponent(pending.id)
     try await waitFor("No destination for held response") {
         pending.status == "downloading" && FileManager.default.fileExists(atPath: destination.path)

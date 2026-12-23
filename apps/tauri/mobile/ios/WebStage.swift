@@ -845,7 +845,11 @@ private func siteOrigin(_ url: URL?) -> String? {
                   page.absoluteString == request.page, allows(item.profile, page), allows(item.profile, url) else {
                 throw NativePlaybackError("Download unavailable for this site")
             }
-            item.view.startDownload(using: URLRequest(url: url)) { [weak self, weak item] download in
+            WebDownloadStart.start(URLRequest(url: url), in: item.view) { [weak self, weak item] download in
+                guard let download else {
+                    completion(.failure(NativePlaybackError("Download could not start")))
+                    return
+                }
                 guard let self, let item, self.tabs[key] === item, !item.crashed, item.view.url == page else {
                     download.cancel { _ in }
                     completion(.failure(NativePlaybackError("This tab has closed")))
