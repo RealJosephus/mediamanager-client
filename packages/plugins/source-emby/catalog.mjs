@@ -6,7 +6,7 @@ import { devicePlayback } from '../device-playback.mjs';
 import { atLeast } from '../presentation.mjs';
 import { subtitleTracks, videoLibrary } from '../video-library.mjs';
 import { recordingList, recorderTimers, programBadges } from '../recording.mjs';
-import { buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
+import { playbackTicks, reportablePosition, buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
@@ -152,12 +152,6 @@ function isOriginalStream(url, root, itemId, sourceId) {
     if (/^static$/i.test(key) && !/^true$/i.test(value)) return false;
   }
   return true;
-}
-
-/** @param {number} position */
-function ticks(position) {
-  const value = Math.round(position * 10000000);
-  return Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
 
 /** @param {unknown} raw */
@@ -413,7 +407,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
       method: 'POST', keepalive: event === 'stop',
       body: JSON.stringify({
         ItemId: session.itemId, MediaSourceId: session.sourceId, PlaySessionId: session.id,
-        PositionTicks: ticks(session.position), IsPaused: session.paused, PlayMethod: session.playMethod,
+        PositionTicks: playbackTicks(session.position), IsPaused: session.paused, PlayMethod: session.playMethod,
         CanSeek: !session.isLive, LiveStreamId: session.liveStreamId,
         AudioStreamIndex: session.tracks?.audio, SubtitleStreamIndex: session.tracks?.subtitle,
       }),
@@ -654,17 +648,17 @@ export async function connectEmby({ address, username, password, deviceId, versi
       if (!token) throw new Error('unauthorized');
       if (!isSafePathSegment(itemId)) throw new Error('response');
       if (!profiles.length) throw new Error('unsupported');
+      if (!Number.isFinite(options.positionMs)) throw Error('request');
       const position = options.positionMs / 1000;
-      if (!Number.isFinite(position) || position < 0 || position > Number.MAX_SAFE_INTEGER / 10000000)
-        throw new Error('request');
+      const requestedTicks = playbackTicks(position);
       const canTranscodeAudio = policy?.EnableAudioPlaybackTranscoding !== false && profiles.some(profile => profile.contentType === 'audio/mpeg');
       const rate = musicBudget(options.qualityId, canTranscodeAudio, options.preferredTier);
       // Some Emby releases return 500 even on a successful progressive
       // encode, including 15 seconds at 96 kbps. Start short tracks at zero
       // and leave a bounded local seek on longer tracks.
       const windowMs = rate && rate > 96000 ? 10000 : 20000;
-      const start = options.qualityId === 'original' || !canTranscodeAudio ? ticks(position)
-        : musicStartTicks(ticks(position), options.trackDurationMs, windowMs);
+      const start = options.qualityId === 'original' || !canTranscodeAudio ? requestedTicks
+        : musicStartTicks(requestedTicks, options.trackDurationMs, windowMs);
       const plan = { StartTimeTicks: start, MediaSourceId: options.mediaSourceId,
         MaxStreamingBitrate: rate ?? 2147483647, EnableDirectPlay: !rate || !options.qualityId, EnableDirectStream: false,
         EnableTranscoding: canTranscodeAudio, AllowAudioStreamCopy: rate ? false : undefined };
@@ -876,6 +870,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
           && options.subtitleStreamIndex >= -1 ? options.subtitleStreamIndex : undefined;
         const requestedAudio = typeof options?.audioStreamIndex === 'number' && Number.isSafeInteger(options.audioStreamIndex) && options.audioStreamIndex >= 0
           ? options.audioStreamIndex : undefined;
+        const startTicks = playbackTicks(position);
         await finish().catch(() => undefined);
         const formats = directFormats.filter(format => supported.includes(format.mime));
         const playbackDecoders = options.directVideoProfiles?.map(profile => ({
@@ -895,7 +890,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
         const allowDirectPlay = stage === undefined && options.qualityId !== 'auto' && (requestedBitrate === undefined
           || options.qualityId === undefined && !!options.preferredTier);
         const result = await playbackInfo(itemId, {
-          MediaSourceId: options?.mediaSourceId, StartTimeTicks: ticks(position), AudioStreamIndex: requestedAudio,
+          MediaSourceId: options?.mediaSourceId, StartTimeTicks: startTicks, AudioStreamIndex: requestedAudio,
           SubtitleStreamIndex: requestedSubtitle,
           AllowVideoStreamCopy: stage === 'video' || stage === 'full' ? false : undefined,
           AllowAudioStreamCopy: stage === 'full' ? false : undefined,
@@ -1094,6 +1089,8 @@ export async function connectEmby({ address, username, password, deviceId, versi
     /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */
     async update(id, event, position, paused, tracks) {
       await serialized(async () => {
+        const valid = reportablePosition(position);
+        if (!valid && event !== 'stop' && (queuedMusic?.id === id || playback?.id === id)) throw Error('request');
         if (queuedMusic?.id === id) {
           if (event === 'stop') return finish(true);
           if (event !== 'start') throw new Error('request');
@@ -1102,7 +1099,8 @@ export async function connectEmby({ address, username, password, deviceId, versi
           queuedMusic = undefined;
         }
         if (!playback || playback.id !== id) return;
-        playback.position = position; playback.paused = paused;
+        if (valid) playback.position = position;
+        playback.paused = paused;
         if (tracks) playback.tracks = tracks;
         if (event === 'stop') return finish();
         if (event === 'start') playback.started = true;

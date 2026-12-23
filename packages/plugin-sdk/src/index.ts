@@ -422,7 +422,7 @@ export interface SourcePreparedStream {
   audioIndex?: number;
   audioTracks: readonly SourceAudioTrack[];
   externalAudio?: readonly SourceExternalAudioFile[];
-  /** Listed external tracks available through a new PlaybackInfo selection. */
+  /** Listed external tracks available through a new source negotiation. */
   serverAudioSelection?: boolean;
   externalSubtitles: readonly SourceExternalSubtitle[];
   playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode';
@@ -576,7 +576,7 @@ export interface SourceBookManifest {
   /** Zero-based page for fixed layout or normalized fraction for EPUB. */
   position?: number;
   finished?: boolean;
-  /** False when server RunTimeTicks is null/0 so reader never sends a progress payload that would wipe read status. */
+  /** False when the source has no usable duration and cannot safely store reading progress. */
   durationKnown?: boolean;
   posterUrl?: string;
 }

@@ -236,6 +236,43 @@ test('audiobook capabilities require the music session and a duplicate reservati
   assert.deepEqual(events, [[prepared.id, 'start'], ['distinct', 'stop'], [prepared.id, 'progress'], [prepared.id, 'stop']]);
 });
 
+test('a provider owns its time range and a lost decoder clock cannot reset the last position on stop', async () => {
+  const calls: unknown[] = [];
+  const plugin: SourcePlugin = {
+    manifest: { id: 'listening', slot: 'source', version: '1', name: 'Listening', sourceCapabilities: ['playback', 'music'] },
+    async connect() {
+      const empty = async () => ({ entries: [], next: null });
+      return { serverId: 's', serverName: 'Server', userId: 'person', playable: true,
+        browseArtists: empty, browseAlbums: empty, browseTracks: empty, async albumTracks() { return []; },
+        async prepareTrack(_, __, options) {
+          calls.push(['open', options]);
+          return { ...prepared, timelineStartMs: options?.positionMs };
+        },
+        async update(_, event, time) { calls.push([event, time]); }, async signOut() {} };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1');
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, values: {}, deviceId: 'player' });
+  const positionMs = 1_000_000_000_000;
+  for (const invalid of [NaN, Infinity, -1, 2 ** 53]) {
+    await assert.rejects(hub.prepareTrack('id', musicProfiles, slotId, { positionMs: invalid }), /request/);
+    await assert.rejects(hub.prepareTrack('id', musicProfiles, slotId, { positionMs, trackDurationMs: invalid }), /request/);
+  }
+  const stream = await hub.prepareTrack('id', musicProfiles, slotId, { positionMs, trackDurationMs: positionMs + 9000,
+    qualityId: 'original', preferredTier: 'low' });
+  assert.equal(stream.timelineStartMs, positionMs);
+  const seconds = positionMs / 1000;
+  await hub.update(stream.id, 'start', seconds, false);
+  await hub.update(stream.id, 'progress', seconds + 0.125, false);
+  for (const invalid of [NaN, -1, Infinity, 2 ** 53]) await assert.rejects(hub.update(stream.id, 'progress', invalid, false), /request/);
+  await hub.update(stream.id, 'stop', NaN, true);
+  await hub.release();
+  assert.deepEqual(calls, [
+    ['open', { positionMs, trackDurationMs: positionMs + 9000, qualityId: 'original' }],
+    ['start', seconds], ['progress', seconds + 0.125], ['stop', seconds + 0.125],
+  ]);
+});
+
 test('restoring and reserving music requests the saved edition and releases a substituted session only', async () => {
   const calls: unknown[] = [];
   let serial = 0;

@@ -65,6 +65,10 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
       itemId, supported: [], useDecoder: true, options: { mediaSourceId: itemId },
     });
     const direct = await select(restored, 'original');
+    for (const position of [-0.00000001, NaN, Infinity, 1_000_000_000]) {
+      await assert.rejects(restored.prepare(itemId, position, [], true), /request/);
+      await assert.rejects(restored.update(direct.id, 'start', position, false), /request/);
+    }
     assert.equal(direct.qualities[0].hdr, 'HDR10');
     assert.equal(direct.qualities[0].frameRate, 59.94);
     assert.ok(direct.qualities.some((option: QualityOption) => option.tierHint === 'ultra'));

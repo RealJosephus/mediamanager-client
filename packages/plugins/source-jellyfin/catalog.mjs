@@ -8,7 +8,7 @@ import { subtitleTracks, videoLibrary } from '../video-library.mjs';
 import { collectionWrites } from './collections.mjs';
 import { playlistRules } from './playlist-moves.mjs';
 import { recordingList, recorderTimers, programBadges } from '../recording.mjs';
-import { buildQualities, matchVideoProfile, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
+import { playbackTicks, reportablePosition, buildQualities, matchVideoProfile, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
@@ -139,12 +139,6 @@ function sameId(left, right) {
 /** @param {string} id @param {string} requested */
 function matchesSource(id, requested) {
   return id === requested || (guid.test(id) && guid.test(requested) && sameId(id, requested));
-}
-
-/** @param {number} position */
-function ticks(position) {
-  const value = Math.round(position * 10000000);
-  return Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
 
 /** @param {unknown} raw */
@@ -329,7 +323,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
       method: 'POST', keepalive: event === 'stop',
       body: JSON.stringify({
         ItemId: session.itemId, MediaSourceId: session.sourceId, PlaySessionId: session.id,
-        PositionTicks: ticks(session.position), IsPaused: session.paused, PlayMethod: session.playMethod,
+        PositionTicks: playbackTicks(session.position), IsPaused: session.paused, PlayMethod: session.playMethod,
         CanSeek: !session.isLive, LiveStreamId: session.liveStreamId,
         AudioStreamIndex: session.tracks?.audio, SubtitleStreamIndex: session.tracks?.subtitle,
       }),
@@ -562,12 +556,12 @@ export async function connectJellyfin({ address, username, password, deviceId, v
       if (!token) throw new Error('unauthorized');
       if (!guid.test(itemId)) throw new Error('response');
       if (!profiles.length) throw new Error('unsupported');
+      if (!Number.isFinite(options.positionMs)) throw Error('request');
       const position = options.positionMs / 1000;
-      if (!Number.isFinite(position) || position < 0 || position > Number.MAX_SAFE_INTEGER / 10000000)
-        throw new Error('request');
+      const requestedTicks = playbackTicks(position);
       const canTranscodeAudio = policy?.EnableAudioPlaybackTranscoding !== false && profiles.some(profile => profile.contentType === 'audio/mpeg');
       const rate = musicBudget(options.qualityId, canTranscodeAudio, options.preferredTier);
-      const start = options.qualityId === 'original' || !canTranscodeAudio ? ticks(position) : musicStartTicks(ticks(position), options.trackDurationMs);
+      const start = options.qualityId === 'original' || !canTranscodeAudio ? requestedTicks : musicStartTicks(requestedTicks, options.trackDurationMs);
       const plan = { StartTimeTicks: start, MediaSourceId: options.mediaSourceId,
         MaxStreamingBitrate: rate ?? 2147483647, EnableDirectPlay: !rate || !options.qualityId, EnableDirectStream: false,
         EnableTranscoding: canTranscodeAudio, AllowAudioStreamCopy: rate ? false : undefined };
@@ -795,6 +789,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         // Jellyfin filters the response by MediaSourceId. An unpinned item can
         // have a different source ID. Track indices, however, belong to one edition.
         const requestedSourceId = options.mediaSourceId ?? (requestedAudio === undefined ? undefined : itemId.replace(/-/g, ''));
+        const startTicks = playbackTicks(position);
         await finish().catch(() => undefined);
         const formats = directFormats.filter(format => supported.includes(format.mime));
         const playbackDecoders = options.directVideoProfiles?.map(profile => ({
@@ -813,7 +808,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         const result = await (await request('Items/' + encodeURIComponent(itemId) + '/PlaybackInfo', {
           method: 'POST',
           body: JSON.stringify({
-            UserId: userId, MediaSourceId: requestedSourceId, StartTimeTicks: ticks(position),
+            UserId: userId, MediaSourceId: requestedSourceId, StartTimeTicks: startTicks,
             AudioStreamIndex: requestedAudio, SubtitleStreamIndex: requestedSubtitle,
             MaxStreamingBitrate: maxBitrate, EnableDirectPlay: allowDirectPlay,
             EnableDirectStream: allowDirectStream,
@@ -976,6 +971,8 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */
     async update(id, event, position, paused, tracks) {
       await serialized(async () => {
+        const valid = reportablePosition(position);
+        if (!valid && event !== 'stop' && (queuedMusic?.id === id || playback?.id === id)) throw Error('request');
         if (queuedMusic?.id === id) {
           if (event === 'stop') return finish(true);
           if (event !== 'start') throw new Error('request');
@@ -984,7 +981,8 @@ export async function connectJellyfin({ address, username, password, deviceId, v
           queuedMusic = undefined;
         }
         if (!playback || playback.id !== id) return;
-        playback.position = position; playback.paused = paused;
+        if (valid) playback.position = position;
+        playback.paused = paused;
         if (tracks) playback.tracks = tracks;
         if (event === 'stop') return finish();
         if (event === 'start') playback.started = true;

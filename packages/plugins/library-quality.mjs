@@ -2,6 +2,19 @@
 
 /** @typedef {import('../plugin-sdk/src/index.ts').QualityOption} QualityOption */
 
+/** @param {number} seconds */
+export function reportablePosition(seconds) {
+  return Number.isFinite(seconds) && seconds >= 0 && Number.isSafeInteger(Math.round(seconds * 10000000));
+}
+
+/** Validate before replacing a playing session. Never send a fabricated zero
+ * when a local position is outside the protocol's precise range.
+ * @param {number} seconds */
+export function playbackTicks(seconds) {
+  if (!reportablePosition(seconds)) throw Error('request');
+  return Math.round(seconds * 10000000);
+}
+
 /**
  * Match the selected audio track and video together before preferring a
  * server's direct stream over another edition or an encoded alternative.

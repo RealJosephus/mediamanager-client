@@ -113,6 +113,14 @@ export type LibraryBook = SourceBookManifest & BookState & { slotId: string; rea
 type WatchItem = Pick<SourceVideoDetail, 'type' | 'providerIds' | 'duration' | 'played'>;
 type WatchOptions = SourcePrepareOptions & { slotId?: string; watchItem?: WatchItem };
 
+function playbackMilliseconds(value: number) {
+  return Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER;
+}
+
+function playbackSeconds(value: number) {
+  return Number.isFinite(value) && playbackMilliseconds(value * 1000);
+}
+
 export interface WatchSyncDestination {
   originSlotId: string;
   targetSlotId: string | null;
@@ -1112,8 +1120,7 @@ export function createLibraryHub(
   }
 
   function currentStream(stream: SourcePreparedStream) {
-    if (stream.timelineStartMs !== undefined && (!Number.isFinite(stream.timelineStartMs)
-      || stream.timelineStartMs < 0 || stream.timelineStartMs > Number.MAX_SAFE_INTEGER / 10000)) return false;
+    if (stream.timelineStartMs !== undefined && !playbackMilliseconds(stream.timelineStartMs)) return false;
     if (!sidecarsBelongToStream(stream) || !validVideoRepresentations(stream)) return false;
     if (stream.expiresAtMs === undefined) return true;
     if (!stream.id || !Number.isSafeInteger(stream.expiresAtMs) || stream.expiresAtMs <= Date.now()) return false;
@@ -2133,8 +2140,8 @@ export function createLibraryHub(
       const session = musicSession(slotId);
       if (!session.prepareTrack || !session.update || options.prefetch && !session.prepareNextTrack) throw new Error('unsupported');
       const { positionMs, mediaSourceId, qualityId, trackDurationMs } = options;
-      if (!Number.isFinite(positionMs) || positionMs < 0 || positionMs > Number.MAX_SAFE_INTEGER / 10000 ||
-        (trackDurationMs !== undefined && (!Number.isFinite(trackDurationMs) || trackDurationMs <= 0 || trackDurationMs > Number.MAX_SAFE_INTEGER / 10000)))
+      if (!playbackMilliseconds(positionMs) ||
+        (trackDurationMs !== undefined && (!playbackMilliseconds(trackDurationMs) || trackDurationMs === 0)))
         throw new Error('request');
       if (mediaSourceId === '' || options.prefetch && (positionMs !== 0 || qualityId)) throw Error('request');
       return preparePlayback(slotId, session, positionMs / 1000, async tier => {
@@ -2428,7 +2435,7 @@ export function createLibraryHub(
       const runtime = requirePlayable(slotId);
       const session = runtime.session;
       if (!session.prepare) throw new Error('unsupported');
-      if (!Number.isFinite(position) || position < 0 || position > Number.MAX_SAFE_INTEGER / 1000) throw Error('request');
+      if (!playbackSeconds(position)) throw Error('request');
       return preparePlayback(runtime.slot.slotId, session, position, async tier => {
         if (qualityId && session.selectQuality) return session.selectQuality(qualityId, position * 1000, {
           itemId, supported, useDecoder, options: streamOptions,
@@ -2516,14 +2523,21 @@ export function createLibraryHub(
       if (!runtime || !runtime.slot.playable) return;
       // Enforce single-stream reporting boundary: report ONLY to the active stream's owning slot.
       if (!canReportPlaybackToSlot(binding.slotId, runtime.slot)) return;
+      if (!playbackSeconds(position)) {
+        if (event !== 'stop') throw Error('request');
+        // A decoder may lose its clock during teardown. Release the session
+        // with the last known time without inferring completion.
+        position = binding.position;
+        ended = false;
+      }
       binding.position = position;
       binding.paused = paused;
       if (tracks) binding.tracks = tracks;
       const updatedAt = Date.now();
       if (event === 'start') binding.startedAt = updatedAt;
       const data = binding.watch;
-      const mutation = data && binding.startedAt !== undefined && Number.isFinite(position)
-        ? watchMutation(runtime.slot, data.itemId, data.versionId, data, Math.max(0, position), ended || data.played === true, updatedAt)
+      const mutation = data && binding.startedAt !== undefined
+        ? watchMutation(runtime.slot, data.itemId, data.versionId, data, position, ended || data.played === true, updatedAt)
         : undefined;
       const forward = event === 'stop' || event === 'progress' && updatedAt - (binding.lastForwardAt ?? 0) >= 30_000;
       const write = mutation && watchSync ? (async () => {

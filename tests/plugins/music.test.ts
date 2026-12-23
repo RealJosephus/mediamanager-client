@@ -299,6 +299,11 @@ for (const { name, connect } of sources) {
     assert.deepEqual(url.searchParams.getAll(key), [token]);
     assert.equal(url.searchParams.has('X-Emby-Token'), false);
     await client.update!(stream.id, 'start', 0, false);
+    for (const invalid of [-1, NaN, Infinity, 1_000_000_000]) {
+      await assert.rejects(client.prepareTrack!(song, musicProfiles, { positionMs: invalid * 1000 }), /request/);
+      await assert.rejects(client.update!(stream.id, 'progress', invalid, false), /request/);
+    }
+    assert.deepEqual(reports.map(entry => entry.path), ['Sessions/Playing']);
     await assert.rejects(client.prepareNextTrack!(song, musicProfiles), /response/);
     playbackId = second;
     requireSavedEdition = true;
@@ -323,9 +328,11 @@ for (const { name, connect } of sources) {
     const abandoned = await client.prepareNextTrack!(song, musicProfiles);
     await client.update!(abandoned.id, 'stop', 0, true);
     assert.equal(reports.at(-1)?.path, 'Videos/ActiveEncodings');
-    await client.update!(queued.id, 'stop', 3, true);
+    await client.update!(queued.id, 'progress', 3.125, true);
+    await client.update!(queued.id, 'stop', 1_000_000_000, true);
     assert.equal(reports.at(-1)?.body.PlaySessionId, second);
-    assert.equal(reports.at(-1)?.body.PositionTicks, 30_000_000);
+    assert.equal(reports.at(-1)?.body.PositionTicks, 31_250_000);
+    assert.equal(reports.at(-1)?.path, 'Sessions/Playing/Stopped');
     const transcode = await client.prepareTrack!(song, musicProfiles);
     assert.equal(transcode.playMethod, 'Transcode');
     assert.deepEqual(transcode.recovery, { alternatives: [] });
