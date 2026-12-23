@@ -20,8 +20,10 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
     assert.ok(Object.values(provider).every(value => typeof value === 'function'));
     if (program.manifest.slot !== 'source') continue;
     assert.equal(provider.playbackTypes, undefined);
-    assert.deepEqual(program.exports, program.manifest.sourceCapabilities?.includes('deviceSignIn')
-      ? ['connectSource', 'restoreSource', 'beginDeviceSignIn'] : ['connectSource', 'restoreSource']);
+    assert.deepEqual(program.exports, ['connectSource', 'restoreSource',
+      ...program.manifest.sourceCapabilities?.includes('deviceSignIn') ? ['beginDeviceSignIn'] : [],
+      ...program.manifest.sourceCapabilities?.includes('connectionFlow') ? ['beginConnectionFlow'] : [],
+    ]);
     // The following fixture speaks the server PlaybackInfo protocol. DASH provider
     // negotiation is covered separately against its own packaged program.
     if (!['source-mediamanager', 'source-emby', 'source-jellyfin'].includes(id)) continue;

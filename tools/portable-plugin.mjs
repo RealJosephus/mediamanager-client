@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const packages = resolve(root, 'packages/plugins');
 const sdk = resolve(root, 'packages/plugin-sdk/src');
 const exportsBySlot = {
-  source: ['connectSource', 'restoreSource', 'beginDeviceSignIn'],
+  source: ['connectSource', 'restoreSource', 'beginDeviceSignIn', 'beginConnectionFlow'],
   danmaku: ['fetchDanmakuComments', 'findDanmakuMatches', 'filterDanmakuComments'],
   'video-mask': ['describeVideoMask'],
   'spatial-depth': ['describeSpatialDepth'],

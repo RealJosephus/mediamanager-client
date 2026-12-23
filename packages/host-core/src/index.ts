@@ -487,6 +487,7 @@ export interface RawPluginModuleExports {
   connectSource?: SourcePlugin['connect'];
   restoreSource?: SourcePlugin['restore'];
   beginDeviceSignIn?: SourcePlugin['beginDeviceSignIn'];
+  beginConnectionFlow?: SourcePlugin['beginConnectionFlow'];
   fetchDanmakuComments?: DanmakuPlugin['fetchComments'];
   findDanmakuMatches?: DanmakuPlugin['findMatches'];
   filterDanmakuComments?(comments: readonly DanmakuComment[], rules: readonly DanmakuFilterRule[]): readonly DanmakuComment[] | Promise<readonly DanmakuComment[]>;
@@ -542,6 +543,11 @@ export function buildDiscoveredSourcePlugins(
         if (typeof mod.restoreSource !== 'function') throw new Error('unsupported');
         return mod.restoreSource(context);
       },
+      beginConnectionFlow: manifest.sourceCapabilities?.includes('connectionFlow') ? async context => {
+        const mod = await loader();
+        if (typeof mod.beginConnectionFlow !== 'function') throw new Error('unsupported');
+        return mod.beginConnectionFlow(context);
+      } : undefined,
       beginDeviceSignIn: manifest.sourceCapabilities?.includes('deviceSignIn') ? async (values, context) => {
         const mod = await loader();
         if (typeof mod.beginDeviceSignIn !== 'function') throw new Error('unsupported');

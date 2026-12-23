@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createLibraryHub } from '../../packages/app-state/src/library.ts';
+import { buildDiscoveredSourcePlugins } from '../../packages/host-core/src/index.ts';
+import { isolatedSourceModule } from '../../packages/host-core/src/source-runtime.ts';
+import { sourceEndpoint } from '../../packages/host-core/src/source-endpoint.mjs';
+import { createMemoryBackend, type SourceConnectionPage, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
+
+const manifest: SourcePlugin['manifest'] = { id: 'public-form', name: 'Test source', slot: 'source', version: '1.0.0',
+  entry: 'index.mjs', sourceCapabilities: ['connectionFlow', 'playback'] };
+const request = { id: 'operation', pluginId: manifest.id, address: 'https://sample.invalid/base/', deviceId: 'player' };
+const page: SourceConnectionPage = { title: 'Help', submitLabel: 'Continue', schema: { version: 1, sections: [
+  { id: 'access', title: 'Identification', fields: [
+    { id: 'user', label: 'User', kind: 'text', required: true },
+    { id: 'proof', label: 'Proof', kind: 'secret', visibleWhen: { fieldId: 'user', equals: 'other' } },
+  ] },
+] } };
+function provider(beginConnectionFlow: NonNullable<SourcePlugin['beginConnectionFlow']>): SourcePlugin {
+  return { manifest, beginConnectionFlow, async connect() { throw Error('A flow must never sign in'); } };
+}
+
+test('standalone connection pages have separate volatile storage and consume each reviewed revision once', async () => {
+  const backend = createMemoryBackend();
+  const next = Promise.withResolvers<SourceConnectionPage>();
+  let closed = 0, disposed = 0, submitted = 0;
+  const source = provider(async context => {
+    assert.equal(context.address, 'https://sample.invalid/base');
+    assert.equal(context.deviceId, request.deviceId);
+    assert.equal(await context.storage.get('pending'), null);
+    await context.storage.set('pending', 'private');
+    return { page: { ...page, privateProof: 'private' }, dispose() { disposed++; },
+      async submit(values) {
+        submitted++;
+        if (submitted === 1) {
+          assert.deepEqual(values, { user: 'one' });
+          return next.promise;
+        }
+        assert.deepEqual(values, {});
+        assert.equal(await context.storage.get('pending'), 'private');
+        return { title: 'Done' };
+      } };
+  });
+  const module = isolatedSourceModule(manifest, (access, context) => {
+    assert.ok(access.inSlot(new URL('https://sample.invalid/base/form')));
+    assert.equal(access.inSlot(new URL('https://sample.invalid/other/form')), false);
+    const invoke = sourceEndpoint(source, context.storage, () => undefined, () => undefined);
+    const lifetime = new AbortController();
+    return { lifetime: lifetime.signal, async call<T>(method: string, ...args: unknown[]) {
+      return await invoke(method, args) as T;
+    }, async close() { lifetime.abort(); closed++; }, download() { throw Error('Unexpected download'); } };
+  });
+  const discovered = buildDiscoveredSourcePlugins([{ manifest, async loadModule() { return module; } }]);
+  assert.equal(discovered.length, 1);
+  const hub = createLibraryHub(discovered, '1', { storageBackend: backend });
+  await assert.rejects(hub.beginConnectionFlow({ ...request, address: 'https://private@sample.invalid' }), /address/);
+  const first = await hub.beginConnectionFlow(request);
+  assert.deepEqual(first, { ...page, revision: 1 });
+  await assert.rejects(hub.beginConnectionFlow(request), /request/);
+  Object.assign(first.schema!.sections[0]!.fields[0]!, { required: false });
+  await assert.rejects(hub.submitConnectionFlow(request.id, 1, {}));
+  const pending = hub.submitConnectionFlow(request.id, 1, { user: 'one', proof: 'hidden', ignored: 'private' });
+  await assert.rejects(hub.submitConnectionFlow(request.id, 1, { user: 'two' }), /configuration-changed/);
+  next.resolve({ title: 'Review', submitLabel: 'Confirm' });
+  assert.deepEqual(await pending, { title: 'Review', revision: 2, submitLabel: 'Confirm' });
+  await assert.rejects(hub.submitConnectionFlow(request.id, 1, { user: 'two' }), /configuration-changed/);
+  assert.deepEqual(await hub.submitConnectionFlow(request.id, 2, { user: 'discarded' }), { title: 'Done', revision: 3 });
+  await assert.rejects(hub.submitConnectionFlow(request.id, 2, {}), /configuration-changed/);
+  assert.equal(submitted, 2);
+  assert.equal(disposed, 1);
+  assert.equal(closed, 1);
+  assert.deepEqual((await hub.listSlots()).slots, []);
+  assert.deepEqual(await backend.keys(''), []);
+  await hub.beginConnectionFlow(request);
+  await hub.close();
+  assert.equal(disposed, 2);
+  assert.equal(closed, 2);
+});
+
+test('connection forms abort on disable, discard late activations and never replay uncertain writes', async () => {
+  let disposed = 0, writes = 0;
+  const opened = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  let delayed = false;
+  const source = provider(async context => {
+    if (delayed) {
+      opened.resolve();
+      await finish.promise;
+      assert.equal(context.signal?.aborted, true);
+    }
+    return { page, dispose() { disposed++; }, async submit(values, signal) {
+      writes++;
+      if (values.user === 'lost') throw Error('response');
+      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+      return { title: 'Late response' };
+    } };
+  });
+  const hub = createLibraryHub([source], '1');
+  await hub.beginConnectionFlow(request);
+  await assert.rejects(hub.submitConnectionFlow(request.id, 1, { user: 'lost' }), /response/);
+  await assert.rejects(hub.submitConnectionFlow(request.id, 1, { user: 'lost' }), /configuration-changed/);
+  assert.equal(writes, 1);
+  await hub.beginConnectionFlow(request);
+  const interrupted = assert.rejects(hub.submitConnectionFlow(request.id, 1, { user: 'abort' }), /closed/);
+  await hub.setPluginEnabled(manifest.id, false);
+  await interrupted;
+  assert.equal(disposed, 2);
+  await assert.rejects(hub.beginConnectionFlow(request), /forbidden/);
+  await hub.setPluginEnabled(manifest.id, true);
+  delayed = true;
+  const cancelled = assert.rejects(hub.beginConnectionFlow(request), /closed/);
+  await opened.promise;
+  await hub.cancelConnectionFlow(request.id);
+  finish.resolve();
+  await cancelled;
+  await hub.close();
+  assert.equal(disposed, 3);
+});
+
+test('pre-login forms require a declared capability and reject unsafe schemas and secret defaults', async () => {
+  let disposed = 0;
+  for (const field of [
+    { id: 'private', label: 'Private', kind: 'secret', defaultValue: 'unexpected' },
+    { id: 'file', label: 'Upload', kind: 'danger-action', attachment: 'image', confirmMessage: 'Upload?' },
+    { id: 'site', label: 'Site', kind: 'sandbox-html-link' },
+  ] as const) {
+    const source = provider(async () => ({
+      page: { title: 'Test', submitLabel: 'Go', schema: { version: 1, sections: [{ id: 'one', title: 'One', fields: [field] }] } },
+      async submit() { throw Error('Not reachable'); }, dispose() { disposed++; },
+    }));
+    const hidden = createLibraryHub([{ ...source, manifest: { ...manifest, sourceCapabilities: [] } }], '1');
+    await assert.rejects(hidden.beginConnectionFlow(request), /unsupported/);
+    await hidden.close();
+    const hub = createLibraryHub([source], '1');
+    await assert.rejects(hub.beginConnectionFlow(request), /response/);
+    await hub.close();
+  }
+  assert.equal(disposed, 3);
+});

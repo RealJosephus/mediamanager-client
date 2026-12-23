@@ -116,6 +116,9 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'openDiscoveryCatalog': return hub.openDiscoveryCatalog(...command.args);
     case 'connectSlot': return hub.connectSlot(...command.args);
     case 'beginDeviceSignIn': return hub.beginDeviceSignIn(...command.args);
+    case 'beginConnectionFlow': return hub.beginConnectionFlow(...command.args);
+    case 'submitConnectionFlow': return hub.submitConnectionFlow(...command.args);
+    case 'cancelConnectionFlow': return hub.cancelConnectionFlow(...command.args);
     case 'pollDeviceSignIn': return hub.pollDeviceSignIn(...command.args);
     case 'cancelDeviceSignIn': return hub.cancelDeviceSignIn(...command.args);
     case 'approveDeviceSignIn': return hub.approveDeviceSignIn(...command.args);
@@ -288,7 +291,10 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     else data.hostPort.close();
     return;
   }
-  if (data.method === 'cancelDeviceSignIn' || data.method === 'cancelAdminAction') {
+  // Connection forms own no account. Start and cancel on the same lane so an
+  // unrelated sign-in cannot postpone activation until after cancellation.
+  if (data.method === 'cancelDeviceSignIn' || data.method === 'cancelAdminAction'
+    || data.method === 'beginConnectionFlow' || data.method === 'submitConnectionFlow' || data.method === 'cancelConnectionFlow') {
     respond(data, () => execute(data));
     return;
   }

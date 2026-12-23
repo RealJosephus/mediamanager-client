@@ -1,6 +1,7 @@
 import { bookPreferences, type BookState, type ReadingDirection } from './reading.ts';
 import { checkedActionDraftKeys } from './admin-draft.ts';
 import { connectionAddress } from '@mediamanager/host-core/source-runtime';
+import { connectionFlows } from './connection-flows.ts';
 import { connectionName, detectServer, serverDisplayName } from './server-probe.ts';
 import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
 import { defaultQualitySettings, parseQualityDefaults, playbackTier, preferredSeparateVideo,
@@ -264,6 +265,10 @@ export function createLibraryHub(
   let releaseGeneration = 0;
   let catalogRevision = 0;
   let closed = false;
+  const assistance = connectionFlows({
+    resolve: id => !closed && enabledPlugins.has(id) && !disabling.has(id) ? pluginMap.get(id) : undefined,
+    version, locale: () => locale, nativeTransport: options.nativeTransport, fetchSource: options.fetchSource,
+  });
   let activeSlotId: string | undefined;
   let watchFlush: Promise<unknown> | undefined;
   let watchFlushRequested = false;
@@ -1378,6 +1383,7 @@ export function createLibraryHub(
   }
 
   const hub = {
+    ...assistance.host,
     ...searchGroupStore(() => mediaStore?.scopedPluginStorage('client-search', 'groups') ?? createScopedStorage(storageBackend, 'client-search', 'groups'), orderedSlots),
     localBookState(item: string, format: SourceBookManifest['format']) {
       return bookStore(item).read(format);
@@ -1633,6 +1639,7 @@ export function createLibraryHub(
             revokePersonalAccess(id);
           }
           for (const start of starting.values()) if (start.pluginId === pluginId) start.controller.abort();
+          await assistance.cancelAll(pluginId);
           await Promise.all(Array.from(pendingDeviceSignIns, ([id, pending]) =>
             pending.plugin.manifest.id === pluginId ? cancelDeviceSignIn(id) : undefined));
           const slots = (mediaStore ? await mediaStore.listConnectionSlots() : savedSlots())
@@ -2226,6 +2233,7 @@ export function createLibraryHub(
 
     async signOut(): Promise<void> {
       for (const start of starting.values()) start.controller.abort();
+      await assistance.cancelAll();
       await Promise.all(Array.from(pendingDeviceSignIns.keys(), cancelDeviceSignIn));
       const slots = mediaStore ? await mediaStore.listConnectionSlots() : savedSlots();
       const results = await Promise.allSettled(slots.map(slot => disconnectSlotInternal(slot.slotId)));
@@ -2537,6 +2545,7 @@ export function createLibraryHub(
       releaseGeneration++;
       for (const slotId of [...readingGrants.keys(), ...pendingWrites.keys()]) revokePersonalAccess(slotId);
       for (const start of starting.values()) start.controller.abort();
+      await assistance.cancelAll();
       await queueWrites;
       await Promise.all(Array.from(pendingDeviceSignIns.keys(), cancelDeviceSignIn));
       await stopPlayback();

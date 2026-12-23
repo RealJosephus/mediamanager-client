@@ -6,7 +6,7 @@ import { signalArguments, sourceMembers } from './source-members.ts';
  * @param {import('@mediamanager/plugin-sdk').SourcePluginConnectContext['extractMedia']} [extractMedia]
  */
 export function sourceEndpoint(provider, storage, takeOriginalBody, encode, sha256, extractMedia) {
-  let session, challenge;
+  let session, challenge, flow;
   const activation = new AbortController();
   const controllers = new Map(), downloads = new Map();
   function describe(next) {
@@ -37,23 +37,29 @@ export function sourceEndpoint(provider, storage, takeOriginalBody, encode, sha2
   }
   async function execute(method, args) {
     switch (method) {
-      case 'connect': case 'restore': case 'pair': {
+      case 'connect': case 'restore': case 'pair': case 'beginFlow': {
         const [values, info] = args;
         const context = { ...info, storage, sha256, extractMedia, fetch: globalThis.fetch, signal: activation.signal };
         if (method === 'connect') return describe(await provider.connectSource(values, context));
         if (method === 'restore' && provider.restoreSource) return describe(await provider.restoreSource(context));
+        if (method === 'beginFlow' && provider.beginConnectionFlow) {
+          flow = await provider.beginConnectionFlow(context);
+          if (typeof flow.submit !== 'function') throw new Error('response');
+          return { page: flow.page, disposable: typeof flow.dispose === 'function' };
+        }
         if (method !== 'pair' || !provider.beginDeviceSignIn) throw new Error('unsupported');
         challenge = await provider.beginDeviceSignIn(values, context);
         if (typeof challenge.poll !== 'function') throw new Error('response');
         const { code, verificationUrl, qrUrl, expiresAtMs, pollIntervalMs } = challenge;
         return { code, verificationUrl, qrUrl, expiresAtMs, pollIntervalMs, disposable: typeof challenge.dispose === 'function' };
       }
-      case 'poll': case 'invoke': {
+      case 'poll': case 'invoke': case 'submitFlow': {
         const [operation, name, packed] = args;
         const controller = operation ? new AbortController() : undefined;
         if (controller) controllers.set(operation, controller);
         let keep = false;
         try {
+          if (method === 'submitFlow') return await flow.submit(packed, controller.signal);
           if (method === 'poll') {
             const next = await challenge.poll(controller.signal);
             if (!next) return;
@@ -74,7 +80,7 @@ export function sourceEndpoint(provider, storage, takeOriginalBody, encode, sha2
         } finally { if (!keep) controllers.delete(operation); }
       }
       case 'dispose':
-        await (session ?? challenge)?.dispose?.();
+        await (session ?? challenge ?? flow)?.dispose?.();
         return;
       case 'abortActivation':
         activation.abort();

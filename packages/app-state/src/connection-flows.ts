@@ -1,0 +1,130 @@
+import {
+  createMemoryBackend, createScopedStorage, pluginInputValues, validateUiSchema,
+  type SourceConnectionFlow, type SourceConnectionPage, type SourceFetch, type SourcePlugin,
+  type SourcePluginFieldValues, type UiSchemaDocument,
+} from '@mediamanager/plugin-sdk';
+
+export interface ConnectionFlowRequest {
+  id: string;
+  pluginId: string;
+  address: string;
+  deviceId: string;
+}
+
+export interface ConnectionStep extends SourceConnectionPage {
+  readonly revision: number;
+}
+
+export interface ConnectionFlowHost {
+  beginConnectionFlow(request: ConnectionFlowRequest): Promise<ConnectionStep>;
+  submitConnectionFlow(id: string, revision: number, values: SourcePluginFieldValues): Promise<ConnectionStep>;
+  cancelConnectionFlow(id: string): Promise<void>;
+}
+
+interface Pending {
+  pluginId: string;
+  controller: AbortController;
+  flow?: SourceConnectionFlow;
+  page?: ConnectionStep;
+  submitting?: boolean;
+  cleanup?: Promise<void>;
+}
+
+const inputs = new Set(['text', 'secret', 'number', 'switch', 'select', 'multiselect']);
+function checkedPage(page: SourceConnectionPage, revision: number): ConnectionStep {
+  const validText = (value: string, limit: number) => typeof value === 'string' && value.trim() && value.length <= limit;
+  if (!page || !validText(page.title, 256)
+    || page.description !== undefined && !validText(page.description, 8192)
+    || page.submitLabel !== undefined && !validText(page.submitLabel, 128)) throw Error('response');
+  let schema: UiSchemaDocument | undefined;
+  if (page.schema !== undefined) {
+    if (!page.submitLabel) throw Error('response');
+    const json = JSON.stringify(page.schema);
+    if (!json || json.length > 512 * 1024) throw Error('response');
+    const checked = validateUiSchema(JSON.parse(json));
+    if (!checked.valid) throw Error('response');
+    schema = checked.schema;
+    const fields = schema.sections.flatMap(section => section.fields);
+    if (fields.length > 128 || fields.some(field => !inputs.has(field.kind)
+      || field.kind === 'secret' && field.defaultValue !== undefined)) throw Error('response');
+  }
+  return { revision, title: page.title, description: page.description, submitLabel: page.submitLabel, schema };
+}
+
+function endpoint(input: string) {
+  try {
+    if (typeof input !== 'string' || /[\\?#\s]/.test(input) || !/^https?:\/\/[^/]/i.test(input)) throw Error();
+    const url = new URL(input);
+    if (url.port === '0' || url.username || url.password) throw Error();
+    return url.href.replace(/\/+$/, '');
+  } catch { throw Error('address'); }
+}
+
+export function connectionFlows(options: {
+  resolve(pluginId: string): SourcePlugin | undefined;
+  version: string;
+  locale(): string;
+  nativeTransport?: boolean;
+  fetchSource?: (address: string, pluginId: string) => SourceFetch;
+}) {
+  const pending = new Map<string, Pending>();
+  async function retire(id: string, item: Pending) {
+    if (pending.get(id) === item) pending.delete(id);
+    item.controller.abort();
+    if (item.flow) await (item.cleanup ??= Promise.resolve().then(() => item.flow?.dispose?.()));
+  }
+  function ensureCurrent(id: string, item: Pending) {
+    if (item.controller.signal.aborted || pending.get(id) !== item || !options.resolve(item.pluginId)) throw Error('closed');
+  }
+  async function present(id: string, item: Pending, page: SourceConnectionPage) {
+    ensureCurrent(id, item);
+    const step = checkedPage(page, (item.page?.revision ?? 0) + 1);
+    if (!step.submitLabel) await retire(id, item);
+    else item.page = step;
+    // Keep an independent schema for validation even on an in-process TV host.
+    return JSON.parse(JSON.stringify(step)) as ConnectionStep;
+  }
+  const host: ConnectionFlowHost = {
+    async beginConnectionFlow({ id, pluginId, address: input, deviceId }) {
+      const plugin = options.resolve(pluginId);
+      if (!plugin) throw Error('forbidden');
+      if (!plugin.manifest.sourceCapabilities?.includes('connectionFlow') || !plugin.beginConnectionFlow) throw Error('unsupported');
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id) || pending.has(id) || !deviceId || deviceId.length > 256) throw Error('request');
+      const address = endpoint(input);
+      const item: Pending = { pluginId, controller: new AbortController() };
+      pending.set(id, item);
+      try {
+        item.flow = await plugin.beginConnectionFlow({
+          address, deviceId, appVersion: options.version, locale: options.locale(),
+          nativeApi: options.nativeTransport === true && !!plugin.manifest.nativeApiUserAgent,
+          signal: item.controller.signal, storage: createScopedStorage(createMemoryBackend(), pluginId, id),
+          fetch: options.fetchSource?.(address, pluginId),
+        });
+        if (typeof item.flow?.submit !== 'function') throw Error('response');
+        return await present(id, item, item.flow.page);
+      } catch (error) { await retire(id, item); throw error; }
+    },
+    async submitConnectionFlow(id, revision, values) {
+      const item = pending.get(id);
+      if (!item?.flow || !item.page || item.submitting || item.page.revision !== revision) throw Error('configuration-changed');
+      ensureCurrent(id, item);
+      const inputs = pluginInputValues(item.page.schema, values);
+      item.submitting = true;
+      try {
+        const page = await item.flow.submit(inputs, item.controller.signal);
+        return await present(id, item, page);
+      } catch (error) {
+        // The server might already have accepted a write. The caller must start a fresh review.
+        await retire(id, item);
+        throw error;
+      } finally { item.submitting = false; }
+    },
+    async cancelConnectionFlow(id) {
+      const item = pending.get(id);
+      if (item) await retire(id, item);
+    },
+  };
+  return { host, async cancelAll(pluginId?: string) {
+    await Promise.all([...pending].map(([id, item]) => !pluginId || item.pluginId === pluginId ? retire(id, item) : undefined));
+  } };
+}

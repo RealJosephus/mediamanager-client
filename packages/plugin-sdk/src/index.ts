@@ -39,6 +39,7 @@ export type SourceDomainCapability =
   | 'qualitySelection'
   | 'externalMatroskaProxy'
   | 'deviceSignIn'
+  | 'connectionFlow'
   | 'approveDeviceSignIn'
   | 'liveTvDvr'
   | 'manageRecordings'
@@ -96,6 +97,21 @@ export interface SourcePluginConnectContext {
    * one HTTP(S) URL. The provider owns interpretation of the resulting JSON. */
   extractMedia?(url: string): Promise<Record<string, unknown>>;
   webEngine?: WebEngineController;
+}
+
+/** A pre-sign-in step. Omit both submitLabel and schema on a terminal page. */
+export interface SourceConnectionPage {
+  readonly title: string;
+  readonly description?: string;
+  readonly schema?: UiSchemaDocument;
+  readonly submitLabel?: string;
+}
+
+/** Separate from authentication. No slot, saved credentials or session are transferred. */
+export interface SourceConnectionFlow {
+  readonly page: SourceConnectionPage;
+  submit(values: SourcePluginFieldValues, signal: AbortSignal): Promise<SourceConnectionPage>;
+  dispose?(): void | Promise<void>;
 }
 
 export interface SourceDeviceSignIn {
@@ -976,6 +992,8 @@ export interface SourcePlugin {
   connect(values: SourcePluginFieldValues, context: SourcePluginConnectContext): Promise<SourceSession>;
   restore?(context: SourcePluginConnectContext): Promise<SourceSession>;
   beginDeviceSignIn?(values: SourcePluginFieldValues, context: SourcePluginConnectContext): Promise<SourceDeviceSignIn>;
+  /** Receives only the selected endpoint and ephemeral, private storage. */
+  beginConnectionFlow?(context: SourcePluginConnectContext): Promise<SourceConnectionFlow>;
 }
 
 export interface DanmakuComment {
@@ -1682,7 +1700,7 @@ const VALID_SOURCE_CAPS = new Set<string>([
   'offlineDownload',
   'manageRecordings',
   'catalog', 'metadata', 'search', 'onlineVideo', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
-  'qualitySelection', 'externalMatroskaProxy', 'deviceSignIn', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music', 'instantMix', 'musicGenres', 'audiobooks',
+  'qualitySelection', 'externalMatroskaProxy', 'deviceSignIn', 'connectionFlow', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music', 'instantMix', 'musicGenres', 'audiobooks',
   'syncPlay', 'devicePlayback', 'profileLock', 'userState', 'crossSourceSyncHub', 'declarativeAdmin', 'declarativeItemAdmin',
 ]);
 const VALID_UI_KINDS = new Set<string>([

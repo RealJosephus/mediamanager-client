@@ -1,6 +1,6 @@
 import { isPluginHeader } from '@mediamanager/plugin-sdk';
 import type { RawPluginModuleExports } from './index.ts';
-import type { PluginManifest, SourceDeviceSignIn, SourceDownloadRequest,
+import type { PluginManifest, SourceConnectionPage, SourceDeviceSignIn, SourceDownloadRequest,
   SourcePluginConnectContext, SourcePluginFieldValues, SourceSession } from '@mediamanager/plugin-sdk';
 import { signalArguments, sourceMembers } from './source-members.ts';
 
@@ -132,7 +132,9 @@ function sessionClient(instance: SourceInstance, primary: string | undefined, au
     }
     return proxy as unknown as SourceSession;
   }
-  return { session, poll: (signal: AbortSignal) => withSignal(signal, async operation => {
+  const submit = (values: SourcePluginFieldValues, signal: AbortSignal) => withSignal(signal,
+    operation => instance.call<SourceConnectionPage>('submitFlow', operation, null, values));
+  return { session, submit, poll: (signal: AbortSignal) => withSignal(signal, async operation => {
     const next = await instance.call<SessionDescription | undefined>('poll', operation);
     return next && session(next);
   }) };
@@ -164,6 +166,10 @@ export function isolatedSourceModule(manifest: PluginManifest,
     connectSource: (values, context) => start(values, context, async (vm, client, info) =>
       client.session(await vm.call('connect', values, info))),
     restoreSource: context => start({}, context, async (vm, client, info) => client.session(await vm.call('restore', {}, info))),
+    beginConnectionFlow: context => start({}, context, async (vm, client, info) => {
+      const { page, disposable } = await vm.call<{ page: SourceConnectionPage; disposable: boolean }>('beginFlow', {}, info);
+      return { page, dispose: disposer(vm, disposable), submit: client.submit };
+    }),
     beginDeviceSignIn: (values, context) => start(values, context, async (vm, client, info) => {
       const { code, verificationUrl, qrUrl, expiresAtMs, pollIntervalMs, disposable } =
         await vm.call<SourceDeviceSignIn & { disposable: boolean }>('pair', values, info);
