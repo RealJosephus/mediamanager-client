@@ -734,6 +734,41 @@ for (const version of ['10.10.2', '10.10.7']) test('Jellyfin ' + version + ' reo
   assert.equal(writes, 1);
 });
 
+test('Emby checks every appended occurrence across pages, including album and season expansion, without repeating the write', async () => {
+  const existing = Array.from({ length: 39 }, (_, index) => ({ Id: String(100 + index), Type: 'Audio', Name: 'Track ' + index }));
+  const song = { Id: '401', AlbumId: '400', Type: 'Audio', Name: 'Overture' };
+  const episode = { Id: '501', SeasonId: '500', SeriesId: '499', Type: 'Episode', Name: 'Pilot' };
+  let writes = 0, firstPages = 0, secondPages = 0;
+  const { session } = await fixture(emby, {
+    playlistWrite(path, body) {
+      writes++;
+      assert.equal(path, 'Playlists/' + set + '/Items');
+      assert.equal(body.Ids, '400,401,401,500');
+      assert.equal(body.SkipDuplicates, false);
+    },
+    pager(path, params) {
+      if (path.endsWith('/' + set)) return Response.json({ Id: set, Name: 'Live', Type: 'Playlist', Etag: writes ? 'new' : 'old', CanEditItems: true });
+      assert.ok(params.get('Fields')?.includes('ParentId'));
+      const start = Number(params.get('StartIndex'));
+      if (writes && start === 0) firstPages++;
+      if (start === 40) secondPages++;
+      // The first read has only part of the batch. The next one has the
+      // correct length but a different song in the second page.
+      const suffix = !writes ? [] : firstPages === 1 ? [song] : [
+        song, { ...song, Id: '402' }, song, { ...song, Id: firstPages === 2 ? '999' : '401' },
+        episode, { ...episode, Id: '502' },
+      ];
+      const rows = [...existing, ...suffix].map((row, i) => ({ ...row, ListItemEntryId: String(1000 + i) }));
+      return Response.json({ Items: rows.slice(start, start + 40), TotalRecordCount: rows.length, StartIndex: start });
+    },
+  });
+  const { revision } = await session.presentation!({ television: false });
+  await session.editPlaylist!(revision, { type: 'add', id: set, itemIds: ['400', '401', '401', '500'] });
+  assert.equal(firstPages, 3);
+  assert.equal(secondPages, 2);
+  assert.equal(writes, 1);
+});
+
 test('Emby checks the destination page and rejects a replaced edition before a cross-page move', async () => {
   const ids = Array.from({ length: 42 }, (_, index) => String(100 + index));
   const members = ids.map((Id, index) => ({ Type: 'Audio', Id, Name: 'Track ' + index, ListItemEntryId: String(500 + index) }));

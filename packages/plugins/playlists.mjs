@@ -14,6 +14,7 @@ import { readSettings, settingsUpdate } from './playlist-settings.mjs';
 /** @typedef {import('./playlist-settings.mjs').SettingsMode} SettingsMode */
 /** @typedef {(version: unknown) => { entryIds: boolean; move?: PlaylistMoves; settings?: SettingsMode }} PlaylistRules */
 /** @typedef {Awaited<ReturnType<Contract['mediaList']>>} MediaList */
+/** @typedef {{ list: MediaList; rows: Row[]; order?: readonly string[] }} ListPage */
 const limit = 40;
 
 /** @param {Row} policy */
@@ -137,7 +138,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     return { base, item, collection, editable: !!grant && key(grant.UserId) === key(userId) && grant.CanEdit === true };
   }
 
-  /** @type {(revision: string, listId: string, offset: number, signal?: AbortSignal, playback?: boolean) => Promise<{ list: MediaList; order?: readonly string[] }>} */
+  /** @type {(revision: string, listId: string, offset: number, signal?: AbortSignal, playback?: boolean) => Promise<ListPage>} */
   const readMediaList = async (revision, listId, offset, signal, playback) => {
     const params = pagination(offset);
     const { playlistEntryIds } = check(revision);
@@ -145,7 +146,10 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     check(revision);
     params.set('UserId', userId);
     if (collection || variant) params.set('ParentId', listId);
-    if (variant && !collection) params.set('SortBy', 'ListItemOrder');
+    if (variant && !collection) {
+      params.set('SortBy', 'ListItemOrder');
+      params.set('Fields', 'Overview,ProviderIds,ParentId');
+    }
     const [page, membership, editable] = await Promise.all([
       get((collection || variant ? accountItems : base + '/Items') + '?' + params, signal),
       playlistGrant && !playlistEntryIds ? restricted(base, signal) : undefined,
@@ -197,7 +201,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       ...(validId(item.Etag) ? { membershipRevision: item.Etag } : {}),
       next: more ? end : null, total, overview: typeof item.Overview === 'string' ? item.Overview : undefined,
       image: image(root, listId, 'Primary', item.ImageTags?.Primary, 600) };
-    return { list, order: ordered ? members : undefined };
+    return { list, rows, order: ordered ? members : undefined };
   };
   /** @type {Contract['mediaList']} */
   const mediaList = async (revision, listId, offset, options) =>
@@ -222,18 +226,53 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   // Emby acknowledges writes before ListItemOrder is always visible. Only
   // repeat reads, keeping the write lock until the occurrence is observable.
   /** @param {string} revision @param {string} listId @param {number} index
-   * @param {(page: MediaList) => boolean} confirmed @param {AbortSignal} [signal] */
+   * @param {(page: MediaList, rows: Row[], offset: number) => boolean | Promise<boolean>} confirmed @param {AbortSignal} [signal] */
   async function confirmOrder(revision, listId, index, confirmed, signal) {
     const offset = Math.floor(index / limit) * limit;
     for (const delay of [0, 80, 160, 320, 640, 1280, 2560]) {
       if (delay) await waitForOrder(delay, signal);
       check(revision);
-      const { list } = await readMediaList(revision, listId, offset, signal);
+      const { list, rows } = await readMediaList(revision, listId, offset, signal);
       if (signal?.aborted) throw new Error('forbidden');
       if (!list.editable || list.kind !== 'playlist') throw new Error('forbidden');
-      if (confirmed(list)) return;
+      if (await confirmed(list, rows, offset)) return;
     }
     throw new Error('configuration-changed');
+  }
+
+  // An album, season or series may expand to multiple consecutive members.
+  // Keep the possible boundaries between selections while streaming the new
+  // suffix. This also distinguishes a repeated song from an unrelated write.
+  /** @param {string} revision @param {number} start @param {string[]} ids @param {AbortSignal} [signal] */
+  function appended(revision, start, ids, signal) {
+    const requested = ids.map(key);
+    /** @param {MediaList} first @param {Row[]} rows @param {number} offset */
+    return async (first, rows, offset) => {
+      if (first.total === undefined || first.total < start + requested.length) return false;
+      let positions = new Set([0]);
+      for (;;) {
+        for (const row of rows.slice(Math.max(0, start - offset))) {
+          if (!validId(row.Id)) return false;
+          const item = key(row.Id);
+          const parents = [row.ParentId, row.AlbumId, row.SeasonId, row.SeriesId].filter(validId).map(key);
+          /** @type {Set<number>} */
+          const next = new Set();
+          for (const count of positions) {
+            if (count && parents.includes(requested[count - 1])) next.add(count);
+            if (count < requested.length && (item === requested[count] || parents.includes(requested[count]))) next.add(count + 1);
+          }
+          if (!next.size) return false;
+          positions = next;
+        }
+        offset += rows.length;
+        if (offset >= first.total) return offset === first.total && positions.has(requested.length);
+        if (!rows.length) return false;
+        const page = await readMediaList(revision, first.id, offset, signal);
+        if (!page.list.editable || page.list.kind !== 'playlist' || signal?.aborted) throw new Error('forbidden');
+        if (page.list.total !== first.total || page.list.membershipRevision !== first.membershipRevision) return false;
+        rows = page.rows;
+      }
+    };
   }
 
   // Some servers keep entry IDs, others issue new IDs for every revision.
@@ -336,8 +375,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
         await send(base + '/Items' + (variant ? '' : '?' + params), { method: 'POST',
           body: variant ? JSON.stringify({ Ids: ids.join(','), userId, SkipDuplicates: false }) : undefined }, signal);
         const end = before?.total;
-        if (end !== undefined) await confirmOrder(revision, change.id, end, page =>
-          page.total !== undefined && page.total > end && page.entries.some(row => row.index >= end), signal);
+        if (end !== undefined) await confirmOrder(revision, change.id, end, appended(revision, end, ids, signal), signal);
         check(revision);
         return { id: change.id };
       }
