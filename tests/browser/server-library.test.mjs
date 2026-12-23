@@ -818,10 +818,49 @@ async function editAdminSchema(t, engine) {
   assert.deepEqual(tuners.map(row => [row.FriendlyName, row.TunerCount]), [['Second', 2], ['First', 4]]);
 }
 
-test('administrator API keys create backups through the native route and surface rejected volumes', async t => {
+async function createViewerFromTemplate(page) {
+  const button = name => page.getByRole('button', { name, exact: true });
+  const confirm = async name => {
+    await button(name).click();
+    const dialog = page.getByRole('alertdialog');
+    assert.doesNotMatch(await dialog.textContent(), /unused-secret|viewer-secret/);
+    await dialog.getByRole('button', { name, exact: true }).click();
+  };
+  await page.getByRole('button', { name: 'Library viewer' }).click();
+  await button('Create account from template').click();
+  const name = page.getByLabel('New username');
+  await name.fill('Second viewer');
+  await page.getByRole('button', { name: /Data to copy/ }).click();
+  const options = page.getByRole('dialog', { name: 'Data to copy' });
+  await options.getByRole('option', { name: 'Account settings and preferences' }).click();
+  await options.getByRole('button', { name: 'Apply', exact: true }).click();
+  await confirm('Review account copy');
+  const password = page.locator('.admin-panel input[type=password]');
+  await password.fill('unused-secret');
+  await confirm('Edit selection');
+  await name.waitFor();
+  assert.equal(await name.inputValue(), 'Second viewer');
+  await confirm('Review account copy');
+  await password.waitFor();
+  assert.equal(await password.inputValue(), '');
+  await password.fill('viewer-secret');
+  await confirm('Create account');
+  await page.getByText('Account created.', { exact: true }).waitFor();
+  await name.waitFor();
+  assert.equal(await name.inputValue(), '');
+  assert.equal(await password.count(), 0);
+  assert.doesNotMatch(await page.locator('.admin-panel').innerHTML(), /unused-secret|viewer-secret/);
+  await page.getByRole('button', { name: /Back to Library viewer/ }).click();
+  await button('Back to User accounts').click();
+  await page.getByRole('button', { name: 'Second viewer' }).waitFor();
+}
+
+test('administrator API keys manage backups, viewer templates and plugin releases', async t => {
   const player = await listen(t, await createPlayerServer());
   const token = 'isolated-admin-key';
   const accountId = 'c'.repeat(32);
+  const viewerId = 'a'.repeat(32);
+  const createdViewers = [];
   const pluginId = 'd'.repeat(32);
   const declaredId = 'b'.repeat(32);
   let declaredConfiguration = { Access: 'stored-access-code', Retained: 'internal-marker', Fetch: false, Limit: 2 };
@@ -944,14 +983,28 @@ test('administrator API keys create backups through the native route and surface
         pluginConfiguration = JSON.parse(Buffer.concat(chunks).toString());
         return res.writeHead(204).end();
       }
-      case '/Users': return json(200, [{ Name: 'Library viewer', Id: accountId }]);
+      case '/Users': return json(200, [{ Name: 'Library viewer', Id: accountId }, ...createdViewers]);
+      case '/Users/CopyDataOptions':
+        return json(200, { DataOptions: [{ Id: 'userpolicy' }, { Id: 'userconfiguration' }, { Id: 'userdata' }] });
+      case '/emby/Users/New': {
+        assert.equal(req.method, 'POST');
+        assert.equal(req.headers['if-match'], '"account"');
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()), { Name: 'Second viewer', Password: 'viewer-secret',
+          CopyFromUserId: accountId, UserCopyOptions: ['userconfiguration'] });
+        const viewer = { Name: 'Second viewer', Id: viewerId, HasPassword: true };
+        createdViewers.push(viewer);
+        return json(200, viewer);
+      }
+      case '/Users/' + viewerId: return json(200, createdViewers[0]);
       case '/Channels': return json(200, { Items: [] });
       case '/Library/SelectableMediaFolders': return json(200, [{ Id: 'e'.repeat(32), Name: 'Western movies' }]);
       case '/Users/' + accountId:
         res.setHeader('ETag', '"account"');
         return json(200, {
         Id: accountId, Name: 'Library viewer', Configuration: configuration,
-        Policy: { EnableMediaPlayback: true, EnableLyricManagement: false, BlockedChannels: [],
+        Policy: { IsAdministrator: false, IsDisabled: false, EnableMediaPlayback: true, EnableLyricManagement: false, BlockedChannels: [],
           EnabledChannels: [], BlockedMediaFolders: [], EnabledFolders: [] } });
       case '/Users/' + accountId + '/Configuration': {
         assert.equal(req.headers['if-match'], '"account"');
@@ -1071,7 +1124,8 @@ test('administrator API keys create backups through the native route and surface
   await guard.getByRole('button', { name: 'Apply changes' }).click();
   await page.getByRole('button', { name: 'Library viewer' }).waitFor();
   assert.deepEqual(configuration, { PlayDefaultAudioTrack: false, AudioLanguagePreference: 'eng' });
-  await page.getByRole('button', { name: 'Library viewer' }).waitFor();
+  await createViewerFromTemplate(page);
+  assert.equal(createdViewers.length, 1);
   await page.getByRole('button', { name: 'Back to server administration' }).click();
   await page.getByRole('button', { name: 'Server plugins' }).click();
   const adminButton = name => page.getByRole('button', { name, exact: true });
