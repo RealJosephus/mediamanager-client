@@ -288,12 +288,13 @@ final class FocusTests: XCTestCase {
         continueAfterFailure = false
         openLibrary()
         selectButton("Music")
-        selectButton("Genres")
+        // tvOS exposes the selectable shelf tabs as Other, and the rows as buttons.
+        selectButton("Genres", type: .other)
         selectButton("Chamber music")
         let genreTrack = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Coda · Studio Quartet · Two rooms · ")).firstMatch
         XCTAssertTrue(genreTrack.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Prelude · ")).firstMatch.exists)
-        selectButton("Artists")
+        selectButton("Artists", type: .other)
         selectButton("Studio Quartet")
         selectButton("Two rooms · Studio Quartet")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Disc 2'")).firstMatch
