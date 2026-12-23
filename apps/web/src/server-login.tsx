@@ -1,4 +1,5 @@
 import type { ProfileRenewal } from '@mediamanager/app-state/profile-lock';
+import { withoutSecrets, type ConnectionFlowRequest, type ConnectionForm } from '@mediamanager/app-state/connection-form';
 import { schemaFieldError, schemaText } from '@mediamanager/app-state/schema-fields';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { MessageKey } from '@mediamanager/i18n';
@@ -32,10 +33,11 @@ function partition(schema: UiSchemaDocument, advanced: boolean) {
 }
 
 export function ServerLogin({ plugins, locale, renewing, adding, busy, error, challenge, allowCode, clearError,
-  detect, connect }: {
+  detect, connect, assist }: {
   plugins: Plugin[]; locale: string; renewing?: ProfileRenewal; adding: boolean; busy: boolean;
   error?: MessageKey; challenge?: ReactNode; allowCode: boolean; clearError(): void;
   detect(address: string, signal: AbortSignal): Promise<Match | undefined>; connect(request: ConnectSlotRequest, code: boolean): void;
+  assist(request: ConnectionFlowRequest): void;
 }) {
   const t = useMessages(), id = useId();
   const automatic = plugins.find(plugin => plugin.serverProbe);
@@ -139,13 +141,18 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
     });
     return entry;
   }
-  async function submit(code: boolean) {
+  async function submit(code: boolean | 'assist') {
     if (locked) return;
     clear();
     let target = plugin;
     let detectedName = serverName;
-    const url = endpoint ? serverAddress(current) : undefined;
-    if (endpoint && !url) { invalidate(true); reviewAddress(); return; }
+    const url = endpoint ? serverAddress(current) : code === 'assist' && accessField
+      ? serverAddress(String(inputs[accessField.id] ?? '')) : undefined;
+    if ((endpoint || code === 'assist') && !url) {
+      if (endpoint) { invalidate(true); reviewAddress(); }
+      else if (accessField) report({ id: accessField.id, message: t('library:addressError') });
+      return;
+    }
     if (url && !manual && !result) {
       const entry = probe(url)!;
       wait(true);
@@ -160,6 +167,12 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
       target = match;
       detectedName = found.serverName;
     }
+    if (code === 'assist') {
+      if (!url || !allowCode || !target.capabilities.includes('connectionFlow')) return;
+      set(previous => withoutSecrets(target.uiSchema, previous));
+      assist({ id: createDeviceId(), address: url, pluginId: target.id, deviceId: device.current ??= createDeviceId() });
+      return;
+    }
     const input = { ...defaultValuesForSchema(target.uiSchema), ...values, ...url && { address: url } };
     const problem = !code && schemaFieldError(target.uiSchema, input);
     if (problem) { report({ id: problem.field.id, message: problem.message }); return; }
@@ -168,6 +181,7 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
   }
 
   if (challenge) return challenge;
+  const accessField = endpoint || schema?.sections.flatMap(section => section.fields).find(field => field.format === 'url');
   const props = { locale, busy: locked, values: inputs, change, validation: { issue },
     scope: endpoint ? 'server' : plugin.id };
   const extra = endpoint && schema ? partition(schema, true) : undefined;
@@ -244,6 +258,45 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
         : t(renewing ? 'home:reconnect' : adding ? 'library:addSource' : 'library:signIn')}</button>
       {allowCode && plugin.capabilities.includes('deviceSignIn') && <button type="button" className="secondary"
         disabled={locked} onClick={() => void submit(true)}>{t('library:deviceSignIn')}</button>}
+    </div>
+    {allowCode && accessField && plugin.capabilities.includes('connectionFlow') && (
+      <button type="button" className="connection-assist" disabled={locked} onClick={() => void submit('assist')}>
+        {t('library:connectionFlow')}
+      </button>
+    )}
+  </form>;
+}
+
+export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale: string }) {
+  const t = useMessages(), form = useRef<HTMLFormElement>(null);
+  const { page, busy, error, values, issue } = flow.form!;
+  useConnectionFeedback(form, busy, issue, error && t(error));
+  useLayoutEffect(() => {
+    const owner = form.current;
+    if (!owner || busy) return;
+    owner.closest('.connection-body')?.scrollTo(0, 0);
+    owner.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
+  }, [page, busy]);
+  useLayoutEffect(() => {
+    const hide = () => { if (document.hidden) flow.clearSecrets(); };
+    document.addEventListener('visibilitychange', hide);
+    return () => document.removeEventListener('visibilitychange', hide);
+  }, [flow.clearSecrets]);
+  return <form ref={form} className="server-login connection-form connection-steps" noValidate autoComplete="off"
+    aria-busy={busy} onSubmit={event => { event.preventDefault(); flow.submit(); }}>
+    {busy && <p role="status">{t('library:loading')}</p>}
+    {page && <>
+      <h3 dir="auto" tabIndex={-1}>{page.title}</h3>
+      {page.description && <p className="connection-instructions" dir="auto">{page.description}</p>}
+      {page.schema && <PluginFields schema={page.schema} locale={locale} scope={'connection-' + page.revision}
+        values={values} busy={busy} change={flow.change} validation={{ issue }} />}
+    </>}
+    {error && <p role="alert" className="login-error">{t(error)}</p>}
+    <div className="login-actions">
+      {page?.submitLabel && <button className="primary" type="submit" disabled={busy}>{page.submitLabel}</button>}
+      <button className="secondary" type="button" onClick={flow.cancel}>
+        {t(busy || page?.submitLabel ? 'common:cancel' : 'common:done')}
+      </button>
     </div>
   </form>;
 }

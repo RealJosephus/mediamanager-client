@@ -1,5 +1,6 @@
 import { accountChoices, sourceLabels, sourceRemovalReview, type SourceRemoval } from '@mediamanager/app-state/accounts';
-import { ServerLogin } from './server-login';
+import { ConnectionSteps, ServerLogin } from './server-login';
+import { useConnectionForm } from '@mediamanager/app-state/connection-form';
 import { pluginLabel } from '@mediamanager/i18n';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
 import { useAdminTarget } from '@mediamanager/app-state/admin';
@@ -127,6 +128,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const locale = locales.uiLocale;
   const release = useRef<((continueEpisode?: boolean) => Promise<boolean>) | null>(null);
   const deviceSignIn = useDeviceSignIn();
+  const assistance = useConnectionForm();
 
   const [installedSources, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
   const plugins = useMemo(() => installedSources.map(plugin => ({ ...plugin, name: pluginLabel(plugin) })),
@@ -147,6 +149,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   // Another tab can connect or disconnect while this form still owns an unfinished draft.
   const [connection, setConnection] = useState<{ adding: boolean; renewing?: ProfileRenewal }>();
   const connecting = !!connection;
+  useEffect(() => {
+    if (!foreground || !connecting) assistance.cancel();
+  }, [foreground, connecting, assistance.cancel]);
   const renewing = connection?.renewing;
   const [notice, setNotice] = useState('');
   const pluginTrigger = useRef<HTMLButtonElement>(null);
@@ -536,6 +541,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   }
 
   function resetForm(next?: typeof connection) {
+    assistance.cancel();
     setConnection(next);
     setPluginsPanelOpen(false);
     setError(undefined);
@@ -1186,7 +1192,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     : connected && startHubOpen ? () => setStartHubOpen(false)
     : connected && (hasPlayableSlot || discovery) && section !== 'home' ? returnHome
     : !connected && pluginsPanelOpen ? () => setPluginsPanelOpen(false) : undefined);
-  useBackAction('confirmation', foreground && challenge ? () => deviceSignIn.cancel() : undefined);
+  useBackAction('confirmation', !foreground ? undefined : assistance.active ? assistance.cancel : challenge ? () => deviceSignIn.cancel() : undefined);
   const codePanel = challenge && <section className="server-login" aria-label={t('library:deviceSignIn')}>
     <div className="mm-connect-qr-card">
       {deviceSignIn.image && challenge.qrUrl && (
@@ -1210,7 +1216,17 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     {!pluginsPanelOpen && plugins.filter(plugin => !plugin.directDiscovery).map(plugin => <button key={plugin.id} type="button" className="secondary"
       disabled={busy} onClick={() => togglePlugin(plugin.id, true)}>{plugin.name}</button>)}
   </div> : <ServerLogin key={JSON.stringify([renewing?.slotId, enabledPlugins.map(p => p.id)])}
-    plugins={enabledPlugins} locale={locale} renewing={renewing} adding={!!connection?.adding} busy={busy} challenge={codePanel}
+    plugins={enabledPlugins} locale={locale} renewing={renewing} adding={!!connection?.adding} busy={busy}
+    challenge={assistance.active ? <ConnectionSteps flow={assistance} locale={locale} /> : codePanel}
+    assist={input => {
+      const active = source.current;
+      if (!active) return;
+      assistance.begin({
+        beginConnectionFlow: request => active.call('beginConnectionFlow', request),
+        submitConnectionFlow: (id, revision, values) => active.call('submitConnectionFlow', id, revision, values),
+        cancelConnectionFlow: id => active.call('cancelConnectionFlow', id),
+      }, input);
+    }}
     error={error} clearError={() => setError(undefined)}
     allowCode={!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId))}
     detect={(url, signal) => source.current!.detectSource(url, enabledPlugins, signal)} connect={connectSource} />;
@@ -1513,8 +1529,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     window.scrollTo(0, 0);
   }
   const atStart = !standaloneSearch;
-  const connectionTitle = t(pluginsPanelOpen ? 'library:installedPlugins' : renewing ? 'home:reconnect' : 'library:addSource');
+  const connectionTitle = t(assistance.active ? 'library:connectionFlow' : pluginsPanelOpen ? 'library:installedPlugins'
+    : renewing ? 'home:reconnect' : 'library:addSource');
   function closeConnection() {
+    if (assistance.active) { assistance.cancel(); return; }
     if (challenge) { deviceSignIn.cancel(); return; }
     if (pluginsPanelOpen) { setPluginsPanelOpen(false); return; }
     if (busy) return;
@@ -1830,7 +1848,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     )}
     {!covered && connecting && <Modal title={connectionTitle} className="mm-connect-wizard" dismissOnBackdrop onCancel={closeConnection}
       navigation={{ icon: 'back', buttonRef: connectionBack, disabled: busy && !challenge && !pluginsPanelOpen,
-        actions: !connection.adding && !challenge && !pluginsPanelOpen && <button type="button" ref={pluginTrigger} className="secondary" disabled={busy}
+        actions: !connection.adding && !challenge && !assistance.active && !pluginsPanelOpen && <button type="button" ref={pluginTrigger} className="secondary" disabled={busy}
           onClick={() => setPluginsPanelOpen(true)}>{t('library:managePlugins')}</button> }}>
       <div className="connection-body">
         {pluginsPanelOpen && pluginTogglePanel}

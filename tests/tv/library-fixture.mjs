@@ -118,6 +118,19 @@ const server = createServer(async (req, res) => {
   }
   if (books({ req, res, path, query, body, record })) return;
   const list = rows => json(200, { Items: rows, TotalRecordCount: rows.length });
+  if (path === 'System/Info/Public' && req.method === 'GET') return json(200, {
+    ProductName: 'MediaManager', ServerName: 'Television', Id: 'native-tv-library', Version: '13.0.0', StartupWizardCompleted: true,
+  });
+  if (path === 'Users/ForgotPassword' && req.method === 'POST') {
+    if (body?.EnteredUsername !== 'viewer' || req.headers.authorization?.includes('Token=')) return json(403, {});
+    record();
+    return json(200, { Action: 'PinCode', PinFile: '/data/recovery.json' });
+  }
+  if (path === 'Users/ForgotPassword/Pin' && req.method === 'POST') {
+    if (body?.Pin !== '123456' || req.headers.authorization?.includes('Token=')) return json(403, {});
+    record();
+    return json(200, { Success: false, UsersReset: [] });
+  }
   if (path === 'Users/AuthenticateByName' && req.method === 'POST') {
     if (body?.Username !== 'viewer' || body.Pw !== 'tv-fixture-password') return json(401, {});
     record();

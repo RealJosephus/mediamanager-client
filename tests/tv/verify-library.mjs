@@ -28,6 +28,8 @@ function session(item, id) {
 }
 
 assert.equal(requests.filter(request => request.path === 'Users/AuthenticateByName').length, 1, 'The same account must survive restart');
+if (!sqlite) assert.deepEqual(requests.filter(r => r.path.startsWith('Users/ForgotPassword')).map(r => r.path),
+  ['Users/ForgotPassword', 'Users/ForgotPassword/Pin']);
 const [denied, ...decisions] = requests.filter(r => r.path === 'Items/' + '2'.repeat(32) + '/PlaybackInfo');
 assert.equal(denied.direct, true);
 assert.equal(denied.position, 320000000);

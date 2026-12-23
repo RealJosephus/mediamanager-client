@@ -11,6 +11,7 @@
     "./back-stack": "./src/back-stack.ts",
     "./catalog": "./src/catalog.ts",
     "./choice-search": "./src/choice-search.ts",
+    "./connection-form": "./src/connection-form.tsx",
     "./search-scope": "./src/search-scope.ts",
     "./stream-address": "./src/stream-address.ts",
     "./danmaku": "./src/danmaku.ts",

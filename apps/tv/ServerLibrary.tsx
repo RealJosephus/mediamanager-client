@@ -23,6 +23,7 @@ import { TVDeviceDisplaySwitches } from './TVHomeSettings';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
 import { discoveryOrders, useLocalePreferences, usePreference } from '@mediamanager/app-state/preferences';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
+import { useConnectionForm, withoutSecrets } from '@mediamanager/app-state/connection-form';
 import { toBase64 } from '@exodus/bytes/base64.js';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
 import { FlashList } from '@shopify/flash-list';
@@ -178,17 +179,30 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const deviceSignIn = useDeviceSignIn();
+  const assistance = useConnectionForm();
+  const assistancePage = assistance.form?.page;
   const mounted = useRef(false), operation = useRef<symbol | undefined>(undefined), focus = useRef<string | null>(null);
   const playerRef = useRef<Run | null>(null), device = useRef<string | null>(null);
   const credentials = useRef(new Map<string, TextInputHandle>());
-  const loginFields = login?.uiSchema?.sections.flatMap(section => section.fields)
-    .filter(field => isUiFieldVisible(field, values)) ?? [];
+  const loginFields = (assistance.active ? assistancePage?.schema : login?.uiSchema)?.sections.flatMap(section => section.fields)
+    .filter(field => isUiFieldVisible(field, assistance.form?.values ?? values)) ?? [];
   const firstFieldId = loginFields[0]?.id;
   const [formEntry, setFormEntry] = useState<number>();
   useLayoutEffect(() => {
     const first = firstFieldId && credentials.current.get(firstFieldId);
     setFormEntry(first ? findNodeHandle(first) ?? undefined : undefined);
-  }, [login, firstFieldId, deviceSignIn.challenge]);
+  }, [login, firstFieldId, deviceSignIn.challenge, assistancePage]);
+  useEffect(() => {
+    if (!assistancePage) return;
+    const subscription = AppState.addEventListener('change', state => {
+      if (state !== 'background') return;
+      for (const section of assistancePage.schema?.sections ?? []) {
+        for (const field of section.fields) if (field.kind === 'secret') credentials.current.get(field.id)?.clear();
+      }
+      assistance.clearSecrets();
+    });
+    return () => subscription.remove();
+  }, [assistancePage, assistance.clearSecrets]);
   const inputFields = loginFields.filter(field => field.kind === 'text' || field.kind === 'secret' || field.kind === 'number');
   const profile = useProfileLock(overview, (id, pin, unlock) => unlock ? hub!.unlockProfile(id, pin!) : hub!.setProfileLock(id, pin),
     async id => {
@@ -734,6 +748,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     else if (playerRef.current) stopPlayback();
     else if (receiver) leaveReceiver();
     else if (adminSlot) setAdminSlotId(undefined);
+    else if (assistance.active) assistance.cancel();
     else if (login) {
       deviceSignIn.cancel();
       if (!deviceSignIn.challenge) { setLogin(undefined); setRenewing(undefined); setValues({}); device.current = null; }
@@ -793,6 +808,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     });
   };
   const startLogin = (plugin: RegisteredSourcePluginInfo, target?: ProfileRenewal) => {
+    assistance.cancel();
     setResetDiscovery(false);
     setAlias(''); setEditingAlias(undefined);
     setRenewing(target); setError('');
@@ -1004,7 +1020,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       {issue && <VideoFailure issue={issue} close={() => setIssue(undefined)} />}
     </>);
   }
-  const heading = login?.name ?? (sources ? t('library:sources') : discovery?.title ?? movie?.title ?? series?.detail.title ?? t('library:library'));
+  const heading = assistance.active ? assistancePage?.title ?? t('library:connectionFlow')
+    : login?.name ?? (sources ? t('library:sources') : discovery?.title ?? movie?.title ?? series?.detail.title ?? t('library:library'));
   const visibleError = error && <Text accessibilityRole="alert" className="text-lg text-red-200">{error}</Text>;
   const challenge = deviceSignIn.challenge;
   if (!sources && !login && !movie && !series && !discovery && !legacy) {
@@ -1057,7 +1074,31 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     </LibraryHeading>
     {visibleError}
     {busy && !paging && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
-    {challenge ? <View className="items-start gap-3">
+    {assistance.form ? <ScrollView key={assistancePage?.revision ?? 'pending'} keyboardShouldPersistTaps="handled"
+      contentContainerStyle={actionListContent}>
+      {assistance.form.busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
+      {!!assistancePage?.description && <Text className="text-secondary text-xl">{assistancePage.description}</Text>}
+      {assistancePage?.schema && <PluginFields scope={'connection-' + assistancePage.revision}
+        schema={assistancePage.schema} locale={locales.uiLocale} busy={assistance.form.busy}
+        values={assistance.form.values} change={assistance.change} validation={{ issue: assistance.form.issue }}
+        inputRef={(id, input) => { if (input) credentials.current.set(id, input); else credentials.current.delete(id); }}
+        nativeCredentials lastInput={inputFields.at(-1)?.id} submit={(id, text) => {
+          const next = inputFields[inputFields.findIndex(field => field.id === id) + 1];
+          const current = inputFields.find(field => field.id === id);
+          const useText = current?.kind === 'text' || current?.kind === 'secret';
+          if (useText) assistance.change(id, text);
+          if (next) credentials.current.get(next.id)?.focus();
+          else assistance.submit(useText ? { ...assistance.form?.values, [id]: text } : assistance.form?.values);
+        }} />}
+      {!!assistance.form.issue && <Text accessibilityLiveRegion="assertive" className="text-ink text-lg">{assistance.form.issue.message}</Text>}
+      {!!assistance.form.error && <Text accessibilityLiveRegion="assertive" className="text-ink text-lg">{t(assistance.form.error)}</Text>}
+      <View className="flex-row flex-wrap gap-2">
+        {assistancePage?.submitLabel && <Action primary label={assistancePage.submitLabel}
+          disabled={assistance.form.busy} press={() => assistance.submit()} />}
+        <Action label={t(assistance.form.busy || assistancePage?.submitLabel ? 'common:cancel' : 'common:done')}
+          preferred={!assistancePage?.submitLabel} press={assistance.cancel} />
+      </View>
+    </ScrollView> : challenge ? <View className="items-start gap-3">
       {!!deviceSignIn.image && challenge.qrUrl && <View className="flex-row gap-5 items-center">
         <Image accessibilityLabel={t('library:deviceSignInQrAlt')} source={{ uri: 'data:image/png;base64,' + toBase64(deviceSignIn.image) }}
           style={{ width: 256, height: 256 }} />
@@ -1093,6 +1134,16 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           setResetDiscovery(true); setValues(restoreSchemaValues(login.uiSchema, undefined)); setError('');
         }} />}
       </View>
+      {!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId)) && login.capabilities.includes('connectionFlow')
+        && loginFields.some(field => field.format === 'url') && <Action label={t('library:connectionFlow')} disabled={busy} press={() => {
+          const field = loginFields.find(field => field.format === 'url');
+          const address = field && values[field.id];
+          if (typeof address !== 'string' || !address.trim()) { setError(t('library:addressError')); return; }
+          setError('');
+          setValues(previous => withoutSecrets(login.uiSchema, previous));
+          assistance.begin(hub, { pluginId: login.id, deviceId: device.current ??= createLibraryDeviceId(),
+            address: address.trim(), id: createLibraryDeviceId() });
+        }} />}
     </ScrollView> : hub && sources ? <ScrollView contentContainerStyle={actionListContent}>
       <View className="flex-row flex-wrap gap-3 pb-1">
         {([

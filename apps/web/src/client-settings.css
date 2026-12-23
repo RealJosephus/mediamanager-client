@@ -509,6 +509,17 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
 .login-actions { display: flex; gap: var(--mm-space-sm); flex-wrap: wrap; }
 .login-actions button { min-height: 44px; --face-edge: 0px; font-size: 14px; flex: 1 1 auto; }
 .login-actions .primary { flex-grow: 2; }
+.server-login .connection-assist {
+  justify-self: center; min-height: var(--tap-target); color: var(--mm-ink-secondary);
+  padding-inline: var(--mm-space-md); border-radius: var(--mm-radius-sm); overflow-wrap: anywhere;
+}
+.server-login .connection-assist:is(:hover, :focus-visible) { color: var(--mm-ink); background: var(--mm-surface-3); }
+.connection-steps h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.connection-steps .connection-instructions {
+  margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; line-height: 1.55;
+  user-select: text; -webkit-user-select: text; color: var(--mm-ink-secondary);
+}
+.connection-steps .login-actions button { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 @media (pointer: coarse) {
   .connection-form input { font-size: 16px; }
   .connection-form .server-detection .choice-trigger::before { inset: -10px -5px; }

@@ -1,0 +1,97 @@
+import type { MessageKey } from '@mediamanager/i18n';
+import { defaultValuesForSchema, pluginInputValues, type SourcePluginFieldValues, type UiFieldValue, type UiSchemaDocument } from '@mediamanager/plugin-sdk';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { schemaFieldError } from './schema-fields.tsx';
+import type { ConnectionFlowHost, ConnectionFlowRequest, ConnectionStep } from './connection-flows.ts';
+
+export type { ConnectionFlowHost, ConnectionFlowRequest } from './connection-flows.ts';
+interface Operation {
+  host: ConnectionFlowHost;
+  id: string;
+  busy: boolean;
+  step?: ConnectionStep;
+}
+interface Form {
+  busy: boolean;
+  page?: ConnectionStep;
+  error?: MessageKey;
+  values: SourcePluginFieldValues;
+  issue?: { id: string; message: string };
+}
+
+export function withoutSecrets(schema: UiSchemaDocument | undefined, values: SourcePluginFieldValues) {
+  const clean = { ...values };
+  for (const section of schema?.sections ?? []) {
+    for (const field of section.fields) if (field.kind === 'secret') delete clean[field.id];
+  }
+  return Object.fromEntries(Object.entries(clean).filter((entry): entry is [string, UiFieldValue] => entry[1] !== undefined));
+}
+
+function failure(reason: unknown, submitted: boolean): MessageKey {
+  const code = reason instanceof Error ? reason.message : '';
+  if (code === 'address') return 'library:addressError';
+  if (code === 'forbidden' || code === 'unauthorized') return 'library:forbidden';
+  if (code === 'configuration-changed') return 'library:connectionChanged';
+  if (code === 'invalid-setting') return 'library:formError';
+  if (submitted) return 'library:connectionUnconfirmed';
+  return code === 'response' ? 'library:responseError' : 'library:requestError';
+}
+
+export function useConnectionForm() {
+  const operation = useRef<Operation | undefined>(undefined);
+  const [form, show] = useState<Form>();
+  const retire = useCallback(() => {
+    const current = operation.current;
+    operation.current = undefined;
+    if (current) void current.host.cancelConnectionFlow(current.id).catch(() => {});
+  }, []);
+  const cancel = useCallback(() => { retire(); show(undefined); }, [retire]);
+  const clearSecrets = useCallback(() => {
+    show(value => value && { ...value, values: withoutSecrets(value.page?.schema, value.values) });
+  }, []);
+  useEffect(() => retire, [retire]);
+
+  async function advance(owner: Operation, run: () => Promise<ConnectionStep>) {
+    owner.busy = true;
+    show({ busy: true, values: {} });
+    try {
+      const page = await run();
+      if (operation.current !== owner) return;
+      owner.busy = false;
+      owner.step = page;
+      if (!page.submitLabel) operation.current = undefined;
+      show({ busy: false, page, values: defaultValuesForSchema(page.schema) });
+    } catch (reason) {
+      if (operation.current !== owner) return;
+      retire();
+      show({ busy: false, error: failure(reason, !!owner.step), values: {} });
+    }
+  }
+
+  return {
+    active: !!form, form, cancel, clearSecrets,
+    begin(host: ConnectionFlowHost, input: ConnectionFlowRequest) {
+      if (operation.current) return;
+      const owner = operation.current = { host, id: input.id, busy: true };
+      void advance(owner, () => host.beginConnectionFlow(input));
+    },
+    change(id: string, value: UiFieldValue) {
+      show(previous => previous?.page && !previous.busy
+        ? { ...previous, issue: undefined, values: { ...previous.values, [id]: value } } : previous);
+    },
+    submit(values = form?.values) {
+      const owner = operation.current;
+      const page = form?.page;
+      if (!owner || owner.busy || !page?.submitLabel || owner.step !== page || !values) return;
+      const problem = schemaFieldError(page.schema, values);
+      if (problem) {
+        show({ busy: false, page, values, issue: { id: problem.field.id, message: problem.message } });
+        return;
+      }
+      const fields = pluginInputValues(page.schema, values);
+      void advance(owner, () => owner.host.submitConnectionFlow(owner.id, page.revision, fields));
+    },
+  };
+}
+
+export type ConnectionForm = ReturnType<typeof useConnectionForm>;

@@ -506,6 +506,79 @@ async function playIndexedMovie(t, scenario) {
   await stop.click();
   await page.locator('.detail-start .start:enabled:focus').waitFor();
 }
+for (const engine of [chromium, webkit, firefox]) {
+  test(engine.name() + ' isolates recovery, clears rejected codes and returns to a blank password', { timeout: 60000 }, async t => {
+    const player = await listen(t, await createPlayerServer());
+    const posts = [];
+    const file = '/var/lib/server/data/passwordreset-' + 'e'.repeat(32) + '.json';
+    const api = await listen(t, createServer(async (req, res) => {
+      res.setHeader('Access-Control-Allow-Origin', player);
+      res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      if (req.method === 'OPTIONS') return res.writeHead(204).end();
+      const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+      if (req.url === '/base/System/Info/Public') return json(200, {
+        ProductName: 'MediaManager', Version: '13.0.0', ServerName: 'Kitchen', Id: 'e'.repeat(32), StartupWizardCompleted: true,
+      });
+      if (req.method !== 'POST' || req.url.endsWith('/System/Ping')) return json(404, {});
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
+      posts.push([req.url, body, !!req.headers.authorization?.includes('Token=')]);
+      if (req.url === '/base/Users/ForgotPassword') return json(200, { Action: 'PinCode', PinFile: file });
+      if (req.url === '/base/Users/ForgotPassword/Pin') return json(200, body.Pin === 'A8BC-3456'
+        ? { Success: true, UsersReset: ['Viewer'] } : { Success: false, UsersReset: [] });
+      return json(404, {});
+    }));
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await openTrackedPage(t, browser, { viewport: { width: 320, height: 480 } });
+    const button = name => page.getByRole('button', { name, exact: true });
+    const steps = page.locator('.connection-steps');
+    const address = page.getByLabel('Server URL');
+    const assist = button('Set up or recover access');
+    const password = page.getByLabel('Password', { exact: true });
+    await page.goto(player);
+    await button('Media library').click();
+    await address.fill(api + '/base');
+    await password.fill('never-forward');
+    await assist.click();
+    await steps.getByRole('heading', { name: 'Account recovery' }).waitFor();
+    await steps.getByRole('button', { name: 'Cancel' }).click();
+    assert.equal(await address.inputValue(), api + '/base');
+    assert.equal(await password.inputValue(), '');
+    assert.deepEqual(posts, []);
+    await assist.click();
+    const username = steps.getByLabel('Username');
+    await username.waitFor();
+    await button('Continue').click();
+    await steps.locator('input[aria-invalid=true]').waitFor();
+    assert.deepEqual(posts, []);
+    await username.fill('Viewer');
+    await button('Continue').click();
+    await steps.getByText(file, { exact: false }).waitFor();
+    const code = steps.getByLabel('Recovery code', { exact: true });
+    assert.equal(await code.getAttribute('type'), 'password');
+    assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    await code.fill('wrong');
+    await button('Reset password').click();
+    await steps.getByText(/rejected or expired/).waitFor();
+    assert.equal(await code.inputValue(), '');
+    await code.fill('A8BC-3456');
+    await button('Reset password').click();
+    await steps.getByRole('heading', { name: 'Password reset' }).waitFor();
+    assert.doesNotMatch(await steps.innerText(), /A8BC-3456|never-forward/);
+    await steps.getByRole('button', { name: 'Done' }).click();
+    assert.equal(await address.inputValue(), api + '/base');
+    assert.equal(await password.inputValue(), '');
+    assert.deepEqual(posts, [
+      ['/base/Users/ForgotPassword', { EnteredUsername: 'Viewer' }, false],
+      ['/base/Users/ForgotPassword/Pin', { Pin: 'wrong' }, false],
+      ['/base/Users/ForgotPassword/Pin', { Pin: 'A8BC-3456' }, false],
+    ]);
+  });
+}
+
 test('cancels a device code and restores the account paired with a new code', async t => {
   const player = await listen(t, await createPlayerServer());
   const user = 'a'.repeat(32);
