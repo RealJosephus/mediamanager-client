@@ -10,6 +10,59 @@ const page = 'user-copy:' + user;
 test('account copy is unavailable without an explicit source capability', async () => {
   const editor = adminOperations(async () => { throw new Error('unexpected request'); }, 'https://library.invalid', { currentUser: user });
   await assert.rejects(editor.loadAdminState(page), /forbidden/);
+  await assert.rejects(editor.loadAdminState('user-template:' + user), /forbidden/);
+});
+
+test('template creation rechecks the reviewed source, consumes a conflicted write and never publishes the password', async () => {
+  const source = { Id: user, Name: 'Template', Policy: { IsAdministrator: false, IsDisabled: false },
+    Configuration: { AudioLanguagePreference: 'fr' } };
+  const name = 'Listener', password = 'new credential';
+  const copied = { Id: one, Name: name, HasPassword: true };
+  const writes: unknown[] = [];
+  const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
+    if (path === 'Users') return Response.json([source]);
+    if (path === 'Users/' + user) return Response.json(source, { headers: { ETag: '"reviewed"' } });
+    if (path === 'Users/CopyDataOptions') return Response.json({ DataOptions: [{ Id: 'userconfiguration' }] });
+    if (path === 'Users/' + one) return Response.json(copied);
+    assert.equal(path, 'emby/Users/New');
+    assert.equal(init?.method, 'POST');
+    assert.equal(new Headers(init?.headers).get('if-match'), '"reviewed"');
+    writes.push(JSON.parse(String(init?.body)));
+    if (writes.length === 1) throw Object.assign(new Error('request'), { status: 412 });
+    return Response.json(copied);
+  };
+  const editor = adminOperations(request, 'https://library.invalid', { copyAccounts: true,
+    accountTemplate: { path: 'emby/Users/New', password: true }, reviewConfiguration: configurationEditor(request) });
+  const open = async () => {
+    const form = await editor.loadAdminState('user-template:' + user);
+    assert.ok(validateUiSchema(form.schema).valid);
+    assert.doesNotMatch(JSON.stringify(form), /reviewed|new credential|AudioLanguagePreference/);
+    return { values: form.values, act: (action: string, values = form.values) =>
+      editor.performAdminAction(action, values, form.baselineSnapshot) };
+  };
+  const inputs = { newUsername: name, copyOptions: ['userconfiguration'] };
+  const start = await open();
+  await assert.rejects(start.act('reviewCopy', { ...inputs, newUsername: 'template' }), /invalid-setting/);
+  await assert.rejects(start.act('reviewCopy', { ...inputs, copyOptions: ['userpolicy'] }), /invalid-setting/);
+  await start.act('reviewCopy', inputs);
+  const expected = { initialPassword: password };
+  await (await open()).act('editCopy', expected);
+  const edit = await open();
+  assert.deepEqual(edit.values, inputs);
+  await edit.act('reviewCopy');
+  const confirm = await open();
+  assert.deepEqual(confirm.values, { initialPassword: '' });
+  await assert.rejects(confirm.act('createFromTemplate', { ...expected, newUsername: 'Other' }), /invalid-setting/);
+  source.Configuration.AudioLanguagePreference = 'en';
+  await assert.rejects(confirm.act('createFromTemplate', expected), /configuration-changed/);
+  assert.equal(writes.length, 0);
+  source.Configuration.AudioLanguagePreference = 'fr';
+  await assert.rejects(confirm.act('createFromTemplate', expected), /configuration-changed/);
+  await assert.rejects(confirm.act('createFromTemplate', expected), /configuration-changed/);
+  assert.equal(writes.length, 1);
+  await (await open()).act('reviewCopy', inputs);
+  assert.equal((await (await open()).act('createFromTemplate', expected)).outcome, 'completed');
+  assert.deepEqual(writes, Array(2).fill({ Name: name, CopyFromUserId: user, UserCopyOptions: inputs.copyOptions, Password: password }));
 });
 
 for (const manager of [true, false]) {

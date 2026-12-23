@@ -2,6 +2,53 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 
+export async function verifyAccountTemplate(t, session, item, admin, password) {
+  const get = async path => (await admin(path)).json();
+  const batch = randomUUID().slice(0, 8);
+  const { Id } = await (await admin('Users/New', 'POST', { Name: 'Source ' + batch })).json();
+  const path = 'Users/' + Id;
+  const source = await get(path);
+  const autoplay = !source.Configuration.EnableNextEpisodeAutoPlay;
+  const downloads = !source.Policy.EnableContentDownloading;
+  await admin(path + '/Configuration', 'POST', { ...source.Configuration, EnableNextEpisodeAutoPlay: autoplay });
+  await admin(path + '/Policy', 'POST', { ...source.Policy, EnableContentDownloading: downloads });
+  await admin(path + '/FavoriteItems/' + item, 'POST');
+  const page = (await session.loadAdminState('user:' + source.Id)).pages.find(row => row.value === 'user-template:' + source.Id);
+  assert.ok(page);
+  const name = 'Created ' + batch;
+  const form = await session.loadAdminState(page.value);
+  assert.ok(validateUiSchema(form.schema).valid);
+  const copyOptions = form.schema.sections[0].fields.find(field => field.id === 'copyOptions').options.map(row => row.value).sort();
+  assert.deepEqual(copyOptions, ['userconfiguration', 'userdata', 'userpolicy']);
+  await session.performAdminAction('reviewCopy', { newUsername: name, copyOptions }, form.baselineSnapshot);
+  const review = await session.loadAdminState(page.value);
+  assert.ok(validateUiSchema(review.schema).valid);
+  assert.equal(review.schema.sections[0].fields.find(field => field.id === 'newAccount').description, name);
+  assert.equal(Object.hasOwn(review.values, 'initialPassword'), password);
+  const result = await session.performAdminAction('createFromTemplate', password ? { initialPassword: randomUUID() } : {}, review.baselineSnapshot);
+  assert.equal(result.outcome, 'completed');
+  const created = (await get('Users')).filter(row => row.Name === name);
+  assert.equal(created.length, 1);
+  const user = await get('Users/' + created[0].Id);
+  assert.notEqual(user.Id, source.Id);
+  assert.equal(user.HasPassword, password);
+  assert.equal(user.Policy.IsAdministrator, false);
+  assert.equal(user.Configuration.EnableNextEpisodeAutoPlay, autoplay);
+  assert.equal(user.Policy.EnableContentDownloading, downloads);
+  assert.equal((await get('Users/' + user.Id + '/Items/' + item)).UserData.IsFavorite, true);
+  const template = await get(path);
+  assert.equal(template.Name, source.Name);
+  assert.equal(template.Configuration.EnableNextEpisodeAutoPlay, autoplay);
+  assert.equal(template.Policy.EnableContentDownloading, downloads);
+  assert.equal((await get(path + '/Items/' + item)).UserData.IsFavorite, true);
+  for (const row of [user, source]) {
+    const directory = await session.loadAdminState('users');
+    const deleted = await session.performAdminAction('deleteUser', { deletedUser: row.Id, confirmName: row.Name }, directory.baselineSnapshot);
+    assert.equal(deleted.outcome, 'completed');
+  }
+  t.diagnostic('Read back the new account, permissions, playback preferences and favorite.');
+}
+
 export async function verifyAccountCopy(t, session, item, admin) {
   const request = async resource => (await admin(resource)).json();
   const post = (resource, body) => admin(resource, 'POST', body);

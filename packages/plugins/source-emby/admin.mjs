@@ -100,14 +100,27 @@ function options(pages) {
 /** @typedef {Required<Pick<SourceSession, 'loadAdminState' | 'saveAdminState' | 'performAdminAction' | 'browseAdminDirectory' | 'readAdminImage'>>} Admin */
 /** @param {Request} request @param {string} userId @param {string} serverId @param {string} locale @param {string} root @param {string} [deviceId] @returns {Admin} */
 export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
+  async function version() {
+    const info = await json(await request('System/Info/Public', { cache: 'no-store' }));
+    if (!record(info) || info.Id !== serverId) throw new Error('unauthorized');
+    return info.Version;
+  }
   const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, storageInfo: false,
     linePages: true, queryLogs: true, wakeTrigger: true, backups: 'none', postDeletes: true, initialPassword: false,
     listingCatalog: true, mapChannels: false, metadataFormat: 'linked',
     async copyAccounts() {
       // Older servers dispatch CopyDataOptions as a user ID and return 500.
-      const info = await json(await request('System/Info/Public', { cache: 'no-store' }));
-      if (!record(info) || info.Id !== serverId) throw new Error('unauthorized');
-      return atLeast(info.Version, '4.10.0.40');
+      return atLeast(await version(), '4.10.0.40');
+    },
+    accountTemplate: {
+      path: 'Users/New', password: false,
+      async legacyOptions() {
+        const release = await version();
+        if (atLeast(release, '4.10.0.40')) return;
+        const options = ['userpolicy', 'userconfiguration'];
+        if (atLeast(release, '4.9.1.0')) options.push('userdata');
+        return options;
+      },
     },
     encodingFields: [
       { id: 'TranscodingTempPath', label: 'Transcoding temp path', kind: 'directory-picker' },
@@ -296,7 +309,8 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       }
       if (page === undefined) return publish(await index());
       if (sharedPages().some(item => item.value === page) || page === 'live-sources' || page.startsWith('log:') || page.startsWith('activity:')
-        || page.startsWith('user:') || page.startsWith('user-copy:') || page.startsWith('task:') || page.startsWith('library:') || page.startsWith('metadata:')) {
+        || page.startsWith('user:') || page.startsWith('user-copy:') || page.startsWith('user-template:')
+        || page.startsWith('task:') || page.startsWith('library:') || page.startsWith('metadata:')) {
         return publish(await shared.loadAdminState(page, undefined, clientLocale, formats), undefined, true);
       }
       const target = pages.get(page);

@@ -21,7 +21,7 @@ import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyFolderClassification, verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyVersions } from './video-versions.mjs';
-import { verifyAccountCopy } from './account-copy.mjs';
+import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
 import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
 import { subtitleSample, verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
 import { verifyLyrics } from './lyrics.mjs';
@@ -423,6 +423,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
     await child.test('create, rename, protect and remove an isolated account', () =>
       verifyAccountOperations(account, address, plugin.connectSource, kind));
     if (kind === 'emby') {
+      await child.test('create from a reviewed account without changing the source', scenario =>
+        verifyAccountTemplate(scenario, account, indexed.Id, admin, false));
       if (info.Version === '4.9.1.0') {
         await child.test('legacy account settings exclude unsupported copy operations', async () => {
           const copy = 'user-copy:' + reader.userId;

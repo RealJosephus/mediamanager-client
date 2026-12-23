@@ -10,7 +10,7 @@ import { action, adminGuid } from './media-browser-controls.mjs';
 function key(id) { return id.replace(/-/g, '').toLowerCase(); }
 
 /** @param {unknown} name */
-function username(name) {
+export function username(name) {
   if (typeof name !== 'string' || name.trim() !== name || !name || /[\u0000-\u001f]/.test(name)) throw new Error('invalid-setting');
   return name;
 }

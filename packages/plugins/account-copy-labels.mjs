@@ -1,6 +1,7 @@
 // Columns follow the language order in localize.mjs.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Create account from template": ["Create account from template", "使用模板创建账号", "使用範本建立帳號", "使用範本建立帳戶", "テンプレートからアカウントを作成", "템플릿으로 계정 만들기", "Konto aus Vorlage erstellen", "Créer un compte à partir d’un modèle", "Crear una cuenta a partir de una plantilla", "إنشاء حساب من قالب", "יצירת חשבון מתבנית"],
   "Copy account data": ["Copy account data", "复制账号数据", "複製帳號資料", "複製帳戶資料", "アカウントデータをコピー", "계정 데이터 복사", "Kontodaten kopieren", "Copier les données du compte", "Copiar datos de la cuenta", "نسخ بيانات الحساب", "העתקת נתוני חשבון"],
   "Copy from {name}": ["Copy from {name}", "从“{name}”复制", "從「{name}」複製", "從「{name}」複製", "「{name}」からコピー", "{name}에서 복사", "Von „{name}“ kopieren", "Copier depuis « {name} »", "Copiar desde «{name}»", "نسخ من «{name}»", "העתקה מתוך ״{name}״"],
   "Permissions and parental controls": ["Permissions and parental controls", "权限与家长控制", "權限與家長監護", "權限及家長監控", "権限と保護者による制限", "권한 및 자녀 보호 설정", "Berechtigungen und Jugendschutz", "Autorisations et contrôle parental", "Permisos y control parental", "الأذونات والرقابة الأبوية", "הרשאות ובקרת הורים"],
