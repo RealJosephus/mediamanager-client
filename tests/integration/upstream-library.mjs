@@ -141,6 +141,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
 
   // Exercise the first viewer session before other devices, playback or configuration changes.
   const writes = [];
+  const musicResponses = new Map();
   const observe = observeNextUp(t);
   const context = {
     appVersion: '1.0', locale: 'en-US', deviceId: randomUUID(),
@@ -153,6 +154,11 @@ test('upstream source plays real media and persists per-account sessions', { tim
       if (method !== 'GET' && method !== 'HEAD') writes.push(path);
       const response = await fetch(url, options);
       await observe(url, response);
+      if (response.ok && method === 'GET' && (/^Users\/[^/]+\/Items\/[^/]+$/u.test(path) || path.endsWith('/InstantMix'))) {
+        const dto = await response.clone().json();
+        if (dto.Type === 'Playlist') musicResponses.set(dto.Id, { type: dto.MediaType });
+        if (path.endsWith('/InstantMix')) musicResponses.set(path, { user: url.searchParams.get('UserId'), ids: dto.Items.map(item => item.Id) });
+      }
       if (!response.ok) t.diagnostic(method + ' ' + path + ' returned HTTP ' + response.status);
       if (path.endsWith('/PlaybackInfo') && response.ok) {
         const { ErrorCode, MediaSources, PlaySessionId } = await response.clone().json();
@@ -197,7 +203,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
   await t.test('direct range bytes, progress and per-account resume', child =>
     verifyDirectPlayback(child, { root, plugin, reader, file, writes, admin, ownerId: login.User.Id }));
   if (songFile) await t.test('FLAC and MP3 quality changes preserve the audible cue and the exact edition', child =>
-    verifyMusicQuality(child, { catalog: reader, file: songFile, origin: root.origin, eventually, kind }));
+    verifyMusicQuality(child, { catalog: reader, file: songFile, origin: root.origin, eventually, kind, musicResponses }));
   if (songFile && kind === 'emby') await t.test('the Emby Web song queue and source plugin select the same tracks', async child => {
     const user = 'Users/' + login.User.Id + '/';
     const { Items: views } = await (await admin(user + 'Views')).json();

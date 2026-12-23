@@ -71,14 +71,14 @@ export async function makeMusicFixture(directory, includeLongerTrack = false) {
     execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=' + first,
       '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000:duration=' + second,
       '-filter_complex', '[0:a][1:a]concat=n=2:v=0:a=1[out]', '-map', '[out]', '-ac', '2', '-c:a', 'flac',
-      '-metadata', 'title=' + name, '-metadata', 'artist=Test Orchestra', '-metadata', 'album=Live', file]);
+      '-metadata', 'title=' + name, '-metadata', 'artist=Test Orchestra', '-metadata', 'album=Live', '-metadata', 'genre=Classical', file]);
     return file;
   }
   if (includeLongerTrack) make(longerTitle, 28, 8);
   return make(title, 5, 11);
 }
 
-export async function verifyMusicQuality(t, { catalog, file, origin, eventually, kind }) {
+export async function verifyMusicQuality(t, { catalog, file, origin, eventually, kind, musicResponses }) {
   const find = async (name = title) => (await catalog.browseTracks('', 0)).entries.find(track => track.title === name);
   const song = eventually ? await eventually('indexed FLAC', find) : await find();
   assert.ok(song, 'scanned audio track');
@@ -96,14 +96,31 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
     const source = kind === 'mediamanager' ? catalog.presentation : catalog;
     const { revision } = await source.presentation({ television: false });
     const { id } = await source.editPlaylist(revision, { type: 'create', name: 'Concert radio', itemIds: [song.id] });
-    const list = await source.mediaList(revision, id, 0);
-    assert.equal(list.canMix, true);
+    // Jellyfin schedules artwork and metadata saves after acknowledging a
+    // create. Review a settled selection before asking for a mix.
+    const read = () => source.mediaList(revision, id, 0);
+    let list = await read();
+    if (eventually) list = await eventually('the indexed playlist and its revision', async () => {
+      const before = list;
+      await delay(250);
+      list = await read();
+      return list.membershipRevision === before.membershipRevision && list.entries[0]?.card.id === song.id && list;
+    });
+    const eligible = kind !== 'emby' || musicResponses.get(id).type === 'Audio';
+    assert.equal(!!list.canMix, eligible);
     assert.deepEqual(list.entries.map(row => row.card.id), [song.id]);
     const tracks = await catalog.instantMix(list.id);
     const reviewed = await source.mediaList(revision, id, 0, { playback: true });
-    assert.equal(reviewed.canMix, true);
+    assert.equal(!!reviewed.canMix, eligible);
     assert.equal(reviewed.membershipRevision, list.membershipRevision);
-    assert.ok(tracks.length > 0 && tracks.length <= 200);
+    if (musicResponses) {
+      const observed = musicResponses.get('Items/' + id + '/InstantMix');
+      assert.equal(observed.user, catalog.userId);
+      assert.deepEqual(tracks.map(track => track.id), observed.ids);
+      t.diagnostic(JSON.stringify({ kind, type: musicResponses.get(id).type, eligible, tracks: tracks.length }));
+    }
+    if (kind !== 'emby') assert.ok(tracks.length > 0);
+    assert.ok(tracks.length <= 200);
     const visible = (await catalog.browseTracks('', 0)).entries;
     assert.ok(tracks.every(entry => visible.some(track => track.id === entry.id && track.title === entry.title)));
   });

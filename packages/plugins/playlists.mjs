@@ -191,7 +191,8 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     if (!label) throw new Error('response');
     /** @type {MediaList} */
     const list = { id: listId, title: label, kind: collection ? 'collection' : 'playlist', editable, entries,
-      ...(!collection && entries.some(({ card }) => card.kind === 'track' && card.playable && !card.missing) ? { canMix: true } : {}),
+      ...(!collection && (!variant || item.MediaType === 'Audio') &&
+        entries.some(({ card }) => card.kind === 'track' && card.playable && !card.missing) ? { canMix: true } : {}),
       ...(!collection && editable && state.playlistSettingsMode ? { canEditSettings: true } : {}),
       ...(validId(item.Etag) ? { membershipRevision: item.Etag } : {}),
       next: more ? end : null, total, overview: typeof item.Overview === 'string' ? item.Overview : undefined,
@@ -201,6 +202,22 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   /** @type {Contract['mediaList']} */
   const mediaList = async (revision, listId, offset, options) =>
     (await readMediaList(revision, listId, offset, undefined, options?.playback === true)).list;
+
+  // Emby acknowledges writes before ListItemOrder is always visible. Only
+  // repeat reads, keeping the write lock until the occurrence is observable.
+  /** @param {string} revision @param {string} listId @param {number} index
+   * @param {(page: MediaList) => boolean} confirmed @param {AbortSignal} [signal] */
+  async function confirmOrder(revision, listId, index, confirmed, signal) {
+    const offset = Math.floor(index / limit) * limit;
+    for (const delay of [0, 80, 160, 320, 640, 1280, 2560]) {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      check(revision);
+      const { list } = await readMediaList(revision, listId, offset, signal);
+      if (!list.editable || list.kind !== 'playlist') throw new Error('forbidden');
+      if (confirmed(list)) return;
+    }
+    throw new Error('configuration-changed');
+  }
 
   /** @param {string} revision @param {string} listId @param {AbortSignal} [signal] */
   async function settingsSnapshot(revision, listId, signal) {
@@ -258,11 +275,16 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
           check(revision);
           return { id: playlistId };
         }
-        const { base, editable } = await access(change.id, signal);
+        const { base, editable, collection } = await access(change.id, signal);
         check(revision);
-        if (!editable) throw new Error('forbidden');
+        if (!editable || collection) throw new Error('forbidden');
+        const before = variant ? (await readMediaList(revision, change.id, 0, signal, true)).list : undefined;
+        if (before && before.total === undefined) throw new Error('configuration-changed');
         await send(base + '/Items' + (variant ? '' : '?' + params), { method: 'POST',
           body: variant ? JSON.stringify({ Ids: ids.join(','), userId, SkipDuplicates: false }) : undefined }, signal);
+        const end = before?.total;
+        if (end !== undefined) await confirmOrder(revision, change.id, end, page =>
+          page.total !== undefined && page.total > end && page.entries.some(row => row.index >= end), signal);
         check(revision);
         return { id: change.id };
       }
@@ -292,11 +314,18 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
               throw new Error('configuration-changed');
             }
           }
-        } else await send(path + '/' + encodeURIComponent(member.entryId) + '/Move/' + change.to, { method: 'POST' }, signal);
+        } else {
+          await send(path + '/' + encodeURIComponent(member.entryId) + '/Move/' + change.to, { method: 'POST' }, signal);
+          if (variant) await confirmOrder(revision, change.id, change.to, page =>
+            page.total === list.total && page.entries.some(row => row.index === change.to &&
+              row.entryId === member.entryId && row.card.id === member.card.id), signal);
+        }
       } else if (change.type === 'remove') {
         if (!member.canRemove || (member.removal !== 'single' && !change.confirmAllCopies)) throw new Error('configuration-changed');
         await send(path + (variant ? '/Delete' : '') + '?' + new URLSearchParams({ EntryIds: member.entryId }),
           { method: variant ? 'POST' : 'DELETE' }, signal);
+        if (variant) await confirmOrder(revision, change.id, index, page =>
+          (list.total === undefined || page.total === list.total - 1) && !page.entries.some(row => row.entryId === member.entryId), signal);
       } else throw new Error('unsupported');
       check(revision);
       return { id: list.id };
