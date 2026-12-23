@@ -42,7 +42,10 @@ function rebaseDocument(before: unknown, draft: unknown, latest: unknown) {
 
 function draftFieldTypes(state: Baseline) {
   return new Map(state.schema.sections.flatMap(section => section.fields.map(field => {
-    const type = field.kind === 'record-list' ? JSON.stringify([field.kind, field.columns?.map(column => [
+    // Opaque keys are scoped to the rows reviewed by this user. An external
+    // replacement must not retarget an edit to the new record at that index.
+    const type = field.kind === 'record-list' ? JSON.stringify([field.kind, field.recordKey,
+      field.recordKey && state.values[field.id], field.columns?.map(column => [
       column.id, !!column.required, column.options?.map(option => [option.value, !!option.disabled]),
     ])]) : field.kind;
     return [field.id, type] as const;

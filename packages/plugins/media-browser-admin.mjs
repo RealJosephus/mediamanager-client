@@ -5,6 +5,7 @@ import adminLabels from './media-browser-labels.mjs';
 import { adminGuid, configurationPath } from './media-browser-controls.mjs';
 import { readConfiguration, writeConfiguration } from './media-browser-configuration.mjs';
 import { accountAdmin } from './media-browser-accounts.mjs';
+import { policyInput, policyRecords } from './media-browser-policy.mjs';
 import { splashscreenAdmin } from './media-browser-branding.mjs';
 import { connectedClients } from './media-browser-clients.mjs';
 import { accessKeys } from './media-browser-keys.mjs';
@@ -150,8 +151,9 @@ function packageForm(settings, record, tr) {
 }
 
 /** @param {string} name @param {Record<string, unknown>} record @param {string} prefix @param {Record<string, unknown>} values
- * @param {string | undefined} page @param {Translate} tr @param {PolicyControls} [controls] */
-function settingsSection(name, record, prefix, values, page, tr, controls) {
+ * @param {string | undefined} page @param {Translate} tr @param {PolicyControls} [controls]
+ * @param {import('./media-browser-policy.mjs').PolicyOptions} [policy] */
+function settingsSection(name, record, prefix, values, page, tr, controls, policy) {
   /** @type {AdminField[]} */
   const fields = [];
   for (const [key, value] of Object.entries(record)) {
@@ -161,7 +163,11 @@ function settingsSection(name, record, prefix, values, page, tr, controls) {
     const labelKey = page || prefix ? 'server:setting_' + key : undefined;
     if (key.startsWith(clearPrefix)) throw new Error('response');
     const control = controls?.get(key);
-    if (control) {
+    const preference = policy && policyInput(id, value, label, tr, policy);
+    if (preference) {
+      fields.push(preference.field);
+      values[id] = preference.value;
+    } else if (control) {
       fields.push({ id, label, labelKey, ...control });
       values[id] = control.kind === 'status-card' ? 'No entries available.' : value;
     } else if ((value == null || typeof value === 'string') && credentialName.test(key)) {
@@ -218,6 +224,7 @@ function settingValue(field, value, before, settings) {
     if (value !== 'allow' && value !== 'deny') throw new Error('lyric-permission-required');
     return value === 'allow';
   }
+  if (field.kind === 'record-list' && field.id.startsWith('policy.')) return policyRecords(field, value, before);
   if (field.kind === 'rule-io' && typeof value === 'string') {
     let parsed;
     try { parsed = JSON.parse(value); } catch { throw new Error('invalid-setting'); }
@@ -301,6 +308,7 @@ function taskLabel(key) {
 /** @param {AdminRequest} request @param {string} root
  * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, copyAccounts?: boolean | (() => Promise<boolean>), reviewConfiguration?: ReviewConfiguration,
  *   accountTemplate?: import('./account-copy.mjs').AccountTemplate, splashscreen?: boolean,
+ *   policy?: Pick<import('./media-browser-policy.mjs').PolicyOptions, 'unrated' | 'dayGroups'>,
  *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, labels?: Record<string, readonly string[]>,
  *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>, sidecarsOnly?: boolean, selfPolicy?: boolean }
@@ -537,7 +545,8 @@ export function adminOperations(request, root, options = {}) {
       record = editor ? editor.record : review ? review.document : await get('Users/' + page.slice(5));
       if (!record?.Configuration || !record.Policy) throw new Error('response');
       sections.push({ ...settingsSection('Account settings', record.Configuration, 'preferences.', values, undefined, tr), titleKey: 'server:account' },
-        { ...settingsSection('Account permissions', record.Policy, 'policy.', values, undefined, tr, editor?.controls), titleKey: 'server:permissions' });
+        { ...settingsSection('Account permissions', record.Policy, 'policy.', values, undefined, tr, editor?.controls,
+          { ...options.policy, locale: formats.formatLocale ?? locale, hourCycle: formats.hourCycle }), titleKey: 'server:permissions' });
     } else if (page.startsWith('task:') && adminGuid.test(page.slice(5))) {
       record = await get('ScheduledTasks/' + page.slice(5));
       if (!Array.isArray(record?.Triggers)) throw new Error('response');

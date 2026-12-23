@@ -1034,6 +1034,9 @@ test('administrator API keys manage backups, viewer templates and plugin release
   let installationId;
   let pluginConfiguration = { title: 'First title', preserve: 1 };
   let configuration = { PlayDefaultAudioTrack: true, AudioLanguagePreference: 'eng' };
+  let viewerPolicy = { IsAdministrator: false, IsDisabled: false, EnableMediaPlayback: true, EnableLyricManagement: false,
+    BlockedChannels: [], EnabledChannels: [], BlockedMediaFolders: [], EnabledFolders: [], BlockedTags: [], BlockUnratedItems: [],
+    AccessSchedules: [{ DayOfWeek: 'Tuesday', StartHour: 7.5, EndHour: 14, UserId: accountId, Private: 'protected-row' }] };
   let allowed = false, creations = 0;
   const archives = ['new-backup.zip', 'older-backup.zip'].map((name, i) => ({
     Path: '/private/backups/' + name, ServerVersion: i ? '12.3.4' : '13.0.0', BackupEngineVersion: '1.0.0',
@@ -1186,8 +1189,15 @@ test('administrator API keys manage backups, viewer templates and plugin release
         res.setHeader('ETag', profilePicture ? '"account-photo"' : '"account"');
         return json(200, {
         Id: accountId, Name: 'Library viewer', Configuration: configuration, PrimaryImageTag: profilePicture ? 'current' : null,
-        Policy: { IsAdministrator: false, IsDisabled: false, EnableMediaPlayback: true, EnableLyricManagement: false, BlockedChannels: [],
-          EnabledChannels: [], BlockedMediaFolders: [], EnabledFolders: [] } });
+        Policy: viewerPolicy });
+      case '/Users/' + accountId + '/Policy': {
+        assert.equal(req.method, 'POST');
+        assert.equal(req.headers['if-match'], '"account"');
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        viewerPolicy = JSON.parse(Buffer.concat(chunks).toString());
+        return res.writeHead(204).end();
+      }
       case '/Users/' + accountId + '/Configuration': {
         assert.equal(req.headers['if-match'], '"account"');
         const chunks = [];
@@ -1306,6 +1316,30 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await guard.getByRole('button', { name: 'Apply changes' }).click();
   await page.getByRole('button', { name: 'Library viewer' }).waitFor();
   assert.deepEqual(configuration, { PlayDefaultAudioTrack: false, AudioLanguagePreference: 'eng' });
+  const accountAction = name => page.getByRole('button', { name, exact: true });
+  await accountAction('Library viewer').click();
+  await accountAction('Account permissions').click();
+  await accountAction('Day of week Tuesday').click();
+  await page.getByRole('option', { name: 'Friday', exact: true }).click();
+  await accountAction('Add entry · Access Schedules').click();
+  await accountAction('Day of week Every day').click();
+  await page.getByRole('option', { name: 'Weekends', exact: true }).click();
+  await accountAction('Move up').click();
+  await accountAction('Add entry · Blocked Tags').click();
+  await page.getByLabel('Tag', { exact: true }).fill('Restricted');
+  const policyReview = page.getByRole('region', { name: 'Review changes' });
+  await policyReview.getByText('Access Schedules', { exact: true }).waitFor();
+  await accountAction('Day of week Weekends').waitFor();
+  assert.ok(await accountAction('Move up').isDisabled());
+  assert.doesNotMatch(await policyReview.innerText(), /protected-row|row\.0/);
+  await accountAction('Apply changes').click();
+  await page.getByText('Changes saved.', { exact: true }).waitFor();
+  assert.deepEqual(viewerPolicy.AccessSchedules, [
+    { DayOfWeek: 'Weekend', StartHour: 0, EndHour: 24 },
+    { DayOfWeek: 'Friday', StartHour: 7.5, EndHour: 14, UserId: accountId, Private: 'protected-row' },
+  ]);
+  assert.deepEqual(viewerPolicy.BlockedTags, ['Restricted']);
+  await accountAction('Back to User accounts').click();
   await createViewerFromTemplate(page, () => profilePicture);
   assert.equal(createdViewers.length, 1);
   await page.getByRole('button', { name: 'Back to server administration' }).click();

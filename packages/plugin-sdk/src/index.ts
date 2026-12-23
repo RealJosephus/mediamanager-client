@@ -1608,6 +1608,9 @@ export interface UiSchemaField {
   options?: readonly UiSchemaOption[];
   /** Only record-list fields declare columns. Duplicates and row order are significant. */
   columns?: readonly UiRecordColumn[];
+  /** Optional non-display row identity. The source supplies a unique opaque
+   * token per existing record. New rows carry an empty string. */
+  recordKey?: string;
   confirmMessage?: string;
   confirmMessageKey?: string;
   /** After confirmation the action receives an image data URI or a file
@@ -1796,6 +1799,12 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
             errors.push(`Field ${String(field.id)} requires non-empty columns and per-column options.`);
           } else {
             const ids = new Set<string>();
+            if (field.recordKey !== undefined) {
+              if (typeof field.recordKey !== 'string' || !/^[a-zA-Z][a-zA-Z0-9._-]{0,63}$/.test(field.recordKey)
+                || ['constructor', 'prototype'].includes(field.recordKey)) {
+                errors.push('Invalid record identity for ' + String(field.id) + '.');
+              } else ids.add(field.recordKey);
+            }
             for (const column of field.columns) {
               if (!isPlainRecord(column) || typeof column.id !== 'string' || !column.id.trim() || ids.has(column.id)
                 || typeof column.label !== 'string' || !column.label.trim()
@@ -1813,7 +1822,7 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
               }
             }
           }
-        } else if (field.columns !== undefined) errors.push(`Unexpected columns for ${String(field.id)}.`);
+        } else if (field.columns !== undefined || field.recordKey !== undefined) errors.push('Unexpected columns for ' + String(field.id) + '.');
         if (field.kind === 'select' || field.kind === 'multiselect' || field.options !== undefined) {
           validateOptions(field, errors);
         }

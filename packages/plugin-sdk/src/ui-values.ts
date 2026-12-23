@@ -45,10 +45,17 @@ export function isPathRuleList(value: unknown): value is UiPathRule[] {
   return Array.isArray(value) && value.every(row => row && typeof row.path === 'string' && typeof row.value === 'string');
 }
 
-export function isRecordList(value: unknown, columns: UiSchemaField['columns']): value is Record<string, string>[] {
+export function isRecordList(value: unknown, columns: UiSchemaField['columns'], recordKey?: string): value is Record<string, string>[] {
   if (!columns?.length || !Array.isArray(value)) return false;
-  for (const row of value) if (!isStringMap(row) || Object.keys(row).length !== columns.length
-    || !columns.every(column => Object.hasOwn(row, column.id) && typeof row[column.id] === 'string')) return false;
+  const keys = new Set<string>();
+  for (const row of value) {
+    if (!isStringMap(row) || Object.keys(row).length !== columns.length + (recordKey ? 1 : 0)
+      || !columns.every(column => Object.hasOwn(row, column.id) && typeof row[column.id] === 'string')) return false;
+    if (!recordKey) continue;
+    const key = row[recordKey];
+    if (!Object.hasOwn(row, recordKey) || typeof key !== 'string' || !/^[a-zA-Z0-9._:-]{0,128}$/.test(key) || keys.has(key)) return false;
+    if (key) keys.add(key);
+  }
   return true;
 }
 
@@ -152,7 +159,7 @@ export function fieldValueIssue(field: UiSchemaField, value: unknown): FieldValu
       if (field.required && !Object.keys(value).length) return 'emptyTable';
       break;
     case 'record-list': {
-      if (!isRecordList(value, field.columns)) return 'invalidRecords';
+      if (!isRecordList(value, field.columns, field.recordKey)) return 'invalidRecords';
       if (field.required && !value.length) return 'emptyTable';
       for (const row of value) for (const column of field.columns!) {
         const cell = row[column.id]!;

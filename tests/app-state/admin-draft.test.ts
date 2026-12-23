@@ -24,6 +24,19 @@ test('record drafts follow label translations but never switch column identities
   }
 });
 
+test('keyed records cannot transfer drafts after another editor replaces a row at the same index', () => {
+  const before = baseline({ access: [{ row: 'one', day: 'Monday' }] });
+  before.schema = { version: 1, sections: [{ id: 'policy', title: 'Rules', fields: [
+    { id: 'access', kind: 'record-list', recordKey: 'row', label: 'Access', columns: [{ id: 'day', label: 'Day' }] },
+  ] }] };
+  const draft = { access: [{ row: 'one', day: 'Tuesday' }] };
+  assert.deepEqual(refreshDraft(before, draft, before).values, draft);
+  for (const row of [{ row: 'one', day: 'Friday' }, { row: 'two', day: 'Monday' }]) {
+    const values = { access: [row] };
+    assert.deepEqual(refreshDraft(before, draft, { ...before, values }), { values, pending: [], locked: ['access'] });
+  }
+});
+
 test('ordered action input rows survive refresh only for the same record and column contract', () => {
   const state = (field: string, column: string, key: string): SourceAdminState => ({
     ...baseline({ [field]: [] }, []), actionDraftKeys: { [field]: key },

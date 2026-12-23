@@ -9,6 +9,19 @@ import guideLabels from './guide-labels.mjs';
 // Columns follow the language order in localize.mjs. Only plugin-owned literals are keys.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Every day": ["Every day", "每天", "每天", "每日", "毎日", "매일", "Täglich", "Tous les jours", "Todos los días", "كل يوم", "כל יום"],
+  "Weekdays": ["Weekdays", "工作日", "平日", "平日", "平日", "평일", "Montag bis Freitag", "Du lundi au vendredi", "De lunes a viernes", "من الاثنين إلى الجمعة", "שני עד שישי"],
+  "Weekends": ["Weekends", "周末", "週末", "週末", "週末", "주말", "Samstag und Sonntag", "Le week-end", "Fines de semana", "السبت والأحد", "שבת וראשון"],
+  "Start time": ["Start time", "开始时间", "開始時間", "開始時間", "開始時刻", "시작 시간", "Startzeit", "Heure de début", "Hora de inicio", "وقت البدء", "שעת התחלה"],
+  "End time": ["End time", "结束时间", "結束時間", "結束時間", "終了時刻", "종료 시간", "Endzeit", "Heure de fin", "Hora de fin", "وقت الانتهاء", "שעת סיום"],
+  "End of day (24:00)": ["End of day (24:00)", "当天结束（24:00）", "當天結束（24:00）", "當日結束（24:00）", "当日終了（24:00）", "하루 끝(24:00)", "Tagesende (24:00)", "Fin de la journée (24 h)", "Fin del día (24:00)", "نهاية اليوم (24:00)", "סוף היום (24:00)"],
+  "Use server time. Leave the list empty for unrestricted access. Split overnight access into two days.": ["Use server time. Leave the list empty for unrestricted access. Split overnight access into two days.", "按服务器时间设置。列表留空表示不限时。跨午夜的时段请分两天填写。", "使用伺服器時間。清單留空表示不限制時段。跨午夜的時段請分兩天填寫。", "採用伺服器時間。清單留空即不限時。跨午夜的時段請分兩天填寫。", "サーバー時刻で設定してください。空のリストは時間制限なしを意味します。日付をまたぐ場合は 2 日に分けてください。", "서버 시간을 사용합니다. 목록을 비워 두면 시간 제한이 없습니다. 자정을 넘기는 경우 이틀로 나누어 입력하세요.", "Es gilt die Serverzeit. Eine leere Liste erlaubt jederzeit Zugriff. Teile Zeiträume über Mitternacht auf zwei Tage auf.", "Utilisez l’heure du serveur. Laissez la liste vide pour un accès sans limite horaire. Si la période passe minuit, répartissez-la sur deux jours.", "Usa la hora del servidor. Deja la lista vacía para permitir el acceso a cualquier hora. Divide los intervalos que pasen de medianoche en dos días.", "استخدم توقيت الخادم. اترك القائمة فارغة للسماح بالوصول في أي وقت. قسّم الفترات التي تتجاوز منتصف الليل على يومين.", "יש להשתמש בשעון השרת. רשימה ריקה מאפשרת גישה בכל שעה. יש לפצל טווח שחוצה את חצות לשני ימים."],
+  "Trailers": ["Trailers", "预告片", "預告片", "預告片", "予告編", "예고편", "Trailer", "Bandes-annonces", "Tráilers", "المقاطع الدعائية", "קדימונים"],
+  "Live TV channels": ["Live TV channels", "直播频道", "直播頻道", "直播頻道", "テレビのチャンネル", "실시간 TV 채널", "Live-TV-Sender", "Chaînes de télévision en direct", "Canales de TV en directo", "قنوات البث المباشر", "ערוצי טלוויזיה בשידור חי"],
+  "Live TV programs": ["Live TV programs", "直播节目", "直播節目", "直播節目", "テレビ番組", "실시간 TV 프로그램", "Live-TV-Sendungen", "Émissions de télévision en direct", "Programas de TV en directo", "برامج البث المباشر", "תוכניות טלוויזיה בשידור חי"],
+  "Channel content": ["Channel content", "频道内容", "頻道內容", "頻道內容", "チャンネルのコンテンツ", "채널 콘텐츠", "Kanalinhalte", "Contenu des chaînes", "Contenido de canales", "محتوى القنوات", "תוכן ערוצים"],
+  "Other media": ["Other media", "其他媒体", "其他媒體", "其他媒體", "その他のメディア", "기타 미디어", "Sonstige Medien", "Autres médias", "Otros medios", "وسائط أخرى", "מדיה אחרת"],
+  "Games": ["Games", "游戏", "遊戲", "遊戲", "ゲーム", "게임", "Spiele", "Jeux", "Juegos", "الألعاب", "משחקים"],
   "Profile picture": ["Profile picture", "头像", "大頭照", "個人頭像", "プロフィール画像", "프로필 사진", "Profilbild", "Photo de profil", "Foto de perfil", "صورة الملف الشخصي", "תמונת פרופיל"],
   ...metadataLabels,
   ...subtitleLabels,

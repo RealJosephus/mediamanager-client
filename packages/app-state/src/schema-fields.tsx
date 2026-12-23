@@ -127,7 +127,7 @@ function recordCells(field: UiSchemaField, row: Readonly<Record<string, string>>
 }
 
 export function recordListSummary(field: UiSchemaField, value: unknown, schema: UiSchemaDocument | undefined, locale: string) {
-  if (!schema || !isRecordList(value, field.columns)) return t('fields:invalidRecords');
+  if (!schema || !isRecordList(value, field.columns, field.recordKey)) return t('fields:invalidRecords');
   return value.map((row, index) => (index + 1) + '. ' + recordCells(field, row, schema, locale)).join('\n') || '—';
 }
 
@@ -136,7 +136,7 @@ export function recordListSummary(field: UiSchemaField, value: unknown, schema: 
 function Records({ controls: { Group, Input, Button, Choices, Notice }, field, value, label, set, disabled, schema, locale }: FieldProps) {
   const [cursor, select] = useState(0);
   const rows = value ?? [], columns = field.columns;
-  if (!columns || !isRecordList(rows, columns)) return <Notice label={label} text={t('fields:invalidRecords')} error />;
+  if (!columns || !isRecordList(rows, columns, field.recordKey)) return <Notice label={label} text={t('fields:invalidRecords')} error />;
   const index = Math.min(cursor, rows.length - 1), row = rows[index];
   const options = rows.map((item, i) => ({ value: String(i), label: (i + 1) + '. ' + recordCells(field, item, schema, locale) }));
   const change = (key: string, value: string) => set(rows.map((item, i) => i === index ? { ...item, [key]: value } : item));
@@ -171,6 +171,7 @@ function Records({ controls: { Group, Input, Button, Choices, Notice }, field, v
     </>}
     <Button label={t('fields:addEntry') + ' · ' + label} disabled={disabled} press={() => {
       const blank = Object.fromEntries(columns.map(column => [column.id, column.options?.find(option => !option.disabled)?.value ?? '']));
+      if (field.recordKey) blank[field.recordKey] = '';
       set([...rows, blank]);
       select(rows.length);
     }} />

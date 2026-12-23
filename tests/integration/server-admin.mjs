@@ -285,6 +285,23 @@ export async function verifyAccountOperations(session, address, connect, kind) {
     finally { await user.signOut(); }
   }
   await checkLogin(name, initialPassword ? password : '');
+  const policy = await view(added.value);
+  const schedule = 'policy.AccessSchedules', tags = 'policy.BlockedTags', unrated = 'policy.BlockUnratedItems';
+  const lyric = 'policy.EnableLyricManagement';
+  const permissions = policy.values[lyric] === 'choose' ? { [lyric]: 'deny' } : {};
+  const fields = policy.schema.sections.find(group => group.id === 'policy.').fields;
+  assert.equal(fields.find(field => field.id === schedule).kind, 'record-list');
+  assert.equal(fields.find(field => field.id === tags).kind, 'record-list');
+  assert.equal(fields.find(field => field.id === unrated).kind, 'multiselect');
+  const selected = { row: '', day: 'Monday', start: '8.5', end: '19' };
+  const scheduled = await session.saveAdminState({ ...permissions, [schedule]: [selected], [tags]: [{ tag: 'evening' }],
+    [unrated]: ['Movie'] }, policy.baselineSnapshot);
+  assert.deepEqual(scheduled.values[schedule], [{ ...selected, row: 'row.0' }]);
+  assert.deepEqual(scheduled.values[tags], [{ tag: 'evening' }]);
+  assert.deepEqual(scheduled.values[unrated], ['Movie']);
+  const cleared = await session.saveAdminState({ ...permissions, [schedule]: [], [tags]: [], [unrated]: [] }, scheduled.baselineSnapshot);
+  for (const id of [schedule, tags, unrated]) assert.deepEqual(cleared.values[id], []);
+  await checkLogin(name, initialPassword ? password : '');
   const pictureFields = state => state.schema.sections.find(row => row.id === 'profileImage').fields;
   const [red, blue] = artworkSamples();
   for (const [file, color] of [[red, 'red'], [blue, 'blue']]) {

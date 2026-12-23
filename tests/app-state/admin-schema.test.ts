@@ -40,6 +40,21 @@ test('ordered records preserve duplicates and validate every text cell and decla
   }
   assert.deepEqual(pluginInputValues(schema, { team: rows }), { team: rows });
   assert.deepEqual(restoreSchemaValues(schema, { team: rows }), { team: rows });
+  const keyed = { ...field, recordKey: 'row' };
+  const keyedSchema = { ...schema, sections: [{ ...schema.sections[0]!, fields: [keyed] }] };
+  const records = rows.map((row, i) => ({ ...row, row: i === 1 ? 'r1' : '' }));
+  assert.ok(validateUiSchema(keyedSchema).valid);
+  assert.equal(fieldValueIssue(keyed, records), undefined);
+  assert.deepEqual(pluginInputValues(keyedSchema, { team: records }), { team: records });
+  for (const bad of [rows, [records[1], records[1]], [{ ...records[0], row: 'not a key' }],
+    [{ ...records[0], row: 'a'.repeat(129) }], [{ ...records[1], extra: 'untrusted' }]]) {
+    assert.equal(fieldValueIssue(keyed, bad), 'invalidRecords');
+  }
+  for (const recordKey of ['name', 'job', '', 'constructor', '__proto__', 'one two']) {
+    assert.ok(!validateUiSchema({ ...schema, sections: [{ ...schema.sections[0], fields: [{ ...field, recordKey }] }] }).valid);
+  }
+  assert.ok(!validateUiSchema({ ...schema, sections: [{ ...schema.sections[0], fields: [{ id: 'plain', kind: 'text',
+    label: 'Text', recordKey: 'row' }] }] }).valid);
   for (const columns of [undefined, [], [name, name], [null], [{ ...name, label: '' }],
     [{ ...job, options: [] }], [{ ...job, options: [actor, actor] }], [{ ...job, options: [{ ...actor, disabled: true }] }]]) {
     assert.equal(validateUiSchema({ version: 1, sections: [{ ...schema.sections[0], fields: [{ ...field, columns }] }] }).valid, false);
