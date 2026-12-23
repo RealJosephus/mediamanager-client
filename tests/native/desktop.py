@@ -106,7 +106,22 @@ def click(x_fraction=None, *, left=None, right=None, offset=36, ready=None):
     cx = x + (left if left is not None else w - right if right else round(w * x_fraction))
     command("xdotool", "mousemove", "--sync", str(cx), str(y + h - offset))
     if ready:
-        wait_for("The WebView did not paint the pause button above mpv", ready)
+        # A first move can land before WebKit has subscribed to pointer
+        # events. Keep moving within the button until both bars are visible.
+        next_move = time.monotonic() + 0.6
+        delta = 3
+
+        def visible():
+            nonlocal next_move, delta
+            if ready():
+                return True
+            if time.monotonic() >= next_move:
+                command("xdotool", "mousemove", "--sync", str(cx + delta), str(y + h - offset))
+                delta = -delta
+                next_move = time.monotonic() + 0.6
+            return False
+
+        wait_for("The WebView did not paint the pause button above mpv", visible)
     else:
         time.sleep(0.15)
     command("xdotool", "click", "1")
