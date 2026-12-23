@@ -24,14 +24,18 @@ def adb(*args):
     return subprocess.check_output(["adb", *args], timeout=45)
 
 
-def window(settled_gallery=False):
+def hierarchy(settled_gallery=False):
     flags = ["-e", "gallery", "true"] if settled_gallery else []
     result = adb("shell", "am", "instrument", "-w", "-r", *flags, "dev.mediamanager.tv.fixtures/.ReadWindow")
     match = re.search(rb"^INSTRUMENTATION_RESULT: window=(<hierarchy\b.*?>)\s*^INSTRUMENTATION_CODE:", result, re.M | re.S)
     assert match and b"INSTRUMENTATION_CODE: -1" in result, result
     xml = match[1].strip()
     (out / "window.xml").write_bytes(xml)
-    return list(ET.fromstring(xml).iter("node"))
+    return ET.fromstring(xml)
+
+
+def window(settled_gallery=False):
+    return list(hierarchy(settled_gallery).iter("node"))
 
 
 def focused():
@@ -85,19 +89,31 @@ def select_button(pattern, activate=True, scroll=False):
     """Follow rendered rows with the D-pad and select only after observing input focus."""
     deadline = time.monotonic() + 30
     attempted = set()
+    closing_keyboard = False
     while time.monotonic() < deadline:
-        controls = [node for node in window() if node.get("focusable") == "true"]
+        snapshot = hierarchy()
+        controls = [node for node in snapshot.iter("node") if node.get("focusable") == "true"]
         # A one-item rail inherits the same text as its button in the accessibility tree.
         target = next((node for node in controls if node.get("class") not in ("android.widget.ScrollView", "android.widget.HorizontalScrollView")
                        and re.fullmatch(pattern, control_label(node))), None)
-        if target is None:
-            if scroll:
-                remote("DPAD_DOWN")
-            continue
         # A WebView can also report its internal document focus alongside the focused native control.
         active = [node for node in controls if node.get("focused") == "true"]
         current = next((node for node in active if node.get("class") != "android.webkit.WebView"),
                        active[0] if active else None)
+        # A visible TV IME owns the D-pad even while the app still reports
+        # the editor as focused. Back must never leak to the form underneath.
+        if snapshot.get("keyboard") == "true":
+            if closing_keyboard:
+                continue
+            if current is not None and current is not target and current.get("class") == "android.widget.EditText":
+                remote("BACK")
+                closing_keyboard = True
+                continue
+        closing_keyboard = False
+        if target is None:
+            if scroll:
+                remote("DPAD_DOWN")
+            continue
         if current is target:
             if activate:
                 remote("DPAD_CENTER")

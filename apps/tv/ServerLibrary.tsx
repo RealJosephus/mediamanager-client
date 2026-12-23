@@ -1127,23 +1127,23 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       {!renewing && !login.directDiscovery && <TextInput accessibilityLabel={t('library:sourceLabel')} placeholder={t('library:sourceLabel')}
         className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
         value={alias} editable={!busy} onChangeText={setAlias} onSubmitEditing={() => signIn()} />}
-      <View className="flex-row gap-2">
+      <View className="flex-row flex-wrap gap-2">
         {!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId)) && login.capabilities.includes('deviceSignIn') && <Action primary label={t('library:deviceSignIn')} disabled={busy} press={() => signIn(true)} />}
         <Action label={t(login.directDiscovery ? 'common:apply' : renewing ? 'home:reconnect' : 'library:signIn')} disabled={busy} press={() => signIn()} />
         {login.directDiscovery && <Action label={t('library:restoreDefaults')} disabled={busy} press={() => {
           setResetDiscovery(true); setValues(restoreSchemaValues(login.uiSchema, undefined)); setError('');
         }} />}
+        {!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId)) && login.capabilities.includes('connectionFlow')
+          && loginFields.some(field => field.format === 'url') && <Action label={t('library:connectionFlow')} disabled={busy} press={() => {
+            const field = loginFields.find(field => field.format === 'url');
+            const address = field && values[field.id];
+            if (typeof address !== 'string' || !address.trim()) { setError(t('library:addressError')); return; }
+            setError('');
+            setValues(previous => withoutSecrets(login.uiSchema, previous));
+            assistance.begin(hub, { pluginId: login.id, deviceId: device.current ??= createLibraryDeviceId(),
+              address: address.trim(), id: createLibraryDeviceId() });
+          }} />}
       </View>
-      {!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId)) && login.capabilities.includes('connectionFlow')
-        && loginFields.some(field => field.format === 'url') && <Action label={t('library:connectionFlow')} disabled={busy} press={() => {
-          const field = loginFields.find(field => field.format === 'url');
-          const address = field && values[field.id];
-          if (typeof address !== 'string' || !address.trim()) { setError(t('library:addressError')); return; }
-          setError('');
-          setValues(previous => withoutSecrets(login.uiSchema, previous));
-          assistance.begin(hub, { pluginId: login.id, deviceId: device.current ??= createLibraryDeviceId(),
-            address: address.trim(), id: createLibraryDeviceId() });
-        }} />}
     </ScrollView> : hub && sources ? <ScrollView contentContainerStyle={actionListContent}>
       <View className="flex-row flex-wrap gap-3 pb-1">
         {([

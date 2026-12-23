@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Xml;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import java.io.IOException;
 import java.io.StringWriter;
 import org.xmlpull.v1.XmlSerializer;
@@ -28,7 +29,8 @@ public final class ReadWindow extends Instrumentation {
         try {
             UiAutomation automation = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
             AccessibilityServiceInfo info = automation.getServiceInfo();
-            info.flags |= AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+            info.flags |= AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+                    | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
             automation.setServiceInfo(info);
             if (waitForGallery) automation.waitForIdle(1000, 10000);
             AccessibilityNodeInfo root = automation.getRootInActiveWindow();
@@ -43,6 +45,15 @@ public final class ReadWindow extends Instrumentation {
             xml.setOutput(output);
             xml.startTag(null, "hierarchy");
             xml.attribute(null, "package", String.valueOf(root.getPackageName()));
+            boolean keyboard = false;
+            for (AccessibilityWindowInfo window : automation.getWindows()) {
+                if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                    Rect keyboardBounds = new Rect();
+                    window.getBoundsInScreen(keyboardBounds);
+                    if (!keyboardBounds.isEmpty()) keyboard = true;
+                }
+            }
+            xml.attribute(null, "keyboard", Boolean.toString(keyboard));
             writeNode(xml, root);
             xml.endTag(null, "hierarchy");
             xml.flush();
