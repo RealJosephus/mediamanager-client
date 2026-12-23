@@ -52,9 +52,13 @@ function selection(digest, enabled) {
  * @returns {import('../media-browser-packages.mjs').PackageGuard} */
 export function packageGuard(request) {
   /** @param {string} id */
-  async function installed(id) {
+  async function lookup(id) {
     const guid = id.replaceAll('-', '').toLowerCase();
-    const row = (await installedPackages(request)).find(item => item.guid.replaceAll('-', '').toLowerCase() === guid);
+    return (await installedPackages(request)).find(item => item.guid.replaceAll('-', '').toLowerCase() === guid);
+  }
+  /** @param {string} id */
+  async function installed(id) {
+    const row = await lookup(id);
     if (!row) throw new Error('configuration-changed');
     return row;
   }
@@ -73,9 +77,25 @@ export function packageGuard(request) {
         selection: selection(row.digest, row.enabled),
       }));
     },
-    async install(path, guid, { id, signal }) {
+    async install(path, guid, version, previous, operation) {
+      if (operation?.signal.aborted) return false;
+      const current = await lookup(guid);
+      if (operation?.signal.aborted) return false;
+      const expected = current && selection(current.digest, current.enabled);
+      if (previous ? !expected || previous.selection !== expected : !!current) throw new Error('configuration-changed');
+      const guarded = path + '&' + (expected ?? 'installOnly=true');
+      async function verify() {
+        const row = await installed(guid);
+        if (row.version !== version || row.enabled !== (current?.enabled ?? true)
+          || row.status !== (row.enabled ? 'Active' : 'Disabled')) throw new Error('configuration-changed');
+        return true;
+      }
+      if (!operation) {
+        await request(guarded, { method: 'POST', timeoutMs: 15 * 60_000 });
+        return verify();
+      }
+      const { id, signal } = operation;
       if (!adminGuid.test(id) || /^0+$/.test(id.replaceAll('-', ''))) throw new Error('forbidden');
-      if (signal.aborted) return false;
       const suffix = 'installationId=' + encodeURIComponent(id);
       let pending = true;
       /** @type {Promise<boolean> | undefined} */
@@ -98,8 +118,9 @@ export function packageGuard(request) {
       const cancel = () => { cancellation = cancelAttempt(); };
       signal.addEventListener('abort', cancel, { once: true });
       try {
-        await request(path + '&' + suffix, { method: 'POST', timeoutMs: 15 * 60_000 });
-        return true;
+        await request(guarded + '&' + suffix, { method: 'POST', timeoutMs: 15 * 60_000 });
+        pending = false;
+        return verify();
       } catch (error) {
         pending = false;
         if (/** @type {{status?: number}} */ (error)?.status === 409 && await cancellation) return false;

@@ -835,12 +835,13 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.ok(detail.values['release:0'].includes(url));
       const admission = Promise.withResolvers();
       const originalInstall = runtime.plugins.installRelease;
-      runtime.plugins.installRelease = async function (inspected, signal) {
+      runtime.plugins.installRelease = async function (inspected, signal, installed) {
+        assert.equal(installed, null);
         admission.resolve();
         const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
         if (!deadline.aborted) await new Promise(resolve => deadline.addEventListener('abort', resolve, { once: true }));
         assert.ok(signal.aborted, 'The authenticated cancellation should reach the plugin host');
-        return originalInstall.call(this, inspected, signal);
+        return originalInstall.call(this, inspected, signal, installed);
       };
       try {
         const controller = new AbortController();
@@ -864,7 +865,32 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         await act(installed, control.id);
         assert.equal(runtime.plugins.configurationPages().some(item => item.name === 'FixtureEditor'), verb === 'Enable');
       }
-      for (const verb of ['Disable', 'Enable', 'Uninstall']) await manage(verb, '1.0.0');
+      await writeFile(join(source, 'package.json'), JSON.stringify({ ...manifest, version: '1.1.0' }));
+      const upgrade = await view(pkg.value);
+      assert.match(upgrade.values.installed, /1\.0\.0/);
+      assert.deepEqual(Object.keys(upgrade.baselineSnapshot).sort(), ['page', 'revision']);
+      // Another operator disables the plugin after the catalog was fetched.
+      // The update must not run code or revive the previous installation.
+      let held = false;
+      runtime.plugins.installRelease = async function (inspected, signal, installed) {
+        held = true;
+        assert.equal(installed.enabled, true);
+        await this.setEnabled('dashboard-fixture', false);
+        return originalInstall.call(this, inspected, signal, installed);
+      };
+      try {
+        await assert.rejects(act(upgrade, 'install:0'), /configuration-changed/);
+        assert.equal(held, true);
+      } finally { delete runtime.plugins.installRelease; }
+      assert.equal(runtime.plugins.get('dashboard-fixture').enabled, false);
+      assert.equal(runtime.plugins.get('dashboard-fixture').version, '1.0.0');
+      const reviewed = await view(pkg.value);
+      assert.match(reviewed.values.installed, /Disabled/);
+      await act(reviewed, 'install:0');
+      assert.equal(runtime.plugins.get('dashboard-fixture').version, '1.1.0');
+      assert.equal(runtime.plugins.get('dashboard-fixture').enabled, false);
+      assert.equal(runtime.plugins.configurationPages().some(item => item.name === 'FixtureEditor'), false);
+      for (const verb of ['Enable', 'Disable', 'Enable', 'Uninstall']) await manage(verb, '1.1.0');
       assert.equal((await view('plugins')).pages.some(entry => entry.value === page.value), false);
       const current = await view('repositories');
       const index = current.schema.sections.findIndex((_, i) => current.values['url:' + i] === url);

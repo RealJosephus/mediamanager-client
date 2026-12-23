@@ -23,7 +23,7 @@ import { action, adminGuid } from './media-browser-controls.mjs';
  * }} PackageConfiguration */
 /** @typedef {{
  * installations(): Promise<Installed[]>,
- * install(path: string, guid: string, operation: import('../plugin-sdk/src/index.ts').SourceAdminOperation): Promise<boolean>,
+ * install(path: string, guid: string, version: string, previous?: Installed, operation?: import('../plugin-sdk/src/index.ts').SourceAdminOperation): Promise<boolean>,
  * change(path: string, method: 'DELETE' | 'POST', selection: string): Promise<void>,
  * selection(id: string): Promise<string>,
  * configuration(id: string, locale: string, expected?: unknown): Promise<PackageConfiguration>
@@ -149,12 +149,18 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     })));
     const pkg = rows.find(row => 'package:' + row.guid === page);
     if (!pkg) throw new Error('configuration-changed');
+    const previous = guard && (await guard.installations()).find(row => key(row.Id) === key(pkg.guid));
     /** @type {Record<string, unknown>} */
     const values = { description: text(pkg.description) || text(pkg.overview) || pkg.name };
     /** @type {Section[]} */
     const sections = [{ id: 'overview', title: pkg.name, fields: [
       { id: 'description', kind: 'status-card', label: text(pkg.owner) || tr('Description') },
+      ...(previous ? [{ id: 'installed', kind: /** @type {const} */ ('status-card'), label: tr('Installed version') }] : []),
     ] }];
+    if (previous) {
+      const status = statuses.get(previous.Status);
+      values.installed = [previous.Name, previous.Version, status ? tr(status) : previous.Status].filter(Boolean).join(' · ');
+    }
     for (const [i, release] of pkg.versions.entries()) {
       if (!release || !text(release.version)) throw new Error('response');
       const id = 'release:' + i;
@@ -167,11 +173,12 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       sections.push({ id, title, fields: [
         { id, kind: 'status-card', label: release.repositoryName === release.repositoryUrl ? location : text(release.repositoryName) || tr('Repository') },
         ...(available ? [{ ...action('install:' + i, tr('Install {version}', { version: release.version }),
-          tr('Install {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: location })),
+          previous ? tr('Update {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: location })
+            : tr('Install {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: location })),
           ...(guard && { cancellable: true }) }] : []),
       ] });
     }
-    return { schema: { version: 1, sections }, values, baselineSnapshot: { page, pkg } };
+    return { schema: { version: 1, sections }, values, baselineSnapshot: { page, pkg, previous } };
   }
 
   /** @param {import('./media-browser-admin.mjs').ConfigurationReview} [review] @returns {Promise<Repository[]>} */
@@ -269,7 +276,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     if (pinRepository) query.set('checksum', release.checksum);
     try {
       const path = 'Packages/Installed/' + encodeURIComponent(pkg.name) + '?' + query;
-      if (guard && operation) return await guard.install(path, pkg.guid, operation);
+      if (guard) return await guard.install(path, pkg.guid, release.version, /** @type {Installed | undefined} */ (baseline.previous), operation);
       await request(path, { method: 'POST', timeoutMs: 15 * 60_000 });
       return true;
     } catch (error) {

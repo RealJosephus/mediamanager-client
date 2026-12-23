@@ -116,6 +116,7 @@ const server = createServer(async (req, res) => {
   if (route === 'SyncPlay/List') return json([{ GroupId: group, GroupName: 'Sunday', State: 'Waiting', Participants: [] }]);
   if (route === 'Users/Me/ExternalWatchHistory') return json(req.method === 'POST' ? { Accepted: 1 } : { Items: [], NextStartIndex: null });
   if (route === 'System/Info/Public') return json({ Id: 'server', Version: '4.9.1.0' });
+  if (route === 'Plugins' && url.searchParams.get('includeNodeDetails') === 'true') return json([]);
   if (route === 'Packages') return json([{ name: 'Fixture', guid: movie, versions: [{
     version: '1.0.0', checksum: 'a'.repeat(64), repositoryUrl: 'https://repository.example/index.json',
   }] }]);
@@ -123,6 +124,7 @@ const server = createServer(async (req, res) => {
     assert.equal(req.method, 'POST');
     assert.equal(url.searchParams.get('installationId'), attempt);
     assert.equal(url.searchParams.get('assemblyGuid'), movie);
+    assert.equal(url.searchParams.get('installOnly'), 'true');
     installStarted.resolve();
     await Promise.race([installCancelled.promise, new Promise(resolve => AbortSignal.timeout(15_000).addEventListener('abort', resolve))]);
     return json({}, 409);

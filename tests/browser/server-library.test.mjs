@@ -856,6 +856,8 @@ test('administrator API keys create backups through the native route and surface
     if (url.pathname === '/Packages/Installed/Fixture') {
       assert.equal(req.method, 'POST');
       assert.equal(url.searchParams.get('assemblyGuid'), pluginId);
+      assert.equal(url.searchParams.get('installedDigest'), 'a'.repeat(64));
+      assert.equal(url.searchParams.get('enabled'), 'true');
       installationId = url.searchParams.get('installationId');
       assert.match(installationId, /^[0-9a-f]{32}$/);
       installing.resolve();
@@ -874,7 +876,7 @@ test('administrator API keys create backups through the native route and surface
       }] }]);
       case '/Auth/Keys': return json(200, { Items: [{ AppName: 'Kitchen receiver', AccessToken: 'receiver-private-key' }] });
       case '/Plugins': return json(200, [{ Id: pluginId, Name: 'Example plugin' }, { Id: declaredId, Name: 'Artwork service' }]);
-      case '/Plugins?includeNodeDetails=true': return json(200, [{ Id: pluginId, Name: 'Example plugin',
+      case '/Plugins?includeNodeDetails=true': return json(200, [{ Id: pluginId, Name: 'Example plugin', Version: '1.0.0', Status: 'Active',
         NodePackage: { id: 'example', version: '1.0.0', enabled: true, digest: 'a'.repeat(64) } },
       { Id: declaredId, Name: 'Artwork service', Status: 'Active',
         NodePackage: { id: 'artwork', version: '1.0.0', enabled: true, digest: 'b'.repeat(64), settings: [

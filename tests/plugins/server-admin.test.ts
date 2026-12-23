@@ -630,9 +630,13 @@ test('cancellation follows one reviewed installation and completion can win the 
     let deletes = 0;
     const request = async (path: string, init?: RequestInit) => {
       if (path === 'Packages') return Response.json([{ name: 'Test', guid: id, versions: [release] }]);
+      if (path === 'Plugins?includeNodeDetails=true') return Response.json(mode === 'committed' && deletes ? [
+        { Id: id, Name: 'Test', Version: release.version, Status: 'Active',
+          NodePackage: { id: 'test', version: release.version, enabled: true, digest: 'c'.repeat(64) } },
+      ] : []);
       if (init?.method === 'POST') {
         assert.equal(path, 'Packages/Installed/Test?' + new URLSearchParams({ assemblyGuid: id, version: release.version,
-          repositoryUrl: release.repositoryUrl, checksum: release.checksum, installationId: operation.id }));
+          repositoryUrl: release.repositoryUrl, checksum: release.checksum, installOnly: 'true', installationId: operation.id }));
         entered.resolve();
         return finish.promise;
       }
