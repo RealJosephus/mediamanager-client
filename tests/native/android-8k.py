@@ -1,7 +1,11 @@
 """Verify three 10-bit 8K pictures per codec on the Android runner, independently of display throughput."""
 import hashlib
+import json
+import os
 from pathlib import Path
+import re
 import subprocess
+import sys
 import tempfile
 import time
 from headset_8k import ENCODERS, WIDTH, HEIGHT, encode, source
@@ -44,13 +48,13 @@ def verify(path, codec):
     expected_hash = hashlib.sha256(movie.read_bytes()).hexdigest()
     stored_hash = adb("shell", "run-as", PACKAGE, "sha256sum", target).split()[0]
     assert stored_hash == expected_hash, (codec, stored_hash, expected_hash)
+    return {"fileSha256": stored_hash, "decoder": decoder, "yuv420p10leSha256": actual}
 
 
 with tempfile.TemporaryDirectory() as work:
     raw = Path(work) / "stereo.yuv"
     source(raw)
-    for name in ENCODERS:
-        verify(raw, name)
+    evidence = {name: verify(raw, name) for name in ENCODERS}
 
 
 def inspect(codec):
@@ -65,9 +69,24 @@ def inspect(codec):
         crashed = "FATAL EXCEPTION" in log or "Fatal signal" in log
         if finished or crashed or time.monotonic() >= deadline:
             print(log, flush=True)
-            return finished and not crashed and (
-                f"{codec} MediaCodec delivered all 3 pictures in presentation order" in log or
-                f"{codec} gpu-next displayed all three full-size pictures and restored the first" in log)
+            if not finished or crashed:
+                return False
+            if f"{codec} MediaCodec delivered all 3 pictures in presentation order" in log:
+                info = re.search(rf"{codec} MediaCodec (\S+) hardwareAccelerated=(true|false)", log)
+                pts = [int(value) for value in re.findall(r"Verified decoder surface timeUs=(\d+)", log)]
+                if not info or len(pts) != 3:
+                    return False
+                evidence[codec]["surface"] = {"output": "MediaCodec", "name": info[1],
+                                              "hardwareAccelerated": info[2] == "true", "ptsUs": pts}
+                return True
+            if f"{codec} gpu-next displayed all three full-size pictures and restored the first" in log:
+                eyes = [{"frame": int(frame), "leftArgb": left, "rightArgb": right} for frame, left, right in
+                        re.findall(rf"{codec} picture (\d+) eyes ([0-9a-f]+) ([0-9a-f]+)", log)]
+                if [row["frame"] for row in eyes] != [0, 1, 2, 0]:
+                    return False
+                evidence[codec]["surface"] = {"output": "gpu-next", "hardwareAccelerated": False, "eyes": eyes}
+                return True
+            return False
         time.sleep(1)
 
 
@@ -77,4 +96,9 @@ try:
     assert not failed, failed
 finally:
     adb("shell", "am", "force-stop", PACKAGE)
+if len(sys.argv) > 1:
+    report = {"environment": "Android emulator", "commit": os.environ.get("GITHUB_SHA"),
+              "width": WIDTH, "height": HEIGHT, "nominalFps": 60, "framesPerClip": 3,
+              "sustainedFpsMeasured": False, "codecs": evidence}
+    Path(sys.argv[1]).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print("All four 8192 x 4096 10-bit streams match. Three frames per stream do not establish sustained 60 fps.")

@@ -169,6 +169,7 @@ final class HeadsetCodecTest {
                 if (image != null) {
                     if (image.getWidth() != WIDTH || image.getHeight() != HEIGHT || image.getTimestamp() != pts * 1000)
                         throw new AssertionError("Incorrect 8K output geometry or timestamp " + image.getTimestamp());
+                    Log.i(TAG, "Verified decoder surface timeUs=" + pts);
                     return;
                 }
             }

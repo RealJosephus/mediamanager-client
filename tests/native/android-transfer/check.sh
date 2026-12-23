@@ -26,10 +26,15 @@ case "$1" in
     test -s "$compiled"
     test -s "$stdlib"
     classes=${compiled%/$class}
+    activity=dev/mediamanager/playback/QuestActivity.class
+    headset=$(find apps/tauri/mobile/gen/android/app/build -path "*/$activity" -type f -print -quit)
+    test -s "$headset"
+    java_classes=${headset%/$activity}
     mkdir -p "$out/classes"
-    javac --release 8 -classpath "$api:$classes:$stdlib" -d "$out/classes" "$src/BrowserTransfers.java"
+    javac --release 8 -classpath "$api:$classes:$java_classes:$stdlib" -d "$out/classes" "$src"/*.java
     jar cf "$out/probe.jar" -C "$out/classes" .
-    "$sdk/d8" --min-api 24 --lib "$api" --classpath "$stdlib" --classpath "$classes" --output "$out" "$out/probe.jar"
+    "$sdk/d8" --min-api 24 --lib "$api" --classpath "$stdlib" --classpath "$classes" --classpath "$java_classes" \
+      --output "$out" "$out/probe.jar"
     "$sdk/aapt2" link -I "$api" --manifest "$src/AndroidManifest.xml" -o "$out/unsigned.apk"
     cd "$out"
     zip -q -0 unsigned.apk classes.dex
@@ -51,6 +56,14 @@ case "$1" in
       "$fixture/.BrowserTransfers" | tee .test-output/android-transfers.txt
     grep -F 'result=transfers-verified' .test-output/android-transfers.txt
     grep -F 'INSTRUMENTATION_CODE: -1' .test-output/android-transfers.txt
+    mkdir -p .test-output/quest
+    timeout 110 adb shell am instrument -w "$fixture/dev.mediamanager.playback.HeadsetHandoff" \
+      | tee .test-output/quest/android-headset-handoff.txt
+    grep -F 'result=headset-handoff-verified' .test-output/quest/android-headset-handoff.txt
+    grep -F 'INSTRUMENTATION_CODE: -1' .test-output/quest/android-headset-handoff.txt
+    if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+      echo 'Verified two private headset launches, process separation, the paused return clocks and WebView continuity in the installed APK.' >> "$GITHUB_STEP_SUMMARY"
+    fi
     ;;
   *) echo "Expected build or run" >&2; exit 2 ;;
 esac

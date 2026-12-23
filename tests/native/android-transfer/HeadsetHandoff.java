@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package dev.mediamanager.playback;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.os.Binder;
+import android.os.Bundle;
+import android.os.Process;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.WebView;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** Runs inside the installed Tauri APK. The emulator deliberately has no headset runtime. */
+public final class HeadsetHandoff extends Instrumentation {
+    private static void require(boolean value, String message) {
+        if (!value) throw new AssertionError(message);
+    }
+
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        start();
+    }
+
+    @Override public void onStart() {
+        Bundle report = new Bundle();
+        int result = Activity.RESULT_CANCELED;
+        try {
+            exercise(report);
+            report.putString("result", "headset-handoff-verified");
+            result = Activity.RESULT_OK;
+        } catch (Throwable error) {
+            report.putString("failure", android.util.Log.getStackTraceString(error));
+        }
+        finish(result, report);
+    }
+
+    private static WebView webview(View node) {
+        if (node instanceof WebView && node.isShown()) return (WebView)node;
+        if (node instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup)node;
+            for (int i = 0; i < group.getChildCount(); ++i) {
+                WebView found = webview(group.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private String ready(Activity panel) throws Exception {
+        long deadline = SystemClock.uptimeMillis() + 20000;
+        while (SystemClock.uptimeMillis() < deadline) {
+            AtomicReference<String> result = new AtomicReference<>();
+            CountDownLatch completed = new CountDownLatch(1);
+            runOnMainSync(() -> {
+                WebView page = webview(panel.getWindow().getDecorView());
+                if (panel.isFinishing() || panel.isDestroyed() || !panel.hasWindowFocus() || page == null) {
+                    completed.countDown();
+                    return;
+                }
+                page.evaluateJavascript("document.visibilityState === 'visible' && document.readyState === 'complete' && " +
+                    "document.querySelector('button') ? performance.timeOrigin : null", value -> {
+                    result.set(value);
+                    completed.countDown();
+                });
+            });
+            if (completed.await(2, TimeUnit.SECONDS) && result.get() != null && !"null".equals(result.get())) {
+                require(Double.parseDouble(result.get()) > 0, "Invalid WebView navigation origin");
+                return result.get();
+            }
+            SystemClock.sleep(100);
+        }
+        throw new AssertionError("The installed player's interactive WebView did not regain focus");
+    }
+
+    private void exercise(Bundle report) throws Exception {
+        Context target = getTargetContext();
+        String id = target.getPackageName();
+        PackageManager manager = target.getPackageManager();
+        ComponentName main = new ComponentName(id, id + ".MainActivity");
+        ActivityInfo panelInfo = manager.getActivityInfo(main, 0);
+        ActivityInfo headset = manager.getActivityInfo(new ComponentName(target, QuestActivity.class), 0);
+        ServiceInfo service = manager.getServiceInfo(new ComponentName(target, QuestStreamService.class), 0);
+        require(!headset.exported && !service.exported && panelInfo.processName.equals(service.processName) &&
+            (id + ":immersive").equals(headset.processName), "Unexpected installed process boundaries");
+        Activity panel = startActivitySync(new Intent(Intent.ACTION_MAIN).setComponent(main)
+            .addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        String navigation = ready(panel);
+        String capabilities = QuestActivity.computeCapabilities();
+        require(capabilities.contains("FP16 arithmetic ") && capabilities.contains("Android hardware buffer extension yes"),
+            "The installed OpenXR library cannot inspect Vulkan buffers");
+        report.putInt("panelPid", Process.myPid());
+        try (ServerSocket guard = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            guard.setSoTimeout(250);
+            String first = null;
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                Bundle source = new Bundle();
+                String address = "http://127.0.0.1:" + guard.getLocalPort();
+                source.putString("url", address + "/movie?private=movie");
+                source.putString("subtitleUrl", address + "/caption?private=caption");
+                double position = attempt == 0 ? 12.375 : 0;
+                QuestStreamLease.Clock initial = new QuestStreamLease.Clock(position, 60, true, false);
+                CountDownLatch released = new CountDownLatch(1);
+                AtomicInteger outcome = new AtomicInteger(-1), caller = new AtomicInteger(), samples = new AtomicInteger();
+                QuestStreamLease lease = new QuestStreamLease(source, System.currentTimeMillis() + 30000, initial,
+                    new QuestStreamLease.Listener() {
+                        public void sampled(QuestStreamLease session) { samples.incrementAndGet(); }
+                        public void finished(QuestStreamLease session, int code) {
+                            caller.set(Binder.getCallingPid());
+                            outcome.set(code);
+                            released.countDown();
+                        }
+                    });
+                Intent request = new Intent(panel, QuestActivity.class).putExtra("position", position)
+                    .putExtra("duration", 60.0).putExtra("paused", true).putExtra("width", 8192)
+                    .putExtra("height", 4096).putExtra("packing", 1).putExtra("projection", 2)
+                    .putExtra("subtitleTrack", 1).putExtra("subtitleDistanceMetres", 2f);
+                lease.attachTo(request);
+                String key = request.getStringExtra(QuestStreamLease.EXTRA);
+                require(key != null && !key.equals(first) && request.getData() == null && !request.hasExtra("url") &&
+                    !request.hasExtra("subtitleUrl"), "The movie must use a fresh, opaque handoff");
+                first = key;
+                runOnMainSync(() -> panel.startActivity(request));
+                require(released.await(25, TimeUnit.SECONDS), "No return from the installed immersive activity");
+                require(caller.get() > 0 && caller.get() != Process.myPid(), "The decoder ran in the library process");
+                require(outcome.get() == QuestStreamLease.VIEW_FAILED && !lease.claimed() && samples.get() == 0,
+                    "The missing runtime consumed a stream or retained the service");
+                QuestStreamLease.Clock returned = lease.clock();
+                require(returned.paused && !returned.ended && returned.time == position && returned.duration == 60,
+                    "The real activity changed the final playback clock");
+                require(navigation.equals(ready(panel)), "The library reloaded after the headset returned");
+                require(new QuestStreamLease.Client(lease, () -> {}).open() == null, "Replayed a released handoff");
+                report.putInt("decoderPid" + attempt, caller.get());
+            }
+            try (Socket unexpected = guard.accept()) {
+                throw new AssertionError("An unavailable display requested media or subtitles");
+            } catch (SocketTimeoutException expected) { /* Neither URL was used. */ }
+        }
+    }
+}

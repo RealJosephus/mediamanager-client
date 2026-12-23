@@ -1,4 +1,6 @@
 """Serve the MVC transport and subtitle only to the authorized immersive session."""
+import json
+import os
 import re
 import subprocess
 import sys
@@ -137,4 +139,17 @@ for grant in (4, 5):
     assert any(method == "GET" and path == f"/subtitle.srt?grant={grant}" for method, path, _ in requests), requests
 assert any(path == "/movie.ssif?grant=3" for _, path, _ in requests), requests
 assert sum(method == "GET" and path == "/subtitle.srt?grant=5" for method, path, _ in requests) >= 2, requests
+cases = {1: "missing-runtime", 2: "revoked", 3: "http-denied", 4: "subtitle-delay",
+         5: "display-return", 6: "paused-rewind", 7: "track-selection", 8: "address-renewal"}
+outcomes = re.findall(r"Case (\d+) outcome=(\d+) samples=(\d+) time=([0-9.eE+-]+) paused=(true|false)", log)
+assert sorted(int(row[0]) for row in outcomes) == sorted(cases), outcomes
+if len(sys.argv) > 3:
+    rows = [{"scenario": cases[int(case)], "outcome": int(outcome), "samples": int(samples),
+             "time": float(position), "paused": paused == "true"} for case, outcome, samples, position, paused in outcomes]
+    evidence = {"environment": "Android emulator", "commit": os.environ.get("GITHUB_SHA"), "xrCompositor": False,
+                "sessions": rows, "eyePairs": log.count("Read remote eyes"),
+                "captionPixels": [int(n) for n in re.findall(r"Received caption surface with (\d+) visible pixels", log)]}
+    report = Path(sys.argv[3])
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
 print("Verified remote SSIF ranges, timed external subtitles, track changes, paused rewind, decoder reattachment, OpenXR fallback, revocation and HTTP denial")
