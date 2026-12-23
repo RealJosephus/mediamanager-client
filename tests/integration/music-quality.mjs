@@ -79,16 +79,30 @@ export async function makeMusicFixture(directory, includeLongerTrack = false) {
 }
 
 export async function verifyMusicQuality(t, { catalog, file, origin, eventually, kind, musicResponses }) {
-  const find = async (name = title) => (await catalog.browseTracks('', 0)).entries.find(track => track.title === name);
-  const song = eventually ? await eventually('indexed FLAC', find) : await find();
+  // The files are named after their titles. A successful name lookup can
+  // precede the probe that assigns duration and genre to the same item.
+  const find = async (name = title) => {
+    const expected = name === longerTitle ? 36 : 16;
+    return (await catalog.browseTracks('', 0)).entries.find(track =>
+      track.title === name && Math.abs(track.duration - expected) < 0.01);
+  };
+  const song = eventually ? await eventually('probed 16-second FLAC', find) : await find();
   assert.ok(song, 'scanned audio track');
+  const longer = kind === 'emby' ? await eventually('probed 36-second FLAC', () => find(longerTitle)) : undefined;
   await t.test('the signed-in account receives an instant mix for the scanned track', async () => {
     const tracks = await catalog.instantMix(song.id);
     assert.ok(tracks.length > 0 && tracks.length <= 200);
     const visible = (await catalog.browseTracks('', 0)).entries;
     for (const entry of tracks) {
-      assert.ok(visible.some(track => track.id === entry.id && track.title === entry.title && track.duration === entry.duration));
+      const current = visible.find(track => track.id === entry.id);
+      assert.ok(current, 'Every mix result must be visible to the requesting account');
+      assert.deepEqual([entry.title, entry.duration], [current.title, current.duration]);
       assert.equal(entry.streamUrl, undefined);
+    }
+    if (musicResponses) {
+      const observed = musicResponses.get('Items/' + song.id + '/InstantMix');
+      assert.equal(observed.user, catalog.userId);
+      assert.deepEqual(tracks.map(track => track.id), observed.ids);
     }
     if (kind !== 'emby') assert.equal(tracks[0].id, song.id);
   });
@@ -182,7 +196,7 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
     await verifyEncoding(positionMs, rate, stop).catch(error => failures.push(error));
   }
   if (kind === 'emby') {
-    const longer = await eventually('indexed longer FLAC', () => find(longerTitle));
+    assert.ok(longer);
     const reference = digest(await readFile(join(dirname(file), longerTitle + '.flac')));
     const edition = await catalog.prepareTrack(longer.id, musicProfiles);
     await play(edition, 0, 34.5, data => assert.equal(digest(data), reference));
