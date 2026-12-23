@@ -1,5 +1,7 @@
 // @ts-check
-import { fieldValueIssue, httpOrigins } from '../../plugin-sdk/src/ui-values.ts';
+import { fieldValueIssue, httpOrigins, isRecordList } from '../../plugin-sdk/src/ui-values.ts';
+import { localize } from '../localize.mjs';
+import labels from './admin-labels.mjs';
 import { adminGuid } from '../media-browser-controls.mjs';
 
 /** @typedef {import('../media-browser-admin.mjs').AdminField} Field */
@@ -122,6 +124,37 @@ function originEditor(original, saved) {
     } } };
 }
 
+/** @param {unknown} value */
+function hostname(value) {
+  if (!text(value)) return;
+  try {
+    const host = new URL('http://' + value).hostname;
+    if (host === value.toLowerCase()) return value;
+    // Let users enter expanded IPv6 addresses. Send the canonical bracketed
+    // form required by the server, without accepting alternate numeric IPv4.
+    if (/^\[[0-9a-f:.]+\]$/i.test(value) && host.startsWith('[')) return host;
+  } catch { return; }
+}
+
+/** @param {Field} original @param {unknown} saved @param {string} locale @returns {{field: Field, editor: Editor}} */
+function hostEditor(original, saved, locale) {
+  const { ruleFormat, ...base } = original;
+  const entries = saved ?? [];
+  if (!Array.isArray(entries) || entries.some(host => !hostname(host))) throw Error('response');
+  const tr = localize(labels, locale);
+  const columns = [{ id: 'host', label: tr('Host name or IP address'), required: true }];
+  return { field: { ...base, kind: 'record-list', columns }, editor: {
+    value: entries.map(host => ({ host })), parse(input) {
+      if (!isRecordList(input, columns)) throw Error('invalid-setting');
+      return input.map(row => {
+        const host = hostname(row.host?.trim());
+        if (!host) throw Error('invalid-setting');
+        return host;
+      });
+    },
+  } };
+}
+
 /** @param {unknown} declarations @param {unknown} document @param {boolean} active @param {string} locale
  * @param {() => Promise<unknown>} readFolders
  * @returns {Promise<import('../media-browser-packages.mjs').PackageSettings>} */
@@ -143,7 +176,7 @@ export async function packageSettings(declarations, document, active, locale, re
     }
     const id = item.id, field = control(item, id, locale);
     if (item.editor !== undefined && (field.kind !== 'rule-io' || item.shape !== 'array'
-      || (item.editor !== 'media-folders' && item.editor !== 'http-origins'))) throw new Error('response');
+      || (item.editor !== 'media-folders' && item.editor !== 'http-origins' && item.editor !== 'http-hosts'))) throw new Error('response');
     /** @param {unknown} value */
     const valid = value => {
       if (value === null) return item.nullable === true;
@@ -159,7 +192,7 @@ export async function packageSettings(declarations, document, active, locale, re
     if (item.editor !== undefined) {
       const typed = item.editor === 'media-folders'
         ? folderEditor(field, document[id], folders ??= mediaFolders(await readFolders()))
-        : originEditor(field, document[id]);
+        : item.editor === 'http-hosts' ? hostEditor(field, document[id], locale) : originEditor(field, document[id]);
       fields.push(typed.field);
       editors.set(id, typed.editor);
     } else fields.push(field);

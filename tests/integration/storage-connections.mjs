@@ -107,9 +107,14 @@ export async function verifyStorageConnections(t, freshInstance, begin, connect,
     'setting.username': username, 'setting.password': davPassword });
   await ui.submit('Add AList', 'saveInstance', { name: 'Archive', 'setting.baseUrl': service.address,
     'setting.token': token, 'setting.password': folderPassword });
-  await ui.submit('Add HTTP', 'saveInstance', { name: 'Remote', 'setting.allowedPrivateHosts': '["127.0.0.1"]' });
+  const hosts = [{ host: '127.0.0.1' }, { host: 'nas.home' }, { host: '[::1]' }];
+  await ui.submit('Add HTTP', 'saveInstance', { name: 'Remote', 'setting.allowedPrivateHosts': hosts });
   const hostList = await ui.open('Remote');
-  assert.deepEqual(JSON.parse(hostList.values['setting.allowedPrivateHosts']), ['127.0.0.1']);
+  const control = hostList.schema.sections.flatMap(section => section.fields).find(field => field.id === 'setting.allowedPrivateHosts');
+  assert.equal(control.kind, 'record-list');
+  assert.deepEqual(hostList.values['setting.allowedPrivateHosts'], hosts);
+  await ui.submit('Remote', 'saveInstance', { 'setting.allowedPrivateHosts': [] });
+  assert.deepEqual((await ui.open('Remote')).values['setting.allowedPrivateHosts'], []);
   await ui.submit('Remote', 'removeInstance');
   const ids = ['Local', 'Network', 'Archive'];
   const identity = id => 'Y:\\' + id;

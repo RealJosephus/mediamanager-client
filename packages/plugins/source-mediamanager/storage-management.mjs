@@ -71,7 +71,7 @@ export function storageManagement(read) {
       for (const section of form.sections) {
         if (!section.fields.some(field => field.kind === 'danger-action')) continue;
         for (const field of section.fields) {
-          if (['text', 'number', 'select', 'switch', 'multiselect'].includes(field.kind)
+          if (['text', 'number', 'select', 'switch', 'multiselect', 'record-list'].includes(field.kind)
             && !field.id.startsWith('clear.') && !field.id.startsWith('permission.')) {
             form.draftKeys[field.id] = page + '.' + field.id;
           }

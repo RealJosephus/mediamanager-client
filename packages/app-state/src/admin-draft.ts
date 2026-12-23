@@ -9,7 +9,7 @@ export function checkedActionDraftKeys(state: Baseline, canPerformActions: boole
   if (!canPerformActions || !keys || typeof keys !== 'object' || Array.isArray(keys)) throw new Error('response');
   const allowed = new Set(state.schema.sections.flatMap(section =>
     section.fields.some(field => field.kind === 'danger-action')
-      ? section.fields.filter(field => ['switch', 'number', 'text', 'select', 'multiselect'].includes(field.kind)
+      ? section.fields.filter(field => ['switch', 'number', 'text', 'select', 'multiselect', 'record-list'].includes(field.kind)
         && !state.editableFields?.includes(field.id) && !state.asymmetricProtectedFields?.includes(field.id)).map(field => field.id)
       : []));
   const unique = new Set<string>();

@@ -24,6 +24,25 @@ test('record drafts follow label translations but never switch column identities
   }
 });
 
+test('ordered action input rows survive refresh only for the same record and column contract', () => {
+  const state = (field: string, column: string, key: string): SourceAdminState => ({
+    ...baseline({ [field]: [] }, []), actionDraftKeys: { [field]: key },
+    schema: { version: 1, sections: [{ id: 'command', title: 'Command', fields: [
+      { id: field, kind: 'record-list', label: 'Servers', columns: [{ id: column, label: 'Server', required: true }] },
+      { id: 'run', kind: 'danger-action', label: 'Save', confirmMessage: 'Save?' },
+    ] }] },
+  });
+  const before = state('hosts', 'host', 'volume.1');
+  assert.deepEqual(checkedActionDraftKeys(before, true), before.actionDraftKeys);
+  const draft = { hosts: [{ host: 'new.local' }, { host: 'files.local' }] };
+  const renamed = state('servers', 'host', 'volume.1');
+  assert.deepEqual(refreshDraft(before, draft, renamed), { values: { servers: draft.hosts }, pending: ['servers'], locked: [] });
+  assert.deepEqual(refreshDraft(before, draft, renamed, draft), { values: { servers: [] }, pending: [], locked: [] });
+  for (const next of [state('hosts', 'url', 'volume.1'), state('hosts', 'host', 'volume.2')]) {
+    assert.deepEqual(refreshDraft(before, draft, next), { values: { hosts: [] }, pending: [], locked: ['hosts'] });
+  }
+});
+
 test('retains user edits, adopts untouched server fields and never resubmits revoked fields', () => {
   const before = baseline({ a: 'one', b: 'two', c: 'three', d: 'four' });
   const latest = baseline({ a: 'server', b: 'new', c: 'read only', d: 'applied' }, ['a', 'b', 'd']);

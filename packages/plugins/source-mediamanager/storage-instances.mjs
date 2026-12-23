@@ -65,7 +65,8 @@ export async function instanceEditor(data, target, tr, locale) {
     } else {
       fields.push(field);
       const value = document[source.id];
-      form.values[id] = source.kind === 'rule-io' ? JSON.stringify(value, null, 2) : value;
+      const typed = settings.editors.get(source.id);
+      form.values[id] = typed ? typed.value : source.kind === 'rule-io' ? JSON.stringify(value, null, 2) : value;
     }
   }
   if (provider.permissions.length) {
@@ -99,7 +100,8 @@ export async function instanceEditor(data, target, tr, locale) {
         continue;
       }
       const raw = Object.hasOwn(input, key) ? input[key] : form.values[key];
-      const value = valueOf(field, raw);
+      const typed = settings.editors.get(field.id);
+      const value = typed ? typed.parse(raw) : valueOf(field, raw);
       if (!settings.accepts(field.id, value) || required && typeof value === 'string' && !value.trim()) throw Error('invalid-setting');
       values[field.id] = value;
     }

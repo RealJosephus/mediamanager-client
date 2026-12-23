@@ -88,6 +88,33 @@ test('storage connection edits use provider declarations and single-use revision
   assert.equal((await open('Films')).values['clear.setting.password'], undefined);
 });
 
+test('connection forms edit declared host and origin lists without exposing JSON or accepting URL credentials', async () => {
+  const { data, instance, writes, open, act } = fixture();
+  const provider = data.types[0]!;
+  Object.assign(provider.defaults, { upstream: [], origins: [] });
+  Object.assign(instance.values, { upstream: ['home.local'], origins: ['http://nas:8080'] });
+  Object.assign(provider, { fields: [...provider.fields,
+    { id: 'upstream', label: 'Servers', kind: 'json', shape: 'array', editor: 'http-hosts' },
+    { id: 'origins', label: 'Origins', kind: 'json', shape: 'array', editor: 'http-origins' }] });
+  const view = await open('Films');
+  const fields = view.schema.sections[0]!.fields;
+  assert.equal(fields.find(field => field.id === 'setting.upstream')?.kind, 'record-list');
+  assert.ok(view.actionDraftKeys?.['setting.upstream']);
+  assert.deepEqual(view.values['setting.upstream'], [{ host: 'home.local' }]);
+  assert.equal(view.values['setting.origins'], 'http://nas:8080');
+  for (const host of ['', ' ', '::1', 'user:pass@files', 'home:89', 'home/files', 'http://home', 'nas?key', 1]) {
+    await assert.rejects(act(view, 'saveInstance', { 'setting.upstream': [{ host }] }), /invalid-setting/);
+  }
+  await assert.rejects(act(view, 'saveInstance', { 'setting.upstream': '["home.local"]' }), /invalid-setting/);
+  await assert.rejects(act(view, 'saveInstance', { 'setting.upstream': [{ host: 'home', token: 'no' }] }), /invalid-setting/);
+  assert.equal(writes.length, 0);
+  await act(view, 'saveInstance', { 'setting.upstream': [{ host: 'localhost ' }, { host: '[0:0:0:0:0:0:0:1]' }],
+    'setting.origins': 'https://NAS:443/\nhttp://[::1]:8080' });
+  const next = await open('Films');
+  assert.deepEqual(next.values['setting.upstream'], [{ host: 'localhost' }, { host: '[::1]' }]);
+  assert.equal(next.values['setting.origins'], 'https://nas\nhttp://[::1]:8080');
+});
+
 test('connection forms refuse unexpected secrets, provider changes and late saves from other records', async () => {
   const { data, instance, writes, open, act } = fixture();
   const view = await open('Films');

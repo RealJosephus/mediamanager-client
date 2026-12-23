@@ -665,7 +665,9 @@ async function editAdminSchema(t, engine) {
     types: [{ type: 'webdav', label: 'WebDAV', scope: ['baseUrl', 'username'], required: ['baseUrl'],
       defaults: { baseUrl: '', username: '' }, permissions: ['create', 'replace'],
       fields: [{ id: 'baseUrl', kind: 'text', label: 'Server URL' }, { id: 'username', kind: 'text', label: 'Username' },
-        { id: 'password', kind: 'secret', label: 'Password' }] }],
+        { id: 'password', kind: 'secret', label: 'Password' }] },
+    { type: 'http', label: 'HTTP', scope: ['allowedPrivateHosts'], required: [], defaults: { allowedPrivateHosts: [] }, permissions: [],
+      fields: [{ id: 'allowedPrivateHosts', kind: 'json', shape: 'array', editor: 'http-hosts', label: 'Allowed private hosts' }] }],
   };
   const browsed = [];
   const api = await listen(t, createServer(async (req, res) => {
@@ -695,7 +697,13 @@ async function editAdminSchema(t, engine) {
       case '/System/Configuration': return json(200, { ServerName: 'Schema server' });
       case '/Storage/Management':
         if (req.method === 'POST') {
-          if (body.action === 'create-instance') {
+          if (body.action === 'create-instance' && body.type === 'http') {
+            assert.deepEqual(body, { action: 'create-instance', id: 'Intranet', type: 'http', revision: 'removed',
+              values: { allowedPrivateHosts: ['nas.local'] }, permissions: [], secrets: {} });
+            connections.instances.push({ id: body.id, type: body.type, assigned: [], values: body.values,
+              available: true, editable: true, permissions: [], writes: [] });
+            connections.revision = 'hosts';
+          } else if (body.action === 'create-instance') {
             assert.deepEqual(body, { action: 'create-instance', id: 'Family', type: 'webdav', revision: 'initial',
               values: { baseUrl: 'https://files.example/', username: 'owner' }, permissions: [], secrets: { password: 'private-test' } });
             connections.instances.push({ id: body.id, type: body.type, assigned: ['password'], values: body.values,
@@ -828,6 +836,19 @@ async function editAdminSchema(t, engine) {
   await button('Add WebDAV').waitFor();
   assert.equal(connections.revision, 'removed');
   assert.equal(await button('Family · webdav').count(), 0);
+  await button('Add HTTP').click();
+  await page.getByLabel('Connection ID', { exact: true }).fill('Intranet');
+  const hostInput = page.getByLabel('Host name or IP address', { exact: true });
+  for (const host of ['nas.local', '192.168.10.1']) {
+    await button('Add entry · Allowed private hosts').click();
+    await hostInput.fill(host);
+  }
+  await button('Remove 2').click();
+  assert.equal(await hostInput.inputValue(), 'nas.local');
+  await button('Save connection').click();
+  await prompt.getByRole('button', { name: 'Save connection' }).click();
+  await button('Intranet · http').waitFor();
+  assert.equal(connections.revision, 'hosts');
   await button('Back to server administration').click();
   await button('Transcoding').click();
   await button('Hardware Decoding Codecs h264').press('ArrowDown');
