@@ -50,6 +50,17 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   const [result, setResult] = useState<SourceAdminActionResult>();
   const disclosure = result?.outcome === 'completed' && result.secret ? result : undefined;
   const dismiss = useCallback(() => setResult(current => current?.secret ? undefined : current), []);
+  const suspend = useCallback(() => {
+    dismiss();
+    if (!view) return;
+    setDraft(current => {
+      const clean = { ...current };
+      for (const section of view.schema.sections) for (const field of section.fields) {
+        if (field.kind === 'secret') clean[field.id] = view.values[field.id];
+      }
+      return clean;
+    });
+  }, [dismiss, view]);
   useEffect(() => {
     if (!disclosure) return;
     const timer = setTimeout(dismiss, 60_000);
@@ -215,6 +226,14 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       setResult(outcome);
       if (outcome.outcome === 'blocked' && outcome.refresh) await reconcile(snapshot, retained);
       else if (outcome.outcome === 'completed' && outcome.refresh !== false) {
+        if (outcome.returnToParent && trail.length && !outcome.secret && !snapshot.schema.sections.some(group =>
+          group.id !== section.id && modified(group).length)) {
+          setSelection(undefined);
+          setView(undefined);
+          setDraft({});
+          setTrail(previous => previous.slice(0, -1));
+          return;
+        }
         // A successful action consumes its own inputs even when reloading the
         // page fails. Never transfer those edits to a newly inserted row.
         const completed = Object.fromEntries(section.fields.filter(field => Object.hasOwn(snapshot.actionDraftKeys ?? {}, field.id))
@@ -295,7 +314,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       },
     };
   }
-  return { view, draft, busy, cancellation, cancelAction, error, result: disclosure ? undefined : result, disclosure, dismiss,
+  return { view, draft, busy, cancellation, cancelAction, error, result: disclosure ? undefined : result, disclosure, dismiss, suspend,
     setValue, changes, save, saveDocument, fieldActions, dirty, trail, pages, currentPage,
     discard, modified, activeInput, actionInput, retryLoad, conflict, selectedSection, selectSection,
     confirmDraft: () => { if (!busy && !conflict?.unavailable) { setConflict(undefined); setError(undefined); } },

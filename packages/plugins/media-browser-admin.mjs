@@ -35,6 +35,12 @@ import { backupAdmin } from './media-browser-backups.mjs';
 /**
  * @typedef {{
  *   load(tr: Translate): Promise<{ section: AdminSection, values: Record<string, unknown>, editableFields: string[], baseline: unknown }>,
+ *   pages?: {
+ *     link(tr: Translate): import('../plugin-sdk/src/index.ts').UiSchemaOption,
+ *     owns(page: string): boolean,
+ *     load(page: string, tr: Translate, locale: string): Promise<AdminState>,
+ *     act(id: string, values: AdminState['values'], baseline: AdminState['baselineSnapshot'], tr: Translate): Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>
+ *   },
  *   accepts(key: string): boolean,
  *   act?(id: string, baseline: unknown, tr: Translate): Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult | undefined>,
  *   save(changes: Readonly<Record<string, unknown>>, baseline: unknown): Promise<void>
@@ -351,6 +357,7 @@ export function adminOperations(request, root, options = {}) {
   const forms = new Map();
   /** @param {string} page */
   const slot = page => configurationPages.has(page) || page === 'repositories' || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
+    : extension?.pages?.owns(page) ? 'extension'
     : page === 'libraries' ? page : page.startsWith('library:') ? 'library'
     : page.startsWith('task:') ? 'task'
     : metadata.owns(page) ? 'metadata'
@@ -408,6 +415,7 @@ export function adminOperations(request, root, options = {}) {
     if (copy?.owns(page)) return copy.load(page);
     copy?.reset();
     if (metadata.owns(page)) return metadata.load(page);
+    if (extension?.pages?.owns(page)) return extension.pages.load(page, tr, locale);
     if (systemPage(page)) return system.load(page);
     if (page === 'logs' || page.startsWith('log:')) return logs.load(page);
     if (manager.owns(page)) return manager.load(page);
@@ -600,7 +608,10 @@ export function adminOperations(request, root, options = {}) {
       Object.assign(values, backups.values);
     }
     const selected = Object.fromEntries(fields.map(({ id }) => [id, configuration[id]]));
-    return { schema: { version: 1, sections }, values, editableFields, pages: settingsPages(locale),
+    /** @type {import('../plugin-sdk/src/index.ts').UiSchemaOption[]} */
+    const pages = settingsPages(locale);
+    if (extension?.pages) pages.push(extension.pages.link(tr));
+    return { schema: { version: 1, sections }, values, editableFields, pages,
       baselineSnapshot: { configuration: selected, ...(extra && { storage: extra.baseline }), ...(backups && { archives: backups.archives, backupTag: backups.tag }) } };
   }
 
@@ -754,6 +765,9 @@ export function adminOperations(request, root, options = {}) {
     },
     /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['performAdminAction']>} */
     async performAdminAction(action, values, baseline, operation) {
+      if (typeof baseline?.page === 'string' && extension?.pages?.owns(baseline.page)) {
+        return extension.pages.act(action, values, resolveForm(baseline), tr);
+      }
       if (typeof baseline?.page === 'string' && copy?.owns(baseline.page)) return copy.act(action, values, resolveForm(baseline));
       if (typeof baseline?.page === 'string' && metadata.owns(baseline.page)) {
         return metadata.act(baseline.page, action, values, resolveForm(baseline));

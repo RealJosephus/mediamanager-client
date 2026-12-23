@@ -11,6 +11,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { beginConnectionFlow, beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { verifyFirstRun } from './first-run.mjs';
+import { provisionProxies, verifyStorageConnections } from './storage-connections.mjs';
 import { connectEmby } from '../../packages/plugins/source-emby/catalog.mjs';
 import { connectJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery.ts';
@@ -59,6 +60,13 @@ test('a source plugin configures a fresh MediaManager instance and recovers its 
   assert.ok(checkout && process.env.MEDIAMANAGER_TEST_POSTGRES);
   const { freshInstance } = await import(pathToFileURL(resolve(checkout, 'tests/helpers/fresh-instance.ts')).href);
   await verifyFirstRun(t, freshInstance, beginConnectionFlow);
+});
+
+test('a source plugin edits authenticated storage and reopens the configured volumes after restart', async t => {
+  const checkout = process.env.MEDIAMANAGER_SERVER_ROOT;
+  assert.ok(checkout && process.env.MEDIAMANAGER_TEST_POSTGRES);
+  const { freshInstance } = await import(pathToFileURL(resolve(checkout, 'tests/helpers/fresh-instance.ts')).href);
+  await verifyStorageConnections(t, freshInstance, beginConnectionFlow, connectSource, listen);
 });
 
 test('streams a scanned MediaManager library, resumes per account and strips a delegated Matroska stream', async t => {
@@ -209,17 +217,24 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   runtime = await createTestRuntime({ database, importedMarkerReader: true, serverId: randomUUID().replaceAll('-', ''),
     pluginOptions: { options: { 'schedules-direct': { fetch: guide.service }, hdhomerun: tuners.options } },
     programDataPath: join(root, 'program'), configurationDirectoryPath: join(root, 'config'), storageConfiguration,
-    environment: { ...process.env, MEDIAMANAGER_STREAM_PROXY_URL: proxy,
-      MEDIAMANAGER_STREAM_PROXY_EDGE_URL: edge + '/edge/',
-      MEDIAMANAGER_STREAM_PROXY_EDGE_SIGNING_SECRET: edgeSigning, MEDIAMANAGER_STREAM_PROXY_EDGE_SEALING_SECRET: edgeSealing,
-      MEDIAMANAGER_STREAM_PROXY_MISMATCH_URL: edge,
-      MEDIAMANAGER_STREAM_PROXY_MISMATCH_SIGNING_SECRET: edgeSigning, MEDIAMANAGER_STREAM_PROXY_MISMATCH_SEALING_SECRET: sealing,
-      MEDIAMANAGER_STREAM_PROXY_SIGNING_SECRET: secret, MEDIAMANAGER_STREAM_PROXY_SEALING_SECRET: sealing },
     onError: error => t.diagnostic(String(error)),
     configuration: { UICulture: 'en-US', IsStartupWizardCompleted: true, MinResumePct: 1, MaxResumePct: 95, MinResumeDurationSeconds: 1 },
   });
   const address = 'http://127.0.0.1:' + runtime.networkHost.listeners.find(listener => listener.scheme === 'http').port;
   const admin = (await runtime.apiKeys.create('Fixture provisioning')).AccessToken;
+  const adminContext = { deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
+    storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'admin-backup') };
+  const adminSession = await connectSource({ address, loginMethod: 'api-key', apiKey: admin }, adminContext);
+  assert.equal(adminSession.accountKind, 'admin-api-key');
+  assert.equal(adminSession.playable, false);
+  assert.equal(adminSession.realtime, undefined);
+  await t.test('a source plugin registers and selects independent signed proxy endpoints', async () => {
+    await provisionProxies(adminSession, [
+      { name: 'PRIMARY', url: proxy, signingSecret: secret, sealingSecret: sealing },
+      { name: 'EDGE', url: edge + '/edge/', signingSecret: edgeSigning, sealingSecret: edgeSealing },
+      { name: 'MISMATCH', url: edge, signingSecret: edgeSigning, sealingSecret: sealing },
+    ]);
+  });
   async function readConfiguration(suffix = '') {
     const response = await fetch(address + '/System/Configuration' + suffix, {
       headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
@@ -699,12 +714,6 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     } finally { await datedReader.stop(); dateOnly = false; }
     await catalog.update(negotiated.id, 'stop', 0, true);
 
-    const adminContext = { deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
-      storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'admin-backup') };
-    const adminSession = await connectSource({ address, loginMethod: 'api-key', apiKey: admin }, adminContext);
-    assert.equal(adminSession.accountKind, 'admin-api-key');
-    assert.equal(adminSession.playable, false);
-    assert.equal(adminSession.realtime, undefined);
     const reopenedAdmin = await restoreSource(adminContext);
     assert.equal(reopenedAdmin.serverId, adminSession.serverId);
     await t.test('publish branding and reject an edit overtaken after the conditional read', async () => {
@@ -1271,7 +1280,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal((await checkProxy('EDGE')).outcome, 'completed');
     assert.equal((await checkProxy('MISMATCH')).outcome, 'blocked');
     assert.equal(upstreamReads.length, beforeCheck);
-    assert.equal(edited.values.streamProxy, 'default');
+    assert.equal(edited.values.streamProxy, 'PRIMARY');
     const configured = await reopenedAdmin.saveAdminState({ [deliveryField]: deliveryRules, streamProxy: 'EDGE' }, edited.baselineSnapshot);
     assert.equal(configured.values.streamProxy, 'EDGE');
     const savedStorage = await readFile(storageConfiguration, 'utf8');
@@ -1288,7 +1297,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     const disabled = await reopenedAdmin.saveAdminState({ streamProxy: 'disabled' }, configured.baselineSnapshot);
     assert.equal(disabled.values.streamProxy, 'disabled');
     await verifyDelivery(address);
-    const restored = await reopenedAdmin.saveAdminState({ [deliveryField]: edited.values[deliveryField], streamProxy: 'default' }, disabled.baselineSnapshot);
+    const restored = await reopenedAdmin.saveAdminState({ [deliveryField]: edited.values[deliveryField], streamProxy: 'PRIMARY' }, disabled.baselineSnapshot);
     await verifyDelivery(proxy);
     assert.deepEqual(restored.values[deliveryField], edited.values[deliveryField]);
     assert.deepEqual(runtime.storage.configuration(), beforeDelivery);

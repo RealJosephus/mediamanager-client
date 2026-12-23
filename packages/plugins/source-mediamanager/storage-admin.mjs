@@ -1,15 +1,12 @@
 // @ts-check
 import { action } from '../media-browser-controls.mjs';
+import { allowedSelection, permissions, proxySettings } from './storage-model.mjs';
+import { storageManagement } from './storage-management.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaField} AdminField */
 /** @typedef {{ pathPrefix: string, mode: string }} DeliveryRule */
 /** @typedef {{ path: string, instanceId: string, available: boolean, caseSensitive: boolean, writes: string[], streamDelivery: DeliveryRule[] }} StorageMount */
-/** @typedef {{ id: string, url: string, signingSecretRef: string, sealingSecretRef: string }} ProxyProfile */
-/** @typedef {{ selected: string, profiles: ProxyProfile[] }} StreamProxy */
+/** @typedef {import('./storage-model.mjs').StreamProxy} StreamProxy */
 /** @typedef {{ revision: string, mounts: StorageMount[], streamProxy: StreamProxy }} Delivery */
-const permissions = new Map([
-  ['create', 'Create files'], ['replace', 'Replace files'], ['mkdir', 'Create directories'], ['delete', 'Delete'],
-  ['rename', 'Rename'], ['conditionalWrite', 'Conditional writes'], ['atomicReplace', 'Atomic replacement'],
-]);
 const checks = new Map([
   ['directory', 'Directory reached.'], ['file', 'File reached.'], ['not-found', 'Mount root not found.'],
   ['permission-denied', 'Access denied.'], ['authentication-required', 'Authentication required.'],
@@ -22,32 +19,6 @@ const proxyChecks = new Map([
   ['invalid-response', 'The proxy did not return the expected verification code.'],
   ['timeout', 'Proxy check timed out.'], ['unavailable', 'Proxy unavailable.'],
 ]);
-
-/** @param {StreamProxy} proxy @param {unknown} id */
-function allowedSelection(proxy, id) {
-  return id === 'default' || id === 'disabled' || proxy.profiles.some(profile => profile.id === id);
-}
-
-/** @param {StreamProxy} proxy @returns {StreamProxy} */
-function proxySettings(proxy) {
-  if (!Array.isArray(proxy?.profiles)) throw Error('response');
-  const seen = new Set();
-  const profiles = proxy.profiles.map(profile => {
-    const { id, url, signingSecretRef, sealingSecretRef } = profile ?? {};
-    if (typeof id !== 'string' || (id !== 'default' && !/^[A-Z][A-Z0-9_]{0,47}$/.test(id)) || seen.has(id)
-      || typeof url !== 'string' || /[?#]/.test(url)) throw Error('response');
-    let address;
-    try { address = new URL(url); } catch { throw Error('response'); }
-    const namespace = 'MEDIAMANAGER_STREAM_PROXY_' + (id === 'default' ? '' : id + '_');
-    if (!['http:', 'https:'].includes(address.protocol) || address.username || address.password
-      || signingSecretRef !== namespace + 'SIGNING_SECRET'
-      || (sealingSecretRef !== signingSecretRef && sealingSecretRef !== namespace + 'SEALING_SECRET')) throw Error('response');
-    seen.add(id);
-    return { id, url: address.href, signingSecretRef, sealingSecretRef };
-  });
-  if (!allowedSelection(proxy, proxy.selected)) throw Error('response');
-  return { selected: proxy.selected, profiles };
-}
 
 const deliveryOptions = [
   { value: 'server', label: 'Stream through server', labelKey: 'server:delivery/server' },
@@ -86,6 +57,7 @@ export function storageAdmin(request) {
     }
   }
   return {
+    pages: storageManagement(read),
     accepts: key => key === 'streamProxy' || key.startsWith('streamDelivery.'),
     async load(tr) {
       const status = /** @type {{ delivery: Delivery, instances: { available: boolean }[], portableMountContract?: {
@@ -105,24 +77,23 @@ export function storageAdmin(request) {
         : 'All configured storage instances must be reachable to apply a storage change.';
       const { profiles, selected } = storage.streamProxy;
       if (profiles.length) {
-        const defaultLabel = profiles.some(profile => profile.id === 'default') ? tr('Server default') : tr('Server default (disabled)');
-        const options = [{ value: 'default', label: defaultLabel }, { value: 'disabled', label: tr('Disabled') },
-          ...profiles.filter(entry => entry.id !== 'default').map(({ id, url }) => ({ value: id, label: id + ' · ' + url }))];
+        const options = [{ value: 'disabled', label: tr('Disabled') },
+          ...profiles.map(({ id, url }) => ({ value: id, label: id + ' · ' + url }))];
         mountFields.push({ id: 'streamProxy', kind: 'select', label: tr('Streaming proxy'), required: true, options,
-          description: tr('Choose a server-provisioned proxy. If disabled, proxy requests use the server.') });
+          description: tr('Manage proxy addresses and keys in Storage connections. Disable to stream through the server.') });
         values.streamProxy = selected;
         editableFields.push('streamProxy');
         for (const profile of profiles) {
-          const name = profile.id === 'default' ? tr('Server default') : profile.id;
+          const name = profile.id;
           const id = 'proxyProfile.' + profile.id;
           mountFields.push({ id, kind: 'status-card', label: name + ' · ' + profile.url });
-          values[id] = ['HMAC · ' + profile.signingSecretRef, tr('Encryption') + ' · ' + profile.sealingSecretRef].join('\n');
+          values[id] = profile.separateKey ? tr('Separate encryption key set') : tr('Encryption uses the signing key');
           mountFields.push(action('checkProxy.' + profile.id, tr('Check proxy {name}', { name }),
             tr('Verify signing and encryption at {url} without reading media?', { url: profile.url })));
         }
       } else {
         mountFields.push({ id: 'proxySetup', kind: 'status-card', label: tr('Streaming proxy') });
-        values.proxySetup = tr('Configure a proxy URL and signing key on the server to enable proxy delivery.');
+        values.proxySetup = tr('Add a proxy in Storage connections to enable proxy delivery.');
       }
       for (const [index, mount] of (status.portableMountContract?.mounts ?? []).entries()) {
         const id = 'portableMountStatus.' + index;

@@ -38,12 +38,11 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
   const exit = useAdminExit(admin, close, () => setSelectedSection(undefined));
   useBackAction('administration', exit.back, admin.trail.length + 1);
   useEffect(() => {
-    if (!admin.disclosure) return;
-    const hide = () => { if (window.document.hidden) admin.dismiss(); };
+    const hide = () => { if (window.document.hidden) admin.suspend(); };
     hide();
     window.document.addEventListener('visibilitychange', hide);
     return () => window.document.removeEventListener('visibilitychange', hide);
-  }, [admin.disclosure, admin.dismiss]);
+  }, [admin.disclosure, admin.suspend]);
   useEffect(() => {
     if (!admin.dirty) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };

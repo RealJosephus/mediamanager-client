@@ -37,11 +37,14 @@ export function LibraryAdmin({ hub, slot, entry, close, insets }: {
   }, [hub, slot.slotId]);
   const admin = useLibraryAdmin(hub, slot.slotId, 'form', revision, entry);
   useEffect(() => {
-    if (!admin.disclosure) return;
-    if (AppState.currentState !== 'active') admin.dismiss();
-    const sub = AppState.addEventListener('change', state => { if (state !== 'active') admin.dismiss(); });
+    if (AppState.currentState === 'background') admin.suspend();
+    else if (AppState.currentState !== 'active') admin.dismiss();
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'background') admin.suspend();
+      else if (state !== 'active') admin.dismiss();
+    });
     return () => sub.remove();
-  }, [admin.disclosure, admin.dismiss]);
+  }, [admin.disclosure, admin.dismiss, admin.suspend]);
   const { selectedSection, selectSection } = admin;
   const locale = i18n.resolvedLanguage ?? 'en-US';
   const schema = admin.view?.schema;

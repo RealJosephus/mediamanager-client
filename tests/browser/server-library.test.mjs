@@ -656,11 +656,17 @@ async function editAdminSchema(t, engine) {
   }));
   let encoding = { HardwareDecodingCodecs: ['h264'], TranscodingTempPath: '', Aliases: { name: 'first' },
     Filters: [{ enabled: true }], Concurrent: 1 };
-  const storage = { revision: 'first', streamProxy: { selected: 'default', profiles: [
-    { id: 'EDGE', url: 'https://proxy.example/', signingSecretRef: 'MEDIAMANAGER_STREAM_PROXY_EDGE_SIGNING_SECRET',
-      sealingSecretRef: 'MEDIAMANAGER_STREAM_PROXY_EDGE_SEALING_SECRET' },
+  const storage = { revision: 'first', streamProxy: { selected: 'disabled', profiles: [
+    { id: 'EDGE', url: 'https://proxy.example/', separateKey: true },
   ] }, mounts: [{ path: '/media', instanceId: 'movies', available: true,
     writes: [], caseSensitive: true, streamDelivery: [] }] };
+  const connections = {
+    revision: 'initial', streamProxy: storage.streamProxy, instances: [], mounts: [], libraryRoots: null,
+    types: [{ type: 'webdav', label: 'WebDAV', scope: ['baseUrl', 'username'], required: ['baseUrl'],
+      defaults: { baseUrl: '', username: '' }, permissions: ['create', 'replace'],
+      fields: [{ id: 'baseUrl', kind: 'text', label: 'Server URL' }, { id: 'username', kind: 'text', label: 'Username' },
+        { id: 'password', kind: 'secret', label: 'Password' }] }],
+  };
   const browsed = [];
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -687,6 +693,21 @@ async function editAdminSchema(t, engine) {
         if (exposeArchiveTag) res.setHeader('ETag', '"archives,empty"');
         return json(200, []);
       case '/System/Configuration': return json(200, { ServerName: 'Schema server' });
+      case '/Storage/Management':
+        if (req.method === 'POST') {
+          if (body.action === 'create-instance') {
+            assert.deepEqual(body, { action: 'create-instance', id: 'Family', type: 'webdav', revision: 'initial',
+              values: { baseUrl: 'https://files.example/', username: 'owner' }, permissions: [], secrets: { password: 'private-test' } });
+            connections.instances.push({ id: body.id, type: body.type, assigned: ['password'], values: body.values,
+              available: true, editable: true, permissions: [], writes: [] });
+            connections.revision = 'added';
+          } else {
+            assert.deepEqual(body, { action: 'remove-instance', id: 'Family', revision: 'added' });
+            connections.instances = [];
+            connections.revision = 'removed';
+          }
+        }
+        return json(200, connections);
       case '/Storage/Status':
         if (url.searchParams.has('checkProxy')) {
           assert.equal(url.searchParams.get('checkProxy'), 'EDGE');
@@ -774,7 +795,7 @@ async function editAdminSchema(t, engine) {
   await button('Check proxy EDGE').click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Check proxy EDGE' }).click();
   await page.getByText('https://proxy.example/ · Signing and encryption keys verified.', { exact: true }).waitFor();
-  await button('Streaming proxy Server default (disabled)').click();
+  await button('Streaming proxy Disabled').click();
   await option('EDGE · https://proxy.example/').click();
   await button('Add rule').click();
   await page.getByLabel('Path prefix').fill('/cinema');
@@ -786,6 +807,28 @@ async function editAdminSchema(t, engine) {
   assert.equal(storage.streamProxy.selected, 'EDGE');
   await button('Streaming proxy EDGE · https://proxy.example/').waitFor();
 
+  await button('Storage connections').click();
+  await button('Add WebDAV').click();
+  await page.getByLabel('Connection ID', { exact: true }).fill('Family');
+  await page.getByLabel('Server URL', { exact: true }).fill('https://files.example/');
+  await page.getByLabel('Username', { exact: true }).fill('owner');
+  const credential = page.getByLabel('Password', { exact: true });
+  assert.equal(await credential.getAttribute('type'), 'password');
+  await credential.fill('private-test');
+  await button('Save connection').click();
+  const prompt = page.getByRole('alertdialog');
+  assert.doesNotMatch(await prompt.innerText(), /private-test/);
+  await prompt.getByRole('button', { name: 'Save connection' }).click();
+  await button('Family · webdav').click();
+  assert.equal(await credential.inputValue(), '');
+  await page.getByText('Already set. Leave blank to keep it.').waitFor();
+  await navigation.getByRole('button', { name: 'Remove connection' }).click();
+  await page.locator('.admin-fields').getByRole('button', { name: 'Remove connection' }).click();
+  await prompt.getByRole('button', { name: 'Remove connection' }).click();
+  await button('Add WebDAV').waitFor();
+  assert.equal(connections.revision, 'removed');
+  assert.equal(await button('Family · webdav').count(), 0);
+  await button('Back to server administration').click();
   await button('Transcoding').click();
   await button('Hardware Decoding Codecs h264').press('ArrowDown');
   await page.keyboard.press('End');
@@ -1132,7 +1175,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
         return res.writeHead(204).end();
       }
       case '/System/Configuration': return json(200, { ServerName: 'Backup server' });
-      case '/Storage/Status': return json(200, { instances: [], delivery: { revision: 'initial', mounts: [], streamProxy: { selected: 'default', profiles: [] } },
+      case '/Storage/Status': return json(200, { instances: [], delivery: { revision: 'initial', mounts: [], streamProxy: { selected: 'disabled', profiles: [] } },
         portableMountContract: { mounts: [{ mountId: 'movies', accessRoot: '/movies', returnPolicy: 'required' }] } });
       case '/Backup':
         res.setHeader('ETag', '"archives,' + creations + '"');

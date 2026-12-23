@@ -44,6 +44,11 @@ test('shared administrator translations preserve placeholders, user data and ser
     }
   }
   const manager = { ...dictionary, ...managerLabels };
+  for (const module of ['storage-model', 'storage-instances', 'storage-mounts', 'storage-management']) {
+    const code = await readFile(new URL('../../packages/plugins/source-mediamanager/' + module + '.mjs', import.meta.url), 'utf8');
+    for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(manager[match[1]!], module + ' ' + match[1]);
+    if (module === 'storage-model') for (const match of code.matchAll(/\['[\w-]+', '([^']+)'\]/g)) assert.ok(manager[match[1]!], match[1]);
+  }
   for (const module of ['account', 'library', 'node', 'storage']) {
     const code = await readFile(new URL('../../packages/plugins/source-mediamanager/' + module + '-admin.mjs', import.meta.url), 'utf8');
     for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(manager[match[1]!], module + ' ' + match[1]);
@@ -98,8 +103,7 @@ test('shared administrator translations preserve placeholders, user data and ser
 
 test('switching languages updates source-specific forms and feedback without translating identifiers or names', async () => {
   const id = 'a'.repeat(32), folder = 'b'.repeat(32), name = 'Read only', path = '/Films/{name}';
-  const profile = { id: 'EDGE', url: 'https://proxy.example/', signingSecretRef: 'MEDIAMANAGER_STREAM_PROXY_EDGE_SIGNING_SECRET',
-    sealingSecretRef: 'MEDIAMANAGER_STREAM_PROXY_EDGE_SEALING_SECRET' };
+  const profile = { id: 'EDGE', url: 'https://proxy.example/', separateKey: true };
   const request = async (route: string) => {
     if (route === 'System/Configuration') return Response.json({ ServerName: name });
     if (route === 'Backup') return Response.json([{ Path: 'Daily.zip', DateCreated: '2025-03-26T14:35:22Z',
@@ -128,7 +132,7 @@ test('switching languages updates source-specific forms and feedback without tra
     assert.equal(fields.find(field => field.id === 'streamProxy')?.label, tr('Streaming proxy'));
     assert.equal(fields.find(field => field.id === 'checkMount.0')?.label, tr('Check access to {path}', { path }));
     assert.equal(view.values['mountStatus.0'], [name, tr('Create files'), tr('Case sensitive')].join(' · '));
-    assert.ok(String(view.values['proxyProfile.EDGE']).includes(profile.sealingSecretRef));
+    assert.equal(view.values['proxyProfile.EDGE'], tr('Separate encryption key set'));
     const checked = await session.performAdminAction('checkProxy.EDGE', {}, view.baselineSnapshot);
     assert.equal(checked.message, profile.url + ' · ' + tr('Signing and encryption keys verified.'));
     for (const content of ['Database', 'Metadata', 'Subtitles', 'Timeline previews']) {

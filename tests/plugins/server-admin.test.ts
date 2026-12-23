@@ -1241,7 +1241,7 @@ test('overview checks a declared root and edits only its rules without requestin
   const config = { ServerName: 'Home', CertificatePassword: 'private-password', PluginRepositories: [{ Url: 'private-url' }] };
   const mount = { path: '/films', instanceId: id, available: true, caseSensitive: false, writes: ['create', 'replace'],
     streamDelivery: [] as { pathPrefix: string; mode: string }[], config: { password: 'private-storage' } };
-  const storage = { revision: 'first', streamProxy: { selected: 'default', profiles: [] }, mounts: [mount, { ...mount, path: '/offline', available: false }] };
+  const storage = { revision: 'first', streamProxy: { selected: 'disabled', profiles: [] }, mounts: [mount, { ...mount, path: '/offline', available: false }] };
   const calls: string[] = [];
   const request = async (path: string, init?: { method?: string; body?: unknown }) => {
     if (path === 'System/Configuration') return Response.json(config);
@@ -1282,10 +1282,9 @@ test('overview checks a declared root and edits only its rules without requestin
   await assert.rejects(save('/live'), /configuration-changed/);
 });
 
-test('storage exposes only approved proxy references and verifies the checked and saved profile', async () => {
-  const profile = { id: 'EDGE', url: 'https://proxy.example/edge/', signingSecretRef: 'MEDIAMANAGER_STREAM_PROXY_EDGE_SIGNING_SECRET',
-    sealingSecretRef: 'MEDIAMANAGER_STREAM_PROXY_EDGE_SEALING_SECRET', signingSecret: 'private-test' };
-  const storage = { revision: 'one', mounts: [], streamProxy: { selected: 'default', profiles: [profile] } };
+test('storage exposes only approved proxy addresses and verifies the checked and saved profile', async () => {
+  const profile = { id: 'EDGE', url: 'https://proxy.example/edge/', separateKey: true, signingSecret: 'private-test' };
+  const storage = { revision: 'one', mounts: [], streamProxy: { selected: 'disabled', profiles: [profile] } };
   const calls: string[] = [];
   let result = 'verified', match = true;
   const request = async (path: string, init?: { method?: string; body?: unknown }) => {
@@ -1304,7 +1303,7 @@ test('storage exposes only approved proxy references and verifies the checked an
   const view = await session.loadAdminState();
   assert.ok(validateUiSchema(view.schema).valid);
   assert.doesNotMatch(JSON.stringify(view), /private-/);
-  assert.match(String(view.values['proxyProfile.EDGE']), /EDGE_SEALING_SECRET/);
+  assert.equal(view.values['proxyProfile.EDGE'], 'Separate encryption key set');
   const check = (id: string) => session.performAdminAction('checkProxy.' + id, {}, view.baselineSnapshot);
   const save = (streamProxy: unknown) => session.saveAdminState({ streamProxy }, view.baselineSnapshot);
   await assert.rejects(check('unknown'), /forbidden/);

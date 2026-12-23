@@ -789,6 +789,8 @@ export interface SourceAdminActionResult {
   readonly messageCode?: string;
   /** Set false if success makes an immediate refresh impossible, such as a server shutdown. */
   readonly refresh?: boolean;
+  /** After creating or removing a record, reload its parent list if no other draft would be lost. */
+  readonly returnToParent?: boolean;
 }
 
 export interface CrossSourceWatchEvent {

@@ -7,6 +7,7 @@ on:
       - '.github/workflows/library-integration.yml'
       - 'tests/integration/mediamanager-library.mjs'
       - 'tests/integration/server-admin.mjs'
+      - 'tests/integration/storage-connections.mjs'
       - 'tests/integration/guide-account.mjs'
       - 'tests/integration/first-run.mjs'
       - 'packages/plugins/access-labels.mjs'
