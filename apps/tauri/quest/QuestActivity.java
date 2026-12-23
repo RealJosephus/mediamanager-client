@@ -40,7 +40,8 @@ public class QuestActivity extends Activity {
     private Bundle stream;
     private QuestWebFrames web;
     private double webSeek = Double.NaN;
-    private boolean restoredTracks, streamFailed, externalSubtitles;
+    private QuestTracks tracks;
+    private boolean restoredTracks, streamFailed;
     private boolean paused, ended, pendingSeek;
     private String failure;
     private PanoramaRenderer panorama;
@@ -122,6 +123,8 @@ public class QuestActivity extends Activity {
                                 getAssets(), request.getStringExtra("depthPreprocess"),
                                 request.getIntExtra("depthStandard", 0), request.getIntExtra("depthRange", 0));
                         }
+                        tracks = new QuestTracks(request.getIntExtra("audioTrack", -1), request.getIntExtra("subtitleTrack", 0),
+                            stream != null && stream.containsKey("subtitleUrl") ? this::attachSidecar : null);
                         String result = closing ? null : runMovie(output[0], output[1], request.getFloatExtra("pixelAspect", 1f),
                             projection, packing,
                             request.getBooleanExtra("swapEyes", false), request.getFloatExtra("widthMetres", 2.4f),
@@ -165,7 +168,7 @@ public class QuestActivity extends Activity {
 
     // JNI calls these methods on the thread that owns the EGL context and the libmpv handle.
     final void prepareControls(boolean sharedCaptions) {
-        controls = new QuestControls(sharedCaptions, getIntent().getStringExtra("controlLabels"));
+        controls = new QuestControls(sharedCaptions, getIntent().getStringExtra("controlLabels"), tracks);
         dismissMenu.set(false);
         menuOpen = false;
         seekable = false;
@@ -219,27 +222,23 @@ public class QuestActivity extends Activity {
             player = PlaybackSurface.attach(input, subtitles, false);
             audioRoute = new AndroidAudioRoute(this);
             audioRoute.apply(player);
-            if (subtitles != null) PlaybackSurface.spatialSubtitles(player, getIntent().getIntExtra("subtitleTrack", 0), subtitleWidth, subtitleHeight);
+            int subtitle = tracks.beginDecoder(subtitles != null);
+            if (subtitles != null) PlaybackSurface.spatialSubtitles(player, subtitle, subtitleWidth, subtitleHeight);
             configureVideo(player, request.getIntExtra("width", 0), request.getIntExtra("height", 0),
                 request.getBooleanExtra("hevcStereo", false), request.getBooleanExtra("mvcStereo", false),
                 request.getBooleanExtra("toneMap", false), request.getBooleanExtra("dolbyVision", false),
                 depthModel != 0 || request.getBooleanExtra("directVideo", false));
-            // The flat track is kept for the return trip. When Show subtitles is
-            // off, neither auto-selection nor a sidecar may paint the packed video.
-            int subtitle = subtitles == null ? 0 : request.getIntExtra("subtitleTrack", 0);
-            externalSubtitles = subtitle > 0 && stream != null && stream.containsKey("subtitleUrl");
             String source = "fd://" + fileDescriptor;
             if (stream != null) {
                 if (!remote.sample(position, duration, paused, false)) throw new IllegalStateException("Playback authorization ended");
                 streamFailed = true; // A rejected stream or trust setup must never be reopened on the flat surface.
                 PlaybackSurface.setCertificateAuthorities(player, PlaybackTrust.systemRoots(this));
                 source = stream.getString("url");
-                if (externalSubtitles) subtitle = 0; // sub-add selects its new decoder ID after FILE_LOADED.
             }
             // Apply the user's offsets and the extra video latency together, including on the paused first picture.
             android.os.Bundle levels = request.getBundleExtra("playbackLevels");
             if (levels == null) levels = android.os.Bundle.EMPTY;
-            PlaybackSurface.loadSource(player, source, position, paused, request.getIntExtra("audioTrack", -1),
+            PlaybackSurface.loadSource(player, source, position, paused, tracks.audio(),
                 subtitle, depthModel != 0 ? request.getIntExtra("depthPeriodUs", 0) : 0,
                 userDelayMs("audioDelay"), userDelayMs("subtitleDelay"), false,
                 stream == null ? "" : stream.getString("mediaReferrer", ""),
@@ -380,7 +379,7 @@ public class QuestActivity extends Activity {
                     paused = state.optBoolean("paused", paused);
                     seekable = duration > 0 && Double.isFinite(duration) && state.optBoolean("seekable");
                     if (stream != null && !restoredTracks && !buffering) {
-                        restoreStreamSubtitle(state.getLong("trackRevision"), seekable);
+                        tracks.restore(player, state.getLong("trackRevision"));
                         restoredTracks = true;
                     }
                     if (controls != null && !buffering) controls.tracks(player, state.getLong("trackRevision"));
@@ -400,13 +399,12 @@ public class QuestActivity extends Activity {
         return closing || ended || failure != null;
     }
 
-    private void restoreStreamSubtitle(long revision, boolean seekable) {
-        if (externalSubtitles) {
-            PlaybackSurface.addRemoteSubtitle(player, revision, stream.getString("subtitleUrl"), "", "");
-            // External tracks attach after the first frame. Re-render that frame with
-            // the selected cue even if the viewer stays paused in headset view.
-            if (paused && seekable) PlaybackSurface.seekTo(player, position);
-        }
+    private int attachSidecar(long decoder, long revision) {
+        int id = PlaybackSurface.addRemoteSubtitle(decoder, revision, stream.getString("subtitleUrl"), "", "");
+        // External tracks attach after the first frame. Re-render that frame with
+        // the selected cue even if the viewer stays paused in headset view.
+        if (paused && seekable) PlaybackSurface.seekTo(decoder, position);
+        return id;
     }
 
     @Override public boolean onKeyUp(int keyCode, KeyEvent event) {

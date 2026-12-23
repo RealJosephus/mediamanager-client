@@ -38,6 +38,7 @@ final class QuestControls implements AutoCloseable {
     private final ArrayList<Button> buttons = new ArrayList<>();
     private final ArrayList<Choice> chapters = new ArrayList<>(), audio = new ArrayList<>(), subtitles = new ArrayList<>();
     private final boolean shared;
+    private final QuestTracks selection;
     private ImageReader captions;
     private Bitmap bitmap;
     private ByteBuffer packed;
@@ -68,7 +69,8 @@ final class QuestControls implements AutoCloseable {
     private final Locale uiLocale;
     private final boolean rtl;
 
-    QuestControls(boolean shared, String snapshot) {
+    QuestControls(boolean shared, String snapshot, QuestTracks selection) {
+        this.selection = selection;
         JSONObject data = null;
         if (snapshot != null && snapshot.length() <= 8192) {
             try { data = new JSONObject(snapshot); } catch (JSONException ignored) { }
@@ -141,8 +143,11 @@ final class QuestControls implements AutoCloseable {
                     String localized = Locale.forLanguageTag(language).getDisplayLanguage(uiLocale);
                     name += " · " + (localized.isEmpty() ? language : localized);
                 }
+                if (caption && selection.isSidecar(id)) name = word("externalSubtitles", "External subtitles");
                 (caption ? subtitles : audio).add(new Choice(name, id, row.getBoolean("selected")));
             }
+            if (selection.availableSidecar())
+                subtitles.add(new Choice(word("externalSubtitles", "External subtitles"), QuestTracks.SIDECAR, false));
             boolean enabled = false;
             for (Choice item : subtitles) enabled |= item.selected;
             if (!subtitles.isEmpty()) subtitles.add(0, new Choice(word("off", "Off"), 0, !enabled));
@@ -237,7 +242,7 @@ final class QuestControls implements AutoCloseable {
                 if (id < OPTION || id - OPTION >= choices().size()) return 0;
                 Choice choice = choices().get(id - OPTION);
                 if (menu != CHAPTERS) {
-                    PlaybackSurface.chooseTrack(player, revision, menu == SUBTITLES, (int)choice.value);
+                    selection.choose(player, revision, menu == SUBTITLES, (int)choice.value);
                     long previous = revision;
                     revision = 0;
                     tracks(player, previous);

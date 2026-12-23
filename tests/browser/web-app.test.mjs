@@ -2697,6 +2697,7 @@ test('operates the headset panel with keyboard and touch and sends the selected 
   await page.getByRole('button', { name: 'Enter headset view' }).tap();
   const args = await page.evaluate(() => window.headsetRequest);
   assert.equal(args.controlLabels.recenter, 'Recenter');
+  assert.equal(args.controlLabels.externalSubtitles, 'External subtitles');
   assert.equal(args.controlLabels.backTen, '−10 s');
   assert.equal(await page.evaluate(() => window.statsReads), readsAtClose);
   assert.equal(await conversion.count(), 0);

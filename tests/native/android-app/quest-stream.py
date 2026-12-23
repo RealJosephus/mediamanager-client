@@ -9,6 +9,8 @@ from pathlib import Path
 
 
 movie = Path(sys.argv[1]).read_bytes()
+tracks = Path(sys.argv[2]).read_bytes()
+caption_requests = []
 # Only a +375 ms delay places this external cue on the paused 500 ms picture.
 spatial_caption = b"1\n00:00:00,050 --> 00:00:00,300\nRemote subtitle\n\n"
 reopened_caption = spatial_caption + b"2\n00:00:01,600 --> 00:00:02,600\nSecond picture\n\n"
@@ -25,6 +27,12 @@ class Stream(BaseHTTPRequestHandler):
             movie_agents.append((self.path, self.headers.get_all("User-Agent", [])))
         if self.path in ("/movie.ssif?grant=2", "/movie.ssif?grant=4", "/movie.ssif?grant=5", "/movie.ssif?grant=6"):
             data, mime = movie, "video/mp2t"
+        elif self.path == "/tracks.mkv?grant=7":
+            data, mime = tracks, "video/x-matroska"
+        elif self.path == "/subtitle.srt?grant=7":
+            log = adb("logcat", "-d", "-s", "MMQuestStream:I")
+            caption_requests.append(("Disabled the external caption" in log, "Re-enabling the external caption" in log))
+            data, mime = b"1\n00:00:00,000 --> 00:00:59,000\nExternal caption\n\n", "application/x-subrip"
         elif self.path == "/subtitle.srt?grant=4":
             data, mime = spatial_caption, "application/x-subrip"
         elif self.path == "/subtitle.srt?grant=5":
@@ -75,12 +83,13 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Stream) as server:
         deadline = time.monotonic() + 85
         while True:
             log = adb("logcat", "-d", "-s", "MMQuestStream:I", "MMOpenXR:W", "AndroidRuntime:E")
-            done = "Returned and retired all six remote grants" in log
+            done = "Returned and retired all seven remote grants" in log
             if done or "FATAL EXCEPTION" in log or time.monotonic() >= deadline:
                 print(log, flush=True)
                 assert done and "FATAL EXCEPTION" not in log
                 assert log.count("Read remote eyes") == 9
                 assert "Paused rewind restored the first red and blue pictures" in log
+                assert log.count("Verified audio and caption selection on decoder") == 3
                 assert re.search(r"Case 6 outcome=0 samples=\d+ time=0\.0 paused=true", log)
                 assert re.search(r"Remote subtitle pixels at phase 0 = [1-9]\d+", log)
                 assert "Remote subtitle pixels at phase 1 = 0" in log
@@ -95,6 +104,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Stream) as server:
             adb("reverse", "--remove", f"tcp:{port}")
 
 assert not any("grant=1" in path for _, path, _ in requests), requests
+assert set(caption_requests) == {(False, False), (True, True)}, caption_requests
+assert sum(method == "GET" and path == "/tracks.mkv?grant=7" and bool(byte_range)
+           for method, path, byte_range in requests) >= 3, requests
 emby = "Emby/3.5.82 (Linux;Android 13) AndroidXMedia3/1.11.1"
 jellyfin = "Jellyfin for Android/2.7.3 (Linux;Android 13) AndroidXMedia3/1.8.0"
 for path, headers in movie_referrers:
@@ -114,4 +126,4 @@ for grant in (4, 5):
     assert any(method == "GET" and path == f"/subtitle.srt?grant={grant}" for method, path, _ in requests), requests
 assert any(path == "/movie.ssif?grant=3" for _, path, _ in requests), requests
 assert sum(method == "GET" and path == "/subtitle.srt?grant=5" for method, path, _ in requests) >= 2, requests
-print("Verified remote SSIF ranges, timed external subtitles, paused rewind, decoder reattachment, OpenXR fallback, revocation and HTTP denial")
+print("Verified remote SSIF ranges, timed external subtitles, track changes, paused rewind, decoder reattachment, OpenXR fallback, revocation and HTTP denial")

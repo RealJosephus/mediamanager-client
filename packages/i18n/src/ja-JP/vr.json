@@ -5,6 +5,7 @@
   "recenter": "中央に戻す",
   "exitTo2D": "2D に戻る",
   "seconds": "{value} 秒",
+  "externalSubtitles": "外部字幕",
   "controlFailed": "再生を操作できません。再試行してください。",
   "screen": "スクリーン",
   "stereoLayout": "立体視レイアウト",

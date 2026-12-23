@@ -237,7 +237,7 @@ adb logcat -c
 adb shell am start -W -n dev.mediamanager.surfacetest/.SurfaceActivity --ez headset true
 timeout 45 bash -c 'until adb logcat -d -s MMHeadsetResult:I | grep -E "Paused document returned at 40 seconds: .*OpenXR -51"; do sleep 1; done' || status=1
 adb shell am force-stop dev.mediamanager.surfacetest
-if ! python3 "$root/tests/native/android-app/quest-stream.py" "$out/assets/stereo.ssif"; then
+if ! python3 "$root/tests/native/android-app/quest-stream.py" "$out/assets/stereo.ssif" "$out/assets/tv-colors.mkv"; then
   status=1
   for log in spatial-mpv-gpu-remote.log spatial-mpv-gpu-reopen.log; do
     adb exec-out run-as dev.mediamanager.surfacetest cat "files/$log" > "$out/$log" || true

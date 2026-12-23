@@ -657,10 +657,13 @@ impl<S> NativePlayer<S> {
         width: i32,
         height: i32,
     ) -> Result<(), String> {
-        if track <= 0 || width <= 0 || height <= 0 {
+        if track < 0 || width <= 0 || height <= 0 {
             return Err("Invalid spatial subtitle track or canvas size".into());
         }
         self.command(&["set", "android-subtitle-size", &format!("{width}x{height}")])?;
+        if track == 0 {
+            return self.command(&["set", "sid", "no"]);
+        }
         self.command(&["set", "sid", &track.to_string()])
     }
 

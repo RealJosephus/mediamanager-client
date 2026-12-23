@@ -5,6 +5,7 @@
   "recenter": "중앙 정렬",
   "exitTo2D": "2D로 돌아가기",
   "seconds": "{value}초",
+  "externalSubtitles": "외부 자막",
   "controlFailed": "재생을 제어할 수 없습니다. 다시 시도하세요.",
   "screen": "화면",
   "stereoLayout": "입체 레이아웃",

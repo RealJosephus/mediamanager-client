@@ -15,7 +15,7 @@ import android.util.Log;
 /** Keep the media grant in the library process while the immersive process owns playback. */
 public final class NetworkHandoffActivity extends Activity implements QuestStreamLease.Listener {
     private static final String TAG = "MMQuestStream";
-    private static final int NO_RUNTIME = 1, PLAY = 2, DENIED = 3, SPATIAL = 4, REOPEN = 5, REWIND = 6;
+    private static final int NO_RUNTIME = 1, PLAY = 2, DENIED = 3, SPATIAL = 4, REOPEN = 5, REWIND = 6, TRACKS = 7;
     private QuestStreamLease current;
     private long opened;
     private volatile int outcome, samples;
@@ -31,7 +31,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         if (port <= 0 || port > 65535) throw new AssertionError("Missing range server");
         String base = "http://127.0.0.1:" + port;
         Bundle stream = new Bundle();
-        stream.putString("url", base + "/movie.ssif?grant=" + test);
+        stream.putString("url", base + (test == TRACKS ? "/tracks.mkv?grant=" : "/movie.ssif?grant=") + test);
         if (test == REOPEN) stream.putString("mediaReferrer", "https://media.example");
         if (test == PLAY || test == REOPEN || test == REWIND) stream.putString("sourcePluginId", "source-emby");
         if (test == SPATIAL) stream.putString("sourcePluginId", "source-jellyfin");
@@ -43,12 +43,13 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         outcome = -1;
         samples = 0;
         playing = revoked = false;
-        double position = test == REWIND ? 2.5 : 0.5;
+        double position = test == REWIND ? 2.5 : test == TRACKS ? 3.0 : 0.5;
+        double duration = test == TRACKS ? 60 : 4;
         current = new QuestStreamLease(stream, System.currentTimeMillis() + 60000,
-            new QuestStreamLease.Clock(position, 4, true, false), this);
+            new QuestStreamLease.Clock(position, duration, true, false), this);
         opened = SystemClock.elapsedRealtime();
         Intent request = new Intent(this, test == NO_RUNTIME ? QuestActivity.class : Receiver.class)
-            .putExtra("position", position).putExtra("duration", 4.0).putExtra("paused", true)
+            .putExtra("position", position).putExtra("duration", duration).putExtra("paused", true)
             .putExtra("rewind", test == REWIND)
             .putExtra("flatSubtitleTrack", 3)
             .putExtra("width", 256).putExtra("height", 72).putExtra("packing", 1)
@@ -58,6 +59,9 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
             throw new AssertionError("Only a one-time service key may cross the activity boundary");
         if (test == SPATIAL || reopening) request.putExtra("subtitleTrack", 1).putExtra("subtitleDistanceMetres", 2f)
             .putExtra("reopen", reopening);
+        if (test == TRACKS) request.putExtra("audioTrack", 1).putExtra("subtitleTrack", 2)
+            .putExtra("subtitleDistanceMetres", 2f).putExtra("height", 144).putExtra("packing", 0)
+            .putExtra("mvcStereo", false).putExtra("tracks", true);
         startActivityForResult(request, test);
     }
 
@@ -108,10 +112,15 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
             if (outcome != QuestStreamLease.RETURNED || playing || revoked || !clock.paused || clock.ended ||
                     clock.time != 0 || samples < 4)
                 throw new AssertionError("Lost a paused seek to the first picture during surface replacement");
+            launch(TRACKS);
+        } else if (test == TRACKS) {
+            if (outcome != QuestStreamLease.RETURNED || playing || revoked || !clock.paused || clock.ended ||
+                    Math.abs(clock.time - 3) > 0.08 || samples < 6 || data.getIntExtra("audioTrack", -1) != 1)
+                throw new AssertionError("Headset track selection changed the flat player or the paused picture");
             launch(DENIED);
         } else {
             if (outcome != QuestStreamLease.STREAM_FAILED) throw new AssertionError("A denied request could be reopened");
-            Log.i(TAG, "Returned and retired all six remote grants");
+            Log.i(TAG, "Returned and retired all seven remote grants");
             finish();
         }
     }
@@ -138,9 +147,11 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
                                  float widthMetres, float distanceMetres, float arcDegrees, float convergenceDegrees,
                                  float subtitleDistanceMetres, float yaw, float pitch, float roll, float lensDegrees,
                                  boolean surroundings, boolean toneMap, boolean depth, boolean traceDepth) {
-            if (getIntent().getIntExtra("owner", -1) == Process.myPid() || width != 256 || height != 72 ||
-                    pixelAspect != 1f || packing != 1)
+            boolean tracks = getIntent().getBooleanExtra("tracks", false);
+            if (getIntent().getIntExtra("owner", -1) == Process.myPid() || width != 256 || height != (tracks ? 144 : 72) ||
+                    pixelAspect != 1f || packing != (tracks ? 0 : 1))
                 throw new AssertionError("Expected a separate immersive process with two eye rectangles");
+            if (tracks) return QuestTrackCheck.run(this);
             boolean spatial = subtitleDistanceMetres > 0;
             boolean reopen = getIntent().getBooleanExtra("reopen", false);
             if (spatial) {

@@ -179,6 +179,7 @@ export function headsetControlLabels() {
     play: message('common:play'), pause: message('common:pause'), off: message('common:off'),
     previous: message('home:previous'), next: message('home:next'), back: message('library:guideBack'),
     chapters: message('player:chapters'), audio: message('library:techAudio'), subtitles: message('player:subtitles'),
+    externalSubtitles: message('vr:externalSubtitles'),
     room: message('vr:room'), depth: message('vr:depth'), recenter: message('vr:recenter'),
     exit: message('vr:exitTo2D'), failure: message('vr:controlFailed'),
     earlier: seconds('−30'), backTen: seconds('−10'), nextTen: seconds('+10'), later: seconds('+30'),
