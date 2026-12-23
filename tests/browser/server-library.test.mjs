@@ -956,12 +956,15 @@ async function editAdminSchema(t, engine) {
 }
 
 async function checkProfilePicture(page, current) {
+  await page.getByRole('button', { name: 'Profile picture', exact: true }).click();
+  await page.getByRole('heading', { name: 'Profile picture', exact: true }).waitFor();
   const picture = new PNG({ width: 48, height: 48 });
   picture.data.fill(255);
   const buffer = PNG.sync.write(picture);
   const upload = page.getByRole('button', { name: /^Upload profile picture$/i });
   const dialog = page.getByRole('alertdialog');
   for (const cancel of [true, false]) {
+    await upload.waitFor();
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), upload.click()]);
     await chooser.setFiles({ name: 'sensitive-name.png', mimeType: 'image/png', buffer });
     await dialog.getByText('48 × 48 · PNG', { exact: true }).waitFor();
