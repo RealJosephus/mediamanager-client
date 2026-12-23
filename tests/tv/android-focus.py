@@ -315,6 +315,11 @@ def test_network_library():
         adb("shell", "input", "text", credential)
         if label != "Password":
             wait_input(label, credential)
+        if label == "Username":
+            remote("DEL")
+            wait_input(label, credential[:-1])
+            adb("shell", "input", "text", credential[-1])
+            wait_input(label, credential)
         remote("ENTER")
     wait_focus("Network television")
     check_home_rail()

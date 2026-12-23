@@ -16,7 +16,8 @@ import { ChoiceResults } from './ChoiceResults';
 type NativeForm = {
   light?: boolean;
   inputRef?(id: string, input: ComponentRef<typeof TextInput> | null): void;
-  submit?(id: string): void;
+  submit?(id: string, value: string): void;
+  nativeCredentials?: boolean;
   lastInput?: string;
 };
 type FocusTarget = RefObject<(PressableInstance & { requestTVFocus?(): void }) | null>;
@@ -177,10 +178,15 @@ const controls = {
     </View>;
   },
   Input: function Input({ field, label, value, disabled, change, multiline }) {
-    const { light, inputRef, submit, lastInput } = useContext(FormContext);
+    const { light, inputRef, submit, lastInput, nativeCredentials } = useContext(FormContext);
     const [numericDraft, draft] = useState<string>();
     const id = field?.id, number = field?.kind === 'number';
     const advance = !!submit && !!id && !multiline;
+    // Let Android's editor own a burst of hardware key events. A controlled
+    // text echo from a previous render can otherwise clear the first keys.
+    // The form scope remounts these inputs when switching accounts.
+    const nativeText = Platform.OS === 'android' && nativeCredentials && advance && !number;
+    const [initialText] = useState(nativeText ? value : undefined);
     const t = useMessages();
     const adjust = (next: number | undefined) => { if (next !== undefined) { draft(undefined); change(String(next)); } };
     const lower = number ? stepNumber(field, value, -1) : undefined, higher = number ? stepNumber(field, value, 1) : undefined;
@@ -189,13 +195,14 @@ const controls = {
       <TextInput ref={node => { if (id) inputRef?.(id, node); }} accessibilityLabel={label}
         className={light ? 'bg-admin-card text-admin-ink border-2 border-secondary focus:border-admin-ink rounded-lg px-4 py-2 text-xl'
           : 'bg-stage text-ink border-2 border-secondary focus:border-white rounded-lg px-4 py-2 text-xl'}
-        value={number ? numericDraft ?? value : value} editable={!disabled} focusable={!disabled} multiline={multiline}
+        defaultValue={initialText} value={nativeText ? undefined : number ? numericDraft ?? value : value}
+        editable={!disabled} focusable={!disabled} multiline={multiline}
         autoCapitalize="none" autoCorrect={false} autoComplete={field?.autocomplete} secureTextEntry={field?.kind === 'secret'}
         keyboardType={number ? 'numeric' : field?.format === 'url' || field?.format === 'http-origins' ? 'url' : 'default'}
         style={field?.format === 'http-origins' ? { writingDirection: 'ltr', textAlign: 'left' } : undefined}
         returnKeyType={advance ? id === lastInput ? 'go' : 'next' : undefined}
         submitBehavior={advance ? id === lastInput ? 'blurAndSubmit' : 'submit' : undefined}
-        onSubmitEditing={advance ? () => submit(id!) : undefined}
+        onSubmitEditing={advance ? event => submit(id!, event.nativeEvent.text) : undefined}
         onChangeText={text => { if (number) draft(text); change(text); }} onBlur={() => draft(undefined)} />
       {number && <View className="flex-row gap-2">
         <Action light={light} label={t('admin:decrease', { name: label })} disabled={disabled || lower === undefined} press={() => adjust(lower)} />
@@ -313,9 +320,9 @@ const rangeControls: FieldControls = {
   },
 };
 
-export function PluginFields({ light, inputRef, lastInput, submit, ranges, ...props }: SchemaFieldsProps & NativeForm & { ranges?: boolean }) {
+export function PluginFields({ light, inputRef, lastInput, submit, nativeCredentials, ranges, ...props }: SchemaFieldsProps & NativeForm & { ranges?: boolean }) {
   const lastButton = useRef<FocusTarget | null>(null);
-  return <FormContext.Provider value={{ light, inputRef, lastInput, submit, lastButton }}>
+  return <FormContext.Provider value={{ light, inputRef, lastInput, submit, lastButton, nativeCredentials }}>
     <SchemaFields controls={ranges ? rangeControls : controls} {...props} />
   </FormContext.Provider>;
 }

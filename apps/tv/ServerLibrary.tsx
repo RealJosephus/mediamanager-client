@@ -770,10 +770,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     setLegacy(true);
     focus.current = null; setCatalog(undefined); setSearch(''); setQuery(''); setShelf(next);
   };
-  const signIn = (withCode = false) => {
+  const signIn = (withCode = false, submitted = values) => {
     if (!hub || !login) return;
     let inputs: SourcePluginFieldValues;
-    try { inputs = pluginInputValues(login.uiSchema, values, !withCode); }
+    try { inputs = pluginInputValues(login.uiSchema, submitted, !withCode); }
     catch (error) { setError(error instanceof Error ? error.message : localText('library:formError')); return; }
     device.current ??= createLibraryDeviceId();
     const request = { pluginId: login.id, deviceId: device.current, values: inputs, reauthenticateSlotId: renewing?.slotId,
@@ -1075,9 +1075,13 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       {login.uiSchema && <PluginFields key={login.id} scope={JSON.stringify([login.id, device.current])} schema={login.uiSchema} locale={locales.uiLocale}
         values={values} busy={busy} change={(id, value) => setValues(prev => ({ ...prev, [id]: value }))}
         inputRef={(id, input) => { if (input) credentials.current.set(id, input); else credentials.current.delete(id); }}
-        lastInput={inputFields.at(-1)?.id} submit={id => {
+        nativeCredentials={!login.directDiscovery} lastInput={inputFields.at(-1)?.id} submit={(id, text) => {
           const next = inputFields[inputFields.findIndex(field => field.id === id) + 1];
-          if (next) credentials.current.get(next.id)?.focus(); else signIn();
+          const current = inputFields.find(field => field.id === id);
+          const useText = current?.kind === 'text' || current?.kind === 'secret';
+          if (useText) setValues(prev => ({ ...prev, [id]: text }));
+          if (next) credentials.current.get(next.id)?.focus();
+          else signIn(false, useText ? { ...values, [id]: text } : values);
         }} />}
       {!renewing && !login.directDiscovery && <TextInput accessibilityLabel={t('library:sourceLabel')} placeholder={t('library:sourceLabel')}
         className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
