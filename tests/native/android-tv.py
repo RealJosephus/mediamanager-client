@@ -28,9 +28,10 @@ def adb(*args):
             return subprocess.check_output(command, timeout=30, stderr=subprocess.PIPE)
         except subprocess.CalledProcessError as error:
             disconnected = re.fullmatch(rb"adb: device (?:'emulator-\d+' not found|offline)", error.stderr.strip())
-            # A large logcat dump can also terminate with 255 and no diagnostic.
-            # Discard the partial bytes and require a complete, successful read.
-            incomplete = args[:2] == ("logcat", "-d") and error.returncode == 255 and not error.stderr.strip()
+            # A reset can end both package discovery and logcat with 255 and
+            # no diagnostic. Discard all bytes and require a fresh successful
+            # read from the same ANDROID_SERIAL. A second failure is fatal.
+            incomplete = error.returncode == 255 and not error.stderr.strip()
             if not disconnected and not incomplete:
                 sys.stderr.buffer.write(error.stderr)
                 raise
