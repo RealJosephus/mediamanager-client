@@ -13,7 +13,7 @@ import { recordingList, recorderTimers, programBadges } from '../recording.mjs';
 import { buildQualities, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { isManagementIdentity } from '../media-browser-auth.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
-import { instantMix as readInstantMix, musicTrack } from '../library-music.mjs';
+import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 
 const pageSize = 40;
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request */
@@ -421,11 +421,11 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     if (failure) throw failure.reason;
   }
   /** @typedef {import('../library-music.mjs').MusicItem} MusicItem */
-  /** @typedef {{ artistId?: string, albumId?: string }} MusicFilter */
+  /** @typedef {{ artistId?: string, albumId?: string, genreId?: string }} MusicFilter */
   /** @param {'MusicArtist' | 'MusicAlbum' | 'Audio' | 'AudioBook'} type @param {string} search @param {number} offset @param {MusicFilter} [filter] */
-  async function musicPage(type, search, offset, { artistId, albumId } = {}) {
+  async function musicPage(type, search, offset, { artistId, albumId, genreId } = {}) {
     if (!token) throw new Error('unauthorized');
-    if (!Number.isSafeInteger(offset) || offset < 0 || [artistId, albumId].some(id => id !== undefined && !guid.test(id))) throw new Error('response');
+    if (!Number.isSafeInteger(offset) || offset < 0 || [artistId, albumId, genreId].some(id => id !== undefined && !guid.test(id))) throw new Error('response');
     const artists = type === 'MusicArtist', audio = type === 'Audio' || type === 'AudioBook';
     const query = new URLSearchParams({ UserId: login.User.Id, StartIndex: String(offset), Limit: String(pageSize),
       SortBy: albumId ? 'ParentIndexNumber,IndexNumber,SortName' : 'SortName', SortOrder: 'Ascending',
@@ -433,6 +433,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     if (type === 'AudioBook') query.set('Fields', 'Chapters');
     if (!artists) { query.set('Recursive', 'true'); query.set('IncludeItemTypes', type); }
     if (artistId) query.set('ArtistIds', artistId);
+    if (genreId) query.set('GenreIds', genreId);
     if (albumId) query.set('ParentId', albumId);
     if (search.trim()) query.set('SearchTerm', search.trim());
     const result = await (await request((artists ? 'Artists' : items) + '?' + query)).json();
@@ -597,6 +598,17 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     async browseArtists(search, offset) {
       const { rows, next } = await musicPage('MusicArtist', search, offset);
       return { next, entries: rows.map(musicCard) };
+    },
+    /** @param {string} search @param {number} offset */
+    async browseMusicGenres(search, offset) {
+      if (!token) throw new Error('unauthorized');
+      const { rows, next } = await musicGenres(request, login.User.Id, id => guid.test(id), search, offset, pageSize);
+      return { next, entries: rows.map(row => ({ ...musicCard(row), canMix: row.Type === 'MusicGenre' })) };
+    },
+    /** @param {string} genreId @param {string} search @param {number} offset */
+    async browseGenreTracks(genreId, search, offset) {
+      if (typeof genreId !== 'string' || !genreId || genreId.includes(',')) throw new Error('response');
+      return trackPage(search, offset, { genreId });
     },
     /** @param {string} search @param {number} offset @param {string} [artistId] */
     async browseAlbums(search, offset, artistId) {
@@ -1187,6 +1199,8 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     browseBooks: client.browseBooks,
     downloadSource: client.downloadSource, openDownload: client.openDownload,
     browseArtists: client.browseArtists,
+    browseMusicGenres: client.browseMusicGenres,
+    browseGenreTracks: client.browseGenreTracks,
     browseAlbums: client.browseAlbums,
     browseTracks: client.browseTracks,
     browseAudiobooks: client.browseAudiobooks,

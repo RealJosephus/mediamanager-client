@@ -60,7 +60,7 @@ export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot,
     marginHorizontal: insets.paddingHorizontal, marginBottom: insets.paddingVertical,
   }}>
     {expanded && <>
-      <LibraryHeading back={back} title={readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')} />
+      <LibraryHeading back={back} title={readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? route.genre?.title ?? t('library:music')} />
       {library.storageError && <RetryNotice error={t(library.storageError)} loading={library.retryingStorage} retry={library.retryStorage} />}
       {!library.queueReady && !library.storageError && <Text className="text-secondary">{t('library:loading')}</Text>}
     </>}
@@ -120,7 +120,7 @@ function MusicCatalog({ library, slots, lists, editMetadata }: { lists: ReturnTy
       <Action primary label={t(library.discNumber === undefined ? 'library:playAlbum' : 'library:playDisc')} press={() => library.enqueue(library.visibleTracks, 0)} />
       <Action label={t(library.discNumber === undefined ? 'library:queueAlbum' : 'library:queueDisc')} press={() => library.enqueue(library.visibleTracks)} />
     </View>}
-    <FlashList key={[library.slot.slotId, route.shelf, route.artist?.id, route.album?.id, route.search].join(':')}
+    <FlashList key={[library.slot.slotId, route.shelf, route.artist?.id, route.album?.id, route.genre?.id, route.search].join(':')}
       initialScrollIndex={library.origin?.index}
       data={library.entries} drawDistance={480} keyExtractor={item => item.kind === 'track' && item.queueId !== undefined ? String(item.queueId) : item.id}
       ListEmptyComponent={library.loading || library.failed || library.canLoadMore ? undefined :
@@ -160,7 +160,7 @@ function MusicCatalog({ library, slots, lists, editMetadata }: { lists: ReturnTy
               <Reorder compact index={index} count={library.count} move={to => library.move(queueId, to)} />}
             {edit && <Action label={item.metadataPageLabel || t('catalog:editMetadata')} press={edit} />}
             {target === 'Cell' && mix.available(item) && <Action label={t('library:instantMix')} press={() => void mix.start(item)} />}
-            {target === 'Cell' && item.kind !== 'artist' && lists.available(origin) &&
+            {target === 'Cell' && (item.kind === 'album' || item.kind === 'track') && lists.available(origin) &&
               <Action label={t('catalog:addToPlaylist')} press={() => lists.add(origin, [item.id], item.title)} />}
             {target === 'Cell' && item.kind === 'track' && <Action label={t(queueId === undefined ? 'library:queueTrack' : 'library:removeTrack')}
               press={() => queueId === undefined ? library.enqueue([item]) : library.remove(queueId)} />}

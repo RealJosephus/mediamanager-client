@@ -141,7 +141,7 @@ test('disc order is numeric and queue transitions address the particular occurre
 test('music remains bound to its personal slot when item and server playback IDs coincide', async () => {
   const events: string[][] = [];
   const plugin: SourcePlugin = {
-    manifest: { id: 'record-collection', slot: 'source', version: '1', name: 'Records', sourceCapabilities: ['music', 'instantMix', 'playback'] },
+    manifest: { id: 'record-collection', slot: 'source', version: '1', name: 'Records', sourceCapabilities: ['music', 'instantMix', 'musicGenres', 'playback'] },
     async connect(values) {
       const name = String(values.username);
       return { serverId: name, serverName: name, userId: name === 'A' ? '0'.repeat(32) : name, playable: true,
@@ -149,6 +149,8 @@ test('music remains bound to its personal slot when item and server playback IDs
         async browseArtists() { return { entries: [], next: null }; }, async browseTracks() { return { entries: [], next: null }; },
         async albumTracks() { return []; },
         async instantMix(seed) { events.push([name, 'mix', seed]); return [track]; },
+        async browseMusicGenres() { return { entries: [{ id: 'genre', title: name }], next: null }; },
+        async browseGenreTracks(genre) { return { entries: [{ ...track, title: genre + name }], next: null }; },
         async browseAlbums() { events.push([name, 'albums']); return { entries: [], next: null }; },
         async prepareTrack() { events.push([name, 'prepare']); return prepared; },
         async update(id, event) { events.push([name, id, event]); }, async signOut() {} };
@@ -161,6 +163,8 @@ test('music remains bound to its personal slot when item and server playback IDs
   assert.equal(admin.capabilities.includes('music'), false);
   for (const id of [admin.slotId, 'absent']) {
     await assert.rejects(hub.browseArtists('', 0, id), /forbidden/);
+    await assert.rejects(hub.browseMusicGenres('', 0, id), /forbidden/);
+    await assert.rejects(hub.browseGenreTracks('genre', '', 0, id), /forbidden/);
     await assert.rejects(hub.browseAlbums('', 0, id), /forbidden/);
     await assert.rejects(hub.browseTracks('', 0, id), /forbidden/);
     await assert.rejects(hub.albumTracks('album', id), /forbidden/);
@@ -170,6 +174,9 @@ test('music remains bound to its personal slot when item and server playback IDs
   }
   await hub.browseAlbums('', 0, a.slotId);
   assert.ok(a.capabilities.includes('instantMix') && !admin.capabilities.includes('instantMix'));
+  assert.ok(a.capabilities.includes('musicGenres') && !admin.capabilities.includes('musicGenres'));
+  assert.equal((await hub.browseMusicGenres('', 0, a.slotId)).entries[0]?.title, 'A');
+  assert.equal((await hub.browseGenreTracks('genre', '', 0, b.slotId)).entries[0]?.title, 'genreB');
   assert.deepEqual(await hub.instantMix('artist', a.slotId), [track]);
   assert.deepEqual(await hub.instantMix('artist', b.slotId), [track]);
   const first = await hub.prepareTrack(track.id, musicProfiles, a.slotId);
@@ -188,13 +195,13 @@ test('audiobook capabilities require the music session and a duplicate reservati
   const events: string[][] = [];
   let reservation = prepared.id;
   const plugin: SourcePlugin = {
-    manifest: { id: 'listening', slot: 'source', version: '1', name: 'Listening', sourceCapabilities: ['playback', 'audiobooks', 'music', 'instantMix'] },
+    manifest: { id: 'listening', slot: 'source', version: '1', name: 'Listening', sourceCapabilities: ['playback', 'audiobooks', 'music', 'instantMix', 'musicGenres'] },
     async connect({ username }) {
       const account = String(username);
       const empty = async () => ({ entries: [], next: null });
       return { serverId: account, serverName: account, userId: account, playable: true,
         accountKind: account === 'admin' ? 'admin-api-key' : 'user',
-        browseArtists: empty, browseAlbums: empty, browseTracks: empty, browseAudiobooks: empty,
+        browseArtists: empty, browseAlbums: empty, browseTracks: empty, browseAudiobooks: empty, browseMusicGenres: empty,
         ...(account === 'partial' ? {} : { async albumTracks() { return []; } }),
         async prepareTrack() { return prepared; },
         async prepareNextTrack() { return { ...prepared, id: reservation }; },
@@ -211,6 +218,8 @@ test('audiobook capabilities require the music session and a duplicate reservati
   const listener = await connect('reader');
   assert.ok(listener.capabilities.includes('audiobooks'));
   assert.ok(!listener.capabilities.includes('instantMix'));
+  assert.ok(!listener.capabilities.includes('musicGenres'));
+  await assert.rejects(hub.browseMusicGenres('', 0, listener.slotId), /unsupported/);
   await assert.rejects(hub.instantMix('artist', listener.slotId), /unsupported/);
   assert.deepEqual(await hub.browseAudiobooks('', 0, listener.slotId), { entries: [], next: null });
   const playing = await hub.prepareTrack(track.id, musicProfiles, listener.slotId);

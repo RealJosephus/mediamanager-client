@@ -31,6 +31,7 @@ const shorts = ['Hillside', 'Sunset'].map((Name, index) => {
 let collected = false;
 const books = await readerFixture(join(media, 'books'), userId, token);
 const artist = { Id: '4'.repeat(32), Type: 'MusicArtist', Name: 'Studio Quartet' };
+const musicGenre = { Id: 'a1'.repeat(16), Type: 'MusicGenre', Name: 'Chamber music' };
 const album = { Id: '5'.repeat(32), Type: 'MusicAlbum', Name: 'Two rooms', AlbumArtist: artist.Name };
 const tracks = [
   { Id: '6'.repeat(32), Name: 'Prelude', ParentIndexNumber: 1, RunTimeTicks: 30_000_000 },
@@ -258,9 +259,13 @@ const server = createServer(async (req, res) => {
   if (path === 'Items/' + movieId + '/ThemeMedia') return json(200, {});
   if (path === 'Items/' + movieId + '/Similar') return list([]);
   if (path === 'Artists' && req.method === 'GET') { record(); return list([artist]); }
+  if (path === 'MusicGenres' && req.method === 'GET' && query.get('UserId') === userId && query.get('IncludeItemTypes') === 'Audio') {
+    record();
+    return list([musicGenre]);
+  }
   if (path === `Users/${userId}/Items`) {
     const type = query.get('IncludeItemTypes');
-    const filter = query.get('GenreIds') === movie.GenreItems[0].Id ? 'genre'
+    const filter = query.get('GenreIds') === musicGenre.Id ? 'music-genre' : query.get('GenreIds') === movie.GenreItems[0].Id ? 'genre'
       : query.get('StudioIds') === movie.Studios[0].Id ? 'studio' : undefined;
     record({ type, filter });
     if (type === 'BoxSet') return list([collection]);
@@ -273,7 +278,7 @@ const server = createServer(async (req, res) => {
     }
     if (type === 'MusicAlbum') return list(query.get('ArtistIds') === artist.Id ? [album] : []);
     if (type === 'AudioBook' && query.get('Fields')?.includes('Chapters')) return list([spoken]);
-    if (type === 'Audio') return list(query.get('ParentId') === album.Id ? [...tracks].reverse() : []);
+    if (type === 'Audio') return list(filter === 'music-genre' ? [tracks[1]] : query.get('ParentId') === album.Id ? [...tracks].reverse() : []);
     return list([movie]);
   }
   if (path === `Users/${userId}/Items/${movieId}`) { record({ lockMetadata }); return json(200, movie); }

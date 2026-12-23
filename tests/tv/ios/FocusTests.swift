@@ -288,6 +288,11 @@ final class FocusTests: XCTestCase {
         continueAfterFailure = false
         openLibrary()
         selectButton("Music")
+        selectButton("Genres")
+        selectButton("Chamber music")
+        let genreTrack = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Coda · Studio Quartet · Two rooms · ")).firstMatch
+        XCTAssertTrue(genreTrack.waitForExistence(timeout: 20), app.debugDescription)
+        selectButton("Artists")
         selectButton("Studio Quartet")
         selectButton("Two rooms · Studio Quartet")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Disc 2'")).firstMatch

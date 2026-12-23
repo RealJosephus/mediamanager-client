@@ -584,6 +584,10 @@ def local_comments():
 def test_music():
     open_saved_library()
     select_button("Music")
+    select_button("Genres")
+    select_button("Chamber music")
+    wait_button("Coda · Studio Quartet · Two rooms · .*")
+    select_button("Artists")
     select_button("Studio Quartet")
     select_button("Two rooms · Studio Quartet")
     wait_text("Disc 2")

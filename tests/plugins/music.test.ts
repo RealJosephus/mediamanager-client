@@ -21,7 +21,8 @@ test('the administrator API key session exposes no personal music operations', a
     },
   });
   assert.equal(session.accountKind, 'admin-api-key');
-  for (const method of ['browseArtists', 'browseAlbums', 'browseTracks', 'browseAudiobooks', 'albumTracks', 'instantMix', 'prepareTrack', 'lyrics']) assert.equal(method in session, false);
+  for (const method of ['browseArtists', 'browseAlbums', 'browseTracks', 'browseAudiobooks', 'browseMusicGenres', 'browseGenreTracks',
+    'albumTracks', 'instantMix', 'prepareTrack', 'lyrics']) assert.equal(method in session, false);
 });
 
 test('Emby audiobook search pages across authorized views without including ordinary songs', async () => {
@@ -69,6 +70,47 @@ test('Emby audiobook search pages across authorized views without including ordi
 });
 
 for (const { name, connect } of sources) {
+  test(name + ' scopes music genres, searches and track pages to the signed-in user', async () => {
+    const id = (n: number) => name === 'Emby' ? String(n) : String(n).repeat(32);
+    const user = id(1), genre = id(2);
+    const genres = [{ Id: genre, Type: 'MusicGenre', Name: 'Soul' }];
+    const session = await connect({ address: 'https://music.example/base', username: 'Listener', password: '' }, {
+      locale: 'en-US', deviceId: 'player', appVersion: '1', storage: createScopedStorage(createMemoryBackend(), 'music', 'genres'),
+      fetch: async input => {
+        const url = new URL(String(input)), params = url.searchParams;
+        if (url.pathname.endsWith('/Users/AuthenticateByName')) return Response.json({ AccessToken: 'secret',
+          User: { Id: user, Name: 'Listener' }, ServerId: 'server' });
+        if (url.pathname.endsWith('/Sessions/Logout')) return new Response(null, { status: 204 });
+        assert.equal(params.get('UserId'), user);
+        assert.equal(params.get('IncludeItemTypes'), 'Audio');
+        if (url.pathname.endsWith('/MusicGenres')) {
+          assert.equal(params.get('SearchTerm'), 'soul');
+          assert.equal(params.get('StartIndex'), '4');
+          return Response.json({ Items: genres, StartIndex: 4, TotalRecordCount: 6 });
+        }
+        assert.equal(params.get('GenreIds'), genre);
+        assert.equal(params.get('StartIndex'), '1');
+        assert.equal(params.get('SearchTerm'), 'blue');
+        assert.ok(!params.has('ArtistIds') && !params.has('ParentId'));
+        return Response.json({ Items: [{ Id: id(3), Name: 'Blue day', Type: 'Audio' }], TotalRecordCount: 2 });
+      },
+    });
+    const read = () => session.browseMusicGenres!(' soul ', 4);
+    const page = await read();
+    assert.equal(page.next, 5);
+    assert.equal(page.entries[0]?.canMix, true);
+    const tracks = await session.browseGenreTracks!(genre, ' blue ', 1);
+    assert.equal(tracks.next, null);
+    assert.deepEqual(tracks.entries.map(row => row.title), ['Blue day']);
+    await assert.rejects(session.browseGenreTracks!(genre + ',' + id(7), '', 0), /response/);
+    genres[0]!.Type = 'Genre';
+    assert.equal((await read()).entries[0]?.canMix, false);
+    genres.push(genres[0]!);
+    await assert.rejects(read(), /response/);
+    genres.length = 0;
+    await assert.rejects(read(), /response/);
+  });
+
   test(name + ' requests the selected account mix and preserves the exact server order without exposing file paths', async () => {
     const id = (n: number) => name === 'Emby' ? String(n) : String(n).repeat(32);
     const base = name === 'Emby' ? '/base/emby/' : '/base/';

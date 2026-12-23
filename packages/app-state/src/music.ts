@@ -1,5 +1,5 @@
 import type { ConnectionSlot } from '@mediamanager/host-core';
-import type { SourceAlbumEntry, SourceArtistEntry, SourceMusicPage, SourceTrackEntry } from '@mediamanager/plugin-sdk';
+import type { SourceAlbumEntry, SourceArtistEntry, SourceMusicGenreEntry, SourceMusicPage, SourceTrackEntry } from '@mediamanager/plugin-sdk';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { createLibraryHub } from './library.ts';
 import { catalogEmpty } from './catalog.ts';
@@ -10,21 +10,24 @@ export { sleepLabel, sleepPresets, type SleepPreset, stepMusicQueue, type Queued
 export { useTrackLyrics, lyricText, type TrackLyrics } from './music-lyrics.ts';
 
 export type MusicLibraryApi = Pick<ReturnType<typeof createLibraryHub>,
-  'browseArtists' | 'browseAlbums' | 'browseTracks' | 'browseAudiobooks' | 'albumTracks' | 'instantMix' | 'lyrics' |
+  'browseArtists' | 'browseAlbums' | 'browseTracks' | 'browseAudiobooks' | 'browseMusicGenres' | 'browseGenreTracks' |
+  'albumTracks' | 'instantMix' | 'lyrics' |
   'prepareTrack' | 'refreshStream' | 'update' | 'loadMusicQueue' | 'saveMusicQueue'> & {
     retainPlaybackStop?(done: Promise<void>): void;
   };
-export type MusicShelf = 'artists' | 'albums' | 'tracks' | 'queue' | 'audiobooks';
-export const musicShelves = ['artists', 'albums', 'tracks', 'queue', 'audiobooks'] as const;
+export const musicShelves = ['artists', 'albums', 'tracks', 'genres', 'queue', 'audiobooks'] as const;
+export type MusicShelf = typeof musicShelves[number];
 export const musicShelfLabel = {
   artists: 'library:musicArtists', albums: 'library:musicAlbums', tracks: 'library:musicTracks',
+  genres: 'library:musicGenres',
   queue: 'library:musicQueue', audiobooks: 'library:musicAudiobooks',
 } as const;
 const searchLabel = {
   artists: 'library:searchArtists', albums: 'library:searchAlbums', tracks: 'library:searchTracks',
+  genres: 'library:searchMusicGenres',
   audiobooks: 'library:searchAudiobooks', queue: 'library:search',
 } as const;
-type MusicRoute = { shelf: MusicShelf; search: string; artist?: SourceArtistEntry; album?: SourceAlbumEntry;
+type MusicRoute = { shelf: MusicShelf; search: string; artist?: SourceArtistEntry; album?: SourceAlbumEntry; genre?: SourceMusicGenreEntry;
   sources?: readonly CardSource[] };
 
 export function musicRouteForSource(route: MusicRoute, slotId: string): MusicRoute | undefined {
@@ -34,6 +37,7 @@ export function musicRouteForSource(route: MusicRoute, slotId: string): MusicRou
   return undefined;
 }
 export type MusicItem = (SourceArtistEntry & { kind: 'artist' }) | (SourceAlbumEntry & { kind: 'album' })
+  | (SourceMusicGenreEntry & { kind: 'genre' })
   | (SourceTrackEntry & { kind: 'track'; queueId?: number; queueSlot?: string });
 
 export function albumOrder(tracks: readonly SourceTrackEntry[]) {
@@ -51,6 +55,10 @@ async function loadMusic(api: MusicLibraryApi, slotId: string, route: MusicRoute
       albumTitle: track.albumTitle || album.title, posterUrl: track.posterUrl || album.posterUrl,
     })), next: null };
   }
+  if (route.shelf === 'genres') {
+    const page = await api.browseMusicGenres(route.search, offset, slotId);
+    return { next: page.next, entries: page.entries.map(entry => ({ ...entry, kind: 'genre' })) };
+  }
   if (route.shelf === 'artists') {
     const page = await api.browseArtists(route.search, offset, slotId);
     return { next: page.next, entries: page.entries.map(entry => ({ ...entry, kind: 'artist' })) };
@@ -60,6 +68,7 @@ async function loadMusic(api: MusicLibraryApi, slotId: string, route: MusicRoute
     return { next: page.next, entries: page.entries.map(entry => ({ ...entry, kind: 'album' })) };
   }
   const page = route.shelf === 'audiobooks' ? await api.browseAudiobooks(route.search, offset, slotId)
+    : route.genre ? await api.browseGenreTracks(route.genre.id, route.search, offset, slotId)
     : await api.browseTracks(route.search, offset, slotId, route.artist?.id);
   return { next: page.next, entries: page.entries.map(entry => ({ ...entry, kind: 'track' })) };
 }
@@ -132,7 +141,8 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
     controls.enqueue(slot.slotId, tracks, start);
   }
   return {
-    shelves: musicShelves.filter(shelf => shelf !== 'audiobooks' || slot.capabilities.includes('audiobooks')),
+    shelves: musicShelves.filter(shelf => shelf === 'genres' ? slot.capabilities.includes('musicGenres')
+      : shelf !== 'audiobooks' || slot.capabilities.includes('audiobooks')),
     ...browse, slot, entries, queueView, discHeading, emptyState, searchLabel: searchLabel[route.shelf],
     count: queue.entries.length, current, isCurrent, visibleTracks, discs, discNumber,
     controls, sleep: queue.sleep, queueReady: queue.ready, attached: queue.attached, position: queue.position, mediaSourceId: queue.mediaSourceId,
@@ -165,6 +175,7 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
     open(item: MusicItem, sources?: readonly CardSource[], scrollTop?: number) {
       if (item.kind !== 'track') {
         const child: MusicRoute = item.kind === 'artist' ? { shelf: 'albums', search: '', artist: item, sources }
+          : item.kind === 'genre' ? { shelf: 'tracks', search: '', genre: item }
           : { shelf: 'tracks', search: '', album: item, sources };
         push(child, item, scrollTop);
       } else if (item.queueId !== undefined) controls.select(item.queueId);
@@ -191,7 +202,7 @@ export function useMusicMix(library: ReturnType<typeof useMusicLibrary>) {
     setNotice(undefined);
   }
   async function start(item: MusicItem, scrollTop?: number) {
-    if (!readMix) return;
+    if (!readMix || !available(item)) return;
     const serial = ++sequence.current;
     function current() {
       const now = controls.snapshot();
@@ -207,8 +218,12 @@ export function useMusicMix(library: ReturnType<typeof useMusicLibrary>) {
       if (current()) setNotice({ item, message: 'library:mixFailed' });
     }
   }
+  function available(item: MusicItem) {
+    return !!readMix && !library.queueView && !(item.kind === 'track' && item.isAudiobook) &&
+      (item.kind !== 'genre' || item.canMix === true);
+  }
   return {
-    available: (item: MusicItem) => !!readMix && !library.queueView && !(item.kind === 'track' && item.isAudiobook),
+    available,
     message: (item: MusicItem) => notice?.item === item ? notice.message : undefined,
     start, cancel,
   };

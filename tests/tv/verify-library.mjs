@@ -126,6 +126,8 @@ for (const item of ['Hillside', 'Sunset']) {
 }
 
 assert.ok(requests.some(r => r.path === 'Artists'));
+assert.ok(requests.some(r => r.path === 'MusicGenres'));
+assert.ok(requests.some(r => r.type === 'Audio' && r.filter === 'music-genre'));
 for (const type of ['MusicAlbum', 'Audio', 'AudioBook']) assert.ok(requests.some(r => r.type === type), type);
 const audioReads = requests.filter(r => r.method === 'GET' && r.path.startsWith('Audio/') && !r.status);
 assert.deepEqual([...new Set(audioReads.map(r => r.item))], ['Prelude', 'Coda', 'Tidal Reading'], 'Read both discs followed by the audiobook');

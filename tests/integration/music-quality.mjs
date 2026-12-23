@@ -92,6 +92,23 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
     }
     if (kind !== 'emby') assert.equal(tracks[0].id, song.id);
   });
+  await t.test('scanned genre pages open their own tracks and use the genre as a mix seed', async () => {
+    const locate = async () => (await catalog.browseMusicGenres('Classical', 0)).entries.find(entry => entry.title === 'Classical');
+    const genre = eventually ? await eventually('indexed music genre', locate) : await locate();
+    assert.ok(genre);
+    const page = await catalog.browseGenreTracks(genre.id, song.title, 0);
+    assert.ok(page.entries.some(row => row.id === song.id && row.title === song.title));
+    if (kind !== 'emby') assert.equal(genre.canMix, true);
+    if (genre.canMix) {
+      const tracks = await catalog.instantMix(genre.id);
+      if (kind !== 'emby') assert.ok(tracks.some(row => row.id === song.id));
+      if (musicResponses) {
+        const observed = musicResponses.get('Items/' + genre.id + '/InstantMix');
+        assert.equal(observed.user, catalog.userId);
+        assert.deepEqual(tracks.map(track => track.id), observed.ids);
+      }
+    }
+  });
   await t.test('a playlist is a distinct mix seed for the listening account', async () => {
     const source = kind === 'mediamanager' ? catalog.presentation : catalog;
     const { revision } = await source.presentation({ television: false });

@@ -27,6 +27,29 @@ export function musicTrack(item, albumId) {
   };
 }
 
+/** @param {(path: string) => Promise<Response>} request @param {string} userId
+ * @param {(id: string) => boolean} validId @param {string} search @param {number} offset @param {number} limit */
+export async function musicGenres(request, userId, validId, search, offset, limit) {
+  if (!Number.isSafeInteger(offset) || offset < 0 || typeof search !== 'string') throw new Error('response');
+  const query = new URLSearchParams({ UserId: userId, StartIndex: String(offset), Limit: String(limit),
+    IncludeItemTypes: 'Audio', Recursive: 'true', SortBy: 'SortName', SortOrder: 'Ascending',
+    EnableTotalRecordCount: 'true', EnableUserData: 'false', EnableImages: 'true' });
+  if (search.trim()) query.set('SearchTerm', search.trim());
+  const result = await (await request('MusicGenres?' + query)).json();
+  if (!Array.isArray(result?.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0 ||
+    result.Items.length > limit || result.StartIndex != null && result.StartIndex !== offset) throw new Error('response');
+  const rows = /** @type {MusicItem[]} */ (result.Items);
+  const next = offset + rows.length;
+  if (!Number.isSafeInteger(next) || (!rows.length && offset < result.TotalRecordCount)) throw new Error('response');
+  const seen = new Set();
+  for (const row of rows) {
+    if (!['MusicGenre', 'Genre'].includes(row?.Type) || typeof row.Id !== 'string' || row.Id.includes(',') ||
+      !validId(row.Id) || seen.has(row.Id) || typeof row.Name !== 'string' || !row.Name.trim()) throw new Error('response');
+    seen.add(row.Id);
+  }
+  return { rows, next: next < result.TotalRecordCount ? next : null };
+}
+
 /** The server owns the order and whether the seed occurs in the result. Do
  * not fall back to a local shuffle or carry server paths into the queue.
  * @param {(path: string) => Promise<Response>} request @param {string} userId

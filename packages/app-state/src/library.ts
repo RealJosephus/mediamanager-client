@@ -415,6 +415,8 @@ export function createLibraryHub(
       if (capability === 'externalMatroskaProxy') return session.playable && !!session.userId && !!session.matroskaProxyBase;
       if (capability === 'music') return music;
       if (capability === 'instantMix') return music && typeof session.instantMix === 'function';
+      if (capability === 'musicGenres') return music && typeof session.browseMusicGenres === 'function'
+        && typeof session.browseGenreTracks === 'function';
       if (capability === 'audiobooks') return music && typeof session.browseAudiobooks === 'function';
       if (capability === 'offlineDownload') return session.playable && !!session.userId && typeof session.openDownload === 'function';
       if (capability === 'liveTvDvr') return session.listChannels && session.epgGrid;
@@ -2045,6 +2047,16 @@ export function createLibraryHub(
       return withPersonalAccess(slotId, 'online', () => session.browseArtists!(search, offset));
     },
 
+    async browseMusicGenres(search: string, offset: number, slotId: string) {
+      const session = musicSession(slotId);
+      if (!runtimes.get(slotId)?.slot.capabilities.includes('musicGenres') || !session.browseMusicGenres) throw new Error('unsupported');
+      return withPersonalAccess(slotId, 'online', () => session.browseMusicGenres!(search, offset));
+    },
+    async browseGenreTracks(genreId: string, search: string, offset: number, slotId: string) {
+      const session = musicSession(slotId);
+      if (!runtimes.get(slotId)?.slot.capabilities.includes('musicGenres') || !session.browseGenreTracks) throw new Error('unsupported');
+      return withPersonalAccess(slotId, 'online', () => session.browseGenreTracks!(genreId, search, offset));
+    },
     async browseAlbums(search: string, offset: number, slotId: string, artistId?: string) {
       const session = musicSession(slotId);
       if (!session.browseAlbums) throw new Error('unsupported');

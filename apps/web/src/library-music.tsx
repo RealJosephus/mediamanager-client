@@ -35,6 +35,8 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
   const t = useMessages(), heading = useRef<HTMLHeadingElement>(null);
   const api = useMemo<MusicLibraryApi>(() => ({
     browseArtists: (...args) => source.call('browseArtists', ...args),
+    browseMusicGenres: (...args) => source.call('browseMusicGenres', ...args),
+    browseGenreTracks: (...args) => source.call('browseGenreTracks', ...args),
     browseAlbums: (...args) => source.call('browseAlbums', ...args),
     browseAudiobooks: (...args) => source.call('browseAudiobooks', ...args),
     browseTracks: (...args) => source.call('browseTracks', ...args),
@@ -57,7 +59,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
   const current = library.current;
   const listening = useMusicListening(api, profiles, library, expanded, expand, occupied);
   const { route } = library;
-  const cover = route.album ?? route.artist;
+  const cover = route.album ?? route.artist ?? route.genre;
   const field = useRef<HTMLInputElement>(null);
   const queueTab = useRef<HTMLButtonElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -107,7 +109,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
     {expanded && <section ref={pane} className="server-library library-page music-library">
       <div className="library-navigation">
         <LibraryHeading heading={heading}
-          title={listening.readingLyrics ? t('library:lyrics') : route.album?.title ?? route.artist?.title ?? t('library:music')}
+          title={listening.readingLyrics ? t('library:lyrics') : cover?.title ?? t('library:music')}
           subtitle={!listening.readingLyrics ? route.album?.artist : undefined}
           cover={cover && !listening.readingLyrics && <span className={'music-cover-frame' + (route.artist ? ' artist' : '')}>
             <MediaImage variant={route.artist ? 'avatar' : 'micro'} className="music-cover" src={cover.posterUrl}
@@ -196,7 +198,7 @@ function MusicCatalog({ library, lists, field, heading, queueTab, pane, editMeta
       const detail = details.filter(Boolean).join(' · ');
       const duration = item.kind === 'track' && item.duration > 0 ? trackDuration(item.duration) : undefined;
       const position = !selected && item.kind === 'track' && item.isAudiobook && item.position > 0 ? formatPlaybackTime(item.position) : undefined;
-      const playlist = item.kind !== 'artist' && lists.available(origin) ? { icon: 'plus' as const, label: t('catalog:addToPlaylist'),
+      const playlist = (item.kind === 'track' || item.kind === 'album') && lists.available(origin) ? { icon: 'plus' as const, label: t('catalog:addToPlaylist'),
         run: () => lists.add(origin, [item.id], item.title) } : undefined;
       const queue = item.kind === 'track' && queueId === undefined
         ? { icon: 'queue-add' as const, label: t('library:queueTrack'), run: () => library.enqueue([item]) } : undefined;

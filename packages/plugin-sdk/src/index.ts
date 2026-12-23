@@ -47,6 +47,7 @@ export type SourceDomainCapability =
   | 'photos'
   | 'music'
   | 'instantMix'
+  | 'musicGenres'
   | 'audiobooks'
   | 'syncPlay'
   | 'devicePlayback'
@@ -496,6 +497,14 @@ export interface SourceArtistEntry extends SourceItemEditor {
   posterUrl?: string;
 }
 
+export interface SourceMusicGenreEntry extends SourceItemEditor {
+  id: string;
+  title: string;
+  posterUrl?: string;
+  /** This particular genre can seed an instant mix. */
+  canMix?: boolean;
+}
+
 export interface SourceMusicPage<T> {
   entries: readonly T[];
   next: number | null;
@@ -881,11 +890,13 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   matroskaProxyBase?(value?: string | null): Promise<string | null>;
   listDirectory?(virtualPath: string): Promise<readonly SourceVfsEntry[]>;
   browseArtists?(search: string, offset: number): Promise<SourceMusicPage<SourceArtistEntry>>;
+  browseMusicGenres?(search: string, offset: number): Promise<SourceMusicPage<SourceMusicGenreEntry>>;
+  browseGenreTracks?(genreId: string, search: string, offset: number): Promise<SourceMusicPage<SourceTrackEntry>>;
   browseAlbums?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceAlbumEntry>>;
   browseAudiobooks?(search: string, offset: number): Promise<SourceMusicPage<SourceTrackEntry>>;
   browseTracks?(search: string, offset: number, artistId?: string): Promise<SourceMusicPage<SourceTrackEntry>>;
   albumTracks?(albumId: string): Promise<readonly SourceTrackEntry[]>;
-  /** One source-ordered mix for a track, album, artist or eligible playlist in this account.
+  /** One source-ordered mix for a track, album, artist, eligible genre or playlist in this account.
    * Return up to 200 tracks, including any seed in its intended position.
    * An empty result leaves the current queue intact. No playback is started here. */
   instantMix?(seedId: string): Promise<readonly SourceTrackEntry[]>;
@@ -1671,7 +1682,7 @@ const VALID_SOURCE_CAPS = new Set<string>([
   'offlineDownload',
   'manageRecordings',
   'catalog', 'metadata', 'search', 'onlineVideo', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
-  'qualitySelection', 'externalMatroskaProxy', 'deviceSignIn', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music', 'instantMix', 'audiobooks',
+  'qualitySelection', 'externalMatroskaProxy', 'deviceSignIn', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music', 'instantMix', 'musicGenres', 'audiobooks',
   'syncPlay', 'devicePlayback', 'profileLock', 'userState', 'crossSourceSyncHub', 'declarativeAdmin', 'declarativeItemAdmin',
 ]);
 const VALID_UI_KINDS = new Set<string>([

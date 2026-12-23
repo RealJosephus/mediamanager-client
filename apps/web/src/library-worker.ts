@@ -184,6 +184,8 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'photo': return hub.photo(...command.args);
     case 'browsePhotos': return hub.browsePhotos(...command.args);
     case 'browseArtists': return hub.browseArtists(...command.args);
+    case 'browseMusicGenres': return hub.browseMusicGenres(...command.args);
+    case 'browseGenreTracks': return hub.browseGenreTracks(...command.args);
     case 'browseAlbums': return hub.browseAlbums(...command.args);
     case 'browseAudiobooks': return hub.browseAudiobooks(...command.args);
     case 'browseTracks': return hub.browseTracks(...command.args);

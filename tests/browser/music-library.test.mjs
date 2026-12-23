@@ -10,7 +10,9 @@ import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { createMusicFixture } from '../integration/music-source.mjs';
 
-for (const scenario of ['album', 'quality', 'playlist', 'playlist-mix', 'mix']) test(scenario === 'playlist-mix'
+for (const scenario of ['album', 'quality', 'playlist', 'playlist-mix', 'mix', 'genre-mix']) test(scenario === 'genre-mix'
+  ? 'music genre search opens matching tracks and plays a mix from the selected genre'
+  : scenario === 'playlist-mix'
   ? 'a read-only playlist starts its own mix after cancellation and rechecks just the displayed page'
   : scenario === 'mix'
   ? 'an instant mix preserves the old queue through cancellation, empty results and failures before playing in source order'
@@ -22,6 +24,7 @@ for (const scenario of ['album', 'quality', 'playlist', 'playlist-mix', 'mix']) 
   const quality = scenario === 'quality';
   const user = '1'.repeat(32), token = 'music-test-token', fixture = createMusicFixture(user, token);
   const playlist = { Id: '7'.repeat(32), Name: 'Evening concert', Type: 'Playlist', IsFolder: true, Etag: 'concert-1' };
+  const genre = { Id: '8'.repeat(32), Name: 'Chamber music', Type: 'MusicGenre' };
   const pages = [];
   let grants = 0;
   const film = { Id: '9'.repeat(32), Type: 'Movie', Name: 'Listening room', RunTimeTicks: 600_000_000 };
@@ -62,12 +65,22 @@ for (const scenario of ['album', 'quality', 'playlist', 'playlist-mix', 'mix']) 
             }));
             return json({ Items: artists.slice(offset, offset + 40), TotalRecordCount: artists.length });
           }
+          if (scenario === 'genre-mix' && (path === '/MusicGenres' || params.has('GenreIds'))) {
+            if (!req.headers.authorization?.includes('Token="' + token + '"') || params.get('UserId') !== user) return json({}, 401);
+            assert.equal(params.get('IncludeItemTypes'), 'Audio');
+            if (path === '/MusicGenres') {
+              const items = params.get('SearchTerm') === 'chamber' ? [genre] : [genre, { ...genre, Id: '2'.repeat(32), Name: 'Folk' }];
+              return json({ Items: items, TotalRecordCount: items.length });
+            }
+            assert.equal(params.get('GenreIds'), genre.Id);
+            return json({ Items: [{ Id: main, Type: 'Audio', Name: 'Finale', RunTimeTicks: 200000000 }], TotalRecordCount: 1 });
+          }
           if (fixture.respond(path.slice(1), params, req, res, body)) return;
           if (!req.headers.authorization?.includes('Token="' + token + '"')) return json({}, 401);
           if (scenario.endsWith('mix') && path.endsWith('/InstantMix')) {
             if (params.get('UserId') !== user || params.get('Limit') !== '200') return json({}, 400);
             mixRequests.push(path.split('/')[2]);
-            if (mixRequests.length === 1) return json({ Items: [], TotalRecordCount: 0 });
+            if (scenario !== 'genre-mix' && mixRequests.length === 1) return json({ Items: [], TotalRecordCount: 0 });
             if (mixRequests.length === 2) return json({}, 503);
             if (mixRequests.length === 3) {
               received.resolve();
@@ -217,6 +230,28 @@ for (const scenario of ['album', 'quality', 'playlist', 'playlist-mix', 'mix']) 
   assert.deepEqual(await bar.locator('nav button').allTextContents(), destinations);
   assert.deepEqual(await bar.locator('nav [aria-current=page]').allTextContents(), ['Library']);
   await bar.locator('.app-settings').waitFor();
+  if (scenario === 'genre-mix') {
+    await button('Genres').click();
+    await button('Folk').waitFor();
+    const search = page.getByRole('searchbox');
+    await search.fill('chamber');
+    await search.press('Enter');
+    await button('Folk').waitFor({ state: 'detached' });
+    await button('Chamber music').click();
+    await page.locator('.music-item strong', { hasText: 'Finale' }).waitFor();
+    await page.keyboard.press('Escape');
+    await button('Chamber music').waitFor();
+    assert.equal(await search.inputValue(), 'chamber');
+    const row = page.locator('.music-row').filter({ hasText: 'Chamber music' });
+    await row.getByRole('button', { name: 'Instant mix', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.music-item[aria-current] strong')?.textContent === 'Finale'
+      && document.querySelector('audio')?.currentTime > 0);
+    assert.deepEqual(mixRequests, [genre.Id]);
+    assert.deepEqual(await page.locator('.music-item strong').allTextContents(), ['Finale', 'Prelude']);
+    await Promise.all([stopped(), button('Stop playback').click()]);
+    assert.deepEqual(errors, []);
+    return;
+  }
   await button('The Quartet').click();
   await button('Two Sides The Quartet').waitFor();
   if (scenario === 'mix') {
