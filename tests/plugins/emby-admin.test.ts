@@ -104,6 +104,36 @@ test('copies to existing users require server support and the authenticated serv
   await assert.rejects(admin.loadAdminState(copy), /forbidden/);
 });
 
+test('new Emby users follow the Web template choices independently of existing-account copies', async () => {
+  const owner = '1'.repeat(32), target = '2'.repeat(32);
+  const administrator = { Id: owner, Name: 'Owner', ServerId: 'server', Policy: { IsAdministrator: true, IsDisabled: false } };
+  const local = ['userpolicy', 'userconfiguration'];
+  for (const [Version, expected, reads] of [
+    ['4.9.0.40', local, 0],
+    ['4.9.0.41', [...local, 'userdata'], 0],
+    ['4.10.0.22', [...local, 'userdata'], 0],
+    ['4.10.0.23', ['userconfiguration'], 1],
+  ] as const) {
+    let options = 0;
+    const request = async (path: string) => {
+      if (path === 'System/Info/Public') return Response.json({ Id: 'server', Version });
+      if (path === 'Users/' + owner) return Response.json(administrator);
+      if (path === 'Users') return Response.json([administrator, { Id: target, Name: 'Reader' }]);
+      if (path === 'Users/CopyDataOptions') {
+        options++;
+        return Response.json({ DataOptions: [{ Id: 'userconfiguration' }] });
+      }
+      throw new Error('Unexpected request: ' + path);
+    };
+    const admin = embyAdmin(request, owner, 'server', 'en-US', 'https://fixture.invalid/emby/');
+    const state = await admin.loadAdminState('user-template:' + target);
+    const field = state.schema.sections[0].fields.find(field => field.id === 'copyOptions');
+    assert.deepEqual(field?.options?.map(choice => choice.value), expected, Version);
+    assert.equal(options, reads);
+    await assert.rejects(admin.loadAdminState('user-copy:' + target), /forbidden/);
+  }
+});
+
 test('Emby scopes confirmed commands and editor revisions to the issuing administrator session and advertised page', async () => {
   const owner = '01234567-0123-4567-89ab-0123456789ab', id = '012345:Fixture';
   let admin = true, advertised = true, allowSave = true;

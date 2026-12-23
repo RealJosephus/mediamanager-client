@@ -116,9 +116,10 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       path: 'Users/New', password: false,
       async legacyOptions() {
         const release = await version();
-        if (atLeast(release, '4.10.0.40')) return;
+        // Emby Web's getCopyUserDataOptions predates copying between existing accounts.
+        if (atLeast(release, '4.10.0.23')) return;
         const options = ['userpolicy', 'userconfiguration'];
-        if (atLeast(release, '4.9.1.0')) options.push('userdata');
+        if (atLeast(release, '4.9.0.41')) options.push('userdata');
         return options;
       },
     },
