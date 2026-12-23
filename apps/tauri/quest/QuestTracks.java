@@ -23,6 +23,10 @@ final class QuestTracks {
 
     int beginDecoder(boolean spatial) {
         this.spatial = spatial;
+        return beginSource();
+    }
+
+    int beginSource() {
         attached = 0;
         return spatial && subtitle > 0 ? subtitle : 0;
     }

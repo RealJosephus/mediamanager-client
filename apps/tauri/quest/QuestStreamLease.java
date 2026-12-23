@@ -34,7 +34,9 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     private String pendingKey;
     private IBinder decoder;
     private boolean revoked, released;
-    private final long expiresAtMs;
+    private long expiresAtMs, renewedUntil;
+    private final boolean withSidecar;
+    private Bundle renewal;
     private Listener listener;
     private Clock clock;
 
@@ -60,6 +62,7 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
 
     QuestStreamLease(Bundle source, long expiresAtMs, Clock clock, Listener listener) {
         this.source = source;
+        this.withSidecar = source.containsKey("subtitleUrl");
         this.expiresAtMs = expiresAtMs;
         this.clock = clock;
         this.listener = listener;
@@ -68,6 +71,19 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     synchronized Clock clock() { return clock; }
     synchronized boolean claimed() { return decoder != null; }
     private boolean valid() { return !released && !revoked && System.currentTimeMillis() < expiresAtMs; }
+
+    // Keep the original deadline until the bound decoder actually collects the
+    // replacement. An unclaimed, expired or superseded grant cannot be revived.
+    synchronized boolean renew(long previous, long until, String url, String subtitle) {
+        if (!valid() || decoder == null || listener instanceof Viewport || renewal != null ||
+                previous != expiresAtMs || until <= previous || url == null || url.isEmpty() ||
+                (withSidecar && (subtitle == null || subtitle.isEmpty()))) return false;
+        renewal = new Bundle();
+        renewal.putString("url", url);
+        if (withSidecar) renewal.putString("subtitleUrl", subtitle);
+        renewedUntil = until;
+        return true;
+    }
 
     synchronized void attachTo(Intent request) {
         if (!valid() || pendingKey != null || decoder != null) throw new IllegalStateException("Invalid movie handoff");
@@ -79,6 +95,7 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     synchronized void revoke() {
         revoked = true;
         source = null;
+        renewal = null;
         if (decoder == null) { finish(RETURNED); return; }
         Parcel data = Parcel.obtain();
         try { decoder.transact(CANCEL, data, null, IBinder.FLAG_ONEWAY); }
@@ -93,6 +110,7 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
         released = true;
         if (pendingKey != null) QuestStreamService.withdraw(pendingKey, this);
         source = null;
+        renewal = null;
         if (decoder != null) decoder.unlinkToDeath(this, 0);
         decoder = null;
         Listener owner = listener;
@@ -140,7 +158,12 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
                 Double.isFinite(duration) && duration > 0 ? duration : clock.duration, paused, ended);
             if (code == RELEASE) finish(data.readInt());
             else if (valid()) listener.sampled(this);
-            reply.writeInt(valid() ? 1 : 0);
+            if (valid() && renewal != null && !ended) {
+                reply.writeInt(2);
+                reply.writeBundle(renewal);
+                expiresAtMs = renewedUntil;
+                renewal = null;
+            } else reply.writeInt(valid() ? 1 : 0);
         }
         return true;
     }
@@ -148,6 +171,7 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     /** Held by the decoder until after its surfaces and libmpv have been released. */
     static final class Client extends Binder implements IBinder.DeathRecipient {
         private final IBinder owner;
+        private Bundle renewal;
         private final Runnable cancel;
         Client(IBinder owner, Runnable cancel) { this.owner = owner; this.cancel = cancel; }
 
@@ -175,6 +199,13 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
             return report(CLOCK, time, duration, paused, ended, RETURNED);
         }
 
+        boolean updateSource(Bundle stream) {
+            if (renewal == null) return false;
+            stream.putAll(renewal);
+            renewal = null;
+            return true;
+        }
+
         Bundle screen(int op, Surface surface, double seconds) throws RemoteException {
             Parcel data = Parcel.obtain(), reply = Parcel.obtain();
             try {
@@ -200,7 +231,13 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
                 data.writeInt(paused ? 1 : 0);
                 data.writeInt(ended ? 1 : 0);
                 if (code == RELEASE) data.writeInt(outcome);
-                return owner.transact(code, data, reply, 0) && reply.readInt() != 0;
+                if (!owner.transact(code, data, reply, 0)) return false;
+                int state = reply.readInt();
+                if (state == 2) {
+                    renewal = reply.readBundle();
+                    if (renewal == null) return false;
+                }
+                return state == 1 || state == 2;
             } finally {
                 if (code == RELEASE) owner.unlinkToDeath(this, 0);
                 data.recycle(); reply.recycle();

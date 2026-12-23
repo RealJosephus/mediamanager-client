@@ -75,5 +75,30 @@ final class QuestStreamLeaseCheck {
         if (new QuestStreamLease.Client(orphan, () -> {}).open() == null) throw new AssertionError("Missing grant");
         orphan.binderDied();
         if (!failed.get() || releases.get() != 3 || orphan.claimed()) throw new AssertionError("Orphan decoder");
+        for (boolean withSidecar : new boolean[]{true, false}) {
+            long until = System.currentTimeMillis() + 30000;
+            String url = "https://owner.example/new", sub = url + ".srt";
+            Bundle original = new Bundle(stream);
+            if (!withSidecar) original.remove("subtitleUrl");
+            QuestStreamLease rotating = new QuestStreamLease(original, until, initial, listener);
+            QuestStreamLease.Client viewer = new QuestStreamLease.Client(rotating, () -> {});
+            if (rotating.renew(until, until + 1000, url, sub)) throw new AssertionError("Unclaimed renewal");
+            Bundle source = viewer.open();
+            if (rotating.renew(until + 1, until + 1000, url, sub) || rotating.renew(until, until, url, sub) ||
+                    withSidecar && rotating.renew(until, until + 1000, url, null))
+                throw new AssertionError("Renewed the wrong grant or dropped a selected caption");
+            if (!rotating.renew(until, until + 1000, url, sub) || rotating.renew(until, until + 2000, url, sub) ||
+                    new QuestStreamLease.Client(rotating, () -> {}).sample(19, 90, false, false))
+                throw new AssertionError("A second decoder or address displaced the pending renewal");
+            if (!viewer.sample(17, 90, true, false) || !viewer.updateSource(source) || viewer.updateSource(source) ||
+                    !url.equals(source.getString("url")) || (withSidecar ? !sub.equals(source.getString("subtitleUrl"))
+                        : source.containsKey("subtitleUrl")) || rotating.renew(until, until + 2000, url, sub))
+                throw new AssertionError("Renewal did not preserve the current movie and caption authorization");
+            if (!rotating.renew(until + 1000, until + 2000, url + "/later", sub)) throw new AssertionError("Second renewal");
+            rotating.revoke();
+            if (viewer.sample(18, 90, true, false) || viewer.updateSource(source))
+                throw new AssertionError("Retained a queued address after revocation");
+            viewer.finish(18, 90, true, false, QuestStreamLease.RETURNED);
+        }
     }
 }

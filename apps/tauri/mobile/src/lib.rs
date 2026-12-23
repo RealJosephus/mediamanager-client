@@ -147,6 +147,32 @@ async fn open_network(webview: Webview, media: NetworkMedia) -> Result<Value, St
 }
 
 #[tauri::command]
+async fn renew_headset_stream(
+    webview: Webview,
+    session_id: String,
+    previous: u64,
+    expires_at_ms: u64,
+    url: String,
+    subtitle_url: Option<String>,
+) -> Result<Value, String> {
+    if webview.label() != "player" {
+        return Err("Player window required".into());
+    }
+    if session_id.is_empty() || expires_at_ms <= previous || expires_at_ms > 9_007_199_254_740_991 {
+        return Err("Invalid headset renewal".into());
+    }
+    let url = network::media_url(&url)?;
+    let subtitle = subtitle_url.as_deref().map(network::media_url).transpose()?;
+    call(
+        webview,
+        "renewHeadsetStream",
+        json!({ "sessionId": session_id, "previous": previous, "expiresAtMs": expires_at_ms,
+            "url": url.as_str(), "subtitleUrl": subtitle.as_ref().map(tauri::Url::as_str) }),
+    )
+    .await
+}
+
+#[tauri::command]
 async fn quality_network(webview: Webview) -> Result<Value, String> {
     if webview.label() != "player" {
         return Err("Player window required".into());
@@ -546,6 +572,7 @@ pub fn run() {
             library_http::certificate_decision,
             choose_file,
             open_network,
+            renew_headset_stream,
             playback_status,
             playback_statistics,
             playback_tracks,

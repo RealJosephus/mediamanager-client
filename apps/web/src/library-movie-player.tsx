@@ -41,6 +41,7 @@ export type LibraryPlayer = Omit<FilePlayback, 'statistics' | 'state'> & {
   statistics(): PlaybackStatistics | Promise<PlaybackStatistics>;
   state(): TransportState;
   nativeDisplay?: NativePlaybackStatus;
+  renewHeadsetStream?(next: LibraryStream, previous: number): Promise<boolean>;
   nativePreview?: import('@mediamanager/app-state/timeline').NativePreviewSource;
   sampleMusicClock?(): Promise<void>;
   queueMusic?: QueueMusic;
@@ -467,6 +468,14 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     const report = (clock = snapshot) => shouldReport && stream
       ? source.call('update', stream.id, 'stop', finalPosition ?? clock?.time ?? position, clock?.paused ?? true, tracks, completed || finalPosition === undefined && clock?.ended === true)
       : Promise.resolve();
+    if (active.retiring && active.resume) {
+      // Stop can land while the immersive process is relinquishing its decoder.
+      // Its final clock can include a last seek that never reached the panel.
+      const resume = active.resume;
+      const done = active.retiring.then(() => report(resume.clock), async error => { await report(); throw error; });
+      source.retainPlaybackStop(done);
+      return done.then(() => true);
+    }
     if (active.player && (active.player.headset || active.player.nativeDisplay?.immersiveActive)) {
       const player = active.player;
       const done = Promise.resolve().then(cleanup).then(() => report(player.state()), async error => { await report(); throw error; });
@@ -529,7 +538,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     const signal = active.controller.signal;
     active.quality = options.quality;
     if (!active.resume && !allowBusy) newRound(value => value + 1);
-    const startPosition = options.position ?? group?.position ?? failure?.position ?? position;
+    let startPosition = options.position ?? group?.position ?? failure?.position ?? position;
     setPhase('opening'); setError(undefined); setFailure(undefined);
     async function fail(reason: unknown, recover = true): Promise<void> {
       if (signal.aborted || attempt.current !== active) return;
@@ -583,6 +592,12 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         await active.retiring;
         active.retiring = undefined;
         if (signal.aborted) return;
+        if (active.resume) {
+          const clock = active.resume.clock;
+          if (clock.ended) return finish(clock.duration || clock.time);
+          startPosition = live ? 0 : clock.time;
+          options = { ...options, position: startPosition, paused: clock.paused };
+        }
       }
       if (!active.stream) {
         active.videoLimits = live ? undefined : await playback.videoLimits?.();
@@ -620,7 +635,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         }
       }
       if (signal.aborted) return;
-      const stream = active.stream;
+      let stream: LibraryStream = active.stream;
       if (stream.expiresAtMs !== undefined) {
         if (stream.expiresAtMs <= Date.now()) throw Error('expired');
         const expire = () => { void fail('expired'); };
@@ -630,15 +645,28 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           if (!previous || previous.state().ended) return expire();
           const clock = previous.state();
           // Keep the source session and its watch binding alive across decoder lifetimes.
+          const resume = { clock, tracks: trackSelection(previous, stream, active.rewind), levels: previous.levels?.saved() };
           const replacement: Attempt = { controller: new AbortController(), recovery: active.recovery, reported: active.reported,
             stream: retainVideoQuality(next, previous.renditions?.selected()), videoLimits: active.videoLimits,
-            resume: { clock, tracks: trackSelection(previous, stream, active.rewind), levels: previous.levels?.saved() } };
+            resume };
           attempt.current = replacement;
           active.controller.abort();
-          replacement.retiring = Promise.resolve().then(() => previous.destroy());
+          replacement.retiring = Promise.resolve().then(async () => {
+            const remote = previous.nativeDisplay?.immersiveActive;
+            await previous.destroy();
+            if (remote) resume.clock = previous.state();
+          });
           setImmersive(false);
           void start({ ...options, position: live ? 0 : clock.time, paused: clock.paused }, true);
-        }, expire);
+        }, expire, async (next, deadline) => {
+          const player = active.player;
+          if (signal.aborted || attempt.current !== active || !player?.nativeDisplay?.immersiveActive ||
+              !player.renewHeadsetStream || player.state().ended) return false;
+          const retained = await player.renewHeadsetStream(next, deadline);
+          if (!retained || signal.aborted || attempt.current !== active) return false;
+          active.stream = stream = next;
+          return true;
+        });
         signal.addEventListener('abort', releaseLease, { once: true });
       }
       if (live && !active.resume) {

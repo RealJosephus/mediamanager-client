@@ -9,12 +9,15 @@ const scenarios = {
   quest: 'the Quest library negotiates once, reports the immersive clock and restores the selected stream',
   errors: 'a lost headset display restores flat playback but a denied stream stops at the returned position without retry',
   renewal: 'a source can rotate short-lived URLs without losing the paused clock, captions or playback identity',
+  immersiveRenewal: 'the active headset renews both addresses without leaving its tracked screen or starting a new session',
+  lateReturn: 'when a renewal races leaving the headset the replacement starts at the final decoder clock',
   phone: 'a native phone keeps the episode sheet through opening, scrolling and fullscreen, then closes it on Back',
 };
 for (const [scenario, title] of Object.entries(scenarios)) test(title, async t => {
   const renewal = scenario === 'renewal', phone = scenario === 'phone';
+  const renewInHeadset = scenario === 'immersiveRenewal' || scenario === 'lateReturn';
   const server = await createPlayerServer(process.env.QUEST_PLAYER_DIST);
-  if (renewal) {
+  if (renewal || renewInHeadset) {
     // Give the packaged source a short-lived URL using the standard source
     // callbacks. The library worker and native stage use their normal ports.
     const serve = server.listeners('request')[0];
@@ -31,13 +34,18 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
           return { ...session,
             async prepare(...args) {
               stream = await session.prepare(...args);
-              return { ...stream, expiresAtMs: Date.now() + 8000 };
+              return { ...stream, expiresAtMs: Date.now() + ${renewInHeadset ? 12000 : 8000} };
             },
             async refreshStream(id) {
               if (id !== stream.id) throw Error('Wrong source session');
               const url = new URL(stream.url);
               url.searchParams.set('lease', 'second');
-              return { ...stream, url: url.href, expiresAtMs: Date.now() + 60000 };
+              const externalSubtitles = stream.externalSubtitles.map(track => {
+                const caption = new URL(track.url);
+                caption.searchParams.set('lease', 'second');
+                return { ...track, url: caption.href };
+              });
+              return { ...stream, externalSubtitles, url: url.href, expiresAtMs: Date.now() + 60000 };
             }
           };
         }`);
@@ -58,7 +66,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     const token = 'library-fixture-key', item = { Id: movie, Name: 'Gallery', Type: 'Movie', RunTimeTicks: 600_000_000 };
     const limits = { maxWidth: 8192, maxHeight: 8192, maxFrameRate: 60, maxBitDepth: 10, videoCodecs: ['hevc', 'av1', 'vp9', 'h264'] };
     const idle = () => ({ title: null, paused: true, ended: false, time: 0, duration: 0, videoLimits: limits });
-    const fixture = window.fixture = { grants: [], entries: [], profiles: [], reports: [], captions: [], orphanStops: 0, bounds: [],
+    const fixture = window.fixture = { grants: [], renewals: [], entries: [], profiles: [], reports: [], captions: [], orphanStops: 0, bounds: [],
       state: { ...idle(), title: 'Previous owner', immersiveActive: true, libraryMovieActive: true }, mode: 'stereo' };
     const slots = new Map(), kv = new Map(), linked = new Set();
     let activeSlot, revision = 0, externalId = 0;
@@ -129,6 +137,12 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
         fixture.state = { ...idle(), title: args.media.title, time: args.media.seconds, duration: 60, seekable: true,
           trackRevision: ++revision, documentRevision: revision, displayAspect: phone ? 4 / 3 : 16 / 9,
           immersiveAvailable: !!args.media.headsetMovie, spatialDepthAvailable: args.media.headsetMovie?.allowsDepth };
+      } else if (method === 'renew_headset_stream') {
+        const grant = fixture.grants.at(-1)?.headsetMovie;
+        if (!fixture.state.immersiveActive || !grant || args.previous !== grant.expiresAtMs ||
+            args.sessionId !== grant.sessionId || args.expiresAtMs <= args.previous) throw Error('Stale renewal');
+        fixture.renewals.push(args);
+        return { renewed: !fixture.returning };
       } else if (method === 'playback_tracks') {
         return { revision: fixture.state.trackRevision, tracks: [{ id: 1, kind: 'audio', sourceIndex: 3, selected: true },
           ...(externalId ? [{ id: externalId, kind: 'subtitle', selected: true }] : [])] };
@@ -259,6 +273,46 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     dispatchEvent(new Event('quest-playback-clock'));
   });
   await page.waitForFunction(() => window.fixture.reports.some(r => r.path.endsWith('/Progress') && r.PositionTicks === 265_000_000 && r.IsPaused));
+  if (renewInHeadset) {
+    await page.evaluate(returning => { window.fixture.returning = returning; }, scenario === 'lateReturn');
+    await page.waitForFunction(() => window.fixture.renewals.length === 1);
+    if (scenario === 'lateReturn') {
+      await page.waitForFunction(() => window.fixture.grants.length === 2 && window.fixture.captions.length === 2);
+      const current = await page.evaluate(() => window.fixture);
+      assert.equal(current.grants[1].seconds, 32.75);
+      assert.equal(current.grants[1].paused, true);
+      assert.equal(current.grants[1].url, current.renewals[0].url);
+    } else {
+      await page.waitForFunction(() => Date.now() > window.fixture.grants[0].headsetMovie.expiresAtMs + 300);
+      const current = await page.evaluate(() => window.fixture);
+      assert.equal(current.grants.length, 1);
+      assert.equal(current.state.immersiveActive, true);
+      assert.equal(current.state.time, 26.5);
+      assert.equal(current.entries[0].subtitleDistanceMetres, 2);
+      assert.doesNotMatch(JSON.stringify(current.entries[0]), /ApiKey|library-fixture-key|https?:/);
+      assert.equal(new URL(current.renewals[0].url).searchParams.get('lease'), 'second');
+      assert.equal(new URL(current.renewals[0].subtitleUrl).searchParams.get('lease'), 'second');
+      await page.evaluate(() => {
+        Object.assign(window.fixture.state, { immersiveActive: false, immersiveAvailable: true, trackRevision: 2,
+          documentRevision: 2, paused: true, time: 32.75 });
+        dispatchEvent(new Event('quest-playback-clock'));
+      });
+      await page.waitForFunction(() => window.fixture.captions.length === 2);
+    }
+    await page.getByRole('button', { name: 'Stop playback' }).click();
+    await play.waitFor();
+    const result = await page.evaluate(() => window.fixture);
+    assert.equal(result.profiles.length, 1);
+    assert.equal(result.entries.length, 1);
+    assert.equal(result.captions[1].url, result.renewals[0].subtitleUrl);
+    assert.deepEqual(result.reports.filter(r => !r.path.endsWith('/Progress')).map(r => r.path),
+      ['Sessions/Playing', 'Sessions/Playing/Stopped']);
+    assert.equal(result.reports.at(-1).PositionTicks, 327_500_000);
+    assert.equal(result.reports.at(-1).SubtitleStreamIndex, 7);
+    assert.equal(result.reports.at(-1).IsPaused, true);
+    assert.deepEqual(errors, []);
+    return;
+  }
   await page.evaluate(headsetViewFailed => {
     Object.assign(window.fixture.state, { immersiveActive: false, immersiveAvailable: true, headsetViewFailed,
       trackRevision: 2, documentRevision: 2 });

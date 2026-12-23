@@ -228,26 +228,15 @@ public class QuestActivity extends Activity {
                 request.getBooleanExtra("hevcStereo", false), request.getBooleanExtra("mvcStereo", false),
                 request.getBooleanExtra("toneMap", false), request.getBooleanExtra("dolbyVision", false),
                 depthModel != 0 || request.getBooleanExtra("directVideo", false));
-            String source = "fd://" + fileDescriptor;
             if (stream != null) {
                 if (!remote.sample(position, duration, paused, false)) throw new IllegalStateException("Playback authorization ended");
+                remote.updateSource(stream);
                 // A rejected stream or trust setup must never be reopened on the flat surface.
                 failureOutcome = QuestStreamLease.STREAM_FAILED;
                 PlaybackSurface.setCertificateAuthorities(player, PlaybackTrust.systemRoots(this));
-                source = stream.getString("url");
             }
-            // Apply the user's offsets and the extra video latency together, including on the paused first picture.
-            android.os.Bundle levels = request.getBundleExtra("playbackLevels");
-            if (levels == null) levels = android.os.Bundle.EMPTY;
-            PlaybackSurface.loadSource(player, source, position, paused, tracks.audio(),
-                subtitle, depthModel != 0 ? request.getIntExtra("depthPeriodUs", 0) : 0,
-                userDelayMs("audioDelay"), userDelayMs("subtitleDelay"), false,
-                stream == null ? "" : stream.getString("mediaReferrer", ""),
-                stream == null ? "" : stream.getString("sourcePluginId", ""),
-                stream == null ? "" : stream.getString("localRecovery", ""),
-                levels.getDouble("rate", 1), levels.getDouble("volume", 100), levels.getBoolean("muted"));
+            loadMovie(subtitle);
             failureOutcome = QuestStreamLease.VIEW_FAILED;
-            restoredTracks = false;
             return true;
         } catch (RuntimeException | RemoteException error) {
             if (failureOutcome == QuestStreamLease.STREAM_FAILED) failureOutcome = QuestStreamLease.streamFailure(error);
@@ -255,6 +244,25 @@ public class QuestActivity extends Activity {
             stopVideo();
             return false;
         }
+    }
+
+    private void loadMovie(int subtitle) {
+        Intent request = getIntent();
+        String source = stream == null ? "fd://" + fileDescriptor : stream.getString("url");
+        // Apply the user's offsets and the extra video latency together, including on the paused first picture.
+        Bundle levels = request.getBundleExtra("playbackLevels");
+        if (levels == null) levels = Bundle.EMPTY;
+        PlaybackSurface.loadSource(player, source, position, paused, tracks.audio(),
+            subtitle, depthModel != 0 ? request.getIntExtra("depthPeriodUs", 0) : 0,
+            userDelayMs("audioDelay"), userDelayMs("subtitleDelay"), false,
+            stream == null ? "" : stream.getString("mediaReferrer", ""),
+            stream == null ? "" : stream.getString("sourcePluginId", ""),
+            stream == null ? "" : stream.getString("localRecovery", ""),
+            levels.getDouble("rate", 1), levels.getDouble("volume", 100), levels.getBoolean("muted"));
+        restoredTracks = false;
+        seekable = false;
+        menuOpen = false;
+        if (controls != null) controls.clearTracks();
     }
 
     static boolean canUseDirectVideo(JSONObject stats) {
@@ -394,7 +402,14 @@ public class QuestActivity extends Activity {
             }
             if (now - lastPoll >= 250) {
                 lastPoll = now;
-                if (stream != null && !remote.sample(position, duration, paused, ended)) closing = true;
+                if (stream != null) {
+                    if (!remote.sample(position, duration, paused, ended)) closing = true;
+                    else if (remote.updateSource(stream) && player != 0 && !closing && !ended && depthEndTime == 0) {
+                        // Keep the OpenXR session, tracked screen, swapchains and selected tracks.
+                        // The renderer owns the only decoder and reopens it at this sample's clock.
+                        loadMovie(tracks.beginSource());
+                    }
+                }
             }
         } catch (RuntimeException | RemoteException | JSONException error) {
             failureOutcome = QuestStreamLease.streamFailure(error);

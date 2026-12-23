@@ -125,6 +125,15 @@ final class QuestControls implements AutoCloseable {
         }
     }
 
+    void clearTracks() {
+        revision = 0;
+        audio.clear();
+        subtitles.clear();
+        chapters.clear();
+        capture = menu = page = 0;
+        rebuild = true;
+    }
+
     void tracks(long player, long current) {
         if (current == 0 || current == revision) return;
         try {

@@ -25,7 +25,8 @@ class Stream(BaseHTTPRequestHandler):
         if self.path.startswith("/movie.ssif?grant="):
             movie_referrers.append((self.path, self.headers.get_all("Referer", [])))
             movie_agents.append((self.path, self.headers.get_all("User-Agent", [])))
-        if self.path in ("/movie.ssif?grant=2", "/movie.ssif?grant=4", "/movie.ssif?grant=5", "/movie.ssif?grant=6"):
+        if self.path in ("/movie.ssif?grant=2", "/movie.ssif?grant=4", "/movie.ssif?grant=5", "/movie.ssif?grant=6",
+                         "/movie.ssif?grant=8", "/movie.ssif?grant=8&renewed"):
             data, mime = movie, "video/mp2t"
         elif self.path == "/tracks.mkv?grant=7":
             data, mime = tracks, "video/x-matroska"
@@ -33,8 +34,10 @@ class Stream(BaseHTTPRequestHandler):
             log = adb("logcat", "-d", "-s", "MMQuestStream:I")
             caption_requests.append(("Disabled the external caption" in log, "Re-enabling the external caption" in log))
             data, mime = b"1\n00:00:00,000 --> 00:00:59,000\nExternal caption\n\n", "application/x-subrip"
-        elif self.path == "/subtitle.srt?grant=4":
+        elif self.path in ("/subtitle.srt?grant=4", "/subtitle.srt?grant=8"):
             data, mime = spatial_caption, "application/x-subrip"
+        elif self.path == "/subtitle.srt?grant=8&renewed":
+            data, mime = b"1\n00:00:01,600 --> 00:00:02,600\nRenewed caption\n\n", "application/x-subrip"
         elif self.path == "/subtitle.srt?grant=5":
             data, mime = reopened_caption, "application/x-subrip"
         else:
@@ -83,15 +86,16 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Stream) as server:
         deadline = time.monotonic() + 85
         while True:
             log = adb("logcat", "-d", "-s", "MMQuestStream:I", "MMOpenXR:W", "AndroidRuntime:E")
-            done = "Returned and retired all seven remote grants" in log
+            done = "Returned and retired all eight remote grants" in log
             if done or "FATAL EXCEPTION" in log or time.monotonic() >= deadline:
                 print(log, flush=True)
                 assert done and "FATAL EXCEPTION" not in log
-                assert log.count("Read remote eyes") == 9
+                assert log.count("Read remote eyes") == 11
                 assert "Paused rewind restored the first red and blue pictures" in log
                 assert log.count("Verified audio and caption selection on decoder") == 3
                 assert re.search(r"Case 6 outcome=0 samples=\d+ time=0\.0 paused=true", log)
                 assert "Case 3 outcome=403 " in log
+                assert "Case 8 outcome=0 " in log
                 assert re.search(r"Remote subtitle pixels at phase 0 = [1-9]\d+", log)
                 assert "Remote subtitle pixels at phase 1 = 0" in log
                 assert re.search(r"Restored both eyes and [1-9]\d+ visible caption pixels", log)
@@ -106,6 +110,12 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Stream) as server:
 
 assert not any("grant=1" in path for _, path, _ in requests), requests
 assert set(caption_requests) == {(False, False), (True, True)}, caption_requests
+renewed = [path for method, path, _ in requests if method == "GET" and "grant=8" in path]
+for resource in ("movie.ssif", "subtitle.srt"):
+    first = f"/{resource}?grant=8"
+    second = first + "&renewed"
+    assert first in renewed and second in renewed and renewed.index(first) < renewed.index(second), renewed
+    assert first not in renewed[renewed.index(second):], renewed
 assert sum(method == "GET" and path == "/tracks.mkv?grant=7" and bool(byte_range)
            for method, path, byte_range in requests) >= 3, requests
 emby = "Emby/3.5.82 (Linux;Android 13) AndroidXMedia3/1.11.1"

@@ -43,3 +43,43 @@ test('cut off hung and non-renewable streams and ignore late completions after d
   await Promise.resolve();
   assert.deepEqual(events, ['refresh/hung', 'refresh/closed', 'expired/hung', 'expired/fixed']);
 });
+
+test('a retained decoder must acknowledge each replacement before the previous deadline', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
+  const events: string[] = [];
+  const third = { ...second, url: 'https://media.example/three', expiresAtMs: 36000 };
+  watchStreamLease(first, async (_id, deadline) => deadline === 18000 ? second : third,
+    stream => events.push('replace/' + stream.url), () => events.push('expired'), async (stream, previous) => {
+      events.push('renew/' + previous);
+      return stream === second;
+    });
+  t.mock.timers.tick(6000);
+  await Promise.resolve();
+  await Promise.resolve();
+  t.mock.timers.tick(7499);
+  assert.deepEqual([...events], ['renew/18000']);
+  t.mock.timers.tick(1);
+  await Promise.resolve();
+  await Promise.resolve();
+  t.mock.timers.tick(12000);
+  assert.deepEqual(events, ['renew/18000', 'renew/26000', 'replace/' + third.url]);
+});
+
+test('a stalled decoder cannot extend a grant or reopen it after cancellation', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
+  const pending = Promise.withResolvers<boolean>();
+  const events: string[] = [];
+  for (const name of ['hung', 'closed']) {
+    const cancel = watchStreamLease(first, async () => second,
+      () => events.push('reopen/' + name), () => events.push('expired/' + name),
+      () => { events.push('accept/' + name); return pending.promise; });
+    if (name === 'closed') setTimeout(cancel, 6500);
+  }
+  t.mock.timers.tick(6000);
+  await Promise.resolve();
+  t.mock.timers.tick(2000);
+  pending.resolve(true);
+  await Promise.resolve();
+  t.mock.timers.tick(20000);
+  assert.deepEqual(events, ['accept/hung', 'accept/closed', 'expired/hung']);
+});

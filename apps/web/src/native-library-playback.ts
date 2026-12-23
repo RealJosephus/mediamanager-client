@@ -149,7 +149,8 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
     } : undefined;
     const delays = { audio: 0, subtitle: 0 };
     let clockChanged: (() => void) | undefined;
-    const external = movie.externalSubtitles ?? [];
+    let expiresAtMs = movie.expiresAtMs;
+    let external = movie.externalSubtitles ?? [];
     const externalByNativeId = new Map<number, number>();
     let externalSelection: number | undefined;
 
@@ -158,7 +159,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       status = await invoke<NativePlaybackStatus>('playback_status');
       if (status.networkPlaybackError) throw new Error(status.networkPlaybackError === 'expired' ? 'expired'
         : mediaFailureCode(status.networkPlaybackError) ?? 'media-open');
-      if (movie.expiresAtMs !== undefined && Date.now() >= movie.expiresAtMs) throw new Error('expired');
+      if (expiresAtMs !== undefined && Date.now() >= expiresAtMs) throw new Error('expired');
       const revision = status.trackRevision;
       const values = status.levels && { ...status.levels, rate: movie.isLive || movie.groupTransport ? undefined : status.levels.rate };
       if (!revision || !values) levels = undefined;
@@ -321,6 +322,26 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
     poll();
     return {
       onClock(sample) { clockChanged = sample; },
+      renewHeadsetStream(next, previous) {
+        return runNative(async () => {
+          if (!grant || grant.sessionId !== next.id || closed || signal.aborted || !status.immersiveActive ||
+              status.ended || expiresAtMs !== previous || Date.now() >= previous || !next.expiresAtMs ||
+              next.expiresAtMs <= previous || next.separateVideo || next.externalAudio?.length || next.isLive ||
+              next.protectedContent || next.sourcePluginId !== movie.sourcePluginId || next.mediaReferrer !== movie.mediaReferrer ||
+              next.audioIndices.length !== movie.audioIndices.length ||
+              next.audioIndices.some((index, i) => index !== movie.audioIndices[i])) return false;
+          const caption = next.externalSubtitles.find(track => track.index === externalSelection);
+          if (externalSelection !== undefined && !caption) return false;
+          const result = await invoke<{ renewed: boolean }>('renew_headset_stream', {
+            sessionId: grant.sessionId, previous, expiresAtMs: next.expiresAtMs, url: next.url, subtitleUrl: caption?.url,
+          });
+          if (!result.renewed || closed || signal.aborted) return false;
+          expiresAtMs = next.expiresAtMs;
+          external = next.externalSubtitles;
+          streamStripStats = next.streamStripStats;
+          return true;
+        });
+      },
       sampleMusicClock: () => session.command(readStatus),
       queueMusic: (revision, url, gainDb, _track, sourcePluginId) =>
         command(() => invoke('queue_music', { revision, url, gainDb, sourcePluginId })),

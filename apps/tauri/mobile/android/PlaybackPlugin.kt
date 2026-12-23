@@ -47,7 +47,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var sentToHeadset: Intent? = null
     private var headsetNotice: String? = null
     private val quest3 by lazy { headTracking && (Build.MODEL.equals("Quest 3", true) || Build.DEVICE.equals("eureka", true)) }
-    private class LibraryMovie(val sessionId: String, val url: String, val title: String, val layoutKey: String, val expiresAt: Long,
+    private class LibraryMovie(val sessionId: String, var url: String, val title: String, val layoutKey: String, var expiresAt: Long,
                                val allowsDepth: Boolean, val sourcePluginId: String, val referrer: String, val recovery: String) {
         fun expired() = System.currentTimeMillis() >= expiresAt
         var audio = -1
@@ -962,6 +962,27 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         }
         expiry = expire
         main.postDelayed(expire, (movie.expiresAt - System.currentTimeMillis()).coerceAtLeast(0))
+    }
+
+    @Command fun renewHeadsetStream(invoke: Invoke) = withVideo(invoke) { surface ->
+        val args = invoke.getArgs()
+        val movie = network
+        val lease = networkView
+        val previous = args.getLong("previous")
+        val until = args.getLong("expiresAtMs")
+        val url = args.getString("url")
+        val subtitle = if (args.isNull("subtitleUrl")) null else args.getString("subtitleUrl")
+        val result = JSObject().apply { put("renewed", false) }
+        if (movie == null || lease == null || movie.failed || movie.expired() || !ownsMovie(args) ||
+            movie.expiresAt != previous || (movie.subtitleUrl == null) != (subtitle == null) ||
+            !lease.renew(previous, until, url, subtitle)) return@withVideo result
+        // The flat return path must never reopen the address that was just replaced.
+        movie.url = url
+        movie.subtitleUrl = subtitle
+        movie.expiresAt = until
+        expiry?.let(main::removeCallbacks)
+        scheduleExpiry(movie, surface)
+        result.apply { put("renewed", true) }
     }
 
     private fun launchNetworkView(surface: PlaybackSurface, movie: LibraryMovie, request: Intent) {

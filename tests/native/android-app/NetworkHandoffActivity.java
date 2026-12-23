@@ -15,7 +15,9 @@ import android.util.Log;
 /** Keep the media grant in the library process while the immersive process owns playback. */
 public final class NetworkHandoffActivity extends Activity implements QuestStreamLease.Listener {
     private static final String TAG = "MMQuestStream";
-    private static final int NO_RUNTIME = 1, PLAY = 2, DENIED = 3, SPATIAL = 4, REOPEN = 5, REWIND = 6, TRACKS = 7;
+    private static final int NO_RUNTIME = 1, PLAY = 2, DENIED = 3, SPATIAL = 4, REOPEN = 5, REWIND = 6, TRACKS = 7, RENEW = 8;
+    private volatile long renewBefore;
+    private volatile String renewalBase;
     private QuestStreamLease current;
     private long opened;
     private volatile int outcome, samples;
@@ -33,19 +35,22 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         Bundle stream = new Bundle();
         stream.putString("url", base + (test == TRACKS ? "/tracks.mkv?grant=" : "/movie.ssif?grant=") + test);
         if (test == REOPEN) stream.putString("mediaReferrer", "https://media.example");
-        if (test == PLAY || test == REOPEN || test == REWIND) stream.putString("sourcePluginId", "source-emby");
+        if (test == PLAY || test == REOPEN || test == REWIND || test == RENEW) stream.putString("sourcePluginId", "source-emby");
         if (test == SPATIAL) stream.putString("sourcePluginId", "source-jellyfin");
         // Even a grant containing a sidecar must not open it if the viewer
         // turned headset subtitles off while preserving the panel selection.
         stream.putString("subtitleUrl", base + "/subtitle.srt?grant=" + test);
         reopening = test == REOPEN;
-        stream.putDouble("subtitleDelay", test == SPATIAL || reopening ? 375 : 125);
+        stream.putDouble("subtitleDelay", test == SPATIAL || reopening || test == RENEW ? 375 : 125);
         outcome = -1;
         samples = 0;
         playing = revoked = false;
         double position = test == REWIND ? 2.5 : test == TRACKS ? 3.0 : 0.5;
         double duration = test == TRACKS ? 60 : 4;
-        current = new QuestStreamLease(stream, System.currentTimeMillis() + 60000,
+        long deadline = System.currentTimeMillis() + 60000;
+        renewBefore = test == RENEW ? deadline : 0;
+        renewalBase = base;
+        current = new QuestStreamLease(stream, deadline,
             new QuestStreamLease.Clock(position, duration, true, false), this);
         opened = SystemClock.elapsedRealtime();
         Intent request = new Intent(this, test == NO_RUNTIME ? QuestActivity.class : Receiver.class)
@@ -57,8 +62,8 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         current.attachTo(request);
         if (request.getStringExtra(QuestStreamLease.EXTRA) == null || request.hasExtra("url") || request.hasExtra("mediaReferrer") || request.hasExtra("subtitleUrl"))
             throw new AssertionError("Only a one-time service key may cross the activity boundary");
-        if (test == SPATIAL || reopening) request.putExtra("subtitleTrack", 1).putExtra("subtitleDistanceMetres", 2f)
-            .putExtra("reopen", reopening);
+        if (test == SPATIAL || reopening || test == RENEW) request.putExtra("subtitleTrack", 1).putExtra("subtitleDistanceMetres", 2f)
+            .putExtra("reopen", reopening).putExtra("renew", test == RENEW);
         if (test == TRACKS) request.putExtra("audioTrack", 1).putExtra("subtitleTrack", 2)
             .putExtra("subtitleDistanceMetres", 2f).putExtra("height", 144).putExtra("packing", 0)
             .putExtra("mvcStereo", false).putExtra("tracks", true);
@@ -69,6 +74,12 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         QuestStreamLease.Clock clock = lease.clock();
         samples++;
         if (!clock.paused) playing = true;
+        if (playing && renewBefore != 0) {
+            if (!lease.renew(renewBefore, renewBefore + 60000, renewalBase + "/movie.ssif?grant=8&renewed",
+                    renewalBase + "/subtitle.srt?grant=8&renewed"))
+                throw new AssertionError("Could not rotate the bound source");
+            renewBefore = 0;
+        }
         if (playing && clock.paused && clock.time >= 1.9 && !clock.ended && !revoked && !reopening) {
             revoked = true;
             runOnUiThread(lease::revoke);
@@ -117,11 +128,16 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
             if (outcome != QuestStreamLease.RETURNED || playing || revoked || !clock.paused || clock.ended ||
                     Math.abs(clock.time - 3) > 0.08 || samples < 6 || data.getIntExtra("audioTrack", -1) != 1)
                 throw new AssertionError("Headset track selection changed the flat player or the paused picture");
+            launch(RENEW);
+        } else if (test == RENEW) {
+            if (outcome != QuestStreamLease.RETURNED || !playing || !revoked || !clock.paused || clock.ended ||
+                    clock.time < 1.9 || clock.time > 2.95 || samples < 4 || renewBefore != 0)
+                throw new AssertionError("Lost playback when renewing a movie and its captions");
             launch(DENIED);
         } else {
             if (outcome != 403 || !"media-http-403".equals(QuestStreamLease.networkError(outcome)))
                 throw new AssertionError("Lost HTTP denial on the return to the flat player: " + outcome);
-            Log.i(TAG, "Returned and retired all seven remote grants");
+            Log.i(TAG, "Returned and retired all eight remote grants");
             finish();
         }
     }
@@ -208,7 +224,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
                                 }
                             }
                         }
-                        boolean expectCaption = phase == 0 || reopen;
+                        boolean expectCaption = phase == 0 || reopen || getIntent().getBooleanExtra("renew", false);
                         if (eyesReady && SystemClock.uptimeMillis() >= resumeAfter &&
                                 (!spatial || (expectCaption ? ink > 100 && ink < SUB_WIDTH * SUB_HEIGHT / 4 : ink == 0))) {
                             if (rewind) {
