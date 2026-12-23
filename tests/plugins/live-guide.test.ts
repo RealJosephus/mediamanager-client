@@ -121,7 +121,7 @@ for (const jellyfin of [false, true]) test((jellyfin ? 'Jellyfin' : 'MediaManage
   await assert.rejects(act(current, 'findLineups', { country: 'USA', postal: '' }), /invalid-setting/);
   await act(current, 'findLineups', { country: 'CAN', postal: '' });
   await act(await load(reopened), 'verifyAccount', { ...credentials, password: 'secret-replacement' });
-  assert.deepEqual(sources, [{ ...saved, Password: 'secret-replacement' }]);
+  assert.deepEqual([...sources], [{ ...saved, Password: 'secret-replacement' }]);
   await act(await load(reopened), 'saveLineup', { lineup: '0', all: true });
   assert.equal(sources[0]!.ListingsId, 'private-A');
   assert.deepEqual(sources[0]!.EnabledTuners, []);
