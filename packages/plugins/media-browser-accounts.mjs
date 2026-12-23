@@ -1,10 +1,11 @@
 // @ts-check
 import { action, adminGuid } from './media-browser-controls.mjs';
+import { readArtwork, uploadImage } from './artwork-data.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
-/** @typedef {{ Id: string, Name: string, HasPassword?: boolean, Policy?: {IsAdministrator?: boolean}, Configuration?: object }} User */
+/** @typedef {{ Id: string, Name: string, PrimaryImageTag?: string | null, HasPassword?: boolean, Policy?: {IsAdministrator?: boolean}, Configuration?: object }} User */
 
 /** @param {string} id */
 function key(id) { return id.replace(/-/g, '').toLowerCase(); }
@@ -22,9 +23,10 @@ function secret(id, label, required) { return { id, label, kind: 'secret', requi
  * @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {{ currentUser?: string, postDeletes?: boolean, initialPassword?: boolean,
+ *   reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration,
  *   accountEditor?: import('./media-browser-admin.mjs').AccountEditor }} options
  */
-export function accountAdmin(tr, request, { currentUser, postDeletes = false, initialPassword = true, accountEditor }) {
+export function accountAdmin(tr, request, { currentUser, postDeletes = false, initialPassword = true, accountEditor, reviewConfiguration }) {
   /** @param {string} id */
   function self(id) { return currentUser !== undefined && key(currentUser) === key(id); }
 
@@ -56,14 +58,31 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
     return { schema: { version: 1, sections }, pages, values, baselineSnapshot: { page: 'users', removable } };
   }
 
-  /** @param {string} id @param {string} name @param {Record<string, unknown>} values @returns {Section[]} */
-  function controls(id, name, values) {
+  /** @param {unknown} tag */
+  function imageTag(tag) {
+    if (tag == null || tag === '') return '';
+    if (typeof tag !== 'string' || !tag.trim()) throw new Error('response');
+    return tag;
+  }
+
+  /** @param {string} id @param {string} name @param {Record<string, unknown>} values @param {unknown} tag @returns {Section[]} */
+  function controls(id, name, values, tag) {
     Object.assign(values, { accountName: name, newPassword: '', repeatPassword: '', ...(self(id) && { currentPassword: '' }) });
+    const image = tr('Profile picture'), present = !!imageTag(tag);
+    const upload = action('uploadProfileImage', present ? tr('Replace {image}', { image }) : tr('Upload {image}', { image }),
+      present ? tr('Replace {image} for {title}?', { image, title: name }) : tr('Add {image} to {title}?', { image, title: name }));
+    /** @type {Field[]} */
+    const picture = [];
+    if (present) picture.push({ id: 'previewProfileImage', kind: 'image-preview', label: image });
+    picture.push({ ...upload, attachment: 'image' });
+    if (present) picture.push(action('deleteProfileImage', tr('Remove {image}', { image }),
+      tr('Remove {image} from {title}?', { image, title: name })));
     return [
       { id: 'identity', title: tr('Account name'), fields: [
         { id: 'accountName', kind: 'text', label: tr('Username'), required: true },
         action('renameUser', tr('Rename account'), tr('Rename {name} on this server?', { name })),
       ] },
+      { id: 'profileImage', title: image, fields: picture },
       { id: 'password', title: tr('Change password'), fields: [
         ...(self(id) ? [secret('currentPassword', tr('Current password'), false)] : []),
         secret('newPassword', tr('New password'), true), secret('repeatPassword', tr('Repeat new password'), true),
@@ -83,9 +102,45 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
     return user;
   }
 
-  /** @param {string} operation @param {Snapshot} inputs @param {Snapshot} baseline
+  /** @param {Snapshot} baseline */
+  function profile(baseline) {
+    const original = /** @type {User} */ (baseline.record);
+    const id = typeof baseline.page === 'string' && baseline.page.startsWith('user:') ? baseline.page.slice(5) : '';
+    if (!adminGuid.test(id) || !original?.Name || typeof original.Id !== 'string' || key(original.Id) !== key(id)) throw new Error('forbidden');
+    return { id, path: 'Users/' + id + '/Images/Primary', name: original.Name, tag: imageTag(original.PrimaryImageTag) };
+  }
+
+  /** @param {Snapshot} baseline @param {string} field */
+  async function readImage(baseline, field) {
+    const { id, path, tag, name } = profile(baseline);
+    if (field !== 'previewProfileImage' || !tag) throw new Error('forbidden');
+    const preview = await readArtwork(request, path, tag);
+    if (imageTag((await current(id, name)).PrimaryImageTag) !== tag) throw new Error('configuration-changed');
+    return preview;
+  }
+
+  /** @param {string} operation @param {Snapshot} inputs @param {Snapshot} baseline @param {() => void} ensure */
+  async function changeImage(operation, inputs, baseline, ensure) {
+    const { id, path, name, tag } = profile(baseline);
+    const upload = operation === 'uploadProfileImage';
+    if (!upload && !tag) throw new Error('forbidden');
+    if (Object.keys(inputs).length !== (upload ? 1 : 0)) throw new Error('invalid-setting');
+    const init = upload ? uploadImage(inputs[operation]) : { method: postDeletes ? 'POST' : 'DELETE' };
+    const review = await reviewConfiguration?.('Users/' + id);
+    const account = review ? /** @type {User} */ (review.document) : await current(id, name);
+    if (typeof account?.Id !== 'string' || key(account.Id) !== key(id) || account.Name !== name ||
+        imageTag(account.PrimaryImageTag) !== tag) throw new Error('configuration-changed');
+    ensure();
+    await (review?.write ?? request)(path + (!upload && postDeletes ? '/Delete' : ''), init);
+    const saved = imageTag((await current(id, name)).PrimaryImageTag);
+    if (upload ? !saved || saved === tag : !!saved) throw new Error('configuration-changed');
+    return { outcome: /** @type {const} */ ('completed'), message: tr('Images updated.') };
+  }
+
+  /** @param {string} operation @param {Snapshot} inputs @param {Snapshot} baseline @param {() => void} ensure
    * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
-  async function act(operation, inputs, baseline) {
+  async function act(operation, inputs, baseline, ensure) {
+    if (operation === 'uploadProfileImage' || operation === 'deleteProfileImage') return changeImage(operation, inputs, baseline, ensure);
     if (baseline.page === 'users' && operation === 'createUser') {
       const Name = username(inputs.newUsername);
       if (initialPassword && inputs.initialPassword != null && typeof inputs.initialPassword !== 'string') throw new Error('invalid-setting');
@@ -141,5 +196,5 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
     return { outcome: 'completed', message: reset ? tr('Password removed.') : tr('Password changed.') };
   }
 
-  return { index, controls, act };
+  return { index, controls, act, readImage };
 }

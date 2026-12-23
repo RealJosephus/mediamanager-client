@@ -818,7 +818,33 @@ async function editAdminSchema(t, engine) {
   assert.deepEqual(tuners.map(row => [row.FriendlyName, row.TunerCount]), [['Second', 2], ['First', 4]]);
 }
 
-async function createViewerFromTemplate(page) {
+async function checkProfilePicture(page, current) {
+  const picture = new PNG({ width: 48, height: 48 });
+  picture.data.fill(255);
+  const buffer = PNG.sync.write(picture);
+  const upload = page.getByRole('button', { name: /^Upload profile picture$/i });
+  const dialog = page.getByRole('alertdialog');
+  for (const cancel of [true, false]) {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), upload.click()]);
+    await chooser.setFiles({ name: 'sensitive-name.png', mimeType: 'image/png', buffer });
+    await dialog.getByText('48 × 48 · PNG', { exact: true }).waitFor();
+    assert.doesNotMatch(await dialog.textContent(), /sensitive-name/);
+    assert.equal(current(), undefined);
+    await dialog.getByRole('button', { name: cancel ? 'Cancel' : /^Upload profile picture$/i }).click();
+    await dialog.waitFor({ state: 'detached' });
+  }
+  const preview = page.getByRole('img', { name: 'Profile picture', exact: true });
+  await preview.waitFor();
+  assert.deepEqual(current(), buffer);
+  assert.equal(await preview.getAttribute('src'), 'data:image/png;base64,' + buffer.toString('base64'));
+  await page.getByRole('button', { name: /^Remove profile picture$/i }).click();
+  await dialog.getByRole('button', { name: /^Remove profile picture$/i }).click();
+  await upload.waitFor();
+  assert.equal(current(), undefined);
+  assert.equal(await preview.count(), 0);
+}
+
+async function createViewerFromTemplate(page, current) {
   const button = name => page.getByRole('button', { name, exact: true });
   const confirm = async name => {
     await button(name).click();
@@ -827,6 +853,7 @@ async function createViewerFromTemplate(page) {
     await dialog.getByRole('button', { name, exact: true }).click();
   };
   await page.getByRole('button', { name: 'Library viewer' }).click();
+  await checkProfilePicture(page, current);
   await button('Create account from template').click();
   const name = page.getByLabel('New username');
   await name.fill('Second viewer');
@@ -861,6 +888,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
   const accountId = 'c'.repeat(32);
   const viewerId = 'a'.repeat(32);
   const createdViewers = [];
+  let profilePicture;
   const pluginId = 'd'.repeat(32);
   const declaredId = 'b'.repeat(32);
   let declaredConfiguration = { Access: 'stored-access-code', Retained: 'internal-marker', Fetch: false, Limit: 2 };
@@ -1000,10 +1028,27 @@ test('administrator API keys manage backups, viewer templates and plugin release
       case '/Users/' + viewerId: return json(200, createdViewers[0]);
       case '/Channels': return json(200, { Items: [] });
       case '/Library/SelectableMediaFolders': return json(200, [{ Id: 'e'.repeat(32), Name: 'Western movies' }]);
+      case '/Users/' + accountId + '/Images/Primary': {
+        if (req.method === 'GET') {
+          assert.equal(url.searchParams.get('Tag'), 'current');
+          return res.writeHead(200, { 'Content-Type': 'image/png' }).end(profilePicture);
+        }
+        assert.equal(req.headers['if-match'], profilePicture ? '"account-photo"' : '"account"');
+        if (req.method === 'POST') {
+          assert.equal(req.headers['content-type'], 'image/png');
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          profilePicture = Buffer.from(Buffer.concat(chunks).toString(), 'base64');
+        } else {
+          assert.equal(req.method, 'DELETE');
+          profilePicture = undefined;
+        }
+        return res.writeHead(204).end();
+      }
       case '/Users/' + accountId:
-        res.setHeader('ETag', '"account"');
+        res.setHeader('ETag', profilePicture ? '"account-photo"' : '"account"');
         return json(200, {
-        Id: accountId, Name: 'Library viewer', Configuration: configuration,
+        Id: accountId, Name: 'Library viewer', Configuration: configuration, PrimaryImageTag: profilePicture ? 'current' : null,
         Policy: { IsAdministrator: false, IsDisabled: false, EnableMediaPlayback: true, EnableLyricManagement: false, BlockedChannels: [],
           EnabledChannels: [], BlockedMediaFolders: [], EnabledFolders: [] } });
       case '/Users/' + accountId + '/Configuration': {
@@ -1124,7 +1169,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await guard.getByRole('button', { name: 'Apply changes' }).click();
   await page.getByRole('button', { name: 'Library viewer' }).waitFor();
   assert.deepEqual(configuration, { PlayDefaultAudioTrack: false, AudioLanguagePreference: 'eng' });
-  await createViewerFromTemplate(page);
+  await createViewerFromTemplate(page, () => profilePicture);
   assert.equal(createdViewers.length, 1);
   await page.getByRole('button', { name: 'Back to server administration' }).click();
   await page.getByRole('button', { name: 'Server plugins' }).click();

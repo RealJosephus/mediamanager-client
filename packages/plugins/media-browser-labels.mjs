@@ -8,6 +8,7 @@ import accountCopyLabels from './account-copy-labels.mjs';
 // Columns follow the language order in localize.mjs. Only plugin-owned literals are keys.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Profile picture": ["Profile picture", "头像", "大頭照", "個人頭像", "プロフィール画像", "프로필 사진", "Profilbild", "Photo de profil", "Foto de perfil", "صورة الملف الشخصي", "תמונת פרופיל"],
   ...metadataLabels,
   ...subtitleLabels,
   ...lyricLabels,

@@ -11,6 +11,68 @@ const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQU
 const preview = 'data:image/png;base64,' + png;
 const token = '"private-tag"';
 
+for (const kind of ['jellyfin', 'emby', 'mediamanager']) test(kind + ' profile pictures stay bound to the reviewed account and image', async () => {
+  const route = 'Users/' + user, photo = route + '/Images/Primary';
+  const page = 'user:' + user;
+  const account = { Id: user, Name: 'Reader', PrimaryImageTag: '', Configuration: { PlayDefaultAudioTrack: true },
+    Policy: { EnableMediaPlayback: true } };
+  let writes = 0, conflict = false;
+  const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
+    if (path === route) return Response.json(account, { headers: { ETag: token } });
+    if (path.startsWith(photo + '?')) {
+      assert.equal(new URLSearchParams(path.split('?')[1]).get('Tag'), account.PrimaryImageTag);
+      return new Response(Buffer.from(png, 'base64'), { headers: { 'Content-Type': 'image/png' } });
+    }
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get('if-match'), kind === 'mediamanager' ? token : null);
+    if (conflict) throw Object.assign(new Error('stale'), { status: 412 });
+    writes++;
+    if (init?.body) {
+      assert.equal(path, photo);
+      assert.equal(init.method, 'POST');
+      assert.equal(init.body, png);
+      assert.equal(headers.get('content-type'), 'image/png');
+      account.PrimaryImageTag = 'first-tag';
+    } else {
+      assert.equal(init?.method, kind === 'emby' ? 'POST' : 'DELETE');
+      assert.equal(path, photo + (kind === 'emby' ? '/Delete' : ''));
+      account.PrimaryImageTag = '';
+    }
+    return new Response(null, { status: 204 });
+  };
+  const editor = adminOperations(request, 'https://library.invalid/', { postDeletes: kind === 'emby',
+    ...(kind === 'mediamanager' && { reviewConfiguration: configurationEditor(request) }) });
+  const first = await editor.loadAdminState(page);
+  assert.ok(validateUiSchema(first.schema).valid);
+  const send = (file: string) => editor.performAdminAction('uploadProfileImage', { uploadProfileImage: file }, first.baselineSnapshot);
+  await assert.rejects(send('data:image/png;base64,bm90LWFuLWltYWdl'), /invalid-setting/);
+  await assert.rejects(editor.readAdminImage(first.baselineSnapshot, 'previewProfileImage'), /forbidden/);
+  await assert.rejects(editor.performAdminAction('deleteProfileImage', {}, first.baselineSnapshot), /forbidden/);
+  if (kind === 'mediamanager') {
+    conflict = true;
+    await assert.rejects(send(preview), /configuration-changed/);
+    conflict = false;
+  }
+  assert.equal(writes, 0);
+  await send(preview);
+  await assert.rejects(send(preview), /configuration-changed/);
+  const updated = await editor.loadAdminState(page);
+  assert.ok(validateUiSchema(updated.schema).valid);
+  assert.doesNotMatch(JSON.stringify(updated), /first-tag|private-tag|data:image/);
+  assert.equal(await editor.readAdminImage(updated.baselineSnapshot, 'previewProfileImage'), preview);
+  await assert.rejects(editor.readAdminImage(updated.baselineSnapshot, 'previewPrimary'), /forbidden/);
+  account.PrimaryImageTag = 'changed/elsewhere';
+  const remove = () => editor.performAdminAction('deleteProfileImage', {}, updated.baselineSnapshot);
+  await assert.rejects(editor.readAdminImage(updated.baselineSnapshot, 'previewProfileImage'), /configuration-changed/);
+  await assert.rejects(remove(), /configuration-changed/);
+  assert.equal(writes, 1);
+  const last = await editor.loadAdminState(page);
+  await assert.rejects(remove(), /configuration-changed/);
+  await editor.performAdminAction('deleteProfileImage', {}, last.baselineSnapshot);
+  assert.equal(writes, 2);
+  assert.equal(account.PrimaryImageTag, '');
+});
+
 function setup(linked = false) {
   const account = { Id: user, Policy: { IsAdministrator: true } };
   const media = { Id: id, Type: 'Movie', Name: 'Short film', Path: 'Z:\\private\\Gallery\\Bay.jpg' };

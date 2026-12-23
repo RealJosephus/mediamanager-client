@@ -558,7 +558,7 @@ export function adminOperations(request, root, options = {}) {
     const editableFields = sections.flatMap(section => section.fields.filter(field =>
       field.kind !== 'status-card' && field.kind !== 'danger-action').map(field => field.id));
     if (page.startsWith('user:') && typeof record.Name === 'string') {
-      sections.push(...accounts.controls(page.slice(5), record.Name, values));
+      sections.push(...accounts.controls(page.slice(5), record.Name, values, record.PrimaryImageTag));
       if (copy) pages = await copy.links(page.slice(5));
     }
     return { schema: { version: 1, sections }, values, editableFields, ...(pages && { pages }), baselineSnapshot: { page, record } };
@@ -674,8 +674,10 @@ export function adminOperations(request, root, options = {}) {
     loadAdminState,
     /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['readAdminImage']>} */
     async readAdminImage(baseline, fieldId) {
-      if (typeof baseline.page !== 'string' || !metadata.owns(baseline.page)) throw new Error('forbidden');
-      const image = await metadata.readImage(resolveForm(baseline), fieldId);
+      if (typeof baseline.page !== 'string') throw new Error('forbidden');
+      const owner = metadata.owns(baseline.page) ? metadata : baseline.page.startsWith('user:') ? accounts : undefined;
+      if (!owner) throw new Error('forbidden');
+      const image = await owner.readImage(resolveForm(baseline), fieldId);
       resolveForm(baseline);
       return image;
     },
@@ -751,7 +753,7 @@ export function adminOperations(request, root, options = {}) {
       if (typeof baseline?.page === 'string' && manager.owns(baseline.page)) return manager.act(action, values, resolveForm(baseline), operation);
       if (typeof baseline?.page === 'string' && libraries.owns(baseline.page)) return libraries.act(action, values, resolveForm(baseline));
       if (typeof baseline?.page === 'string' && (baseline.page === 'users' || baseline.page.startsWith('user:'))) {
-        return accounts.act(action, values, resolveForm(baseline));
+        return accounts.act(action, values, resolveForm(baseline), () => resolveForm(baseline));
       }
       if (baseline?.page === 'sessions' || baseline?.page === 'devices') return clients.act(action, values, baseline);
       if (baseline?.page === 'keys') return keys.act(action, values, baseline);

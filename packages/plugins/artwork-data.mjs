@@ -65,9 +65,10 @@ async function bytes(response) {
 
 /** Keep the authenticated fetch inside the source. Never put the server key
  * or a private filesystem path into the host's schema.
- * @param {import('./media-browser-admin.mjs').AdminRequest} request @param {string} resource */
-export async function readArtwork(request, resource) {
-  const result = await request(resource + '?Format=Png&MaxWidth=640&MaxHeight=640&EnableImageEnhancers=false');
+ * @param {import('./media-browser-admin.mjs').AdminRequest} request @param {string} resource @param {string} [tag] */
+export async function readArtwork(request, resource, tag) {
+  const result = await request(resource + '?Format=Png&MaxWidth=640&MaxHeight=640&EnableImageEnhancers=false'
+    + (tag ? '&Tag=' + encodeURIComponent(tag) : ''));
   const image = imageAttachment(encode(await bytes(result)));
   if (!image) throw new Error('response');
   return image.source;

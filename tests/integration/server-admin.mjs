@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createMemoryBackend, createScopedStorage, isInputField, isUiFieldVisible, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, createScopedStorage, isInputField, isUiFieldVisible, validImageAttachment, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
+import { artworkSamples, assertArtwork } from './artwork.mjs';
 
 export async function verifyBranding(owner, read, restore) {
   const original = await read();
@@ -256,7 +257,25 @@ export async function verifyAccountOperations(session, address, connect, kind) {
     finally { await user.signOut(); }
   }
   await checkLogin(name, initialPassword ? password : '');
+  const pictureFields = state => state.schema.sections.find(row => row.id === 'profileImage').fields;
+  const [red, blue] = artworkSamples();
+  for (const [file, color] of [[red, 'red'], [blue, 'blue']]) {
+    const before = await view(added.value);
+    const upload = pictureFields(before).find(field => field.id === 'uploadProfileImage');
+    assert.equal(upload.attachment, 'image');
+    assert.equal(pictureFields(before).some(row => row.kind === 'image-preview'), color === 'blue');
+    await perform(before, upload.id, { [upload.id]: 'data:image/png;base64,' + file.toString('base64') });
+    const fresh = await view(added.value);
+    assert.ok(!JSON.stringify(fresh).includes('data:image/'));
+    const field = pictureFields(fresh).find(row => row.kind === 'image-preview');
+    assert.ok(field);
+    const picture = await session.readAdminImage(fresh.baselineSnapshot, field.id);
+    assert.ok(validImageAttachment(picture));
+    await assertArtwork(await fetch(picture), color);
+  }
+  await perform(await view(added.value), 'deleteProfileImage', {});
   const account = await view(added.value);
+  assert.deepEqual(pictureFields(account).map(row => row.id), ['uploadProfileImage']);
   await perform(account, 'renameUser', { accountName: renamed });
   const changed = await view(added.value);
   assert.equal(changed.values.accountName, renamed);
