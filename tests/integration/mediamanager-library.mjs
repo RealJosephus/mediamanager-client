@@ -25,6 +25,7 @@ import { verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './
 import { verifyLyricGrant, verifyLyrics } from './lyrics.mjs';
 import { verifyArtwork } from './artwork.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
+import { guideAccount } from './guide-account.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
 import { makePhotoFixture, verifyPhotoEditing, verifyPhotos } from './photos.mjs';
 import { makeSeriesFixture, observeNextUp, seriesOptions, verifySeries } from './series.mjs';
@@ -194,7 +195,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     returnAccess: 'The configured test library serves its Matroska file through AList.' });
   await writeFile(storageConfiguration, JSON.stringify(storage));
   database = await createPostgresTestDatabase(null, 'client_library');
+  const guide = guideAccount();
   runtime = await createTestRuntime({ database, importedMarkerReader: true, serverId: randomUUID().replaceAll('-', ''),
+    pluginOptions: { options: { 'schedules-direct': { fetch: guide.service } } },
     programDataPath: join(root, 'program'), configurationDirectoryPath: join(root, 'config'), storageConfiguration,
     environment: { ...process.env, MEDIAMANAGER_STREAM_PROXY_URL: proxy,
       MEDIAMANAGER_STREAM_PROXY_EDGE_URL: edge + '/edge/',
@@ -746,6 +749,21 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         assert.deepEqual(writes, ['TunerHosts', 'TunerHosts', 'ListingProviders', 'ListingProviders',
           'ChannelMappings', 'ChannelMappings', 'ListingProviders', 'TunerHosts'].map(name => '/LiveTv/' + name));
       } finally { editor.dispose?.(); await recorder.signOut(); }
+    });
+    await t.test('verify and configure a subscription guide without exposing its credentials to the host', async () => {
+      const operations = [];
+      const editor = await restoreSource({ ...adminContext, async fetch(input, init) {
+        const url = new URL(String(input));
+        if (url.pathname === '/LiveTv/ListingProviders' && ['POST', 'DELETE'].includes(init?.method)) {
+          assert.match(new Headers(init.headers).get('if-match'), /^"[a-f0-9]{64}"$/);
+          operations.push([init.method, ...url.searchParams.keys()]);
+        }
+        return fetch(input, init);
+      } });
+      try {
+        await guide.verify(editor, () => readConfiguration('/LiveTv'));
+        assert.deepEqual(operations, [['POST', 'ValidateLogin'], ['POST', 'ValidateListings'], ['DELETE', 'Id']]);
+      } finally { editor.dispose?.(); }
     });
     await t.test('replace and clear the certificate password without returning it to the settings view', async () => {
       const original = await readConfiguration('/network');

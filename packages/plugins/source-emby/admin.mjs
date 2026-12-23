@@ -310,7 +310,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       }
       if (page === undefined) return publish(await index());
       if (sharedPages().some(item => item.value === page) || page === 'live-sources' || page.startsWith('log:') || page.startsWith('activity:')
-        || page.startsWith('user:') || page.startsWith('user-copy:') || page.startsWith('user-template:')
+        || page.startsWith('live-lineup:') || page.startsWith('user:') || page.startsWith('user-copy:') || page.startsWith('user-template:')
         || page.startsWith('task:') || page.startsWith('library:') || page.startsWith('metadata:')) {
         return publish(await shared.loadAdminState(page, undefined, clientLocale, formats), undefined, true);
       }

@@ -2,6 +2,7 @@
 import { fieldValueIssue, isInputField, isUiFieldVisible } from '../plugin-sdk/src/ui-values.ts';
 import { action, configurationPath } from './media-browser-controls.mjs';
 import { channelMappings } from './media-browser-mappings.mjs';
+import { guideLineups } from './media-browser-lineups.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
@@ -59,6 +60,11 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
   let editors = new Map();
   /** @type {Entry[]} */
   let tuners = [];
+  const lineups = guideLineups(tr, request, async () => {
+    const [review, available] = await Promise.all([read(), types(guide)]);
+    if (!available.has('schedulesdirect')) throw Error('configuration-changed');
+    return review;
+  }, displayName);
   const mappings = channelMappings(tr, request, async target => {
     const [{ sources: current, write }, available] = await Promise.all([read(), types(guide)]);
     const provider = current.ListingProviders.find(row => row.Id === target.id && row.Type === target.type);
@@ -85,8 +91,8 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
 
   /** @param {Group} group */
   async function types(group) {
-    // Jellyfin ships its XMLTV reader and has no provider discovery route.
-    if (group === guide && !listingCatalog) return new Set(['xmltv']);
+    // Jellyfin ships both guide readers and has no provider discovery route.
+    if (group === guide && !listingCatalog) return new Set(['xmltv', 'schedulesdirect']);
     const rows = await (await request(group === tuner ? 'LiveTv/TunerHosts/Types' : 'LiveTv/ListingProviders/Available')).json();
     if (!Array.isArray(rows) || rows.some(entry => typeof entry?.Id !== 'string' || !entry.Id.trim())) throw Error('response');
     return new Set(rows.map(entry => entry.Id.toLowerCase()));
@@ -105,11 +111,15 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
     const next = new Map();
     /** @type {Section[]} */
     const sections = [];
+    const accounts = record.ListingProviders.filter(row => row.Type.toLowerCase() === 'schedulesdirect');
+    /** @param {Entry} row */
+    const sourceTitle = row => row.Type.toLowerCase() === 'schedulesdirect'
+      ? 'Schedules Direct · ' + (displayName(row) || '#' + tr.number(accounts.indexOf(row) + 1)) : title(row);
     /** @param {Group} group @param {string} type @param {string} index @param {Entry} [row] */
     function editor(group, type, index, row) {
       const key = group + ':' + index;
       const prefix = key + ':';
-      const source = row ? title(row) : type === 'hdhomerun' ? 'HDHomeRun' : type.toUpperCase();
+      const source = row ? sourceTitle(row) : type === 'hdhomerun' ? 'HDHomeRun' : type.toUpperCase();
       const name = row ? source : tr('Add {type}', { type: source });
       /** @type {Field[]} */
       const fields = [];
@@ -184,14 +194,16 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
     for (const group of /** @type {const} */ ([tuner, guide])) {
       record[group].forEach((row, i) => editor(group, row.Type.toLowerCase(), String(i), row));
     }
-    if (!sections.length) sections.push({ id: 'empty', title: tr('Live TV sources'), fields: [
+    const guides = record.ListingProviders.filter(row => listings.has(row.Type.toLowerCase()));
+    const mappable = mapChannels ? guides.filter(row => row.Type.toLowerCase() !== 'schedulesdirect' || row.ListingsId) : [];
+    const pages = [...mappings.links(mappable, sourceTitle), ...lineups.links(accounts, listings.has('schedulesdirect'), sourceTitle)];
+    if (!sections.length) sections.push({ id: 'empty', title: tr('Live TV sources'), fields: pages.length ? [] : [
       { id: 'empty', kind: 'status-card', label: tr('Live TV sources'), statusKey: 'server:noEntries' },
     ] });
     editors = next;
     identities = currentIdentities;
     tuners = record.TunerHosts;
-    const guides = mapChannels ? record.ListingProviders.filter(row => listings.has(row.Type.toLowerCase())) : [];
-    return { schema: { version: 1, sections }, values, editableFields: [], actionDraftKeys, pages: mappings.links(guides, title),
+    return { schema: { version: 1, sections }, values, editableFields: [], actionDraftKeys, pages,
       baselineSnapshot: { page: 'live-sources', revision: ++revision } };
   }
 
@@ -261,5 +273,5 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
     return { outcome: 'completed', message: tr('Source saved.') };
   }
 
-  return { load, act, mappings };
+  return { load, act, mappings, lineups };
 }
