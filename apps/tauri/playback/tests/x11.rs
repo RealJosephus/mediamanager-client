@@ -141,13 +141,26 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
         assert!(player.select_rendition(tracks.revision, u32::MAX).is_err());
         // Switch back after the first pair has filled the shared DASH audio cache.
         let pair = [(180, [255, 255, 0]), (360, [0, 255, 255])];
-        for (height, bgr) in pair.into_iter().chain(pair) {
+        let mut position = 6.0;
+        for (index, (height, bgr)) in pair.into_iter().chain(pair).enumerate() {
+            if index == 2 {
+                position = 9.25;
+                player.seek(position)?;
+                until("the paused manifest seek did not settle", || {
+                    let state = player.status();
+                    state.paused
+                        && !state.buffering
+                        && state.position.is_some_and(|t| (t - position).abs() < 0.35)
+                });
+            }
             let target = manifest
                 .variants
                 .iter()
                 .find(|item| item.height == Some(height))
                 .unwrap();
+            println!("{file}: selecting {height}p at {position}s");
             player.select_rendition(tracks.revision, target.id)?;
+            let mut last = None;
             until(
                 "the locked representation did not replace the paused frame",
                 || {
@@ -155,7 +168,14 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
                     assert!(player.take_error().is_none());
                     assert_eq!(state.track_revision, tracks.revision);
                     assert!(state.paused);
-                    state.position.is_some_and(|t| (t - 6.0).abs() < 0.35)
+                    let frame = (state.height, state.position, state.buffering);
+                    if last != Some(frame) {
+                        println!("Decoded {frame:?}, pixel {:?}", surface.pixel(160, 90));
+                        last = Some(frame);
+                    }
+                    !state.buffering
+                        && state.height.map(u64::from) == Some(height)
+                        && state.position.is_some_and(|t| (t - position).abs() < 0.35)
                         && surface.matches(160, 90, bgr)
                 },
             );

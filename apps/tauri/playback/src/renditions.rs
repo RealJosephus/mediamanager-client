@@ -196,6 +196,7 @@ impl<S> NativePlayer<S> {
             return Ok(());
         }
         let previous = selected.and_then(id);
+        let anchor = self.paused_anchor();
         self.command(&["video-add", url.as_str(), "auto", "Video"])?;
         let after = tracks()?;
         let added: Vec<_> = after
@@ -223,9 +224,8 @@ impl<S> NativePlayer<S> {
             {
                 return Err("Video selection failed".into());
             }
-            // With a paused demuxer the replacement needs one exact frame.
-            if self.property(c"pause").as_deref() == Some("yes") && self.seekable() == Some(true) {
-                self.command(&["seek", "0", "relative+exact"])?;
+            if let Some(position) = anchor {
+                self.seek(position)?;
             }
             Ok(())
         };
@@ -264,6 +264,9 @@ impl<S> NativePlayer<S> {
             return Ok(());
         }
         let audio = paired_audio(&tracks, next).and_then(|(old, new)| Some((id(old)?, id(new)?)));
+        // A zero relative seek after switching can use a later packet from
+        // the shared DASH audio cache instead of the picture being replaced.
+        let anchor = self.paused_anchor();
         self.command(&["set", "vid", &target.to_string()])?;
         if let Some((_, new)) = audio {
             if let Err(error) = self.command(&["set", "aid", &new.to_string()]) {
@@ -271,8 +274,8 @@ impl<S> NativePlayer<S> {
                 return Err(error);
             }
         }
-        if self.property(c"pause").as_deref() == Some("yes") && self.seekable() == Some(true) {
-            if let Err(error) = self.command(&["seek", "0", "relative+exact"]) {
+        if let Some(position) = anchor {
+            if let Err(error) = self.seek(position) {
                 let _ = self.command(&["set", "vid", &previous.to_string()]);
                 if let Some((old, _)) = audio {
                     let _ = self.command(&["set", "aid", &old.to_string()]);

@@ -929,23 +929,28 @@ impl<S> NativePlayer<S> {
             .filter(|time| time.is_finite() && *time >= 0.0)
     }
 
-    fn change_subtitle(&self, args: &[&str]) -> Result<(), String> {
-        // Both deselecting and selecting sid can move the paused demuxer.
-        // Anchor each transition to the picture, including the first frame.
-        let anchor = if self.property(c"pause").as_deref() == Some("yes")
+    // Changing sid, vid or its paired aid can move the paused demuxer. Read
+    // the picture before the first change, including at the start of a file.
+    fn paused_anchor(&self) -> Option<f64> {
+        if self.property(c"pause").as_deref() == Some("yes")
             && self.seekable() == Some(true)
             && self.property(c"eof-reached").as_deref() != Some("yes")
         {
-            // MediaCodec can queue a later picture during a subtitle refresh.
+            // MediaCodec can queue a later picture during a track refresh.
             // Never use that transient PTS as the next switch's seek target.
             self.paused_picture
                 .get()
                 .map(|p| p.target)
+                .or_else(|| self.paused_audio_seek.get())
                 .or_else(|| self.picture_time(c"video-pts"))
                 .or_else(|| self.picture_time(c"time-pos"))
         } else {
             None
-        };
+        }
+    }
+
+    fn change_subtitle(&self, args: &[&str]) -> Result<(), String> {
+        let anchor = self.paused_anchor();
         let verify_after_restart = if cfg!(target_os = "android")
             && anchor.is_some()
             && self.property(c"current-vo").as_deref() == Some("mediacodec_embed")
