@@ -26,7 +26,8 @@ cc -std=c17 -Wall -Wextra -Werror -Iapps/tauri/quest -I"$work/headers/prefab/mod
 cc -std=c17 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -Iapps/tauri/quest -I"$work/headers/prefab/modules/headers/include" \
   -I"$work/source/src/xrt/include" -I"$work/source/src/xrt/drivers" -I"$work/source/src/xrt/auxiliary" \
   apps/tauri/quest/actions.c apps/tauri/quest/space.c apps/tauri/quest/layers.c tests/native/quest-actions.c \
-  tests/native/quest-stereo.c apps/tauri/quest/color-space.c apps/tauri/quest/compute.c -lopenxr_loader -lvulkan -lm -o "$work/actions"
+  tests/native/quest-stereo.c tests/native/quest-compositor.c apps/tauri/quest/color-space.c apps/tauri/quest/compute.c \
+  -lopenxr_loader -lvulkan -lX11 -lm -o "$work/actions"
 echo '{"active":"remote","remote":{"version":0,"port":4242}}' > "$XDG_CONFIG_HOME/monado/config_v0.json"
 export XRT_COMPOSITOR_FORCE_XCB=1
 mkfifo "$work/service.in"
@@ -39,4 +40,16 @@ for _ in {1..100}; do
   if [[ -n $(find "$XDG_RUNTIME_DIR" -type s -print -quit) ]]; then break; fi
   sleep 0.1
 done
-timeout 45 "$work/actions"
+export MM_MONADO_CAPTURE="$work/frames"
+mkdir -p "$MM_MONADO_CAPTURE"
+echo 'degrees,swapped,eye,width,height,moviePixels,wrongEyePixels,captionPixels,controlPixels,movieX,captionX,captionY,controlY,matched' > "$MM_MONADO_CAPTURE/eyes.csv"
+status=0
+timeout 45 "$work/actions" || status=$?
+shopt -s nullglob
+frames=("$MM_MONADO_CAPTURE"/*.ppm)
+for frame in "${frames[@]}"; do
+  ffmpeg -loglevel error -nostdin -y -i "$frame" -threads 1 -frames:v 1 "${frame%.ppm}.png"
+done
+if [[ "$status" != 0 ]]; then exit "$status"; fi
+test "${#frames[@]}" = 10
+test "$(wc -l < "$MM_MONADO_CAPTURE/eyes.csv")" = 21

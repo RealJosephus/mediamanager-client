@@ -5,10 +5,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "layers.h"
+#include "quest-compositor.h"
 
-static void fill_image(const XrGraphicsBindingVulkanKHR *gpu, VkImage image, VkFormat format, bool subtitles)
+enum plane { FILM, CAPTION, CONTROLS };
+
+static void fill_image(const XrGraphicsBindingVulkanKHR *gpu, VkImage image, VkFormat format,
+                       enum plane plane, uint32_t width, uint32_t height)
 {
-    const uint32_t width = 64, height = 32;
     VkBufferCreateInfo info = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = width * height * 4,
         .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
     VkBuffer buffer;
@@ -31,7 +34,14 @@ static void fill_image(const XrGraphicsBindingVulkanKHR *gpu, VkImage image, VkF
     assert(vkMapMemory(gpu->device, storage, 0, info.size, 0, &mapped) == VK_SUCCESS);
     uint8_t *pixels = mapped;
     for (uint32_t i = 0; i < width * height; i++) {
-        if (subtitles) {
+        if (plane == CONTROLS) {
+            bool visible = i / width >= height / 5 && i / width < height * 4 / 5 &&
+                           i % width >= width / 8 && i % width < width * 7 / 8;
+            pixels[i * 4] = pixels[i * 4 + 2] = 0;
+            pixels[i * 4 + 1] = pixels[i * 4 + 3] = visible ? 255 : 0;
+            continue;
+        }
+        if (plane == CAPTION) {
             uint8_t value = i / width >= 22 && i / width < 26 && i % width >= 16 && i % width < 48 ? 128 : 0;
             for (int channel = 0; channel < 4; channel++) pixels[i * 4 + channel] = value;
             continue;
@@ -78,12 +88,13 @@ static void fill_image(const XrGraphicsBindingVulkanKHR *gpu, VkImage image, VkF
     vkFreeMemory(gpu->device, storage, NULL);
 }
 
-static XrSwapchain make_image(XrSession session, const XrGraphicsBindingVulkanKHR *gpu, VkFormat format, bool subtitles)
+static XrSwapchain make_image(XrSession session, const XrGraphicsBindingVulkanKHR *gpu, VkFormat format, enum plane plane)
 {
     uint32_t count;
     XrSwapchainCreateInfo create = {.type = XR_TYPE_SWAPCHAIN_CREATE_INFO, .createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT,
         .usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT,
-        .format = format, .width = 64, .height = 32, .arraySize = 1, .faceCount = 1, .mipCount = 1, .sampleCount = 1};
+        .format = format, .width = plane == CONTROLS ? MM_PANEL_WIDTH : 64,
+        .height = plane == CONTROLS ? MM_PANEL_HEIGHT : 32, .arraySize = 1, .faceCount = 1, .mipCount = 1, .sampleCount = 1};
     XrSwapchain chain;
     assert(xrCreateSwapchain(session, &create, &chain) == XR_SUCCESS);
     assert(xrEnumerateSwapchainImages(chain, 0, &count, NULL) == XR_SUCCESS);
@@ -97,7 +108,7 @@ static XrSwapchain make_image(XrSession session, const XrGraphicsBindingVulkanKH
     XrSwapchainImageReleaseInfo release = {.type = XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     assert(xrAcquireSwapchainImage(chain, &acquire, &index) == XR_SUCCESS);
     assert(xrWaitSwapchainImage(chain, &wait_image) == XR_SUCCESS);
-    fill_image(gpu, images[index].image, format, subtitles);
+    fill_image(gpu, images[index].image, format, plane, create.width, create.height);
     free(images);
     assert(xrReleaseSwapchainImage(chain, &release) == XR_SUCCESS);
     return chain;
@@ -115,16 +126,21 @@ void check_stereo_screen(XrSession session, const XrGraphicsBindingVulkanKHR *gp
     }
     free(formats);
     assert(format != VK_FORMAT_UNDEFINED);
-    XrSwapchain chain = make_image(session, gpu, format, false);
-    XrSwapchain subtitle_chain = make_image(session, gpu, format, true);
+    XrSwapchain chain = make_image(session, gpu, format, FILM);
+    XrSwapchain subtitle_chain = make_image(session, gpu, format, CAPTION);
+    XrSwapchain panel_chain = make_image(session, gpu, format, CONTROLS);
     XrReferenceSpaceCreateInfo reference = {.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO,
         .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW, .poseInReferenceSpace.orientation.w = 1};
     XrSpace space;
     assert(xrCreateReferenceSpace(session, &reference, &space) == XR_SUCCESS);
     struct mm_movie_layout layout = {.width = 64, .height = 32, .pixel_aspect = 1, .projection = MM_FLAT, .packing = MM_FULL_SBS,
         .width_metres = 2.4f, .distance_metres = 2.0f, .arc_degrees = 70.0f};
+    XrCompositionLayerQuad panel;
+    assert(mm_control_layer(&panel, space, panel_chain, 1, layout.distance_metres, 0));
+    double disparity[5][2];
     for (int angle = -2; angle <= 2; angle++) {
         layout.convergence_degrees = (float)angle;
+        double caption_disparity[2];
         for (int swapped = 0; swapped < 2; swapped++) {
             layout.swap_eyes = swapped;
             struct mm_movie_layers layers;
@@ -134,17 +150,18 @@ void check_stereo_screen(XrSession session, const XrGraphicsBindingVulkanKHR *gp
             const XrCompositionLayerBaseHeader *frame[4];
             uint32_t layer_count = mm_frame_layers(&layers, NULL, &caption, true, frame);
             assert(layer_count == 3 && frame[2]->type == XR_TYPE_COMPOSITION_LAYER_QUAD);
-            XrFrameState state = {.type = XR_TYPE_FRAME_STATE};
-            XrFrameWaitInfo wait = {.type = XR_TYPE_FRAME_WAIT_INFO};
-            XrFrameBeginInfo begin = {.type = XR_TYPE_FRAME_BEGIN_INFO};
-            assert(xrWaitFrame(session, &wait, &state) == XR_SUCCESS && state.shouldRender);
-            assert(xrBeginFrame(session, &begin) == XR_SUCCESS);
-            XrFrameEndInfo end = {.type = XR_TYPE_FRAME_END_INFO, .displayTime = state.predictedDisplayTime,
-                .environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE, .layerCount = layer_count, .layers = frame};
-            assert(xrEndFrame(session, &end) == XR_SUCCESS);
+            frame[layer_count++] = (const XrCompositionLayerBaseHeader *)&panel;
+            struct composed_eye eyes[2];
+            check_compositor_output(session, frame, layer_count, angle, swapped, eyes);
+            disparity[angle + 2][swapped] = eyes[0].movie_x - eyes[1].movie_x;
+            caption_disparity[swapped] = eyes[0].caption_x - eyes[1].caption_x;
         }
+        assert(caption_disparity[1] > caption_disparity[0] + 0.01);
     }
-    puts("Submitted red/blue stereo quads at five convergence angles with a separate transparent subtitle plane at 0.5 and 5 metres");
+    for (int swapped = 0; swapped < 2; ++swapped)
+        assert(disparity[4][swapped] > disparity[0][swapped] + 0.01);
+    puts("Read both eyes, convergence, blended captions at two distances and the control panel from ten Monado frames");
+    assert(xrDestroySwapchain(panel_chain) == XR_SUCCESS);
     assert(xrDestroySwapchain(subtitle_chain) == XR_SUCCESS);
     assert(xrDestroySpace(space) == XR_SUCCESS);
     assert(xrDestroySwapchain(chain) == XR_SUCCESS);

@@ -28,8 +28,18 @@ jobs:
           persist-credentials: false
       - name: Operate the movie controls through the Monado runtime and virtual controllers
         run: |
-          bash tools/ci/install-ubuntu.sh --no-install-recommends libopenxr1-monado libopenxr-dev libvulkan-dev mesa-vulkan-drivers xvfb xauth ffmpeg
+          bash tools/ci/install-ubuntu.sh --no-install-recommends libopenxr1-monado libopenxr-dev libvulkan-dev mesa-vulkan-drivers libx11-dev xvfb xauth ffmpeg
           xvfb-run -a bash tests/native/quest-actions.sh "$RUNNER_TEMP/movie-input"
+      - name: Save Monado eye, subtitle and panel captures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: monado-compositor
+          path: |
+            ${{ runner.temp }}/movie-input/frames/*.csv
+            ${{ runner.temp }}/movie-input/frames/*.png
+            ${{ runner.temp }}/movie-input/service.log
+          if-no-files-found: error
       - name: Check both eyes of the encoded cubemap fixtures
         run: |
           mkdir -p "$RUNNER_TEMP/cubemap-movies"
