@@ -1028,6 +1028,37 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     const restoredFolder = await reopenedAdmin.saveAdminState({ [option]: false }, monitored.baselineSnapshot);
     assert.equal(restoredFolder.values[option], false);
     assert.deepEqual((await readMovies()).LibraryOptions.PathInfos, originalMovies.LibraryOptions.PathInfos);
+    await t.test('library search exclusions affect a viewer and clearing resume thresholds restores inheritance', async () => {
+      const min = 'options.MinResumePct', max = 'options.MaxResumePct', duration = 'options.MinResumeDurationSeconds';
+      const search = 'options.ExcludeFromSearch';
+      const matches = async () => (await catalog.browse(title, 0)).entries.some(row => row.id === movie.id);
+      async function stopAfterSixSeconds(name) {
+        const viewer = await createViewer(name, 'eng');
+        try {
+          const stream = await viewer.prepare(movie.id, 0, playbackTypes);
+          await viewer.update(stream.id, 'start', 0, false);
+          await viewer.update(stream.id, 'stop', 6, true);
+          return (await viewer.details(movie.id)).position;
+        } finally { await viewer.signOut(); }
+      }
+      assert.equal(await matches(), true);
+      assert.deepEqual([min, max, duration, search].map(key => restoredFolder.values[key]), ['', '', '', false]);
+      const changed = await reopenedAdmin.saveAdminState({ [min]: 25, [max]: 95, [duration]: 0, [search]: true },
+        restoredFolder.baselineSnapshot);
+      assert.deepEqual([min, max, duration, search].map(key => changed.values[key]), [25, 95, 0, true]);
+      const stored = (await readMovies()).LibraryOptions;
+      assert.deepEqual([stored.MinResumePct, stored.MaxResumePct, stored.MinResumeDurationSeconds, stored.ExcludeFromSearch], [25, 95, 0, true]);
+      assert.equal(await matches(), false);
+      assert.equal((await catalog.details(movie.id)).id, movie.id);
+      assert.equal(await stopAfterSixSeconds('Library threshold viewer'), 0);
+      const reset = await reopenedAdmin.saveAdminState({ [min]: '', [max]: '', [duration]: '', [search]: false }, changed.baselineSnapshot);
+      assert.deepEqual([min, max, duration, search].map(key => reset.values[key]), ['', '', '', false]);
+      const restored = (await readMovies()).LibraryOptions;
+      for (const key of ['MinResumePct', 'MaxResumePct', 'MinResumeDurationSeconds']) assert.equal(Object.hasOwn(restored, key), false);
+      assert.deepEqual(restored.PathInfos, originalMovies.LibraryOptions.PathInfos);
+      assert.equal(await matches(), true);
+      assert.equal(await stopAfterSixSeconds('Inherited threshold viewer'), 6);
+    });
     await t.test('a later library options save cannot roll back a concurrent edit', async () => {
       const path = '/Library/VirtualFolders/LibraryOptions';
       const original = { Id: originalMovies.ItemId, LibraryOptions: originalMovies.LibraryOptions };

@@ -39,7 +39,7 @@ test('shared administrator translations preserve placeholders, user data and ser
     }
   }
   const manager = { ...dictionary, ...managerLabels };
-  for (const module of ['account', 'node', 'storage']) {
+  for (const module of ['account', 'library', 'node', 'storage']) {
     const code = await readFile(new URL('../../packages/plugins/source-mediamanager/' + module + '-admin.mjs', import.meta.url), 'utf8');
     for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(manager[match[1]!], module + ' ' + match[1]);
     if (module === 'storage') for (const map of code.matchAll(/new Map\(\[([\s\S]*?)\]\)/g)) {

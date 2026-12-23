@@ -7,6 +7,8 @@ import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs'
 import { storageAdmin } from '../../packages/plugins/source-mediamanager/storage-admin.mjs';
 import { nodePackages, packageGuard } from '../../packages/plugins/source-mediamanager/node-admin.mjs';
 import { accountEditor } from '../../packages/plugins/source-mediamanager/account-admin.mjs';
+import { libraryEditor } from '../../packages/plugins/source-mediamanager/library-admin.mjs';
+import managerLabels from '../../packages/plugins/source-mediamanager/admin-labels.mjs';
 import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
 
 const address = 'https://library.example/subpath';
@@ -834,6 +836,61 @@ test('repository edits preserve server fields and never overwrite a newer list o
   await assert.rejects(session.performAdminAction('repository:remove:0', {}, view.baselineSnapshot), /configuration-changed/);
   assert.equal(writes, 1);
   assert.deepEqual(rows, [{ Name: 'Renamed', Url: 'https://one.example/index.json', Enabled: false, Extension: 42 }]);
+});
+
+test('library overrides preserve inherited settings, explicit zeroes and unrelated fields under a reviewed write', async () => {
+  const endpoint = 'Library/VirtualFolders';
+  const paths = [{ Path: '/movies', Other: 2 }];
+  const options: Record<string, unknown> = { PathInfos: paths, EnableRealtimeMonitor: false, PrivateFlag: 'preserve' };
+  const defaults = { MinResumePct: 7, MaxResumePct: 91, MinResumeDurationSeconds: 45 };
+  const writes: Record<string, unknown>[] = [];
+  const request: Parameters<typeof adminOperations>[0] = async (target, init) => {
+    if (target === 'System/Configuration') return Response.json({ ...defaults, PrivateKey: 'server-private' });
+    if (target === endpoint) return Response.json([{ ItemId: id, Name: 'Films', CollectionType: 'movies', Locations: ['/movies'],
+      LibraryOptions: options }], { headers: { ETag: '"folders"' } });
+    assert.equal(target, endpoint + '/LibraryOptions');
+    assert.ok(init);
+    assert.equal(init.method, 'POST');
+    assert.equal(new Headers(init.headers).get('if-match'), '"folders"');
+    const body = JSON.parse(String(init.body));
+    assert.equal(body.Id, id);
+    writes.push(body.LibraryOptions);
+    Object.assign(options, body.LibraryOptions);
+    for (const [key, value] of Object.entries(options)) if (value === null) delete options[key];
+    return new Response(null, { status: 204 });
+  };
+  const admin = adminOperations(request, address, { libraryEditor: libraryEditor(request),
+    reviewConfiguration: configurationEditor(request), labels: managerLabels });
+  const page = 'library:Films', min = 'options.MinResumePct', max = 'options.MaxResumePct';
+  const duration = 'options.MinResumeDurationSeconds', excluded = 'options.ExcludeFromSearch';
+  const view = await admin.loadAdminState(page, undefined, 'zh-CN');
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.deepEqual([min, max, duration, excluded].map(key => view.values[key]), ['', '', '', false]);
+  assert.doesNotMatch(JSON.stringify(view), /server-private/);
+  const number = view.schema.sections.flatMap(section => section.fields).find(field => field.id === min)!;
+  assert.equal(number.kind, 'number');
+  assert.match(number.description!, /7/);
+  assert.doesNotMatch(number.description!, /Leave blank/);
+  for (const changes of [{ [min]: 92 }, { [max]: 6 }, { [min]: -1 }, { [duration]: 0.1 }, { [duration]: 2147483648 },
+    { [max]: 101 }, { [min]: '5' }, { [excluded]: 1 }]) {
+    await assert.rejects(admin.saveAdminState(changes, view.baselineSnapshot), /invalid-setting/);
+  }
+  assert.equal(writes.length, 0);
+  const enabled = await admin.saveAdminState({ 'options.EnableRealtimeMonitor': true }, view.baselineSnapshot);
+  assert.deepEqual(writes[0], { PathInfos: paths, EnableRealtimeMonitor: true, PrivateFlag: 'preserve' });
+  options.PrivateFlag = 'latest';
+  const updated = await admin.saveAdminState({ [min]: 7, [max]: 100, [duration]: 0, [excluded]: true }, enabled.baselineSnapshot);
+  assert.deepEqual(writes[1], { PathInfos: paths, EnableRealtimeMonitor: true, PrivateFlag: 'latest',
+    MinResumePct: 7, MaxResumePct: 100, MinResumeDurationSeconds: 0, ExcludeFromSearch: true });
+  defaults.MinResumePct = 11;
+  const reset = await admin.saveAdminState({ [min]: '', [max]: '', [duration]: '', [excluded]: false }, updated.baselineSnapshot);
+  assert.deepEqual(writes[2], { PathInfos: paths, EnableRealtimeMonitor: true, PrivateFlag: 'latest',
+    MinResumePct: null, MaxResumePct: null, MinResumeDurationSeconds: null, ExcludeFromSearch: false });
+  assert.equal(reset.values[min], '');
+  assert.match(reset.schema.sections.flatMap(section => section.fields).find(field => field.id === min)!.description!, /11/);
+  options.MinResumePct = 11;
+  await assert.rejects(admin.saveAdminState({ [min]: 3 }, reset.baselineSnapshot), /configuration-changed/);
+  assert.equal(writes.length, 3);
 });
 
 test('library saves keep path permissions and unrelated option changes, and reject replaced libraries', async () => {

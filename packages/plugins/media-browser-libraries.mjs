@@ -5,6 +5,9 @@ import { action } from './media-browser-controls.mjs';
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
 /** @typedef {import('./media-browser-admin.mjs').ConfigurationReview} Review */
 /** @typedef {import('./media-browser-admin.mjs').AdminRequest} Request */
+/** @typedef {{ fields: import('../plugin-sdk/src/index.ts').UiSchemaField[], values: Record<string, unknown>,
+ *   merge(record: Record<string, unknown>, before: Snapshot, changes: Snapshot): void }} LibraryFields */
+/** @typedef {(tr: import('./media-browser-admin.mjs').Translate, record: Snapshot) => Promise<LibraryFields>} LibraryEditor */
 /** @typedef {{ Name: string, Id?: string, ItemId?: string, Locations: string[], CollectionType?: string,
  *   RefreshStatus?: string, RefreshProgress?: number, LibraryOptions?: Record<string, unknown> | null }} Folder */
 
@@ -43,8 +46,9 @@ function paths(folder) {
  * @param {(title: string, record: Record<string, unknown>, prefix: string, values: Record<string, unknown>) => Section} fields
  * @param {boolean} postDeletes
  * @param {import('./media-browser-admin.mjs').ReviewConfiguration} [reviewConfiguration]
+ * @param {LibraryEditor} [editor]
  */
-export function libraryAdmin(tr, request, fields, postDeletes, reviewConfiguration) {
+export function libraryAdmin(tr, request, fields, postDeletes, reviewConfiguration, editor) {
   const review = () => reviewConfiguration?.(endpoint);
   /** @param {Review} [snapshot] @returns {Request} */
   function writer(snapshot) {
@@ -123,16 +127,20 @@ export function libraryAdmin(tr, request, fields, postDeletes, reviewConfigurati
       action('addPath', tr('Add folder'), tr('Add the selected folder to {name}?', { name: folder.Name })),
     ] });
     const record = folder.LibraryOptions ?? {};
+    const extras = target.id && folder.LibraryOptions ? await editor?.(tr, record) : undefined;
     // Paths have their own endpoints. A generic JSON editor must never bypass the directory grants.
-    const options = Object.fromEntries(Object.entries(record).filter(([name]) => !/^(?:pathinfos|paths|locations)$/i.test(name)));
+    const options = Object.fromEntries(Object.entries(record).filter(([name]) => !/^(?:pathinfos|paths|locations)$/i.test(name)
+      && !(extras && Object.hasOwn(extras.values, 'options.' + name))));
     const editableFields = [];
-    if (target.id && Object.keys(options).length) {
+    if (target.id && (extras || Object.keys(options).length)) {
       const section = fields(tr('Library options'), options, 'options.', values);
-      sections.push(section);
-      editableFields.push(...section.fields.map(field => field.id));
+      const all = extras ? [...extras.fields, ...section.fields] : section.fields;
+      if (extras) Object.assign(values, extras.values);
+      sections.push({ ...section, fields: all });
+      editableFields.push(...all.map(field => field.id));
     }
     return { schema: { version: 1, sections }, values, editableFields,
-      baselineSnapshot: { page, record, target, locations } };
+      baselineSnapshot: { page, record, target, locations, extras } };
   }
 
   /** @param {Request} write @param {string} tail @param {URLSearchParams} query */
@@ -192,12 +200,21 @@ export function libraryAdmin(tr, request, fields, postDeletes, reviewConfigurati
     return { outcome: 'completed', message: tr('Library updated.') };
   }
 
-  /** @param {Snapshot} before @param {Snapshot} latest @param {Snapshot} options @param {Review} [snapshot] */
-  async function save(before, latest, options, snapshot) {
+  /** @param {Snapshot} latest @returns {LibraryFields | undefined} */
+  function extraFields(latest) { return /** @type {LibraryFields | undefined} */ (latest.extras); }
+
+  /** @param {Snapshot} before @param {Snapshot} latest @param {Record<string, unknown>} options @param {Snapshot} changes @param {Review} [snapshot] */
+  async function save(before, latest, options, changes, snapshot) {
     const target = /** @type {ReturnType<typeof identity>} */ (latest.target);
     if (!target?.id || JSON.stringify(before.target) !== JSON.stringify(target)) throw new Error('configuration-changed');
+    const extras = extraFields(latest);
+    if (extras) {
+      const previous = extraFields(before);
+      if (!previous) throw new Error('configuration-changed');
+      extras.merge(options, previous.values, changes);
+    }
     await writer(snapshot)(endpoint + '/LibraryOptions', { method: 'POST', body: JSON.stringify({ Id: target.id, LibraryOptions: options }) });
   }
 
-  return { load, act, save, review, owns: (/** @type {string} */ page) => page === 'libraries' || page.startsWith('library:') };
+  return { load, act, save, review, extraFields, owns: (/** @type {string} */ page) => page === 'libraries' || page.startsWith('library:') };
 }

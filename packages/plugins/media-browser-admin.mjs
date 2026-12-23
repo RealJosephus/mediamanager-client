@@ -298,6 +298,7 @@ function taskLabel(key) {
 /** @param {AdminRequest} request @param {string} root
  * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, copyAccounts?: boolean | (() => Promise<boolean>), reviewConfiguration?: ReviewConfiguration,
  *   accountTemplate?: import('./account-copy.mjs').AccountTemplate,
+ *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, labels?: Record<string, readonly string[]>,
  *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>, sidecarsOnly?: boolean, selfPolicy?: boolean }
  *   & Parameters<typeof backupAdmin>[2] & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
@@ -341,7 +342,7 @@ export function adminOperations(request, root, options = {}) {
   const manager = packageAdmin(tr, request, packages, options.reviewConfiguration);
   const backup = backupAdmin(tr, request, options);
   const libraries = libraryAdmin(tr, request, (name, record, prefix, values) =>
-    settingsSection(name, record, prefix, values, undefined, tr), postDeletes, options.reviewConfiguration);
+    settingsSection(name, record, prefix, values, undefined, tr), postDeletes, options.reviewConfiguration, options.libraryEditor);
   const live = liveSourceAdmin(tr, request, options);
   const metadata = metadataEditor(tr, request, options);
   // Keep the original wire records on this connection. Bound retention to one
@@ -648,8 +649,9 @@ export function adminOperations(request, root, options = {}) {
       && !Object.prototype.hasOwnProperty.call(changes, 'policy.EnableLyricManagement')) {
       throw new Error('lyric-permission-required');
     }
+    const custom = libraries.owns(page) ? libraries.extraFields(latest.baselineSnapshot) : undefined;
     for (const field of section.fields) {
-      if (!Object.prototype.hasOwnProperty.call(changes, field.id)) continue;
+      if (!Object.prototype.hasOwnProperty.call(changes, field.id) || custom && Object.hasOwn(custom.values, field.id)) continue;
       const clear = field.id.startsWith(clearPrefix);
       const id = clear ? field.id.slice(clearPrefix.length) : field.id;
       const key = user || libraries.owns(page) ? id.slice(section.id.length) : id;
@@ -663,7 +665,7 @@ export function adminOperations(request, root, options = {}) {
       }
     }
     if (user) await (review?.write ?? request)('Users/' + id + '/' + part, { method: 'POST', body: JSON.stringify(target) });
-    else if (libraries.owns(page)) await libraries.save(baseline, latest.baselineSnapshot, target, review);
+    else if (libraries.owns(page)) await libraries.save(baseline, latest.baselineSnapshot, target, changes, review);
     else if (page.startsWith('plugin:') || page.startsWith('html:')) await savePlugin(target);
     else if (review) await review.commit(target);
     else await post(configurationPath(page), target);

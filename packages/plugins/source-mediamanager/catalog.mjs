@@ -5,6 +5,7 @@ import { storageAdmin } from './storage-admin.mjs';
 import labels from './admin-labels.mjs';
 import { nodePackages, packageGuard } from './node-admin.mjs';
 import { accountEditor } from './account-admin.mjs';
+import { libraryEditor } from './library-admin.mjs';
 import { configurationEditor, metadataLockIds } from './configuration-admin.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback } from '../device-playback.mjs';
@@ -20,7 +21,8 @@ const pageSize = 40;
 function adminCapabilities(request) {
   return /** @type {const} */ ({
     backups: 'required', linePages: true, listingCatalog: true, labels, extension: storageAdmin(request),
-    accountEditor: accountEditor(request), copyAccounts: true, reviewConfiguration: configurationEditor(request), metadataLockIds,
+    accountEditor: accountEditor(request), libraryEditor: libraryEditor(request), copyAccounts: true,
+    reviewConfiguration: configurationEditor(request), metadataLockIds,
     accountTemplate: { path: 'emby/Users/New', password: true },
     packages: { localRepositories: true, bundledRepository: 'mediamanager://plugins/bundled', pinRepository: true,
       local: nodePackages(request), guard: packageGuard(request) },
