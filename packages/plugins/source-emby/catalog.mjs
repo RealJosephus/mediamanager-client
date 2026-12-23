@@ -1,4 +1,5 @@
 // @ts-check
+import { libraryBooks } from '../library-books.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
 import { key as sourceKey } from '../presentation-cards.mjs';
@@ -443,122 +444,11 @@ export async function connectEmby({ address, username, password, deviceId, versi
    * @returns {Required<Pick<import('../../plugin-sdk/src/index.ts').SourceSession, 'browseBooks' | 'bookManifest' | 'reportBookProgress'>>}
    */
   function bookReader(storage) {
-    const formats = /** @type {const} */ (['epub', 'pdf', 'cbz', 'cbr']);
-    /** @typedef {typeof formats[number]} Format */
-    /** @type {Map<string, { format: Format, localKey: string }>} */
-    const opened = new Map();
-    const prefix = 'book:' + encodeURIComponent(serverId || root) + ':' + encodeURIComponent(userId) + ':';
-
-    /** @param {Record<string, unknown>} item */
-    function bookCard(item) {
-      if (item?.Type !== 'Book' || (serverId && item.ServerId != null && item.ServerId !== serverId)) throw new Error('response');
-      const card = mapEntry(item);
-      if (card.posterUrl) {
-        const poster = new URL(card.posterUrl);
-        poster.searchParams.set('api_key', token);
-        card.posterUrl = poster.href;
-      }
-      return { ...card, duration: 0, position: 0 };
-    }
-
-    /** @param {Format} format @param {unknown} value */
-    function validPosition(format, value) {
-      return typeof value === 'number' && Number.isFinite(value) && value >= 0 && (format === 'epub'
-        ? value <= 1 : Number.isSafeInteger(value) && Number.isSafeInteger(value * 10000));
-    }
-
-    return {
-      async browseBooks(search, offset) {
-        if (!token) throw new Error('unauthorized');
-        if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('response');
-        const query = new URLSearchParams({ IncludeItemTypes: 'Book', Recursive: 'true', Fields: 'Overview',
-          EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1',
-          EnableTotalRecordCount: 'true', SortBy: 'SortName', StartIndex: String(offset), Limit: String(pageSize) });
-        if (search.trim()) query.set('SearchTerm', search.trim());
-        const page = await (await request(itemsPath + '?' + query)).json();
-        if (!Array.isArray(page?.Items) || !Number.isSafeInteger(page.TotalRecordCount) || page.TotalRecordCount < 0) throw new Error('response');
-        const entries = [];
-        for (const item of page.Items) if (item?.Type === 'Book') entries.push({ ...bookCard(item), ...videos.editEntry(item) });
-        const end = offset + page.Items.length;
-        return { entries, next: page.Items.length && end < page.TotalRecordCount ? end : null };
-      },
-      bookManifest(itemId, signal) {
-        return serialized(async () => {
-          if (signal?.aborted) throw new Error('forbidden');
-          if (!token) throw new Error('unauthorized');
-          if (!isSafePathSegment(itemId)) throw new Error('response');
-          const id = itemId;
-          opened.delete(id);
-          const item = await (await request(itemsPath + '/' + encodeURIComponent(id) + '?Fields=Path,MediaSources',
-            { signal: signal && AbortSignal.any([signal, AbortSignal.timeout(20_000)]) })).json();
-          if (signal?.aborted) throw new Error('forbidden');
-          const card = bookCard(item);
-          if (card.id !== id) throw new Error('response');
-          const source = item.MediaSources?.[0];
-          const path = item.Path || source?.Path;
-          const filePath = typeof path === 'string' && path.includes('://') ? path.split(/[?#]/, 1)[0] : path;
-          const extension = typeof filePath === 'string' ? /\.([a-z0-9]+)$/i.exec(filePath)?.[1] : undefined;
-          const format = [item.Container, source?.Container, extension]
-            .map(hint => formats.find(value => value === String(hint ?? '').trim().toLowerCase()))
-            .find(value => value !== undefined);
-          if (!format) throw new Error('unsupported');
-          // Emby's book DTOs have no verified reader progress unit.
-          const localKey = prefix + encodeURIComponent(id) + ':' + format;
-          const [saved, finished] = await Promise.all([storage.get(localKey), storage.get(localKey + ':finished')]);
-          const value = Number(saved);
-          const position = saved === String(value) && validPosition(format, value) ? value : 0;
-          if (signal?.aborted) throw new Error('forbidden');
-          opened.set(id, { format, localKey });
-          const url = new URL('Items/' + encodeURIComponent(card.id) + '/File', root);
-          url.searchParams.set('api_key', token);
-          const direction = String(item.ReadingDirection ?? item.readingDirection ?? '').toLowerCase();
-          return { id: card.id, title: card.title, posterUrl: card.posterUrl, format, url: url.href,
-            readingDirection: direction === 'rtl' || direction === 'ltr' ? direction : undefined,
-            durationKnown: false, position, finished: item.UserData?.Played === true || finished === 'true' };
-        });
-      },
-      reportBookProgress(itemId, progress, signal) {
-        return serialized(async () => {
-          if (signal?.aborted) throw new Error('forbidden');
-          if (!token) throw new Error('unauthorized');
-          if (!isSafePathSegment(itemId)) throw new Error('response');
-          const id = itemId;
-          const book = opened.get(id);
-          if (!book) throw new Error('response');
-          const position = book.format === 'epub' ? progress.fraction : progress.page;
-          if (position === undefined || !validPosition(book.format, position)) throw new Error('response');
-          await storage.set(book.localKey, String(position));
-          if (signal?.aborted) throw new Error('forbidden');
-          // A position report from another reader must preserve an explicit completion.
-          if (progress.finished === true) await storage.set(book.localKey + ':finished', 'true');
-        });
-      },
-    };
-  }
-
-  /** @param {Record<string, unknown>} item */
-  function mapEntry(item) {
-    if (!item || typeof item.Id !== 'string' || !isSafePathSegment(item.Id) || typeof item.Name !== 'string') throw new Error('response');
-    const userData = /** @type {Record<string, unknown> | undefined} */ (item.UserData);
-    const imageTags = /** @type {Record<string, unknown> | undefined} */ (item.ImageTags);
-    const primaryTag = typeof imageTags?.Primary === 'string' && imageTags.Primary.trim() ? imageTags.Primary.trim() : undefined;
-    const posterUrl = primaryTag ? (() => {
-      const u = new URL('Items/' + encodeURIComponent(item.Id) + '/Images/Primary', root);
-      u.searchParams.set('tag', primaryTag);
-      u.searchParams.set('maxWidth', '400');
-      return u.href;
-    })() : undefined;
-    return {
-      id: item.Id,
-      title: item.Name,
-      year: Number.isInteger(item.ProductionYear) ? /** @type {number} */ (item.ProductionYear) : undefined,
-      premiereDate: typeof item.PremiereDate === 'string' ? item.PremiereDate : undefined,
-      overview: typeof item.Overview === 'string' ? item.Overview : '',
-      posterUrl,
-      duration: seconds(item.RunTimeTicks),
-      position: seconds(userData?.PlaybackPositionTicks),
-      providerIds: extractProviderIds(/** @type {Record<string, unknown> | undefined} */ (item.ProviderIds)),
-    };
+    return libraryBooks({ request, serialized, root, storage, userId, serverId, pageSize, token: () => token,
+      providerIds: extractProviderIds, editEntry: videos.editEntry, direction: item => item.ReadingDirection ?? item.readingDirection,
+      key: 'api_key', identifier(value) { if (!isSafePathSegment(value)) throw Error('response'); return value; },
+      formats: ['epub', 'pdf', 'cbz', 'cbr'],
+    });
   }
 
   /** @typedef {import('../library-music.mjs').MusicItem} MusicItem */

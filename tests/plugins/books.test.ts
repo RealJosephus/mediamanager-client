@@ -4,8 +4,9 @@ import test from 'node:test';
 import { createMemoryBackend, createScopedStorage, type SourcePluginConnectContext } from '../../packages/plugin-sdk/src/index.ts';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
+import * as mediamanager from '../../packages/plugins/source-mediamanager/catalog.mjs';
 
-const plugins = { jellyfin, emby };
+const plugins = { jellyfin, emby, mediamanager };
 const users = { Alice: 'a'.repeat(32), Bob: 'b'.repeat(32) };
 const address = 'https://library.example/reverse';
 
@@ -33,7 +34,8 @@ function fixture(kind: keyof typeof plugins) {
         const body = init?.body ? JSON.parse(String(init.body)) : undefined;
         requests.push({ method, path, body, query: url.searchParams });
         if (path === 'Users/AuthenticateByName') return Response.json({
-          AccessToken: account, User: { Id: user, Name: account, ServerId: server, Policy: { SyncPlayAccess: 'None' } },
+          AccessToken: account, ...(kind === 'mediamanager' && { ServerId: server }),
+          User: { Id: user, Name: account, ...(kind !== 'mediamanager' && { ServerId: server }), Policy: { SyncPlayAccess: 'None' } },
         });
         const headers = new Headers(init?.headers);
         assert.ok(headers.get(embyServer ? 'X-Emby-Authorization' : 'Authorization')?.includes('Token="' + account + '"'));
@@ -54,7 +56,7 @@ function fixture(kind: keyof typeof plugins) {
   return { plugin, id, item, states, requests, connect, base };
 }
 
-for (const kind of ['jellyfin', 'emby'] as const) {
+for (const kind of ['jellyfin', 'emby', 'mediamanager'] as const) {
   test(kind + ' browses only the requested page and opens a verified book on the authenticated server', async () => {
     const { id, item, requests, connect, base } = fixture(kind);
     const manifest = JSON.parse(await readFile(new URL('../../packages/plugins/source-' + kind + '/manifest.json', import.meta.url), 'utf8'));
@@ -72,13 +74,14 @@ for (const kind of ['jellyfin', 'emby'] as const) {
     const query = requests.at(-1)!.query;
     assert.deepEqual(['SearchTerm', 'StartIndex', 'Limit', 'IncludeItemTypes', 'EnableUserData'].map(key => query.get(key)),
       ['Water', '40', '40', 'Book', 'true']);
-    const key = kind === 'jellyfin' ? 'ApiKey' : 'api_key';
+    const key = kind === 'emby' ? 'api_key' : 'ApiKey';
     const cover = new URL(page.entries[0]!.posterUrl!);
     assert.equal(cover.searchParams.get(key), 'Alice');
     assert.equal(cover.pathname, base.pathname + 'Items/' + id + '/Images/Primary');
     item.Path = 'https://storage.example/file.PDF?temporary=private';
     const book = await reader.bookManifest(id);
     assert.equal(book.format, 'pdf');
+    assert.equal(book.posterUrl, cover.href);
     const file = new URL(book.url);
     assert.equal(file.origin, base.origin);
     assert.equal(file.pathname, base.pathname + 'Items/' + id + '/File');
@@ -117,6 +120,8 @@ for (const kind of ['jellyfin', 'emby'] as const) {
       assert.deepEqual([book.durationKnown, book.position, book.finished], [false, 0, false]);
     }
     await assert.rejects(reader.reportBookProgress(id, { page: 0.5 }), /response/);
+    await assert.rejects(reader.reportBookProgress(id, { page: 1, fraction: 0.1 }), /response/);
+    await assert.rejects(reader.reportBookProgress(id, { page: Number.MAX_SAFE_INTEGER }), /response/);
     const secondWindow = await plugin.restoreSource(context);
     assert.equal(secondWindow.accountKind, 'user');
     await secondWindow.bookManifest(id);
@@ -140,6 +145,28 @@ for (const kind of ['jellyfin', 'emby'] as const) {
     assert.deepEqual([other.position, other.finished], [0, false]);
   });
 }
+
+test('MediaManager enforces the measured page count and uses only the native reading direction field', async () => {
+  const { item, id, states, requests, connect } = fixture('mediamanager');
+  const reader = await connect('Alice').session;
+  assert.equal(reader.accountKind, 'user');
+  item.RunTimeTicks = 30000;
+  item.readingDirection = 'rtl';
+  assert.equal((await reader.bookManifest(id)).readingDirection, undefined);
+  item.ReadingDirection = 'RTL';
+  assert.equal((await reader.bookManifest(id)).readingDirection, 'rtl');
+  await assert.rejects(reader.reportBookProgress(id, { page: 3 }), /response/);
+  assert.equal(states.Alice.PlaybackPositionTicks, 0);
+  await reader.reportBookProgress(id, { page: 2, finished: true });
+  assert.equal(states.Alice.PlaybackPositionTicks, 20000);
+  assert.ok(states.Alice.Played);
+  assert.ok(Number.isFinite(Date.parse(String(requests.at(-1)?.body?.LastPlayedDate))));
+  item.Container = 'epub';
+  item.RunTimeTicks = 10_000_000;
+  await reader.bookManifest(id);
+  await reader.reportBookProgress(id, { fraction: 0.125 });
+  assert.deepEqual([states.Alice.PlaybackPositionTicks, states.Alice.Played], [1_250_000, true]);
+});
 
 test('Jellyfin saves page and EPUB units with a positive runtime and preserves other user fields', async () => {
   const { item, id, states, requests, connect } = fixture('jellyfin');

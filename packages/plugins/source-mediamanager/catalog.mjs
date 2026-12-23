@@ -1,4 +1,5 @@
 // @ts-check
+import { libraryBooks } from '../library-books.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
 import { adminOperations, connectAdminKey, sidecarOperations } from '../media-browser-admin.mjs';
@@ -185,28 +186,6 @@ function extractProviderIds(raw) {
   return ids;
 }
 
-/**
- * @typedef {{ Id?: string, Name?: string, RunTimeTicks?: number | string, Container?: string, Bitrate?: number, HasSegments?: boolean }} MediaSourceDto
- * @typedef {{ PlaybackPositionTicks?: number | string, Played?: boolean, IsFavorite?: boolean, UnplayedItemCount?: number }} UserDataDto
- * @typedef {{ Id?: string, Name?: string, Type?: string, Container?: string, Path?: string, ProductionYear?: number, PremiereDate?: string, Trickplay?: unknown, HasSegments?: boolean,
- *   Overview?: string, RunTimeTicks?: number | string, Chapters?: unknown, ProviderIds?: Record<string, unknown>,
- *   ImageTags?: Record<string, unknown>, CanDownload?: boolean,
- *   SeriesId?: string, SeriesName?: string, SeasonId?: string,
- *   ParentIndexNumber?: number, IndexNumber?: number, IndexNumberEnd?: number,
- *   MediaSources?: MediaSourceDto[], UserData?: UserDataDto }} ItemDto
- * @param {ItemDto} item
- * @param {string} [root]
- */
-function primaryPosterUrl(item, root) {
-  if (!root || !item.Id || !guid.test(item.Id)) return undefined;
-  const tag = item.ImageTags?.Primary;
-  if (typeof tag !== 'string' || !tag.trim()) return undefined;
-  const url = new URL('Items/' + encodeURIComponent(item.Id) + '/Images/Primary', root);
-  url.searchParams.set('tag', tag.trim());
-  url.searchParams.set('maxWidth', '400');
-  return url.href;
-}
-
 const segmentKinds = /** @type {const} */ (['commercial', 'preview', 'recap', 'outro', 'intro']);
 const segmentKindByNumber = /** @type {const} */ (['unknown', ...segmentKinds]);
 
@@ -329,15 +308,6 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
   };
   const items = 'Users/' + encodeURIComponent(login.User.Id) + '/Items';
-  /** @type {Map<string, { format: string, runtime: number }>} */
-  const books = new Map();
-  /** @param {string} relative */
-  const authorizedFile = relative => {
-    const url = new URL(relative, root);
-    url.searchParams.set('ApiKey', token);
-    return url.href;
-  };
-
   /**
    * @param {URL} original
    * @returns {Promise<{ url: string, fallbackUrl?: string, streamStripStats?: { deliveryMode: 'server' | 'proxy-via-server' | 'redirect-proxy' | 'redirect-302' } }>}
@@ -678,56 +648,11 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       ? adminOperations(request, root, { ...adminCapabilities(request), currentUser: login.User.Id, deviceId, metadataFormat: 'item' })
       : selfPolicy || policy?.EnableSubtitleManagement === true ? sidecarOperations(request, root, login.User.Id, selfPolicy) : undefined,
     browse: videos.browseMovies,
-    /** @param {string} search @param {number} offset */
-    async browseBooks(search, offset) {
-      const query = new URLSearchParams({ IncludeItemTypes: 'Book', Recursive: 'true', Fields: 'Overview', EnableUserData: 'true',
-        EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1', EnableTotalRecordCount: 'true',
-        SortBy: 'SortName', StartIndex: String(offset), Limit: String(pageSize) });
-      if (search.trim()) query.set('SearchTerm', search.trim());
-      const result = await (await request(items + '?' + query)).json();
-      if (!Array.isArray(result.Items) || !Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) throw new Error('response');
-      const entries = /** @type {ItemDto[]} */ (result.Items).map(item => {
-        if (item.Type !== 'Book' || !guid.test(item.Id ?? '') || typeof item.Name !== 'string') throw new Error('response');
-        return { id: String(item.Id), title: item.Name, overview: item.Overview ?? '', posterUrl: primaryPosterUrl(item, root),
-          duration: 0, position: 0, ...videos.editEntry(item) };
-      });
-      const next = offset + entries.length;
-      return { entries, next: entries.length && next < result.TotalRecordCount ? next : null };
-    },
-    /** @param {string} itemId @param {AbortSignal} [signal] @returns {Promise<import('../../plugin-sdk/src/index.ts').SourceBookManifest>} */
-    async bookManifest(itemId, signal) {
-      if (signal?.aborted) throw new Error('forbidden');
-      if (!token) throw new Error('unauthorized');
-      if (!guid.test(itemId)) throw new Error('response');
-      books.delete(itemId);
-      const data = await (await request(items + '/' + encodeURIComponent(itemId) + '?Fields=Path,MediaSources',
-        { signal: signal && AbortSignal.any([signal, AbortSignal.timeout(20_000)]) })).json();
-      if (signal?.aborted) throw new Error('forbidden');
-      if (data?.Type !== 'Book' || !sameId(String(data.Id ?? ''), itemId) || typeof data.Name !== 'string') throw new Error('response');
-      const format = String(data.Container || data.MediaSources?.[0]?.Container || /\.([a-z0-9]+)$/i.exec(data.Path ?? '')?.[1] || '').toLowerCase();
-      if (format !== 'epub' && format !== 'cbz' && format !== 'cbr' && format !== 'cb7' && format !== 'cbt' && format !== 'pdf') throw new Error('unsupported');
-      const runtime = Number(data.RunTimeTicks);
-      const durationKnown = Number.isSafeInteger(runtime) && runtime > 0;
-      const ticks = Math.max(0, Number(data.UserData?.PlaybackPositionTicks) || 0);
-      let position = format === 'epub' ? Math.min(1, ticks / 10000000) : Math.floor(ticks / 10000);
-      let finished = data.UserData?.Played === true;
-      if (!durationKnown && deviceStorage) {
-        const key = 'book-position:' + itemId + ':' + format;
-        try {
-          const [saved, completion] = await Promise.all([deviceStorage.get(key), deviceStorage.get(key + ':finished')]);
-          const value = Number(saved);
-          if (saved === String(value) && value >= 0 && (format === 'epub' ? value <= 1 : Number.isSafeInteger(value))) position = value;
-          finished = finished || completion === 'true';
-        } catch { /* An unavailable local copy must not prevent reopening the source. */ }
-      }
-      if (signal?.aborted) throw new Error('forbidden');
-      if (!token) throw new Error('unauthorized');
-      books.set(itemId, { format, runtime: durationKnown ? runtime : 0 });
-      const direction = String(data.ReadingDirection ?? data.readingDirection ?? '').toLowerCase();
-      return { id: itemId, title: data.Name, format, durationKnown, position,
-        readingDirection: direction === 'rtl' || direction === 'ltr' ? direction : undefined,
-        finished, url: authorizedFile('Items/' + encodeURIComponent(itemId) + '/File') };
-    },
+    ...libraryBooks({ request, serialized, root, storage: deviceStorage, userId: login.User.Id, pageSize,
+      serverId: typeof login.ServerId === 'string' ? login.ServerId : '', key: 'ApiKey', token: () => token,
+      identifier: syncId, providerIds: extractProviderIds, editEntry: videos.editEntry,
+      direction: item => item.ReadingDirection, formats: ['epub', 'pdf', 'cbz', 'cbr', 'cb7', 'cbt'],
+      progress: { limitPages: true, lastPlayed: true } }),
     /** @param {string} itemId @param {string} versionId @param {import('../../plugin-sdk/src/index.ts').SourceDownloadRequest} input */
     async openDownload(itemId, versionId, { resume, signal }) {
       const request = await downloadSource(itemId, versionId);
@@ -740,38 +665,6 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       return transport(new URL(request.url), {
         headers, signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
       });
-    },
-    /** @param {string} itemId @param {import('../../plugin-sdk/src/index.ts').SourceBookProgressInput} progress @param {AbortSignal} [signal] */
-    async reportBookProgress(itemId, progress, signal) {
-      if (signal?.aborted) throw new Error('forbidden');
-      if (!token) throw new Error('unauthorized');
-      const book = books.get(itemId);
-      if (!book) throw new Error('response');
-      let ticks;
-      if (book.format === 'epub') {
-        const fraction = progress.fraction;
-        if (fraction === undefined || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) throw new Error('response');
-        ticks = Math.round(fraction * 10000000);
-      } else {
-        const page = progress.page;
-        if (page === undefined || !Number.isSafeInteger(page) || page < 0 || (book.runtime && page * 10000 >= book.runtime)) throw new Error('response');
-        ticks = page * 10000;
-      }
-      if (!book.runtime) {
-        if (!deviceStorage) return false;
-        const key = 'book-position:' + itemId + ':' + book.format;
-        await deviceStorage.set(key, String(book.format === 'epub' ? progress.fraction : progress.page));
-        if (signal?.aborted) throw new Error('forbidden');
-        // A position report in another window must never undo completion.
-        if (progress.finished === true) await deviceStorage.set(key + ':finished', 'true');
-        return false;
-      }
-      await request('UserItems/' + encodeURIComponent(itemId) + '/UserData', { method: 'POST', keepalive: true,
-        signal: signal && AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
-        body: JSON.stringify({ PlaybackPositionTicks: ticks, LastPlayedDate: new Date().toISOString(),
-          ...(progress.finished ? { Played: true } : {}) }) });
-      if (signal?.aborted) throw new Error('forbidden');
-      return true;
     },
     /** @param {string} itemId @param {boolean} favorite */
     async setFavorite(itemId, favorite) {
@@ -1079,7 +972,7 @@ export async function connectSource(values, context) {
  * @param {unknown} token
  * @param {Parameters<typeof connectSource>[1]} context
  * @param {string} [storedServerId]
- * @returns {Promise<import('../../plugin-sdk/src/index.ts').SourceSession>}
+ * @returns {ReturnType<typeof connectAdminKey>}
  */
 async function openAdminKey(address, token, context, storedServerId) {
   const root = serverRoot(address);
@@ -1217,11 +1110,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     lyrics: client.lyrics,
     prepareTrack: client.prepareTrack, prepareNextTrack: client.prepareNextTrack,
     photo: client.photo, browsePhotos: client.browsePhotos,
-    bookManifest: client.bookManifest,
-    /** @param {string} itemId @param {import('../../plugin-sdk/src/index.ts').SourceBookProgressInput} progress @param {AbortSignal} [signal] */
-    async reportBookProgress(itemId, progress, signal) {
-      await client.reportBookProgress(itemId, progress, signal);
-    },
+    bookManifest: client.bookManifest, reportBookProgress: client.reportBookProgress,
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     prepare: (itemId, position, supported, useDecoder, options) => client.prepare(itemId, position, [...supported], useDecoder, options),
     /** @param {string} id @param {number} positionMs @param {import('../../plugin-sdk/src/index.ts').SourceQualityRequest} selection */

@@ -12,7 +12,7 @@ import { ClientMediaStore, type SqlRow } from '../../../packages/sqlite-engine/s
 test('TV book catalog, manifests, server ticks and SQLite resume use the originating account even for identical item IDs', async t => {
   const epub = '1'.repeat(32), comic = '2'.repeat(32), local = '3'.repeat(32);
   const user = (name: string) => name[0]!.repeat(32);
-  let offline = false, format = 'cbz';
+  let offline = false, rejected = 0, format = 'cbz';
   const calls: string[] = [], saves: unknown[] = [];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://localhost'), parts = [];
@@ -37,6 +37,7 @@ test('TV book catalog, manifests, server ticks and SQLite resume use the origina
     }
     if (req.method === 'POST' && url.pathname.startsWith('/UserItems/')) {
       if (offline) return json(503, {});
+      if (rejected) return json(rejected, {});
       saves.push([account, url.pathname, data.PlaybackPositionTicks, data.Played]); return json(200, {});
     }
     return json(404, {});
@@ -77,16 +78,27 @@ test('TV book catalog, manifests, server ticks and SQLite resume use the origina
   await window.close();
   const current = await hub.bookManifest(comic, a.slotId);
   assert.equal(current.readingDirection, 'rtl');
+  await assert.rejects(hub.reportBookProgress(comic, { page: 4 }, a.slotId, current.readingId), /response/);
+  await assert.rejects(hub.reportBookProgress(comic, { page: 1, fraction: 0.3 }, a.slotId, current.readingId), /Invalid reading/);
+  rejected = 400;
+  await assert.rejects(hub.reportBookProgress(comic, { page: 2 }, a.slotId, current.readingId), /response/);
+  rejected = 403;
+  await assert.rejects(hub.reportBookProgress(comic, { page: 3 }, a.slotId, current.readingId), /forbidden/);
+  assert.ok(current.signal.aborted);
+  rejected = 0;
+  const authorized = await hub.bookManifest(comic, a.slotId);
+  assert.equal(authorized.pendingSync, undefined);
+  assert.equal(authorized.position, 0);
   await assert.rejects(hub.reportBookProgress(comic, { page: 1 }, a.slotId, other.readingId), /forbidden/);
-  await assert.rejects(hub.reportBookProgress(local, { page: 0 }, a.slotId, current.readingId), /forbidden/);
-  await hub.setReadingDirection(comic, 'ltr', a.slotId, current.readingId);
+  await assert.rejects(hub.reportBookProgress(local, { page: 0 }, a.slotId, authorized.readingId), /forbidden/);
+  await hub.setReadingDirection(comic, 'ltr', a.slotId, authorized.readingId);
   offline = true;
-  await assert.rejects(hub.reportBookProgress(comic, { page: 3, finished: true }, a.slotId, current.readingId), /reader-local/);
+  await assert.rejects(hub.reportBookProgress(comic, { page: 3, finished: true }, a.slotId, authorized.readingId), /reader-local/);
   const localFile = '4'.repeat(64);
   await hub.saveLocalBook(localFile, { page: 8, finished: true });
   await hub.setReadingDirection(localFile, 'rtl');
   await hub.release();
-  assert.ok(current.signal.aborted && other.signal.aborted);
+  assert.ok(authorized.signal.aborted && other.signal.aborted);
   const restored = start(); await restored.restorePersistedState();
   const mine = await restored.bookManifest(local, a.slotId), theirs = await restored.bookManifest(local, b.slotId);
   assert.deepEqual([mine.position, mine.finished, theirs.position, theirs.finished], [1, true, 0, false]);

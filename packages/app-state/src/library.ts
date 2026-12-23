@@ -1,4 +1,4 @@
-import { bookPreferences, type BookState, type ReadingDirection } from './reading.ts';
+import { bookPreferences, checkBookProgress, type BookState, type ReadingDirection } from './reading.ts';
 import { checkedActionDraftKeys } from './admin-draft.ts';
 import { connectionAddress } from '@mediamanager/host-core/source-runtime';
 import { connectionFlows } from './connection-flows.ts';
@@ -1315,10 +1315,11 @@ export function createLibraryHub(
   }
   function bookStore(item: string, slotId?: string) {
     if (!item || item.length > 512 || slotId === undefined && !/^[0-9a-f]{64}$/.test(item)) throw Error('Invalid book');
-    const plugin = slotId === undefined ? 'local-reader' : requirePlayable(slotId).slot.pluginId;
+    const account = slotId === undefined ? undefined : requirePlayable(slotId).slot;
+    const plugin = account?.pluginId ?? 'local-reader';
     const store = mediaStore?.scopedPluginStorage(plugin, slotId ?? 'files', slotId !== undefined)
       ?? createScopedStorage(storageBackend, plugin, slotId ?? 'files');
-    const key = 'reader:' + encodeURIComponent(item);
+    const key = 'reader:' + encodeURIComponent(account ? JSON.stringify([account.serverId, account.userId, item]) : item);
     return bookPreferences(store, key, slotId !== undefined);
   }
   type DiscoveryLookup = Pick<MergedCatalogEntry, 'domain' | 'title' | 'providerIds'> &
@@ -2158,10 +2159,15 @@ export function createLibraryHub(
     },
 
     async reportBookProgress(itemId: string, progress: SourceBookProgressInput, slotId: string, readingId: string) {
-      const synced = await withBook(slotId, readingId, itemId, async (session, signal) => {
+      const synced = await withBook(slotId, readingId, itemId, async (session, signal, format) => {
         if (!session.reportBookProgress) throw new Error('forbidden');
+        checkBookProgress(progress, format);
         try { await session.reportBookProgress(itemId, progress, signal); return true; }
-        catch { return false; }
+        catch (reason) {
+          if (signal.aborted) throw Error('forbidden');
+          if (reason instanceof Error && ['forbidden', 'unauthorized', 'unsupported', 'response'].includes(reason.message)) throw reason;
+          return false;
+        }
       });
       // Check the grant again before touching the recovery copy. A failed
       // completion must leave the mark-as-read action available.

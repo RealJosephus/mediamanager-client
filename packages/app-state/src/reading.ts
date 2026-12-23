@@ -114,6 +114,14 @@ export function comicChapters(names: readonly string[]): Chapter[] {
   return names.map((name, target) => ({ label: name.replaceAll('\\', '/'), target }));
 }
 
+export function checkBookProgress(progress: SourceBookProgressInput, format?: SourceBookManifest['format']) {
+  const { page, fraction, finished } = progress;
+  if (format && (format === 'epub') !== (fraction !== undefined)) throw Error('Invalid reading format');
+  if (finished !== undefined && typeof finished !== 'boolean') throw Error('Invalid reading status');
+  if (fraction !== undefined ? (page !== undefined || !Number.isFinite(fraction) || fraction < 0 || fraction > 1)
+    : !Number.isSafeInteger(page) || page! < 0) throw Error('Invalid reading position');
+}
+
 export function bookPreferences(store: Pick<ScopedStorage, 'get' | 'set' | 'delete'>, key: string, remote = false) {
   const direction = key + ':direction';
   return {
@@ -138,10 +146,8 @@ export function bookPreferences(store: Pick<ScopedStorage, 'get' | 'set' | 'dele
       return store.set(direction, value);
     },
     write(progress: SourceBookProgressInput, format?: SourceBookManifest['format']) {
-      if (remote && (!format || (format === 'epub') !== (progress.fraction !== undefined))) throw Error('Invalid reading format');
-      if (progress.fraction !== undefined ? (progress.page !== undefined || !Number.isFinite(progress.fraction) ||
-          progress.fraction < 0 || progress.fraction > 1) :
-          !Number.isSafeInteger(progress.page) || progress.page! < 0) throw Error('Invalid reading position');
+      if (remote && !format) throw Error('Invalid reading format');
+      checkBookProgress(progress, format);
       return store.set(key, JSON.stringify({ format, page: progress.page, fraction: progress.fraction,
         finished: !remote && progress.finished === true }));
     },
