@@ -127,13 +127,15 @@ static void check_screen_position(XrSession session, int fd, struct r_remote_dat
 {
     XrReferenceSpaceCreateInfo info = {.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO,
         .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL, .poseInReferenceSpace.orientation.w = 1};
-    XrSpace local, head, first, second;
+    XrSpace local, head;
+    struct mm_movie_screen screen = {0};
+    bool changed;
     CHECK(xrCreateReferenceSpace(session, &info, &local));
     info.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
     CHECK(xrCreateReferenceSpace(session, &info, &head));
     XrTime now = frame(session);
-    CHECK(mm_center_movie_space(session, head, local, now, &first));
-    assert(first);
+    CHECK(mm_position_screen(&screen, session, head, local, now, &changed));
+    assert(changed && screen.space);
     // Move the headset and roll it 60 degrees, as when watching while lying on one side.
     packet->head.center.position.x += 0.75f;
     packet->head.center.orientation.z = 0.5f;
@@ -142,19 +144,28 @@ static void check_screen_position(XrSession session, int fd, struct r_remote_dat
     XrPosef moved = {0};
     for (int attempt = 0; attempt < 120; attempt++) {
         now = frame(session);
-        moved = locate(head, first, now);
+        CHECK(mm_position_screen(&screen, session, head, local, now, &changed));
+        assert(!changed);
+        moved = locate(head, screen.space, now);
         if (fabsf(moved.position.x) > 0.6f && fabsf(moved.orientation.z) > 0.45f) break;
     }
     assert(fabsf(moved.position.x) > 0.6f && fabsf(moved.orientation.z) > 0.45f);
-    CHECK(mm_center_movie_space(session, head, local, now, &second));
-    assert(second);
-    XrPosef aligned = locate(head, second, now);
+    // Inject only the change notification. Both poses and the new reference
+    // space come from the running compositor at their predicted display times.
+    XrEventDataReferenceSpaceChangePending event = {.type = XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING,
+        .session = session, .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL, .changeTime = now + 1};
+    CHECK(mm_schedule_origin_change(&screen, session, &event));
+    CHECK(mm_position_screen(&screen, session, head, local, now, &changed));
+    assert(!changed && fabsf(locate(head, screen.space, now).position.x) > 0.6f);
+    now = frame(session);
+    CHECK(mm_position_screen(&screen, session, head, local, now, &changed));
+    assert(changed && screen.space && !screen.pending);
+    XrPosef aligned = locate(head, screen.space, now);
     assert(fabsf(aligned.orientation.w) > 0.999f && fabsf(aligned.position.x) < 0.001f);
     assert(fabsf(aligned.position.y) < 0.001f && fabsf(aligned.position.z) < 0.001f);
     printf("Fixed screen retained %.3f m / %.3f roll quaternion; recentered at %.3f m\n",
            moved.position.x, moved.orientation.z, aligned.position.x);
-    CHECK(xrDestroySpace(second));
-    CHECK(xrDestroySpace(first));
+    mm_release_screen(&screen);
     CHECK(xrDestroySpace(head));
     CHECK(xrDestroySpace(local));
 }

@@ -32,6 +32,7 @@ struct mm_movie_actions {
 };
 
 XrResult mm_attach_movie_actions(XrInstance instance, XrSession session, bool allow_depth, struct mm_movie_actions *actions);
+void mm_cancel_movie_input(struct mm_movie_actions *actions);
 XrResult mm_read_movie_actions(XrSession session, struct mm_movie_actions *actions, bool focused,
                                enum mm_movie_command *command);
 XrResult mm_pointer_input(XrSession session, struct mm_movie_actions *actions, int hand,

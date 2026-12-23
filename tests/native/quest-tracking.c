@@ -15,7 +15,8 @@ static XrActionStateVector2f right = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
 static XrResult sync_result = XR_SUCCESS;
 static float grip, trigger;
 static XrSpaceLocation tracked = {.type = XR_TYPE_SPACE_LOCATION};
-static int centers;
+static int centers, released;
+static XrTime expected_time = 123;
 
 XRAPI_ATTR XrResult XRAPI_CALL xrSyncActions(XrSession s, const XrActionsSyncInfo *sync)
 {
@@ -128,7 +129,7 @@ static void check_controllers(void)
 
 XRAPI_ATTR XrResult XRAPI_CALL xrLocateSpace(XrSpace space, XrSpace base, XrTime time, XrSpaceLocation *out)
 {
-    assert(space == head && base == local && time == 123 && out->type == XR_TYPE_SPACE_LOCATION);
+    assert(space == head && base == local && time == expected_time && out->type == XR_TYPE_SPACE_LOCATION);
     *out = tracked;
     return XR_SUCCESS;
 }
@@ -141,7 +142,14 @@ XRAPI_ATTR XrResult XRAPI_CALL xrCreateReferenceSpace(XrSession s, const XrRefer
     assert(p.position.x == 0.25f && p.position.y == -0.5f && p.position.z == 0.75f);
     assert(p.orientation.z == 0.5f && fabsf(p.orientation.w - sqrtf(0.75f)) < 0.0001f);
     ++centers;
-    *out = (XrSpace)(uintptr_t)4;
+    *out = (XrSpace)(uintptr_t)(3 + centers);
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrDestroySpace(XrSpace space)
+{
+    assert((uintptr_t)space == (uintptr_t)(4 + released));
+    released++;
     return XR_SUCCESS;
 }
 
@@ -188,6 +196,11 @@ static void check_pointer(void)
     assert(!point(0).released);
     assert(point(1).pressed);
     assert(!point(NAN).held && !point(1).pressed);
+    assert(!point(0).held && point(1).pressed);
+    mm_cancel_movie_input(&controls);
+    assert(!controls.hands[0].armed && !controls.hands[0].held && !controls.synchronized);
+    sample(true);
+    assert(!point(1).held && !point(0).released && point(1).pressed);
 }
 
 static void check_panel(void)
@@ -233,6 +246,48 @@ static void check_panel(void)
     }
 }
 
+static bool position(struct mm_movie_screen *screen, XrTime time)
+{
+    expected_time = time;
+    bool changed = false;
+    assert(mm_position_screen(screen, session, head, local, time, &changed) == XR_SUCCESS);
+    return changed;
+}
+
+static void check_origin_changes(XrSpace first)
+{
+    struct mm_movie_screen screen = {.space = first};
+    XrEventDataReferenceSpaceChangePending event = {.type = XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING,
+        .session = session, .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE, .changeTime = 130};
+    assert(mm_schedule_origin_change(&screen, session, &event) == XR_SUCCESS && !screen.pending);
+    event.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+    assert(mm_schedule_origin_change(&screen, XR_NULL_HANDLE, &event) == XR_SUCCESS && !screen.pending);
+    // Future notices need not arrive in order. A skipped frame may cross several.
+    const XrTime times[] = {200, 150, 150, 130, 300};
+    for (unsigned i = 0; i < sizeof(times) / sizeof(times[0]); ++i) {
+        event.changeTime = times[i];
+        event.poseValid = i % 2;
+        assert(mm_schedule_origin_change(&screen, session, &event) == XR_SUCCESS);
+    }
+    assert(!position(&screen, 129) && screen.space == first && !released);
+    tracked.locationFlags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    assert(position(&screen, 130) && !screen.space && released == 1);
+    assert(!position(&screen, 132) && !screen.space && centers == 1);
+    tracked.locationFlags |= XR_SPACE_LOCATION_POSITION_VALID_BIT;
+    assert(position(&screen, 133) && screen.space && centers == 2);
+    assert(!position(&screen, 149) && released == 1);
+    assert(position(&screen, 210) && centers == 3 && released == 2);
+    assert(!position(&screen, 211) && screen.pending);
+    // A user recenter can safely keep the old screen until tracking returns.
+    screen.recenter = true;
+    tracked.locationFlags = 0;
+    assert(!position(&screen, 213) && screen.space && screen.recenter && released == 2);
+    tracked.locationFlags = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
+    assert(position(&screen, 214) && screen.space && !screen.recenter && released == 3);
+    mm_release_screen(&screen);
+    assert(!screen.space && !screen.pending && centers == released);
+}
+
 int main(void)
 {
     check_controllers();
@@ -246,7 +301,10 @@ int main(void)
         tracked.locationFlags = flags[i];
         assert(mm_center_movie_space(session, head, local, 123, &next) == XR_SUCCESS);
         if (i < 3) assert(!next && !centers);
-        else assert(next && next != local && centers == 1);
+        else {
+            assert(next && next != local && centers == 1);
+            check_origin_changes(next);
+        }
     }
     return 0;
 }

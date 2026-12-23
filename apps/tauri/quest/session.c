@@ -41,7 +41,8 @@ struct movie {
     bool egl_initialized;
     XrInstance instance;
     XrSession session;
-    XrSpace local, head, screen;
+    XrSpace local, head;
+    struct mm_movie_screen screen;
     XrSwapchain chain;
     XrSwapchain subtitle_chain;
     XrCompositionLayerQuad subtitle_layer;
@@ -51,7 +52,7 @@ struct movie {
     bool running, feeding, visible, focused, requested_exit;
     struct mm_movie_actions actions;
     struct mm_movie_layout layout;
-    bool sharpen, recenter;
+    bool sharpen;
     bool tone_mapped, color_space_extension;
     bool depth, depth_active;
     bool room_supported, room_requested, room_interrupted;
@@ -294,17 +295,15 @@ static bool clear_subtitles(struct movie *m)
 
 static bool center_screen(struct movie *m, XrTime time)
 {
-    XrSpace next = XR_NULL_HANDLE;
-    if (!checked(m, mm_center_movie_space(m->session, m->head, m->local, time, &next), "Screen positioning")) return false;
-    if (next) {
-        if (m->screen) xrDestroySpace(m->screen);
-        m->screen = next;
-        m->cancel_capture = true;
-        m->recenter = false;
-        if (!update_movie_layers(m, next)) return false;
-        m->subtitle_layer.space = next;
-    }
-    return true;
+    bool changed;
+    if (!checked(m, mm_position_screen(&m->screen, m->session, m->head, m->local, time, &changed), "Screen positioning"))
+        return false;
+    if (!changed) return true;
+    mm_cancel_movie_input(&m->actions);
+    m->cancel_capture = true;
+    m->capture = 0;
+    m->subtitle_layer.space = m->screen.space;
+    return !m->screen.space || update_movie_layers(m, m->screen.space);
 }
 
 static bool session_state(struct movie *m, XrSessionState state, bool *exit)
@@ -312,7 +311,7 @@ static bool session_state(struct movie *m, XrSessionState state, bool *exit)
     m->visible = state == XR_SESSION_STATE_VISIBLE || state == XR_SESSION_STATE_FOCUSED;
     m->focused = state == XR_SESSION_STATE_FOCUSED;
     if (!m->focused) {
-        m->actions.synchronized = false;
+        mm_cancel_movie_input(&m->actions);
         m->panel_command = MM_MOVIE_NONE;
         m->cancel_capture = true;
     }
@@ -343,7 +342,7 @@ enum panel_result { DISPLAY = 1, SUBMENU = 2, CENTER = 4, BACKGROUND = 8, CONVER
 static bool draw_panel(struct movie *m, XrTime time, bool wake, bool back, bool *display)
 {
     float distance = m->layout.projection <= MM_CYLINDER ? m->layout.distance_metres : 2.0f;
-    if (!mm_control_layer(&m->panel_layer, m->screen, m->panel_chain, m->panel_scale, distance,
+    if (!mm_control_layer(&m->panel_layer, m->screen.space, m->panel_chain, m->panel_scale, distance,
                           m->shared_captions ? m->subtitle_distance : 0))
         return fail(m, "Invalid control panel geometry");
     int flags = (wake ? MM_PANEL_WAKE : 0) | (back ? BACK : 0) | (m->room_supported ? SUPPORTS_ROOM : 0) |
@@ -357,10 +356,10 @@ static bool draw_panel(struct movie *m, XrTime time, bool wake, bool back, bool 
     } else {
         struct mm_pointer rays[2];
         for (int i = 0; i < 2; ++i) {
-            XrResult result = mm_pointer_input(m->session, &m->actions, i, m->screen, time, &rays[i]);
+            XrResult result = mm_pointer_input(m->session, &m->actions, i, m->screen.space, time, &rays[i]);
             if (result != XR_SUCCESS) {
                 if (!checked(m, result, "Playback pointer")) return false;
-                m->actions.synchronized = false;
+                mm_cancel_movie_input(&m->actions);
                 m->capture = 0;
                 flags |= MM_PANEL_CANCEL;
                 break;
@@ -388,6 +387,9 @@ static bool play(struct movie *m)
         XrResult result;
         while ((result = xrPollEvent(m->instance, &event)) == XR_SUCCESS) {
             if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) return fail(m, "The headset runtime disconnected");
+            if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING &&
+                !checked(m, mm_schedule_origin_change(&m->screen, m->session,
+                         (const XrEventDataReferenceSpaceChangePending *)&event), "Reference space change")) return false;
             if (event.type == XR_TYPE_EVENT_DATA_PASSTHROUGH_STATE_CHANGED_FB && m->room.feature) {
                 XrPassthroughStateChangedFlagsFB flags = ((const XrEventDataPassthroughStateChangedFB *)&event)->flags;
                 if (flags & XR_PASSTHROUGH_STATE_CHANGED_NON_RECOVERABLE_ERROR_BIT_FB)
@@ -412,10 +414,10 @@ static bool play(struct movie *m)
         m->panel_command = MM_MOVIE_NONE;
         bool back = command == MM_MOVIE_LEAVE && m->panel_menu;
         if (back) command = MM_MOVIE_NONE;
-        if (command == MM_MOVIE_CENTER) m->recenter = true;
+        if (command == MM_MOVIE_CENTER) m->screen.recenter = true;
         if (command == MM_MOVIE_DEPTH) {
             m->depth_active = !m->depth_active;
-            if (!update_movie_layers(m, m->screen ? m->screen : m->local)) return false;
+            if (!update_movie_layers(m, m->screen.space ? m->screen.space : m->local)) return false;
         }
         if (command == MM_MOVIE_BACKGROUND) {
             if (!m->room_supported) {
@@ -448,18 +450,17 @@ static bool play(struct movie *m)
         XrFrameBeginInfo begin = {.type = XR_TYPE_FRAME_BEGIN_INFO};
         if (!checked(m, xrWaitFrame(m->session, &wait, &frame), "Frame wait") ||
             !checked(m, xrBeginFrame(m->session, &begin), "Frame start")) return false;
-        bool position_ok = !m->visible || !frame.shouldRender || (m->screen && !m->recenter) ||
-                           center_screen(m, frame.predictedDisplayTime);
-        if (position_ok && m->screen && m->visible && frame.shouldRender && !m->requested_exit &&
+        bool position_ok = !m->visible || !frame.shouldRender || center_screen(m, frame.predictedDisplayTime);
+        if (position_ok && m->screen.space && m->visible && frame.shouldRender && !m->requested_exit &&
             mm_adjust_movie(&m->layout, &m->subtitle_distance, !m->depth || m->depth_active, command == MM_MOVIE_SWAP,
                             m->actions.left, m->actions.right, m->actions.moving_captions, frame.predictedDisplayPeriod)) {
-            position_ok = update_movie_layers(m, m->screen);
+            position_ok = update_movie_layers(m, m->screen.space);
             if (position_ok && m->subtitle_chain &&
-                !mm_subtitle_layer(&m->subtitle_layer, m->screen, m->subtitle_chain,
+                !mm_subtitle_layer(&m->subtitle_layer, m->screen.space, m->subtitle_chain,
                                    m->subtitle_width, m->subtitle_height, m->subtitle_distance))
                 position_ok = fail(m, "Cannot reposition the spatial subtitles");
         }
-        if (position_ok && m->screen && m->visible && frame.shouldRender && !m->feeding && !m->requested_exit) {
+        if (position_ok && m->screen.space && m->visible && frame.shouldRender && !m->feeding && !m->requested_exit) {
             position_ok = clear_subtitles(m);
             if (position_ok) {
                 (*m->env)->CallVoidMethod(m->env, m->activity, m->prepare_panel, (jboolean)m->shared_captions);
@@ -472,7 +473,7 @@ static bool play(struct movie *m)
                 else m->feeding = started != JNI_FALSE;
             }
         }
-        bool show = position_ok && frame.shouldRender && m->feeding;
+        bool show = position_ok && m->screen.space && m->visible && frame.shouldRender && m->feeding;
         if (show && (m->depth || m->layout.projection >= MM_FISHEYE)) {
             jboolean presented = (*m->env)->CallBooleanMethod(m->env, m->activity, m->present_video, (jboolean)m->depth_active);
             if (!check_jni(m, "Movie presentation")) {
@@ -609,7 +610,7 @@ JNIEXPORT jstring JNICALL Java_dev_mediamanager_playback_QuestActivity_runMovie(
     for (int i = 0; i < 2; i++) if (m.actions.hands[i].aim) xrDestroySpace(m.actions.hands[i].aim);
     if (m.subtitle_chain) xrDestroySwapchain(m.subtitle_chain);
     if (m.chain) xrDestroySwapchain(m.chain);
-    if (m.screen) xrDestroySpace(m.screen);
+    mm_release_screen(&m.screen);
     if (m.head) xrDestroySpace(m.head);
     if (m.local) xrDestroySpace(m.local);
     if (m.session) xrDestroySession(m.session);

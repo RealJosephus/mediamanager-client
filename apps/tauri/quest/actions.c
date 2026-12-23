@@ -137,6 +137,14 @@ static XrResult read_stick(XrSession session, XrAction action, bool *ready, XrVe
     return result;
 }
 
+void mm_cancel_movie_input(struct mm_movie_actions *actions)
+{
+    actions->synchronized = actions->moving_captions = false;
+    actions->left = actions->right = (XrVector2f){0};
+    actions->left_ready = actions->right_ready = false;
+    for (int i = 0; i < 2; ++i) actions->hands[i].armed = actions->hands[i].held = false;
+}
+
 XrResult mm_read_movie_actions(XrSession session, struct mm_movie_actions *actions, bool focused,
                                enum mm_movie_command *command)
 {
@@ -144,21 +152,19 @@ XrResult mm_read_movie_actions(XrSession session, struct mm_movie_actions *actio
     actions->left = actions->right = (XrVector2f){0};
     actions->moving_captions = false;
     if (!focused) {
-        actions->synchronized = false;
+        mm_cancel_movie_input(actions);
         return XR_SUCCESS;
     }
     XrActiveActionSet active = {.actionSet = actions->set};
     XrActionsSyncInfo sync = {.type = XR_TYPE_ACTIONS_SYNC_INFO, .countActiveActionSets = 1, .activeActionSets = &active};
     XrResult result = xrSyncActions(session, &sync);
     if (result != XR_SUCCESS) {
-        actions->synchronized = false;
+        mm_cancel_movie_input(actions);
         return result;
     }
     // Input held across a system overlay belongs to the previous focus period.
     if (!actions->synchronized) {
         actions->synchronized = true;
-        for (int i = 0; i < 2; ++i) actions->hands[i].armed = actions->hands[i].held = false;
-        actions->left_ready = actions->right_ready = false;
         XrVector2f ignored = {0};
         result = read_stick(session, actions->optics, &actions->left_ready, &ignored);
         if (result != XR_SUCCESS) return result;
