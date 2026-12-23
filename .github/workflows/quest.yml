@@ -8,6 +8,8 @@ on:
       - 'apps/tauri/quest/**'
       - 'apps/tauri/android/java/**'
       - 'tools/quest_jni.py'
+      - 'tools/quest_manifest.py'
+      - 'tools/verify-quest-apk.py'
       - 'tests/native/quest-*'
       - 'tests/native/android-cube-fixtures.py'
       - 'tools/android-toolchain.sh'
@@ -80,7 +82,7 @@ jobs:
           cc -std=c17 -Wall -Wextra -Werror -I"$work/openxr-$sdk/prefab/modules/headers/include" -Iapps/tauri/quest \
             apps/tauri/quest/color-space.c tests/native/quest-color-space.c -o "$work/color-space-test"
           "$work/color-space-test"
-          python3 tests/native/quest-manifest.py "$work/arm64-v8a/loader-manifest.xml"
+          python3 -B tests/native/quest-manifest.py "$work/arm64-v8a/loader-manifest.xml"
       - name: Match compiled OpenXR callbacks and exports to Android bytecode
         run: |
           work="$PWD/.test-input/quest"

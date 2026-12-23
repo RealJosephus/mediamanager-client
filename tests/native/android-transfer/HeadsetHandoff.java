@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.os.Binder;
 import android.os.Bundle;
@@ -97,6 +98,22 @@ public final class HeadsetHandoff extends Instrumentation {
         ServiceInfo service = manager.getServiceInfo(new ComponentName(target, QuestStreamService.class), 0);
         require(!headset.exported && !service.exported && panelInfo.processName.equals(service.processName) &&
             (id + ":immersive").equals(headset.processName), "Unexpected installed process boundaries");
+        Intent flat = new Intent(Intent.ACTION_MAIN).setPackage(id)
+            .addCategory(Intent.CATEGORY_LAUNCHER).addCategory("com.oculus.intent.category.2D");
+        Intent immersive = new Intent(Intent.ACTION_MAIN).setPackage(id)
+            .addCategory("com.oculus.intent.category.VR").addCategory("org.khronos.openxr.intent.category.IMMERSIVE_HMD");
+        for (Intent candidate : new Intent[] {flat, immersive}) {
+            java.util.List<ResolveInfo> matches = manager.queryIntentActivities(candidate, PackageManager.MATCH_DEFAULT_ONLY);
+            String expected = candidate == flat ? panelInfo.name : headset.name;
+            require(matches.size() == 1 && expected.equals(matches.get(0).activityInfo.name),
+                "Installed Horizon OS entry did not resolve uniquely to " + expected);
+        }
+        int changes = ActivityInfo.CONFIG_ORIENTATION | ActivityInfo.CONFIG_SCREEN_SIZE | ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE |
+            ActivityInfo.CONFIG_SCREEN_LAYOUT | ActivityInfo.CONFIG_UI_MODE | ActivityInfo.CONFIG_DENSITY;
+        require((headset.configChanges & changes) == changes && headset.screenOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            "The immersive activity may restart during display handoff");
+        report.putString("panel", panelInfo.name);
+        report.putString("immersive", headset.name);
         Activity panel = startActivitySync(new Intent(Intent.ACTION_MAIN).setComponent(main)
             .addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
         String navigation = ready(panel);

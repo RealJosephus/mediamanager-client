@@ -4,6 +4,10 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
+import os
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+import quest_manifest
 
 android = "{http://schemas.android.com/apk/res/android}"
 meta = "{http://schemas.meta.com/metavr-sdk}"
@@ -15,7 +19,7 @@ def names(parent, path):
 
 with tempfile.TemporaryDirectory() as work:
     manifest = Path(work) / "AndroidManifest.xml"
-    manifest.write_text("""<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    manifest.write_text("""<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.mediamanager.client">
       <uses-feature android:name="android.hardware.camera" android:required="false"/>
       <queries><intent><action android:name="android.intent.action.VIEW"/></intent></queries>
       <application><activity android:name=".MainActivity" android:exported="true">
@@ -28,6 +32,30 @@ with tempfile.TemporaryDirectory() as work:
     subprocess.run(configure, check=True)
     assert manifest.read_bytes() == first
     root = ET.fromstring(first)
+    quest_manifest.validate(root)
+    home = Path(os.environ["ANDROID_HOME"])
+    apk = Path(work) / "manifest.apk"
+    subprocess.run([home / "build-tools/36.0.0/aapt2", "link", "-I", home / "platforms/android-36/android.jar",
+                    "--manifest", manifest, "--min-sdk-version", "24", "--target-sdk-version", "36", "-o", apk], check=True)
+    quest_manifest.read_apk(apk)
+    for path, attribute, replacement in [
+        (meta + "uses-metavr-sdk", meta + "targetSdkVersion", "68"),
+        ("queries/provider", android + "authorities", "org.khronos.openxr.runtime_broker"),
+        ("application/service", android + "process", ":immersive"),
+        ("application/activity", android + "exported", "false"),
+        ("application/activity[2]", android + "exported", "true"),
+        ("application/activity[2]", android + "screenOrientation", "portrait"),
+        ("application/activity[2]/intent-filter/category", android + "name", "android.intent.category.LAUNCHER"),
+    ]:
+        damaged = ET.fromstring(first)
+        damaged.find(path).set(attribute, replacement)
+        try:
+            quest_manifest.validate(damaged)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Accepted broken headset declaration {path} {attribute}")
+    print("Verified linked Horizon OS manifest, OpenXR runtime discovery and rejected damaged entry points")
     assert set(names(root, "uses-feature")) == {"android.hardware.camera", "android.hardware.vr.headtracking",
                                                "com.oculus.feature.PASSTHROUGH"}
     assert all(feature.attrib[android + "required"] == "false" for feature in root.findall("uses-feature"))
@@ -53,7 +81,8 @@ with tempfile.TemporaryDirectory() as work:
     owner, = root.findall("application/service")
     assert owner.attrib == {android + "name": "dev.mediamanager.playback.QuestStreamService", android + "exported": "false"}
     assert panel.attrib == {android + "name": ".MainActivity", android + "exported": "true"}
-    assert names(panel, "intent-filter/category") == ["android.intent.category.LAUNCHER", "com.oculus.intent.category.2D"]
+    assert names(panel, "intent-filter/category") == [
+        "android.intent.category.LAUNCHER", "android.intent.category.DEFAULT", "com.oculus.intent.category.2D"]
     assert immersive.attrib[android + "name"] == "dev.mediamanager.playback.QuestActivity"
     assert immersive.attrib[android + "process"] == ":immersive" and immersive.attrib[android + "exported"] == "false"
     # A configuration restart between offer and result would discard the single-use

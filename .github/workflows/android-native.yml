@@ -29,6 +29,7 @@ on:
       - 'tools/build-quest-runtime.sh'
       - 'tools/configure-quest-app.py'
       - 'tools/verify-quest-apk.py'
+      - 'tools/quest_manifest.py'
       - 'tools/quest_jni.py'
       - 'apps/tauri/.cargo/config.toml'
       - 'apps/tauri/mobile/Cargo.toml'
