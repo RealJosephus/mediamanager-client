@@ -1080,6 +1080,14 @@ test('administrator API keys manage backups, viewer templates and plugin release
       cancelled.resolve();
       return res.writeHead(204).end();
     }
+    if (req.method === 'GET' && url.pathname === '/Users/' + accountId + '/Images/Primary') {
+      assert.ok(profilePicture);
+      assert.equal(url.searchParams.size, 5);
+      assert.deepEqual(Object.fromEntries(url.searchParams), {
+        Format: 'Png', MaxWidth: '640', MaxHeight: '640', EnableImageEnhancers: 'false', Tag: 'current',
+      });
+      return res.writeHead(200, { 'Content-Type': 'image/png' }).end(profilePicture);
+    }
     switch (req.url) {
       case '/Packages': return json(200, [{ name: 'Fixture', guid: pluginId, versions: [{
         version: '1.0.0', checksum: 'a'.repeat(64), repositoryUrl: 'https://repository.example/index.json',
@@ -1172,10 +1180,6 @@ test('administrator API keys manage backups, viewer templates and plugin release
       case '/Channels': return json(200, { Items: [] });
       case '/Library/SelectableMediaFolders': return json(200, [{ Id: 'e'.repeat(32), Name: 'Western movies' }]);
       case '/Users/' + accountId + '/Images/Primary': {
-        if (req.method === 'GET') {
-          assert.equal(url.searchParams.get('Tag'), 'current');
-          return res.writeHead(200, { 'Content-Type': 'image/png' }).end(profilePicture);
-        }
         assert.equal(req.headers['if-match'], profilePicture ? '"account-photo"' : '"account"');
         if (req.method === 'POST') {
           assert.equal(req.headers['content-type'], 'image/png');
