@@ -219,6 +219,42 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     throw new Error('configuration-changed');
   }
 
+  // Some servers keep entry IDs, others issue new IDs for every revision.
+  // Match the projected order as well as the moved occurrence so an unchanged
+  // page containing another copy of the same track cannot acknowledge the move.
+  /** @param {string} revision @param {MediaList} from @param {Member} member
+   * @param {number} to @param {AbortSignal} [signal] @returns {Promise<(page: MediaList) => boolean>} */
+  async function reviewMove(revision, from, member, to, signal) {
+    const offset = Math.floor(to / limit) * limit;
+    const destination = Math.floor(member.index / limit) * limit === offset ? from
+      : (await readMediaList(revision, from.id, offset, signal)).list;
+    if (!destination.editable || destination.kind !== 'playlist') throw new Error('forbidden');
+    if (destination.total !== from.total || destination.membershipRevision !== from.membershipRevision ||
+      !destination.entries.some(row => row.index === to && row.entryId)) throw new Error('configuration-changed');
+    /** @type {Set<string | undefined>} */
+    const previous = new Set();
+    /** @type {Map<number, Member>} */
+    const expected = new Map();
+    for (const row of destination === from ? from.entries : [...from.entries, ...destination.entries]) {
+      previous.add(row.entryId);
+      let index = row.index;
+      if (index === member.index) index = to;
+      else if (index > member.index && index <= to) index--;
+      else if (index < member.index && index >= to) index++;
+      if (index >= offset && index < offset + limit) expected.set(index, row);
+    }
+    return page => {
+      if (page.total !== from.total) return false;
+      const current = new Map(page.entries.map(row => [row.index, row]));
+      for (const [index, before] of expected) {
+        const row = current.get(index);
+        if (!row?.entryId || row.card.id !== before.card.id ||
+          row.entryId !== before.entryId && previous.has(row.entryId)) return false;
+      }
+      return true;
+    };
+  }
+
   /** @param {string} revision @param {string} listId @param {AbortSignal} [signal] */
   async function settingsSnapshot(revision, listId, signal) {
     const { policy, playlistSettingsMode: mode } = check(revision);
@@ -315,10 +351,10 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
             }
           }
         } else {
+          const confirmed = variant ? await reviewMove(revision, list, member, change.to, signal) : undefined;
+          check(revision);
           await send(path + '/' + encodeURIComponent(member.entryId) + '/Move/' + change.to, { method: 'POST' }, signal);
-          if (variant) await confirmOrder(revision, change.id, change.to, page =>
-            page.total === list.total && page.entries.some(row => row.index === change.to &&
-              row.entryId === member.entryId && row.card.id === member.card.id), signal);
+          if (confirmed) await confirmOrder(revision, change.id, change.to, confirmed, signal);
         }
       } else if (change.type === 'remove') {
         if (!member.canRemove || (member.removal !== 'single' && !change.confirmAllCopies)) throw new Error('configuration-changed');

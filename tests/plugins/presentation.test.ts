@@ -756,7 +756,7 @@ test('Emby requires a matching editable playlist when item details omit the writ
 for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
   test(name + ' authorizes playlist writes and addresses repeated tracks using provider membership semantics', async () => {
     const precise = connect === emby;
-    let writable = true, stale = false, missing = false;
+    let writable = true, stale = false, missing = false, entryGeneration = 0;
     let order = precise ? [0] : [0, 1, 2], after: number[] | undefined;
     const writes: string[] = [];
     const { session, calls } = await fixture(connect, { playlistWrite(path) {
@@ -772,9 +772,13 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
       assert.equal(path, precise ? accountItems : list + '/Items');
       if (precise) { assert.equal(params.get('ParentId'), set); assert.equal(params.get('SortBy'), 'ListItemOrder'); }
       const entries = [a, b, stale ? b : a].map((item, index) => ({ Type: 'Audio', Name: 'Live', Id: item,
-        PlaylistItemId: item, ListItemEntryId: precise ? String(10 + index) : undefined }));
+        PlaylistItemId: item, ListItemEntryId: precise ? String(10 + entryGeneration + index) : undefined }));
       const items = order.map(index => entries[index]);
-      if (after) { order = after; after = undefined; }
+      if (after) {
+        if (after[1] === 2) entryGeneration += 100;
+        order = after;
+        after = undefined;
+      }
       return Response.json({ Items: items, TotalRecordCount: items.length });
     } });
     const { revision } = await session.presentation!({ television: false });
@@ -813,8 +817,10 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
     }
     await session.editPlaylist!(revision, { ...move, index: precise ? 2 : 0 });
     assert.equal(lastWrite().path, 'Playlists/' + set + '/Items/' + chosen.entryId + '/Move/1');
-    await session.editPlaylist!(revision, { ...remove, index: precise ? 1 : 2, confirmAllCopies: !precise });
-    assert.equal(lastWrite().query.get('EntryIds'), chosen.entryId);
+    const moved = precise ? { ...remove, index: 1, entryId: '112' } : remove;
+    if (precise) await assert.rejects(session.editPlaylist!(revision, { ...remove, index: 1 }), /configuration-changed/);
+    await session.editPlaylist!(revision, { ...moved, confirmAllCopies: !precise });
+    assert.equal(lastWrite().query.get('EntryIds'), moved.entryId);
     assert.equal(lastWrite().method, precise ? 'POST' : 'DELETE');
     assert.equal(lastWrite().path, 'Playlists/' + set + '/Items' + (precise ? '/Delete' : ''));
     assert.equal(writes.length, 3);
