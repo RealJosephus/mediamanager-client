@@ -16,6 +16,12 @@ struct mm_pointer {
     bool tracked, pressed, held, released;
 };
 
+// Shared with QuestControls. A capture is zero or the hand index plus one.
+enum mm_panel_input { MM_PANEL_HIT = 1, MM_PANEL_DOWN = 2, MM_PANEL_HELD = 4,
+                     MM_PANEL_UP = 8, MM_PANEL_WAKE = 16, MM_PANEL_CANCEL = 64 };
+int mm_panel_pointer(const XrCompositionLayerQuad *panel, const struct mm_pointer hands[2],
+                     int *capture, XrVector2f *point);
+
 struct mm_movie_actions {
     XrActionSet set;
     XrAction toggle, center, background, leave, depth, swap, optics, screen, captions;

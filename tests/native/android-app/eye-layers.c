@@ -1,6 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "layers.h"
+#include "actions.h"
 #include <jni.h>
+
+// Keep a trigger held over the caption canvas while the other hand presses Play.
+// Return the actual ray coordinates and event bits delivered to QuestControls.
+JNIEXPORT jfloatArray JNICALL Java_dev_mediamanager_playback_QuestControlsCheck_buttonFrames(
+    JNIEnv *env, jclass type, jint hand, jboolean lost)
+{
+    (void)type;
+    XrCompositionLayerQuad panel;
+    if ((hand != 0 && hand != 1) ||
+        !mm_control_layer(&panel, (XrSpace)(uintptr_t)1, (XrSwapchain)(uintptr_t)2, 1, 2, 2)) return NULL;
+    struct mm_pointer rays[2] = {0};
+    rays[1 - hand] = (struct mm_pointer){.pose.orientation.w = 1, .tracked = true, .held = true};
+    rays[hand] = (struct mm_pointer){.pose = {.orientation.w = 1, .position.y = -0.925f}, .tracked = true};
+    int capture = 0;
+    jfloat events[12];
+    for (int i = 0; i < 4; ++i) {
+        rays[1 - hand].pressed = i == 0;
+        rays[hand].pressed = i == 1;
+        rays[hand].held = i == 1 || i == 2;
+        rays[hand].tracked = !(lost && i == 2);
+        rays[hand].released = i == 3;
+        XrVector2f point;
+        events[3 * i] = (jfloat)mm_panel_pointer(&panel, rays, &capture, &point);
+        events[3 * i + 1] = point.x;
+        events[3 * i + 2] = point.y;
+    }
+    if (capture) return NULL;
+    jfloatArray result = (*env)->NewFloatArray(env, 12);
+    if (result) (*env)->SetFloatArrayRegion(env, result, 0, 12, events);
+    return result;
+}
 
 // Export only the per-eye subimages that the production frame builder submits.
 // The emulator has an Android buffer queue and a GLES driver, but no XR runtime.

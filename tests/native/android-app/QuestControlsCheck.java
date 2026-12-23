@@ -13,6 +13,8 @@ import static dev.mediamanager.playback.QuestControls.*;
 
 /** Read back real Surface pixels at fixed frame times, including the last frame of the idle fade. */
 final class QuestControlsCheck {
+    static { System.loadLibrary("zipdepth_fixture"); }
+    private static native float[] buttonFrames(int hand, boolean lost);
     private final QuestControls panel;
     private final ImageReader output;
     private long time = 10000;
@@ -50,6 +52,21 @@ final class QuestControlsCheck {
             throw new AssertionError("Wrong action for " + x + " " + y);
     }
 
+    private void twoHands() {
+        for (int hand = 0; hand < 2; hand++) {
+            for (boolean lost : new boolean[]{true, false}) {
+                float[] events = buttonFrames(hand, lost);
+                if (events == null || events.length != 12) throw new AssertionError("Invalid controller sequence");
+                for (int i = 0; i < 4; i++) {
+                    int flags = (int)events[3 * i];
+                    int result = frame(events[3 * i + 1], events[3 * i + 2], flags, true, -1);
+                    if (result != (i == 3 && !lost ? TOGGLE : 0))
+                        throw new AssertionError("Incorrect dual controller action at frame " + i + " for hand " + hand);
+                }
+            }
+        }
+    }
+
     static void run() {
         try (ImageReader output = ImageReader.newInstance(WIDTH, HEIGHT + CAPTIONS, PixelFormat.RGBA_8888, 3);
              QuestControls panel = new QuestControls(true, "{\"play\":\"Start\",\"audio\":false}")) {
@@ -65,6 +82,7 @@ final class QuestControlsCheck {
             } finally { captions.unlockCanvasAndPost(canvas); }
             QuestControlsCheck check = new QuestControlsCheck(panel, output);
             check.frame(576, 120, HIT, true, 255);
+            check.twoHands();
             check.click(576, 120, TOGGLE);
             check.click(156, 194, BACKGROUND);
             check.click(436, 194, CONVERT);

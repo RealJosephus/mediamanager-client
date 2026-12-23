@@ -190,10 +190,54 @@ static void check_pointer(void)
     assert(!point(NAN).held && !point(1).pressed);
 }
 
+static void check_panel(void)
+{
+    for (int shared = 0; shared < 2; ++shared) {
+        XrCompositionLayerQuad panel;
+        assert(mm_control_layer(&panel, local, (XrSwapchain)(uintptr_t)5, shared + 1, 2, shared ? 2 : 0));
+        float distance = -panel.pose.position.z;
+        struct mm_pointer center = {.tracked = true, .pose = {.orientation.w = 1, .position.y = -0.4625f * distance}};
+        struct mm_pointer outside = {.tracked = true, .pose.orientation.w = 1};
+        for (int active = 0; active < 2; ++active) {
+            int other = 1 - active, capture = 0;
+            XrVector2f point = {0};
+            struct mm_pointer hands[2] = {outside, outside};
+            hands[other].pressed = hands[other].held = true;
+            assert(mm_panel_pointer(&panel, hands, &capture, &point) == MM_PANEL_WAKE);
+            assert(!capture);
+            hands[active] = center;
+            hands[active].pressed = hands[active].held = true;
+            // Both triggers came down, only the one over a control owns the drag.
+            int flags = mm_panel_pointer(&panel, hands, &capture, &point);
+            assert(flags == (MM_PANEL_HIT | MM_PANEL_DOWN | MM_PANEL_HELD) && capture == active + 1);
+            assert(fabsf(point.x - 576) < 0.001f && fabsf(point.y - 120) < 0.001f);
+            hands[other] = hands[active];
+            hands[active].pressed = false;
+            hands[active].pose.position.x += 0.25f * distance;
+            flags = mm_panel_pointer(&panel, hands, &capture, &point);
+            assert(flags == (MM_PANEL_HIT | MM_PANEL_HELD) && capture == active + 1);
+            assert(fabsf(point.x - 816) < 0.001f);
+            hands[other].pressed = false;
+            hands[active].tracked = false;
+            assert(mm_panel_pointer(&panel, hands, &capture, &point) == MM_PANEL_CANCEL && !capture);
+            hands[other].held = false;
+            hands[other].released = true;
+            assert(mm_panel_pointer(&panel, hands, &capture, &point) == MM_PANEL_HIT && !capture);
+            hands[active] = center;
+            hands[active].held = hands[active].pressed = true;
+            assert(mm_panel_pointer(&panel, hands, &capture, &point) & MM_PANEL_DOWN);
+            hands[active] = outside;
+            hands[active].released = true;
+            assert(mm_panel_pointer(&panel, hands, &capture, &point) == MM_PANEL_UP && !capture);
+        }
+    }
+}
+
 int main(void)
 {
     check_controllers();
     check_pointer();
+    check_panel();
     tracked.pose = (XrPosef){.orientation = {0, 0, 0.5f, sqrtf(0.75f)}, .position = {0.25f, -0.5f, 0.75f}};
     const XrSpaceLocationFlags flags[] = {0, XR_SPACE_LOCATION_POSITION_VALID_BIT, XR_SPACE_LOCATION_ORIENTATION_VALID_BIT,
         XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT};

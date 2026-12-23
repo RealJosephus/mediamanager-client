@@ -335,8 +335,8 @@ static bool session_state(struct movie *m, XrSessionState state, bool *exit)
     return true;
 }
 
-// Keep these input bits in sync with QuestControls. A single hand owns an active drag.
-enum panel_event { HIT = 1, DOWN = 2, HELD = 4, UP = 8, WAKE = 16, BACK = 32, CANCEL = 64,
+// Keep these input bits in sync with QuestControls.
+enum panel_event { BACK = 32,
                    SUPPORTS_ROOM = 128, ROOM = 256, SUPPORTS_DEPTH = 512, DEPTH = 1024, SPATIAL = 2048 };
 enum panel_result { DISPLAY = 1, SUBMENU = 2, CENTER = 4, BACKGROUND = 8, CONVERT = 16 };
 
@@ -346,47 +346,29 @@ static bool draw_panel(struct movie *m, XrTime time, bool wake, bool back, bool 
     if (!mm_control_layer(&m->panel_layer, m->screen, m->panel_chain, m->panel_scale, distance,
                           m->shared_captions ? m->subtitle_distance : 0))
         return fail(m, "Invalid control panel geometry");
-    int flags = (wake ? WAKE : 0) | (back ? BACK : 0) | (m->room_supported ? SUPPORTS_ROOM : 0) |
+    int flags = (wake ? MM_PANEL_WAKE : 0) | (back ? BACK : 0) | (m->room_supported ? SUPPORTS_ROOM : 0) |
         (m->room_requested ? ROOM : 0) | (m->depth ? SUPPORTS_DEPTH : 0) | (m->depth_active ? DEPTH : 0) |
         (m->subtitle_distance > 0 ? SPATIAL : 0);
     XrVector2f point = {0};
     if (m->cancel_capture || !m->focused || !m->actions.synchronized) {
         m->capture = 0;
         m->cancel_capture = false;
-        flags |= CANCEL;
+        flags |= MM_PANEL_CANCEL;
     } else {
         struct mm_pointer rays[2];
-        XrVector2f coords[2] = {0};
-        bool hit[2];
         for (int i = 0; i < 2; ++i) {
             XrResult result = mm_pointer_input(m->session, &m->actions, i, m->screen, time, &rays[i]);
             if (result != XR_SUCCESS) {
                 if (!checked(m, result, "Playback pointer")) return false;
                 m->actions.synchronized = false;
-                m->cancel_capture = true;
-                flags |= CANCEL;
+                m->capture = 0;
+                flags |= MM_PANEL_CANCEL;
                 break;
             }
-            hit[i] = rays[i].tracked && mm_panel_hit(&m->panel_layer, rays[i].pose, &coords[i]);
         }
-        if (!(flags & CANCEL)) {
-            int hand = m->capture - 1;
-            if (hand < 0) {
-                hand = rays[1].pressed ? 1 : rays[0].pressed ? 0 : hit[1] ? 1 : 0;
-                if (rays[hand].pressed) m->capture = hand + 1;
-            }
-            point = coords[hand];
-            if (hit[hand]) flags |= HIT;
-            if (rays[hand].pressed) flags |= DOWN;
-            if (rays[hand].held) flags |= HELD;
-            if (rays[hand].released && m->capture) flags |= UP;
-            if (m->capture && !rays[hand].held) {
-                if (!rays[hand].released) flags |= CANCEL;
-                m->capture = 0;
-            }
-        }
+        if (!(flags & MM_PANEL_CANCEL)) flags |= mm_panel_pointer(&m->panel_layer, rays, &m->capture, &point);
         XrVector2f l = m->actions.left, r = m->actions.right;
-        if (fabsf(l.x) > 0.2f || fabsf(l.y) > 0.2f || fabsf(r.x) > 0.2f || fabsf(r.y) > 0.2f) flags |= WAKE;
+        if (fabsf(l.x) > 0.2f || fabsf(l.y) > 0.2f || fabsf(r.x) > 0.2f || fabsf(r.y) > 0.2f) flags |= MM_PANEL_WAKE;
     }
     jint result = (*m->env)->CallIntMethod(m->env, m->activity, m->draw_panel, m->panel_surface, point.x, point.y, flags);
     if (!check_jni(m, "Drawing playback controls")) return false;

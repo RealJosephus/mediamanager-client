@@ -1,4 +1,5 @@
 #include "actions.h"
+#include "layers.h"
 #include <math.h>
 
 static XrResult bind_controller(XrInstance instance, const struct mm_movie_actions *actions,
@@ -230,4 +231,42 @@ XrResult mm_pointer_input(XrSession session, struct mm_movie_actions *actions, i
     }
     pointer->held = input->held;
     return XR_SUCCESS;
+}
+
+int mm_panel_pointer(const XrCompositionLayerQuad *panel, const struct mm_pointer hands[2],
+                     int *capture, XrVector2f *point)
+{
+    XrVector2f coords[2] = {0};
+    bool hit[2];
+    for (int i = 0; i < 2; ++i)
+        hit[i] = hands[i].tracked && mm_panel_hit(panel, hands[i].pose, &coords[i]);
+    *point = (XrVector2f){0};
+    int flags = 0;
+    int hand = *capture - 1;
+    if (hand < 0) {
+        // A trigger outside the controls can wake the overlay, but may
+        // neither block the other hand nor start a drag by moving inside.
+        if (hit[1] && hands[1].pressed) hand = 1;
+        else if (hit[0] && hands[0].pressed) hand = 0;
+        if (hand < 0) {
+            if (hands[0].pressed || hands[1].pressed) flags |= MM_PANEL_WAKE;
+            hand = hit[1] ? 1 : 0;
+            if (!hit[hand]) return flags;
+            *point = coords[hand];
+            return flags | MM_PANEL_HIT;
+        }
+        *capture = hand + 1;
+        flags |= MM_PANEL_DOWN;
+    }
+    if (!hands[hand].tracked || (!hands[hand].held && !hands[hand].released)) {
+        *capture = 0;
+        return MM_PANEL_CANCEL;
+    }
+    if (hit[hand]) {
+        flags |= MM_PANEL_HIT;
+        *point = coords[hand];
+    }
+    if (hands[hand].held) return flags | MM_PANEL_HELD;
+    *capture = 0;
+    return flags | MM_PANEL_UP;
 }
