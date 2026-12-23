@@ -5,11 +5,13 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 
-for (const scenario of ['quest', 'renewal', 'phone']) test(scenario === 'phone'
-  ? 'a native phone keeps the episode sheet through opening, scrolling and fullscreen, then closes it on Back'
-  : scenario === 'renewal'
-  ? 'a source can rotate short-lived URLs without losing the paused clock, captions or playback identity'
-  : 'the Quest library negotiates once, reports the immersive clock and restores the selected stream', async t => {
+const scenarios = {
+  quest: 'the Quest library negotiates once, reports the immersive clock and restores the selected stream',
+  errors: 'a lost headset display restores flat playback but a denied stream stops at the returned position without retry',
+  renewal: 'a source can rotate short-lived URLs without losing the paused clock, captions or playback identity',
+  phone: 'a native phone keeps the episode sheet through opening, scrolling and fullscreen, then closes it on Back',
+};
+for (const [scenario, title] of Object.entries(scenarios)) test(title, async t => {
   const renewal = scenario === 'renewal', phone = scenario === 'phone';
   const server = await createPlayerServer(process.env.QUEST_PLAYER_DIST);
   if (renewal) {
@@ -143,7 +145,7 @@ for (const scenario of ['quest', 'renewal', 'phone']) test(scenario === 'phone'
           await new Promise(resolve => { fixture.finishInstall = resolve; });
           if (fixture.state.documentRevision !== args.documentRevision) throw Error('Released');
         }
-        Object.assign(fixture.state, { trackRevision: 0, immersiveActive: true, immersiveAvailable: false });
+        Object.assign(fixture.state, { trackRevision: 0, immersiveActive: true, immersiveAvailable: false, headsetViewFailed: false });
       } else if (method === 'set_paused') fixture.state.paused = args.paused;
       else if (method === 'stop') {
         if (fixture.state.libraryMovieActive && !fixture.grants.length) fixture.orphanStops++;
@@ -257,11 +259,40 @@ for (const scenario of ['quest', 'renewal', 'phone']) test(scenario === 'phone'
     dispatchEvent(new Event('quest-playback-clock'));
   });
   await page.waitForFunction(() => window.fixture.reports.some(r => r.path.endsWith('/Progress') && r.PositionTicks === 265_000_000 && r.IsPaused));
-  await page.evaluate(() => {
-    Object.assign(window.fixture.state, { immersiveActive: false, immersiveAvailable: true, trackRevision: 2, documentRevision: 2 });
+  await page.evaluate(headsetViewFailed => {
+    Object.assign(window.fixture.state, { immersiveActive: false, immersiveAvailable: true, headsetViewFailed,
+      trackRevision: 2, documentRevision: 2 });
     dispatchEvent(new Event('quest-playback-clock'));
-  });
+  }, scenario === 'errors');
   await page.waitForFunction(() => window.fixture.captions.length === 2);
+  if (scenario === 'errors') {
+    await page.getByRole('alert').filter({ hasText: 'Could not play the video in immersive mode.' }).waitFor();
+    assert.deepEqual(await page.evaluate(() => [window.fixture.state.time, window.fixture.state.paused,
+      window.fixture.reports.filter(entry => entry.path.endsWith('/Stopped')).length]), [26.5, true, 0]);
+    await openPanel(page, 'headset');
+    await enter.click();
+    await page.waitForFunction(() => window.fixture.entries.length === 2 && window.fixture.state.immersiveActive);
+    await page.evaluate(() => {
+      Object.assign(window.fixture.state, { immersiveActive: false, immersiveAvailable: false,
+        networkPlaybackError: 'media-http-403', time: 0, paused: true, documentRevision: 3 });
+      dispatchEvent(new Event('quest-playback-clock'));
+    });
+    const card = page.locator('.mm-player-error-card');
+    await card.getByRole('alert').filter({ hasText: 'HTTP 403' }).waitFor();
+    await card.getByRole('button', { name: 'Retry' }).waitFor();
+    assert.equal(await card.getByRole('button', { name: 'Try server transcode' }).count(), 0);
+    await card.getByRole('button', { name: 'Diagnostic details' }).click();
+    assert.doesNotMatch(await card.innerText(), /ApiKey|library-fixture-key|\/private\/|https?:/);
+    const result = await page.evaluate(() => window.fixture);
+    assert.deepEqual([result.profiles.length, result.grants.length, result.entries.length], [1, 1, 2]);
+    assert.deepEqual(result.captions.map(c => c.revision), [1, 2]);
+    assert.deepEqual(result.reports.filter(r => !r.path.endsWith('/Progress')).map(r => r.path),
+      ['Sessions/Playing', 'Sessions/Playing/Stopped']);
+    assert.equal(result.reports.at(-1).PositionTicks, 0);
+    assert.equal(result.reports.at(-1).IsPaused, true);
+    assert.deepEqual(errors, []);
+    return;
+  }
   await openPanel(page, 'headset');
   await page.getByRole('button', { name: /^Screen / }).click();
   await page.getByRole('option', { name: 'Curved', exact: true }).click();

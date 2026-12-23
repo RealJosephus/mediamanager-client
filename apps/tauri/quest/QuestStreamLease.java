@@ -13,6 +13,19 @@ import java.util.UUID;
 /** One flat-to-OpenXR handoff, claimed through a private bound service. */
 final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     static final int RETURNED = 0, VIEW_FAILED = 1, STREAM_FAILED = 2;
+    // The release parcel carries only an integer. Never relay decoder messages,
+    // HTTP reason phrases, signed URLs or headers to the library process.
+    static int streamFailure(Throwable error) {
+        String message = error.getMessage();
+        return message != null && message.matches("media-http-[45][0-9]{2}")
+            ? Integer.parseInt(message.substring("media-http-".length())) : STREAM_FAILED;
+    }
+
+    static String networkError(int outcome) {
+        if (outcome == RETURNED || outcome == VIEW_FAILED) return null;
+        return outcome >= 400 && outcome <= 599 ? "media-http-" + outcome : "media-open";
+    }
+
     static final String EXTRA = "dev.mediamanager.playback.streamLease";
     private static final int OPEN = FIRST_CALL_TRANSACTION, CLOCK = OPEN + 1, RELEASE = OPEN + 2, CANCEL = OPEN + 3;
     private static final int SCREEN = CANCEL + 1;

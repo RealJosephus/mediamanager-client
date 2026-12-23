@@ -41,7 +41,8 @@ public class QuestActivity extends Activity {
     private QuestWebFrames web;
     private double webSeek = Double.NaN;
     private QuestTracks tracks;
-    private boolean restoredTracks, streamFailed;
+    private boolean restoredTracks;
+    private int failureOutcome = QuestStreamLease.VIEW_FAILED;
     private boolean paused, ended, pendingSeek;
     private String failure;
     private PanoramaRenderer panorama;
@@ -145,8 +146,7 @@ public class QuestActivity extends Activity {
             }
         }
         if (remote != null && stream != null) {
-            int outcome = failure == null ? QuestStreamLease.RETURNED :
-                streamFailed ? QuestStreamLease.STREAM_FAILED : QuestStreamLease.VIEW_FAILED;
+            int outcome = failure == null ? QuestStreamLease.RETURNED : failureOutcome;
             try { remote.finish(position, duration, paused, ended, outcome); }
             catch (RemoteException ignored) { /* The owning process has already ended. */ }
         }
@@ -231,7 +231,8 @@ public class QuestActivity extends Activity {
             String source = "fd://" + fileDescriptor;
             if (stream != null) {
                 if (!remote.sample(position, duration, paused, false)) throw new IllegalStateException("Playback authorization ended");
-                streamFailed = true; // A rejected stream or trust setup must never be reopened on the flat surface.
+                // A rejected stream or trust setup must never be reopened on the flat surface.
+                failureOutcome = QuestStreamLease.STREAM_FAILED;
                 PlaybackSurface.setCertificateAuthorities(player, PlaybackTrust.systemRoots(this));
                 source = stream.getString("url");
             }
@@ -245,10 +246,11 @@ public class QuestActivity extends Activity {
                 stream == null ? "" : stream.getString("sourcePluginId", ""),
                 stream == null ? "" : stream.getString("localRecovery", ""),
                 levels.getDouble("rate", 1), levels.getDouble("volume", 100), levels.getBoolean("muted"));
-            streamFailed = false;
+            failureOutcome = QuestStreamLease.VIEW_FAILED;
             restoredTracks = false;
             return true;
         } catch (RuntimeException | RemoteException error) {
+            if (failureOutcome == QuestStreamLease.STREAM_FAILED) failureOutcome = QuestStreamLease.streamFailure(error);
             failure = error.toString();
             stopVideo();
             return false;
@@ -394,7 +396,10 @@ public class QuestActivity extends Activity {
                 lastPoll = now;
                 if (stream != null && !remote.sample(position, duration, paused, ended)) closing = true;
             }
-        } catch (RuntimeException | RemoteException | JSONException error) { streamFailed = true; failure = error.toString(); }
+        } catch (RuntimeException | RemoteException | JSONException error) {
+            failureOutcome = QuestStreamLease.streamFailure(error);
+            failure = error.toString();
+        }
         if (depthEndTime != 0) ended = SystemClock.uptimeMillis() >= depthEndTime;
         return closing || ended || failure != null;
     }

@@ -4,7 +4,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { Icon } from './icon';
 import { IconButton } from './library-heading';
 
-export type PlaybackProblem = ReturnType<typeof directPlaybackFailure> | 'home:streamUnavailable'
+export type PlaybackProblem = ReturnType<typeof directPlaybackFailure> | 'home:streamUnavailable' | 'diagnostics:immersiveFailed'
   | 'library:reportError' | 'library:tapToPlay' | 'library:trackError' | 'library:outputError' | 'library:liveTapToPlay';
 
 export function playbackErrorText(t: ReturnType<typeof useMessages>, code: PlaybackProblem) {

@@ -535,7 +535,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       if (signal.aborted || attempt.current !== active) return;
       const stream = active.stream ?? options.previous;
       const clock = active.player?.state();
-      const time = live ? 0 : clock && Number.isFinite(clock.time) && clock.time > 0 ? clock.time : active.lastClock?.time ?? startPosition;
+      const time = live ? 0 : clock && Number.isFinite(clock.time) && (clock.time > 0 || clock.time === 0 && active.player?.nativeDisplay)
+        ? clock.time : active.lastClock?.time ?? startPosition;
       const canRetry = !group && !live && !movie.protectedContent && !(movie.type === 'recording' && movie.inProgress);
       const retry = recover && active.stream && stream && canRetry && !active.player?.nativeDisplay?.immersiveActive
         ? active.recovery.next(stream, reason, !!playback.nativeSurface) : undefined;
@@ -764,7 +765,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           performance.now(), player.levels?.read().rate ?? player.video?.playbackRate);
         const headsetOptions = display?.immersiveActive ? 'active' : display?.immersiveAvailable
           ? JSON.stringify([display.documentRevision, display.stereoMode, display.projectionMode, display.displayAspect,
-            display.hasSubtitles, display.spatialDepthAvailable, display.layoutPending, display.savedLayout]) : undefined;
+            display.hasSubtitles, display.spatialDepthAvailable, display.layoutPending, display.savedLayout, display.headsetViewFailed]) : undefined;
         const moved = snapshot.paused !== previous.paused || Math.abs(snapshot.time - previous.time) > 1;
         if (moved || snapshot.time !== previous.time || snapshot.duration !== previous.duration || snapshot.seekable !== previous.seekable
           || snapshot.pausable !== previous.pausable
@@ -1002,7 +1003,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         select={change => { active?.rewind?.cancel(); changeTrack(change); }} delay={subtitleDelay}
         onDelay={setSubtitleDelay} />}
     </>} />;
-  const message = error ?? (player?.nativeDisplay?.headsetViewFailed ? 'library:playError' : undefined);
+  const message = error ?? (player?.nativeDisplay?.headsetViewFailed ? 'diagnostics:immersiveFailed' : undefined);
   const method = stream?.playMethod ?? failure?.playMethod;
   const diagnosticRows = message && [
     [t('player:slot'), diagnosticId(stream?.slotId ?? movie.slotId)],

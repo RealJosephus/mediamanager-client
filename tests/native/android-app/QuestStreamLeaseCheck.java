@@ -9,6 +9,21 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class QuestStreamLeaseCheck {
     static void run() throws Exception {
         QuestControlsCheck.run();
+        for (String message : new String[]{null, "media-http-302", "media-http-600", "media-http-403 Private",
+                "https://owner.example/issued?session=fixture: media-http-401", "media-http-404\n"}) {
+            int result = QuestStreamLease.streamFailure(new IllegalStateException(message));
+            if (result != QuestStreamLease.STREAM_FAILED || !"media-open".equals(QuestStreamLease.networkError(result)))
+                throw new AssertionError("Untrusted decoder text in the release result");
+        }
+        for (int status : new int[]{400, 401, 403, 408, 429, 503, 599}) {
+            String code = "media-http-" + status;
+            int result = QuestStreamLease.streamFailure(new IllegalStateException(code));
+            if (result != status || !code.equals(QuestStreamLease.networkError(result)))
+                throw new AssertionError("Lost the media response status");
+        }
+        if (QuestStreamLease.networkError(QuestStreamLease.RETURNED) != null ||
+                QuestStreamLease.networkError(QuestStreamLease.VIEW_FAILED) != null)
+            throw new AssertionError("A view failure must not invalidate the media grant");
         Bundle stream = new Bundle();
         stream.putString("url", "https://owner.example/issued?session=fixture");
         stream.putString("subtitleUrl", "https://owner.example/sub?session=fixture");

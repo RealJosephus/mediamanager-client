@@ -119,7 +119,8 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
                 throw new AssertionError("Headset track selection changed the flat player or the paused picture");
             launch(DENIED);
         } else {
-            if (outcome != QuestStreamLease.STREAM_FAILED) throw new AssertionError("A denied request could be reopened");
+            if (outcome != 403 || !"media-http-403".equals(QuestStreamLease.networkError(outcome)))
+                throw new AssertionError("Lost HTTP denial on the return to the flat player: " + outcome);
             Log.i(TAG, "Returned and retired all seven remote grants");
             finish();
         }

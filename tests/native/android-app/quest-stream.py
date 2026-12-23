@@ -91,6 +91,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Stream) as server:
                 assert "Paused rewind restored the first red and blue pictures" in log
                 assert log.count("Verified audio and caption selection on decoder") == 3
                 assert re.search(r"Case 6 outcome=0 samples=\d+ time=0\.0 paused=true", log)
+                assert "Case 3 outcome=403 " in log
                 assert re.search(r"Remote subtitle pixels at phase 0 = [1-9]\d+", log)
                 assert "Remote subtitle pixels at phase 1 = 0" in log
                 assert re.search(r"Restored both eyes and [1-9]\d+ visible caption pixels", log)

@@ -57,7 +57,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         var subtitleDelay = 0.0
         var levels: Bundle? = null
         var clock: QuestStreamLease.Clock? = null
-        var failed = false
+        var failure: String? = null
+        val failed get() = failure != null
         var viewFailed = false
     }
     private var network: LibraryMovie? = null
@@ -692,7 +693,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 put("libraryMovieActive", true)
                 put("headsetViewFailed", movie.viewFailed)
             }
-            if (movie?.failed == true || movie?.expired() == true) put("networkPlaybackFailed", true)
+            if (movie?.failed == true) put("networkPlaybackError", movie.failure)
+            else if (movie?.expired() == true) put("networkPlaybackError", "expired")
             val available = headset != null && (it.currentDocument() != null ||
                 (movie != null && networkView == null && !movie.failed && !movie.expired() && optLong("trackRevision") > 0 && optBoolean("seekable")))
             safeAreaPixels?.let { area -> put("safeAreaPixels", area) }
@@ -946,7 +948,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             if (network !== movie) return@Runnable
             if (!movie.expired()) { scheduleExpiry(movie, surface); return@Runnable }
             documentRevision++
-            movie.failed = true
+            movie.failure = "expired"
             val lease = networkView
             if (lease != null) lease.revoke()
             else {
@@ -999,7 +1001,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             host.startActivity(request)
             // Covers a launch that never reaches the private Activity or dies before it claims the Binder.
             main.postDelayed({
-                if (networkView === lease && !lease.claimed()) { movie.failed = true; lease.revoke() }
+                if (networkView === lease && !lease.claimed()) { movie.failure = "media-open"; lease.revoke() }
             }, 30000)
         } catch (error: RuntimeException) {
             lease.revoke()
@@ -1014,7 +1016,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             val clock = lease.clock()
             movie.clock = clock
             movie.viewFailed = outcome == QuestStreamLease.VIEW_FAILED
-            movie.failed = movie.failed || movie.expired() || (outcome != QuestStreamLease.RETURNED && !movie.viewFailed)
+            movie.failure = QuestStreamLease.networkError(outcome) ?: movie.failure
+            if (!movie.failed && movie.expired()) movie.failure = "expired"
             documentRevision++
             if (!movie.failed && !clock.ended) {
                 resetProbe()
@@ -1023,7 +1026,9 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                     requireNotNull(video).openNetwork(movie.url, movie.title, clock.time, clock.paused, false,
                         movie.referrer, movie.sourcePluginId, movie.recovery, movie.audio, movie.subtitle, movie.audioDelay, movie.subtitleDelay, movie.levels)
                     readLayout(movie.layoutKey)
-                } catch (_: Exception) { movie.failed = true }
+                } catch (error: Exception) {
+                    movie.failure = QuestStreamLease.networkError(QuestStreamLease.streamFailure(error))
+                }
             }
             wakeLibrary()
         }

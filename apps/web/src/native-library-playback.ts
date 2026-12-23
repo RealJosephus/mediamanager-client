@@ -29,7 +29,7 @@ export interface NativePlaybackStatus extends TransportState {
   immersiveActive?: boolean; immersiveAvailable?: boolean; spatialDepthAvailable?: boolean;
   documentRevision?: number; layoutPending?: boolean; savedLayout?: SavedHeadsetLayout;
   stereoMode?: string; projectionMode?: string; displayAspect?: number; hasSubtitles?: boolean;
-  networkPlaybackFailed?: boolean; headsetViewFailed?: boolean;
+  networkPlaybackError?: string; headsetViewFailed?: boolean;
   buffering?: boolean;
   trackRevision?: number;
   levels?: PlaybackLevels;
@@ -156,8 +156,9 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
     async function readStatus() {
       const previous = status;
       status = await invoke<NativePlaybackStatus>('playback_status');
+      if (status.networkPlaybackError) throw new Error(status.networkPlaybackError === 'expired' ? 'expired'
+        : mediaFailureCode(status.networkPlaybackError) ?? 'media-open');
       if (movie.expiresAtMs !== undefined && Date.now() >= movie.expiresAtMs) throw new Error('expired');
-      if (status.networkPlaybackFailed) throw new Error('media-open');
       const revision = status.trackRevision;
       const values = status.levels && { ...status.levels, rate: movie.isLive || movie.groupTransport ? undefined : status.levels.rate };
       if (!revision || !values) levels = undefined;
@@ -277,7 +278,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       const firstVideo = movie.separateVideo?.find(entry => entry.qualityId === split?.selected());
       try { await open(movie.url, site ? firstVideo?.url : undefined); }
       catch (error) {
-        if (libraryAudio || !movie.fallbackUrl || signal.aborted) throw error;
+        if (libraryAudio || !movie.fallbackUrl || signal.aborted || mediaFailureCode(error)?.startsWith('media-http-')) throw error;
         await invoke('stop');
         await open(movie.fallbackUrl);
         streamStripStats = serverStreamFallback();
