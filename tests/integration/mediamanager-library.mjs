@@ -33,26 +33,13 @@ import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken }
 import { makePhotoFixture, verifyPhotoEditing, verifyPhotos } from './photos.mjs';
 import { makeSeriesFixture, observeNextUp, seriesOptions, verifySeries } from './series.mjs';
 import { timelineFrame } from '../../packages/app-state/src/timeline.ts';
-import { nativeDirectVideoProfiles } from '../../apps/tauri/playback/library-profiles.ts';
+import { headsetProfile, makeHeadsetMovies, observeHeadset, verifyOriginalRanges } from './headset-movies.mjs';
 
 async function listen(t, server) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   return `http://127.0.0.1:${server.address().port}`;
-}
-
-async function verifyOriginalRanges(url, path) {
-  const bytes = await readFile(path);
-  // Read the tail first, then split the earlier payload in the middle of a packet.
-  const split = Math.floor(bytes.length / 2) + 17;
-  for (const [start, end] of [[split, bytes.length - 1], [0, split - 1]]) {
-    const response = await fetch(url, { headers: { Range: `bytes=${start}-${end}` }, redirect: 'error' });
-    assert.equal(response.status, 206);
-    assert.equal(response.headers.get('Content-Range'), `bytes ${start}-${end}/${bytes.length}`);
-    const received = Buffer.from(await response.arrayBuffer());
-    assert.ok(received.equals(bytes.subarray(start, end + 1)), `Original bytes ${start}-${end} changed`);
-  }
 }
 
 test('a source plugin configures a fresh MediaManager instance and recovers its administrator after restart', async t => {
@@ -105,19 +92,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   }));
   // The Android codec suite decodes the same two structures and compares every sample of both eyes.
   execFileSync('python3', ['tests/native/android-mvc.py', ...stereoPaths]);
-  const videoLimits = { maxWidth: 8192, maxHeight: 8192, maxFrameRate: 60, maxBitDepth: 10,
-    videoCodecs: ['hevc', 'av1', 'vp9', 'h264'] };
-  const directVideoProfiles = nativeDirectVideoProfiles.map(profile => ({ ...profile,
-    videoCodecs: profile.videoCodecs.filter(codec => videoLimits.videoCodecs.includes(codec)) }));
-  const panoramas = await Promise.all(videoLimits.videoCodecs.map(async codec => {
-    const title = 'Cloud panorama ' + codec.toUpperCase();
-    const folder = join(media, title + ' (2026)');
-    await mkdir(folder);
-    await writeFile(join(folder, 'movie.nfo'), `<movie><title>${title}</title><year>2026</year></movie>`);
-    const name = title + ' (2026).VR180.mp4';
-    return { title, codec, name, path: join(folder, name) };
-  }));
-  execFileSync('python3', ['tests/native/headset_8k.py', ...panoramas.map(movie => movie.path)], { stdio: 'inherit' });
+  const panoramas = await makeHeadsetMovies(media);
   const spoken = join(root, 'spoken'), spokenFile = await makeSpokenFixture(spoken);
   const { PDFDocument } = createRequire(resolve(checkout, 'package.json'))('pdf-lib');
   const atlas = await PDFDocument.create(), atlasFile = join(spoken, 'Tidal Atlas.pdf');
@@ -277,35 +252,20 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     await provision('/Users/' + user.Id + '/Configuration', { ...user.Configuration, AudioLanguagePreference: audioLanguage, PlayDefaultAudioTrack: false });
     return connect({ address, username, password, deviceId: randomUUID(), version: '1', transport });
   }
-  let scannedVideo;
+  const headset = observeHeadset();
   const observe = observeNextUp(t);
   const catalog = await createViewer('Movie viewer', 'fra', async (input, init) => {
     const response = await fetch(input, init);
     await observe(new URL(input), response);
     if (response.ok && new URL(input).pathname.endsWith('/PlaybackInfo')) {
       const { MediaSources } = await response.clone().json();
-      scannedVideo = MediaSources?.[0]?.MediaStreams?.find(stream => stream.Type === 'Video');
+      headset.observe(init, MediaSources);
     }
     return response;
   });
   try {
-    for (const { title, codec, name, path } of panoramas) {
-      await t.test(`the headset receives scanned 8192x4096 10-bit ${codec} at 60 fps without transcoding`, async () => {
-        const [item] = (await catalog.browse(title, 0)).entries;
-        assert.equal(item?.title, title);
-        scannedVideo = undefined;
-        const stream = await catalog.prepare(item.id, 0, [], true, { directVideoProfiles, videoLimits });
-        try {
-          assert.equal(stream.playMethod, 'DirectPlay');
-          assert.equal(stream.extension, 'mp4');
-          assert.equal(stream.spatialVideo?.fileName, name);
-          assert.equal(scannedVideo?.Codec, codec);
-          assert.deepEqual([scannedVideo.Width, scannedVideo.Height, scannedVideo.BitDepth,
-            scannedVideo.AverageFrameRate ?? scannedVideo.RealFrameRate], [8192, 4096, 10, 60]);
-          await verifyOriginalRanges(stream.url, path);
-        } finally { await catalog.update(stream.id, 'stop', 0, true); }
-      });
-    }
+    await headset.verify(t, catalog, panoramas, async name =>
+      (await catalog.browse(name, 0)).entries[0], new URL(address).origin);
     for (const [i, { title, suffix, extension }] of stereo.entries()) {
       await t.test(`the headset receives every MVC byte from the scanned ${suffix} edition`, async () => {
         const [item] = (await catalog.browse(title, 0)).entries;
@@ -313,7 +273,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         const detail = await catalog.details(item.id);
         const expected = { packing: 'multiview', fileName: title + ' (2026).MVC.' + suffix };
         assert.deepEqual(detail.spatialVideo, expected);
-        const stream = await catalog.prepare(item.id, 0, [], true, { directVideoProfiles, videoLimits });
+        const stream = await catalog.prepare(item.id, 0, [], true, headsetProfile);
         try {
           assert.equal(stream.playMethod, 'DirectPlay');
           assert.equal(stream.extension, extension);

@@ -6,6 +6,10 @@ on:
     paths:
       - '.github/workflows/upstream-library.yml'
       - 'tests/integration/upstream-library.mjs'
+      - 'tests/integration/headset-movies.mjs'
+      - 'tests/native/headset_8k.py'
+      - 'apps/tauri/playback/library-profiles.ts'
+      - 'apps/web/src/headset-layout.ts'
       - 'tests/integration/first-run.mjs'
       - 'packages/plugins/access-labels.mjs'
       - 'tests/integration/server-admin.mjs'

@@ -26,6 +26,8 @@ on:
       - 'packages/plugins/subtitle-*.mjs'
       - 'tests/native/android-mvc.py'
       - 'tests/native/headset_8k.py'
+      - 'tests/integration/headset-movies.mjs'
+      - 'apps/web/src/headset-layout.ts'
       - 'apps/tauri/playback/library-profiles.ts'
       - 'tests/integration/library-audio-fixture.mjs'
       - 'tests/integration/music-quality.mjs'

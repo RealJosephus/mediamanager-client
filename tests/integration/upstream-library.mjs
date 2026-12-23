@@ -11,6 +11,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture } from './library-audio-fixture.mjs';
+import { makeHeadsetMovies, observeHeadset } from './headset-movies.mjs';
 import { provisionFirstAccount } from './first-run.mjs';
 import { makeMusicFixture, verifyMusicQuality } from './music-quality.mjs';
 import { makePhotoFixture, verifyPhotoEditing, verifyPhotos } from './photos.mjs';
@@ -51,6 +52,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
   assert.equal(root.hostname, '127.0.0.1', 'Provision only a disposable loopback server');
   if (kind === 'emby') root.pathname = '/emby/';
   const plugin = plugins[kind];
+  const panoramas = await makeHeadsetMovies(media);
+  const headset = observeHeadset();
   await makeLibraryAudioFixture(media);
   const songFile = process.env.SOURCE_MUSIC && await makeMusicFixture(process.env.SOURCE_MUSIC, kind === 'emby');
   const photos = process.env.SOURCE_PHOTOS;
@@ -166,6 +169,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
       if (!response.ok) t.diagnostic(method + ' ' + path + ' returned HTTP ' + response.status);
       if (path.endsWith('/PlaybackInfo') && response.ok) {
         const { ErrorCode, MediaSources, PlaySessionId } = await response.clone().json();
+        headset.observe(options, MediaSources);
         t.diagnostic(JSON.stringify({ operation: 'PlaybackInfo', status: response.status,
           isPlayback: url.searchParams.get('IsPlayback'), directPlay: url.searchParams.get('EnableDirectPlay'),
           transcoding: url.searchParams.get('EnableTranscoding'), edition: url.searchParams.has('MediaSourceId'),
@@ -206,6 +210,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
   }
   await t.test('direct range bytes, progress and per-account resume', child =>
     verifyDirectPlayback(child, { root, plugin, reader, file, writes, admin, ownerId: login.User.Id }));
+  await headset.verify(t, reader, panoramas, name => eventually('indexed ' + name, async () =>
+    (await reader.browseMovies(name, 0)).entries.find(row => row.title === name)), root.origin);
   if (songFile) await t.test('FLAC and MP3 quality changes preserve the audible cue and the exact edition', child =>
     verifyMusicQuality(child, { catalog: reader, file: songFile, origin: root.origin, eventually, kind, musicResponses }));
   if (songFile && kind === 'emby') await t.test('the Emby Web song queue and source plugin select the same tracks', async child => {
