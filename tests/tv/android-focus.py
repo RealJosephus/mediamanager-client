@@ -606,6 +606,7 @@ def test_music():
     select_button("Genres")
     select_button("Chamber music")
     wait_button("Coda · Studio Quartet · Two rooms · .*")
+    wait_button("Prelude · .*", present=False)
     select_button("Artists")
     select_button("Studio Quartet")
     select_button("Two rooms · Studio Quartet")

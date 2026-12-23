@@ -284,6 +284,7 @@ const server = createServer(async (req, res) => {
     if (type === 'BoxSet') return list([collection]);
     if (type === 'Playlist') return list([programme, managed]);
     if (query.get('ParentId') === collection.Id) return list(collected ? [movie] : []);
+    if (filter === 'music-genre') return list(type === 'Audio' ? [tracks[1]] : []);
     if (filter) {
       if (type === 'Movie') return list([movie]);
       return list(type === 'Series' ? [{ Id: 'e'.repeat(32), Type: 'Series',
@@ -291,7 +292,7 @@ const server = createServer(async (req, res) => {
     }
     if (type === 'MusicAlbum') return list(query.get('ArtistIds') === artist.Id ? [album] : []);
     if (type === 'AudioBook' && query.get('Fields')?.includes('Chapters')) return list([spoken]);
-    if (type === 'Audio') return list(filter === 'music-genre' ? [tracks[1]] : query.get('ParentId') === album.Id ? [...tracks].reverse() : []);
+    if (type === 'Audio') return list(query.get('ParentId') === album.Id ? [...tracks].reverse() : []);
     return list([movie]);
   }
   if (path === `Users/${userId}/Items/${movieId}`) { record({ lockMetadata }); return json(200, movie); }
