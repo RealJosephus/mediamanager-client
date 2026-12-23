@@ -8,6 +8,54 @@ const first: LibraryStream = { id: 'one', slotId: 'slot', selectedQualityId: 'au
   externalSubtitles: [], isHls: false, playMethod: 'DirectPlay', qualities: [], expiresAtMs: 18000, renewable: true };
 const second = { ...first, url: 'https://media.example/two', expiresAtMs: 26000 };
 
+test('native clock samples can renew and expire a suspended panel without running its timers', async t => {
+  let now = 10000;
+  t.mock.method(Date, 'now', () => now);
+  const accept = Promise.withResolvers<boolean>();
+  const events: string[] = [];
+  const lease = watchStreamLease(first, async (_id, until) => {
+    events.push('refresh/' + until);
+    if (events.length === 1) throw Error('offline');
+    return second;
+  }, () => events.push('reopen'), () => events.push('expired'), () => accept.promise);
+  t.after(lease.close);
+  now = 15999;
+  lease.check();
+  assert.deepEqual([...events], []);
+  now = 16000;
+  lease.check();
+  lease.check();
+  await Promise.resolve();
+  now += 499;
+  lease.check();
+  assert.deepEqual([...events], ['refresh/18000']);
+  now++;
+  lease.check();
+  await Promise.resolve();
+  lease.check();
+  accept.resolve(true);
+  await Promise.resolve();
+  now = 18001;
+  lease.check();
+  assert.deepEqual([...events], ['refresh/18000', 'refresh/18000']);
+  now = 26000;
+  lease.check();
+  lease.check();
+  assert.deepEqual(events, ['refresh/18000', 'refresh/18000', 'expired']);
+});
+
+test('a late native wake cannot rescue an expired or cancelled stream', async t => {
+  let now = 10000;
+  t.mock.method(Date, 'now', () => now);
+  const events: string[] = [];
+  const leases = ['fixed', 'stalled', 'cancelled'].map(id => watchStreamLease({ ...first, id, renewable: id !== 'fixed' },
+    async () => { events.push('refresh'); return second; }, () => events.push('reopen'), () => events.push(id)));
+  leases[2]!.close();
+  now = 19000;
+  for (const lease of leases) lease.check();
+  assert.deepEqual(events, ['fixed', 'stalled']);
+});
+
 test('retry a transient renewal failure without resetting the hard expiry', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
   const events: string[] = [];
@@ -31,7 +79,7 @@ test('cut off hung and non-renewable streams and ignore late completions after d
   const refresh = Promise.withResolvers<LibraryStream>();
   const events: string[] = [];
   for (const name of ['hung', 'closed', 'fixed']) {
-    const cancel = watchStreamLease({ ...first, renewable: name !== 'fixed' },
+    const { close: cancel } = watchStreamLease({ ...first, renewable: name !== 'fixed' },
       () => { events.push('refresh/' + name); return refresh.promise; },
       () => events.push('reopened'), () => events.push('expired/' + name));
     if (name === 'closed') setTimeout(cancel, 6500);
@@ -70,7 +118,7 @@ test('a stalled decoder cannot extend a grant or reopen it after cancellation', 
   const pending = Promise.withResolvers<boolean>();
   const events: string[] = [];
   for (const name of ['hung', 'closed']) {
-    const cancel = watchStreamLease(first, async () => second,
+    const { close: cancel } = watchStreamLease(first, async () => second,
       () => events.push('reopen/' + name), () => events.push('expired/' + name),
       () => { events.push('accept/' + name); return pending.promise; });
     if (name === 'closed') setTimeout(cancel, 6500);

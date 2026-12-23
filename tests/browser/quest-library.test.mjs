@@ -10,12 +10,14 @@ const scenarios = {
   errors: 'a lost headset display restores flat playback but a denied stream stops at the returned position without retry',
   renewal: 'a source can rotate short-lived URLs without losing the paused clock, captions or playback identity',
   immersiveRenewal: 'the active headset renews both addresses without leaving its tracked screen or starting a new session',
+  lateTimers: 'an immersive clock sample renews a suspended panel before its timers can run',
   lateReturn: 'when a renewal races leaving the headset the replacement starts at the final decoder clock',
   phone: 'a native phone keeps the episode sheet through opening, scrolling and fullscreen, then closes it on Back',
 };
 for (const [scenario, title] of Object.entries(scenarios)) test(title, async t => {
   const renewal = scenario === 'renewal', phone = scenario === 'phone';
-  const renewInHeadset = scenario === 'immersiveRenewal' || scenario === 'lateReturn';
+  const lateTimers = scenario === 'lateTimers';
+  const renewInHeadset = lateTimers || scenario === 'immersiveRenewal' || scenario === 'lateReturn';
   const server = await createPlayerServer(process.env.QUEST_PLAYER_DIST);
   if (renewal || renewInHeadset) {
     // Give the packaged source a short-lived URL using the standard source
@@ -34,7 +36,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
           return { ...session,
             async prepare(...args) {
               stream = await session.prepare(...args);
-              return { ...stream, expiresAtMs: Date.now() + ${renewInHeadset ? 12000 : 8000} };
+              return { ...stream, expiresAtMs: Date.now() + ${lateTimers ? 60000 : renewInHeadset ? 12000 : 8000} };
             },
             async refreshStream(id) {
               if (id !== stream.id) throw Error('Wrong source session');
@@ -45,7 +47,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
                 caption.searchParams.set('lease', 'second');
                 return { ...track, url: caption.href };
               });
-              return { ...stream, externalSubtitles, url: url.href, expiresAtMs: Date.now() + 60000 };
+              return { ...stream, externalSubtitles, url: url.href, expiresAtMs: Date.now() + ${lateTimers ? 120000 : 60000} };
             }
           };
         }`);
@@ -275,7 +277,15 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
   await page.waitForFunction(() => window.fixture.reports.some(r => r.path.endsWith('/Progress') && r.PositionTicks === 265_000_000 && r.IsPaused));
   if (renewInHeadset) {
     await page.evaluate(returning => { window.fixture.returning = returning; }, scenario === 'lateReturn');
-    await page.waitForFunction(() => window.fixture.renewals.length === 1);
+    if (lateTimers) await page.evaluate(() => {
+      // Jump the panel's wall clock into the renewal window. Its original
+      // 45-second monotonic timer cannot fire within this assertion's timeout.
+      const until = window.fixture.grants[0].headsetMovie.expiresAtMs;
+      const shift = until - 12000 - new Date().getTime();
+      Date.now = () => new Date().getTime() + shift;
+      for (let i = 0; i < 3; i++) dispatchEvent(new Event('quest-playback-clock'));
+    });
+    await page.waitForFunction(() => window.fixture.renewals.length === 1, null, lateTimers ? { timeout: 8000 } : {});
     if (scenario === 'lateReturn') {
       await page.waitForFunction(() => window.fixture.grants.length === 2 && window.fixture.captions.length === 2);
       const current = await page.evaluate(() => window.fixture);
@@ -283,6 +293,12 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
       assert.equal(current.grants[1].paused, true);
       assert.equal(current.grants[1].url, current.renewals[0].url);
     } else {
+      if (lateTimers) await page.evaluate(() => {
+        const until = window.fixture.grants[0].headsetMovie.expiresAtMs;
+        const shift = until + 500 - new Date().getTime();
+        Date.now = () => new Date().getTime() + shift;
+        dispatchEvent(new Event('quest-playback-clock'));
+      });
       await page.waitForFunction(() => Date.now() > window.fixture.grants[0].headsetMovie.expiresAtMs + 300);
       const current = await page.evaluate(() => window.fixture);
       assert.equal(current.grants.length, 1);
@@ -304,6 +320,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     const result = await page.evaluate(() => window.fixture);
     assert.equal(result.profiles.length, 1);
     assert.equal(result.entries.length, 1);
+    assert.equal(result.renewals.length, 1);
     assert.equal(result.captions[1].url, result.renewals[0].subtitleUrl);
     assert.deepEqual(result.reports.filter(r => !r.path.endsWith('/Progress')).map(r => r.path),
       ['Sessions/Playing', 'Sessions/Playing/Stopped']);

@@ -163,7 +163,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
       if (network.failed) network.failed('expired');
       else close.current();
     };
-    const cancel = watchStreamLease(network.stream, network.refreshStream, next => {
+    const lease = watchStreamLease(network.stream, network.refreshStream, next => {
       const current = snapshot.current;
       if (current?.state.ended) return stop();
       // Keep the old URL's cutoff in force while the native view supplies its track snapshot.
@@ -180,7 +180,10 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
           restoreAudio: tracks?.audio ?? network.restoreAudio, restoreSubtitle: tracks?.subtitle ?? network.restoreSubtitle });
       });
     }, stop);
-    return () => { active = false; cancel(); };
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') lease.check();
+    });
+    return () => { active = false; subscription.remove(); lease.close(); };
   }, [network]);
   if (!network) return null;
   return <PlayerSurface {...props} key={network.stream.expiresAtMs} network={network}

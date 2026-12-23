@@ -636,10 +636,11 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       }
       if (signal.aborted) return;
       let stream: LibraryStream = active.stream;
+      let lease: ReturnType<typeof watchStreamLease> | undefined;
       if (stream.expiresAtMs !== undefined) {
         if (stream.expiresAtMs <= Date.now()) throw Error('expired');
         const expire = () => { void fail('expired'); };
-        const releaseLease = watchStreamLease(stream, (id, deadline) => source.call('refreshStream', id, deadline), next => {
+        lease = watchStreamLease(stream, (id, deadline) => source.call('refreshStream', id, deadline), next => {
           if (signal.aborted || attempt.current !== active) return;
           const previous = active.player;
           if (!previous || previous.state().ended) return expire();
@@ -667,7 +668,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           active.stream = stream = next;
           return true;
         });
-        signal.addEventListener('abort', releaseLease, { once: true });
+        signal.addEventListener('abort', lease.close, { once: true });
+        document.addEventListener('visibilitychange', lease.check, { signal });
+        window.addEventListener('pageshow', lease.check, { signal });
       }
       if (live && !active.resume) {
         await source.call('update', stream.id, 'opening', 0, true);
@@ -787,6 +790,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         group?.observe();
         const snapshot = player.state();
         if (snapshot.ended) { complete(); return; }
+        lease?.check();
+        if (signal.aborted) return;
         if (!player.video?.error && (snapshot.time > 0 || !active.lastClock?.time || immediate)) active.lastClock = snapshot;
         const display = player.nativeDisplay;
         active.recovery.observe(snapshot.time, snapshot.paused || !!display?.buffering || !!player.video?.seeking,

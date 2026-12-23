@@ -293,7 +293,8 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 're
       successor = undefined;
       const token = ++generation;
       controls?.bindEdition(entry.key, stream.mediaSourceId);
-      cancelLease = watchStreamLease(stream, api.refreshStream, play, failed);
+      const lease = watchStreamLease(stream, api.refreshStream, play, failed);
+      cancelLease = lease.close;
       const currentEntry = entry;
       function reopen(qualityId: string, time: number, continuation?: PlaybackRecovery) {
         if (!active || generation !== token || !stream || !Number.isFinite(time) || time < 0
@@ -335,6 +336,8 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 're
         observe(state, seeked = false) {
           if (!active || generation !== token) return;
           if (!state.ended) {
+            lease.check();
+            if (!active) return;
             recovery.observe(state.time, state.paused || !!seeked, Date.now());
             if (Number.isFinite(state.time)) currentTime = Math.max(0, state.time);
             paused = state.paused;

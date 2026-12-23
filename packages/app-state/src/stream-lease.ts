@@ -2,14 +2,20 @@ import type { LibraryStream } from './library.ts';
 
 type Refresh = (id: string, deadline: number) => Promise<LibraryStream>;
 
+export interface StreamLease {
+  /** Recheck wall time on a decoder event or when a suspended UI resumes. */
+  check(): void;
+  close(): void;
+}
+
 /** A single decoder owns one source authorization. Arm a new guard on each handover.
  * The hard deadline runs separately so a stuck provider cannot extend playback. */
 export function watchStreamLease(stream: LibraryStream, refresh: Refresh,
   replace: (stream: LibraryStream) => void, expire: () => void,
-  renewDecoder?: (next: LibraryStream, previous: number) => Promise<boolean>): () => void {
-  if (stream.expiresAtMs === undefined) return () => {};
+  renewDecoder?: (next: LibraryStream, previous: number) => Promise<boolean>): StreamLease {
+  if (stream.expiresAtMs === undefined) return { check() {}, close() {} };
   let deadline = stream.expiresAtMs;
-  let closed = false, retry = 500;
+  let closed = false, retry = 500, nextAttempt = Infinity;
   let hard: ReturnType<typeof setTimeout>, soft: ReturnType<typeof setTimeout>;
   function close() {
     closed = true;
@@ -32,9 +38,20 @@ export function watchStreamLease(stream: LibraryStream, refresh: Refresh,
       } else run();
     }, Math.min(0x7fffffff, Math.max(0, remaining)));
   }
-  function renew() {
+  function plan(at: number) {
+    nextAttempt = at;
+    soft = schedule(at, check);
+  }
+  function check() {
+    if (closed) return;
     const until = deadline;
-    if (closed || Date.now() >= until) return stop();
+    const now = Date.now();
+    if (now >= until) return stop();
+    if (now < nextAttempt) return;
+    // JS timers may be throttled while another Activity owns the display.
+    // A native sample and the timer can arrive in the same event loop turn.
+    nextAttempt = Infinity;
+    clearTimeout(soft);
     void refresh(stream.id, until).then(async next => {
       if (closed) return;
       if (Date.now() >= until || next.id !== stream.id || next.slotId !== stream.slotId
@@ -60,7 +77,8 @@ export function watchStreamLease(stream: LibraryStream, refresh: Refresh,
       replace(next);
     }, () => {
       if (closed) return;
-      if (Date.now() + retry < until) soft = schedule(Date.now() + retry, renew);
+      const again = Date.now() + retry;
+      if (again < until) plan(again);
       retry = Math.min(5000, retry * 2);
     });
   }
@@ -68,9 +86,9 @@ export function watchStreamLease(stream: LibraryStream, refresh: Refresh,
     hard = schedule(deadline, stop);
     if (stream.renewable && deadline > Date.now()) {
       const lead = Math.min(30_000, Math.ceil((deadline - Date.now()) / 4));
-      soft = schedule(deadline - lead, renew);
+      plan(deadline - lead);
     }
   }
   arm();
-  return close;
+  return { check, close };
 }
