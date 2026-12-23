@@ -106,7 +106,8 @@ test('copies to existing users require server support and the authenticated serv
 
 test('new Emby users follow the Web template choices independently of existing-account copies', async () => {
   const owner = '1'.repeat(32), target = '2'.repeat(32);
-  const administrator = { Id: owner, Name: 'Owner', ServerId: 'server', Policy: { IsAdministrator: true, IsDisabled: false } };
+  const administrator = { Id: owner, Name: 'Owner', ServerId: 'server', Configuration: { EnableNextEpisodeAutoPlay: true },
+    Policy: { IsAdministrator: true, IsDisabled: false } };
   const local = ['userpolicy', 'userconfiguration'];
   for (const [Version, expected, reads] of [
     ['4.9.0.40', local, 0],
@@ -127,7 +128,9 @@ test('new Emby users follow the Web template choices independently of existing-a
     };
     const admin = embyAdmin(request, owner, 'server', 'en-US', 'https://fixture.invalid/emby/');
     const state = await admin.loadAdminState('user-template:' + target);
-    const field = state.schema.sections[0]!.fields.find(field => field.id === 'copyOptions');
+    const section = state.schema.sections.find(group => group.id === 'copy');
+    assert.ok(section);
+    const field = section.fields.find(field => field.id === 'copyOptions');
     assert.deepEqual(field?.options?.map(choice => choice.value), expected, Version);
     assert.equal(options, reads);
     await assert.rejects(admin.loadAdminState('user-copy:' + target), /forbidden/);
