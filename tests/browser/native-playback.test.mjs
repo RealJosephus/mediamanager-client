@@ -138,6 +138,25 @@ for (const engine of engines) {
       await page.evaluate(() => direct.video.play());
       await page.waitForFunction(time => direct.video.currentTime > time + 0.1, switched.time);
     }
+    await page.waitForFunction(() => direct.video.ended);
+    const replay = await page.evaluate(async () => {
+      const { video } = direct;
+      direct.setImmersive(true);
+      const presented = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error('Missing video frame after natural end')), 12000);
+        const observe = () => video.requestVideoFrameCallback((_, frame) => {
+          if (video.seeking || video.ended || frame.mediaTime === 0) { observe(); return; }
+          clearTimeout(timer);
+          resolve({ time: frame.mediaTime, duration: video.duration, width: frame.width, height: frame.height });
+        });
+        observe();
+      });
+      const [frame] = await Promise.all([presented, video.play()]);
+      direct.setImmersive(false);
+      return frame;
+    });
+    assert.ok(replay.time > 0 && replay.time < replay.duration);
+    assert.deepEqual([replay.width, replay.height], [128, 72]);
     const initial = await page.evaluate(() => {
       const { video } = direct;
       const result = { route: direct.route, width: video.videoWidth, height: video.videoHeight,

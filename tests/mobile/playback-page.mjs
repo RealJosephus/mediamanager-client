@@ -73,7 +73,7 @@ async function immersiveFrame(session, finishFirst) {
     const presented = await new Promise((resolve, reject) => {
       function observe() {
         callback = video.requestVideoFrameCallback((_, frame) => {
-          if (video.seeking || video.ended) { observe(); return; }
+          if (video.seeking || video.ended || (replay && frame.mediaTime === 0)) { observe(); return; }
           if (replay) replay.then(() => resolve(frame), reject);
           else resolve(frame);
         });
@@ -81,20 +81,21 @@ async function immersiveFrame(session, finishFirst) {
       function restart() {
         if (replay) return;
         if (callback !== undefined) video.cancelVideoFrameCallback(callback);
-        video.currentTime = 0;
+        // Use the same transport as the player. play() at the natural end
+        // rewinds the element. A simultaneous explicit seek can stall WebKit.
+        observe();
         replay = video.play();
         replay.catch(reject);
-        observe();
       }
       timer = setTimeout(() => reject(Error('No immersive frame at ' + video.currentTime
         + 's (readyState=' + video.readyState + ', paused=' + video.paused + ', ended=' + video.ended + ')')), 12000);
       video.addEventListener('ended', restart, { once: true, signal: listeners.signal });
       session.setImmersive(true);
-      if (video.ended || (video.duration > 0 && video.currentTime >= video.duration)) restart();
+      if (video.ended) restart();
       else observe();
     });
     if (finishFirst) {
-      if (!replay || !(presented.mediaTime >= 0 && presented.mediaTime < video.duration)) throw Error('Missing replay frame');
+      if (!replay || !(presented.mediaTime > 0 && presented.mediaTime < video.duration)) throw Error('Missing replay frame');
       result.replayed = { time: presented.mediaTime, duration: video.duration };
     }
     return presented;
