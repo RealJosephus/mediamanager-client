@@ -38,19 +38,20 @@ def window(settled_gallery=False):
     return list(hierarchy(settled_gallery).iter("node"))
 
 
-def focused():
-    nodes = window()
+def focused(snapshot=None):
+    nodes = window() if snapshot is None else snapshot.iter("node")
     labels = [node.get("content-desc") or node.get("text") or "" for node in nodes if node.get("focused") == "true"]
     return next((label for label in labels if label), "")
 
 
-def wait_focus(pattern):
+def wait_focus(pattern, *, keyboard_closed=False):
     finish = time.monotonic() + 40
     while time.monotonic() < finish:
-        value = focused()
-        if re.fullmatch(pattern, value):
+        snapshot = hierarchy()
+        value = focused(snapshot)
+        if re.fullmatch(pattern, value) and (not keyboard_closed or snapshot.get("keyboard") == "false"):
             return value
-    raise AssertionError(f"Expected focus on {pattern}, found {value}")
+    raise AssertionError(f"Expected focus on {pattern}, found {value}, keyboard={snapshot.get('keyboard')}")
 
 
 def remote(key):
@@ -725,12 +726,14 @@ def test_live_guide():
     wait_focus("Search · Subtitle track")
     adb("shell", "input", "text", "12")
     wait_input("Search · Subtitle track", "12")
+    # The TV keyboard covers the matching row and removes it from the
+    # accessibility tree. Submit the query before inspecting the results.
+    remote("ENTER")
+    wait_focus("Director 12", keyboard_closed=True)
     wait_button("Director 12")
     wait_button("Director 5", present=False)
     wait_button("Off", present=False)
     wait_button("Clear search")
-    remote("ENTER")
-    wait_focus("Director 12")
     remote("BACK")
     wait_focus("Audio and subtitles")
     remote("DPAD_CENTER")
