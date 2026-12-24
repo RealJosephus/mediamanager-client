@@ -162,7 +162,10 @@ async fn renew_headset_stream(
         return Err("Invalid headset renewal".into());
     }
     let url = network::media_url(&url)?;
-    let subtitle = subtitle_url.as_deref().map(network::media_url).transpose()?;
+    let subtitle = subtitle_url
+        .as_deref()
+        .map(network::media_url)
+        .transpose()?;
     call(
         webview,
         "renewHeadsetStream",
