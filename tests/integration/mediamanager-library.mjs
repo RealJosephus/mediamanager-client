@@ -26,7 +26,7 @@ import { verifyShelfEditing } from './books.mjs';
 import { verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
 import { verifyLyricGrant, verifyLyrics } from './lyrics.mjs';
 import { verifyArtwork } from './artwork.mjs';
-import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources } from './server-admin.mjs';
+import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources, verifyNetworkSettings } from './server-admin.mjs';
 import { guideAccount } from './guide-account.mjs';
 import { tunerDiscovery } from './tuner-discovery.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
@@ -747,6 +747,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     await t.test('discover a tuner by UDP, review its settings and add it only once', async () => {
       await tuners.verify(reopenedAdmin, () => readConfiguration('/LiveTv'));
     });
+    await t.test('edit ordered network rules through the native configuration and restore the original settings', () =>
+      verifyNetworkSettings(reopenedAdmin, () => readConfiguration('/network'), original => provision('/System/Configuration/network', original)));
     await t.test('replace and clear the certificate password without returning it to the settings view', async () => {
       const original = await readConfiguration('/network');
       assert.equal(original.CertificatePassword, '');
@@ -1143,6 +1145,12 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         const index = await owner.loadAdminState();
         assert.ok(index.pages.some(page => page.value === 'codec:V-E-libx264'));
         assert.ok(index.pages.some(page => page.value === 'tone-mapping'));
+        const networkPath = '/emby/System/Configuration';
+        await verifyNetworkSettings(owner, async () => {
+          const response = await fetch(address + networkPath, { headers });
+          assert.equal(response.status, 200);
+          return response.json();
+        }, original => provision(networkPath, original), 'emby');
         await verifyEmbyEncoding(owner, async () => {
           const response = await fetch(address + '/emby/System/Configuration/encoding', { headers });
           assert.equal(response.status, 200);

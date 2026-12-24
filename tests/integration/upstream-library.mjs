@@ -27,7 +27,7 @@ import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
 import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
 import { subtitleSample, verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
 import { verifyLyrics } from './lyrics.mjs';
-import { verifyAccountOperations, verifyBranding, verifyLiveSources } from './server-admin.mjs';
+import { verifyAccountOperations, verifyBranding, verifyLiveSources, verifyNetworkSettings } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 
@@ -357,6 +357,10 @@ test('upstream source plays real media and persists per-account sessions', { tim
       assert.ok(editor.Cultures.some(row => row.TwoLetterISOLanguageName === 'en'));
       assert.ok(editor.Countries.some(row => row.TwoLetterISORegionName === 'US'));
       assert.ok(editor.ExternalIdInfos.some(row => row.Key.toLowerCase() === 'imdb'));
+    });
+    await child.test('save network rules through the native settings page and restore the original document', () => {
+      const path = kind === 'emby' ? 'System/Configuration' : 'System/Configuration/network';
+      return verifyNetworkSettings(account, async () => (await admin(path)).json(), original => admin(path, 'POST', original), kind);
     });
     await child.test('edit multiline branding and restore the original settings', () =>
       verifyBranding(account, async () => (await admin('System/Configuration/branding')).json(),

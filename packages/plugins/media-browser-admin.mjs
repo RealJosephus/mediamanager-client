@@ -6,6 +6,7 @@ import { adminGuid, configurationPath } from './media-browser-controls.mjs';
 import { readConfiguration, writeConfiguration } from './media-browser-configuration.mjs';
 import { accountAdmin } from './media-browser-accounts.mjs';
 import { policyInput, policyRecords } from './media-browser-policy.mjs';
+import { networkInput, networkRecords } from './media-browser-network.mjs';
 import { splashscreenAdmin } from './media-browser-branding.mjs';
 import { connectedClients } from './media-browser-clients.mjs';
 import { accessKeys } from './media-browser-keys.mjs';
@@ -24,6 +25,13 @@ import { backupAdmin } from './media-browser-backups.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} AdminState */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} AdminField */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} AdminSection */
+/** @typedef {Record<string, unknown>} Settings */
+/** @typedef {{
+ * keys: ReadonlySet<string>,
+ * read(document: Settings): Settings,
+ * fields(fields: AdminField[], tr: Translate): AdminField[],
+ * merge(document: Settings, settings: Settings, changed: readonly string[]): Settings
+ * }} InlineNetwork */
 /** @typedef {import('./media-browser-packages.mjs').PackageConfiguration} PackageConfiguration */
 /** @typedef {Map<string, Pick<AdminField, 'kind' | 'options' | 'description' | 'statusKey'>>} PolicyControls */
 /** @typedef {{
@@ -163,7 +171,7 @@ function settingsSection(name, record, prefix, values, page, tr, controls, polic
     const labelKey = page || prefix ? 'server:setting_' + key : undefined;
     if (key.startsWith(clearPrefix)) throw new Error('response');
     const control = controls?.get(key);
-    const preference = policy && policyInput(id, value, label, tr, policy);
+    const preference = page === 'network' ? networkInput(id, value, label, tr) : policy && policyInput(id, value, label, tr, policy);
     if (preference) {
       fields.push(preference.field);
       values[id] = preference.value;
@@ -239,7 +247,7 @@ function settingValue(field, value, before, settings) {
   if (field.kind === 'directory-picker' && typeof value === 'string') return value;
   if (field.kind === 'select' && field.options?.some(option => option.value === value)
     || field.kind === 'switch' && typeof value === 'boolean'
-    || field.kind === 'number' && typeof value === 'number' && !fieldValueIssue(field, value)
+    || field.kind === 'number' && typeof value === 'number' && (field.step !== 1 || Number.isInteger(value)) && !fieldValueIssue(field, value)
     || (field.kind === 'text' || field.kind === 'secret') && typeof value === 'string') return value;
   throw new Error('invalid-setting');
 }
@@ -309,7 +317,7 @@ function taskLabel(key) {
  * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, copyAccounts?: boolean | (() => Promise<boolean>), reviewConfiguration?: ReviewConfiguration,
  *   accountTemplate?: import('./account-copy.mjs').AccountTemplate, splashscreen?: boolean | { exposesLocation(version: unknown): boolean },
  *   policy?: Pick<import('./media-browser-policy.mjs').PolicyOptions, 'unrated' | 'dayGroups'>,
- *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor,
+ *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor, allowPublishedEquals?: boolean, inlineNetwork?: InlineNetwork,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, labels?: Record<string, readonly string[]>,
  *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>, sidecarsOnly?: boolean, selfPolicy?: boolean }
  *   & Parameters<typeof backupAdmin>[2] & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
@@ -417,6 +425,9 @@ export function adminOperations(request, root, options = {}) {
     return request(resource, { method: 'POST', body: writeConfiguration(resource, body), timeoutMs });
   }
 
+  /** @param {string} page */
+  const settingsPath = page => configurationPath(page === 'network' && options.inlineNetwork ? 'server' : page);
+
   /** @param {string} page @param {'form'} [presentation] @param {ConfigurationReview} [review]
    * @param {PackageConfiguration} [selected] @returns {Promise<AdminState>} */
   async function loadPage(page, presentation, review, selected) {
@@ -509,7 +520,16 @@ export function adminOperations(request, root, options = {}) {
     let pages;
     if (configuration) {
       if (page === 'Branding' && branding) review ??= await options.reviewConfiguration?.(configurationPath(page));
-      record = review ? { ...settingsRecord(review.document) } : settingsRecord(await get(configurationPath(page)));
+      record = review ? { ...settingsRecord(review.document) } : settingsRecord(await get(settingsPath(page)));
+      if (page === 'network' && options.inlineNetwork) {
+        const document = record;
+        record = options.inlineNetwork.read(document);
+        const section = settingsSection(configuration.label, record, '', values, page, tr);
+        const fields = options.inlineNetwork.fields(section.fields, tr);
+        return { schema: { version: 1, sections: [{ ...section, titleKey: configuration.labelKey, fields }] }, values,
+          editableFields: fields.filter(field => field.kind !== 'status-card').map(field => field.id),
+          baselineSnapshot: { page, record, document } };
+      }
       // The native serializer omits null text. Leave absent fields undefined so
       // unrelated edits do not turn an omitted setting into an empty string.
       if (page === 'Branding') {
@@ -540,7 +560,11 @@ export function adminOperations(request, root, options = {}) {
           values[key] = value;
         }
         sections.push({ id: 'settings', title, titleKey, fields });
-      } else sections.push({ ...settingsSection(title, record, '', values, page, tr), titleKey });
+      } else {
+        const visible = page === 'server' && options.inlineNetwork
+          ? Object.fromEntries(Object.entries(record).filter(([key]) => !options.inlineNetwork?.keys.has(key))) : record;
+        sections.push({ ...settingsSection(title, visible, '', values, page, tr), titleKey });
+      }
     } else if (page.startsWith('user:') && adminGuid.test(page.slice(5))) {
       const editor = await options.accountEditor?.read(page.slice(5), tr, review?.document);
       record = editor ? editor.record : review ? review.document : await get('Users/' + page.slice(5));
@@ -636,7 +660,7 @@ export function adminOperations(request, root, options = {}) {
     if (metadata.owns(page)) return metadata.save(page, baseline, changes);
     const original = settingsRecord(baseline.record);
     const [type, id] = page.split(':');
-    const resource = configurationPages.has(page) ? configurationPath(page)
+    const resource = configurationPages.has(page) ? settingsPath(page)
       : id && adminGuid.test(id) && type === 'user' ? 'Users/' + id
       : id && adminGuid.test(id) && (type === 'plugin' || type === 'html') ? 'Plugins/' + id + '/Configuration' : undefined;
     const selected = id && resource && (type === 'plugin' || type === 'html')
@@ -694,14 +718,22 @@ export function adminOperations(request, root, options = {}) {
         target[key] = '';
       } else {
         if (field.kind === 'secret' && slot(page) && (changes[id] === '' || Object.hasOwn(changes, clearPrefix + id))) throw new Error('invalid-setting');
-        target[key] = settingValue(field, changes[field.id], before[key], selected?.settings);
+        target[key] = page === 'network' && field.kind === 'record-list'
+          ? networkRecords(field, changes[field.id], before[key], options.allowPublishedEquals)
+          : settingValue(field, changes[field.id], before[key], selected?.settings);
       }
     }
     if (user) await (review?.write ?? request)('Users/' + id + '/' + part, { method: 'POST', body: JSON.stringify(target) });
     else if (libraries.owns(page)) await libraries.save(baseline, latest.baselineSnapshot, target, changes, review);
     else if (page.startsWith('plugin:') || page.startsWith('html:')) await savePlugin(target);
-    else if (review) await review.commit(target);
-    else await post(configurationPath(page), target);
+    else {
+      const document = page === 'network' && options.inlineNetwork
+        ? options.inlineNetwork.merge(settingsRecord(latest.baselineSnapshot.document), target,
+          keys.map(key => key.startsWith(clearPrefix) ? key.slice(clearPrefix.length) : key))
+        : target;
+      if (review) await review.commit(document);
+      else await post(settingsPath(page), document);
+    }
     return loadPage(page, presentation);
   }
 

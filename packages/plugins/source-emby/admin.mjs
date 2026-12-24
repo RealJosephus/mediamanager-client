@@ -7,6 +7,7 @@ import { localize } from '../localize.mjs';
 import { atLeast } from '../presentation.mjs';
 import { adminOperations, settingsPages } from '../media-browser-admin.mjs';
 import adminLabels from './admin-labels.mjs';
+import { inlineNetwork } from './network-admin.mjs';
 import { applyEdits, display, needsPremiere, record, rows, translateEditor } from './generic-edit.mjs';
 /** @typedef {import('./generic-edit.mjs').EditForm} EditForm */
 /** @typedef {import('./generic-edit.mjs').WireObject} WireObject */
@@ -105,7 +106,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     if (!record(info) || info.Id !== serverId) throw new Error('unauthorized');
     return info.Version;
   }
-  const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, storageInfo: false,
+  const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, storageInfo: false, inlineNetwork, labels: adminLabels,
     policy: { dayGroups: false, unrated: ['Book', 'Game', 'ChannelContent', 'LiveTvChannel', 'Movie', 'Music', 'Trailer', 'Series'] },
     linePages: true, queryLogs: true, wakeTrigger: true, backups: 'none', postDeletes: true, initialPassword: false,
     listingCatalog: true, mapChannels: false, metadataFormat: 'linked', tunerDefaults: true, legacyDiscovery: true,

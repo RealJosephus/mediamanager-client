@@ -28,7 +28,7 @@ test('shared administrator translations preserve placeholders, user data and ser
     const code = await readFile(new URL('../../packages/plugins/media-browser-' + module + '.mjs', import.meta.url), 'utf8');
     for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(accessLabels[match[1]!] ?? dictionary[match[1]!], match[1]);
   }
-  for (const module of ['accounts', 'admin', 'backups', 'clients', 'keys', 'libraries', 'lineups', 'live', 'logs', 'mappings', 'packages', 'policy', 'schedules', 'system']) {
+  for (const module of ['accounts', 'admin', 'backups', 'clients', 'keys', 'libraries', 'lineups', 'live', 'logs', 'mappings', 'network', 'packages', 'policy', 'schedules', 'system']) {
     const code = await readFile(new URL('../../packages/plugins/media-browser-' + module + '.mjs', import.meta.url), 'utf8');
     for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(dictionary[match[1]!], module + ' ' + match[1]);
     if (['system', 'packages', 'policy', 'schedules'].includes(module)) for (const map of code.matchAll(/new Map\(\[([\s\S]*?)\]\)/g)) {
@@ -56,7 +56,7 @@ test('shared administrator translations preserve placeholders, user data and ser
       for (const match of map[1]!.matchAll(/\['[\w-]+', '([^']+)'\]/g)) assert.ok(manager[match[1]!], match[1]);
     }
   }
-  for (const module of ['admin', 'generic-edit']) {
+  for (const module of ['admin', 'generic-edit', 'network-admin']) {
     const code = await readFile(new URL('../../packages/plugins/source-emby/' + module + '.mjs', import.meta.url), 'utf8');
     for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(Object.hasOwn(embyLabels, match[1]!), match[1]);
   }

@@ -6,6 +6,47 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, isInputField, isUiFieldVisible, validImageAttachment, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { artworkSamples, assertArtwork } from './artwork.mjs';
 
+export async function verifyNetworkSettings(owner, read, restore, kind = 'mediamanager') {
+  const original = await read();
+  const view = await owner.loadAdminState('network');
+  assert.ok(validateUiSchema(view.schema).valid);
+  const fields = view.schema.sections.flatMap(section => section.fields);
+  assert.equal(fields.find(field => field.id === 'InternalHttpPort').kind, 'number');
+  assert.equal(view.values.InternalHttpPort, kind === 'emby' ? original.HttpServerPortNumber : original.InternalHttpPort);
+  assert.equal(view.values.CertificatePassword, '');
+  const keys = ['LocalNetworkSubnets', 'RemoteIPFilter', 'LocalNetworkAddresses'];
+  if (kind === 'emby') {
+    assert.equal(fields.find(field => field.id === 'HttpsMode').kind, 'select');
+    assert.ok(!view.editableFields.includes('ServerName'));
+  } else keys.push('KnownProxies', 'VirtualInterfaceNames', 'PublishedServerUriBySubnet');
+  for (const key of keys) {
+    assert.equal(fields.find(field => field.id === key).kind, 'record-list', key);
+    assert.ok(view.editableFields.includes(key));
+  }
+  const expected = kind === 'emby'
+    ? { LocalNetworkSubnets: ['127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '192.0.2.0/24'] }
+    : { VirtualInterfaceNames: [...original.VirtualInterfaceNames, 'test-interface-*'],
+      PublishedServerUriBySubnet: ['192.0.2.0/24=https://library.example/test', '198.51.100.0/24=proxy.example:8096'] };
+  const changes = Object.fromEntries(Object.entries(expected).map(([key, entries]) => [key, entries.map(entry => {
+    if (key !== 'PublishedServerUriBySubnet') return { entry };
+    const [scope, address] = entry.split('=');
+    return { scope, address };
+  })]));
+  try {
+    const saved = await owner.saveAdminState(changes, view.baselineSnapshot);
+    const current = await read();
+    for (const [key, expectedValues] of Object.entries(expected)) {
+      assert.deepEqual(current[key], expectedValues, key);
+      assert.deepEqual(saved.values[key], changes[key], key);
+    }
+    assert.equal(current.ServerName, original.ServerName);
+    assert.equal(current.PublicHttpsPort, original.PublicHttpsPort);
+    assert.deepEqual(current.RemoteIPFilter, original.RemoteIPFilter);
+  } finally { await restore(original); }
+  const restored = await read();
+  for (const key of Object.keys(expected)) assert.deepEqual(restored[key], original[key], key);
+}
+
 export async function verifyBranding(owner, read, restore, kind = 'mediamanager', version = '') {
   const original = await read();
   const text = { LoginDisclaimer: 'Welcome\nPrivate library', CustomCss: 'body {\n  color: #333;\n}' };

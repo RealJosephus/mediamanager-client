@@ -1327,6 +1327,142 @@ test('storage exposes only approved proxy addresses and verifies the checked and
   await assert.rejects(session.loadAdminState(), /response/);
 });
 
+test('network rows preserve ordered subnets, interface names, published hosts and independent concurrent edits', async () => {
+  const config = {
+    InternalHttpPort: 0, InternalHttpsPort: 8920, PublicHttpPort: 80, PublicHttpsPort: 443, CertificatePassword: 'server-only',
+    LocalNetworkSubnets: ['192.0.2.0/24', '!192.0.2.3'], LocalNetworkAddresses: ['Ethernet 2'], KnownProxies: ['proxy.local'],
+    RemoteIPFilter: [] as string[], VirtualInterfaceNames: ['veth*'], PublishedServerUriBySubnet: ['https://legacy.example/base'],
+    FutureOption: { flag: true },
+  };
+  let writes = 0;
+  const session = adminOperations(async (path, init) => {
+    assert.equal(path, 'System/Configuration/network');
+    if (init?.method === 'POST') {
+      writes++;
+      Object.assign(config, JSON.parse(String(init.body)));
+    }
+    return Response.json(config);
+  }, address, { allowPublishedEquals: true });
+  const view = await session.loadAdminState('network', undefined, 'de-DE');
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.doesNotMatch(JSON.stringify(view), /server-only/);
+  const fields = view.schema.sections.flatMap(section => section.fields);
+  assert.equal(fields.filter(field => field.kind === 'record-list').length, 6);
+  assert.equal(fields.find(field => field.id === 'RemoteIPFilter')?.columns?.[0]?.label, 'IP-Adresse oder Subnetz');
+  assert.deepEqual(view.values.PublishedServerUriBySubnet, [{ scope: 'all', address: 'https://legacy.example/base' }]);
+  const rows = (...entries: string[]) => entries.map(entry => ({ entry }));
+  assert.deepEqual(view.values.LocalNetworkSubnets, rows(...config.LocalNetworkSubnets));
+  const save = (changes: Record<string, unknown>) => session.saveAdminState(changes, view.baselineSnapshot);
+  for (const changes of [
+    { LocalNetworkSubnets: rows('10.0.0.1/33') }, { LocalNetworkSubnets: rows('!::1/129') },
+    { LocalNetworkSubnets: rows('192.0.2.0/24\n0.0.0.0/0') }, { RemoteIPFilter: rows('999.0.0.1') },
+    { RemoteIPFilter: rows('!192.0.2.1') }, { RemoteIPFilter: rows('::ffff:192.0.2.1/64') },
+    { LocalNetworkAddresses: rows('bad/24') }, { KnownProxies: rows('https://proxy.local') }, { KnownProxies: rows('x:99999') },
+    { RemoteIPFilter: [{ entry: '127.0.0.1', other: 'extra' }] }, { VirtualInterfaceNames: rows('*') },
+    { PublicHttpsPort: 65536 }, { InternalHttpPort: -1 }, { InternalHttpsPort: 1.5 }, { PublicHttpPort: '80' }, { PublicHttpPort: 80.000000001 },
+    ...[
+      [{ scope: 'all', address: 'a' }, { scope: 'internal', address: 'b' }],
+      [{ scope: 'external', address: 'a' }, { scope: 'EXTERNAL', address: 'b' }],
+      [{ scope: '10.0.0.0/33', address: 'b' }], [{ scope: 'internal', address: 'https://user:pw@server.example' }],
+      [{ scope: 'all', address: 'file:///local' }], [{ scope: 'all', address: 'https:///bad' }],
+      [{ scope: 'all=x', address: 'server.example' }], [{ scope: 'all', address: '' }],
+    ].map(PublishedServerUriBySubnet => ({ PublishedServerUriBySubnet })),
+  ]) await assert.rejects(save(changes), /invalid-setting/);
+  assert.equal(writes, 0);
+  config.FutureOption.flag = false;
+  config.CertificatePassword = 'new-server-only';
+  const changed = await save({
+    PublicHttpsPort: 65535, LocalNetworkSubnets: rows(' !192.0.2.3 ', '192.0.2.0/24', 'fd00::/8'),
+    KnownProxies: rows('proxy.example:8443', '[2001:db8::1]', '192.0.2.17/32'), RemoteIPFilter: rows('::ffff:192.0.2.1/120'),
+    VirtualInterfaceNames: rows('veth*', 'net dev'), LocalNetworkAddresses: rows('Réseau 2', 'fe80::1%eth0'),
+    PublishedServerUriBySubnet: [{ scope: 'Ethernet 2', address: 'https://proxy.example/a?b=c' },
+      { scope: 'external', address: '[2001:db8::2]:8920' }, { scope: '192.0.2.0/24', address: '192.0.2.1' }],
+  });
+  assert.deepEqual(config.PublishedServerUriBySubnet, ['Ethernet 2=https://proxy.example/a?b=c', 'external=[2001:db8::2]:8920', '192.0.2.0/24=192.0.2.1']);
+  assert.deepEqual(config.LocalNetworkSubnets, ['!192.0.2.3', '192.0.2.0/24', 'fd00::/8']);
+  assert.deepEqual(config.LocalNetworkAddresses, ['Réseau 2', 'fe80::1%eth0']);
+  assert.deepEqual(config.KnownProxies, ['proxy.example:8443', '[2001:db8::1]', '192.0.2.17/32']);
+  assert.deepEqual(config.RemoteIPFilter, ['::ffff:192.0.2.1/120']);
+  assert.equal(config.PublicHttpsPort, 65535);
+  assert.equal(config.FutureOption.flag, false);
+  assert.equal(config.CertificatePassword, 'new-server-only');
+  assert.doesNotMatch(JSON.stringify(changed), /server-only/);
+  config.LocalNetworkAddresses = ['other'];
+  await assert.rejects(session.saveAdminState({ LocalNetworkAddresses: [] }, changed.baselineSnapshot), /configuration-changed/);
+  await session.saveAdminState({ KnownProxies: [], PublishedServerUriBySubnet: [] }, changed.baselineSnapshot);
+  assert.deepEqual(config.KnownProxies, []);
+  assert.deepEqual(config.PublishedServerUriBySubnet, []);
+  assert.equal(writes, 2);
+});
+
+test('published URL parsing keeps older data intact and refuses a new separator on servers that split every equals sign', async () => {
+  const config = { PublishedServerUriBySubnet: ['internal=https://server.example/a?b=c'], EnableHttps: false };
+  const session = adminOperations(async (path, init) => {
+    if (init?.method === 'POST') Object.assign(config, JSON.parse(String(init.body)));
+    return Response.json(config);
+  }, address);
+  const view = await session.loadAdminState('network');
+  assert.deepEqual(view.values.PublishedServerUriBySubnet, [{ scope: 'internal', address: 'https://server.example/a?b=c' }]);
+  await assert.rejects(session.saveAdminState({ PublishedServerUriBySubnet: [{ scope: 'all', address: 'https://new.example/?a=b' }] },
+    view.baselineSnapshot), /invalid-setting/);
+  await session.saveAdminState({ EnableHttps: true }, view.baselineSnapshot);
+  assert.equal(config.PublishedServerUriBySubnet[0], 'internal=https://server.example/a?b=c');
+  const other = await session.loadAdminState('server');
+  assert.equal(other.schema.sections[0]?.fields[0]?.kind, 'rule-io');
+});
+
+test('Emby projects network settings from the full server document without disclosing or overwriting other settings', async () => {
+  const stored = { ServerName: 'Private server', HttpServerPortNumber: 8096, HttpsPortNumber: 8920, PublicPort: 80, PublicHttpsPort: 443,
+    EnableHttps: true, RequireHttps: false, IsBehindProxy: true, RemoteIPFilter: ['192.0.2.1'], CertificatePassword: 'stored-password',
+    SimultaneousStreamLimit: '2', Other: { Private: true } };
+  let writes = 0;
+  const session = embyAdmin(async (path, init) => {
+    if (path === 'Users/' + id) return Response.json({ Id: id, ServerId: 'server', Policy: { IsAdministrator: true } });
+    assert.equal(path, 'System/Configuration');
+    if (init?.method === 'POST') {
+      writes++;
+      Object.assign(stored, JSON.parse(String(init.body)));
+    }
+    return Response.json(stored);
+  }, id, 'server', 'en-US', address + '/emby/');
+  const general = await session.loadAdminState('server');
+  assert.equal(general.values.HttpServerPortNumber, undefined);
+  await assert.rejects(session.saveAdminState({ HttpServerPortNumber: 8080 }, general.baselineSnapshot), /forbidden/);
+  const view = await session.loadAdminState('network');
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.doesNotMatch(JSON.stringify(view), /Private|stored-password/);
+  assert.equal(view.values.InternalHttpPort, 8096);
+  assert.equal(view.values.PublicHttpPort, 80);
+  assert.equal(view.values.HttpsMode, 'proxy');
+  assert.equal(view.values.SimultaneousStreamLimit, 2);
+  assert.deepEqual(view.values.RemoteIPFilter, [{ entry: '192.0.2.1' }]);
+  await assert.rejects(session.saveAdminState({ ServerName: 'other' }, view.baselineSnapshot), /forbidden/);
+  await assert.rejects(session.saveAdminState({ InternalHttpPort: 0 }, view.baselineSnapshot), /invalid-setting/);
+  await assert.rejects(session.saveAdminState({ HttpsMode: 'other' }, view.baselineSnapshot), /invalid-setting/);
+  stored.ServerName = 'Concurrent change';
+  stored.Other.Private = false;
+  stored.HttpServerPortNumber++;
+  await assert.rejects(session.saveAdminState({ InternalHttpPort: 8080 }, view.baselineSnapshot), /configuration-changed/);
+  let latest = await session.saveAdminState({ PublicHttpPort: 8080, SimultaneousStreamLimit: 3, RemoteIPFilter: [] }, view.baselineSnapshot);
+  assert.equal(stored.PublicPort, 8080);
+  assert.equal(stored.HttpServerPortNumber, 8097);
+  assert.equal(stored.SimultaneousStreamLimit, '3');
+  assert.deepEqual(stored.RemoteIPFilter, []);
+  assert.equal(stored.CertificatePassword, 'stored-password');
+  for (const [mode, enabled, required, proxy] of [['required', true, true, false], ['disabled', false, false, false],
+    ['enabled', true, false, false], ['proxy', true, false, true]] as const) {
+    latest = await session.saveAdminState({ HttpsMode: mode }, latest.baselineSnapshot);
+    assert.equal(latest.values.HttpsMode, mode);
+    assert.deepEqual([stored.EnableHttps, stored.RequireHttps, stored.IsBehindProxy], [enabled, required, proxy]);
+  }
+  await session.saveAdminState({ 'clearSecret:CertificatePassword': true }, latest.baselineSnapshot);
+  assert.equal(stored.CertificatePassword, null);
+  assert.equal(stored.ServerName, 'Concurrent change');
+  assert.equal(stored.Other.Private, false);
+  for (const omitted of ['InternalHttpPort', 'HttpsMode', 'WanDdns', 'CertificatePath', 'LocalNetworkSubnets']) assert.ok(!Object.hasOwn(stored, omitted));
+  assert.equal(writes, 6);
+});
+
 test('network passwords and plugin API keys stay write-only and reject conflicting or stale changes', async () => {
   for (const [page, key, path] of [['network', 'CertificatePassword', 'System/Configuration/network'],
     ['plugin:' + id, 'ApiKey', 'Plugins/' + id + '/Configuration']] as const) {
