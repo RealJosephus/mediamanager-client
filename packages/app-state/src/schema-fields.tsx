@@ -154,6 +154,11 @@ function Records({ controls: { Group, Input, Button, Choices, Notice }, field, v
       {columns.map(column => {
         const name = schemaText(schema, column.labelKey, column.label, locale);
         const cell = row[column.id]!;
+        if (column.readOnly) {
+          const option = column.options?.find(choice => choice.value === cell);
+          const text = option ? schemaText(schema, option.labelKey, option.label, locale) : cell;
+          return <Notice key={column.id} label={name} text={text} />;
+        }
         return column.options ? <Choices key={column.id} label={name} disabled={disabled} selected={[cell]}
           choices={column.options.map(option => ({ ...option, label: schemaText(schema, option.labelKey, option.label, locale) }))}
           choose={next => change(column.id, next)} /> :
@@ -164,17 +169,17 @@ function Records({ controls: { Group, Input, Button, Choices, Notice }, field, v
         <Button label={t('library:moveUp')} disabled={disabled || index <= 0} press={() => move(index - 1)} />
         <Button label={t('library:moveDown')} disabled={disabled || index === rows.length - 1} press={() => move(index + 1)} />
       </>}
-      <Button label={t('fields:removeEntry', { key: String(index + 1) })} disabled={disabled} press={() => {
+      {!field.fixedRows && <Button label={t('fields:removeEntry', { key: String(index + 1) })} disabled={disabled} press={() => {
         set(rows.filter((_, i) => i !== index));
         select(Math.max(0, Math.min(index, rows.length - 2)));
-      }} />
+      }} />}
     </>}
-    <Button label={t('fields:addEntry') + ' · ' + label} disabled={disabled} press={() => {
+    {!field.fixedRows && <Button label={t('fields:addEntry') + ' · ' + label} disabled={disabled} press={() => {
       const blank = Object.fromEntries(columns.map(column => [column.id, column.options?.find(option => !option.disabled)?.value ?? '']));
       if (field.recordKey) blank[field.recordKey] = '';
       set([...rows, blank]);
       select(rows.length);
-    }} />
+    }} />}
   </Group>;
 }
 

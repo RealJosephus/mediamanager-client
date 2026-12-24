@@ -123,7 +123,7 @@ export function httpOrigins(value: string) {
 
 export function fieldValueIssue(field: UiSchemaField, value: unknown): FieldValueIssue | undefined {
   if (!isInputField(field)) return;
-  if (value === undefined) return field.required ? 'required' : undefined;
+  if (value === undefined) return field.required || field.fixedRows ? 'required' : undefined;
   if (value === '' && ['text', 'secret', 'number', 'directory-picker', 'rule-io'].includes(field.kind))
     return field.required ? 'required' : undefined;
   const allowed = (item: string) => field.options?.some(option => option.value === item && !option.disabled);
@@ -160,6 +160,16 @@ export function fieldValueIssue(field: UiSchemaField, value: unknown): FieldValu
       break;
     case 'record-list': {
       if (!isRecordList(value, field.columns, field.recordKey)) return 'invalidRecords';
+      if (field.fixedRows) {
+        const key = field.recordKey, original = field.defaultValue;
+        if (!key || !isRecordList(original, field.columns, key) || value.length !== original.length) return 'invalidRecords';
+        const identities = new Map(original.map(row => [row[key], row]));
+        const fixed = field.columns!.filter(column => column.readOnly);
+        for (const row of value) {
+          const previous = identities.get(row[key]);
+          if (!row[key] || !previous || fixed.some(column => previous[column.id] !== row[column.id])) return 'invalidRecords';
+        }
+      }
       if (field.required && !value.length) return 'emptyTable';
       for (const row of value) for (const column of field.columns!) {
         const cell = row[column.id]!;

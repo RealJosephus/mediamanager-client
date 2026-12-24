@@ -1584,6 +1584,8 @@ export interface UiRecordColumn {
   id: string;
   label: string;
   labelKey?: string;
+  /** Fixed lists can reserve cells whose values belong to the source. */
+  readOnly?: boolean;
   required?: boolean;
   options?: readonly UiSchemaOption[];
 }
@@ -1611,6 +1613,8 @@ export interface UiSchemaField {
   /** Optional non-display row identity. The source supplies a unique opaque
    * token per existing record. New rows carry an empty string. */
   recordKey?: string;
+  /** Keep exactly the row identities in defaultValue, while allowing reordering. */
+  fixedRows?: boolean;
   confirmMessage?: string;
   confirmMessageKey?: string;
   /** After confirmation the action receives an image data URI or a file
@@ -1795,6 +1799,10 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
           errors.push(`Field ${String(field.id)} has invalid translation parameters.`);
         }
         if (field.kind === 'record-list') {
+          if (field.fixedRows !== undefined && (typeof field.fixedRows !== 'boolean'
+            || field.fixedRows && (!field.recordKey || !Array.isArray(field.defaultValue)))) {
+            errors.push('Invalid fixed records for ' + String(field.id) + '.');
+          }
           if (!Array.isArray(field.columns) || !field.columns.length || field.options !== undefined) {
             errors.push(`Field ${String(field.id)} requires non-empty columns and per-column options.`);
           } else {
@@ -1809,6 +1817,7 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
               if (!isPlainRecord(column) || typeof column.id !== 'string' || !column.id.trim() || ids.has(column.id)
                 || typeof column.label !== 'string' || !column.label.trim()
                 || column.labelKey !== undefined && (typeof column.labelKey !== 'string' || !column.labelKey.trim())
+                || column.readOnly !== undefined && (typeof column.readOnly !== 'boolean' || column.readOnly && !field.fixedRows)
                 || column.required !== undefined && typeof column.required !== 'boolean') {
                 errors.push(`Field ${String(field.id)} contains an invalid or duplicate column.`);
                 continue;
@@ -1822,7 +1831,9 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
               }
             }
           }
-        } else if (field.columns !== undefined || field.recordKey !== undefined) errors.push('Unexpected columns for ' + String(field.id) + '.');
+        } else if (field.columns !== undefined || field.recordKey !== undefined || field.fixedRows !== undefined) {
+          errors.push('Unexpected columns for ' + String(field.id) + '.');
+        }
         if (field.kind === 'select' || field.kind === 'multiselect' || field.options !== undefined) {
           validateOptions(field, errors);
         }

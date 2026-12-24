@@ -31,6 +31,14 @@ test('keyed records cannot transfer drafts after another editor replaces a row a
   ] }] };
   const draft = { access: [{ row: 'one', day: 'Tuesday' }] };
   assert.deepEqual(refreshDraft(before, draft, before).values, draft);
+  const fixed = (readOnly: boolean): SourceAdminState => ({ ...before,
+    schema: { version: 1, sections: [{ id: 'policy', title: 'Rules', fields: [
+      { id: 'access', kind: 'record-list', recordKey: 'row', label: 'Access', fixedRows: true,
+        defaultValue: before.values.access, columns: [{ id: 'day', label: 'Day', readOnly }] },
+    ] }] } });
+  assert.deepEqual(refreshDraft(before, draft, fixed(false)).locked, ['access']);
+  assert.deepEqual(refreshDraft(fixed(false), draft, fixed(true)).locked, ['access']);
+  assert.deepEqual(refreshDraft(fixed(false), draft, fixed(false)).values, draft);
   for (const row of [{ row: 'one', day: 'Friday' }, { row: 'two', day: 'Monday' }]) {
     const values = { access: [row] };
     assert.deepEqual(refreshDraft(before, draft, { ...before, values }), { values, pending: [], locked: ['access'] });

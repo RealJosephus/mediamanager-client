@@ -61,6 +61,28 @@ test('ordered records preserve duplicates and validate every text cell and decla
   }
 });
 
+test('fixed records allow reordering and edits while binding each read-only cell to its original identity', () => {
+  const rows = [{ row: 'a', name: 'North', mode: 'auto' }, { row: 'b', name: 'South', mode: 'manual' }];
+  const columns = [{ id: 'name', label: 'Name', readOnly: true }, { id: 'mode', label: 'Mode',
+    options: [{ value: 'auto', label: 'Automatic' }, { value: 'manual', label: 'Manual' }] }];
+  const field = { id: 'units', kind: 'record-list' as const, label: 'Units', columns, defaultValue: rows, recordKey: 'row', fixedRows: true };
+  const schema = { version: 1 as const, sections: [{ id: 'main', title: 'Main', fields: [field] }] };
+  assert.ok(validateUiSchema(schema).valid);
+  const edited = [{ ...rows[1], mode: 'auto' }, rows[0]];
+  assert.equal(fieldValueIssue(field, edited), undefined);
+  assert.deepEqual(restoreSchemaValues(schema, { units: edited }), { units: edited });
+  assert.equal(fieldValueIssue(field, [{ ...rows[0], mode: 'custom' }, rows[1]]), 'select');
+  for (const invalid of [[], rows.slice(0, 1), [rows[0], rows[0]], [...rows, { ...rows[0], row: 'c' }],
+    [{ ...rows[1], row: '' }, rows[0]], [{ ...rows[0], name: 'South' }, rows[1]], [{ ...rows[0], row: 'c' }, rows[1]]]) {
+    assert.equal(fieldValueIssue(field, invalid), 'invalidRecords');
+    assert.deepEqual(restoreSchemaValues(schema, { units: invalid }), { units: rows });
+  }
+  for (const change of [{ fixedRows: 1 }, { fixedRows: false }, { recordKey: undefined }, { defaultValue: undefined },
+    { defaultValue: [{ ...rows[0], row: '' }] }, { columns: [{ ...columns[0], readOnly: 1 }, columns[1]] }]) {
+    assert.equal(validateUiSchema({ ...schema, sections: [{ ...schema.sections[0], fields: [{ ...field, ...change }] }] }).valid, false);
+  }
+});
+
 test('server vocabulary is opt-in and survives task detail, account selection and policy writes', async t => {
   const connect: SourcePlugin['connect'] = connectSource;
   const id = 'a'.repeat(32), name = 'Clean Log Directory';

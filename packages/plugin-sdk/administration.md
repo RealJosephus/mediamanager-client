@@ -58,6 +58,8 @@ Never return credentials in status cards, messages, diagnostics or defaults. For
 
 ## Serve a legacy configuration document
 
+For an ordered set supplied by the source, use a `record-list` with `fixedRows: true`, a `recordKey` and a complete `defaultValue`. Give each row a unique nonempty identity. Mark source-owned columns with `readOnly: true`. The user can move rows and edit the remaining cells. Validate the submitted rows against the freshly loaded schema in the plugin and check that the source still offers the choices the user reviewed. Keep private data outside both the initial values and the schema.
+
 Use `document` for an HTML configuration page and return a schema-based alternative when `presentation` is `'form'`. The isolated frame receives no administrator token. Its adapter uses a message channel to read configuration, request a save, or load a stylesheet or script. The host confirms saves.
 
 If the page needs resources, implement `readAdminResource(baseline, reference, kind)`. Check the current plugin owner, exact resource grant, origin, path and MIME type. Reject ambiguous names. Bundle the controller with its dependencies in a single module. The client cannot resolve arbitrary imports from the server or expose native APIs to the frame.
