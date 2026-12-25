@@ -13,6 +13,7 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
   assert.equal(root.hostname, '127.0.0.1');
   assert.equal(root.pathname, '/emby/');
   const writes = [];
+  const directoryRequests = [];
   function context(slot) {
     return { address: root.origin, appVersion: '1', deviceId: randomUUID(), locale: 'en-US',
       storage: createScopedStorage(createMemoryBackend(), 'source-emby', slot),
@@ -20,7 +21,11 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
         assert.equal(url.origin, root.origin);
         assert.ok(url.pathname.startsWith(root.pathname));
         assert.equal(init.redirect, 'error');
-        if (init.method === 'POST') writes.push([slot, url.pathname.slice(root.pathname.length)]);
+        if (init.method === 'POST') {
+          const path = url.pathname.slice(root.pathname.length);
+          writes.push([slot, path]);
+          if (path.startsWith('Environment/')) directoryRequests.push([slot, path, JSON.parse(init.body)]);
+        }
         return fetch(url, init);
       } };
   }
@@ -177,5 +182,10 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
     t.diagnostic('Verified a declared Settings command, dialog identity, and conditional Retention selector.');
   }
   assert.deepEqual(writes.filter(([slot]) => slot === 'reader'), [['reader', 'Users/AuthenticateByName']]);
-  assert.ok(writes.every(([, path]) => ['Users/AuthenticateByName', 'UI/Command', 'Encoding/CodecParameters', 'System/Configuration/encoding'].includes(path)));
+  assert.deepEqual(directoryRequests, [
+    ['owner', 'Environment/DirectoryContents', { path: '/', includeFiles: false, includeDirectories: true }],
+    ['owner', 'Environment/ValidatePath', { Path: '/transcode-check', ValidateWriteable: true }],
+  ]);
+  assert.ok(writes.every(([, path]) => ['Users/AuthenticateByName', 'UI/Command', 'Encoding/CodecParameters', 'System/Configuration/encoding',
+    'Environment/DirectoryContents', 'Environment/ValidatePath'].includes(path)));
 }
