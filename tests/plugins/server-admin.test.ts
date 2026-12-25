@@ -1564,7 +1564,7 @@ test('server provider defaults check live choices per media type without rewriti
     const again = await editor.loadAdminState(page);
     const added = await editor.saveAdminState({ types: [rows[1], { row: '', type: 'Book' }, rows[0]] }, again.baselineSnapshot);
     assert.equal(added.pages![1]!.value, page + ':Book');
-    assert.deepEqual(config.MetadataOptions[1], { ItemType: 'Book', DisabledMetadataSavers: [], LocalMetadataReaderOrder: [],
+    assert.deepEqual({ ...config.MetadataOptions[1] }, { ItemType: 'Book', DisabledMetadataSavers: [], LocalMetadataReaderOrder: [],
       DisabledMetadataFetchers: [], MetadataFetcherOrder: [], DisabledImageFetchers: [], ImageFetcherOrder: [] });
     assert.equal(config.MetadataOptions[2]!.Secret, 'private-Movie');
     config.MetadataOptions[1]!.ImageFetcherOrder = ['Concurrent'];
