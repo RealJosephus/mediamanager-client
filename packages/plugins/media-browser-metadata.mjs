@@ -48,22 +48,36 @@ export function metadataEditor(tr, request, options) {
   const versions = options.sidecarsOnly ? undefined : versionEditor(tr, request, authorize, linked, reviewConfiguration);
   const editors = [images, subtitles, lyrics, identify, versions];
 
-  /** @param {string} page */
-  async function open(page) {
+  /** @param {string} id @param {boolean} initial */
+  async function snapshot(id, initial) {
+    const target = 'Items/' + id, path = target + '/MetadataEditor';
+    for (let attempt = 0;; attempt++) {
+      const user = await authorize();
+      const version = reviewConfiguration ? undefined : (await read('System/Info/Public')).Version;
+      const review = await reviewConfiguration?.(path);
+      const info = review ? record(review.document) : await read(path);
+      const response = await request('Users/' + user + '/' + target);
+      const item = record(readInt64Field(await response.text(), 'RunTimeTicks'));
+      if (key(item.Id) !== key(id) || !metadataPage(item)) throw new Error('configuration-changed');
+      // A scanner can finish between these two reads. Discard both halves
+      // once when opening a form. Never retry a write or its preflight.
+      if (review) {
+        try { await (await review.write(path, { method: 'GET' })).arrayBuffer(); }
+        catch (error) {
+          if (initial && attempt === 0 && error instanceof Error && error.message === 'configuration-changed') continue;
+          throw error;
+        }
+      }
+      return { item, info, target, version, review };
+    }
+  }
+
+  /** @param {string} page @param {boolean} [initial] */
+  async function open(page, initial = false) {
     images.reset();
     const id = page.slice('metadata:'.length);
     if (!owns(page) || !validMetadataId(id)) throw new Error('forbidden');
-    const user = await authorize();
-    const target = 'Items/' + id, path = target + '/MetadataEditor';
-    const version = reviewConfiguration ? undefined : (await read('System/Info/Public')).Version;
-    const review = await reviewConfiguration?.(path);
-    const info = review ? record(review.document) : await read(path);
-    const response = await request('Users/' + user + '/' + target);
-    const item = record(readInt64Field(await response.text(), 'RunTimeTicks'));
-    if (key(item.Id) !== key(id) || !metadataPage(item)) throw new Error('configuration-changed');
-    // Choices and the full item come from separate endpoints. Verify that
-    // both reads belong to the same snapshot before exposing any inputs.
-    if (review) await (await review.write(path, { method: 'GET' })).arrayBuffer();
+    const { item, info, target, version, review } = await snapshot(id, initial);
     const profile = { linked, lockIds: options.metadataLockIds, originalLanguage: !linked && (!!review || atLeast(version, '12.0')),
       protectPhotos: !review && ['Photo', 'PhotoAlbum', 'Folder'].includes(item.Type),
       requireLists: !linked && !review && !atLeast(version, '12.0'),
@@ -89,7 +103,7 @@ export function metadataEditor(tr, request, options) {
   async function load(page) {
     const active = editors.find(editor => editor?.owns(page));
     for (const editor of editors) if (editor !== active) editor?.reset();
-    return active ? active.load(page) : (await open(page)).state;
+    return active ? active.load(page) : (await open(page, true)).state;
   }
 
   /** @param {string} page @param {AdminState['baselineSnapshot']} baseline

@@ -25,12 +25,15 @@ function source(ids?: Readonly<Record<string, number>>, version?: string, linked
   const content: { ContentType?: string; ContentTypeOptions?: { Name: string; Value: string }[] } = {};
   const classifications: string[] = [];
   const refreshes: Array<Record<string, string>> = [];
+  const afterRead: Array<() => void> = [];
   let loseReply = false;
   const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
     if (path === 'System/Info/Public') return Response.json({ Version: version });
     if (path === 'Users/' + user) return Response.json({ Id: user, Policy: { IsAdministrator: elevated } });
     if (path === 'Users/' + user + '/Items/' + id) {
-      return new Response(JSON.stringify(values).slice(0, -1) + ',"RunTimeTicks":9007199254740993}');
+      const response = new Response(JSON.stringify(values).slice(0, -1) + ',"RunTimeTicks":9007199254740993}');
+      afterRead.shift()?.();
+      return response;
     }
     const match = new Headers(init?.headers).get('if-match');
     if (path === 'Items/' + id + '/MetadataEditor') {
@@ -67,8 +70,8 @@ function source(ids?: Readonly<Record<string, number>>, version?: string, linked
     currentUser: user, metadataFormat: linked ? 'linked' : 'item', metadataLockIds: ids,
     reviewConfiguration: version ? undefined : configurationEditor(request),
   });
-  return { ...editor, identifiers, posts, values, refreshes, content, classifications, lose() { loseReply = true; },
-    revoke() { elevated = false; }, change() { tag = '"two"'; }, hideTag() { malformed = true; } };
+  return { ...editor, afterRead, identifiers, posts, values, refreshes, content, classifications, lose() { loseReply = true; },
+    revoke() { elevated = false; }, change(next = 'two') { tag = '"' + next + '"'; }, hideTag() { malformed = true; } };
 }
 
 const types = [{ Name: 'Inherit', Value: '' }, { Name: 'Movies', Value: 'movies' }, { Name: 'Shows', Value: 'tvshows' }];
@@ -345,6 +348,29 @@ test('only the source declaring extra field locks can display, set and clear the
       assert.deepEqual(JSON.parse(editor.posts[0]!).LockedFields, [0x454d0002, -11]);
     }
   }
+});
+
+test('opening metadata discards a torn scan result once, reauthorizes and never retries a submission', async () => {
+  const editor = source();
+  editor.afterRead.push(() => {
+    editor.identifiers.push({ Key: 'Other', Name: 'New identifier' });
+    editor.values.Name = 'Rescanned';
+    editor.change();
+  });
+  const form = await editor.loadAdminState(page);
+  assert.equal(form.values.title, 'Rescanned');
+  assert.ok(form.schema.sections.flatMap(section => section.fields).some(field => field.id === 'provider:other'));
+  const stale = source();
+  const first = await stale.loadAdminState(page);
+  stale.afterRead.push(stale.change);
+  await assert.rejects(stale.saveAdminState({ title: 'Edited' }, first.baselineSnapshot), /configuration-changed/);
+  assert.deepEqual(stale.posts, []);
+  const revoked = source();
+  revoked.afterRead.push(() => { revoked.change(); revoked.revoke(); });
+  await assert.rejects(revoked.loadAdminState(page), /forbidden/);
+  const busy = source();
+  busy.afterRead.push(busy.change, () => busy.change('three'));
+  await assert.rejects(busy.loadAdminState(page), /configuration-changed/);
 });
 
 test('metadata rejects changed fields, malformed values, missing validators and revoked elevation before POST', async () => {
