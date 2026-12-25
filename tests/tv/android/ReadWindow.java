@@ -75,7 +75,14 @@ public final class ReadWindow extends Instrumentation {
         xml.attribute(null, "focused", Boolean.toString(node.isFocused()));
         xml.attribute(null, "checked", Boolean.toString(node.isChecked()));
         if (node.getContentDescription() != null) xml.attribute(null, "content-desc", node.getContentDescription().toString());
-        if (node.getText() != null) xml.attribute(null, "text", node.getText().toString());
+        // Verify hardware input without putting even briefly unmasked
+        // password or recovery characters in the diagnostic hierarchy.
+        if (node.isPassword()) {
+            CharSequence value = node.getText();
+            xml.attribute(null, "secret-length", Integer.toString(value == null ? 0 : value.length()));
+        } else if (node.getText() != null) {
+            xml.attribute(null, "text", node.getText().toString());
+        }
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo child = node.getChild(i);
             if (child != null && child.isVisibleToUser()) writeNode(xml, child);

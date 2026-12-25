@@ -152,6 +152,15 @@ def wait_input(label, expected):
     raise AssertionError(f"The {label} field did not contain the complete entered value")
 
 
+def wait_secret(label, length):
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        if any(node.get("content-desc") == label and node.get("secret-length") == str(length)
+               and node.get("focused") == "true" for node in window()):
+            return
+    raise AssertionError(f"The secure {label} editor did not acknowledge the hardware input")
+
+
 def wait_text(pattern, timeout=20):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -339,9 +348,14 @@ def test_network_library():
     wait_input("Username", "viewer")
     remote("ENTER")
     select_button("Recovery code", activate=False, scroll=True)
-    adb("shell", "input", "text", "123456")
+    wait_secret("Recovery code", 0)
+    for position, digit in enumerate("123456", 1):
+        remote(digit)
+        wait_secret("Recovery code", position)
     remote("ENTER")
     wait_text(r"(?s).*rejected or expired.*")
+    select_button("Recovery code", activate=False, scroll=True)
+    wait_secret("Recovery code", 0)
     select_button("Cancel", scroll=True)
     select_button("Server URL", activate=False)
     wait_input("Server URL", address)
@@ -349,7 +363,9 @@ def test_network_library():
     for label, credential in [("Username", "viewer"), ("Password", "tv-fixture-password")]:
         wait_focus(label)
         adb("shell", "input", "text", credential)
-        if label != "Password":
+        if label == "Password":
+            wait_secret(label, len(credential))
+        else:
             wait_input(label, credential)
         if label == "Username":
             remote("DEL")
@@ -1001,7 +1017,9 @@ def test_directory_source():
     for label, credential in [("Server URL", sys.argv[2] + "/directory"), ("Username", "viewer"), ("Password", "tv-files")]:
         wait_focus(label)
         adb("shell", "input", "text", credential)
-        if label != "Password":
+        if label == "Password":
+            wait_secret(label, len(credential))
+        else:
             wait_input(label, credential)
         remote("ENTER")
     for label in ["One-time code", "Starting folder", "Folder password"]:
