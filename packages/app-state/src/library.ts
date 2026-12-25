@@ -2608,7 +2608,7 @@ export function createLibraryHub(
       })() : undefined;
       const report = (async () => {
         const complete = event === 'stop' && ended;
-        const completion: [boolean, number] | [true] | [] = binding.duration
+        const completion: [ended?: boolean, duration?: number] = binding.duration
           ? [complete, binding.duration] : complete ? [true] : [];
         await Promise.all([runtime.session.update?.(binding.sourceSessionId ?? id, event, position, paused, tracks, ...completion), write]);
         if (mutation && runtime.session.update) {
