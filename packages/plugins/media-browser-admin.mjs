@@ -7,6 +7,7 @@ import { readConfiguration, writeConfiguration } from './media-browser-configura
 import { accountAdmin } from './media-browser-accounts.mjs';
 import { accountChoices, accountField, accountValue } from './media-browser-user-choice.mjs';
 import { policyInput, policyRecords } from './media-browser-policy.mjs';
+import { policyChoices, writePolicyChoice } from './media-browser-policy-choices.mjs';
 import { networkInput, networkRecords } from './media-browser-network.mjs';
 import { checkResumeRange, serverInput, serverRecords } from './media-browser-server-lists.mjs';
 import { serverLanguages } from './media-browser-locales.mjs';
@@ -323,7 +324,7 @@ function taskLabel(key) {
 /** @param {AdminRequest} request @param {string} root
  * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, copyAccounts?: boolean | (() => Promise<boolean>), reviewConfiguration?: ReviewConfiguration,
  *   accountTemplate?: import('./account-copy.mjs').AccountTemplate, splashscreen?: boolean | { exposesLocation(version: unknown): boolean },
- *   policy?: Pick<import('./media-browser-policy.mjs').PolicyOptions, 'unrated' | 'dayGroups'>,
+ *   policy?: Pick<import('./media-browser-policy.mjs').PolicyOptions, 'unrated' | 'dayGroups'> & Parameters<typeof policyChoices>[4],
  *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor, shortLibraryLanguages?: boolean,
  *   allowPublishedEquals?: boolean, inlineNetwork?: InlineNetwork,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, labels?: Record<string, readonly string[]>,
@@ -529,6 +530,7 @@ export function adminOperations(request, root, options = {}) {
     /** @type {AdminSection[]} */
     const sections = [];
     let record;
+    let policyBindings;
     let pages;
     if (configuration) {
       if (page === 'Branding' && branding) review ??= await options.reviewConfiguration?.(configurationPath(page));
@@ -610,9 +612,13 @@ export function adminOperations(request, root, options = {}) {
       const editor = await options.accountEditor?.read(page.slice(5), tr, review?.document);
       record = editor ? editor.record : review ? review.document : await get('Users/' + page.slice(5));
       if (!record?.Configuration || !record.Policy) throw new Error('response');
+      const choices = await policyChoices(request, settingsRecord(record.Policy), values, tr, options.policy);
+      policyBindings = choices.bindings;
+      const permissions = settingsSection('Account permissions', choices.visible, 'policy.', values, undefined, tr, editor?.controls,
+        { ...options.policy, locale: formats.formatLocale ?? locale, hourCycle: formats.hourCycle });
+      permissions.fields.unshift(...choices.fields);
       sections.push({ ...settingsSection('Account settings', record.Configuration, 'preferences.', values, undefined, tr), titleKey: 'server:account' },
-        { ...settingsSection('Account permissions', record.Policy, 'policy.', values, undefined, tr, editor?.controls,
-          { ...options.policy, locale: formats.formatLocale ?? locale, hourCycle: formats.hourCycle }), titleKey: 'server:permissions' });
+        { ...permissions, titleKey: 'server:permissions' });
     } else if (page.startsWith('task:') && adminGuid.test(page.slice(5))) {
       record = await get('ScheduledTasks/' + page.slice(5));
       if (!Array.isArray(record?.Triggers)) throw new Error('response');
@@ -656,7 +662,8 @@ export function adminOperations(request, root, options = {}) {
       return { schema: { version: 1, sections }, values, editableFields,
         baselineSnapshot: { page, record, displayed, brandingTag: review?.revisionTag } };
     }
-    return { schema: { version: 1, sections }, values, editableFields, ...(pages && { pages }), baselineSnapshot: { page, record } };
+    return { schema: { version: 1, sections }, values, editableFields, ...(pages && { pages }),
+      baselineSnapshot: { page, record, ...(policyBindings && { policyBindings }) } };
   }
 
   /** @param {string} [page] @param {'form'} [presentation] @param {string} [uiLocale]
@@ -755,6 +762,7 @@ export function adminOperations(request, root, options = {}) {
       const clear = field.id.startsWith(clearPrefix);
       const id = clear ? field.id.slice(clearPrefix.length) : field.id;
       const key = user || libraries.owns(page) ? id.slice(section.id.length) : id;
+      if (policy && writePolicyChoice(id, changes[id], baseline.policyBindings, latest.baselineSnapshot.policyBindings, before, target)) continue;
       if (!Object.prototype.hasOwnProperty.call(before, key) || JSON.stringify(before[key]) !== JSON.stringify(target[key])) throw new Error('configuration-changed');
       if (clear) {
         if (changes[field.id] !== true || Object.hasOwn(changes, id)) throw new Error('invalid-setting');

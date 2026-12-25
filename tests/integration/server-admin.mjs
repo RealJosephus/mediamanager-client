@@ -597,13 +597,27 @@ export async function verifyAccountOperations(session, address, connect, kind) {
   assert.equal(fields.find(field => field.id === schedule).kind, 'record-list');
   assert.equal(fields.find(field => field.id === tags).kind, 'record-list');
   assert.equal(fields.find(field => field.id === unrated).kind, 'multiselect');
+  const maximum = 'policy.MaxParentalRating';
+  const rating = fields.find(field => field.id === maximum);
+  assert.equal(rating?.kind, 'select', 'The account must offer the current server rating catalog');
+  assert.equal(policy.values[maximum], 'none');
+  assert.ok(!fields.some(field => field.id === 'policy.MaxParentalSubRating'));
+  const level = rating.options.find(option => /^rating\.[1-9]/.test(option.value));
+  assert.ok(level?.label);
+  for (const provider of ['AuthenticationProviderId', 'PasswordResetProviderId']) {
+    const field = fields.find(field => field.id === 'policy.' + provider);
+    if (kind === 'emby' && provider === 'PasswordResetProviderId') assert.ok(!field);
+    else assert.ok(['select', 'status-card'].includes(field?.kind), 'No catalog for ' + provider);
+  }
   const selected = { row: '', day: 'Monday', start: '8.5', end: '19' };
   const scheduled = await session.saveAdminState({ ...permissions, [schedule]: [selected], [tags]: [{ tag: 'evening' }],
-    [unrated]: ['Movie'] }, policy.baselineSnapshot);
+    [maximum]: level.value, [unrated]: ['Movie'] }, policy.baselineSnapshot);
+  assert.equal(scheduled.values[maximum], level.value);
   assert.deepEqual(scheduled.values[schedule], [{ ...selected, row: 'row.0' }]);
   assert.deepEqual(scheduled.values[tags], [{ tag: 'evening' }]);
   assert.deepEqual(scheduled.values[unrated], ['Movie']);
-  const cleared = await session.saveAdminState({ ...permissions, [schedule]: [], [tags]: [], [unrated]: [] }, scheduled.baselineSnapshot);
+  const cleared = await session.saveAdminState({ ...permissions, [schedule]: [], [tags]: [], [unrated]: [], [maximum]: 'none' }, scheduled.baselineSnapshot);
+  assert.equal(cleared.values[maximum], 'none');
   for (const id of [schedule, tags, unrated]) assert.deepEqual(cleared.values[id], []);
   await checkLogin(name, initialPassword ? password : '');
   const pictureFields = state => state.schema.sections.find(row => row.id === 'profileImage').fields;

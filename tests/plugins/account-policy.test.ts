@@ -14,6 +14,7 @@ function fixture(dayGroups = true) {
   const writes: unknown[] = [];
   const source = adminOperations(async (path, init) => {
     if (!init?.method) {
+      if (path === 'Localization/ParentalRatings') return Response.json([{ Name: 'PG', Value: 8 }]);
       assert.equal(path, 'Users/' + id);
       return Response.json({ Id: id, Name: 'Reader', Policy: policy, Configuration: { PlayDefaultAudioTrack: true } });
     }
@@ -57,6 +58,101 @@ test('permission list updates retain the original server attributes through reor
   policy.AccessSchedules[0]!.Private = 'someone-else';
   await assert.rejects(save({ [schedule]: [] }, next.baselineSnapshot), /configuration-changed/);
   assert.equal(writes.length, 1);
+});
+
+test('named rating levels and installed providers are bound to the reviewed account and catalog', async () => {
+  const rating = 'policy.MaxParentalRating', login = 'policy.AuthenticationProviderId', reset = 'policy.PasswordResetProviderId';
+  const policy = { MaxParentalRating: 12, MaxParentalSubRating: 1, AuthenticationProviderId: 'native.auth',
+    PasswordResetProviderId: 'previous.reset', Custom: { Preserve: 1 } };
+  const providers = [{ Id: 'native.auth', Name: 'Default' }, { Id: 'directory.auth', Name: 'Directory' }];
+  const levels = [
+    { Name: 'Unrated', RatingScore: null, Value: null },
+    { Name: 'PG', RatingScore: { score: 12, subScore: 1 } },
+    { Name: '12A', RatingScore: { score: 12, subScore: 2 } },
+    { Name: 'Family', RatingScore: { score: 12, subScore: 1 } },
+  ];
+  let writes = 0;
+  const session = adminOperations(async (path, init) => {
+    if (path === 'Auth/Providers') return Response.json(providers);
+    if (path === 'Auth/PasswordResetProviders') return Response.json([{ Name: 'New recovery', Id: 'replacement.reset' }]);
+    if (path === 'Localization/ParentalRatings') return Response.json(levels);
+    if (init?.method !== 'POST') {
+      assert.equal(path, 'Users/' + id);
+      return Response.json({ Name: 'Reader', Id: id, Configuration: { PlayDefaultAudioTrack: true }, Policy: policy });
+    }
+    assert.equal(path, 'Users/' + id + '/Policy');
+    Object.assign(policy, JSON.parse(String(init.body)));
+    writes++;
+    return new Response(null, { status: 204 });
+  }, 'https://library.example/');
+  const load = (locale = 'en-US') => session.loadAdminState('user:' + id, undefined, locale);
+  for (const { value } of supportedLocaleCatalog) {
+    const form = await load(value);
+    assert.ok(validateUiSchema(form.schema).valid);
+    assert.doesNotMatch(JSON.stringify(form), /native\.auth|directory\.auth|previous\.reset|replacement\.reset/);
+    assert.ok(!Object.hasOwn(form.values, 'policy.MaxParentalSubRating'));
+    const fields = form.schema.sections.flatMap(section => section.fields);
+    const options = fields.find(field => field.id === rating)?.options;
+    assert.equal(options?.length, 3);
+    assert.equal(options?.find(option => option.value === form.values[rating])?.label, 'PG / Family');
+    if (!value.startsWith('en')) assert.notEqual(options?.[0]?.label, 'No rating limit');
+    assert.equal(form.values[reset], 'current');
+  }
+  const form = await load();
+  const save = (changes: Record<string, unknown>) => session.saveAdminState(changes, form.baselineSnapshot);
+  await assert.rejects(save({ [login]: 'directory.auth' }), /invalid-setting/);
+  await assert.rejects(save({ [rating]: 'rating.12.3' }), /invalid-setting/);
+  await assert.rejects(save({ 'policy.MaxParentalSubRating': 2 }), /forbidden/);
+  providers.reverse();
+  await assert.rejects(save({ [login]: 'provider.1' }), /configuration-changed/);
+  providers.reverse();
+  policy.MaxParentalSubRating = 0;
+  await assert.rejects(save({ [rating]: 'none' }), /configuration-changed/);
+  policy.MaxParentalSubRating = 1;
+  levels[2]!.Name = 'New scope';
+  await assert.rejects(save({ [rating]: 'rating.12.2' }), /configuration-changed/);
+  levels[2]!.Name = '12A';
+  assert.equal(writes, 0);
+  policy.Custom.Preserve = 2;
+  const applied = await save({ [rating]: 'rating.12.2', [login]: 'provider.1', [reset]: 'provider.0' });
+  assert.deepEqual(policy, { MaxParentalRating: 12, MaxParentalSubRating: 2, AuthenticationProviderId: 'directory.auth',
+    PasswordResetProviderId: 'replacement.reset', Custom: { Preserve: 2 } });
+  assert.equal(applied.values[rating], 'rating.12.2');
+  assert.equal(applied.values[reset], 'New recovery');
+  assert.ok(!applied.editableFields?.includes(reset));
+  const cleared = await session.saveAdminState({ [rating]: 'none' }, applied.baselineSnapshot);
+  assert.equal(cleared.values[rating], 'none');
+  assert.equal(policy.MaxParentalRating, null);
+  assert.equal(policy.MaxParentalSubRating, null);
+  assert.equal(writes, 2);
+});
+
+test('score-only policies keep omission and do not invent subratings or unsupported provider endpoints', async () => {
+  const policy: Record<string, unknown> = { BlockUnratedItems: [], IsAdministrator: true, AuthenticationProviderId: 'basic',
+    PasswordResetProviderId: 'hidden', EnableRemoteAccess: true };
+  const source = adminOperations(async (path, init) => {
+    if (path === 'Auth/Providers') return Response.json([{ Name: 'Basic', Id: 'basic' }, { Name: 'Custom', Id: 'other' }]);
+    if (path === 'Localization/ParentalRatings') return Response.json([{ Name: 'General', Value: 0 }, { Name: 'PG', Value: 8 }]);
+    if (init?.method === 'POST') {
+      assert.equal(path, 'Users/' + id + '/Policy');
+      Object.assign(policy, JSON.parse(String(init.body)));
+      return new Response(null, { status: 204 });
+    }
+    assert.equal(path, 'Users/' + id);
+    return Response.json({ Id: id, Name: 'Operator', Configuration: { PlayDefaultAudioTrack: true }, Policy: policy });
+  }, 'https://library.example/', { policy: { resetProviders: false, restrictAdminLogin: true } });
+  const view = await source.loadAdminState('user:' + id);
+  assert.equal(view.values['policy.MaxParentalRating'], 'none');
+  assert.equal(view.values['policy.AuthenticationProviderId'], 'Basic');
+  assert.ok(!view.editableFields?.includes('policy.AuthenticationProviderId'));
+  assert.ok(!Object.hasOwn(view.values, 'policy.PasswordResetProviderId'));
+  const fresh = await source.saveAdminState({ 'policy.EnableRemoteAccess': false }, view.baselineSnapshot);
+  assert.ok(!Object.hasOwn(policy, 'MaxParentalRating'));
+  const saved = await source.saveAdminState({ 'policy.MaxParentalRating': 'rating.0' }, fresh.baselineSnapshot);
+  assert.equal(saved.values['policy.MaxParentalRating'], 'rating.0');
+  assert.equal(policy.MaxParentalRating, 0);
+  assert.ok(!Object.hasOwn(policy, 'MaxParentalSubRating'));
+  assert.equal(policy.PasswordResetProviderId, 'hidden');
 });
 
 test('server days and local clock display stay independent of locale and device time zone', async () => {

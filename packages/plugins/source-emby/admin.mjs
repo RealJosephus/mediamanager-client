@@ -107,7 +107,8 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     return info.Version;
   }
   const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, storageInfo: false, inlineNetwork, labels: adminLabels,
-    shortLibraryLanguages: true, policy: { dayGroups: false, unrated: ['Book', 'Game', 'ChannelContent', 'LiveTvChannel', 'Movie', 'Music', 'Trailer', 'Series'] },
+    shortLibraryLanguages: true, policy: { dayGroups: false, resetProviders: false, restrictAdminLogin: true,
+      unrated: ['Book', 'Game', 'ChannelContent', 'LiveTvChannel', 'Movie', 'Music', 'Trailer', 'Series'] },
     linePages: true, queryLogs: true, wakeTrigger: true, backups: 'none', postDeletes: true, initialPassword: false,
     listingCatalog: true, mapChannels: false, metadataFormat: 'linked', tunerDefaults: true, legacyDiscovery: true,
     async copyAccounts() {

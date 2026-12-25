@@ -1149,6 +1149,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
   let pluginConfiguration = { title: 'First title', preserve: 1 };
   let configuration = { PlayDefaultAudioTrack: true, AudioLanguagePreference: 'eng' };
   let viewerPolicy = { IsAdministrator: false, IsDisabled: false, EnableMediaPlayback: true, EnableLyricManagement: false,
+    MaxParentalRating: null, MaxParentalSubRating: null, AuthenticationProviderId: 'native.auth', PasswordResetProviderId: 'native.reset',
     BlockedChannels: [], EnabledChannels: [], BlockedMediaFolders: [], EnabledFolders: [], BlockedTags: [], BlockUnratedItems: [],
     AccessSchedules: [{ DayOfWeek: 'Tuesday', StartHour: 7.5, EndHour: 14, UserId: accountId, Private: 'protected-row' }] };
   let allowed = false, creations = 0;
@@ -1303,6 +1304,11 @@ test('administrator API keys manage backups, viewer templates and plugin release
         }
         return res.writeHead(204).end();
       }
+      case '/Localization/ParentalRatings': return json(200, [
+        { Name: 'PG', RatingScore: { score: 12, subScore: 1 } }, { Name: '12A', RatingScore: { score: 12, subScore: 2 } },
+      ]);
+      case '/Auth/Providers': return json(200, [{ Name: 'Default', Id: 'native.auth' }, { Name: 'Directory', Id: 'directory.auth' }]);
+      case '/Auth/PasswordResetProviders': return json(200, [{ Name: 'Local PIN', Id: 'native.reset' }]);
       case '/Users/' + accountId:
         res.setHeader('ETag', profilePicture ? '"account-photo"' : '"account"');
         return json(200, {
@@ -1437,6 +1443,10 @@ test('administrator API keys manage backups, viewer templates and plugin release
   const accountAction = name => page.getByRole('button', { name, exact: true });
   await accountAction('Library viewer').click();
   await accountAction('Account permissions').click();
+  await page.getByRole('button', { name: /Maximum parental rating.*No rating limit/ }).click();
+  await page.getByRole('option', { name: '12A', exact: true }).click();
+  await page.getByRole('button', { name: /Sign-in provider.*Default provider/ }).click();
+  await page.getByRole('option', { name: 'Directory', exact: true }).click();
   await accountAction('Day of week Tuesday').click();
   await page.getByRole('option', { name: 'Friday', exact: true }).click();
   await accountAction('Add entry · Access Schedules').click();
@@ -1447,6 +1457,8 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await page.getByLabel('Tag', { exact: true }).fill('Restricted');
   const policyReview = page.getByRole('region', { name: 'Review changes' });
   await policyReview.getByText('Access Schedules', { exact: true }).waitFor();
+  await policyReview.getByText('Maximum parental rating', { exact: true }).waitFor();
+  assert.doesNotMatch(await policyReview.innerText(), /native\.auth|directory\.auth|provider\.1|rating\.12/);
   await accountAction('Day of week Weekends').waitFor();
   assert.ok(await accountAction('Move up').isDisabled());
   assert.doesNotMatch(await policyReview.innerText(), /protected-row|row\.0/);
@@ -1457,6 +1469,10 @@ test('administrator API keys manage backups, viewer templates and plugin release
     { DayOfWeek: 'Friday', StartHour: 7.5, EndHour: 14, UserId: accountId, Private: 'protected-row' },
   ]);
   assert.deepEqual(viewerPolicy.BlockedTags, ['Restricted']);
+  assert.equal(viewerPolicy.MaxParentalRating, 12);
+  assert.equal(viewerPolicy.MaxParentalSubRating, 2);
+  assert.equal(viewerPolicy.AuthenticationProviderId, 'directory.auth');
+  assert.equal(viewerPolicy.PasswordResetProviderId, 'native.reset');
   await accountAction('Back to User accounts').click();
   await createViewerFromTemplate(page, () => profilePicture);
   assert.equal(createdViewers.length, 1);

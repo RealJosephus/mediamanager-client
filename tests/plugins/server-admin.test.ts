@@ -1155,6 +1155,8 @@ test('account actions keep the current preferences, protect the active admin and
   const writes: unknown[] = [];
   const session = adminOperations(async (path, init) => {
     if (path === 'Users') return Response.json([{ Id: owner, Name: 'Owner' }, reader]);
+    if (path === 'Auth/Providers') return Response.json([{ Name: 'Default', Id: 'native' }]);
+    if (path === 'Auth/PasswordResetProviders') return Response.json([{ Name: 'Default', Id: 'default' }]);
     assert.equal(path, 'Users/' + id);
     if (init?.method === 'POST') {
       const body = JSON.parse(String(init.body));
