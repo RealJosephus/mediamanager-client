@@ -21,7 +21,7 @@ import { CatalogTabs } from './catalog-rail';
 import { focusAndReveal, moveInGrid } from './gamepad-navigation';
 import { Icon } from './icon';
 import { Modal, useModal } from './modal';
-import { AnchoredPopover, ChoiceMenu, SettingSwitch } from './selection-controls';
+import { AnchoredPopover, ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
 import { LibraryHeading } from './library-heading';
 import { LibrarySearchFields, usePageAction, useSearchResultFocus } from './library-search';
 import { EmptyState, LoadButton, RetryNotice } from './empty-state';
@@ -291,7 +291,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const activeGroup = term && included.length === 1 && groups.length > 1 ? included[0] : undefined;
   const excludeGroups = search && term && !activeGroup ? excluded : undefined;
   const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group: activeGroup,
-    excludeGroups, text: link ? undefined : term, limit: catalogPageSize, letter, sourceIds: link ? [] : search ? scope.selected : undefined }, foreground, visitFolder);
+    excludeGroups, text: link ? undefined : term, limit: catalogPageSize, letter, sourceIds: link ? [] : search ? scope.selected : undefined },
+    foreground, visitFolder, popup === 'filters');
   const slots = local && foreground && !link ? actions.offline?.slots ?? [] : [];
   const stored = useDownloadEntries(actions.source, slots);
   const needle = term.toLocaleLowerCase();
@@ -627,13 +628,14 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         choices={catalogSizes.map((id, i) => ({ value: i - 1, label: t(`catalog:${id}` as const) }))}
         onChange={value => { rememberAnchor(); change({ size: value as -1 | 0 | 1 }); }} />
     </AnchoredPopover>}
-    {popup === 'filters' && <FilterPanel initial={filters} film={film} hdr={views.every(item => item.view.canFilterHdr)}
+    {popup === 'filters' && <FilterPanel initial={filters} facets={pages.facets} film={film} hdr={views.every(item => item.view.canFilterHdr)}
       group={tab === 'movies' && views.every(item => item.view.collectionGrouping === 'optional')}
       close={() => open(undefined)} apply={next => { filter(next); open(undefined); }} />}
   </section>;
 }
 
-function FilterPanel({ initial, film, group, hdr, close, apply }: { initial: Filters; film: boolean; group: boolean; hdr: boolean;
+function FilterPanel({ initial, facets, film, group, hdr, close, apply }: { initial: Filters; film: boolean; group: boolean; hdr: boolean;
+  facets: ReturnType<typeof useCatalogPages>['facets'];
   close(): void; apply(filters: Filters): void }) {
   const t = useMessages(), [values, change] = useState(initial);
   const submit = useRef<HTMLButtonElement>(null);
@@ -641,7 +643,7 @@ function FilterPanel({ initial, film, group, hdr, close, apply }: { initial: Fil
   return <Modal title={t('catalog:filter')} navigation={{ icon: 'back' }} className="catalog-filter-modal" onCancel={close} dismissOnBackdrop>
     <form className="catalog-filter-form" onSubmit={event => {
       event.preventDefault();
-      apply({ ...values, rating: values.rating?.trim() || undefined });
+      apply(values);
     }}>
       <div className="catalog-filter-fields">
         <ChoiceMenu<string> label={t('catalog:state')} value={values.resumable ? 'progress' : values.played === undefined ? 'all' : values.played ? 'played' : 'unplayed'}
@@ -649,10 +651,14 @@ function FilterPanel({ initial, film, group, hdr, close, apply }: { initial: Fil
           onChange={value => change({ ...values, played: value === 'all' || value === 'progress' ? undefined : value === 'played',
             resumable: value === 'progress' || undefined })} />
         <SettingSwitch label={t('catalog:favorites')} checked={!!values.favorite} onChange={value => change({ ...values, favorite: value || undefined })} />
-        <label className="catalog-filter-field"><span>{t('catalog:year')}</span><input type="number" inputMode="numeric" placeholder={String(new Date().getFullYear())} value={values.year ?? ''} min="1" max="9999"
-          onChange={event => change({ ...values, year: event.target.value ? event.target.valueAsNumber : undefined })} /></label>
+        {facets.loading && !facets.failed.length && <span role="status">{t('library:loading')}</span>}
+        {!!facets.failed.length && <RetryNotice message={t('library:sourceUnavailable', { names: facets.failed.join(', ') })}
+          pending={facets.loading} retry={facets.retry} />}
+        {facets.menus.map(({ name, title, choices }) => <MultiChoiceMenu<string> key={name}
+          label={t(title)} placeholder={t('catalog:any')} choices={choices} value={values[name] ?? []}
+          searchKeywords={choices.length >= 10 ? row => row.value : undefined}
+          onChange={next => change({ ...values, [name]: next.length ? next : undefined })} />)}
         {film && <>
-          <label className="catalog-filter-field"><span>{t('catalog:parental')}</span><input placeholder="PG-13" value={values.rating ?? ''} onChange={event => change({ ...values, rating: event.target.value || undefined })} /></label>
           <SettingSwitch label={t('catalog:ultra')} checked={!!values.ultraHd} onChange={value => change({ ...values, ultraHd: value || undefined })} />
           {hdr && <SettingSwitch label={t('catalog:hdr')} checked={!!values.hdr} onChange={value => change({ ...values, hdr: value || undefined })} />}
         </>}

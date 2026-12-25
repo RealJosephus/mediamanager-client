@@ -5,6 +5,7 @@ import { appendCards, artwork, cardKey, cardVersionKey, refreshVisiblePages, typ
 export { refreshVisiblePages } from './home.ts';
 import type { WorkSelection } from './video.ts';
 import { mergeCatalogCards, orderCatalogCards } from './catalog-merge.ts';
+import { facetNames, facetTitles, useLibraryFilters } from './catalog-filters.ts';
 import { orderKey, selectedOrder } from './library-orders.ts';
 
 type Folder = { id: string; title: string };
@@ -128,8 +129,10 @@ export function catalogFilters(filters: Filters, t: typeof message, prefix?: str
   if (filters.resumable) active.push({ key: 'resumable', label: t('catalog:progress') });
   else if (filters.played !== undefined) active.push({ key: 'played', label: t(filters.played ? 'catalog:played' : 'catalog:unplayed') });
   if (filters.favorite) active.push({ key: 'favorite', label: t('catalog:favorites') });
-  if (filters.year !== undefined) active.push({ key: 'year', label: t('catalog:year') + ' ' + filters.year });
-  if (filters.rating) active.push({ key: 'rating', label: t('catalog:parental') + ' ' + filters.rating });
+  for (const key of facetNames) {
+    const values = filters[key];
+    if (values?.length) active.push({ key, label: t(facetTitles[key]) + ' ' + values.join(', ') });
+  }
   if (filters.ultraHd) active.push({ key: 'ultraHd', label: t('catalog:ultra') });
   if (filters.hdr) active.push({ key: 'hdr', label: t('catalog:hdr') });
   if (filters.groupCollections !== undefined) active.push({ key: 'groupCollections',
@@ -362,11 +365,12 @@ function shuffled(values: readonly CatalogCard[]) {
 }
 
 export function useCatalogPages(client: HomeClient, home: LibraryHome, route: CatalogRoute, options: CatalogConditions, foreground = true,
-  visitFolder?: (route: LibraryRoute) => void) {
+  visitFolder?: (route: LibraryRoute) => void, showFilters = false) {
   if (route.type === 'search' && options.text && !options.group && !options.excludeGroups) {
     options = { ...options, excludeGroups: defaultSearchExclusions };
   }
   const targets = libraryTargets(route, home, options);
+  const facets = useLibraryFilters(client, home, targets, route, foreground && showFilters);
   const [revision, retry] = useState(0);
   const key = JSON.stringify([route, options, home.key]);
   const refreshToken = JSON.stringify([revision, home.revision]);
@@ -404,14 +408,18 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       // Keep the initiating control in place while its request is pending.
       put({ ...before, loading: true, direction: !old || old.failed ? undefined : previous ? 'previous' : 'more' });
     }
-    const fetch = (start: number) => route.type === 'search' ? client.searchCatalog(slotId, model.revision, {
-      group: options.group, excludeGroups: options.excludeGroups, text: target.identifier ?? options.text ?? '',
-      offset: start, limit: options.limit,
-    }) : client.libraryPage(slotId, model.revision, { viewId: target.view!.id, tab: target.tab!, offset: start,
+    const fetch = async (start: number): Promise<SourceCardPage> => {
+      if (route.type === 'search') return client.searchCatalog(slotId, model.revision, {
+        group: options.group, excludeGroups: options.excludeGroups, text: target.identifier ?? options.text ?? '',
+        offset: start, limit: options.limit,
+      });
+      const filters = await facets.scope(target, { ...options.filters, ...route.type === 'library' && route.filters });
+      if (!filters || cancelled()) return { entries: [], start, next: null, total: 0 };
+      return client.libraryPage(slotId, model.revision, { viewId: target.view!.id, tab: target.tab!, offset: start,
         limit: previous ? old!.previous! - start : options.limit,
         parentId: route.type === 'library' ? route.parentId : undefined, sort: options.sort, descending: options.descending,
-        filters: { ...options.filters, ...route.type === 'library' && route.filters },
-        letter: !old?.pageCount || old.alphabet === 'filter' ? options.letter : undefined });
+        filters, letter: !old?.pageCount || old.alphabet === 'filter' ? options.letter : undefined });
+    };
     const read = revalidate || previous
       ? refreshVisiblePages(fetch, cardVersionKey, previous ? old!.previous! - offset : old?.pageCount ?? 1, cancelled,
           offset, previous ? old?.previous : undefined)
@@ -491,7 +499,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     if (target) visitFolder(target);
   }, [foreground, key, only, mixed, sources, visitFolder]);
   const total = only && (only.next !== null || only.previous) ? only.total : undefined;
-  return { ...result, key, targets, mixed, single: only, alphabet, total, parents, entries: mixed ? random.entries : result.entries,
+  return { ...result, key, targets, facets, mixed, single: only, alphabet, total, parents, entries: mixed ? random.entries : result.entries,
     showPrevious: !mixed && (result.previous.length > 0 || result.loadingPrevious),
     showMore: !mixed && (result.more.length > 0 || result.loadingMore),
     shuffle: () => shuffle(mixed ? undefined : { key, original: result.entries, entries: shuffled(result.entries) }),

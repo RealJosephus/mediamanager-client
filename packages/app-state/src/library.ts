@@ -1493,6 +1493,11 @@ export function createLibraryHub(
       if (!session.fetchPage) throw new Error('unsupported');
       return withPersonalAccess(slotId, 'online', () => session.fetchPage!(revision, sectionId, offset, order, descending));
     },
+    async libraryFilters(slotId: string, revision: string, scope: import('@mediamanager/plugin-sdk').SourceLibraryScope) {
+      const session = requirePlayable(slotId).session;
+      if (!session.libraryFilters) throw new Error('unsupported');
+      return withPersonalAccess(slotId, 'online', () => session.libraryFilters!(revision, scope));
+    },
     async libraryPage(slotId: string, revision: string, query: SourceLibraryRequest) {
       const session = requirePlayable(slotId).session;
       if (!session.libraryPage) throw new Error('unsupported');

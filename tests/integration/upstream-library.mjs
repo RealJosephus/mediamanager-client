@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { filmClassification, verifyLibraryFilters } from './library-filters.mjs';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
@@ -78,7 +79,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     '-f', 'srt', '-i', 'pipe:0', '-t', '6', '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:s',
     '-c:v', 'libx264', '-g', '8', '-c:a', 'pcm_s16le', '-c:s', 'srt', mkv],
     { input: '1\n00:00:00,000 --> 00:00:03,000\nMountain opening\n\n2\n00:00:03,000 --> 00:00:06,000\nMountain ending\n' });
-  await writeFile(join(mkvFolder, 'movie.nfo'), '<movie><title>' + mkvTitle + '</title><year>2026</year><lockdata>true</lockdata></movie>');
+  await writeFile(join(mkvFolder, 'movie.nfo'), '<movie><title>' + mkvTitle + '</title><year>2026</year>' + filmClassification + '<lockdata>true</lockdata></movie>');
 
   const waitForServer = () => eventually('startup', async () => {
     try {
@@ -342,6 +343,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.ok(validateUiSchema(index.schema).valid);
     assert.ok(index.pages.some(entry => entry.value === 'users'));
     assert.ok(index.pages.some(entry => entry.value === 'tasks'));
+    await child.test('filter the scanned library by its available genres, tags, ratings and years', scenario =>
+      verifyLibraryFilters(scenario, account, mkvTitle));
     if (kind === 'jellyfin') await child.test('edit the original grouping candidates exposed by the home settings API', async () => {
       const initial = await account.presentation({ television: false });
       const { groupingOptions } = await account.homeEditor(initial.revision);

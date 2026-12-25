@@ -72,6 +72,69 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   return { session, calls, prefs, config };
 }
 
+test('legacy and current library controllers bind their own facet identifiers and scoped media types', async () => {
+  for (const [connect, version, modern] of [[jellyfin, '10.11.11', false], [jellyfin, '10.12.0', true], [mediaManager, '', true]] as const) {
+    const { session, calls } = await fixture(connect, { version, pager(path, query) {
+      assert.equal(query.get('ParentId'), b);
+      assert.equal(query.get('UserId'), user);
+      assert.equal(query.get('IncludeItemTypes'), 'Movie');
+      if (path === (modern ? 'Items/Filters2' : 'Items/Filters')) return Response.json({
+        Genres: modern ? [{ Name: 'Drama', Id: a }] : ['Drama'], Tags: ['Alpine', 'Tour'], OfficialRatings: ['PG', 'R'],
+        Years: [2020, 2021], AudioLanguages: ['und', { Name: 'French', Value: 'fra' }], SubtitleLanguages: ['jpn'],
+      });
+      assert.equal(path, modern ? 'Items' : 'Users/' + user + '/Items');
+      assert.equal(query.get(modern ? 'GenreIds' : 'Genres'), modern ? a : 'Drama');
+      assert.equal(query.get('Years'), '2020,2021');
+      assert.equal(query.get('Tags'), 'Alpine|Tour');
+      assert.equal(query.get('OfficialRatings'), 'PG|R');
+      assert.equal(query.get('AudioLanguages'), modern ? 'und,fra' : null);
+      assert.equal(query.get('SubtitleLanguages'), modern ? 'jpn' : null);
+      return Response.json({ Items: [], TotalRecordCount: 0 });
+    } });
+    const { revision } = await session.presentation!({ television: false });
+    const scope = { viewId: b, tab: 'movies' as const };
+    const filters = await session.libraryFilters!(revision, scope);
+    assert.deepEqual(filters.genres, [{ label: 'Drama', value: modern ? a : 'Drama' }]);
+    const selected = Object.fromEntries(Object.entries(filters).map(([field, rows]) => [field, rows.map(row => row.value)]));
+    const request = { ...scope, offset: 0, limit: 48, filters: selected };
+    await session.libraryPage!(revision, request);
+    const count = calls.length;
+    await assert.rejects(session.libraryFilters!(revision, { ...scope, viewId: episode }), /forbidden/);
+    await assert.rejects(session.libraryPage!(revision, { ...request, filters: { ratings: ['PG|TV'] } }), /request/);
+    assert.equal(calls.length, count);
+  }
+});
+
+test('Emby retrieves every page of scoped choices even when tags omit counts', async () => {
+  const offsets: number[] = [];
+  const { session } = await fixture(emby, { pager(path, query) {
+    assert.equal(query.get('IncludeItemTypes'), 'Movie');
+    assert.equal(query.get('ParentId'), b);
+    if (path === 'Tags') {
+      const start = Number(query.get('StartIndex'));
+      offsets.push(start);
+      const Items = Array.from({ length: 201 }, (_, i) => ({ Name: 'Tag ' + i, Id: String(i + 11) }));
+      return Response.json({ Items: Items.slice(start, start + Number(query.get('Limit'))), TotalRecordCount: 0 });
+    }
+    if (path === 'Genres') return Response.json({ Items: [{ Id: '72', Name: 'Railways' }], TotalRecordCount: 1 });
+    if (path === 'Years') return Response.json({ Items: [{ Name: '2025' }], TotalRecordCount: 1 });
+    if (path === 'OfficialRatings') return Response.json({ Items: [{ Name: 'PG' }], TotalRecordCount: 1 });
+    assert.equal(path, 'Users/' + user + '/Items');
+    assert.equal(query.get('GenreIds'), '72');
+    assert.equal(query.get('TagIds'), '11,211');
+    assert.equal(query.get('OfficialRatings'), 'PG');
+    return Response.json({ Items: [], TotalRecordCount: 0 });
+  } });
+  const { revision } = await session.presentation!({ television: false });
+  const scope = { viewId: b, tab: 'videos' as const };
+  const filters = await session.libraryFilters!(revision, scope);
+  assert.deepEqual(offsets, [0, 200]);
+  assert.equal(filters.tags?.length, 201);
+  assert.equal(filters.tags?.at(-1)?.value, '211');
+  await session.libraryPage!(revision, { ...scope, offset: 0, limit: 1,
+    filters: { tags: ['11', '211'], genres: ['72'], ratings: ['PG'] } });
+});
+
 test('playback language menus use the native codes and keep legacy selections scoped to their original field', async () => {
   for (const connect of [mediaManager, jellyfin, emby]) {
     const french = { DisplayName: 'French', ThreeLetterISOLanguageName: 'fra', TwoLetterISOLanguageName: 'fr',

@@ -3831,6 +3831,7 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
       return json({ Id: user, Configuration: configuration, Policy });
     }
     if (!emby && path === '/Users/' + user + '/GroupingOptions') return json(groups);
+    if (!emby && path === '/Items/Filters2') return json({ Genres: [], Tags: [], Years: [2025], OfficialRatings: [] });
     if (path === '/Localization/Cultures') return json(playbackCultures);
     if (editor?.shelf && path === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Book') {
       const offset = Number(url.searchParams.get('StartIndex'));
@@ -4856,13 +4857,16 @@ test('a letter filter survives other filter changes and reversing title order', 
   assert.ok(await page.locator('.catalog-summary span').evaluate(node => node.scrollWidth <= node.clientWidth));
   await button('Filters').click();
   const dialog = page.locator('.catalog-filter-modal');
-  await dialog.getByRole('spinbutton').fill('2025');
+  await dialog.getByRole('button', { name: 'Year Any' }).click();
+  const menu = page.locator('.choice-panel[open]');
+  await menu.getByRole('option', { name: '2025' }).press('Enter');
+  await menu.getByRole('button', { name: 'Apply' }).press('Enter');
   await dialog.getByRole('button', { name: 'Apply' }).click();
   await grid.waitFor();
   assert.deepEqual(await chips.locator('bdi').allTextContents(), ['D', 'Year 2025']);
   assert.equal(titlePages.at(-1).get('NameStartsWith'), 'D');
   assert.equal(titlePages.at(-1).get('Years'), '2025');
-  await chips.locator('[data-condition=year]').press('Enter');
+  await chips.locator('[data-condition=years]').press('Enter');
   await letter.and(page.locator(':focus')).waitFor();
   await grid.waitFor();
   assert.equal(titlePages.at(-1).has('Years'), false);
@@ -6567,6 +6571,7 @@ test('restores a filtered home, browses the selected library and renews an expir
     Id: String(100 + index).padStart(32, '0'), Name: 'Feature ' + (index + 1), Type: 'Movie', ParentId: library,
   }))];
   const reads = [], devices = [], imageRequests = [];
+  let filterRequests = 0;
   let login = 0, expired = false, logouts = 0, holdDetail, offline = false, holdRecovery;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -6595,6 +6600,13 @@ test('restores a filtered home, browses the selected library and renews an expir
     if (path === '/Items/' + '8'.repeat(32) + '/Ancestors') return json(200, [{ Id: '5'.repeat(32) }, { Id: hidden }]);
     if (path === '/Items/' + movie + '/Ancestors') return json(200, [{ Id: library }]);
     if (path === '/UserViews') return json(200, { Items: views });
+    if (path === '/Items/Filters2') {
+      if (++filterRequests === 1) return json(503, {});
+      return json(200, { Genres: [{ Id: '7'.repeat(32), Name: 'Drama' }, { Id: '6'.repeat(32), Name: 'History' }],
+        Tags: ['Alpine', 'Tour', ...Array.from({ length: 10 }, (_, n) => 'Series ' + n)],
+        Years: [1901, 2023, 2024], OfficialRatings: ['PG', 'PG-13'],
+        AudioLanguages: [{ Name: 'English (eng)', Value: 'eng' }], SubtitleLanguages: [{ Name: 'Japanese (jpn)', Value: 'jpn' }] });
+    }
     if (path === '/Localization/Cultures') return json(200, playbackCultures);
     if (path === '/Users/' + user + '/GroupingOptions') return json(200,
       views.filter(view => view.CollectionType === 'movies' || view.CollectionType === 'tvshows'));
@@ -6828,7 +6840,22 @@ test('restores a filtered home, browses the selected library and renews an expir
     return node.matches(':focus-visible') && parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) <= 0;
   }));
   const filters = page.getByRole('dialog', { name: 'Filters' });
+  assert.equal(filterRequests, 0, 'facet requests are deferred until the filter panel opens');
   await button('Filters').click();
+  await filters.getByRole('button', { name: 'Retry' }).click();
+  const year = filters.getByRole('button', { name: 'Year Any', exact: true });
+  await year.waitFor();
+  assert.equal(filterRequests, 2);
+  const requested = reads.find(url => url.pathname === '/Items/Filters2').searchParams;
+  assert.deepEqual([requested.get('UserId'), requested.get('ParentId'), requested.get('IncludeItemTypes')], [user, library, 'Movie']);
+  const chooseFilter = async (label, values, search) => {
+    await filters.getByRole('button', { name: label + ' Any', exact: true }).click();
+    const dialog = page.locator('.choice-panel[open]');
+    if (search) await dialog.locator('input').fill(search);
+    for (const name of values) await dialog.getByRole('option', { name, exact: true }).click();
+    await dialog.getByRole('button', { name: 'Apply' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+  };
   const filterBack = filters.getByRole('button', { name: 'Back' });
   assert.ok(await filterBack.evaluate(node => node.getBoundingClientRect().right <=
     node.closest('header').querySelector('h2').getBoundingClientRect().left));
@@ -6836,7 +6863,7 @@ test('restores a filtered home, browses the selected library and renews an expir
     const fields = [...node.querySelectorAll('.choice-trigger, input')];
     const first = fields[0].getBoundingClientRect();
     const buttons = [...node.querySelectorAll('footer button')].map(button => button.getBoundingClientRect());
-    return fields.length === 3 && fields.every(field => {
+    return fields.length === 7 && fields.every(field => {
       const rect = field.getBoundingClientRect();
       return rect.left === first.left && rect.right === first.right && rect.height === first.height &&
         getComputedStyle(field).borderTopWidth === getComputedStyle(fields[0]).borderTopWidth;
@@ -6865,17 +6892,16 @@ test('restores a filtered home, browses the selected library and renews an expir
     const track = node.querySelector('.switch-track');
     return node.ariaChecked === 'true' && getComputedStyle(track).backgroundColor !== getComputedStyle(track, '::before').backgroundColor;
   }));
-  const year = filters.getByRole('spinbutton');
-  await year.fill('2024');
+  await chooseFilter('Year', ['2024', '2023']);
   await filters.getByRole('button', { name: 'Clear filters' }).press('Enter');
-  assert.equal(await year.inputValue(), '');
+  await year.waitFor();
   assert.equal(await favorite.getAttribute('aria-checked'), 'false');
   assert.ok(await filters.getByRole('button', { name: 'Apply' }).evaluate(node => node.matches(':focus')));
-  await year.fill('2023');
+  await chooseFilter('Year', ['2023']);
   await filterBack.click();
   assert.ok(await button('Filters').evaluate(node => node.matches(':focus')));
   await button('Filters').click();
-  assert.equal(await year.inputValue(), '');
+  await year.waitFor();
   await page.keyboard.press('Escape');
   await page.setViewportSize(catalogViewport);
   const view = page.locator('.catalog-tools > button[aria-haspopup=dialog]').first();
@@ -6903,14 +6929,26 @@ test('restores a filtered home, browses the selected library and renews an expir
   await page.setViewportSize({ width: 320, height: 600 });
   await button('Filters').click();
   await favorite.click();
-  await year.fill('1901');
+  await chooseFilter('Genres', ['Drama', 'History']);
+  await chooseFilter('Tags', ['Alpine'], 'alp');
+  await chooseFilter('Year', ['1901']);
+  await chooseFilter('Parental rating', ['PG', 'PG-13']);
+  await chooseFilter('Audio language', ['English (eng)']);
+  await chooseFilter('Subtitle language', ['Japanese (jpn)']);
   await filters.getByRole('button', { name: 'Apply' }).click();
   const chips = page.locator('.catalog-applied');
   await page.locator('.mm-empty-state').waitFor();
-  assert.deepEqual(await chips.locator('bdi').allTextContents(), ['Favorites', 'Year 1901']);
+  assert.deepEqual(await chips.locator('bdi').allTextContents(), ['Favorites', 'Genres Drama, History', 'Tags Alpine',
+    'Year 1901', 'Parental rating PG, PG-13', 'Audio language eng', 'Subtitle language jpn']);
+  const combined = reads.find(url => url.pathname === '/Items' && url.searchParams.get('Years') === '1901').searchParams;
+  assert.deepEqual(['GenreIds', 'Tags', 'OfficialRatings', 'AudioLanguages', 'SubtitleLanguages', 'IsFavorite'].map(key => combined.get(key)),
+    ['7'.repeat(32) + ',' + '6'.repeat(32), 'Alpine', 'PG|PG-13', 'eng', 'jpn', 'true']);
   assert.ok(await chips.evaluate(node => node.scrollWidth <= node.clientWidth));
   await chips.locator('[data-condition=favorite]').press('Enter');
-  assert.ok(await chips.locator('[data-condition=year]').evaluate(node => node.matches(':focus')));
+  assert.ok(await chips.locator('[data-condition=genres]').evaluate(node => node.matches(':focus')));
+  await chips.locator('[data-condition=genres]').press('Enter');
+  await chips.locator('[data-condition=tags]').press('Enter');
+  assert.ok(await chips.locator('[data-condition=years]').evaluate(node => node.matches(':focus')));
   await page.locator('.mm-empty-state button').click();
   await gridCard.waitFor();
   assert.equal(await chips.count(), 0);

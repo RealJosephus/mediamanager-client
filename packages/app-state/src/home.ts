@@ -37,7 +37,7 @@ export function artwork(card: SourceMediaCard, shape: SourceCardShape) {
   return thumbnailShape(shape) === 'landscape' ? card.thumbUrl ?? card.backdropUrl ?? card.posterUrl : card.posterUrl ?? card.thumbUrl;
 }
 
-export type HomeClient = Pick<Hub, 'photo' | 'presentation' | 'fetchPage' | 'homeStructure' | 'searchCatalog' | 'recordSearch' | 'libraryPage' | 'homeEditor'
+export type HomeClient = Pick<Hub, 'photo' | 'presentation' | 'fetchPage' | 'homeStructure' | 'searchCatalog' | 'recordSearch' | 'libraryPage' | 'libraryFilters' | 'homeEditor'
   | 'editHome' | 'updatePresentation' | 'refreshItem' | 'setPlayed' | 'hideFromResume' | 'setFavorite' | 'saveLibraryOrders'>;
 export type ConnectionOverview = Awaited<ReturnType<Hub['connectionOverview']>>;
 

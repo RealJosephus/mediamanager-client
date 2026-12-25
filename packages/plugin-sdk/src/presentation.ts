@@ -66,6 +66,7 @@ export interface SourceLibraryView {
   thumbUrl?: string;
   excludeFromHome: boolean;
   canSetLanding?: boolean;
+  canListFilters?: boolean;
   canFilterHdr?: boolean;
   canHide?: boolean;
   canRefresh?: boolean;
@@ -191,18 +192,24 @@ export interface SourcePresentationRequest {
   overflow?: boolean;
   locale?: string;
 }
-export interface SourceLibraryRequest {
+/** Values are local to the account, view and tab that returned the choices. */
+export type SourceLibraryFacet = 'years' | 'genres' | 'tags' | 'ratings' | 'audioLanguages' | 'subtitleLanguages';
+export type SourceLibraryFacets = Partial<Record<SourceLibraryFacet, readonly { value: string; label: string }[]>>;
+export interface SourceLibraryScope {
   viewId: string;
   tab: SourceLibraryTab;
   parentId?: string;
+}
+export interface SourceLibraryRequest extends SourceLibraryScope {
   offset: number;
   limit: number;
   sort?: SourceLibrarySort;
   descending?: boolean;
   filters?: {
     played?: boolean; favorite?: boolean; resumable?: boolean; groupCollections?: boolean;
-    genreId?: string; studioId?: string; tagId?: string; personId?: string; artistId?: string; year?: number; rating?: string; ultraHd?: boolean; hdr?: boolean;
-  };
+    genreId?: string; studioId?: string; tagId?: string; personId?: string; artistId?: string;
+    ultraHd?: boolean; hdr?: boolean;
+  } & Partial<Record<SourceLibraryFacet, readonly string[]>>;
   search?: string;
   letter?: string;
 }
@@ -226,6 +233,7 @@ export interface SourcePresentationContract extends SourcePlaylistContract, Sour
   presentation(request: SourcePresentationRequest): Promise<SourcePresentation>;
   fetchPage(revision: string, sectionId: string, offset: number, order?: SourceLibrarySort, descending?: boolean): Promise<SourceCardPage>;
   libraryPage(revision: string, query: SourceLibraryRequest): Promise<SourceCardPage>;
+  libraryFilters?(revision: string, scope: SourceLibraryScope): Promise<SourceLibraryFacets>;
   searchCatalog(revision: string, query: SourceSearchRequest): Promise<SourceCardPage>;
   recordSearch(revision: string, ids: readonly string[], selected: boolean): Promise<void>;
   homeEditor(revision: string): Promise<SourceHomeEditor>;

@@ -1,5 +1,6 @@
 // @ts-check
 import { cardPage, checkedId, record, validId } from './presentation-cards.mjs';
+import { applyFilters, fetchFilters } from './library-filters.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryRequest} Query */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryView} View */
@@ -45,12 +46,29 @@ export function videoLibraryQuery(params, kind, sort, descending, variant) {
   }
 }
 
+/** @param {View} view @param {Query['tab']} tab @param {boolean} variant */
+function libraryTypes(view, tab, variant) {
+  if (tab === 'videos' && view.kind === 'movies') return 'Movie';
+  if (variant && view.kind === 'audiobooks' && tab === 'audiobooks') return 'MusicAlbum,Audio';
+  if (!variant && view.kind === 'books' && (tab === 'favorites' || tab === 'suggestions')) return 'Book,AudioBook';
+  return itemTypes[tab] ?? contents[view.kind];
+}
+
+/** @param {{variant: boolean; modern: boolean; userId: string; views: View[];
+ *   scope: import('../plugin-sdk/src/index.ts').SourceLibraryScope; get(path: string): Promise<any>}} input */
+export async function fetchLibraryFilters({ variant, modern, userId, views, scope, get }) {
+  const view = views.find(row => row.id === scope.viewId);
+  if (!view?.canListFilters || !view.tabs.includes(scope.tab) || !Object.hasOwn(itemTypes, scope.tab)) throw new Error('forbidden');
+  return fetchFilters({ variant, modern, userId, parentId: scope.parentId ?? view.id,
+    types: libraryTypes(view, scope.tab, variant), music: view.kind === 'music' || view.kind === 'audiobooks', get });
+}
+
 /**
- * @param {{variant: boolean; userId: string; views: View[]; hideMissing: boolean; hidePlayed: boolean;
+ * @param {{variant: boolean; modern: boolean; userId: string; views: View[]; hideMissing: boolean; hidePlayed: boolean;
  *   query: Query; get(path: string): Promise<any>; map(row: Row, kind?: Card['kind']): Card | undefined}} input
  * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceCardPage>}
  */
-export async function fetchLibrary({ variant, userId, views, hideMissing, hidePlayed, query, get, map }) {
+export async function fetchLibrary({ variant, modern, userId, views, hideMissing, hidePlayed, query, get, map }) {
   const view = views.find(row => row.id === query.viewId);
   if (!view || !view.tabs.includes(query.tab)) throw new Error('forbidden');
   const { tab, limit, filters = {}, offset, search, letter, descending } = query;
@@ -67,13 +85,12 @@ export async function fetchLibrary({ variant, userId, views, hideMissing, hidePl
   if (tab !== 'folders') params.set('Recursive', 'true');
   else params.set('Fields', params.get('Fields') + ',ChildCount');
   if (search?.trim()) params.set('SearchTerm', search.trim());
-  let path = 'Users/' + encodeURIComponent(userId) + '/Items';
+  // Jellyfin exposes language filters only on the current Items controller.
+  let path = filters.audioLanguages?.length || filters.subtitleLanguages?.length ? 'Items' : 'Users/' + encodeURIComponent(userId) + '/Items';
   const spoken = variant && view.kind === 'audiobooks';
   const group = named[spoken && tab === 'authors' ? 'artists' : tab];
-  let types = tab === 'videos' && view.kind === 'movies' ? 'Movie' : itemTypes[tab] ?? contents[view.kind];
+  let types = libraryTypes(view, tab, variant);
   const spokenTitles = spoken && tab === 'audiobooks';
-  if (spokenTitles) types = 'MusicAlbum,Audio';
-  if (!variant && view.kind === 'books' && (tab === 'favorites' || tab === 'suggestions')) types = 'Book,AudioBook';
   if (group) {
     path = group[0];
     if (tab === 'genres' && (view.kind === 'music' || spoken)) path = 'MusicGenres';
@@ -103,8 +120,7 @@ export async function fetchLibrary({ variant, userId, views, hideMissing, hidePl
   if (typeof filters.played === 'boolean') params.set('IsPlayed', String(filters.played));
   if (typeof filters.favorite === 'boolean') params.set('IsFavorite', String(filters.favorite));
   if (filters.resumable) params.set('Filters', 'IsResumable');
-  if (filters.year !== undefined && Number.isInteger(filters.year)) params.set('Years', String(filters.year));
-  if (filters.rating) params.set('OfficialRatings', filters.rating);
+  applyFilters(params, filters, variant, modern);
   if (filters.ultraHd) params.set('Is4K', 'true');
   if (filters.hdr && variant) params.set('IsHDR', 'true');
   if (view.collectionGrouping === 'optional' && typeof filters.groupCollections === 'boolean') {

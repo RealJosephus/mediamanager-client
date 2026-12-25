@@ -133,7 +133,7 @@ export function libraryView(row, config, prefs, variant, root, admin = false) {
     posterUrl: image(root, id, 'Primary', row.ImageTags?.Primary, 720),
     thumbUrl: image(root, id, 'Thumb', row.ImageTags?.Thumb, 720) ?? image(root, id, 'Backdrop', row.BackdropImageTags?.[0], 720),
     excludeFromHome: included(row, config.LatestItemsExcludes),
-    canSetLanding: variant || kind !== 'music-videos', canFilterHdr: variant,
+    canSetLanding: variant || kind !== 'music-videos', canFilterHdr: variant, canListFilters: true,
     canHide: variant || row.Type === 'Channel' || ['collections', 'playlists'].includes(kind),
     canRefresh: admin && kind !== 'live-tv' && (!variant || kind !== 'collections'),
     canScan: admin && kind !== 'live-tv' && (!variant || !['collections', 'playlists'].includes(kind)),

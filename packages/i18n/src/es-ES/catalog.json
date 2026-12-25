@@ -76,6 +76,8 @@
   "all": "Todo",
   "progress": "En curso",
   "parental": "Clasificación por edad",
+  "trackLanguages": "Idioma del audio",
+  "captionLanguages": "Idioma de los subtítulos",
   "ultra": "4K",
   "hdr": "HDR",
   "group": "Agrupar películas en colecciones",

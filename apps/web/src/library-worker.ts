@@ -159,6 +159,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'saveLibraryOrders': return hub.saveLibraryOrders(...command.args);
     case 'fetchPage': return hub.fetchPage(...command.args);
     case 'libraryPage': return hub.libraryPage(...command.args);
+    case 'libraryFilters': return hub.libraryFilters(...command.args);
     case 'resolveMediaLink': return hub.resolveMediaLink(...command.args);
     case 'searchCatalog': return hub.searchCatalog(...command.args);
     case 'searchGroups': return hub.searchGroups();

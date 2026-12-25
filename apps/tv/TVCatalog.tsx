@@ -61,7 +61,8 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
     item.name.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : [];
   const pages = useCatalogPages(hub, home, route, { tab, sort, descending, filters, group: identifiers ? 'videos' : currentGroup,
     text: identifiers ? undefined : term, identifiers, limit: catalogPageSize, letter,
-    sourceIds: search ? scope.selected : undefined }, true, visitFolder);
+    sourceIds: search ? scope.selected : undefined }, true, visitFolder, !!draft);
+  const { facets } = pages;
   const indexVisible = !actions.merged && !!pages.alphabet;
   const results = search && searchLayout(pages.entries, currentGroup);
   const shape = results && !results.mixed.length ? results.shape : libraryShape;
@@ -206,11 +207,13 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
               choose={value => edit({ ...draft, played: ['played', 'unplayed'].includes(value) ? value === 'played' : undefined,
                 resumable: value === 'progress' || undefined })} />
             <Action label={t('catalog:favorites')} toggle checked={!!draft.favorite} press={() => edit({ ...draft, favorite: !draft.favorite || undefined })} />
-            <TextInput accessibilityLabel={t('catalog:year')} placeholder={t('catalog:year')} className="bg-stage text-ink rounded-lg p-3 text-xl"
-              keyboardType="numeric" value={String(draft.year ?? '')} onChangeText={value => edit({ ...draft, year: Number(value) || undefined })} />
+            {facets.loading && !facets.failed.length && <Text className="text-secondary text-xl">{t('library:loading')}</Text>}
+            {!!facets.failed.length && <RetryNotice error={t('library:sourceUnavailable', { names: facets.failed.join(', ') })}
+              loading={facets.loading} retry={facets.retry} />}
+            {facets.menus.map(({ name, title, choices }) => <TVChoices key={name} label={t(title)} multiple
+              disabled={false} selected={draft[name] ?? []} choices={choices}
+              choose={next => edit({ ...draft, [name]: next.length ? next : undefined })} />)}
             {film && <>
-              <TextInput accessibilityLabel={t('catalog:parental')} placeholder={t('catalog:parental')} className="bg-stage text-ink rounded-lg p-3 text-xl"
-                value={draft.rating ?? ''} onChangeText={value => edit({ ...draft, rating: value || undefined })} />
               <Action label={t('catalog:ultra')} toggle checked={!!draft.ultraHd} press={() => edit({ ...draft, ultraHd: !draft.ultraHd || undefined })} />
               {views.every(v => v.view.canFilterHdr) && <Action label={t('catalog:hdr')} toggle checked={!!draft.hdr}
                 press={() => edit({ ...draft, hdr: !draft.hdr || undefined })} />}
@@ -222,7 +225,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
           </ScrollView>
           <View className="flex-row gap-3">
             <Action label={t('catalog:reset')} press={() => edit({})} /><Action label={t('common:cancel')} press={() => edit(undefined)} />
-            <Action primary label={t('common:apply')} press={() => { filter({ ...draft, rating: draft.rating?.trim() || undefined }); edit(undefined); }} />
+            <Action primary label={t('common:apply')} press={() => { filter(draft); edit(undefined); }} />
           </View>
         </TVFocusGuideView>
       </View>

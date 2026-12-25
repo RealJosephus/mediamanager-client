@@ -6,7 +6,7 @@ import { changes, completeSlots, readSettings } from './presentation-settings.mj
 import { trackLanguages } from './media-browser-locales.mjs';
 import { searchable, searchItems } from './search-query.mjs';
 import { collectionCandidate, managesCollections, playlistMethods } from './playlists.mjs';
-import { fetchLibrary } from './library-query.mjs';
+import { fetchLibrary, fetchLibraryFilters } from './library-query.mjs';
 import { itemEditor } from './metadata-page.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePresentationContract} Contract */
@@ -110,6 +110,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const dictionary = variant && atLeast(version, '4.9.0.23');
     const server = variant && atLeast(version, '4.10.0.4');
     const supportsNextUpOptions = native || !variant && atLeast(version, '10.9');
+    const modernFilters = native || !variant && atLeast(version, '10.12');
     const rules = playlistRules?.(version);
     const playlistEntryIds = rules?.entryIds ?? variant, playlistMove = rules?.move;
     /** @type {import('./playlist-settings.mjs').SettingsMode | undefined} */
@@ -153,7 +154,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       return card;
     }
     return { model, policy, searchableItems: new Set(), dictionary, config, prefs, sources, views, settings, server, options,
-      supportsNextUpOptions, playlistEntryIds, playlistMove, playlistSettingsMode, plan, map };
+      modernFilters, supportsNextUpOptions, playlistEntryIds, playlistMove, playlistSettingsMode, plan, map };
   }
   /** @param {string} revision */
   function check(revision) {
@@ -184,10 +185,19 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     return page;
   };
 
+  /** @type {NonNullable<Contract['libraryFilters']>} */
+  const libraryFilters = async (revision, scope) => {
+    const state = check(revision);
+    const facets = await fetchLibraryFilters({ variant, modern: state.modernFilters, userId, views: state.views, scope,
+      get(path) { check(revision); return get(path); } });
+    check(revision);
+    return facets;
+  };
+
   /** @type {Contract['libraryPage']} */
   const libraryPage = async (revision, query) => {
     const state = check(revision);
-    const page = await fetchLibrary({ variant, userId, query, get, views: state.views, map: state.map,
+    const page = await fetchLibrary({ variant, modern: state.modernFilters, userId, query, get, views: state.views, map: state.map,
       hideMissing: state.model.library.hideMissingEpisodes, hidePlayed: state.config.HidePlayedInSuggestions === true });
     check(revision);
     return page;
@@ -374,5 +384,5 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const hideFromResume = async (itemId, hide) => {
     await request(accountPath + '/Items/' + encodeURIComponent(checkedId(itemId)) + '/HideFromResume?Hide=' + String(hide), { method: 'POST' });
   };
-  return { ...playlistMethods({ root, userId, request, variant, check, readAccount, collectionWrites }), presentation, fetchPage, libraryPage, searchCatalog, recordSearch, homeEditor, editHome, updatePresentation, refreshItem, setPlayed, ...variant ? { hideFromResume } : {} };
+  return { ...playlistMethods({ root, userId, request, variant, check, readAccount, collectionWrites }), presentation, fetchPage, libraryPage, libraryFilters, searchCatalog, recordSearch, homeEditor, editHome, updatePresentation, refreshItem, setPlayed, ...variant ? { hideFromResume } : {} };
 }

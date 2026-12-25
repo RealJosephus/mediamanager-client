@@ -19,6 +19,7 @@ import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
+import { filmClassification, verifyLibraryFilters } from './library-filters.mjs';
 import { verifyFolderClassification, verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyVersions } from './video-versions.mjs';
 import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
@@ -119,7 +120,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     '-map', '3:s:0', '-c:v', 'copy', '-c:a', 'aac', '-c:s', 'srt', '-metadata:s:a:0', 'language=eng', '-disposition:a:0', 'default',
     '-metadata:s:a:1', 'language=fra', '-disposition:a:1', '0', '-t', '60', mkvFile],
   { input: '1\n00:00:00,000 --> 00:01:00,000\nLibrary dialogue\n' });
-  await writeFile(join(mkvDir, 'movie.nfo'), '<movie><title>Container playback</title><year>2026</year></movie>');
+  await writeFile(join(mkvDir, 'movie.nfo'), '<movie><title>Container playback</title><year>2026</year>' + filmClassification + '</movie>');
   const delegatedTitle = 'Delegated playback', delegatedLibrary = join(root, 'delegated-library');
   const delegatedFile = join(root, 'delegated.mkv');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-i', mkvFile, '-map', '0:v', '-map', '0:a', '-map', '0:s', '-c', 'copy',
@@ -514,6 +515,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal(saved.position, 21.75);
     const continuing = await catalog.browse('', 0, true);
     assert.deepEqual(continuing.entries.map(item => [item.id, item.position]), [[movie.id, saved.position]]);
+    await t.test('the signed-in library filters scanned film metadata and stream languages', scenario =>
+      verifyLibraryFilters(scenario, catalog.presentation, mkvTitle, { streams: true }));
     await t.test('home exclusions respect the scanned library without hiding an explicitly opened movie', async () => {
       const home = catalog.presentation;
       const initial = await home.presentation({ television: false });

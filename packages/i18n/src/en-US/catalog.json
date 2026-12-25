@@ -76,6 +76,8 @@
   "all": "All",
   "progress": "In progress",
   "parental": "Parental rating",
+  "trackLanguages": "Audio language",
+  "captionLanguages": "Subtitle language",
   "ultra": "4K",
   "hdr": "HDR",
   "group": "Group movies into collections",

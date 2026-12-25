@@ -3,6 +3,7 @@ import test from 'node:test';
 import { appendCards, appendEntries, artwork, cardIcon, cardKey, homeRows, homeSlots, mediaCategories, musicSource, populateRows, type AccountHome, type CatalogView, type HomePage } from '../../packages/app-state/src/home.ts';
 import { musicRouteForSource } from '../../packages/app-state/src/music.ts';
 import { mergeCatalogCards, orderCatalogCards } from '../../packages/app-state/src/catalog-merge.ts';
+import { mergeLibraryFilters, scopeLibraryFilters } from '../../packages/app-state/src/catalog-filters.ts';
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
@@ -21,6 +22,24 @@ test('source marks accept the app symbol and monochrome paths without markup or 
       assert.equal(validatePluginManifest({ ...raw, sourceMark }).valid, false);
     }
   }
+});
+
+test('merged filter menus resolve each selection into that library alone before crossing the session boundary', () => {
+  const first = { genres: [{ value: '01', label: 'History' }, { value: '02', label: 'Travel' }],
+    tags: [{ value: 'Summer', label: 'Summer' }], years: [{ value: '2017', label: '2017' }],
+    audioLanguages: [{ value: 'fra', label: 'Français' }] };
+  const second = { genres: [{ value: 'Travel', label: 'Travel' }], tags: [{ value: '17', label: 'Personal archive' }],
+    years: [{ value: '2021', label: '2021' }], audioLanguages: [{ value: 'fra', label: 'French' }] };
+  const menus = mergeLibraryFilters([first, second]);
+  assert.deepEqual(menus.map(group => [group.name, group.choices.map(row => row.value)]), [
+    ['genres', ['History', 'Travel']], ['tags', ['Personal archive', 'Summer']], ['years', ['2021', '2017']], ['audioLanguages', ['fra']],
+  ]);
+  assert.ok(!mergeLibraryFilters([first], { genreId: '01' }).some(group => group.name === 'genres'));
+  const selection = { genres: ['Travel', 'History'], tags: ['Personal archive', 'Summer'], audioLanguages: ['fra'], played: false };
+  assert.deepEqual(scopeLibraryFilters(selection, first), { genres: ['01', '02'], tags: ['Summer'], audioLanguages: ['fra'], played: false });
+  assert.deepEqual(scopeLibraryFilters(selection, second), { genres: ['Travel'], tags: ['17'], audioLanguages: ['fra'], played: false });
+  assert.equal(scopeLibraryFilters({ ...selection, tags: ['Personal archive'] }, first), undefined);
+  assert.equal(scopeLibraryFilters(selection, {}), undefined);
 });
 
 test('switching search scope temporarily falls back to usable media types without forgetting the prior filter', () => {
