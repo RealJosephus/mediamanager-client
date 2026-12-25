@@ -147,7 +147,11 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
                         && entry.language.as_deref() == Some(language)
                 })
             };
-            assert!(selected(second, "fr"), "Expected the second VobSub track");
+            assert!(
+                selected(second, "fr"),
+                "Expected the second VobSub track, got {:?}",
+                player.tracks().tracks
+            );
             let first = player.load_subtitle(revision, &pair(0, &data), "", "")?;
             assert_ne!(second, first);
             assert!(selected(first, "en"));
@@ -160,6 +164,26 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
             let last = player.load_subtitle(revision, &text.to_string(), "Text", "de")?;
             assert!(selected(last, "de"));
             player.select_track(revision, TrackKind::Subtitle, 0)?;
+            let attached: Vec<u32> = serde_json::from_str(
+                &player.load_library_audio(revision, &format!("{url}/film.mka?grant=audio"))?,
+            )?;
+            assert_eq!(attached.len(), 2);
+            let list = player.tracks();
+            for (id, title, languages) in [
+                (attached[0], "Main", &["eng", "en"][..]),
+                (attached[1], "Commentary", &["fra", "fre", "fr"][..]),
+            ] {
+                let entry = list
+                    .tracks
+                    .iter()
+                    .find(|t| t.kind == TrackKind::Audio && t.id == id)
+                    .unwrap();
+                assert_eq!(entry.title.as_deref(), Some(title));
+                assert!(
+                    languages.contains(&entry.language.as_deref().unwrap()),
+                    "{entry:?}"
+                );
+            }
             assert_eq!(player.status().track_revision, revision);
             assert!(player.status().paused);
             continue;
