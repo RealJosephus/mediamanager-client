@@ -117,6 +117,8 @@
   "guideEarlier": "Earlier",
   "guideLater": "Later",
   "guideNow": "Now",
+  "guideDate": "Guide date",
+  "retryGuideDates": "Retry loading dates",
   "guideRefresh": "Refresh",
   "previousChannels": "Previous channels",
   "nextChannels": "Next channels",

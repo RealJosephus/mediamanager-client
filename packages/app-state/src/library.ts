@@ -1613,6 +1613,14 @@ export function createLibraryHub(
       if (!session.epgGrid) throw new Error('unsupported');
       return channelIds.length ? withPersonalAccess(slotId, 'online', () => session.epgGrid!(startIso, endIso, channelIds)) : [];
     },
+    async liveGuideRange(slotId: string) {
+      const session = liveSession(slotId);
+      if (!session.guideRange) return;
+      const range = await withPersonalAccess(slotId, 'online', () => session.guideRange!());
+      const start = Date.parse(range.startIso), end = Date.parse(range.endIso);
+      if (!(start < end) || end - start > 366 * 86400000) throw new Error('response');
+      return { startIso: new Date(start).toISOString(), endIso: new Date(end).toISOString() };
+    },
     async suggestedPrograms(slotId: string, filter: SourceProgramFilter, offset = 0) {
       const session = liveSession(slotId);
       if (!session.listSuggestedPrograms) throw new Error('unsupported');

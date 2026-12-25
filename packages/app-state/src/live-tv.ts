@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { message } from '@mediamanager/i18n';
-import type { SourceChannelEntry, SourceEpgProgram, SourceProgramFilter, SourceSuggestedProgram, SourceRecordingDefaults,
+import type { SourceChannelEntry, SourceEpgProgram, SourceGuideRange, SourceProgramFilter, SourceSuggestedProgram, SourceRecordingDefaults,
   SourceRecordingEntry, SourceRecordingScheduleRequest, SourceRecordingTimer, SourceSeriesRecordingOptions } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 
 export type LiveTvLibrary = Pick<ReturnType<typeof createLibraryHub>, 'liveChannels' | 'livePrograms' | 'recordings' | 'recordingTimers'
-  | 'suggestedPrograms' | 'recordingDefaults' | 'scheduleRecording' | 'cancelRecordingTimer' | 'editRecordingTimer'>;
+  | 'liveGuideRange' | 'suggestedPrograms' | 'recordingDefaults' | 'scheduleRecording' | 'cancelRecordingTimer' | 'editRecordingTimer'>;
 
 export const guideSections = {
   onNow: 'library:onNow', grid: 'library:programGuide', channels: 'library:guideChannels', suggestions: 'library:guideSuggestions',
@@ -53,6 +53,33 @@ export function guideWindow(anchor: number, daily: boolean) {
   return { startIso: first.toISOString(), endIso: last.toISOString() };
 }
 
+// A guide day is a local calendar date. Adding a fixed number of hours
+// skips or repeats dates around a daylight-saving transition.
+export function guideDates(range: SourceGuideRange, anchor: number, format: Intl.DateTimeFormat) {
+  const selected = new Date(anchor);
+  selected.setHours(0, 0, 0, 0);
+  const day = new Date(range.startIso);
+  day.setHours(0, 0, 0, 0);
+  const end = Date.parse(range.endIso);
+  const dates = new Set<number>([+selected]);
+  while (+day < end) {
+    dates.add(+day);
+    day.setDate(day.getDate() + 1);
+    day.setHours(0, 0, 0, 0);
+  }
+  const choices = [...dates].sort((a, b) => a - b).map(time => ({ value: String(time), label: format.format(time) }));
+  return {
+    choices, value: String(+selected),
+    resolve(value: string) {
+      const time = Number(value);
+      if (!dates.has(time) || time === +selected) return;
+      const requested = new Date(time), original = new Date(anchor);
+      requested.setHours(original.getHours(), original.getMinutes(), 0, 0);
+      return Math.max(Date.parse(range.startIso), Math.min(+requested, end - 1));
+    },
+  };
+}
+
 export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string, hourCycle: 'auto' | 'h23' | 'h12' = 'auto') {
   const [section, changeSection] = useState<GuideSection>('onNow');
   const [features, setFeatures] = useState({ recordings: false, timers: false, options: false, suggestions: false });
@@ -72,6 +99,9 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   const offset = offsets.at(-1)!;
   const [clock, setClock] = useState(Date.now);
   const [gridTime, setGridTime] = useState<number>();
+  const [range, setRange] = useState<SourceGuideRange>();
+  const [dateError, setDateError] = useState(false);
+  const [dateRetry, retryDates] = useState(0);
   const [schedule, setSchedule] = useState<{ channel: SourceChannelEntry; time: number | undefined }>();
   const channel = schedule?.channel;
   const anchor = (schedule ? schedule.time : section === 'grid' ? gridTime : undefined) ?? clock;
@@ -141,6 +171,20 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       utc: new Intl.DateTimeFormat(locale, { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short', ...cycle }),
     };
   }, [locale, hourCycle]);
+
+  const calendarOpen = Boolean(channel || section === 'grid');
+  const calendar = useMemo(() => range && guideDates(range, anchor, formats.date), [range, anchor, formats]);
+  useEffect(() => {
+    if (!calendarOpen) return;
+    let active = true;
+    setDateError(false);
+    void api.liveGuideRange(slotId).then(value => {
+      if (active) setRange(value);
+    }, () => {
+      if (active) { setRange(undefined); setDateError(true); }
+    });
+    return () => { active = false; };
+  }, [api, slotId, calendarOpen, revision, dateRetry]);
 
   useEffect(() => {
     mounted.current = true;
@@ -326,6 +370,11 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     channels, byChannel, channel, setChannel, program, chooseProgram, timers, timersOpen, timer, chooseTimer,
     airing: (id: string) => byChannel.get(id)?.filter(row => Date.parse(row.startIso) <= clock && Date.parse(row.endIso) > clock) ?? [],
     startIso, endIso, basis, formats, locale, next, hasPrevious: offsets.length > 1, anyTime, fields, canSave, submission,
+    calendar, dateError, retryDates: () => retryDates(value => value + 1),
+    selectDate: (value: string) => {
+      const time = calendar?.resolve(value);
+      if (time !== undefined) setSelectedTime(time);
+    },
     fixedLabel: basis !== 'utc' ? 'library:originalAirtime' as const
       : editableDays ? 'library:originalUtcTime' as const : 'library:originalUtcAirtime' as const,
     fixedNotice: basis !== 'utc' ? 'library:fixedServerNotice' as const

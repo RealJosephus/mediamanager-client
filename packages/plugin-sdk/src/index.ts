@@ -693,6 +693,11 @@ export interface SourceProgramFilter {
   category?: SourceEpgProgram['category'];
 }
 
+export interface SourceGuideRange {
+  startIso: string;
+  endIso: string;
+}
+
 export interface SourceSuggestedProgram extends SourceEpgProgram {
   channel: SourceChannelEntry;
 }
@@ -996,6 +1001,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   readonly seriesTimeBasis?: 'utc' | 'server';
   listChannels?(offset?: number, limit?: number): Promise<readonly SourceChannelEntry[]>;
   epgGrid?(startIso: string, endIso: string, channelIds?: readonly string[]): Promise<readonly SourceEpgProgram[]>;
+  guideRange?(): Promise<SourceGuideRange>;
   listSuggestedPrograms?(filter: SourceProgramFilter, offset: number, limit: number):
     Promise<{ entries: readonly SourceSuggestedProgram[]; next: number | null }>;
   prepareLiveChannel?(channelId: string, supported: readonly string[], useDecoder: boolean): Promise<SourcePreparedStream>;

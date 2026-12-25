@@ -343,6 +343,10 @@ const server = createServer(async (req, res) => {
       SupportsDirectPlay: true, MediaStreams: [{ Type: 'Audio', Index: 0, Codec: 'pcm_s16le' }] }] });
   }
   if (path === 'LiveTv/Channels' && req.method === 'GET') { record(); return list([channel]); }
+  if (path === 'LiveTv/GuideInfo' && req.method === 'GET') {
+    record();
+    return json(200, { StartDate: program.StartDate, EndDate: new Date(Date.now() + 3 * 86400000).toISOString() });
+  }
   if (path === 'LiveTv/Programs/Recommended' && req.method === 'GET') {
     record();
     return list(query.get('IsAiring') === 'true' ? [{ ...program, ChannelName: channel.Name, ChannelNumber: channel.Number,

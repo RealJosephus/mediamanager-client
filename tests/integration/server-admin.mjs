@@ -417,6 +417,8 @@ async function verifyRecorder(recorder, first) {
   assert.deepEqual(episodes.map(row => [Date.parse(row.startIso), row.isSeries, row.indicators.repeat]),
     [[first, true, false], [first + 86400000, true, true]]);
   const [pilot] = episodes;
+  const range = await recorder.guideRange();
+  assert.ok(Date.parse(range.startIso) < first && Date.parse(range.endIso) >= Date.parse(episodes[1].endIso));
   const live = await recorder.listSuggestedPrograms({ when: 'now' }, 0, 1);
   assert.deepEqual(live.entries.map(row => [row.channel.name, row.channel.id, row.channelId, row.title]),
     [['Local channel', pilot.channelId, pilot.channelId, 'Morning shuttle']]);

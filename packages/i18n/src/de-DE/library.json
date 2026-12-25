@@ -117,6 +117,8 @@
   "guideEarlier": "Früher",
   "guideLater": "Später",
   "guideNow": "Jetzt",
+  "guideDate": "Programmtag",
+  "retryGuideDates": "Tage erneut laden",
   "guideRefresh": "Aktualisieren",
   "previousChannels": "Vorherige Sender",
   "nextChannels": "Nächste Sender",

@@ -5,6 +5,7 @@
 .live-day, .live-day nav { display: flex; align-items: center; }
 .live-day { margin-block: var(--panel-gap); flex-wrap: wrap; gap: var(--mm-space-xs) var(--panel-gap); }
 .live-day h2 { margin-inline-end: auto; font-size: 15px; color: var(--mm-ink-secondary); }
+.live-day > .choice-menu { min-width: 0; max-width: 100%; margin-inline-end: auto; }
 .live-stations { display: grid; gap: var(--panel-gap); }
 .live-stations li { display: flex; align-items: center; padding: var(--mm-space-xs) var(--mm-space-sm); background: var(--mm-surface-1); border-radius: var(--panel-radius); }
 .live-stations li > div { flex: 1; min-width: 0; }

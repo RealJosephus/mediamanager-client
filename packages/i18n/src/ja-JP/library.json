@@ -117,6 +117,8 @@
   "guideEarlier": "前の時間帯",
   "guideLater": "次の時間帯",
   "guideNow": "現在",
+  "guideDate": "番組表の日付",
+  "retryGuideDates": "日付を再読み込み",
   "guideRefresh": "更新",
   "previousChannels": "前のチャンネル一覧",
   "nextChannels": "次のチャンネル一覧",

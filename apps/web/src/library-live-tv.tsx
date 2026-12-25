@@ -30,6 +30,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
   const api = useMemo<LiveTvLibrary>(() => ({
     liveChannels: (...args) => source.call('liveChannels', ...args),
     livePrograms: (...args) => source.call('livePrograms', ...args),
+    liveGuideRange: (...args) => source.call('liveGuideRange', ...args),
     suggestedPrograms: (...args) => source.call('suggestedPrograms', ...args),
     recordings: (...args) => source.call('recordings', ...args),
     recordingTimers: (...args) => source.call('recordingTimers', ...args),
@@ -211,7 +212,12 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
         </ul>)}
       </> : <>
         {(channel || guide.channels.length > 0) && <div className="live-day">
-          <h2>{guide.formats.date.format(new Date(guide.startIso))}{channel && ' · ' + t('library:channelSchedule')}</h2>
+          {(channel || guide.section === 'grid') && guide.calendar
+            ? <ChoiceMenu hideLabel label={t('library:guideDate')} value={guide.calendar.value} choices={guide.calendar.choices}
+              onChange={value => { guide.selectDate(value); grid.current?.scrollTo({ left: 0 }); }} />
+            : <h2>{guide.formats.date.format(new Date(guide.startIso))}{channel && ' · ' + t('library:channelSchedule')}</h2>}
+          {(channel || guide.section === 'grid') && guide.dateError &&
+            <button className="secondary" onClick={guide.retryDates}>{t('library:retryGuideDates')}</button>}
           {(channel || guide.section === 'grid') && <nav>
             <IconButton icon="chevron-left" label={t(channel ? 'library:guidePreviousDay' : 'library:guideEarlier')} onClick={() => guide.move(-1)} />
             <button className="secondary" onClick={() => { guide.now(); grid.current?.scrollTo({ left: 0 }); }}>{t('library:guideNow')}</button>

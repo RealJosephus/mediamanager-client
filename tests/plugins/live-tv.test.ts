@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { sourceEndpoint } from '../../packages/host-core/src/source-endpoint.mjs';
 import { isolatedSourceModule } from '../../packages/host-core/src/source-runtime.ts';
-import { adjacentProgram, groupGuidePrograms, guideTicks, guideWindow, offsetChanges, positionPrograms, programTags, recordingDays, validTimerValue } from '../../packages/app-state/src/live-tv.ts';
+import { adjacentProgram, groupGuidePrograms, guideDates, guideTicks, guideWindow, offsetChanges, positionPrograms, programTags, recordingDays, validTimerValue } from '../../packages/app-state/src/live-tv.ts';
 import { createMemoryBackend, createScopedStorage, type SourcePlugin, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource as mediaManager, restoreSource as restoreMediaManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { connectSource as jellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
@@ -129,6 +129,18 @@ for (const profile of profiles) {
       assert.equal(channel.isLive, true);
       await session.update!(channel.id, 'stop', 0, true);
     } finally { await session.signOut(); }
+  });
+
+  test(profile.name + ' normalizes guide coverage instants and rejects ambiguous or empty ranges', async () => {
+    let response: Record<string, unknown> = { StartDate: beforeDst, EndDate: guideEnd };
+    const { session } = await fixture(profile, ({ path, method }) => {
+      assert.equal(path, 'LiveTv/GuideInfo');
+      assert.equal(method, 'GET');
+      return Response.json(response);
+    });
+    assert.deepEqual(await session.guideRange!(), { startIso: new Date(beforeDst).toISOString(), endIso: guideEnd });
+    for (response of [{}, { StartDate: guideStart, EndDate: guideStart }, { StartDate: guideEnd, EndDate: guideStart },
+      { StartDate: '2027-03-28T00:15:00', EndDate: guideEnd }]) await assert.rejects(session.guideRange!(), /response/);
   });
 
   test(profile.name + ' retains live recommendation rank and uses real offsets for upcoming broadcasts', async () => {
@@ -537,6 +549,17 @@ test('guide day navigation spans both daylight-saving transitions in the device 
     assert.equal(offsetChanges('2027-10-31T02:00:00Z', '2027-10-31T05:00:00Z'), false);
     assert.deepEqual(spring, { startIso: '2027-03-27T23:00:00.000Z', endIso: '2027-03-28T22:00:00.000Z' });
     assert.deepEqual(fall, { startIso: '2027-10-30T22:00:00.000Z', endIso: '2027-10-31T23:00:00.000Z' });
+    for (const range of [spring, fall]) {
+      const start = Date.parse(range.startIso);
+      const previous = start - 86400000;
+      const calendar = guideDates({ startIso: new Date(previous).toISOString(),
+        endIso: new Date(Date.parse(range.endIso) + 86400000).toISOString() },
+      previous + 18 * 3600000, new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium' }));
+      assert.deepEqual(calendar.choices.map(row => +row.value), [previous, start, Date.parse(range.endIso)]);
+      assert.equal(new Date(calendar.resolve(String(start))!).getHours(), 18);
+      assert.equal(calendar.resolve(calendar.value), undefined);
+      assert.equal(calendar.resolve('0'), undefined);
+    }
   } finally { if (timezone === undefined) delete process.env.TZ; else process.env.TZ = timezone; }
 });
 

@@ -37,10 +37,19 @@ export async function suggestedPage(read, query, filter, offset, limit) {
 }
 
 /**
- * @param {Read} read @param {string} userId @param {(value: unknown) => string} identifier
+ * @param {Read} read @param {(path: string) => Promise<Response>} request
+ * @param {string} userId @param {(value: unknown) => string} identifier
  * @param {(value: unknown) => string} instant @param {boolean} explicitNewFlag
  */
-export function guidePrograms(read, userId, identifier, instant, explicitNewFlag) {
+export function guidePrograms(read, request, userId, identifier, instant, explicitNewFlag) {
+  /** @type {NonNullable<Session['guideRange']>} */
+  const guideRange = async () => {
+    const info = await (await request('LiveTv/GuideInfo')).json();
+    const startIso = instant(info?.StartDate), endIso = instant(info?.EndDate);
+    if (Date.parse(endIso) <= Date.parse(startIso)) throw new Error('response');
+    return { startIso, endIso };
+  };
+
   /** @param {Row} row @returns {import('../plugin-sdk/src/index.ts').SourceEpgProgram} */
   function program(row) {
     const channelId = identifier(row.ChannelId), id = identifier(row.Id);
@@ -94,5 +103,5 @@ export function guidePrograms(read, userId, identifier, instant, explicitNewFlag
     });
     return { entries, next: page.next };
   };
-  return { epgGrid, listSuggestedPrograms };
+  return { guideRange, epgGrid, listSuggestedPrograms };
 }

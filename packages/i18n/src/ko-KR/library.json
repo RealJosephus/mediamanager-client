@@ -117,6 +117,8 @@
   "guideEarlier": "이전 시간",
   "guideLater": "다음 시간",
   "guideNow": "지금",
+  "guideDate": "편성표 날짜",
+  "retryGuideDates": "날짜 다시 불러오기",
   "guideRefresh": "새로고침",
   "previousChannels": "이전 채널",
   "nextChannels": "다음 채널",

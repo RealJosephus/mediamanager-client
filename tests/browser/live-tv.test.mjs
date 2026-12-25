@@ -53,6 +53,9 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
         if (path === 'Users/' + user + '/Items') return json({ Items: [], TotalRecordCount: 0 });
         if (path === 'LiveTv/Channels') return json({ Items: [{ Id: channel, Name: 'Studio TV', Number: '7' },
           { Id: other, Name: 'Regional TV', Number: '8' }], TotalRecordCount: 2 });
+        if (path === 'LiveTv/GuideInfo') return json({
+          StartDate: new Date().toISOString(), EndDate: new Date(Date.now() + 3 * 86400000).toISOString(),
+        });
         if (path === 'LiveTv/Programs/Recommended') {
           const query = url.searchParams;
           const current = { ...item, Type: 'LiveTvProgram', ChannelName: 'Studio TV', ChannelNumber: '7' };
@@ -112,7 +115,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await app.listen();
     const origin = 'http://127.0.0.1:' + app.httpServer.address().port;
     browser = await chromium.launch({ args: ['--disable-background-networking', '--autoplay-policy=no-user-gesture-required'] });
-    const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block' });
+    const context = await browser.newContext({ locale: 'en-US', timezoneId: 'UTC', serviceWorkers: 'block' });
     await context.route(/^https?:/, route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
@@ -210,11 +213,17 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     });
     assert.ok(await aboveNavigation(station.getByRole('button', { name: 'Watch live' })));
     assert.ok(await aboveNavigation(station.locator('.live-airing').first()));
+    failures.set('GET LiveTv/GuideInfo', 503);
     await button('Program guide').click();
     const broadcast = page.getByRole('button', { name: /Studio broadcast/ }), bulletin = page.getByRole('button', { name: /Bulletin/ });
     const morning = page.getByRole('button', { name: /Morning show/ });
     await page.locator('.live-grid').getByRole('button', { name: /Studio broadcast/ }).waitFor();
     const scroller = page.locator('.live-scroll');
+    await button('Retry loading dates').waitFor();
+    failures.clear();
+    await button('Retry loading dates').click();
+    const calendar = page.locator('.live-day').getByRole('button', { name: /Guide date/ });
+    await calendar.waitFor();
     assert.ok(await aboveNavigation(broadcast));
     await broadcast.focus();
     await page.keyboard.press('ArrowDown');
@@ -250,6 +259,15 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await broadcast.waitFor();
     const firstTick = page.locator('.live-axis time').first();
     const originalTime = await firstTick.getAttribute('datetime');
+    await calendar.click();
+    const days = page.getByRole('dialog', { name: 'Guide date' }).getByRole('option');
+    await days.nth(2).waitFor();
+    assert.equal(await days.count(), 4);
+    await days.nth(2).click();
+    await page.waitForFunction(expected => document.querySelector('.live-axis time')?.dateTime === expected,
+      new Date(Date.parse(originalTime) + 2 * 86400000).toISOString());
+    await button('Now').click();
+    await broadcast.waitFor();
     await button('Later').click();
     await morning.waitFor();
     const later = await firstTick.getAttribute('datetime');

@@ -117,6 +117,8 @@
   "guideEarlier": "更早",
   "guideLater": "更晚",
   "guideNow": "现在",
+  "guideDate": "节目单日期",
+  "retryGuideDates": "重新加载节目单日期",
   "guideRefresh": "刷新",
   "previousChannels": "上一页频道",
   "nextChannels": "下一页频道",

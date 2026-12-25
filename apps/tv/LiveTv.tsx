@@ -152,6 +152,9 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
           press={() => guide.chooseTimer(item)} /></View>} />}
     </> : <>
       {(channel || guide.section === 'grid') && <TVFocusGuideView autoFocus style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {guide.calendar && <TVChoices label={t('library:guideDate')} selected={[guide.calendar.value]} disabled={false}
+          choices={guide.calendar.choices} choose={guide.selectDate} />}
+        {guide.dateError && <Action label={t('library:retryGuideDates')} press={guide.retryDates} />}
         <Action iconOnly icon="chevron-left" label={t(channel ? 'library:guidePreviousDay' : 'library:guideEarlier')} press={() => guide.move(-1)} />
         <Action label={t('library:guideNow')} press={guide.now} />
         <Action iconOnly icon="chevron-right" label={t(channel ? 'library:guideNextDay' : 'library:guideLater')} press={() => guide.move(1)} />
