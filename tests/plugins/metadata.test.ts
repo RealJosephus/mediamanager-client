@@ -11,6 +11,7 @@ const info = { Cultures: [{ Name: 'English', TwoLetterISOLanguageName: 'en' }],
   ParentalRatingOptions: [{ Name: 'G' }, { Name: 'R' }] };
 
 function source(ids?: Readonly<Record<string, number>>, version?: string, linked = false) {
+  const identifiers: Array<{ Key: string; Name: string; Type?: string | number }> = info.ExternalIdInfos.map(row => ({ ...row }));
   const values: Record<string, unknown> = {
     Id: id, Type: 'Series', Name: 'Cliffs', Status: 'Continuing', DisplayOrder: 'absolute',
     LockData: true, LockedFields: ['Tags'], AirDays: ['Monday'], AirTime: '20:00', Tags: ['Rivers'],
@@ -34,7 +35,7 @@ function source(ids?: Readonly<Record<string, number>>, version?: string, linked
     const match = new Headers(init?.headers).get('if-match');
     if (path === 'Items/' + id + '/MetadataEditor') {
       if (match && match !== tag) throw Object.assign(new Error('request'), { status: 412 });
-      return Response.json({ ...info, ...content }, { headers: malformed ? {} : { ETag: tag } });
+      return Response.json({ ...info, ExternalIdInfos: identifiers, ...content }, { headers: malformed ? {} : { ETag: tag } });
     }
     if (path.startsWith('Items/' + id + '/ContentType?')) {
       assert.equal(init?.method, 'POST');
@@ -66,11 +67,40 @@ function source(ids?: Readonly<Record<string, number>>, version?: string, linked
     currentUser: user, metadataFormat: linked ? 'linked' : 'item', metadataLockIds: ids,
     reviewConfiguration: version ? undefined : configurationEditor(request),
   });
-  return { ...editor, posts, values, refreshes, content, classifications, lose() { loseReply = true; },
+  return { ...editor, identifiers, posts, values, refreshes, content, classifications, lose() { loseReply = true; },
     revoke() { elevated = false; }, change() { tag = '"two"'; }, hideTag() { malformed = true; } };
 }
 
 const types = [{ Name: 'Inherit', Value: '' }, { Name: 'Movies', Value: 'movies' }, { Name: 'Shows', Value: 'tvshows' }];
+
+test('external identifiers distinguish media roles and retain exact keys across a localized edit', async () => {
+  const editor = source();
+  const track = { Key: 'MusicBrainzTrack', Name: 'MusicBrainz', Type: 'Track' };
+  editor.identifiers.push(track, { Key: 'musicbrainztrack', Name: 'Duplicate' },
+    { Key: 'MusicBrainzRecording', Name: 'MusicBrainz', Type: 14 },
+    { Key: 'MusicBrainzArtist', Name: 'MusicBrainz', Type: 'OtherArtist' },
+    { Key: 'LegacyOne', Name: 'Catalog', Type: 'Print' }, { Key: 'LegacyTwo', Name: 'Catalog', Type: 'Print' });
+  editor.values.Type = 'Audio';
+  const original = { MUSICBRAINZTRACK: 'a'.repeat(32), Independent: 'remote-id' };
+  editor.values.ProviderIds = original;
+  const state = await editor.loadAdminState(page, 'form', 'zh-CN');
+  assert.ok(validateUiSchema(state.schema).valid);
+  const fields = state.schema.sections.find(group => group.id === 'providers')!.fields;
+  const label = (name: string) => fields.find(field => field.id === 'provider:' + name)?.label;
+  assert.equal(label('musicbrainztrack'), 'MusicBrainz · 音轨');
+  assert.equal(label('musicbrainzrecording'), 'MusicBrainz · 录音');
+  assert.equal(label('musicbrainzartist'), 'MusicBrainz · 其他艺人');
+  assert.equal(label('independent'), 'Independent');
+  assert.equal(label('legacyone'), 'Catalog · Print · LegacyOne');
+  assert.equal(label('legacytwo'), 'Catalog · Print · LegacyTwo');
+  const edits = { 'provider:musicbrainztrack': 'b'.repeat(32), 'provider:musicbrainzrecording': 'c'.repeat(32) };
+  track.Type = 'Album';
+  await assert.rejects(editor.saveAdminState(edits, state.baselineSnapshot), /configuration-changed/);
+  assert.equal(editor.posts.length, 0);
+  track.Type = 'Track';
+  await editor.saveAdminState(edits, state.baselineSnapshot);
+  assert.deepEqual(editor.values.ProviderIds, { ...original, MUSICBRAINZTRACK: 'b'.repeat(32), MusicBrainzRecording: 'c'.repeat(32) });
+});
 
 test('a folder classification is a separate, reviewed change and can return to inheritance', async () => {
   for (const version of [undefined, '10.9.11', '10.11.11', '12.4']) {

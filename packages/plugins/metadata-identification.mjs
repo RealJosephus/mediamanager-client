@@ -4,7 +4,7 @@ import { publicUrl } from './artwork-remote.mjs';
 import { readInt64Field, writeInt64Field } from './media-browser-configuration.mjs';
 import { action } from './media-browser-controls.mjs';
 import { metadataPage, validMetadataId } from './metadata-page.mjs';
-import { checkExternalId, records, text } from './metadata-values.mjs';
+import { checkExternalId, externalIdentifiers, records, text } from './metadata-values.mjs';
 import { key, record } from './presentation-cards.mjs';
 
 /** @typedef {import('./media-browser-admin.mjs').AdminState} AdminState */
@@ -58,19 +58,13 @@ export function identificationEditor(tr, request, authorize, linked, reviewConfi
     if (key(item.Id) !== key(id) || !supported(item)) throw new Error('configuration-changed');
     const ids = await (await request(path + '/ExternalIdInfos')).json();
     if (!Array.isArray(ids)) throw new Error('response');
-    /** @type {Map<string, {key: string, label: string}>} */
-    const providers = new Map();
-    for (const entry of records(ids)) {
-      const name = text(entry.Key);
-      if (!name.trim() || /[=\x00-\x1f]/.test(name)) throw new Error('response');
-      const field = 'lookup:' + encodeURIComponent(name.toLowerCase());
-      if (!providers.has(field)) providers.set(field, { key: name, label: text(entry.Name) || name });
-    }
+    const providers = new Map([...externalIdentifiers(ids, tr)].map(([key, provider]) =>
+      /** @type {const} */ (['lookup:' + encodeURIComponent(key), provider])));
     if (review) await (await review.write(editor, { method: 'GET' })).arrayBuffer();
     // Exclude the caller's progress and playback tokens from metadata invalidation.
     const { UserData, MediaSources, MediaStreams, ...metadata } = item;
     return { title: text(item.Name) || id, type: text(item.Type), providers, review,
-      version: identity([review?.revisionTag, metadata, [...providers]]) };
+      version: identity([review?.revisionTag, metadata, [...providers.values()].map(row => [row.key, row.name, row.type])]) };
   }
 
   /** @param {string} page */
@@ -116,7 +110,7 @@ export function identificationEditor(tr, request, authorize, linked, reviewConfi
       Object.assign(values, inputs);
       fields.push({ id: 'lookupName', kind: 'text', label: tr('Title'), description: tr('Enter a title or at least one external ID.') });
       if (year) fields.push({ id: 'lookupYear', kind: 'number', label: tr('Production year'), min: 1, max: 9999, step: 1 });
-      for (const [field, provider] of providers) fields.push({ id: field, kind: 'text', label: provider.label + ' · ' + provider.key });
+      for (const [field, provider] of providers) fields.push({ id: field, kind: 'text', label: provider.label });
       fields.push(action('findMetadata', tr('Search metadata'), tr('Contact metadata providers and load previews directly on this device?')));
     } else if (selected === undefined) {
       link('reviseLookup', tr('Edit search'), { page, version, inputs, start: 0 });

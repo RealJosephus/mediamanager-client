@@ -1,6 +1,18 @@
 // Columns follow the language order in localize.mjs. Only provider-owned interface text belongs here.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Album": ["Album", "专辑", "專輯", "專輯", "アルバム", "앨범", "Album", "Album", "Álbum", "ألبوم", "אלבום"],
+  "Collection": ["Collection", "合集", "合輯", "合輯", "コレクション", "컬렉션", "Sammlung", "Collection", "Colección", "مجموعة", "אוסף"],
+  "Episode": ["Episode", "单集", "單集", "單集", "エピソード", "에피소드", "Folge", "Épisode", "Episodio", "حلقة", "פרק"],
+  "Movie": ["Movie", "电影", "電影", "電影", "映画", "영화", "Film", "Film", "Película", "فيلم", "סרט"],
+  "Other artist": ["Other artist", "其他艺人", "其他藝人", "其他藝人", "その他のアーティスト", "기타 아티스트", "Weitere Künstler", "Autre artiste", "Otro artista", "فنان آخر", "אמן נוסף"],
+  "Person": ["Person", "人物", "人物", "人物", "人物", "인물", "Person", "Personne", "Persona", "شخص", "אדם"],
+  "Release group": ["Release group", "发行组", "發行群組", "發行群組", "リリースグループ", "발매 그룹", "Veröffentlichungsgruppe", "Groupe de parutions", "Grupo de lanzamientos", "مجموعة إصدارات", "קבוצת מהדורות"],
+  "Season": ["Season", "季", "季", "季", "シーズン", "시즌", "Staffel", "Saison", "Temporada", "موسم", "עונה"],
+  "Series": ["Series", "剧集", "影集", "劇集", "シリーズ", "시리즈", "Serie", "Série", "Serie", "مسلسل", "סדרה"],
+  "Track": ["Track", "音轨", "音軌", "音軌", "トラック", "트랙", "Titel", "Piste", "Pista", "مقطع صوتي", "רצועה"],
+  "Book": ["Book", "书籍", "書籍", "書籍", "書籍", "도서", "Buch", "Livre", "Libro", "كتاب", "ספר"],
+  "Recording": ["Recording", "录音", "錄音", "錄音", "録音", "녹음", "Aufnahme", "Enregistrement", "Grabación", "تسجيل", "הקלטה"],
   "Folder content type": ["Folder content type", "文件夹内容类型", "資料夾內容類型", "資料夾內容類型", "フォルダーのコンテンツの種類", "폴더 콘텐츠 유형", "Ordnertyp", "Type de contenu du dossier", "Tipo de contenido de la carpeta", "نوع محتوى المجلد", "סוג תוכן התיקייה"],
   "Inherit from parent": ["Inherit from parent", "继承上级设置", "繼承上層設定", "繼承上層設定", "上位フォルダーから継承", "상위 폴더에서 상속", "Vom übergeordneten Ordner übernehmen", "Hériter du dossier parent", "Heredar de la carpeta superior", "استخدام إعداد المجلد الأصل", "ירושה מתיקיית האב"],
   "Home videos": ["Home videos", "家庭视频", "家庭影片", "家庭影片", "ホームビデオ", "홈 비디오", "Heimvideos", "Vidéos personnelles", "Vídeos caseros", "مقاطع فيديو منزلية", "סרטונים ביתיים"],

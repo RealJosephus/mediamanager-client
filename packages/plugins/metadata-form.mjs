@@ -2,7 +2,7 @@
 
 import { fieldValueIssue } from '../plugin-sdk/src/ui-values.ts';
 import { calendarDate, checkExternalId, choices, completeChoices, distinctNames, durationText, durationUnits,
-  fieldLocks, namedItem, records, strings, text } from './metadata-values.mjs';
+  externalIdentifiers, fieldLocks, namedItem, records, strings, text } from './metadata-values.mjs';
 
 /** @typedef {import('./media-browser-admin.mjs').Translate} Translate */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
@@ -240,26 +240,20 @@ export function metadataForm(tr, item, info, profile) {
   const providers = section('providers', 'External identifiers');
   const ids = item.ProviderIds ?? {};
   if (Array.isArray(ids) || typeof ids !== 'object') throw new Error('response');
-  const offered = records(info.ExternalIdInfos);
+  const offered = externalIdentifiers(info.ExternalIdInfos, tr);
   const namesByKey = new Map(Object.keys(ids).map(key => [key.toLowerCase(), key]));
   if (namesByKey.size !== Object.keys(ids).length) throw new Error('response');
-  /** @type {Map<string, string>} */
-  const labels = new Map();
-  for (const { Key, Name } of offered) {
-    if (typeof Key !== 'string' || !Key.trim() || Key.includes('=')) continue;
-    const provider = namesByKey.get(Key.toLowerCase()) ?? Key;
-    namesByKey.set(Key.toLowerCase(), provider);
-    labels.set(provider, typeof Name === 'string' && Name.trim() || provider);
-  }
-  for (const key of namesByKey.values()) {
+  for (const [id, provider] of offered) if (!namesByKey.has(id)) namesByKey.set(id, provider.key);
+  for (const [id, key] of namesByKey) {
+    const provider = offered.get(id);
     const current = Object.hasOwn(ids, key) ? text(ids[key]) : '';
-    input(providers, { id: 'provider:' + encodeURIComponent(key.toLowerCase()), label: labels.get(key) ?? key, kind: 'text' },
+    input(providers, { id: 'provider:' + encodeURIComponent(id), label: provider?.label ?? key, kind: 'text' },
       current, (body, value) => {
         const next = text(value).trim();
         checkExternalId(key, next);
         body.ProviderIds = { ...(body.ProviderIds ?? ids), [key]: next };
         if (!next) delete body.ProviderIds[key];
-      }, [current, labels.has(key)]);
+      }, [current, provider?.name, provider?.type]);
   }
 
   const settings = section('settings', 'Metadata settings');

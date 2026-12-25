@@ -59,6 +59,17 @@ export async function verifyIdentification(t, account, id, server) {
   };
   const form = await open();
   assert.ok(form.field('lookupName') && form.field('lookupYear'));
+  const editors = main.schema.sections.flatMap(section => section.fields);
+  const providerLabels = new Map(editors.filter(field => field.id.startsWith('provider:'))
+    .map(field => [field.id.slice('provider:'.length), field.label]));
+  for (const key of ['imdb', 'tmdb', 'tmdbcollection']) {
+    const field = form.field('lookup:' + key);
+    if (field) assert.equal(field.label, providerLabels.get(key));
+  }
+  if (server) assert.equal(form.field('lookup:imdb').label, 'IMDb');
+  if (form.field('lookup:tmdb') && form.field('lookup:tmdbcollection')) {
+    assert.notEqual(form.field('lookup:tmdb').label, form.field('lookup:tmdbcollection').label);
+  }
   await form.act('findMetadata', { ...form.values, lookupName: 'Observatory fixture without a catalog match', lookupYear: 2026 });
   const empty = await open();
   assert.ok(empty.field('emptyMatches') || empty.field('candidate0'));

@@ -25,6 +25,39 @@ export function text(current) {
   return String(current);
 }
 
+// ExternalIdMediaType can also be emitted as its numeric enum value. Keep
+// the server's original key for writes, independently of its localized label.
+const mediaTypes = ['', 'Album', 'AlbumArtist', 'Artist', 'BoxSet', 'Episode', 'Movie', 'OtherArtist',
+  'Person', 'ReleaseGroup', 'Season', 'Series', 'Track', 'Book', 'Recording'];
+const typeLabels = new Map([
+  ['AlbumArtist', 'Album artist'], ['BoxSet', 'Collection'], ['OtherArtist', 'Other artist'], ['ReleaseGroup', 'Release group'],
+]);
+
+/** @param {unknown} entries @param {import('./media-browser-admin.mjs').Translate} tr */
+export function externalIdentifiers(entries, tr) {
+  /** @type {Map<string, { key: string, label: string, type: string, name: string }>} */
+  const result = new Map();
+  for (const entry of records(entries)) {
+    const key = text(entry.Key);
+    if (!key.trim() || /[=\x00-\x1f]/.test(key)) throw new Error('response');
+    const normalized = key.toLowerCase(), name = text(entry.Name).trim() || key;
+    const raw = text(entry.Type).trim();
+    const type = /^\d+$/.test(raw) ? mediaTypes[Number(raw)] ?? raw : raw;
+    const previous = result.get(normalized);
+    if (previous && (!type || previous.type)) continue;
+    const role = type && mediaTypes.includes(type) ? tr(typeLabels.get(type) ?? type) : type;
+    const label = role ? name + ' · ' + role : name;
+    result.set(normalized, { key: previous?.key ?? key, name, type, label });
+  }
+  const seen = new Set(), repeated = new Set();
+  for (const { label } of result.values()) {
+    if (seen.has(label)) repeated.add(label);
+    seen.add(label);
+  }
+  for (const entry of result.values()) if (repeated.has(entry.label)) entry.label += ' · ' + entry.key;
+  return result;
+}
+
 const fieldNames = ['Cast', 'Genres', 'ProductionLocations', 'Studios', 'Tags', 'Name', 'Overview', 'Runtime', 'OfficialRating'];
 
 /** JSON enum converters can emit an integer for a field added by a newer server.

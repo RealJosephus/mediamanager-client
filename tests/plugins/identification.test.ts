@@ -20,7 +20,9 @@ for (const kind of ['jellyfin', 'mediamanager', 'emby']) {
     const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
       if (path === 'Users/' + user) return Response.json(owner);
       if (path === 'Users/' + user + '/Items/' + id) return Response.json(movie);
-      if (path === 'Items/' + id + '/ExternalIdInfos') return Response.json([{ Key: 'Tmdb', Name: 'Catalog' }]);
+      if (path === 'Items/' + id + '/ExternalIdInfos') return Response.json([
+        { Key: 'Tmdb', Name: 'Catalog' }, { Key: 'TMDB', Name: 'Catalog', Type: linked ? 6 : 'Movie' },
+      ]);
       if (path === 'Items/' + id + '/MetadataEditor') return Response.json({}, { headers: { ETag: '"candidate-etag-0198"' } });
       assert.equal(init?.method, 'POST');
       if (path === 'Items/RemoteSearch/Movie') {
@@ -42,6 +44,7 @@ for (const kind of ['jellyfin', 'mediamanager', 'emby']) {
         preview: (field: string) => editor.readAdminImage(state.baselineSnapshot, field) };
     }
     const form = await open();
+    assert.deepEqual(form.fields.filter(row => row.id === 'lookup:tmdb').map(row => row.label), ['Catalog · Movie']);
     const values = { lookupName: ' Journey ', lookupYear: 2020, 'lookup:tmdb': '' };
     await assert.rejects(form.act('findMetadata'), /invalid-setting/);
     await assert.rejects(form.act('findMetadata', { ...values, 'lookup:tmdb': 'bad' }), /invalid-setting/);
@@ -77,6 +80,7 @@ for (const kind of ['jellyfin', 'mediamanager', 'emby']) {
     const again = await open();
     assert.deepEqual(again.values, values);
     await again.act('findMetadata', { ...values, lookupName: '', 'lookup:tmdb': '10' });
+    assert.deepEqual(JSON.parse(searches.at(-1)!).SearchInfo.ProviderIds, { Tmdb: '10' });
     await (await open()).act('nextMatches');
     await (await open()).act('selectMatch9');
     const fresh = await open();
