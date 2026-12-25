@@ -308,6 +308,36 @@ test('spoken views round-trip the server tab names and queue only the signed-in 
   assert.equal(prefs['landing-' + a], 'albums');
 });
 
+test('spoken pagination skips long runs of album parts without skipping an independent book or accepting repeated pages', async () => {
+  const album = { Id: '20', Type: 'MusicAlbum', Name: 'Sailing', SupportsResume: true };
+  const parts = Array.from({ length: 200 }, (_, index) => ({ Id: String(100 + index), Name: 'Part ' + index,
+    Type: 'Audio', AlbumId: album.Id, SupportsResume: true }));
+  const data = [album, ...parts, { Id: '21', Name: 'Tides', Type: 'Audio', SupportsResume: true },
+    { ...album, Id: '22', Name: 'Winter' }];
+  const requests: number[][] = [];
+  let repeat = false;
+  const { session } = await fixture(emby, {
+    views: [{ Id: '17', Guid: a, Name: 'Spoken', CollectionType: 'audiobooks', Subviews: ['albums'] }],
+    pager(_path, query) {
+      const start = Number(query.get('StartIndex')), size = Number(query.get('Limit'));
+      requests.push([start, size]);
+      return Response.json({ Items: repeat ? parts.slice(0, size) : data.slice(start, start + size), TotalRecordCount: data.length });
+    },
+  });
+  const { revision } = await session.presentation!({ television: false });
+  const page = (offset: number) => session.libraryPage!(revision, { viewId: '17', tab: 'audiobooks', offset, limit: 2 });
+  const first = await page(0);
+  assert.deepEqual(first.entries.map(row => row.id), ['20', '21']);
+  assert.equal(first.next, 202);
+  assert.equal(first.total, undefined);
+  assert.deepEqual(requests, Array.from({ length: 7 }, (_, index) => [index * 32, 32]));
+  const last = await page(first.next!);
+  assert.deepEqual(last.entries.map(row => row.id), ['22']);
+  assert.equal(last.next, null);
+  repeat = true;
+  await assert.rejects(page(0), /response/);
+});
+
 test('book views expose playable spoken chapters separately from printed works', async () => {
   for (const connect of [jellyfin, mediaManager]) {
     const { session, calls } = await fixture(connect, { views: [{ Id: a, Name: 'Reading', CollectionType: 'books' }],

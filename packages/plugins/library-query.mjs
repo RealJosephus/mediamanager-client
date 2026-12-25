@@ -129,28 +129,54 @@ export async function fetchLibrary({ variant, userId, views, hideMissing, hidePl
     } else if (letter === '#') params.set('NameLessThan', 'A');
     else params.set('NameStartsWith', letter);
   }
-  const read = async (/** @type {number} */ at, /** @type {number} */ count) => cardPage(await get(path + '?' + params), at, count, row => {
-    // Both releases also expose stand-alone M4Bs as Audio under ordinary
-    // folders. Only the server can say whether a track belongs to an album.
-    if (spokenTitles && row.Type === 'Audio' && validId(row.AlbumId)) return;
-    if (!group && (view.kind === 'photos' || tab === 'photos' || tab === 'photo-albums') &&
-        !['Photo', 'PhotoAlbum', 'Folder'].includes(row.Type)) return;
-    return map(row, spoken && row.Type === 'Audio' ? 'audiobook' : group?.[1]);
-  });
-  let page = await read(start, limit);
-  if (spokenTitles) {
-    const entries = [...page.entries];
-    // The paging token is a server row offset, including suppressed parts.
-    // Do not guess a displayed total from the number of chapters on disk.
-    while (page.next !== null && limit > entries.length && sort !== 'random') {
-      const count = limit - entries.length;
-      params.set('StartIndex', String(page.next));
-      params.set('Limit', String(count));
-      page = await read(page.next, count);
-      entries.push(...page.entries);
-    }
-    page = { entries, next: page.next, total: undefined };
-  }
+  const read = () => get(path + '?' + params);
+  const page = spokenTitles && limit
+    ? await spokenPage(read, params, start, limit, sort === 'random', map)
+    : cardPage(await read(), start, limit, row => {
+      if (spokenTitles && row.Type === 'Audio' && validId(row.AlbumId)) return;
+      if (!group && (view.kind === 'photos' || tab === 'photos' || tab === 'photo-albums') &&
+          !['Photo', 'PhotoAlbum', 'Folder'].includes(row.Type)) return;
+      return map(row, spoken && row.Type === 'Audio' ? 'audiobook' : group?.[1]);
+    });
   return { ...page, start, alphabet: alphabetical ? variant ? 'jump' : 'filter' : undefined,
     next: tab === 'suggestions' || sort === 'random' ? null : page.next };
+}
+
+/** Some Emby releases expose stand-alone M4Bs as Audio under ordinary
+ * folders. Fetch full windows even for the last title on a page. Otherwise
+ * an album with 200 parts can require 200 successive HTTP requests.
+ * @param {() => Promise<unknown>} read @param {URLSearchParams} params
+ * @param {number} start @param {number} limit @param {boolean} random
+ * @param {(row: Row, kind?: Card['kind']) => Card | undefined} map */
+async function spokenPage(read, params, start, limit, random, map) {
+  const size = Math.max(32, limit), seen = new Set();
+  params.set('Limit', String(size));
+  /** @type {Card[]} */
+  const entries = [];
+  let at = start;
+  for (;;) {
+    params.set('StartIndex', String(at));
+    let cursor = at;
+    /** @type {number | undefined} */
+    let unread;
+    const page = cardPage(await read(), at, size, row => {
+      const index = cursor++;
+      if (index === at) {
+        const id = checkedId(row.Id);
+        if (seen.has(id)) throw new Error('response');
+        seen.add(id);
+      }
+      if (unread !== undefined || row.Type === 'Audio' && validId(row.AlbumId)) return;
+      const card = map(row, row.Type === 'Audio' ? 'audiobook' : undefined);
+      if (card && entries.length === limit) unread = index;
+      else if (card) entries.push(card);
+      return undefined;
+    });
+    // The token is the first unconsumed server row. TotalRecordCount
+    // includes the suppressed parts, so it is not the number of titles.
+    if (random || unread !== undefined || page.next === null || entries.length === limit) {
+      return { entries, next: unread ?? page.next, total: undefined };
+    }
+    at = page.next;
+  }
 }
