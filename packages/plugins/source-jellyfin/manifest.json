@@ -46,6 +46,7 @@
     "syncPlay",
     "devicePlayback",
     "userState",
+    "declarativeAccount",
     "declarativeAdmin",
     "declarativeItemAdmin"
   ],

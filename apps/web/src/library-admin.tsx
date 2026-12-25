@@ -17,7 +17,7 @@ import './library-admin.css';
 type Source = ReturnType<typeof openLibrarySource>;
 
 export default function LibraryAdmin({ source, slot, locale, revision, entry, close }: {
-  source: Source; slot: ConnectionSlot; locale: string; revision?: number; entry?: UiSchemaOption; close(): void;
+  source: Source; slot: ConnectionSlot; locale: string; revision?: number; entry?: UiSchemaOption & { account?: true }; close(): void;
 }) {
   const host = useMemo(() => ({
     loadAdminView: (id: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats, scope?: 'account') =>
@@ -94,7 +94,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
     </Modal>}
     {admin.busy && <p role="status">{t('admin:loading')}</p>}
     <div className="admin-columns">
-      <nav aria-label={t('admin:pages')} className="admin-tree">
+      <nav aria-label={t(entry?.account ? 'home:myAccount' : 'admin:pages')} className="admin-tree">
         {admin.trail.length > 0 && <button className="secondary" type="button" disabled={admin.busy} onClick={exit.back}>
           {t('admin:back', { name: pageTitle(-2) ?? t('admin:root') })}</button>}
         {schema && section && schema.sections.length > 1 && <>

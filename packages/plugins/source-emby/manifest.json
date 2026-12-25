@@ -28,6 +28,7 @@
   "defaultEnabled": true,
   "sourceCapabilities": [
     "catalog",
+    "declarativeAccount",
     "declarativeAdmin",
     "metadata",
     "search",

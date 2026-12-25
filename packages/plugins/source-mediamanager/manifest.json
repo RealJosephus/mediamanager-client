@@ -45,6 +45,7 @@
     "devicePlayback",
     "userState",
     "crossSourceSyncHub",
+    "declarativeAccount",
     "declarativeAdmin",
     "declarativeItemAdmin"
   ],

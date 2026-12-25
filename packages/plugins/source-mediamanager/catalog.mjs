@@ -2,6 +2,7 @@
 import { libraryBooks } from '../library-books.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
+import { accountProfile } from '../media-browser-profile.mjs';
 import { adminOperations, connectAdminKey, sidecarOperations } from '../media-browser-admin.mjs';
 import { storageAdmin } from './storage-admin.mjs';
 import labels from './admin-labels.mjs';
@@ -644,6 +645,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     serverId: typeof login.ServerId === 'string' ? login.ServerId : '',
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
+    personal: accountProfile(request, login.User.Id, typeof login.ServerId === 'string' ? login.ServerId : '',
+      { reviewConfiguration: configurationEditor(request) }),
     admin: policy?.IsAdministrator === true
       ? adminOperations(request, root, { ...adminCapabilities(request), currentUser: login.User.Id, deviceId, metadataFormat: 'item' })
       : selfPolicy || policy?.EnableSubtitleManagement === true ? sidecarOperations(request, root, login.User.Id, selfPolicy) : undefined,
@@ -1077,6 +1080,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     searchSyncItems: client.syncPlay ? client.searchSyncItems : undefined,
     ...client.liveTv,
     ...client.presentation,
+    ...client.personal,
     ...client.admin,
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
     browseMovies: (search, offset, resumeOnly = false) => client.browse(search, offset, resumeOnly),

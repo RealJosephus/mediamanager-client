@@ -19,7 +19,7 @@ import type { openLibrary } from './library';
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 
 export function LibraryAdmin({ hub, slot, entry, close, insets }: {
-  hub: Hub; slot: ConnectionSlot; entry?: UiSchemaOption; close(): void; insets: { paddingHorizontal: number; paddingVertical: number };
+  hub: Hub; slot: ConnectionSlot; entry?: UiSchemaOption & { account?: true }; close(): void; insets: { paddingHorizontal: number; paddingVertical: number };
 }) {
   const systemTheme = useColorScheme();
   const t = useMessages();

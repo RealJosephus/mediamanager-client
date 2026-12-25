@@ -2,6 +2,7 @@
 import { libraryBooks } from '../library-books.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
+import { accountProfile } from '../media-browser-profile.mjs';
 import { key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { atLeast } from '../presentation.mjs';
@@ -734,6 +735,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     serverId,
     userId,
     bookReader,
+    personal: accountProfile(adminRequest, userId, serverId, { postDeletes: true }),
     admin,
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
     /** @param {string} itemId @param {boolean} favorite */
@@ -1160,6 +1162,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     accountKind: /** @type {const} */ ('user'),
     playable: true,
     ...client.bookReader(context.storage),
+    ...client.personal,
     ...client.admin,
     realtime: client.realtime,
     ...client.devicePlayback,

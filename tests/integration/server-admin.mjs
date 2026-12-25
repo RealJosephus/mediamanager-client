@@ -399,11 +399,14 @@ export async function verifyAccountOperations(session, address, connect, kind) {
   assert.ok(added);
   const id = added.value.slice(5);
   // UserDto.HasPassword defaults to true even after a reset on some servers.
-  async function checkLogin(username, password) {
-    const user = await connect({ address, username, password }, {
+  function signIn(username, password) {
+    return connect({ address, username, password }, {
       locale: 'en-US', appVersion: '1', deviceId: randomUUID(),
       storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'account-check'),
     });
+  }
+  async function checkLogin(username, password) {
+    const user = await signIn(username, password);
     try { assert.equal(user.userId, id); }
     finally { await user.signOut(); }
   }
@@ -448,7 +451,37 @@ export async function verifyAccountOperations(session, address, connect, kind) {
   const changed = await view(added.value);
   assert.equal(changed.values.accountName, renamed);
   await perform(changed, 'changePassword', { newPassword: replacement, repeatPassword: replacement });
-  await checkLogin(renamed, replacement);
+  const personal = await signIn(renamed, replacement);
+  const next = randomUUID();
+  try {
+    assert.equal(personal.userId, id);
+    async function profile() {
+      const state = await personal.loadAccountState();
+      assert.ok(validateUiSchema(state.schema).valid);
+      assert.deepEqual(Object.keys(state.baselineSnapshot), ['revision']);
+      assert.equal(state.pages, undefined);
+      assert.equal(state.values.accountName, undefined);
+      for (const secret of [replacement, next]) assert.ok(!JSON.stringify(state).includes(secret));
+      return state;
+    }
+    async function change(state, action, fields) {
+      const result = await personal.performAccountAction(action, fields, state.baselineSnapshot);
+      assert.equal(result.outcome, 'completed', result.message);
+      await assert.rejects(personal.performAccountAction(action, fields, state.baselineSnapshot), /configuration-changed/);
+    }
+    const own = await profile();
+    await assert.rejects(personal.performAccountAction('renameUser', { accountName: name }, own.baselineSnapshot), /forbidden/);
+    await change(own, 'uploadProfileImage', { uploadProfileImage: 'data:image/png;base64,' + red.toString('base64') });
+    const picture = await profile();
+    const preview = await personal.readAccountImage(picture.baselineSnapshot, 'previewProfileImage');
+    await assertArtwork(await fetch(preview), 'red');
+    await change(picture, 'deleteProfileImage', {});
+    const cleared = await profile();
+    assert.deepEqual(pictureFields(cleared).map(field => field.id), ['uploadProfileImage']);
+    await change(cleared, 'changePassword', { currentPassword: replacement, newPassword: next, repeatPassword: next });
+  } finally { await personal.signOut(); }
+  await assert.rejects(signIn(renamed, replacement), /unauthorized/);
+  await checkLogin(renamed, next);
   const protectedAccount = await view(added.value);
   await perform(protectedAccount, 'resetPassword', {});
   await checkLogin(renamed, '');

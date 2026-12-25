@@ -644,6 +644,75 @@ for (const engine of [chromium, firefox, webkit]) {
     t => editAdminSchema(t, engine));
 }
 
+test('a restored viewer changes their own password without opening server administration', async t => {
+  const player = await listen(t, await createPlayerServer());
+  const user = '3'.repeat(32), id = '7'.repeat(32), token = 'viewer-session', writes = [];
+  const owner = { Id: user, ServerId: id, Name: 'Alex', HasConfiguredPassword: true, HasPassword: true,
+    Policy: { IsAdministrator: false, EnableUserPreferenceAccess: true }, Configuration: {} };
+  const api = await listen(t, createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    const path = new URL(req.url, 'http://localhost').pathname;
+    if (path === '/System/Info/Public') return json(200, { ProductName: 'MediaManager', Id: id, ServerName: 'Personal' });
+    if (path === '/Users/AuthenticateByName') return json(200, { User: owner, AccessToken: token, ServerId: id });
+    if (!req.headers.authorization?.includes('Token="' + token + '"')) return json(401, {});
+    if (path === '/Users/' + user && req.method === 'GET') return json(200, owner);
+    if (path === '/Users/' + user + '/Items' || path === '/UserViews') return json(200, { Items: [], TotalRecordCount: 0 });
+    if (path === '/Users/' + user + '/Password' && req.method === 'POST') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      writes.push(JSON.parse(Buffer.concat(chunks).toString()));
+      return res.writeHead(204).end();
+    }
+    return json(404, {});
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto(player);
+  await button('Media library').click();
+  await page.getByLabel('Server URL').fill(api);
+  await page.getByLabel('Username').fill('Alex');
+  await page.getByLabel('Password').fill('login-password');
+  await button('Sign in').click();
+  await librarySettings(page, 1).waitFor();
+  await page.reload();
+  await librarySettings(page, 1).click();
+  await button('My account').waitFor();
+  assert.equal(await button('Manage server').count(), 0);
+  assert.equal(await button('Server administration').count(), 0);
+  await button('My account').click();
+  await page.getByRole('heading', { name: 'My account · Alex' }).waitFor();
+  const menu = page.getByRole('navigation', { name: 'My account' });
+  await menu.getByRole('button', { name: 'Change password' }).click();
+  assert.equal(await menu.getByRole('button', { name: 'Account name' }).count(), 0);
+  const fields = page.locator('.admin-fields');
+  const passwords = fields.locator('input[type="password"]');
+  await passwords.nth(2).waitFor();
+  assert.deepEqual(await passwords.evaluateAll(rows => rows.map(row => row.value)), ['', '', '']);
+  await passwords.nth(0).fill('login-password');
+  await passwords.nth(1).fill('replacement-password');
+  await passwords.nth(2).fill('replacement-password');
+  const action = fields.getByRole('button', { name: 'Change password' });
+  await action.click();
+  const dialog = page.getByRole('alertdialog');
+  assert.doesNotMatch(await dialog.textContent(), /login-password|replacement-password/);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  assert.deepEqual(writes, []);
+  await action.click();
+  await dialog.getByRole('button', { name: 'Change password' }).click();
+  await page.getByText('Password changed.', { exact: true }).waitFor();
+  await passwords.nth(2).waitFor();
+  assert.deepEqual(writes, [{ CurrentPw: 'login-password', NewPw: 'replacement-password' }]);
+  assert.deepEqual(await passwords.evaluateAll(rows => rows.map(row => row.value)), ['', '', '']);
+  await button('Back to library').click();
+  await button('My account').waitFor();
+});
+
 async function editAdminSchema(t, engine) {
   const player = await listen(t, await createPlayerServer());
   const token = 'schema-admin';

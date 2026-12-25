@@ -2,6 +2,7 @@
 import { libraryBooks } from '../library-books.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
+import { accountProfile } from '../media-browser-profile.mjs';
 import { adminOperations, connectAdminKey, sidecarOperations } from '../media-browser-admin.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { atLeast } from '../presentation.mjs';
@@ -502,6 +503,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     isId: id => guid.test(id), isSourceId: validSourceId, preferItemSource: true, chapters: extractChapters, spatial: videoMetadata,
     segments: readMediaSegments, preview: readTrickplay });
   return {
+    personal: accountProfile(authorized, userId, serverId),
     admin,
     matroskaProxyBase: proxy?.proxyBase,
     renewMatroskaWindows: proxy?.renew,
@@ -1014,6 +1016,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     ...identity,
     accountKind: /** @type {const} */ ('user'),
     playable: true,
+    ...client.personal,
     ...client.admin,
     ...client.bookReader(context.storage),
     realtime: client.realtime,

@@ -5,7 +5,7 @@ import { readArtwork, uploadImage } from './artwork-data.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
-/** @typedef {{ Id: string, Name: string, PrimaryImageTag?: string | null, HasPassword?: boolean, Policy?: {IsAdministrator?: boolean}, Configuration?: object }} User */
+/** @typedef {{ Id: string, Name: string, ServerId?: string, PrimaryImageTag?: string | null, HasPassword?: boolean, HasConfiguredPassword?: boolean, Policy?: {IsAdministrator?: boolean, IsDisabled?: boolean, EnableUserPreferenceAccess?: boolean}, Configuration?: object }} User */
 
 /** @param {string} id */
 function key(id) { return id.replace(/-/g, '').toLowerCase(); }
@@ -20,13 +20,13 @@ export function username(name) {
 function secret(id, label, required) { return { id, label, kind: 'secret', required }; }
 
 /**
- * @param {import('./media-browser-admin.mjs').Translate} tr
+ * @param {ReturnType<typeof import('./localize.mjs').localize>} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {{ currentUser?: string, postDeletes?: boolean, initialPassword?: boolean,
- *   reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration,
+ *   verifyUser?: (user: User) => void, reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration,
  *   accountEditor?: import('./media-browser-admin.mjs').AccountEditor }} options
  */
-export function accountAdmin(tr, request, { currentUser, postDeletes = false, initialPassword = true, accountEditor, reviewConfiguration }) {
+export function accountAdmin(tr, request, { currentUser, postDeletes = false, initialPassword = true, accountEditor, reviewConfiguration, verifyUser }) {
   /** @param {string} id */
   function self(id) { return currentUser !== undefined && key(currentUser) === key(id); }
 
@@ -99,6 +99,7 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
     if (!adminGuid.test(id) || !name) throw new Error('forbidden');
     const user = await (await request('Users/' + id)).json();
     if (typeof user?.Id !== 'string' || key(user.Id) !== key(id) || user.Name !== name) throw new Error('configuration-changed');
+    verifyUser?.(user);
     return user;
   }
 
@@ -132,6 +133,7 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
     const init = upload ? uploadImage(inputs[operation]) : { method: postDeletes ? 'POST' : 'DELETE' };
     const review = await reviewConfiguration?.('Users/' + id);
     const account = review ? /** @type {User} */ (review.document) : await current(id, name);
+    if (review) verifyUser?.(account);
     if (typeof account?.Id !== 'string' || key(account.Id) !== key(id) || account.Name !== name ||
         imageTag(account.PrimaryImageTag) !== tag) throw new Error('configuration-changed');
     ensure();
@@ -196,6 +198,7 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
     const body = reset ? { ResetPassword: true } : {
       NewPw: inputs.newPassword, ...(self(id) && { CurrentPw: inputs.currentPassword ?? '' }),
     };
+    ensure();
     await request(path + '/Password', { method: 'POST', body: JSON.stringify(body) });
     return { outcome: 'completed', message: reset ? tr('Password removed.') : tr('Password changed.') };
   }

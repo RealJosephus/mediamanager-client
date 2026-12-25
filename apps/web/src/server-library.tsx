@@ -1296,7 +1296,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       <LibraryAdmin revision={adminRevisions.get(adminSlot.slotId)} key={adminKey} slot={adminSlot} entry={adminEntry}
         source={source.current} locale={locale} close={() => {
           setAdminSlotId(undefined);
-          if (!adminEntry) return;
+          if (!adminEntry || adminEntry.account) return;
           // A discarded draft can still have a newer server value after a conflict.
           const id = adminSlot.slotId;
           setInvalidated(previous => new Map(previous).set(id, { cardsOnly: false }));
