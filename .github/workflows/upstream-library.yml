@@ -102,7 +102,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: RealJosephus/mediamanager-proxy
-          ref: 0b0aadf4dd2b8c1feb343c31d037a7f7884efe35
+          ref: 24a1b4f2a0b46b893d311293411d5b217a06f743
           path: .test-input/proxy
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
