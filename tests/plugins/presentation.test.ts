@@ -73,14 +73,18 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
 }
 
 test('legacy and current library controllers bind their own facet identifiers and scoped media types', async () => {
-  for (const [connect, version, modern] of [[jellyfin, '10.11.11', false], [jellyfin, '10.12.0', true], [mediaManager, '', true]] as const) {
+  for (const [connect, version, modern] of [[jellyfin, '10.11.11', false], [jellyfin, '12.4', true], [mediaManager, '', true]] as const) {
     const { session, calls } = await fixture(connect, { version, pager(path, query) {
       assert.equal(query.get('ParentId'), b);
       assert.equal(query.get('UserId'), user);
       assert.equal(query.get('IncludeItemTypes'), 'Movie');
+      if (version === '12.4' && path === 'Items/Filters') return Response.json({
+        Genres: ['Drama'], Tags: ['Alpine', 'Tour'], OfficialRatings: ['PG', 'R'], Years: [2020, 2021],
+      });
       if (path === (modern ? 'Items/Filters2' : 'Items/Filters')) return Response.json({
-        Genres: modern ? [{ Name: 'Drama', Id: a }] : ['Drama'], Tags: ['Alpine', 'Tour'], OfficialRatings: ['PG', 'R'],
-        Years: [2020, 2021], AudioLanguages: ['und', { Name: 'French', Value: 'fra' }], SubtitleLanguages: ['jpn'],
+        Genres: modern ? [{ Name: 'Drama', Id: a }] : ['Drama'], Tags: ['Alpine', 'Tour'],
+        ...(version !== '12.4' && { OfficialRatings: ['PG', 'R'], Years: [2020, 2021] }),
+        AudioLanguages: ['und', { Name: 'French', Value: 'fra' }], SubtitleLanguages: ['jpn'],
       });
       assert.equal(path, modern ? 'Items' : 'Users/' + user + '/Items');
       assert.equal(query.get(modern ? 'GenreIds' : 'Genres'), modern ? a : 'Drama');

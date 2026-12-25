@@ -31,9 +31,14 @@ export async function fetchFilters({ variant, modern, userId, parentId, types, m
   const params = new URLSearchParams({ UserId: userId, ParentId: checkedId(parentId), IncludeItemTypes: types, Recursive: 'true' });
   if (!variant) {
     const data = record(await get((modern ? 'Items/Filters2?' : 'Items/Filters?') + params));
+    // Jellyfin 12.4 exposes track languages and genre ids through Filters2,
+    // but ships years and official ratings only in the legacy response.
+    const additional = modern && (data.Years === undefined || data.OfficialRatings === undefined)
+      ? record(await get('Items/Filters?' + params)) : data;
     return {
       genres: choices(data.Genres, modern ? 'ids' : 'names'),
-      years: choices(data.Years, 'years'), ratings: choices(data.OfficialRatings, 'names'), tags: choices(data.Tags, 'names'),
+      years: choices(data.Years ?? additional.Years, 'years'), ratings: choices(data.OfficialRatings ?? additional.OfficialRatings, 'names'),
+      tags: choices(data.Tags, 'names'),
       ...(modern && { audioLanguages: choices(data.AudioLanguages ?? [], 'languages'),
         subtitleLanguages: choices(data.SubtitleLanguages ?? [], 'languages') }),
     };
