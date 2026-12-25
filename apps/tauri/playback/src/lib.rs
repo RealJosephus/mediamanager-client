@@ -9,6 +9,7 @@ static NEXT_TRACK_REVISION: AtomicU64 = AtomicU64::new(1);
 mod foreground_mask;
 mod levels;
 mod library_audio;
+mod library_subtitles;
 mod music_queue;
 mod playback_filters;
 mod renditions;
@@ -1014,23 +1015,6 @@ impl<S> NativePlayer<S> {
             TrackKind::Subtitle => "sub-delay",
         };
         self.command(&["set", property, &seconds.to_string()])
-    }
-
-    pub fn load_subtitle(
-        &self,
-        revision: u64,
-        url: &str,
-        title: &str,
-        language: &str,
-    ) -> Result<u32, String> {
-        self.drain_events();
-        if revision == 0 || self.track_revision.get() != revision {
-            return Err("The selected media has changed".into());
-        }
-        self.change_subtitle(&["sub-add", url, "cached", title, language])?;
-        self.property(c"current-tracks/sub/id")
-            .and_then(|id| id.parse().ok())
-            .ok_or_else(|| "The requested subtitle could not be selected".into())
     }
 
     pub fn statistics(&self) -> PlaybackStatistics {

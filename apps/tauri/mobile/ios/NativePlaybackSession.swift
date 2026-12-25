@@ -227,9 +227,9 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         return String(cString: ids)
     }
 
-    func loadRemoteSubtitle(revision: UInt64, url: String, title: String, language: String) throws -> UInt32 {
+    func loadRemoteSubtitle(revision: UInt64, source: String, title: String, language: String) throws -> UInt32 {
         guard let player else { throw NativePlaybackError("Open a movie first") }
-        let id = mm_ios_player_add_remote_subtitle(player, revision, url, title, language)
+        let id = mm_ios_player_add_remote_subtitle(player, revision, source, title, language)
         guard id != 0 else { throw NativePlaybackError("The requested subtitle is unavailable") }
         return id
     }

@@ -307,7 +307,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
       assert.equal(current.entries[0].subtitleDistanceMetres, 2);
       assert.doesNotMatch(JSON.stringify(current.entries[0]), /ApiKey|library-fixture-key|https?:/);
       assert.equal(new URL(current.renewals[0].url).searchParams.get('lease'), 'second');
-      assert.equal(new URL(current.renewals[0].subtitleUrl).searchParams.get('lease'), 'second');
+      assert.equal(new URL(JSON.parse(current.renewals[0].subtitleSource).url).searchParams.get('lease'), 'second');
       await page.evaluate(() => {
         Object.assign(window.fixture.state, { immersiveActive: false, immersiveAvailable: true, trackRevision: 2,
           documentRevision: 2, paused: true, time: 32.75 });
@@ -321,7 +321,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     assert.equal(result.profiles.length, 1);
     assert.equal(result.entries.length, 1);
     assert.equal(result.renewals.length, 1);
-    assert.equal(result.captions[1].url, result.renewals[0].subtitleUrl);
+    assert.equal(result.captions[1].source, result.renewals[0].subtitleSource);
     assert.deepEqual(result.reports.filter(r => !r.path.endsWith('/Progress')).map(r => r.path),
       ['Sessions/Playing', 'Sessions/Playing/Stopped']);
     assert.equal(result.reports.at(-1).PositionTicks, 327_500_000);

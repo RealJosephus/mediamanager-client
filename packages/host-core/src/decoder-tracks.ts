@@ -7,7 +7,7 @@ export const companionSubtitleBase = 0x40000000;
 const fileLimit = (companionSubtitleBase - embeddedLimit) / stride;
 
 export function validDecoderTracks(stream: SourcePreparedStream) {
-  if (stream.decoderTracks === undefined) return true;
+  if (stream.decoderTracks === undefined) return !stream.externalSubtitles?.some(item => item.format === 'idx' || item.vobSub !== undefined);
   if (stream.playMethod !== 'DirectPlay' || stream.isHls || stream.isLive || stream.protectedContent || stream.matroskaWindows
     || stream.separateVideo || stream.serverAudioSelection || stream.externalAudio || stream.audioIndex !== undefined
     || stream.audioIndices.length || stream.audioTracks.length) return false;
@@ -19,6 +19,19 @@ export function validDecoderTracks(stream: SourcePreparedStream) {
         !url.username && !url.password && !url.hash;
     };
     const files = stream.decoderTracks.audioFiles;
+    const pairs = new Map<string, { url: string; tracks: Set<number> }>();
+    for (const { url, format, vobSub } of stream.externalSubtitles) {
+      if (format !== 'idx') {
+        if (vobSub !== undefined) return false;
+        continue;
+      }
+      if (!vobSub || !sameOrigin(vobSub.url) || vobSub.url === url || !Number.isInteger(vobSub.track)
+        || vobSub.track < 0 || vobSub.track >= 32) return false;
+      const pair = pairs.get(url) ?? { url: vobSub.url, tracks: new Set<number>() };
+      if (pair.url !== vobSub.url || pair.tracks.has(vobSub.track)) return false;
+      pair.tracks.add(vobSub.track);
+      pairs.set(url, pair);
+    }
     const subtitles = new Set(stream.subtitleIndices);
     return sameOrigin(stream.url) && !stream.fallbackUrl && Array.isArray(files) && files.length <= fileLimit &&
       files.every(file => sameOrigin(file.url) && typeof file.title === 'string' && !!file.title.trim()
@@ -37,7 +50,9 @@ export function sameDecoderFiles(previous: SourcePreparedStream, next: SourcePre
     && previous.externalSubtitles.length === next.externalSubtitles.length &&
     previous.externalSubtitles.every((entry, i) => {
       const other = next.externalSubtitles[i];
-      return other && entry.index === other.index && entry.format === other.format && entry.language === other.language && entry.title === other.title;
+      return other && entry.index === other.index && entry.format === other.format && entry.language === other.language &&
+        entry.title === other.title && entry.vobSub?.track === other.vobSub?.track &&
+        entry.isDefault === other.isDefault && entry.isForced === other.isForced;
     });
 }
 

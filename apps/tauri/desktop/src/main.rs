@@ -432,11 +432,10 @@ fn load_remote_subtitle(window: WebviewWindow, subtitle: RemoteSubtitle) -> Resu
     if window.label() != "player" {
         return Err("Subtitles require the player window".into());
     }
-    let url = network::media_url(&subtitle.url)?;
     with_player(|state| {
         state.player.load_subtitle(
             subtitle.revision,
-            url.as_str(),
+            &subtitle.source,
             &subtitle.title,
             &subtitle.language,
         )

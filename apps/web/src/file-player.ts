@@ -316,7 +316,8 @@ export interface NetworkMovie {
   externalAudio?: readonly SourceExternalAudioFile[];
   decoderTracks?: import('@mediamanager/plugin-sdk').SourcePreparedStream['decoderTracks'];
   audioTracks?: readonly SourceAudioTrack[];
-  externalSubtitles?: readonly { index: number; url: string; format: RemoteCaption['format']; title?: string; language?: string }[];
+  externalSubtitles?: readonly { index: number; url: string; format: RemoteCaption['format']; title?: string; language?: string;
+    vobSub?: RemoteCaption['vobSub'] }[];
 }
 
 export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLElement, movie: NetworkMovie, signal: AbortSignal,
@@ -423,7 +424,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
     };
   }
   const remoteCaptions: RemoteCaption[] = (movie.externalSubtitles ?? []).map((entry, position) => ({
-    index: entry.index, url: entry.url, format: entry.format, language: entry.language,
+    index: entry.index, url: entry.url, format: entry.format, language: entry.language, vobSub: entry.vobSub,
     label: mediaTrackLabel({ title: entry.title, language: entry.language }, position + 1),
   }));
   const playback = await withSubtitleOverlays(session, surface, [], signal, onSubtitleError, remoteCaptions);

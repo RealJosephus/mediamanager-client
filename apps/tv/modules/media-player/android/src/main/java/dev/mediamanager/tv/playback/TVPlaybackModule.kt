@@ -194,8 +194,8 @@ class TVPlaybackModule : Module() {
             AsyncFunction("trackDelay") { view: TVPlaybackView, revision: Long, subtitle: Boolean, milliseconds: Double ->
                 view.playback.setTrackDelay(revision, subtitle, milliseconds)
             }
-            AsyncFunction("loadRemoteSubtitle") { view: TVPlaybackView, revision: Long, url: String, title: String, language: String ->
-                view.playback.loadRemoteSubtitle(revision, url, title, language)
+            AsyncFunction("loadRemoteSubtitle") { view: TVPlaybackView, revision: Long, source: String, title: String, language: String ->
+                view.playback.loadRemoteSubtitle(revision, source, title, language)
             }
             AsyncFunction("setVideoOutputMode") { view: TVPlaybackView, mode: String -> view.setVideoOutputMode(mode) }
             OnViewDestroys { view: TVPlaybackView -> view.closePlayback() }

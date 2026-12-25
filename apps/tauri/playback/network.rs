@@ -1,4 +1,12 @@
 use serde::Deserialize;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use tauri::Url;
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[path = "subtitle_source.rs"]
+mod subtitle_source;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub use subtitle_source::SubtitleSource;
 
 pub fn media_url(value: &str) -> Result<tauri::Url, String> {
     let url = tauri::Url::parse(value).map_err(|_| "Invalid media address")?;
@@ -53,7 +61,7 @@ impl NetworkMedia {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RemoteSubtitle {
-    pub url: String,
+    pub source: String,
     pub title: String,
     pub language: String,
     pub revision: u64,

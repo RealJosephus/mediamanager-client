@@ -2,7 +2,7 @@ import { checkMediaStatus, discardMedia, fetchMediaResponse, mediaVersion, parse
   readMediaRange } from './media-range.ts';
 import { maxVobSubBytes } from './vobsub-index.ts';
 
-export type RemoteSubtitleFormat = 'vtt' | 'srt' | 'ass' | 'ssa' | 'sup' | 'mks';
+export type RemoteSubtitleFormat = 'vtt' | 'srt' | 'ass' | 'ssa' | 'sup' | 'mks' | 'idx';
 const textLimit = 16 * 1024 * 1024;
 const step = 1024 * 1024;
 
@@ -65,10 +65,11 @@ async function whole(response: Response, limit: number, signal: AbortSignal, app
 
 /** Fetch only a selected track. A separate range probe would waste both an
  * extraction and a round trip, so the first response is also window zero. */
-export async function readRemoteSubtitle(url: string, format: RemoteSubtitleFormat, owner: AbortSignal,
-  onChunk?: (block: Uint8Array) => void, fetcher: typeof fetch = fetch) {
-  const bitmap = format === 'sup' || format === 'mks';
-  const limit = bitmap ? maxVobSubBytes : textLimit;
+export async function readRemoteSubtitle(url: string, format: RemoteSubtitleFormat | 'sub', owner: AbortSignal,
+  onChunk?: (block: Uint8Array) => void, fetcher: typeof fetch = fetch, budget = maxVobSubBytes) {
+  const bitmap = format === 'sup' || format === 'mks' || format === 'sub';
+  const limit = Math.min(budget, bitmap ? maxVobSubBytes : textLimit);
+  if (!Number.isSafeInteger(limit) || limit <= 0) throw Error('Invalid subtitle size limit');
   const timeout = new AbortController();
   const signal = AbortSignal.any([owner, timeout.signal]);
   let timer: ReturnType<typeof setTimeout> | undefined, due = 0;

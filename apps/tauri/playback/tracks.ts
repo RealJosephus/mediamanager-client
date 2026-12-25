@@ -1,5 +1,11 @@
 export type TrackKind = 'audio' | 'subtitle';
 
+/** One opaque payload crosses the language bridges and headset lease. Keep
+ * the two URLs separate even when their file names have a common stem. */
+export function subtitleSource({ url, vobSub }: { url: string; vobSub?: { url: string; track: number } }) {
+  return JSON.stringify({ url, vobSub });
+}
+
 export interface PlaybackTrack {
   kind: TrackKind;
   id: number;

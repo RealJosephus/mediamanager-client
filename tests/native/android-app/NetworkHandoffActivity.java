@@ -42,7 +42,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         if (test == SPATIAL) stream.putString("sourcePluginId", "source-jellyfin");
         // Even a grant containing a sidecar must not open it if the viewer
         // turned headset subtitles off while preserving the panel selection.
-        if (test != EIGHT_K) stream.putString("subtitleUrl", base + "/subtitle.srt?grant=" + test);
+        if (test != EIGHT_K) stream.putString("subtitleSource", "{\"url\":\"" + base + "/subtitle.srt?grant=" + test + "\"}");
         reopening = test == REOPEN;
         stream.putDouble("subtitleDelay", test == SPATIAL || reopening || test == RENEW ? 375 : 125);
         outcome = -1;
@@ -64,7 +64,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
             .putExtra("width", 256).putExtra("height", 72).putExtra("packing", 1)
             .putExtra("mvcStereo", true).putExtra("owner", Process.myPid());
         current.attachTo(request);
-        if (request.getStringExtra(QuestStreamLease.EXTRA) == null || request.hasExtra("url") || request.hasExtra("mediaReferrer") || request.hasExtra("subtitleUrl"))
+        if (request.getStringExtra(QuestStreamLease.EXTRA) == null || request.hasExtra("url") || request.hasExtra("mediaReferrer") || request.hasExtra("subtitleSource"))
             throw new AssertionError("Only a one-time service key may cross the activity boundary");
         if (test == SPATIAL || reopening || test == RENEW) request.putExtra("subtitleTrack", 1).putExtra("subtitleDistanceMetres", 2f)
             .putExtra("reopen", reopening).putExtra("renew", test == RENEW);
@@ -82,7 +82,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         if (!clock.paused) playing = true;
         if (playing && renewBefore != 0) {
             if (!lease.renew(renewBefore, renewBefore + 60000, renewalBase + "/movie.ssif?grant=8&renewed",
-                    renewalBase + "/subtitle.srt?grant=8&renewed"))
+                    "{\"url\":\"" + renewalBase + "/subtitle.srt?grant=8&renewed\"}"))
                 throw new AssertionError("Could not rotate the bound source");
             renewBefore = 0;
         }
@@ -101,7 +101,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         super.onActivityResult(test, result, data);
         if (result != RESULT_OK || data == null || data.getData() != null || data.getStringExtra("error") != null ||
                 data.getIntExtra("flatSubtitleTrack", -1) != 3 ||
-                data.hasExtra(QuestStreamLease.EXTRA) || data.hasExtra("url") || data.hasExtra("mediaReferrer") || data.hasExtra("subtitleUrl") || current.claimed())
+                data.hasExtra(QuestStreamLease.EXTRA) || data.hasExtra("url") || data.hasExtra("mediaReferrer") || data.hasExtra("subtitleSource") || current.claimed())
             throw new AssertionError("Invalid decoder handoff");
         QuestStreamLease.Clock clock = current.clock();
         Log.i(TAG, "Case " + test + " outcome=" + outcome + " samples=" + samples + " time=" + clock.time + " paused=" + clock.paused);

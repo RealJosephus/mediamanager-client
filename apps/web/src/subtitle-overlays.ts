@@ -15,6 +15,7 @@ export interface RemoteCaption {
   language?: string;
   format: RemoteSubtitleFormat;
   url: string;
+  vobSub?: { url: string; track: number };
 }
 
 function createVideoTextOverlay(video: HTMLVideoElement, file: File, label: string, language: string, onError?: () => void) {
@@ -125,11 +126,11 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
   const fileTracks = files.map((file, i) => ({ id: first + i, label: file.label, language: file.language }));
   const remoteFirst = first + files.length;
   const remoteTracks = remote.map((entry, i) => ({ id: remoteFirst + i, index: entry.index, label: entry.label, language: entry.language }));
-  const cachedRemote = new Map<number, File>();
+  const cachedRemote = new Map<number | string, File>();
   let cachedBytes = 0;
   // A playback may expose multiple renditions of one source stream. Cache
   // completed files by the selected option and bound the whole session.
-  function remember(id: number, file: File) {
+  function remember(id: number | string, file: File) {
     cachedBytes -= cachedRemote.get(id)?.size ?? 0;
     cachedRemote.delete(id);
     cachedRemote.set(id, file);
@@ -180,6 +181,21 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
                 void original?.select(-1).catch(() => undefined);
                 reportUnreadable(track.label);
               } });
+          } else if (remoteEntry?.format === 'idx') {
+            const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
+            const { url, vobSub } = remoteEntry;
+            if (!vobSub || new URL(url).origin !== new URL(vobSub.url).origin) throw Error('Invalid VobSub file pair');
+            const index = cachedRemote.get(url) ?? await readRemoteSubtitle(url, 'idx', request.signal);
+            const entry = (await readVobSubTracks(index, request.signal))[vobSub.track];
+            if (!entry) throw Error('VobSub track unavailable');
+            const data = cachedRemote.get(vobSub.url) ?? await readRemoteSubtitle(vobSub.url, 'sub', request.signal,
+              undefined, fetch, maxVobSubBytes - index.size);
+            if (request.signal.aborted || signal.aborted) return;
+            if (data.size + index.size > maxVobSubBytes) throw Error('VobSub file pair exceeds size limit');
+            remember(url, index);
+            remember(vobSub.url, data);
+            overlay = await createBitmapOverlay({ ...surface, video, signal: request.signal, file: entry.input, vobSubData: data,
+              onError: () => { if (!request.signal.aborted) reportUnreadable(remoteEntry.label); } });
           } else if (remoteEntry && (remoteEntry.format === 'sup' || remoteEntry.format === 'mks')) {
             const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
             if (request.signal.aborted || signal.aborted) return;

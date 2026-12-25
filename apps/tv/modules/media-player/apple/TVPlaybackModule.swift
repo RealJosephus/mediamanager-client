@@ -355,9 +355,9 @@ final class TVPlaybackView: ExpoView {
           else { throw playbackError("Track delay unavailable") }
     }
 
-    func loadRemoteSubtitle(revision: Int, url: String, title: String, language: String) throws -> Int {
+    func loadRemoteSubtitle(revision: Int, source: String, title: String, language: String) throws -> Int {
         guard let player, let revision = UInt64(exactly: revision) else { throw playbackError("Cannot load the subtitle") }
-        let id = mm_ios_player_add_remote_subtitle(player, revision, url, title, language)
+        let id = mm_ios_player_add_remote_subtitle(player, revision, source, title, language)
         guard id > 0 else { throw playbackError("Cannot load the subtitle") }
         return Int(id)
     }
@@ -440,8 +440,8 @@ public final class TVPlaybackModule: Module {
             AsyncFunction("trackDelay") { (view: TVPlaybackView, revision: Int, subtitle: Bool, milliseconds: Double) in
                 try view.trackDelay(revision, subtitle, milliseconds)
             }
-            AsyncFunction("loadRemoteSubtitle") { (view: TVPlaybackView, revision: Int, url: String, title: String, language: String) in
-                try view.loadRemoteSubtitle(revision: revision, url: url, title: title, language: language)
+            AsyncFunction("loadRemoteSubtitle") { (view: TVPlaybackView, revision: Int, source: String, title: String, language: String) in
+                try view.loadRemoteSubtitle(revision: revision, source: source, title: title, language: language)
             }
         }
     }

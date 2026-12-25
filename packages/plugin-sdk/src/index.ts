@@ -340,7 +340,10 @@ export interface SourceVideoDetail extends SourceVideoMetadata {
 export interface SourceExternalSubtitle {
   index: number;
   url: string;
-  format: 'vtt' | 'srt' | 'ass' | 'ssa' | 'sup' | 'mks';
+  format: 'vtt' | 'srt' | 'ass' | 'ssa' | 'sup' | 'mks' | 'idx';
+  /** Required for IDX. The SUB has its own authorization. Track is the
+   * zero-based ordinal among the index sections that actually contain cues. */
+  vobSub?: { url: string; track: number };
   title?: string;
   language?: string;
   isDefault: boolean;

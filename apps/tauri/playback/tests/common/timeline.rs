@@ -1,4 +1,4 @@
-use mediamanager_native_playback::{NativePlayer, PlaybackOptions, SiteRequest};
+use mediamanager_native_playback::{NativePlayer, PlaybackOptions, SiteRequest, TrackKind};
 use std::error::Error;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -101,6 +101,7 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
         "plain",
         "appeared",
         "ambiguous",
+        "subtitles",
     ] {
         let file = format!("{name}.mkv");
         player.open_at_with_options(
@@ -121,6 +122,48 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
         )?;
         let revision = ready(player);
         let before = player.status().position;
+        if name == "subtitles" {
+            let pair = |track: u8, data: &str| {
+                serde_json::json!({
+                    "url": format!("{url}/film.idx?grant=index"),
+                    "vobSub": { "url": data, "track": track }
+                })
+                .to_string()
+            };
+            let data = format!("{url}/film.sub?grant=data,lang=all");
+            for invalid in [
+                pair(32, &data),
+                pair(0, "file:///test.sub"),
+                pair(0, "https://other.invalid/file.sub"),
+            ] {
+                assert!(player.load_subtitle(revision, &invalid, "", "").is_err());
+            }
+            let second = player.load_subtitle(revision, &pair(1, &data), "", "")?;
+            let selected = |id, language: &str| {
+                player.tracks().tracks.into_iter().any(|entry| {
+                    entry.kind == TrackKind::Subtitle
+                        && entry.id == id
+                        && entry.selected
+                        && entry.language.as_deref() == Some(language)
+                })
+            };
+            assert!(selected(second, "fr"), "Expected the second VobSub track");
+            let first = player.load_subtitle(revision, &pair(0, &data), "", "")?;
+            assert_ne!(second, first);
+            assert!(selected(first, "en"));
+            assert_eq!(
+                second,
+                player.load_subtitle(revision, &pair(1, &data), "", "")?
+            );
+            assert!(selected(second, "fr"));
+            let text = serde_json::json!({ "url": format!("{url}/last.srt?grant=text") });
+            let last = player.load_subtitle(revision, &text.to_string(), "Text", "de")?;
+            assert!(selected(last, "de"));
+            player.select_track(revision, TrackKind::Subtitle, 0)?;
+            assert_eq!(player.status().track_revision, revision);
+            assert!(player.status().paused);
+            continue;
+        }
         assert_eq!(request(player, revision, 1, 72.25, "probe"), "empty");
         if name == "ambiguous" {
             assert_eq!(request(player, revision, 2, 72.25, "cache"), "empty");

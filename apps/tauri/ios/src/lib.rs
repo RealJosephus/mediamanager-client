@@ -233,7 +233,7 @@ pub unsafe extern "C" fn mm_ios_player_select_track(
 pub unsafe extern "C" fn mm_ios_player_library_video(
     player: *mut IosPlayer,
     revision: u64,
-    url: *const c_char,
+    source: *const c_char,
 ) -> bool {
     let Some(player) = (unsafe { player.as_ref() }) else {
         return false;
@@ -447,12 +447,12 @@ pub unsafe extern "C" fn mm_ios_player_add_remote_subtitle(
     let Some(player) = (unsafe { player.as_ref() }) else {
         return 0;
     };
-    if url.is_null() || title.is_null() || language.is_null() {
+    if source.is_null() || title.is_null() || language.is_null() {
         return 0;
     }
-    let (Ok(url), Ok(title), Ok(language)) = (unsafe {
+    let (Ok(source), Ok(title), Ok(language)) = (unsafe {
         (
-            CStr::from_ptr(url).to_str(),
+            CStr::from_ptr(source).to_str(),
             CStr::from_ptr(title).to_str(),
             CStr::from_ptr(language).to_str(),
         )
@@ -461,7 +461,7 @@ pub unsafe extern "C" fn mm_ios_player_add_remote_subtitle(
     };
     player
         .0
-        .load_subtitle(revision, url, title, language)
+        .load_subtitle(revision, source, title, language)
         .unwrap_or_default()
 }
 

@@ -12,7 +12,7 @@ import type { ShaderTarget } from './video-shader-target';
 import { mediaTrackLabel } from '@mediamanager/i18n';
 import { nativeCompanionAudio, nativeLibraryAudio, type LibraryAudioBinding } from '../../tauri/playback/library-audio';
 import { nativeDirectVideoProfiles } from '../../tauri/playback/library-profiles';
-import type { PlaybackTracks, TrackKind } from '../../tauri/playback/tracks';
+import { subtitleSource, type PlaybackTracks, type TrackKind } from '../../tauri/playback/tracks';
 import { downloadKey } from './native-downloads';
 import type { DownloadKey } from './offline-media';
 import type { NetworkMovie } from './file-player';
@@ -239,7 +239,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
     }
     async function addSubtitle(subtitle: (typeof external)[number]) {
       const id = await invoke<number>('load_remote_subtitle', { subtitle: {
-        revision: tracks.revision, url: subtitle.url, title: subtitle.title ?? '', language: subtitle.language ?? '',
+        revision: tracks.revision, source: subtitleSource(subtitle), title: subtitle.title ?? '', language: subtitle.language ?? '',
       } });
       externalByNativeId.set(id, subtitle.index);
       tracks = await invoke<PlaybackTracks>('playback_tracks');
@@ -335,7 +335,8 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
           const caption = next.externalSubtitles.find(track => track.index === externalSelection);
           if (externalSelection !== undefined && !caption) return false;
           const result = await invoke<{ renewed: boolean }>('renew_headset_stream', {
-            sessionId: grant.sessionId, previous, expiresAtMs: next.expiresAtMs, url: next.url, subtitleUrl: caption?.url,
+            sessionId: grant.sessionId, previous, expiresAtMs: next.expiresAtMs, url: next.url,
+            subtitleSource: caption && subtitleSource(caption),
           });
           if (!result.renewed || closed || signal.aborted) return false;
           expiresAtMs = next.expiresAtMs;
@@ -399,7 +400,8 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
         };
       },
       get captions() {
-        const embedded = tracks.tracks.filter(track => track.kind === 'subtitle' && !externalByNativeId.has(track.id));
+        const embedded = tracks.tracks.filter(track => track.kind === 'subtitle' && !externalByNativeId.has(track.id)
+          && (!movie.decoderTracks || track.sourceIndex !== undefined));
         if (!embedded.length && !external.length) return undefined;
         return {
           tracks: [...embedded.map((track, ordinal) => ({ id: track.id, index: track.sourceIndex, label: mediaTrackLabel(track, ordinal + 1) })),

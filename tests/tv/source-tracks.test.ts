@@ -4,7 +4,7 @@ import { sourceTracks } from '../../apps/tv/source-tracks.ts';
 import { nativeCompanionAudio, nativeLibraryAudio } from '../../apps/tauri/playback/library-audio.ts';
 import { audioFileIndex, companionSubtitleBase, decoderAudioRows, sameDecoderFiles, validDecoderTracks } from '../../packages/host-core/src/decoder-tracks.ts';
 import type { SourcePreparedStream } from '../../packages/plugin-sdk/src/index.ts';
-import type { PlaybackTrack } from '../../apps/tauri/playback/tracks.ts';
+import { subtitleSource, type PlaybackTrack } from '../../apps/tauri/playback/tracks.ts';
 
 function track(kind: PlaybackTrack['kind'], id: number, selected: boolean, sourceIndex?: number): PlaybackTrack {
   return { kind, id, selected, title: null, language: null, sourceIndex };
@@ -67,6 +67,27 @@ test('raw direct play rejects conflicting negotiation, unrelated resources and c
   const mapped = sourceTracks({ revision: 1, tracks: [track('audio', 4, true, 3), track('subtitle', 9, true, 5)] }, raw, new Map());
   assert.equal(mapped.audio.selected, 3);
   assert.equal(mapped.subtitle.selected, 5);
+});
+
+test('paired subtitles keep their own ticket and nonempty section across transport, selection and renewal', () => {
+  const url = 'https://media.test/movie.idx?sign=first';
+  const vobSub = { url: 'https://media.test/movie.sub?sign=second', track: 1 };
+  const subtitle = { ...raw.externalSubtitles[0]!, url, format: 'idx' as const, vobSub };
+  const pair = { ...raw, externalSubtitles: [subtitle] };
+  assert.ok(validDecoderTracks(pair));
+  assert.deepEqual(JSON.parse(subtitleSource(subtitle)), { url, vobSub });
+  for (const data of [undefined, { ...vobSub, url }, { ...vobSub, url: 'https://other.test/movie.sub' },
+    ...[-1, 0.3, 32].map(track => ({ ...vobSub, track }))]) {
+    assert.ok(!validDecoderTracks({ ...raw, externalSubtitles: [{ ...subtitle, vobSub: data }] }));
+  }
+  assert.ok(!validDecoderTracks({ ...raw, externalSubtitles: [{ ...subtitle, format: 'srt' }] }));
+  assert.ok(!validDecoderTracks({ ...pair, subtitleIndices: [companionSubtitleBase, companionSubtitleBase + 1],
+    externalSubtitles: [subtitle, { ...subtitle, index: companionSubtitleBase + 1 }] }));
+  assert.ok(!sameDecoderFiles(pair, { ...pair, externalSubtitles: [{ ...subtitle, vobSub: { ...vobSub, track: 0 } }] }));
+  const list = { revision: 1, tracks: [track('subtitle', 5, false, 2), track('subtitle', 7, false), track('subtitle', 8, true)] };
+  const mapping = sourceTracks(list, pair, new Map([[companionSubtitleBase, 8]]));
+  assert.equal(mapping.subtitle.selected, companionSubtitleBase);
+  assert.equal(mapping.subtitle.id(2), 5);
 });
 
 test('a decoder expands the selected companion without losing the original tracks or renumbering other files', async () => {

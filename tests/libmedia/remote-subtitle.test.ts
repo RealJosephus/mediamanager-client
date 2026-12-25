@@ -14,6 +14,21 @@ function part(offset: number, size: number, headers: Record<string, string>, fil
   } });
 }
 
+test('VobSub reads its index once and limits the data windows to the remaining budget', async () => {
+  const index = await readRemoteSubtitle(address, 'idx', live(), undefined, async (_, options) => {
+    assert.equal(options?.headers, undefined);
+    return new Response('id: fr, index: 1');
+  });
+  assert.equal(index.name, 'subtitle.idx');
+  await assert.rejects(readRemoteSubtitle(address, 'sub', live(), undefined, async () => part(0, 9, {}), 8), /window/);
+  const data = await readRemoteSubtitle(address, 'sub', live(), undefined, async (_, options) => {
+    assert.equal(new Headers(options?.headers).get('Range'), 'bytes=0-1048575');
+    return part(0, 8, {});
+  }, 8);
+  assert.equal(data.size, 8);
+  assert.equal(data.name, 'subtitle.sub');
+});
+
 test('bitmap ranges stream in order, keep the same representation and produce a reusable file', async () => {
   for (const tag of [true, false]) {
     const calls: string[] = [], lengths: number[] = [];

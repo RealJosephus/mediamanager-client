@@ -13,6 +13,20 @@ from pathlib import Path
 
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path in captions:
+            caption_requests.append(self.path)
+            data = captions[self.path]
+            start = int(re.fullmatch(r"bytes=(\d+)-", self.headers.get("Range", "bytes=0-"))[1])
+            self.send_response(206 if "Range" in self.headers else 200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(len(data) - start))
+            if "Range" in self.headers:
+                self.send_header("Content-Range", f"bytes {start}-{len(data)-1}/{len(data)}")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data[start:])
+            return
         if self.path not in primary_paths:
             failures.append(self.path)
             self.send_error(404)
@@ -99,7 +113,7 @@ def check_pixel(name, channel):
 probe_paths = ["/movie.mkv", "/cancel.mkv", "/slow.mkv", "/changed.mkv", "/limited.mkv",
                "/etag.mkv", "/missing.mkv", "/duplicates.mkv", "/modified.mkv", "/compact.mkv",
                "/plain.mkv", "/appeared.mkv"]
-primary_paths = probe_paths + ["/ambiguous.mkv"]
+primary_paths = probe_paths + ["/ambiguous.mkv", "/subtitles.mkv"]
 probes, primary, failures = [], [], []
 with tempfile.TemporaryDirectory() as work:
     root = Path(work)
@@ -110,6 +124,11 @@ with tempfile.TemporaryDirectory() as work:
                     "-g", "1", "-threads", "1", "-c:a", "pcm_s16le", "-cluster_time_limit", "1000",
                     "-cues_to_front", "1", str(path)], check=True)
     movie = path.read_bytes()
+    subprocess.run(["node", "tests/native/remote-subtitles.mjs", work], check=True)
+    captions = {"/film.idx?grant=index": (root / "film.idx").read_bytes(),
+                "/film.sub?grant=data,lang=all": (root / "film.sub").read_bytes(),
+                "/last.srt?grant=text": b"1\n00:00:00,000 --> 00:00:03,000\nText\n\n"}
+    caption_requests = []
     with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
@@ -122,6 +141,7 @@ with tempfile.TemporaryDirectory() as work:
     if code:
         sys.exit(code)
     assert not failures, failures
+    assert set(caption_requests) == set(captions), caption_requests
     assert Counter(probes) == Counter(probe_paths), probes
     assert Counter(primary) == Counter(primary_paths), primary
     check_pixel("cached.txt", 1)

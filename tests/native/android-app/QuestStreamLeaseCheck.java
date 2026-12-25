@@ -26,7 +26,7 @@ final class QuestStreamLeaseCheck {
             throw new AssertionError("A view failure must not invalidate the media grant");
         Bundle stream = new Bundle();
         stream.putString("url", "https://owner.example/issued?session=fixture");
-        stream.putString("subtitleUrl", "https://owner.example/sub?session=fixture");
+        stream.putString("subtitleSource", "{\"url\":\"https://owner.example/sub?session=fixture\"}");
         QuestStreamLease.Clock initial = new QuestStreamLease.Clock(5, 90, false, false);
         AtomicInteger samples = new AtomicInteger(), releases = new AtomicInteger();
         AtomicBoolean failed = new AtomicBoolean(), cancelled = new AtomicBoolean();
@@ -46,7 +46,7 @@ final class QuestStreamLeaseCheck {
         QuestStreamLease.Client player = new QuestStreamLease.Client(offered, () -> cancelled.set(true));
         Bundle grant = player.open();
         if (!stream.getString("url").equals(grant.getString("url")) ||
-            !stream.getString("subtitleUrl").equals(grant.getString("subtitleUrl"))) throw new AssertionError("Wrong source");
+            !stream.getString("subtitleSource").equals(grant.getString("subtitleSource"))) throw new AssertionError("Wrong source");
         QuestStreamLease.Client stale = new QuestStreamLease.Client(lease, () -> {});
         if (stale.open() != null || stale.sample(81, 90, false, true)) throw new AssertionError("Second claimant");
         if (!player.sample(26.5, 90, true, false) || samples.get() != 1 ||
@@ -77,9 +77,10 @@ final class QuestStreamLeaseCheck {
         if (!failed.get() || releases.get() != 3 || orphan.claimed()) throw new AssertionError("Orphan decoder");
         for (boolean withSidecar : new boolean[]{true, false}) {
             long until = System.currentTimeMillis() + 30000;
-            String url = "https://owner.example/new", sub = url + ".srt";
+            String url = "https://owner.example/new", sub = "{\"url\":\"" + url + ".idx?index\",\"vobSub\":{\"url\":\"" +
+                    url + ".sub?payload\",\"track\":1}}";
             Bundle original = new Bundle(stream);
-            if (!withSidecar) original.remove("subtitleUrl");
+            if (!withSidecar) original.remove("subtitleSource");
             QuestStreamLease rotating = new QuestStreamLease(original, until, initial, listener);
             QuestStreamLease.Client viewer = new QuestStreamLease.Client(rotating, () -> {});
             if (rotating.renew(until, until + 1000, url, sub)) throw new AssertionError("Unclaimed renewal");
@@ -91,8 +92,8 @@ final class QuestStreamLeaseCheck {
                     new QuestStreamLease.Client(rotating, () -> {}).sample(19, 90, false, false))
                 throw new AssertionError("A second decoder or address displaced the pending renewal");
             if (!viewer.sample(17, 90, true, false) || !viewer.updateSource(source) || viewer.updateSource(source) ||
-                    !url.equals(source.getString("url")) || (withSidecar ? !sub.equals(source.getString("subtitleUrl"))
-                        : source.containsKey("subtitleUrl")) || rotating.renew(until, until + 2000, url, sub))
+                    !url.equals(source.getString("url")) || (withSidecar ? !sub.equals(source.getString("subtitleSource"))
+                        : source.containsKey("subtitleSource")) || rotating.renew(until, until + 2000, url, sub))
                 throw new AssertionError("Renewal did not preserve the current movie and caption authorization");
             if (!rotating.renew(until + 1000, until + 2000, url + "/later", sub)) throw new AssertionError("Second renewal");
             rotating.revoke();

@@ -8,7 +8,8 @@ export function sourceTracks(list: PlaybackTracks,
   const attached = new Set(external.values());
   const sidecars = new Set(stream.externalSubtitles.map(entry => entry.index));
   function map(kind: TrackKind, indices: readonly number[]) {
-    const available = list.tracks.filter(track => track.kind === kind && (kind === 'audio' || !attached.has(track.id)));
+    const available = list.tracks.filter(track => track.kind === kind && (kind === 'audio' || !attached.has(track.id)
+      && (!stream.decoderTracks || track.sourceIndex !== undefined)));
     const byIndex = new Map<number, number>();
     for (const [ordinal, track] of available.entries()) {
       // HLS demuxer indices refer to its own segments, not to the edition.

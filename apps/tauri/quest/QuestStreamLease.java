@@ -62,7 +62,7 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
 
     QuestStreamLease(Bundle source, long expiresAtMs, Clock clock, Listener listener) {
         this.source = source;
-        this.withSidecar = source.containsKey("subtitleUrl");
+        this.withSidecar = source.containsKey("subtitleSource");
         this.expiresAtMs = expiresAtMs;
         this.clock = clock;
         this.listener = listener;
@@ -80,7 +80,7 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
                 (withSidecar && (subtitle == null || subtitle.isEmpty()))) return false;
         renewal = new Bundle();
         renewal.putString("url", url);
-        if (withSidecar) renewal.putString("subtitleUrl", subtitle);
+        if (withSidecar) renewal.putString("subtitleSource", subtitle);
         renewedUntil = until;
         return true;
     }

@@ -125,7 +125,7 @@ public class QuestActivity extends Activity {
                                 request.getIntExtra("depthStandard", 0), request.getIntExtra("depthRange", 0));
                         }
                         tracks = new QuestTracks(request.getIntExtra("audioTrack", -1), request.getIntExtra("subtitleTrack", 0),
-                            stream != null && stream.containsKey("subtitleUrl") ? this::attachSidecar : null);
+                            stream != null && stream.containsKey("subtitleSource") ? this::attachSidecar : null);
                         String result = closing ? null : runMovie(output[0], output[1], request.getFloatExtra("pixelAspect", 1f),
                             projection, packing,
                             request.getBooleanExtra("swapEyes", false), request.getFloatExtra("widthMetres", 2.4f),
@@ -420,7 +420,7 @@ public class QuestActivity extends Activity {
     }
 
     private int attachSidecar(long decoder, long revision) {
-        int id = PlaybackSurface.addRemoteSubtitle(decoder, revision, stream.getString("subtitleUrl"), "", "");
+        int id = PlaybackSurface.addRemoteSubtitle(decoder, revision, stream.getString("subtitleSource"), "", "");
         // External tracks attach after the first frame. Re-render that frame with
         // the selected cue even if the viewer stays paused in headset view.
         if (paused && seekable) PlaybackSurface.seekTo(decoder, position);

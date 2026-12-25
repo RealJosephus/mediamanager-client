@@ -153,7 +153,7 @@ async fn renew_headset_stream(
     previous: u64,
     expires_at_ms: u64,
     url: String,
-    subtitle_url: Option<String>,
+    subtitle_source: Option<String>,
 ) -> Result<Value, String> {
     if webview.label() != "player" {
         return Err("Player window required".into());
@@ -162,15 +162,14 @@ async fn renew_headset_stream(
         return Err("Invalid headset renewal".into());
     }
     let url = network::media_url(&url)?;
-    let subtitle = subtitle_url
-        .as_deref()
-        .map(network::media_url)
-        .transpose()?;
+    if let Some(source) = &subtitle_source {
+        network::SubtitleSource::parse(source, Some(&url))?;
+    }
     call(
         webview,
         "renewHeadsetStream",
         json!({ "sessionId": session_id, "previous": previous, "expiresAtMs": expires_at_ms,
-            "url": url.as_str(), "subtitleUrl": subtitle.as_ref().map(tauri::Url::as_str) }),
+            "url": url.as_str(), "subtitleSource": subtitle_source }),
     )
     .await
 }
@@ -405,12 +404,12 @@ async fn load_remote_subtitle(webview: Webview, subtitle: RemoteSubtitle) -> Res
     if webview.label() != "player" {
         return Err("Subtitles require the player window".into());
     }
-    let url = network::media_url(&subtitle.url)?;
+    network::SubtitleSource::parse(&subtitle.source, None)?;
     let reply = call(
         webview,
         "loadRemoteSubtitle",
         json!({ "revision": subtitle.revision,
-            "url": url.as_str(), "title": subtitle.title, "language": subtitle.language,
+            "source": subtitle.source, "title": subtitle.title, "language": subtitle.language,
         }),
     )
     .await?;

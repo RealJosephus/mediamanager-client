@@ -27,7 +27,7 @@ private struct LevelArgs: Decodable { let revision: UInt64; let key: String; let
 private struct TrackDelayArgs: Decodable { let revision: UInt64; let subtitle: Bool; let milliseconds: Double }
 private struct MusicArgs: Decodable { let revision: UInt64; let url: String; let gainDb: Double; let sourcePluginId: String? }
 private struct LibraryAudioArgs: Decodable { let revision: UInt64; let url: String }
-private struct RemoteSubtitleArgs: Decodable { let revision: UInt64; let url: String; let title: String; let language: String }
+private struct RemoteSubtitleArgs: Decodable { let revision: UInt64; let source: String; let title: String; let language: String }
 
 final class PlaybackPlugin: Plugin {
     private let qualityMonitor: NWPathMonitor = {
@@ -362,7 +362,7 @@ final class PlaybackPlugin: Plugin {
     @objc func loadRemoteSubtitle(_ invoke: Invoke) {
         withPlayback(invoke) { player in
             let args = try invoke.parseArgs(RemoteSubtitleArgs.self)
-            let id = try player.loadRemoteSubtitle(revision: args.revision, url: args.url, title: args.title, language: args.language)
+            let id = try player.loadRemoteSubtitle(revision: args.revision, source: args.source, title: args.title, language: args.language)
             return ["id": id]
         }
     }

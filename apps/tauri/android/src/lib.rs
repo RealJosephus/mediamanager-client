@@ -554,13 +554,13 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_addRemoteS
     _: JClass,
     id: jlong,
     revision: jlong,
-    url: JString,
+    source: JString,
     title: JString,
     language: JString,
 ) -> jint {
     let result = (|| {
-        let url: String = env
-            .get_string(&url)
+        let source: String = env
+            .get_string(&source)
             .map_err(|error| error.to_string())?
             .into();
         let title: String = env
@@ -572,7 +572,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_addRemoteS
             .map_err(|error| error.to_string())?
             .into();
         with_player(id, |p| {
-            p.load_subtitle(revision as u64, &url, &title, &language)
+            p.load_subtitle(revision as u64, &source, &title, &language)
         })
     })();
     checked(&mut env, result.map(|track| track as jint))

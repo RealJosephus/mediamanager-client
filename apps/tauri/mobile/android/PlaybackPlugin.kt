@@ -52,7 +52,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         fun expired() = System.currentTimeMillis() >= expiresAt
         var audio = -1
         var subtitle = -1
-        var subtitleUrl: String? = null
+        var subtitleSource: String? = null
         var audioDelay = 0.0
         var subtitleDelay = 0.0
         var levels: Bundle? = null
@@ -926,7 +926,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             val audio = (0 until tracks.length()).asSequence().map(tracks::getJSONObject)
                 .firstOrNull { it.optString("kind") == "audio" && it.optBoolean("selected") }
             movie.audio = audio?.getInt("id") ?: surface.preferredAudioTrack()
-            movie.subtitle = if (movie.subtitleUrl != null) 0 else info.optInt("subtitleTrack", 0)
+            movie.subtitle = if (movie.subtitleSource != null) 0 else info.optInt("subtitleTrack", 0)
             request.putExtra("audioTrack", movie.audio).putExtra("flatSubtitleTrack", movie.subtitle)
             launchNetworkView(surface, movie, request)
             return@withVideo null
@@ -971,14 +971,14 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val previous = args.getLong("previous")
         val until = args.getLong("expiresAtMs")
         val url = args.getString("url")
-        val subtitle = if (args.isNull("subtitleUrl")) null else args.getString("subtitleUrl")
+        val subtitle = if (args.isNull("subtitleSource")) null else args.getString("subtitleSource")
         val result = JSObject().apply { put("renewed", false) }
         if (movie == null || lease == null || movie.failed || movie.expired() || !ownsMovie(args) ||
-            movie.expiresAt != previous || (movie.subtitleUrl == null) != (subtitle == null) ||
+            movie.expiresAt != previous || (movie.subtitleSource == null) != (subtitle == null) ||
             !lease.renew(previous, until, url, subtitle)) return@withVideo result
         // The flat return path must never reopen the address that was just replaced.
         movie.url = url
-        movie.subtitleUrl = subtitle
+        movie.subtitleSource = subtitle
         movie.expiresAt = until
         expiry?.let(main::removeCallbacks)
         scheduleExpiry(movie, surface)
@@ -993,7 +993,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             putString("localRecovery", movie.recovery)
             putString("mediaReferrer", movie.referrer)
             if (request.getIntExtra("subtitleTrack", 0) > 0) {
-                movie.subtitleUrl?.let { putString("subtitleUrl", it) }
+                movie.subtitleSource?.let { putString("subtitleSource", it) }
             }
             putDouble("audioDelay", movie.audioDelay)
             putDouble("subtitleDelay", movie.subtitleDelay)
@@ -1043,7 +1043,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             if (!movie.failed && !clock.ended) {
                 resetProbe()
                 try {
-                    movie.subtitleUrl = null // The library reattaches the selected external track to the new revision.
+                    movie.subtitleSource = null // The library reattaches the selected external track to the new revision.
                     requireNotNull(video).openNetwork(movie.url, movie.title, clock.time, clock.paused, false,
                         movie.referrer, movie.sourcePluginId, movie.recovery, movie.audio, movie.subtitle, movie.audioDelay, movie.subtitleDelay, movie.levels)
                     readLayout(movie.layoutKey)
@@ -1138,8 +1138,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     }
     @Command fun loadRemoteSubtitle(invoke: Invoke) = withVideo(invoke) { surface ->
         val args = invoke.getArgs()
-        val id = surface.loadRemoteSubtitle(args.getLong("revision"), args.getString("url"), args.getString("title"), args.getString("language"))
-        network?.subtitleUrl = args.getString("url")
+        val id = surface.loadRemoteSubtitle(args.getLong("revision"), args.getString("source"), args.getString("title"), args.getString("language"))
+        network?.subtitleSource = args.getString("source")
         subtitleTrack = id
         JSObject().apply { put("id", id) }
     }
@@ -1157,7 +1157,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         surface.selectTrack(revision, subtitle, id)
         if (subtitle) {
             subtitleTrack = id
-            network?.subtitleUrl = null
+            network?.subtitleSource = null
         }
         null
     }

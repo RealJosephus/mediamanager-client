@@ -128,7 +128,7 @@ public final class HeadsetHandoff extends Instrumentation {
                 Bundle source = new Bundle();
                 String address = "http://127.0.0.1:" + guard.getLocalPort();
                 source.putString("url", address + "/movie?private=movie");
-                source.putString("subtitleUrl", address + "/caption?private=caption");
+                source.putString("subtitleSource", "{\"url\":\"" + address + "/caption?private=caption" + "\"}");
                 double position = attempt == 0 ? 12.375 : 0;
                 QuestStreamLease.Clock initial = new QuestStreamLease.Clock(position, 60, true, false);
                 CountDownLatch released = new CountDownLatch(1);
@@ -149,7 +149,7 @@ public final class HeadsetHandoff extends Instrumentation {
                 lease.attachTo(request);
                 String key = request.getStringExtra(QuestStreamLease.EXTRA);
                 require(key != null && !key.equals(first) && request.getData() == null && !request.hasExtra("url") &&
-                    !request.hasExtra("subtitleUrl"), "The movie must use a fresh, opaque handoff");
+                    !request.hasExtra("subtitleSource"), "The movie must use a fresh, opaque handoff");
                 first = key;
                 runOnMainSync(() -> panel.startActivity(request));
                 require(released.await(25, TimeUnit.SECONDS), "No return from the installed immersive activity");

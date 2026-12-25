@@ -213,7 +213,11 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
     });
   }, [list, locale, audioLabels, subtitleLabels, stream, attachedSubtitles]);
   const audio = labelled.filter(track => track.kind === 'audio');
-  const subtitles = labelled.filter(track => track.kind === 'subtitle');
+  // Loading one multilingual pair can expose all its mpv siblings at once.
+  // Keep the source labels until each selected track has a native binding.
+  const attached = new Set(attachedSubtitles?.values());
+  const subtitles = labelled.filter(track => track.kind === 'subtitle' &&
+    (!stream?.decoderTracks || track.sourceIndex !== undefined || attached.has(track.id)));
   // Keep the focusable trigger when the decoder reopens this title. Only the new track IDs can be selected.
   const current = list?.revision === revision;
   const showTracks = !!expectTracks || !!libraryAudio || audio.length > 1 || !!delays && audio.length > 0 || subtitles.length > 0 || !!external?.length || Boolean(error);

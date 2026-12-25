@@ -43,7 +43,7 @@ import type { CommentMedia } from './danmaku-media';
 import type { ShaderTier } from '@mediamanager/host-core/video-shaders';
 import { deviceVideoInput, type CachedMedia, type NetworkSurface } from "./media-files";
 import type { SourceChapter, SourceExternalSubtitle, SourceMediaSegment, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
-import type { PlaybackTracks } from '../tauri/playback/tracks';
+import { subtitleSource, type PlaybackTracks } from '../tauri/playback/tracks';
 
 const outputs = { auto: "common:automatic", gpu: "player:gpu", direct: "player:decoderSurface" } as const;
 type OutputMode = keyof typeof outputs;
@@ -56,7 +56,7 @@ interface PlaybackHandle extends TrackControls, NetworkSurface {
   timelinePreview(revision: number, request: string): Promise<string>;
   setVideoShaders(revision: number, selection: string): Promise<void>;
   loadLibraryAudio(revision: number, url: string): Promise<string>;
-  loadRemoteSubtitle(revision: number, url: string, title: string, language: string): Promise<number>;
+  loadRemoteSubtitle(revision: number, source: string, title: string, language: string): Promise<number>;
   playbackLevel(revision: number, key: keyof PlaybackLevels, value: number): Promise<void>;
   playbackState(includeStatistics: boolean): Promise<string>;
   setPaused(value: boolean | null): Promise<void>;
@@ -322,7 +322,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
       await handle.selectPlaybackTrack(revision, true, known);
       return known;
     }
-    const id = await handle.loadRemoteSubtitle(revision, subtitle.url, subtitle.title ?? '', subtitle.language ?? '');
+    const id = await handle.loadRemoteSubtitle(revision, subtitleSource(subtitle), subtitle.title ?? '', subtitle.language ?? '');
     externalIds.current.set(subtitle.index, id);
     return id;
   }, [t]);

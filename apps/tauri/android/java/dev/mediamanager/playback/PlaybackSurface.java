@@ -631,9 +631,9 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         return libraryAudio(player, revision, url);
     }
 
-    public int loadRemoteSubtitle(long revision, String url, String name, String language) {
+    public int loadRemoteSubtitle(long revision, String source, String name, String language) {
         requireOpen();
-        int id = addRemoteSubtitle(player, revision, url, name, language);
+        int id = addRemoteSubtitle(player, revision, source, name, language);
         subtitleTrack = -1;
         return id;
     }
@@ -724,7 +724,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     static native void adjustLevel(long player, long revision, String key, double value);
     static native void delayTrack(long player, long revision, boolean subtitle, double milliseconds);
     static native void setCertificateAuthorities(long player, String path);
-    static native int addRemoteSubtitle(long player, long revision, String url, String title, String language);
+    static native int addRemoteSubtitle(long player, long revision, String source, String title, String language);
     static native void resize(long player, int width, int height);
     static native void headsetSurface(long player, int width, int height);
     static native void videoOutput(long player, boolean direct);
