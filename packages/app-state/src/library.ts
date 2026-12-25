@@ -8,6 +8,7 @@ import { defaultQualitySettings, parseQualityDefaults, playbackTier, preferredSe
   type QualityDefaults, type QualityNetwork } from './quality-preferences.ts';
 import { readMusicQueue, type SavedMusicQueue } from './music-queue.ts';
 import { catalogOrder, videoCandidate, videoGroup } from './catalog-merge.ts';
+import { mediaDirectories, type DirectoryTarget, type MediaDirectory } from './media-directory.ts';
 import {
   accessibleMediaSlots, canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isPersonalMediaSlot, mergeCatalogEntries,
   normalizeProviderIds, providerIdsCompatible,
@@ -266,6 +267,7 @@ export function createLibraryHub(
   const adminPending = new WeakMap<SourceSession, Promise<void>>();
   const pendingWrites = new Map<string, Map<AbortController, string>>();
   const readingGrants = new Map<string, { readingId: string; controller: AbortController; book?: Pick<SourceBookManifest, 'id' | 'format'> }>();
+  const directories = mediaDirectories(createId);
   // The settings list includes locked and temporarily unavailable accounts.
   // Preserve their rank without making their sessions available to readers.
   const priorityOrder: string[] = [];
@@ -433,6 +435,8 @@ export function createLibraryHub(
         && typeof session.browseGenreTracks === 'function';
       if (capability === 'audiobooks') return music && typeof session.browseAudiobooks === 'function';
       if (capability === 'offlineDownload') return session.playable && !!session.userId && typeof session.openDownload === 'function';
+      if (capability === 'vfs') return session.playable && declared.includes('playback') &&
+        [session.listDirectory, session.selectVfsVideo, session.details, session.prepare].every(method => typeof method === 'function');
       if (capability === 'liveTvDvr') return session.listChannels && session.epgGrid;
       if (capability === 'manageRecordings') return session.scheduleRecording && session.cancelRecordingTimer;
       if (capability === 'declarativeAccount') return !!session.userId && session.accountKind === 'user' && !!session.loadAccountState;
@@ -807,6 +811,7 @@ export function createLibraryHub(
 
   function revokePersonalAccess(slotId: string) {
     revokeReader(slotId);
+    directories.revoke(slotId);
     const writes = pendingWrites.get(slotId);
     pendingWrites.delete(slotId);
     if (writes) for (const controller of writes.keys()) controller.abort();
@@ -1011,10 +1016,18 @@ export function createLibraryHub(
 
   function directoryProvider(slotId: string, session: SourceSession): SourceSession['browseAdminDirectory'] {
     if (session.browseAdminDirectory) return session.browseAdminDirectory.bind(session);
-    if (session.listDirectory && runtimes.get(slotId)?.slot.capabilities.includes('vfs')) {
+    const runtime = runtimes.get(slotId);
+    if (runtime && session.listDirectory && pluginMap.get(runtime.slot.pluginId)?.manifest.sourceCapabilities?.includes('vfs')) {
       return async (_baseline, _field, parent) => (await session.listDirectory!(parent ?? '/'))
         .filter(entry => entry.kind === 'directory').map(entry => ({ value: entry.path, label: entry.name }));
     }
+  }
+
+  function fileProvider(slotId: string) {
+    const { slot, session } = requirePlayable(slotId);
+    if (!slot.capabilities.includes('vfs') || slot.slotId !== slotId ||
+      !session.listDirectory || !session.selectVfsVideo) throw Error('forbidden');
+    return { listDirectory: session.listDirectory.bind(session), selectVfsVideo: session.selectVfsVideo.bind(session) };
   }
 
   function adminSnapshot(slotId: string, revision: string) {
@@ -2330,6 +2343,20 @@ export function createLibraryHub(
       return result;
     },
 
+    async browseFiles(slotId: string, target?: DirectoryTarget): Promise<MediaDirectory> {
+      return withPersonalAccess(slotId, 'online', () => directories.browse(fileProvider(slotId), slotId, target));
+    },
+
+    async openFileVideo(slotId: string, revision: string, index: number): Promise<LibraryMovie> {
+      return withPersonalAccess(slotId, 'online', () => directories.select(fileProvider(slotId), slotId, revision, index, async id => {
+        const movie = await hub.details(id, undefined, slotId);
+        if (movie.id !== id || movie.slotId !== slotId) throw Error('configuration-changed');
+        return movie;
+      }));
+    },
+
+    async closeFiles(slotId: string) { directories.revoke(slotId); },
+
     async details(id: string, selectedVersionId?: string, slotId?: string, revealSpoilers = false): Promise<LibraryMovie> {
       const runtime = requirePlayable(slotId);
       if (!runtime.session.details) throw new Error('unsupported');
@@ -2583,6 +2610,7 @@ export function createLibraryHub(
 
     async release(): Promise<void> {
       releaseGeneration++;
+      directories.clear();
       for (const slotId of [...readingGrants.keys(), ...pendingWrites.keys()]) revokePersonalAccess(slotId);
       for (const start of starting.values()) start.controller.abort();
       await assistance.cancelAll();

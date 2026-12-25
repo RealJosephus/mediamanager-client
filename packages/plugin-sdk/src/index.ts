@@ -500,12 +500,25 @@ export interface SourceDirectAudioProfile {
 export type SourceAccountKind = 'user' | 'admin-api-key' | 'anonymous';
 
 export interface SourceVfsEntry {
+  /** Absolute, decoded, slash-separated path within this account. Never a URL. */
   path: string;
   name: string;
   kind: 'directory' | 'file';
   size?: number;
   mimeType?: string;
   modifiedAt?: string;
+  /** Stable content identity when available. Never a bearer credential. */
+  revision?: string;
+}
+
+/** Rechecked direct children of the same directory. The source remains
+ * responsible for authorizing each resource before releasing any bytes. */
+export interface SourceVfsVideo {
+  file: SourceVfsEntry;
+  audio: readonly SourceVfsEntry[];
+  subtitles: readonly { file: SourceVfsEntry; data?: SourceVfsEntry }[];
+  comments: readonly SourceVfsEntry[];
+  artwork: readonly SourceVfsEntry[];
 }
 
 export interface SourceArtistEntry extends SourceItemEditor {
@@ -907,7 +920,12 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   renewMatroskaWindows?(sessionId: string, initialEndpoint: string): Promise<SourceMatroskaWindows | undefined>;
   /** Read the approved stream base, set it for this profile, or withdraw consent with null. */
   matroskaProxyBase?(value?: string | null): Promise<string | null>;
-  listDirectory?(virtualPath: string): Promise<readonly SourceVfsEntry[]>;
+  /** Enumerate all immediate children, starting at /. The host grants further
+   * navigation from this listing and matches sidecars across the whole folder. */
+  listDirectory?(virtualPath: string, signal?: AbortSignal): Promise<readonly SourceVfsEntry[]>;
+  /** Bind a verified file group to a stable account-local ID understood by
+   * details, prepare, refreshStream and, when supported, readDanmakuSidecar. */
+  selectVfsVideo?(selection: SourceVfsVideo, signal?: AbortSignal): Promise<string>;
   browseArtists?(search: string, offset: number): Promise<SourceMusicPage<SourceArtistEntry>>;
   browseMusicGenres?(search: string, offset: number): Promise<SourceMusicPage<SourceMusicGenreEntry>>;
   browseGenreTracks?(genreId: string, search: string, offset: number): Promise<SourceMusicPage<SourceTrackEntry>>;

@@ -166,6 +166,11 @@ export function openLibrarySource(host?: LibraryHost) {
         : await detectServer(address, plugins.filter(plugin => plugin.enabled), undefined, signal);
       if (!closed && !closing && !signal.aborted) return match;
     },
+    files: {
+      browseFiles: (...args) => call('browseFiles', ...args),
+      openFileVideo: (...args) => call('openFileVideo', ...args),
+      closeFiles: (...args) => call('closeFiles', ...args),
+    } satisfies Pick<Hub, 'browseFiles' | 'openFileVideo' | 'closeFiles'>,
     playlists: {
       photo: (...args) => call('photo', ...args),
       playlistDirectory: (...args) => call('playlistDirectory', ...args),

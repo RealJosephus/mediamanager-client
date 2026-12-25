@@ -234,6 +234,9 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'seasonEpisodes': return hub.seasonEpisodes(...command.args);
     case 'nextUp': return hub.nextUp(...command.args);
     case 'videoExtras': return hub.videoExtras(...command.args);
+    case 'browseFiles': return hub.browseFiles(...command.args);
+    case 'openFileVideo': return hub.openFileVideo(...command.args);
+    case 'closeFiles': return hub.closeFiles(...command.args);
     case 'details': return hub.details(...command.args);
     case 'readDanmakuSidecar': return hub.readDanmakuSidecar(...command.args);
     case 'watchSyncDestinations': return hub.watchSyncDestinations();
