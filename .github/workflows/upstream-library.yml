@@ -171,6 +171,7 @@ jobs:
           if [[ "${{ matrix.kind }}" == emby ]]; then
             film="The Observatory (2026)"
             mkdir "$RUNNER_TEMP/media/$film" "$RUNNER_TEMP/transcode-check"
+            mkdir "$RUNNER_TEMP/transcode-check/temporary"
             caption_mount+=(--mount "type=bind,source=$RUNNER_TEMP/transcode-check,target=/transcode-check")
             caption_mount+=(--env "UID=$(id -u)" --env "GID=$(id -g)"
               --mount "type=bind,source=$RUNNER_TEMP/media/$film,target=/media/$film")

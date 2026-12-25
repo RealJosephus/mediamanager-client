@@ -47,7 +47,7 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
   assert.ok(validateUiSchema(index.schema).valid);
   assert.ok(index.pages.some(page => page.value === 'encoding'));
   await verifyEmbyEncoding(owner, async () => (await admin('System/Configuration/encoding')).json(),
-    original => admin('System/Configuration/encoding', 'POST', original), '/transcode-check');
+    original => admin('System/Configuration/encoding', 'POST', original), '/transcode-check/temporary');
   const rawPages = await (await admin('web/ConfigurationPages?' + new URLSearchParams({
     PageType: 'PluginConfiguration', UserId: owner.userId, EnableInUserMenu: 'false',
   }))).json();
@@ -183,8 +183,8 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
   }
   assert.deepEqual(writes.filter(([slot]) => slot === 'reader'), [['reader', 'Users/AuthenticateByName']]);
   assert.deepEqual(directoryRequests, [
-    ['owner', 'Environment/DirectoryContents', { path: '/', includeFiles: false, includeDirectories: true }],
-    ['owner', 'Environment/ValidatePath', { Path: '/transcode-check', ValidateWriteable: true }],
+    ['owner', 'Environment/DirectoryContents', { path: '/transcode-check', includeFiles: false, includeDirectories: true }],
+    ['owner', 'Environment/ValidatePath', { Path: '/transcode-check/temporary', ValidateWriteable: true }],
   ]);
   assert.ok(writes.every(([, path]) => ['Users/AuthenticateByName', 'UI/Command', 'Encoding/CodecParameters', 'System/Configuration/encoding',
     'Environment/DirectoryContents', 'Environment/ValidatePath'].includes(path)));
