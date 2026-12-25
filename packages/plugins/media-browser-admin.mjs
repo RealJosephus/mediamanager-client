@@ -85,6 +85,7 @@ export function settingsPages(locale) {
   const tr = localize(adminLabels, locale ?? 'en-US');
   return [
     { value: 'system', label: tr('Server information') },
+    { value: 'counts', label: tr('Library statistics') },
     { value: 'activity', label: tr('Activity') },
     { value: 'logs', label: tr('Server logs') },
     { value: 'users', label: 'User accounts', labelKey: 'server:users' },
@@ -330,7 +331,7 @@ function taskLabel(key) {
  *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor, shortLibraryLanguages?: boolean,
  *   validateDirectory?: ReturnType<typeof directoryValidator>,
  *   allowPublishedEquals?: boolean, inlineNetwork?: InlineNetwork,
- *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, labels?: Record<string, readonly string[]>,
+ *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, favoriteCounts?: boolean, labels?: Record<string, readonly string[]>,
  *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>, sidecarsOnly?: boolean, selfPolicy?: boolean }
  *   & Parameters<typeof backupAdmin>[2] & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
  *   & Parameters<typeof logAdmin>[2] & Parameters<typeof taskSchedule>[2] & Parameters<typeof liveSourceAdmin>[2]} [options] */

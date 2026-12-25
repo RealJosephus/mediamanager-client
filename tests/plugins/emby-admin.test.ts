@@ -170,7 +170,7 @@ test('Emby scopes confirmed commands and editor revisions to the issuing adminis
   const a = embyAdmin(request, 'user', 'server', 'en-US', root), b = embyAdmin(request, 'user', 'server', 'en-US', root);
   const index = await a.loadAdminState();
   assert.equal(index.pages?.filter(page => page.value.startsWith('ui:')).length, 1);
-  assert.deepEqual(index.pages?.slice(1).map(page => page.value), ['system', 'activity', 'logs', 'users', 'libraries', 'sessions', 'devices', 'keys', 'tasks', 'server', 'encoding', 'network', 'LiveTv', 'Branding']);
+  assert.deepEqual(index.pages?.slice(1).map(page => page.value), ['system', 'counts', 'activity', 'logs', 'users', 'libraries', 'sessions', 'devices', 'keys', 'tasks', 'server', 'encoding', 'network', 'LiveTv', 'Branding']);
   assert.equal(index.pages?.find(page => page.value === 'encoding')?.labelKey, 'server:encoding');
   const translated = await b.loadAdminState(undefined, 'form', 'de-DE');
   assert.equal(translated.schema.sections[0]!.title, 'Servereinstellungen');

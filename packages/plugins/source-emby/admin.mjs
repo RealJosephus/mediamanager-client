@@ -108,7 +108,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     return info.Version;
   }
   const validateDirectory = directoryValidator(request, 'ValidateWriteable');
-  const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, storageInfo: false, inlineNetwork, labels: adminLabels,
+  const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, storageInfo: false, favoriteCounts: false, inlineNetwork, labels: adminLabels,
     validateDirectory,
     shortLibraryLanguages: true, access: { subfolders: true, reportedIds: true },
     policy: { dayGroups: false, resetProviders: false, restrictAdminLogin: true,
@@ -138,7 +138,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       { id: 'EnableHevcEncoding', label: 'Allow HEVC encoding', labelKey: 'server:setting_AllowHevcEncoding', kind: 'switch' },
     ],
   });
-  const sharedPages = () => settingsPages(clientLocale).filter(page => ['system', 'activity', 'logs', 'users', 'libraries', 'sessions', 'devices', 'keys', 'tasks', 'server', 'encoding', 'network', 'LiveTv', 'Branding'].includes(page.value));
+  const sharedPages = () => settingsPages(clientLocale).filter(page => ['system', 'counts', 'activity', 'logs', 'users', 'libraries', 'sessions', 'devices', 'keys', 'tasks', 'server', 'encoding', 'network', 'LiveTv', 'Branding'].includes(page.value));
   /** @type {SourceAdminState | undefined} */
   let settings;
   let clientLocale = /^[a-z\d-]{1,48}$/i.test(locale) ? locale : 'en-US';
@@ -317,7 +317,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       }
       if (page === undefined) return publish(await index());
       if (sharedPages().some(item => item.value === page) || page === 'live-sources' || page.startsWith('log:') || page.startsWith('activity:')
-        || page === 'live-discover' || page.startsWith('live-lineup:') || page.startsWith('user:')
+        || page.startsWith('counts:') || page === 'live-discover' || page.startsWith('live-lineup:') || page.startsWith('user:')
         || page.startsWith('user-copy:') || page.startsWith('user-template:')
         || page === 'provider-defaults' || page.startsWith('provider-defaults:')
         || page.startsWith('task:') || page.startsWith('library:') || page.startsWith('metadata:')) {

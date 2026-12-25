@@ -727,7 +727,20 @@ export async function verifyAccountOperations(session, address, connect, kind) {
     assert.ok(library.views.some(view => view.name === 'Movies'));
     assert.ok(!library.views.some(view => ['Music', 'Delegated', 'Series', 'Pictures'].includes(view.name)));
   } finally { await viewer.signOut(); }
-  const unrestricted = await session.saveAdminState({ ...permissions, [folders]: [], 'policy.EnableAllFolders': true }, restricted.baselineSnapshot);
+  const stats = await view('counts');
+  assert.ok(Number(stats.values['counts:MovieCount']) > 0);
+  const accountPage = stats.pages.find(row => row.label === name);
+  assert.ok(accountPage);
+  const visible = await view(accountPage.value);
+  assert.ok(Number(visible.values['counts:MovieCount']) > 0);
+  assert.equal(visible.values['counts:EpisodeCount'], '0');
+  if (kind !== 'emby') {
+    assert.equal(visible.values['favorites:MovieCount'], '0');
+    assert.ok(Number(stats.values['counts:EpisodeCount']) > 0);
+  }
+  const review = await view(added.value);
+  assert.deepEqual(review.values[folders], [movies.value]);
+  const unrestricted = await session.saveAdminState({ ...permissions, [folders]: [], 'policy.EnableAllFolders': true }, review.baselineSnapshot);
   assert.deepEqual(unrestricted.values[folders], []);
   assert.equal(unrestricted.values['policy.EnableAllFolders'], true);
   await checkLogin(name, initialPassword ? password : '');

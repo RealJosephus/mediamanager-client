@@ -1,6 +1,7 @@
 // @ts-check
 import { action } from './media-browser-controls.mjs';
 import { privateLogText } from './media-browser-logs.mjs';
+import { accountChoices } from './media-browser-user-choice.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
@@ -8,6 +9,12 @@ import { privateLogText } from './media-browser-logs.mjs';
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
 
 const activityLimit = 50;
+const countLabels = new Map([
+  ['ItemCount', 'Total items'], ['MovieCount', 'Movies'], ['SeriesCount', 'Series'], ['EpisodeCount', 'Episodes'],
+  ['ArtistCount', 'Artists'], ['AlbumCount', 'Albums'], ['SongCount', 'Songs'], ['MusicVideoCount', 'Music videos'],
+  ['BoxSetCount', 'Collections'], ['BookCount', 'Books'], ['AudioBookCount', 'Audiobooks'],
+  ['ProgramCount', 'TV programs'], ['TrailerCount', 'Trailers'],
+]);
 const driveLabels = new Map([
   ['Fixed', 'Fixed drive'], ['Network', 'Network drive'], ['Ram', 'RAM disk'], ['CDRom', 'Optical drive'],
   ['Removable', 'Removable drive'], ['NoRootDirectory', 'No root directory'], ['Unknown', 'Unknown'],
@@ -32,13 +39,14 @@ function bytes(tr, count) {
 
 /** @param {string} page */
 export function systemPage(page) {
-  return page === 'system' || page === 'activity' || /^activity:[1-9]\d{0,9}$/.test(page);
+  return page === 'system' || page === 'activity' || /^activity:[1-9]\d{0,9}$/.test(page)
+    || page === 'counts' || /^counts:[a-f0-9]{32}$/.test(page);
 }
 
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{ storageInfo?: boolean }} [options] */
-export function systemAdmin(tr, request, { storageInfo = true } = {}) {
+ * @param {{ storageInfo?: boolean, favoriteCounts?: boolean }} [options] */
+export function systemAdmin(tr, request, { storageInfo = true, favoriteCounts = true } = {}) {
   async function info() {
     const data = await (await request('System/Info')).json();
     if (typeof data?.Id !== 'string' || !data.Id || typeof data.ServerName !== 'string') throw Error('response');
@@ -79,6 +87,43 @@ export function systemAdmin(tr, request, { storageInfo = true } = {}) {
       values, baselineSnapshot: { page } };
   }
 
+  /** @param {string} page @returns {Promise<State>} */
+  async function statistics(page) {
+    // Resolve the account on every read so a removed user never falls back
+    // to the current session or an unscoped API key.
+    const accounts = accountChoices(await (await request('Users')).json());
+    const account = page === 'counts' ? undefined : accounts.get(page.slice(7));
+    if (!account && page !== 'counts') throw Error('forbidden');
+    /** @param {boolean} favorites @returns {Promise<{ section: Section, values: Record<string, string> }>} */
+    async function read(favorites) {
+      const query = new URLSearchParams();
+      if (account) query.set('UserId', account.id);
+      if (favorites) query.set('IsFavorite', 'true');
+      const data = await (await request('Items/Counts' + (account ? '?' + query : ''))).json();
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('response');
+      const id = favorites ? 'favorites' : 'counts';
+      /** @type {Field[]} */
+      const fields = [];
+      /** @type {Record<string, string>} */
+      const values = {};
+      for (const [key, label] of countLabels) {
+        if (!Object.hasOwn(data, key)) continue;
+        const count = data[key];
+        if (!Number.isSafeInteger(count) || count < 0) throw Error('response');
+        const field = id + ':' + key;
+        fields.push({ id: field, kind: 'status-card', label: tr(label) });
+        values[field] = tr.number(count);
+      }
+      if (!fields.length) throw Error('response');
+      const title = line([account?.name, favorites ? tr('Favorites') : tr('Library statistics')]);
+      return { section: { id, title, fields }, values };
+    }
+    const groups = await Promise.all(account && favoriteCounts ? [read(false), read(true)] : [read(false)]);
+    const pages = account ? undefined : Array.from(accounts, ([key, entry]) => ({ value: 'counts:' + key, label: entry.name }));
+    return { schema: { version: 1, sections: groups.map(group => group.section) },
+      values: Object.assign({}, ...groups.map(group => group.values)), pages, editableFields: [], baselineSnapshot: { page } };
+  }
+
   async function storage() {
     if (!storageInfo) return;
     try {
@@ -94,6 +139,7 @@ export function systemAdmin(tr, request, { storageInfo = true } = {}) {
   /** @param {string} page @returns {Promise<State>} */
   async function load(page) {
     if (!systemPage(page)) throw Error('forbidden');
+    if (page.startsWith('counts')) return statistics(page);
     if (page !== 'system') return activity(page);
     const [server, capacity] = await Promise.all([info(), storage()]);
     const name = server.ServerName || server.Id;

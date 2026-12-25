@@ -1294,6 +1294,12 @@ test('administrator API keys manage backups, viewer templates and plugin release
         return res.writeHead(204).end();
       }
       case '/Users': return json(200, [{ Name: 'Library viewer', Id: accountId }, ...createdViewers]);
+      case '/Items/Counts': {
+        assert.equal(req.method, 'GET');
+        if (!url.searchParams.has('UserId')) return json(200, { MovieCount: 12345, EpisodeCount: 513 });
+        assert.equal(url.searchParams.get('UserId'), accountId);
+        return json(200, { MovieCount: url.searchParams.get('IsFavorite') === 'true' ? 42 : 201, EpisodeCount: 0 });
+      }
       case '/Users/CopyDataOptions':
         return json(200, { DataOptions: [{ Id: 'userpolicy' }, { Id: 'userconfiguration' }, { Id: 'userdata' }] });
       case '/emby/Users/New': {
@@ -1442,6 +1448,14 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await page.keyboard.press('Escape');
   await disclosure.waitFor({ state: 'detached' });
   assert.equal(await page.getByText('receiver-private-key', { exact: true }).count(), 0);
+  await page.getByRole('button', { name: 'Back to server administration' }).click();
+  await page.getByRole('button', { name: 'Library statistics', exact: true }).click();
+  await page.locator('.admin-panel').getByText('12,345', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Library viewer', exact: true }).click();
+  await page.locator('.admin-panel').getByText('201', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Library viewer · Favorites', exact: true }).click();
+  await page.locator('.admin-panel').getByText('42', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Back to Library statistics' }).click();
   await page.getByRole('button', { name: 'Back to server administration' }).click();
   await page.getByRole('button', { name: 'User accounts', exact: true }).click();
   await page.getByRole('button', { name: 'Library viewer' }).click();

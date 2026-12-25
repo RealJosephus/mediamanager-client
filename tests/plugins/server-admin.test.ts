@@ -1961,6 +1961,35 @@ test('server settings preserve the live repository list and prohibit bypassing t
   assert.deepEqual(config, { ServerName: 'Family', PluginRepositories: [{ Name: 'New' }] });
 });
 
+test('library statistics resolve the selected account on each read and preserve zero counts and localized numbers', async () => {
+  const user = { Name: 'Reader', Id: '12345678-9ABC-DEF0-1234-56789ABCDEF0', Private: 'hidden' };
+  const accounts = [user], requests: string[] = [];
+  let movies = 12345;
+  const session = adminOperations(async (path, init) => {
+    assert.equal(init?.method ?? 'GET', 'GET');
+    if (path === 'Users') return Response.json(accounts);
+    requests.push(path);
+    return Response.json({ MovieCount: path.endsWith('IsFavorite=true') ? 3 : movies, EpisodeCount: 0, Extra: 'hidden' });
+  }, address);
+  const view = await session.loadAdminState('counts', undefined, 'de-DE');
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.deepEqual(view.values, { 'counts:MovieCount': '12.345', 'counts:EpisodeCount': '0' });
+  assert.doesNotMatch(JSON.stringify(view), /hidden/);
+  const page = view.pages![0]!;
+  assert.equal(page.label, user.Name);
+  const scoped = await session.loadAdminState(page.value, undefined, 'zh-CN');
+  assert.ok(validateUiSchema(scoped.schema).valid);
+  assert.equal(scoped.values['counts:MovieCount'], '12,345');
+  assert.equal(scoped.values['favorites:MovieCount'], '3');
+  assert.equal(scoped.schema.sections[1]!.title, 'Reader · 收藏');
+  assert.deepEqual(requests, ['Items/Counts', 'Items/Counts?UserId=' + user.Id, 'Items/Counts?UserId=' + user.Id + '&IsFavorite=true']);
+  accounts.length = 0;
+  await assert.rejects(session.loadAdminState(page.value), /forbidden/);
+  assert.equal(requests.length, 3);
+  movies = -1;
+  await assert.rejects(session.loadAdminState('counts'), /response/);
+});
+
 test('system controls recheck elevation and identity, skip refresh after a stop and page the activity feed', async () => {
   const info = { Id: 'one', ServerName: 'Media', CanSelfRestart: true, HasPendingRestart: true, ProgramDataPath: '/config' };
   let allowed = true, status = 200;
