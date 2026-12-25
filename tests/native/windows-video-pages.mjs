@@ -67,8 +67,13 @@ export async function playNativePages(page, directory, relaunch) {
     await page.getByRole('option', { name: 'yt-dlp', exact: true }).click();
     await login.getByLabel('Allowed site or folder URL').fill(root);
     await login.getByLabel('First video page URL').fill(root + 'first.html');
+    await login.locator('.login-options summary').click();
+    await login.getByLabel('Server alias (optional)').fill('Screening room');
     await login.getByRole('button', { name: 'Add source', exact: true }).click();
-    await librarySettings(page, 2).waitFor();
+    // The existing account has deliberately configured a resume-only merged home.
+    await librarySettings(page, 2).click();
+    await page.getByRole('button', { name: 'Active source All sources', exact: true }).click();
+    await page.getByRole('option', { name: 'Screening room', exact: true }).click();
     await page.locator('.card-link').filter({ hasText: 'River journey' }).first().waitFor();
     await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
     const query = page.getByRole('searchbox');
