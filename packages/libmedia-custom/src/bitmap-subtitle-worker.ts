@@ -1,9 +1,11 @@
 import { initWasm, PgsParser, VobSubParserLowLevel } from 'libbitsub';
+import { BitmapTimeline, pgsDisplay, vobSubPacket, type BitmapUpdate } from './embedded-bitmap.ts';
 import { readRemoteSubtitle } from './remote-subtitle.ts';
 import { maxVobSubBytes, vobSubTiming } from './vobsub-index.ts';
 
 export interface BitmapRemote { url: string; format: 'sup' | 'mks' }
-export type BitmapRequest = { file: File; vobSubData?: File } | { remote: BitmapRemote } | { index: number };
+export type BitmapRequest = { file: File; vobSubData?: File } | { remote: BitmapRemote } | { index: number }
+  | { embedded: true } | { update: BitmapUpdate; position: number };
 export type BitmapReply =
   | { type: 'ready'; starts: Float64Array; file?: File }
   | { type: 'error'; message: string }
@@ -14,6 +16,45 @@ export type BitmapReply =
 
 let parser: PgsParser | VobSubParserLowLevel;
 let timeOrigin = 0;
+let timeline: BitmapTimeline | undefined, generation = -1;
+
+function embeddedFrame(track: BitmapTimeline, index: number) {
+  const { displays } = track, cue = displays[index];
+  if (!cue || cue.clear) return { frame: undefined, end: 0 };
+  const next = displays[index + 1]?.time ?? Infinity;
+  const end = cue.duration ? Math.min(cue.time + cue.duration, next) : next;
+  if (track.format === 'vobsub') {
+    const dvd = new VobSubParserLowLevel();
+    try {
+      dvd.loadFromMks(vobSubPacket(track.header, cue));
+      const metadata = dvd.getCueMetadata(0);
+      const frame = dvd.renderFrameDataAtIndex(0, { crop: 'bounds' });
+      if (!metadata || !frame && dvd.getLastRenderIssue()) throw Error('Invalid DVD subtitle packet');
+      return { frame, end: !cue.duration && metadata.endTime > 0 ? Math.min(end, cue.time + metadata.endTime) : end };
+    } finally { dvd.dispose(); }
+  }
+  // An epoch starts a fresh object and palette cache. Replay its compressed
+  // display sets only, never raw video or previously rendered RGBA frames.
+  let first = index;
+  while (first && !displays[first]!.epoch) first--;
+  const pgs = new PgsParser();
+  try {
+    for (let i = first; i <= index; i++) pgs.feed(pgsDisplay(displays[i]!, displays[first]!.time));
+    pgs.finishFeed();
+    if (!pgs.count) throw Error('Invalid PGS display');
+    const frame = pgs.renderFrameDataAtIndex(pgs.count - 1, { crop: 'bounds' });
+    if (!frame && pgs.getLastRenderIssue() && displays[first]!.epoch) throw Error('Invalid PGS composition');
+    return { frame, end };
+  } finally { pgs.dispose(); }
+}
+
+function fileFrame(index: number) {
+  const end = (parser.getCueMetadata(index)?.endTime ?? 0) + timeOrigin;
+  const frame = parser.renderFrameDataAtIndex(index, { crop: 'bounds' });
+  const issue = !frame && parser instanceof VobSubParserLowLevel && parser.getLastRenderIssue();
+  if (issue) throw Error(issue);
+  return { frame, end };
+}
 
 async function load(file: File, vobSubData?: File) {
   timeOrigin = 0;
@@ -74,6 +115,20 @@ async function loadRemote({ url, format }: BitmapRemote) {
 
 self.onmessage = async ({ data }: MessageEvent<BitmapRequest>) => {
   try {
+    if ('embedded' in data) {
+      await initWasm();
+      self.postMessage({ type: 'ready', starts: new Float64Array() } satisfies BitmapReply);
+      return;
+    }
+    if ('update' in data) {
+      if (!timeline || generation !== data.update.generation) {
+        timeline = new BitmapTimeline(data.update);
+        generation = data.update.generation;
+      }
+      const starts = timeline.push(data.update, data.position);
+      self.postMessage({ type: 'ready', starts } satisfies BitmapReply, { transfer: [starts.buffer] });
+      return;
+    }
     if (!('index' in data)) {
       let file: File | undefined;
       if ('remote' in data) file = await loadRemote(data.remote);
@@ -84,10 +139,7 @@ self.onmessage = async ({ data }: MessageEvent<BitmapRequest>) => {
       return;
     }
     const { index } = data;
-    const end = (parser.getCueMetadata(index)?.endTime ?? 0) + timeOrigin;
-    const frame = parser.renderFrameDataAtIndex(index, { crop: 'bounds' });
-    const issue = !frame && parser instanceof VobSubParserLowLevel && parser.getLastRenderIssue();
-    if (issue) throw Error(issue);
+    const { frame, end } = timeline ? embeddedFrame(timeline, index) : fileFrame(index);
     const image = frame?.bounds ? { pixels: frame.imageData.data, width: frame.imageData.width, height: frame.imageData.height,
       x: frame.offsetX, y: frame.offsetY, screenWidth: frame.screenWidth, screenHeight: frame.screenHeight } : undefined;
     self.postMessage({ type: 'frame', index, end, image } satisfies BitmapReply, { transfer: image ? [image.pixels.buffer] : [] });

@@ -1,0 +1,171 @@
+import { maxVobSubBytes } from './vobsub-index.ts';
+
+export interface BitmapPacket {
+  time: number;
+  duration: number;
+  data: Uint8Array<ArrayBuffer>;
+}
+
+export interface BitmapUpdate {
+  generation: number;
+  format: 'pgs' | 'vobsub';
+  header?: Uint8Array<ArrayBuffer>;
+  packets: BitmapPacket[];
+  ended: boolean;
+  invalid: boolean;
+}
+
+export type ReadBitmaps = (generation: number) => BitmapUpdate | null;
+
+function join(parts: readonly Uint8Array[]) {
+  const result = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    result.set(part, at);
+    at += part.length;
+  }
+  return result;
+}
+
+function unsigned(n: number) {
+  const bytes = [n & 255];
+  while (n >= 256) { n = Math.floor(n / 256); bytes.unshift(n & 255); }
+  return Uint8Array.from(bytes);
+}
+
+function element(id: number, ...parts: Uint8Array[]) {
+  const length = parts.reduce((size, part) => size + part.length, 0);
+  let marker = 128;
+  while (length >= marker - 1) marker *= 128;
+  return join([unsigned(id), unsigned(marker + length), ...parts]);
+}
+
+const encode = (text: string) => new TextEncoder().encode(text);
+const ebml = element(0x1a45dfa3, element(0x4286, unsigned(1)), element(0x42f7, unsigned(1)),
+  element(0x42f2, unsigned(4)), element(0x42f3, unsigned(8)), element(0x4282, encode('matroska')),
+  element(0x4287, unsigned(4)), element(0x4285, unsigned(2)));
+const info = element(0x1549a966, element(0x2ad7b1, unsigned(1000000)),
+  element(0x4d80, encode('MediaManager')), element(0x5741, encode('MediaManager')));
+
+/** Rewrap one decoded container block, including its original DVD palette,
+ * without recreating a subtitle stream or scanning the movie for other cues. */
+export function vobSubPacket(header: Uint8Array, packet: BitmapPacket) {
+  const track = element(0xae, element(0xd7, unsigned(1)), element(0x73c5, unsigned(1)), element(0x83, unsigned(17)),
+    element(0x9c, unsigned(0)), element(0x86, encode('S_VOBSUB')), element(0x63a2, header));
+  const block = element(0xa1, Uint8Array.of(0x81, 0, 0, 0), packet.data);
+  const group = packet.duration ? element(0xa0, block, element(0x9b, unsigned(packet.duration))) : element(0xa0, block);
+  const cluster = element(0x1f43b675, element(0xe7, unsigned(0)), group);
+  return join([ebml, element(0x18538067, info, element(0x1654ae6b, track), cluster)]);
+}
+
+interface Display extends BitmapPacket {
+  epoch: boolean;
+  clear: boolean;
+}
+
+/** Restore the SUP transport envelope around original HDMV segments. The
+ * epoch uses relative 90 kHz times so a long movie or a negative PTS cannot
+ * wrap the unsigned transport clock. The presentation clock stays signed. */
+export function pgsDisplay(display: BitmapPacket, origin: number) {
+  const ticks = Math.round((display.time - origin) * 90);
+  if (ticks < 0 || ticks > 0xffffffff) throw Error('Invalid PGS epoch time');
+  const parts: Uint8Array[] = [];
+  for (let at = 0; at < display.data.length;) {
+    const end = at + 3 + display.data[at + 1]! * 256 + display.data[at + 2]!;
+    if (!Number.isInteger(end) || end > display.data.length) throw Error('Invalid PGS segment');
+    const header = new Uint8Array(10);
+    header.set([0x50, 0x47]);
+    const view = new DataView(header.buffer);
+    view.setUint32(2, ticks);
+    view.setUint32(6, ticks);
+    parts.push(header, display.data.subarray(at, end));
+    at = end;
+  }
+  return join(parts);
+}
+
+/** Decode only the selected track. PGS segments may be delivered together
+ * or as separate packets. A seek can also land mid-epoch, before a complete
+ * presentation is available. */
+export class BitmapTimeline {
+  readonly displays: Display[] = [];
+  private current?: { time: number; duration: number; epoch: boolean; clear: boolean; segments: Uint8Array[] };
+  private pending?: BitmapPacket;
+  private bytes = 0;
+  private partialBytes = 0;
+  readonly format: BitmapUpdate['format'];
+  readonly header: Uint8Array;
+  constructor(update: BitmapUpdate) {
+    this.format = update.format;
+    this.header = update.header ?? new Uint8Array();
+  }
+  push(update: BitmapUpdate, position: number) {
+    if (update.invalid || update.format !== this.format) throw Error('Invalid bitmap packet');
+    this.prune(position);
+    for (const packet of update.packets) {
+      if (!Number.isSafeInteger(packet.time) || !Number.isSafeInteger(packet.duration) || packet.duration < 0 ||
+        !packet.data.length || packet.data.length > 4 * 1024 * 1024) throw Error('Invalid bitmap packet');
+      if (this.format === 'vobsub') this.add({ ...packet, epoch: true, clear: false });
+      else this.segments(packet);
+    }
+    if (update.ended) {
+      if (this.pending) throw Error('Incomplete PGS segment');
+      this.finish();
+    }
+    return Float64Array.from(this.displays, cue => cue.time);
+  }
+  private add(display: Display) {
+    if (this.bytes + display.data.length > maxVobSubBytes || this.displays.length >= 65536) {
+      throw Error('Bitmap subtitle buffer exceeded');
+    }
+    this.bytes += display.data.length;
+    let at = this.displays.length;
+    while (at && this.displays[at - 1]!.time > display.time) at--;
+    this.displays.splice(at, 0, display);
+  }
+  private prune(position: number) {
+    // Keep the state needed for palette/object reuse and delayed cues.
+    let first = 0;
+    for (let i = 1; i < this.displays.length && this.displays[i]!.time <= position - 60000; i++) {
+      if (this.displays[i]!.epoch) first = i;
+    }
+    if (first) for (const display of this.displays.splice(0, first)) this.bytes -= display.data.length;
+  }
+  private finish() {
+    const current = this.current;
+    if (!current) return;
+    const { segments, ...display } = current;
+    if (segments.at(-1)?.[0] !== 0x80) segments.push(Uint8Array.of(0x80, 0, 0));
+    this.add({ ...display, data: join(segments) });
+    this.current = undefined;
+    this.partialBytes = 0;
+  }
+  private segments(packet: BitmapPacket) {
+    const partial = this.pending;
+    const data = partial ? join([partial.data, packet.data]) : packet.data;
+    this.pending = undefined;
+    for (let at = 0; at < data.length;) {
+      const source = at === 0 && partial ? partial : packet;
+      const type = data[at]!;
+      const size = data[at + 1]! * 256 + data[at + 2]!;
+      const end = at + 3 + size;
+      if (!Number.isInteger(end) || end > data.length) {
+        this.pending = { ...source, data: data.slice(at) };
+        break;
+      }
+      if (type === 0x16) {
+        if (size < 11) throw Error('Invalid PGS composition');
+        this.finish();
+        this.current = { time: source.time, duration: source.duration, segments: [],
+          epoch: !!(data[at + 10]! & 0x80), clear: data[at + 13] === 0 && data[at + 11] === 0 };
+      }
+      if (this.current) {
+        this.partialBytes += size + 3;
+        if (this.partialBytes > 16 * 1024 * 1024 || this.current.segments.length >= 8192) throw Error('PGS display too large');
+        this.current.segments.push(data.subarray(at, end));
+        if (type === 0x80) this.finish();
+      }
+      at = end;
+    }
+  }
+}

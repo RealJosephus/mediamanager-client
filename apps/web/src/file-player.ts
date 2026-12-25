@@ -61,11 +61,13 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   setSubtitleDelay(milliseconds: number): void;
   getSubtitleDelay(): number;
   readAssDialogues(generation: number, count: number): AssDialogueUpdate | null;
+  readBitmapSubtitles: import('@mediamanager/libmedia-custom/bitmap-overlay').ReadBitmaps;
   delegateAss(enabled: boolean): void;
 }
 interface EngineConstructor {
   audioContext?: AudioContext;
-  new(options: { container: HTMLElement; wasmBaseUrl: string; enableHardware?: boolean; enableWebCodecs?: boolean } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
+  new(options: { container: HTMLElement; wasmBaseUrl: string; enableHardware?: boolean; enableWebCodecs?: boolean;
+    delegateBitmapSubtitles?: boolean } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
   Events: { ENDED: string; ERROR: string; PLAYED: string; PAUSED: string; SEEKED: string };
   IOLoader?: { CustomIOLoader?: new () => object; FetchIOLoader?: FetchInputConstructor };
 }
@@ -112,11 +114,12 @@ export interface FilePlayback {
   switchAudioRequiresNewSession?: boolean;
   loadSubtitleFonts?(signal: AbortSignal): Promise<Uint8Array[]>;
   captions?: {
-    tracks: { id: number; index?: number; label: string; language?: string; styled?: boolean; forced?: boolean }[];
+    tracks: { id: number; index?: number; label: string; language?: string; styled?: boolean; bitmap?: boolean; forced?: boolean }[];
     selected(): number;
     select(id: number): Promise<void>;
     delay(milliseconds: number): void | Promise<void>;
     ass?: { read(generation: number, count: number): AssDialogueUpdate | null; delegate(enabled: boolean): void };
+    readBitmaps?: import('@mediamanager/libmedia-custom/bitmap-overlay').ReadBitmaps;
   };
   systemFullscreen?(): Promise<boolean>;
   pictureInPicture?(): Promise<boolean>;
@@ -193,7 +196,7 @@ function engineCaptions(player: EnginePlayer, host: HTMLElement): FilePlayback['
   const subtitles = player.getStreams().filter(s => s.mediaType === 'Subtitle');
   if (!subtitles.length) return;
   const layout = (id: number) => host.toggleAttribute('data-plain-captions',
-    subtitles.some(stream => stream.id === id && !stream.styledSubtitle));
+    subtitles.some(stream => stream.id === id && !stream.styledSubtitle && !stream.bitmapSubtitle));
   // The demuxer can enumerate tracks without a subtitle renderer. Turning captions
   // off keeps the selected stream ID, whereas a missing renderer starts at -1.
   const initial = player.getSelectedSubtitleStreamId();
@@ -201,11 +204,13 @@ function engineCaptions(player: EnginePlayer, host: HTMLElement): FilePlayback['
   let enabled = true;
   let desiredDelay = player.getSubtitleDelay();
   return {
-    tracks: initial === -1 ? [] : subtitles.map(s => ({ id: s.id, index: s.index, styled: s.styledSubtitle,
+    tracks: initial === -1 ? [] : subtitles.filter(s => s.subtitleSupported !== false).map(s => ({
+      id: s.id, index: s.index, styled: s.styledSubtitle, bitmap: s.bitmapSubtitle,
       language: typeof s.metadata.language === 'string' ? s.metadata.language : undefined, get label() {
       return String(s.metadata.title || mediaLanguageName(s.metadata.language) || t('player:numberedTrack', { number: s.id + 1 }));
     } })),
     ass: { read: (generation, count) => player.readAssDialogues(generation, count), delegate: enabled => player.delegateAss(enabled) },
+    readBitmaps: generation => player.readBitmapSubtitles(generation),
     selected: () => enabled ? player.getSelectedSubtitleStreamId() : -1,
     async delay(milliseconds) {
       if (!Number.isFinite(milliseconds)) throw new RangeError(t('player:invalidSubtitleDelay'));
@@ -213,7 +218,11 @@ function engineCaptions(player: EnginePlayer, host: HTMLElement): FilePlayback['
       const saved = player.getSubtitleDelay();
       if (next !== saved) {
         player.setSubtitleDelay(next);
-        try { if (enabled) await player.setSubtitleEnable(true); }
+        try {
+          if (enabled && !subtitles.some(stream => stream.bitmapSubtitle && stream.id === player.getSelectedSubtitleStreamId())) {
+            await player.setSubtitleEnable(true);
+          }
+        }
         catch (reason) { player.setSubtitleDelay(saved); throw reason; }
       }
       desiredDelay = next;
@@ -504,7 +513,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     const host = surface.ownerDocument.createElement('div');
     host.className = 'engine-surface';
     surface.append(host);
-    const player = new Engine({ container: host, wasmBaseUrl: engineBase.href.replace(/\/$/, ''), checkUseMSE, ...software });
+    const player = new Engine({ container: host, wasmBaseUrl: engineBase.href.replace(/\/$/, ''), checkUseMSE,
+      delegateBitmapSubtitles: !media.protectedContent, ...software });
     try {
       await waitForMedia(player.load(decoderInput(Engine), { ...loadOptions,
         formatOptions: { deferFontAttachments: true, collectCuePreviews: collectCues }, externalSubtitles }), signal);

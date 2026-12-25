@@ -119,7 +119,7 @@ export async function prepareSubtitleFiles(captions: readonly LocalCaption[], si
 export async function withSubtitleOverlays(session: FilePlayback, container: HTMLElement, files: readonly LocalCaption[],
   signal: AbortSignal, onError: (message: string) => void, remote: readonly RemoteCaption[] = []): Promise<FilePlayback> {
   const original = session.captions;
-  const embedded = original?.tracks.filter(track => track.styled) ?? [];
+  const embedded = original?.tracks.filter(track => track.styled || track.bitmap) ?? [];
   if (!files.length && !embedded.length && !remote.length) return session;
   const first = Math.max(-1, ...(original?.tracks.map(track => track.id) ?? [])) + 1;
   const fileTracks = files.map((file, i) => ({ id: first + i, label: file.label, language: file.language }));
@@ -158,18 +158,29 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
       const request = active = new AbortController();
       pending = pending.catch(() => {}).then(async () => {
         await overlay?.destroy();
-        if (embedded.some(track => track.id === selected)) original?.ass?.delegate(false);
+        if (embedded.some(track => track.id === selected && track.styled)) original?.ass?.delegate(false);
         overlay = undefined; selected = -1;
         if (request.signal.aborted || signal.aborted) return;
         const file = id >= first && id < remoteFirst ? files[id - first] : undefined;
         const remoteEntry = id >= remoteFirst ? remote[id - remoteFirst] : undefined;
-        const feed = embedded.some(track => track.id === id) ? original?.ass : undefined;
-        if (!file && !remoteEntry && !feed) { await original?.select(id); return; }
-        await original?.select(feed ? id : -1);
+        const track = embedded.find(track => track.id === id);
+        const feed = track?.styled ? original?.ass : undefined;
+        const bitmaps = track?.bitmap ? original?.readBitmaps : undefined;
+        if (!file && !remoteEntry && !feed && !bitmaps) { await original?.select(id); return; }
+        await original?.select(feed || bitmaps ? id : -1);
         const video = session.video;
         const surface = { container, frame: session.subtitleFrame ?? (() => ({ time: session.state().time, width: 0, height: 0 })) };
         try {
-          if (remoteEntry && (remoteEntry.format === 'sup' || remoteEntry.format === 'mks')) {
+          if (bitmaps && track) {
+            const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
+            if (request.signal.aborted || signal.aborted) return;
+            overlay = await createBitmapOverlay({ ...surface, video, signal: request.signal, read: bitmaps,
+              onError: () => {
+                if (request.signal.aborted) return;
+                void original?.select(-1).catch(() => undefined);
+                reportUnreadable(track.label);
+              } });
+          } else if (remoteEntry && (remoteEntry.format === 'sup' || remoteEntry.format === 'mks')) {
             const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
             if (request.signal.aborted || signal.aborted) return;
             const cached = cachedRemote.get(id);
@@ -216,7 +227,10 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
           if (request.signal.aborted) return;
           await overlay?.destroy();
           overlay = undefined;
-          if (error instanceof DOMException && error.name === 'NotSupportedError') {
+          if (bitmaps && track) {
+            await original?.select(-1);
+            reportUnreadable(track.label);
+          } else if (error instanceof DOMException && error.name === 'NotSupportedError') {
             if (feed) await original?.select(-1);
             onError(t('player:subtitleUnavailable'));
           } else if (file) reportUnreadable(file.label);

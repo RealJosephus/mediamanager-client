@@ -2854,7 +2854,7 @@ test('probes real Main 10, VP9 and AV1 files and plays 10-bit HDR MP4 through th
   assert.deepEqual(errors, []);
 });
 
-test('positions bitmap and styled subtitles inside an anamorphic software picture after resize', { timeout: 60000 }, async t => {
+test('positions external and embedded bitmap and styled subtitles inside an anamorphic software picture', { timeout: 120000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'mediamanager-anamorphic-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=160x120:r=8:d=18,setsar=2/1',
@@ -2910,18 +2910,57 @@ test('positions bitmap and styled subtitles inside an anamorphic software pictur
   await closePanel(page);
   await page.getByRole('button', { name: 'Stop playback' }).click();
 
-  // The same PGS stream embedded in Matroska has no renderer in this engine.
-  const embedded = join(directory, 'Embedded.mkv');
+  // Use different authored locations to detect a stale frame after switching.
+  const embedded = join(directory, 'Embedded.mkv'), dvd = join(directory, 'disc.mks');
+  const second = join(directory, 'disc.sup');
+  await writeFile(second, presentationGraphics({ x: 120, y: 300 }));
+  execFileSync('ffmpeg', ['-v', 'error', '-fix_sub_duration', '-i', second, '-map', '0:s:0', '-c:s', 'dvdsub',
+    '-palette', dvdPalette, '-f', 'matroska', dvd]);
   execFileSync('ffmpeg', ['-v', 'error', '-i', join(directory, 'Film.mp4'), '-i', join(directory, 'Film.en.sup'),
-    '-map', '0:v:0', '-map', '1:s:0', '-c', 'copy', embedded]);
+    '-i', dvd, '-map', '0:v:0', '-map', '1:s:0', '-map', '2:s:0', '-c', 'copy',
+    '-metadata:s:s:0', 'title=Blu-ray graphics', '-metadata:s:s:1', 'title=DVD graphics',
+    '-disposition:s:0', 'default', '-disposition:s:1', '0', '-cluster_time_limit', '1000', embedded]);
   await page.getByLabel('Media files').setInputFiles(embedded);
   await page.locator('.osd-title').getByRole('heading', { name: 'Embedded.mkv', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Start playback' }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   await openPanel(page, 'tracks');
-  const tracks = page.locator('.player-drawer [data-group=tracks]');
-  await tracks.getByText('Subtitle unavailable', { exact: true }).waitFor();
-  assert.equal(await tracks.locator('.choice-trigger, .track-delay').count(), 0);
+  const canvas = page.locator('.bitmap-subtitles canvas');
+  const delay = group.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
+  const seek = page.getByRole('slider', { name: 'Seek' });
+  async function shown(left, top) {
+    await canvas.waitFor();
+    await page.waitForFunction(([x, y]) => {
+      const image = document.querySelector('.bitmap-subtitles canvas');
+      if (!image || image.hidden || Math.abs(parseFloat(image.style.left) - x * 100 / 720) > 1 ||
+          Math.abs(parseFloat(image.style.top) - y * 100 / 480) > 1) return false;
+      const pixel = image.getContext('2d').getImageData(image.width / 2, image.height / 2, 1, 1).data;
+      return [...pixel].every(channel => channel > 210);
+    }, [left, top], { timeout: 10000 });
+    assert.equal(await canvas.count(), 1);
+  }
+  await shown(300, 96);
+  for (const [title, x, y] of [['DVD graphics', 120, 300], ['Blu-ray graphics', 300, 96]]) {
+    await chooseTrack(group, new RegExp(title));
+    await shown(x, y);
+    await delay.fill('20000');
+    await canvas.waitFor({ state: 'hidden' });
+    await delay.fill('0');
+    await shown(x, y);
+    await closePanel(page);
+    const box = await seek.boundingBox();
+    await seek.click({ position: { x: box.width * 0.41, y: box.height / 2 } });
+    await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+    await canvas.waitFor({ state: 'hidden' });
+    await seek.click({ position: { x: box.width * 0.68, y: box.height / 2 } });
+    await shown(x, y);
+    await seek.press('Home');
+    await page.waitForFunction(() => window.AVPlayer.Instances[0].currentTime < 1000n);
+    await shown(x, y);
+    await openPanel(page, 'tracks');
+  }
+  await chooseTrack(group, 'Off');
+  await page.locator('.bitmap-subtitles').waitFor({ state: 'detached' });
   await closePanel(page);
   await page.getByRole('button', { name: 'Stop playback' }).click();
 });

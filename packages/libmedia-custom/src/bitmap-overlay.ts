@@ -1,6 +1,10 @@
 import type { BitmapRemote, BitmapReply, BitmapRequest } from './bitmap-subtitle-worker.ts';
+import type { ReadBitmaps } from './embedded-bitmap.ts';
 
-type Options = ({ file: File; vobSubData?: File; remote?: never } | { file?: never; vobSubData?: never; remote: BitmapRemote }) & {
+export type { ReadBitmaps };
+type Options = ({ file: File; vobSubData?: File; remote?: never; read?: never }
+  | { file?: never; vobSubData?: never; remote: BitmapRemote; read?: never }
+  | { file?: never; vobSubData?: never; remote?: never; read: ReadBitmaps }) & {
   container: HTMLElement;
   video?: HTMLVideoElement;
   frame(): { time: number; width: number; height: number };
@@ -20,7 +24,7 @@ function cueAt(starts: Float64Array, milliseconds: number) {
 }
 
 /** Own one parser worker for the selected file. Transfer cropped pixels only when the cue changes. */
-export async function createBitmapOverlay({ file, vobSubData, remote, container, video, frame, signal, onError, onComplete }: Options) {
+export async function createBitmapOverlay({ file, vobSubData, remote, read, container, video, frame, signal, onError, onComplete }: Options) {
   signal.throwIfAborted();
   const layer = container.ownerDocument.createElement('div'), canvas = container.ownerDocument.createElement('canvas');
   layer.className = 'bitmap-subtitles';
@@ -33,6 +37,7 @@ export async function createBitmapOverlay({ file, vobSubData, remote, container,
   let starts: Float64Array | undefined;
   let renderedIndex = -1, cueEnd = 0, hasPixels = false, inFlight = false, delayMs = 0;
   let pendingIndex: Float64Array | undefined;
+  let generation = -1, indexing = false;
   let boxWidth = container.clientWidth, boxHeight = container.clientHeight, lastWidth = 0, lastHeight = 0;
   let animation = 0, videoCallback: number | undefined, closed = false, cancelLoad: (() => void) | undefined;
   const resize = new ResizeObserver(([entry]) => {
@@ -52,7 +57,7 @@ export async function createBitmapOverlay({ file, vobSubData, remote, container,
     }
     const hidden = !hasPixels || !scale || video?.seeking === true || index !== renderedIndex || time >= cueEnd;
     if (canvas.hidden !== hidden) canvas.hidden = hidden;
-    if (index >= 0 && index !== renderedIndex && !inFlight) {
+    if (index >= 0 && index !== renderedIndex && !inFlight && !indexing) {
       inFlight = true;
       pendingIndex = starts;
       worker.postMessage({ index } satisfies BitmapRequest);
@@ -62,7 +67,29 @@ export async function createBitmapOverlay({ file, vobSubData, remote, container,
   const events = ['loadeddata', 'seeked', 'seeking', 'pause', 'resize'];
   function tick() {
     if (closed) return;
-    if (video?.requestVideoFrameCallback) {
+    if (read) {
+      // The drawing clock can be paused while a newly sought packet is
+      // still in flight. Limit the worker queue to one update at a time.
+      if (!indexing) {
+        const batch = read(generation);
+        if (batch) {
+          if (batch.generation !== generation) {
+            generation = batch.generation;
+            starts = new Float64Array();
+            renderedIndex = -1;
+            hasPixels = false;
+            canvas.hidden = true;
+          }
+          indexing = true;
+          const position = (video?.currentTime ?? frame().time) * 1000 - delayMs;
+          const buffers = batch.packets.map(packet => packet.data.buffer);
+          if (batch.header) buffers.push(batch.header.buffer);
+          worker.postMessage({ update: batch, position } satisfies BitmapRequest, buffers);
+        }
+      }
+      update();
+      animation = requestAnimationFrame(tick);
+    } else if (video?.requestVideoFrameCallback) {
       videoCallback = video.requestVideoFrameCallback((_, metadata) => { update(metadata.mediaTime); tick(); });
     } else animation = requestAnimationFrame(() => { update(); tick(); });
   }
@@ -88,7 +115,7 @@ export async function createBitmapOverlay({ file, vobSubData, remote, container,
         }
         if (data.type === 'error') reject(Error(data.message));
       };
-      const request: BitmapRequest = remote ? { remote } : { file, vobSubData };
+      const request: BitmapRequest = read ? { embedded: true } : remote ? { remote } : { file, vobSubData };
       worker.postMessage(request);
     });
     cancelLoad = undefined;
@@ -103,9 +130,10 @@ export async function createBitmapOverlay({ file, vobSubData, remote, container,
       if (closed) return;
       if (data.type === 'error') { fail(data.message); return; }
       if (data.type === 'ready') {
+        indexing = false;
         if (data.file) onComplete?.(data.file);
         // A newly received clear composition can shorten the last cue.
-        if (renderedIndex === (starts?.length ?? 0) - 1) renderedIndex = -1;
+        if (renderedIndex === (starts?.length ?? 0) - 1 || starts?.[renderedIndex] !== data.starts[renderedIndex]) renderedIndex = -1;
         starts = data.starts;
         update();
         return;

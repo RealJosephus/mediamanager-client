@@ -27,6 +27,8 @@ interface EngineStream {
   index: number;
   mediaType: string;
   styledSubtitle?: boolean;
+  bitmapSubtitle?: boolean;
+  subtitleSupported?: boolean;
   matroskaPreview?: import('./matroska-preview.ts').MatroskaPreviewIndex;
   metadata: Record<string, unknown>;
   codecparProxy: {
