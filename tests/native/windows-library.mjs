@@ -13,8 +13,9 @@ import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { createMusicFixture } from '../integration/music-source.mjs';
 import { playNativeMusic, restoreNativeMusic } from './windows-library-music.mjs';
+import { playNativePages } from './windows-video-pages.mjs';
 
-const [exe, mediaPath, dataDirectory] = process.argv.slice(2);
+const [exe, mediaPath, dataDirectory, extractor] = process.argv.slice(2);
 assert.ok(exe && mediaPath && dataDirectory, 'Pass the test app, its media fixture and its isolated data directory');
 const movie = await readFile(mediaPath);
 const userId = 'a'.repeat(32), movieId = 'b'.repeat(32), token = 'c'.repeat(32), playSessionId = 'd'.repeat(32);
@@ -36,6 +37,9 @@ let transfers = 0;
 
 const api = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
+  if ([...url.searchParams.values()].some(value => value.includes('screening-queue'))) {
+    requests.push({ path: 'unexpected-address-search' });
+  }
   const parts = [];
   for await (const part of req) parts.push(part);
   const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
@@ -200,7 +204,7 @@ async function stop() {
   }
 }
 
-async function launch(localFile) {
+async function launch(localFile, sources = 1) {
   const reservation = createServer();
   const port = await openPort(reservation);
   await new Promise(resolve => reservation.close(resolve));
@@ -208,6 +212,7 @@ async function launch(localFile) {
   await mkdir(dataDirectory, { recursive: true });
   const webviewData = await mkdtemp(join(dataDirectory, 'webview-'));
   app = spawn(resolve(exe), localFile ? ['--software-gpu', localFile] : ['--software-gpu'], { stdio: 'inherit', env: { ...process.env,
+    MM_MEDIA_EXTRACTORS: JSON.stringify({ 'source-yt-dlp': resolve(extractor) }),
     WEBVIEW2_USER_DATA_FOLDER: webviewData,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port,
   } });
@@ -300,7 +305,7 @@ async function launch(localFile) {
     await page.locator('.danmaku-overlay').waitFor({ state: 'detached' });
     await closePanel(page);
     await page.getByRole('button', { name: 'Media library', exact: true }).click();
-  } else await librarySettings(page, 1).waitFor();
+  } else await librarySettings(page, sources).waitFor();
   return page;
 }
 
@@ -414,6 +419,11 @@ try {
   assert.equal(pluginTitle, 'Revised native settings');
   await checkBrowsingHeaders(reopened);
   console.log('The Tauri library restored its SQLite account, played a ranged Matroska stream and reported its selected server subtitle.');
+  await stop();
+  const reports = playing.length;
+  await playNativePages(await launch(), local, async () => { await stop(); return launch(undefined, 2); });
+  assert.equal(playing.length, reports, 'Playing a video page must not report to the connected library');
+  assert.equal(requests.some(entry => entry.path === 'unexpected-address-search'), false);
 } finally {
   await stop();
   api.closeAllConnections();
