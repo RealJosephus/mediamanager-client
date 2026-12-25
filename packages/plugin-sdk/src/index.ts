@@ -383,6 +383,11 @@ export interface SourceStreamStripStats {
   strippedTracks?: number;
 }
 
+export interface SourceSubtitleFont {
+  url: string;
+  size: number;
+}
+
 export interface SourceMatroskaWindows {
   /** Base stream URL returned by the source's negotiated delivery route. */
   endpoint: string;
@@ -943,7 +948,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   renewMatroskaWindows?(sessionId: string, initialEndpoint: string): Promise<SourceMatroskaWindows | undefined>;
   /** Optional server fonts for the active subtitle renderer, in fallback order.
    * URLs are temporary and scoped to the connected source. Size is in bytes. */
-  subtitleFonts?(sessionId: string): Promise<readonly { url: string; size: number }[]>;
+  subtitleFonts?(sessionId: string): Promise<readonly SourceSubtitleFont[]>;
   /** Read the approved stream base, set it for this profile, or withdraw consent with null. */
   matroskaProxyBase?(value?: string | null): Promise<string | null>;
   /** Enumerate all immediate children, starting at /. The host grants further
