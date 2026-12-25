@@ -747,7 +747,7 @@ async function editAdminSchema(t, engine) {
     { type: 'http', label: 'HTTP', scope: ['allowedPrivateHosts'], required: [], defaults: { allowedPrivateHosts: [] }, permissions: [],
       fields: [{ id: 'allowedPrivateHosts', kind: 'json', shape: 'array', editor: 'http-hosts', label: 'Allowed private hosts' }] }],
   };
-  const browsed = [];
+  const browsed = [], validated = [];
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, if-match');
@@ -859,6 +859,11 @@ async function editAdminSchema(t, engine) {
         return json(200, encoding);
       }
       case '/Environment/Drives': browsed.push('roots'); return json(200, [{ Type: 'Directory', Name: 'Media volume', Path: '/media' }]);
+      case '/Environment/ValidatePath':
+        assert.equal(req.method, 'POST');
+        assert.equal(req.headers['if-match'], undefined);
+        validated.push(body);
+        return res.writeHead(validated.length === 1 ? 500 : 204).end();
       case '/Environment/DirectoryContents':
         if (url.searchParams.get('includeFiles') !== 'false') return json(400, {});
         browsed.push(url.searchParams.get('path'));
@@ -1012,8 +1017,15 @@ async function editAdminSchema(t, engine) {
   assert.equal(file.suggestedFilename(), 'rules.json');
   assert.deepEqual(JSON.parse(await readFile(await file.path(), 'utf8')), rules);
   encoding.Concurrent = 2;
+  assert.deepEqual(validated, []);
+  await button('Apply changes').click();
+  await page.getByRole('alert').filter({ hasText: 'could not verify write access' }).waitFor();
+  assert.deepEqual(validated, [{ Path: '/media/cache', ValidateWritable: true }]);
+  assert.equal(encoding.TranscodingTempPath, '');
+  assert.deepEqual(encoding.HardwareDecodingCodecs, ['h264']);
   await button('Apply changes').click();
   await page.getByText('Changes saved.', { exact: true }).waitFor();
+  assert.deepEqual(validated, Array(2).fill({ Path: '/media/cache', ValidateWritable: true }));
   assert.deepEqual(encoding, { HardwareDecodingCodecs: ['h264', 'av1'], TranscodingTempPath: '/media/cache',
     Aliases: { alias: 'updated' }, Filters: rules, Concurrent: 2 });
 

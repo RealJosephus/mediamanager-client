@@ -7,5 +7,6 @@
   "lyricsPermission": "Antes de guardar los permisos, elige si esta cuenta puede gestionar letras.",
   "invalidSetting": "Comprueba el valor y el formato del ajuste modificado.",
   "directory": "La carpeta seleccionada ya no está disponible. Vuelve a buscar y elige una carpeta.",
+  "directoryWrite": "El servidor no pudo verificar el acceso de escritura a este directorio. Comprueba los permisos o elige otro directorio.",
   "request": "El servidor no pudo completar la solicitud."
 }

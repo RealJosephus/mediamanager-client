@@ -7,5 +7,6 @@
   "lyricsPermission": "儲存許可權前，請選擇是否允許此帳號管理歌詞。",
   "invalidSetting": "請檢查所改設定的值和格式。",
   "directory": "所選目錄已不可用。請重新瀏覽並選擇目錄。",
+  "directoryWrite": "伺服器無法確認此目錄可寫入。請檢查權限或選擇其他目錄。",
   "request": "伺服器無法完成此請求。"
 }

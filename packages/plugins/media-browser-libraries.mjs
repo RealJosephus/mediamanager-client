@@ -20,6 +20,28 @@ const types = [
 ].map(([value = '', label = '']) => ({ value, label }));
 export { types as libraryTypes };
 
+/** Recheck the selected server path immediately before a configuration write.
+ * The server only performs a temporary write probe when IsFile is absent.
+ * @param {Request} request
+ * @param {'ValidateWritable' | 'ValidateWriteable'} [writeFlag] */
+export function directoryValidator(request, writeFlag = 'ValidateWritable') {
+  /** @param {string} path @param {boolean} writable */
+  return async (path, writable) => {
+    if (!path.trim() || /[\u0000-\u001f]/u.test(path)) throw new Error('invalid-setting');
+    const body = { Path: path, [writeFlag]: writable,
+      ...(!writable && writeFlag === 'ValidateWritable' && { IsFile: false }) };
+    try {
+      const response = await request('Environment/ValidatePath', { method: 'POST', body: JSON.stringify(body) });
+      if (!response.ok) throw Object.assign(new Error('request'), { status: response.status });
+    } catch (error) {
+      const status = /** @type {{status?: number} | null} */ (error)?.status;
+      if (status === 404) throw new Error('directory-unavailable');
+      if (status === 500) throw new Error(writable ? 'directory-write-failed' : 'directory-unavailable');
+      throw error;
+    }
+  };
+}
+
 /** @param {Folder} folder */
 function identity(folder) {
   return { name: folder.Name, id: folder.ItemId || folder.Id || null, type: folder.CollectionType ?? null };
@@ -58,11 +80,12 @@ function paths(folder) {
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {(title: string, record: Record<string, unknown>, prefix: string, values: Record<string, unknown>) => Section} fields
  * @param {boolean} postDeletes
+ * @param {ReturnType<typeof directoryValidator>} validateDirectory
  * @param {import('./media-browser-admin.mjs').ReviewConfiguration} [reviewConfiguration]
  * @param {LibraryEditor} [editor]
  * @param {boolean} [shortLanguages]
  */
-export function libraryAdmin(tr, request, fields, postDeletes, reviewConfiguration, editor, shortLanguages = false) {
+export function libraryAdmin(tr, request, fields, postDeletes, validateDirectory, reviewConfiguration, editor, shortLanguages = false) {
   const review = () => reviewConfiguration?.(endpoint);
   /** @param {Review} [snapshot] @returns {Request} */
   function writer(snapshot) {
@@ -186,6 +209,7 @@ export function libraryAdmin(tr, request, fields, postDeletes, reviewConfigurati
     if (root && operation === 'createLibrary') {
       const creating = newLibrary(inputs);
       if (rows.some(row => row.Name.toLowerCase() === creating.name.toLowerCase())) throw new Error('configuration-changed');
+      await validateDirectory(creating.path, false);
       await write(creating.url, { method: 'POST', body: creating.body });
     } else if (root && /^(rename|remove)Library:\d+$/.test(operation)) {
       const index = Number(operation.split(':')[1]);
@@ -208,6 +232,7 @@ export function libraryAdmin(tr, request, fields, postDeletes, reviewConfigurati
       const locations = paths(folder);
       if (operation === 'addPath') {
         if (typeof path !== 'string' || !path || locations.includes(path)) throw new Error('invalid-setting');
+        await validateDirectory(path, false);
         await write(endpoint + '/Paths?refreshLibrary=' + (inputs.scanAfterAdd === true), { method: 'POST',
           body: JSON.stringify({ Name: folder.Name, ...(postDeletes && folder.Id && { Id: folder.Id }), PathInfo: { Path: path } }) });
       } else {

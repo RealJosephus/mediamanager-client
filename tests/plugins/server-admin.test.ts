@@ -268,6 +268,10 @@ test('Emby shared forms require a current administrator, the current revision an
   const session = embyAdmin(async (path, options) => {
     if (path === 'Users/' + id) return Response.json({ Id: id, ServerId: 'server', Policy: { IsAdministrator: authorized } });
     if (path === 'Environment/Drives') return Response.json([{ Type: 'Directory', Path: '/data', Name: 'Data' }]);
+    if (path === 'Environment/ValidatePath') {
+      assert.deepEqual(JSON.parse(String(options?.body)), { Path: '/data', ValidateWriteable: true });
+      return new Response(null, { status: 204 });
+    }
     if (path === 'System/Configuration') {
       if (options?.method === 'POST') {
         Object.assign(stored, JSON.parse(String(options.body)));
@@ -290,6 +294,31 @@ test('Emby shared forms require a current administrator, the current revision an
   assert.equal(writes, 1);
 });
 
+test('a stale directory prevents the entire settings document from being written', async () => {
+  const record = { TranscodingTempPath: '/old', EnableThrottling: false };
+  const validations: string[] = [];
+  let writes = 0;
+  const session = adminOperations(async (path, init) => {
+    if (path === 'Environment/Drives') return Response.json([{ Type: 'Directory', Path: '/gone' }]);
+    if (path === 'Environment/ValidatePath') {
+      validations.push(JSON.parse(String(init?.body)).Path);
+      throw Object.assign(new Error('request'), { status: 404 });
+    }
+    assert.equal(path, 'System/Configuration/encoding');
+    if (init?.method === 'POST') { Object.assign(record, JSON.parse(String(init.body))); writes++; }
+    return Response.json(record);
+  }, address);
+  const view = await session.loadAdminState('encoding');
+  const [selected] = await session.browseAdminDirectory(view.baselineSnapshot, 'TranscodingTempPath');
+  await assert.rejects(session.saveAdminState({ TranscodingTempPath: selected!.value, EnableThrottling: true },
+    view.baselineSnapshot), /directory-unavailable/);
+  assert.equal(writes, 0);
+  assert.equal(record.EnableThrottling, false);
+  await session.saveAdminState({ TranscodingTempPath: '', EnableThrottling: true }, view.baselineSnapshot);
+  assert.equal(writes, 1);
+  assert.deepEqual(validations, ['/gone']);
+});
+
 test('Jellyfin encoding controls keep executable paths read-only and validate typed edits before writing', async () => {
   const extensions = 'AllowOnDemandMetadataBasedKeyframeExtractionForExtensions';
   const stored: Record<string, unknown> = {
@@ -301,6 +330,11 @@ test('Jellyfin encoding controls keep executable paths read-only and validate ty
   let writes = 0;
   const session = adminOperations(async (path, options) => {
     if (path === 'Environment/Drives') return Response.json([{ Type: 'Directory', Path: '/fonts' }]);
+    if (path === 'Environment/ValidatePath') {
+      assert.equal(options?.method, 'POST');
+      assert.deepEqual(JSON.parse(String(options?.body)), { Path: '/fonts', ValidateWritable: false, IsFile: false });
+      return new Response(null, { status: 204 });
+    }
     assert.equal(path, 'System/Configuration/encoding');
     if (options?.method === 'POST') {
       Object.assign(stored, JSON.parse(String(options.body)));
@@ -355,6 +389,10 @@ test('Emby transcoding merges a granted directory and decimal gain without expor
   const session = embyAdmin(async (path, options) => {
     if (path === 'Users/' + id) return Response.json({ Id: id, ServerId: 'server', Policy: { IsAdministrator: true } });
     if (path === 'Environment/Drives') return Response.json([{ Type: 'Directory', Path: '/tmp/transcode' }]);
+    if (path === 'Environment/ValidatePath') {
+      assert.deepEqual(JSON.parse(String(options?.body)), { Path: '/tmp/transcode', ValidateWriteable: true });
+      return new Response(null, { status: 204 });
+    }
     assert.equal(path, 'System/Configuration/encoding');
     if (options?.method === 'POST') {
       Object.assign(stored, JSON.parse(String(options.body)));
@@ -1072,6 +1110,14 @@ test('library changes use the tag of the normal virtual folder list including sc
   let version = 0;
   const request = async (path: string, init?: RequestInit) => {
     if (path === endpoint) return Response.json([folder], { headers: { ETag: '"scan,' + ++version + '"' } });
+    if (path === 'Environment/ValidatePath') {
+      assert.equal(new Headers(init?.headers).get('if-match'), null);
+      assert.equal(init?.method, 'POST');
+      const { Path, ...options } = JSON.parse(String(init?.body));
+      assert.ok(['/two', '/shows'].includes(Path));
+      assert.deepEqual(options, { ValidateWritable: false, IsFile: false });
+      return new Response(null, { status: 204 });
+    }
     assert.equal(new Headers(init?.headers).get('if-match'), '"scan,' + version + '"');
     mutations.push(init?.method + ' ' + path.split('?')[0]);
     throw Object.assign(new Error('request'), { status: 412 });
@@ -1099,6 +1145,10 @@ test('Emby media folder actions require the active directory grant and use the a
   const session = embyAdmin(async (path, options) => {
     if (path === 'Users/' + id) return Response.json({ Id: id, ServerId: 'server', Policy: { IsAdministrator: true } });
     if (path === 'Environment/Drives') return Response.json([{ Type: 'Directory', Path: '/new', Name: 'New' }]);
+    if (path === 'Environment/ValidatePath') {
+      assert.deepEqual(JSON.parse(String(options?.body)), { Path: '/new', ValidateWriteable: false });
+      return new Response(null, { status: 204 });
+    }
     if (path === 'Library/VirtualFolders') return Response.json([folder]);
     assert.equal(options?.method, 'POST');
     if (options?.body) assert.deepEqual(JSON.parse(String(options.body)), { Name: folder.Name, Id: '12', PathInfo: { Path: '/new' } });

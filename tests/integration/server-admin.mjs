@@ -48,7 +48,22 @@ export async function verifyLibraryOptions(owner, page, read, restore, kind = 'm
   assert.deepEqual(restored.PathInfos, original.LibraryOptions.PathInfos);
 }
 
-export async function verifyEncoding(owner, read, restore) {
+async function selectServerFolder(owner, view, field, target) {
+  const browse = parent => owner.browseAdminDirectory(view.baselineSnapshot, field, parent);
+  const seen = new Set();
+  let choices = await browse();
+  for (;;) {
+    const choice = choices.find(row => row.value === target);
+    if (choice) return choice.value;
+    const parent = choices.filter(row => !seen.has(row.value) && target.startsWith(row.value.replace(/\/+$/, '') + '/'))
+      .sort((a, b) => b.value.length - a.value.length)[0];
+    assert.ok(parent, 'The fixture folder must be available to the server directory picker');
+    seen.add(parent.value);
+    choices = await browse(parent.value);
+  }
+}
+
+export async function verifyEncoding(owner, read, restore, media) {
   const path = 'System/Configuration/encoding';
   const original = await read(path);
   const view = await owner.loadAdminState('encoding');
@@ -78,6 +93,14 @@ export async function verifyEncoding(owner, read, restore) {
   } finally { await restore(original); }
   const restored = await read(path);
   for (const key of Object.keys(changes)) assert.deepEqual(restored[key], original[key]);
+  const next = await owner.loadAdminState('encoding');
+  const FallbackFontPath = await selectServerFolder(owner, next, 'FallbackFontPath', media);
+  try {
+    const saved = await owner.saveAdminState({ FallbackFontPath }, next.baselineSnapshot);
+    assert.equal(saved.values.FallbackFontPath, media);
+    assert.equal((await read(path)).FallbackFontPath, media);
+  } finally { await restore(original); }
+  assert.equal((await read(path)).FallbackFontPath, original.FallbackFontPath);
 }
 
 export async function verifyNfoAccount(owner, read, restore, packages = false) {
@@ -504,7 +527,7 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
   assert.deepEqual((await read()).TunerHosts, []);
 }
 
-export async function verifyEmbyEncoding(owner, read) {
+export async function verifyEmbyEncoding(owner, read, restore, folder) {
   const before = await read();
   const view = await owner.loadAdminState('encoding');
   assert.ok(validateUiSchema(view.schema).valid);
@@ -517,18 +540,24 @@ export async function verifyEmbyEncoding(owner, read) {
   assert.ok(!Object.hasOwn(view.values, 'CodecConfigurations'));
   await assert.rejects(owner.saveAdminState({ CodecConfigurations: [] }, view.baselineSnapshot), /forbidden/);
   await assert.rejects(owner.saveAdminState({ DownMixAudioBoost: 1.05 }, view.baselineSnapshot), /invalid-setting/);
+  const TranscodingTempPath = await selectServerFolder(owner, view, 'TranscodingTempPath', folder);
   try {
-    const saved = await owner.saveAdminState({ EnableThrottling: !before.EnableThrottling }, view.baselineSnapshot);
+    const saved = await owner.saveAdminState({ EnableThrottling: !before.EnableThrottling, TranscodingTempPath }, view.baselineSnapshot);
     assert.equal(saved.values.EnableThrottling, !before.EnableThrottling);
     const updated = await read();
+    assert.equal(updated.TranscodingTempPath, TranscodingTempPath);
     assert.equal(updated.EnableThrottling, !before.EnableThrottling);
     assert.deepEqual(updated.CodecConfigurations, before.CodecConfigurations);
     assert.equal(updated.HardwareAccelerationMode, before.HardwareAccelerationMode);
     await assert.rejects(owner.saveAdminState({ EnableThrottling: before.EnableThrottling }, view.baselineSnapshot), /configuration-changed/);
-  } finally {
     const current = await owner.loadAdminState('encoding');
     await owner.saveAdminState({ EnableThrottling: before.EnableThrottling }, current.baselineSnapshot);
     assert.equal((await read()).EnableThrottling, before.EnableThrottling);
+  } finally {
+    await restore(before);
+    const current = await read();
+    assert.equal(current.EnableThrottling, before.EnableThrottling);
+    assert.equal(current.TranscodingTempPath, before.TranscodingTempPath);
   }
 }
 

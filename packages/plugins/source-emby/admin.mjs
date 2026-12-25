@@ -6,6 +6,7 @@ import { isUiFieldEnabled, isUiFieldVisible } from '../../plugin-sdk/src/ui-valu
 import { localize } from '../localize.mjs';
 import { atLeast } from '../presentation.mjs';
 import { adminOperations, settingsPages } from '../media-browser-admin.mjs';
+import { directoryValidator } from '../media-browser-libraries.mjs';
 import adminLabels from './admin-labels.mjs';
 import { inlineNetwork } from './network-admin.mjs';
 import { applyEdits, display, needsPremiere, record, rows, translateEditor } from './generic-edit.mjs';
@@ -106,7 +107,9 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     if (!record(info) || info.Id !== serverId) throw new Error('unauthorized');
     return info.Version;
   }
+  const validateDirectory = directoryValidator(request, 'ValidateWriteable');
   const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, storageInfo: false, inlineNetwork, labels: adminLabels,
+    validateDirectory,
     shortLibraryLanguages: true, access: { subfolders: true, reportedIds: true },
     policy: { dayGroups: false, resetProviders: false, restrictAdminLogin: true,
       unrated: ['Book', 'Game', 'ChannelContent', 'LiveTvChannel', 'Movie', 'Music', 'Trailer', 'Series'] },
@@ -350,6 +353,11 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       }
       applyEdits(prior.form, editor.form, changes);
       if (!Object.keys(changes).length) return publish(editor.state, editor);
+      for (const field of editor.form.fields) {
+        const path = changes[field.id];
+        if (field.kind === 'directory-picker' && typeof path === 'string' && path && path !== prior.form.values[field.id])
+          await validateDirectory(path, false);
+      }
       current = undefined;
       if (editor.page.kind === 'plugin') {
         const next = await command(editor, editor.save, null);

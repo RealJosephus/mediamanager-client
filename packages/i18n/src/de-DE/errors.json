@@ -7,5 +7,6 @@
   "lyricsPermission": "Wähle vor dem Speichern der Rechte aus, ob dieses Konto Liedtexte verwalten darf.",
   "invalidSetting": "Prüfe Wert und Format der geänderten Einstellung.",
   "directory": "Der gewählte Ordner ist nicht mehr verfügbar. Wähle einen anderen Ordner aus.",
+  "directoryWrite": "Der Server konnte den Schreibzugriff auf dieses Verzeichnis nicht bestätigen. Prüfen Sie die Berechtigungen oder wählen Sie ein anderes Verzeichnis.",
   "request": "Der Server konnte die Anfrage nicht abschließen."
 }

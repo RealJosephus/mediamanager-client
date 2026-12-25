@@ -381,7 +381,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
       verifyServerLists(account, async () => (await admin('System/Configuration')).json(),
         original => admin('System/Configuration', 'POST', original), kind));
     if (kind === 'jellyfin') await child.test('change transcoding parameters and restore the original encoding configuration', () =>
-      verifyEncoding(account, async path => (await admin(path)).json(), original => admin('System/Configuration/encoding', 'POST', original)));
+      verifyEncoding(account, async path => (await admin(path)).json(), original => admin('System/Configuration/encoding', 'POST', original), '/media'));
     if (kind === 'jellyfin') await child.test('select the NFO user from server accounts and clear the selection', () =>
       verifyNfoAccount(account, async path => (await admin(path)).json(), original => admin('System/Configuration/xbmcmetadata', 'POST', original)));
     if (kind === 'jellyfin') await child.test('change provider defaults and verify their effect on available library options', () =>

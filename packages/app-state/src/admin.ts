@@ -339,6 +339,7 @@ export function adminErrorKey(code: string) {
     case 'lyric-permission-required': return 'errors:lyricsPermission';
     case 'invalid-setting': return 'errors:invalidSetting';
     case 'directory-unavailable': return 'errors:directory';
+    case 'directory-write-failed': return 'errors:directoryWrite';
     default: return 'errors:request';
   }
 }

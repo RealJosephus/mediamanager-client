@@ -7,5 +7,6 @@
   "lyricsPermission": "Choose whether this account can manage lyrics before saving its permissions.",
   "invalidSetting": "Check the value and format of the changed setting.",
   "directory": "The selected directory is no longer available. Browse again to choose a directory.",
+  "directoryWrite": "The server could not verify write access to this directory. Check permissions or choose another directory.",
   "request": "The server could not complete the request."
 }

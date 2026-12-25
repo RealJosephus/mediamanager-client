@@ -7,5 +7,6 @@
   "lyricsPermission": "Avant d’enregistrer les autorisations, indiquez si ce compte peut gérer les paroles.",
   "invalidSetting": "Vérifiez la valeur et le format du paramètre modifié.",
   "directory": "Le dossier choisi n’est plus disponible. Parcourez les dossiers pour en choisir un autre.",
+  "directoryWrite": "Le serveur n’a pas pu vérifier l’accès en écriture à ce dossier. Vérifiez les autorisations ou choisissez un autre dossier.",
   "request": "Le serveur n’a pas pu traiter la demande."
 }

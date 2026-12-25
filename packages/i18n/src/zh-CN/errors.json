@@ -7,5 +7,6 @@
   "lyricsPermission": "保存权限前，请选择是否允许此账号管理歌词。",
   "invalidSetting": "请检查所改设置的值和格式。",
   "directory": "所选目录已不可用。请重新浏览并选择目录。",
+  "directoryWrite": "服务器无法确认此目录可写。请检查权限或选择其他目录。",
   "request": "服务器无法完成此请求。"
 }

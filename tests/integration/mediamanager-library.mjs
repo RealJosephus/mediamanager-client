@@ -783,7 +783,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       return response.json();
     };
     await t.test('round-trip encoding parameters and file extensions without changing encoder paths', () =>
-      verifyEncoding(reopenedAdmin, readAdmin, original => provision('/System/Configuration/encoding', original)));
+      verifyEncoding(reopenedAdmin, readAdmin, original => provision('/System/Configuration/encoding', original), media));
     await t.test('choose an account on the NFO settings page and clear it through the installed package', () =>
       verifyNfoAccount(reopenedAdmin, readAdmin, original => provision('/System/Configuration/xbmcmetadata', original), true));
     await t.test('change server provider defaults and read the actual library option defaults', () =>
@@ -1196,11 +1196,13 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           assert.equal(response.status, 200);
           return response.json();
         }, original => provision(networkPath, original), 'emby');
+        const directory = join(media, 'transcode-check');
+        await mkdir(directory);
         await verifyEmbyEncoding(owner, async () => {
           const response = await fetch(address + '/emby/System/Configuration/encoding', { headers });
           assert.equal(response.status, 200);
           return response.json();
-        });
+        }, original => provision('/emby/System/Configuration/encoding', original), directory);
         const tone = await owner.loadAdminState('tone-mapping');
         assert.ok(validateUiSchema(tone.schema).valid);
         assert.ok(!tone.editableFields.includes('EnableSoftwareToneMapping'));

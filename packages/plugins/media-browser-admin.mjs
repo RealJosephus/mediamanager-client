@@ -21,7 +21,7 @@ import { accessKeys } from './media-browser-keys.mjs';
 import { logAdmin } from './media-browser-logs.mjs';
 import { systemAdmin, systemPage } from './media-browser-system.mjs';
 import { taskSchedule } from './media-browser-schedules.mjs';
-import { libraryAdmin } from './media-browser-libraries.mjs';
+import { directoryValidator, libraryAdmin } from './media-browser-libraries.mjs';
 import { metadataEditor } from './media-browser-metadata.mjs';
 import { accountCopy } from './account-copy.mjs';
 import { lyricPrefix, subtitlePrefix } from './metadata-page.mjs';
@@ -328,6 +328,7 @@ function taskLabel(key) {
  *   policy?: Pick<import('./media-browser-policy.mjs').PolicyOptions, 'unrated' | 'dayGroups'> & Parameters<typeof policyChoices>[4],
  *   access?: Pick<import('./media-browser-policy-access.mjs').AccessOptions, 'subfolders' | 'reportedIds'>,
  *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor, shortLibraryLanguages?: boolean,
+ *   validateDirectory?: ReturnType<typeof directoryValidator>,
  *   allowPublishedEquals?: boolean, inlineNetwork?: InlineNetwork,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, labels?: Record<string, readonly string[]>,
  *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>, sidecarsOnly?: boolean, selfPolicy?: boolean }
@@ -371,8 +372,10 @@ export function adminOperations(request, root, options = {}) {
   const schedule = taskSchedule(tr, request, options);
   const manager = packageAdmin(tr, request, packages, options.reviewConfiguration);
   const backup = backupAdmin(tr, request, options);
+  const validateDirectory = options.validateDirectory ?? directoryValidator(request);
   const libraries = libraryAdmin(tr, request, (name, record, prefix, values) =>
-    settingsSection(name, record, prefix, values, undefined, tr), postDeletes, options.reviewConfiguration, options.libraryEditor, options.shortLibraryLanguages);
+    settingsSection(name, record, prefix, values, undefined, tr), postDeletes, validateDirectory,
+    options.reviewConfiguration, options.libraryEditor, options.shortLibraryLanguages);
   const live = liveSourceAdmin(tr, request, options);
   const branding = options.splashscreen ? splashscreenAdmin(tr, request, options.reviewConfiguration,
     typeof options.splashscreen === 'object' ? options.splashscreen.exposesLocation : undefined) : undefined;
@@ -790,6 +793,11 @@ export function adminOperations(request, root, options = {}) {
           ? networkRecords(field, changes[field.id], before[key], options.allowPublishedEquals)
           : settingValue(field, changes[field.id], before[key], selected?.settings, baseline.accounts);
       }
+    }
+    for (const key of directorySettings.get(page) ?? []) {
+      const path = target[key];
+      if (keys.includes(key) && typeof path === 'string' && path && path !== before[key])
+        await validateDirectory(path, key !== 'FallbackFontPath');
     }
     if (user) await (review?.write ?? request)('Users/' + id + '/' + part, { method: 'POST', body: JSON.stringify(target) });
     else if (libraries.owns(page)) await libraries.save(baseline, latest.baselineSnapshot, target, changes, review);
