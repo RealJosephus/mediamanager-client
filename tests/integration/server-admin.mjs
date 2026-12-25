@@ -198,6 +198,11 @@ export async function verifyServerLists(owner, read, restore, kind = 'mediamanag
     if (kind !== 'mediamanager' && !Object.hasOwn(original, key)) continue;
     const field = fields.find(field => field.id === key);
     assert.equal(field.kind, 'select', key);
+    if (kind === 'mediamanager' && key === 'UICulture') {
+      assert.deepEqual(field.options.map(option => option.value), ['en-US']);
+      assert.equal(view.values.UICulture, 'en-US');
+      continue;
+    }
     assert.ok(field.options.length > 1, key);
     preferences[key] = (field.options.find(entry => entry.value === value)
       ?? field.options.find(entry => entry.value && entry.value !== original[key])).value;
