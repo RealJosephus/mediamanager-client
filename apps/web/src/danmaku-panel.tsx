@@ -316,7 +316,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
         choices={files.map((file, i) => ({ value: i, label: file.name }))}
         onChange={i => run(worker => load(worker, undefined, files[i]), 'file')} />}
       {readSidecar && (serverFiles && serverFiles.length > 1
-        ? <ChoiceMenu label={t('danmaku:commentFile')} value={selection.current.serverFile} disabled={busy}
+        ? <ChoiceMenu<string> label={t('danmaku:commentFile')} value={selection.current.serverFile} disabled={busy}
           choices={serverFiles.map(entry => ({ value: entry.id, label: entry.name }))} onChange={loadServerFile} />
         : <button type="button" className="secondary" disabled={busy}
           onClick={() => loadServerFile(serverFiles?.[0]?.id)}>{t('danmaku:sidecar')}</button>)}
