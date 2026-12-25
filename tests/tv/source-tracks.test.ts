@@ -62,6 +62,11 @@ test('raw direct play rejects conflicting negotiation, unrelated resources and c
   }
   assert.ok(!validDecoderTracks({ ...raw, subtitleIndices: [2], externalSubtitles: [{ ...raw.externalSubtitles[0]!, index: 2 }] }));
   assert.ok(sameDecoderFiles(raw, { ...raw, decoderTracks: { audioFiles: audioFiles.map(file => ({ ...file, url: file.url + '?new' })) } }));
+  assert.ok(!sameDecoderFiles(raw, { ...raw, url: 'https://other.test/video.mkv' }));
+  assert.ok(!sameDecoderFiles(raw, { ...raw, url: 'https://media.test/other.mkv' }));
+  assert.ok(!sameDecoderFiles(raw, { ...raw, decoderTracks: {
+    audioFiles: audioFiles.map(file => ({ ...file, url: file.url.replace('video.', 'other.') })),
+  } }));
   assert.ok(!sameDecoderFiles(raw, { ...raw, decoderTracks: { audioFiles: [...audioFiles].reverse() } }));
   assert.ok(!sameDecoderFiles(raw, { ...raw, decoderTracks: undefined }));
   const mapped = sourceTracks({ revision: 1, tracks: [track('audio', 4, true, 3), track('subtitle', 9, true, 5)] }, raw, new Map());
@@ -84,6 +89,11 @@ test('paired subtitles keep their own ticket and nonempty section across transpo
   assert.ok(!validDecoderTracks({ ...pair, subtitleIndices: [companionSubtitleBase, companionSubtitleBase + 1],
     externalSubtitles: [subtitle, { ...subtitle, index: companionSubtitleBase + 1 }] }));
   assert.ok(!sameDecoderFiles(pair, { ...pair, externalSubtitles: [{ ...subtitle, vobSub: { ...vobSub, track: 0 } }] }));
+  assert.ok(!sameDecoderFiles(pair, { ...pair, externalSubtitles: [{ ...subtitle, url: url.replace('movie.', 'other.') }] }));
+  assert.ok(!sameDecoderFiles(pair, { ...pair, externalSubtitles: [{ ...subtitle,
+    vobSub: { ...vobSub, url: vobSub.url.replace('movie.', 'other.') } }] }));
+  assert.ok(sameDecoderFiles(pair, { ...pair, externalSubtitles: [{ ...subtitle, url: url + '2',
+    vobSub: { ...vobSub, url: vobSub.url + '2' } }] }));
   const list = { revision: 1, tracks: [track('subtitle', 5, false, 2), track('subtitle', 7, false), track('subtitle', 8, true)] };
   const mapping = sourceTracks(list, pair, new Map([[companionSubtitleBase, 8]]));
   assert.equal(mapping.subtitle.selected, companionSubtitleBase);

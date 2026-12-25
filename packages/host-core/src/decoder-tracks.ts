@@ -43,14 +43,24 @@ export function validDecoderTracks(stream: SourcePreparedStream) {
   } catch { return false; }
 }
 
+function sameResource(before: string | undefined, after: string | undefined) {
+  if (!before || !after) return before === after;
+  try {
+    const first = new URL(before), second = new URL(after);
+    return first.origin === second.origin && first.pathname === second.pathname;
+  } catch { return false; }
+}
+
 export function sameDecoderFiles(previous: SourcePreparedStream, next: SourcePreparedStream) {
   const before = previous.decoderTracks?.audioFiles, after = next.decoderTracks?.audioFiles;
   if (!before || !after) return !before && !after;
-  return before.length === after.length && before.every((file, i) => file.title === after[i]?.title && file.format === after[i]?.format)
+  return sameResource(previous.url, next.url) && before.length === after.length &&
+    before.every((file, i) => file.title === after[i]?.title && file.format === after[i]?.format && sameResource(file.url, after[i]?.url))
     && previous.externalSubtitles.length === next.externalSubtitles.length &&
     previous.externalSubtitles.every((entry, i) => {
       const other = next.externalSubtitles[i];
-      return other && entry.index === other.index && entry.format === other.format && entry.language === other.language &&
+      return other && sameResource(entry.url, other.url) && sameResource(entry.vobSub?.url, other.vobSub?.url) &&
+        entry.index === other.index && entry.format === other.format && entry.language === other.language &&
         entry.title === other.title && entry.vobSub?.track === other.vobSub?.track &&
         entry.isDefault === other.isDefault && entry.isForced === other.isForced;
     });
