@@ -2,6 +2,7 @@
 export interface AssociatedAudioFile<T> {
   directoryKey: string;
   pathKey: string;
+  extension?: string;
   fingerprint?: string;
   input: T;
 }

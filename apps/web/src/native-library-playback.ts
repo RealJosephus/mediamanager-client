@@ -10,7 +10,7 @@ import type { PlaybackFilterKind } from '@mediamanager/plugin-sdk';
 import { shaderHardwareTier, supportsShaderTier, type ShaderTier } from '@mediamanager/host-core/video-shaders';
 import type { ShaderTarget } from './video-shader-target';
 import { mediaTrackLabel } from '@mediamanager/i18n';
-import { nativeLibraryAudio } from '../../tauri/playback/library-audio';
+import { nativeCompanionAudio, nativeLibraryAudio, type LibraryAudioBinding } from '../../tauri/playback/library-audio';
 import { nativeDirectVideoProfiles } from '../../tauri/playback/library-profiles';
 import type { PlaybackTracks, TrackKind } from '../../tauri/playback/tracks';
 import { downloadKey } from './native-downloads';
@@ -139,9 +139,11 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
     let timer: number | undefined;
     let closed = false, fullscreen = false;
     const headsetTitle = movie.headsetMovie?.spatialVideo?.fileName ?? movie.title;
-    const libraryAudio = movie.externalAudio?.length && movie.playMethod === 'DirectPlay' && !movie.protectedContent && !movie.isLive
-      ? nativeLibraryAudio(movie.externalAudio, movie.audioIndices, movie.audioTracks ?? [], request => invoke('load_library_audio', { ...request }))
-      : undefined;
+    const bindAudio = (request: LibraryAudioBinding) => invoke<string>('load_library_audio', { ...request });
+    const libraryAudio = movie.playMethod === 'DirectPlay' && !movie.protectedContent && !movie.isLive
+      ? movie.decoderTracks?.audioFiles.length ? nativeCompanionAudio(movie.decoderTracks.audioFiles, bindAudio)
+        : movie.externalAudio?.length ? nativeLibraryAudio(movie.externalAudio, movie.audioIndices, movie.audioTracks ?? [], bindAudio)
+        : undefined : undefined;
     let audioSelection = movie.audioIndex;
     const grant = movie.headsetMovie && !movie.separateVideo && !libraryAudio && !movie.protectedContent && !movie.isLive && !movie.groupTransport ? {
       sessionId: movie.headsetMovie.sessionId, layoutKey: movie.headsetMovie.layoutKey, expiresAtMs: movie.expiresAtMs,
@@ -379,7 +381,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       async statistics() { return { ...await readNativeStatistics(), streamStripStats }; },
       get audio() {
         if (libraryAudio) return {
-          tracks: libraryAudio.tracks.map(track => ({ ...track, id: track.index })),
+          tracks: libraryAudio.rows(tracks).map(track => ({ ...track, id: track.index })),
           selected: () => libraryAudio.selected(tracks) ?? -1,
           select: (index: number) => command(async () => {
             await setTrack('audio', await libraryAudio.resolve(index, tracks));

@@ -26,7 +26,7 @@ import { Text } from './LocalizedText';
 import { Animated, AppState, findNodeHandle, Image, Platform, Pressable, type PressableInstance, StyleSheet, TVFocusGuideView, useTVEventHandler, View, type ViewProps } from "react-native";
 import { Action, NavigationAction, TVControlsActive, focusBounds, useFocusTarget } from "./Action";
 import { TVTimeline } from "./TVTimeline";
-import { nativeLibraryAudio } from '../tauri/playback/library-audio';
+import { nativeCompanionAudio, nativeLibraryAudio, type LibraryAudioBinding } from '../tauri/playback/library-audio';
 import { PlaybackMenus, type SleepMenu, type LibraryAudioControls, type TrackControls } from "./PlaybackMenus";
 import { ForegroundMask } from './ForegroundMask';
 import type { TVMaskTarget } from './MaskedCommentWindow';
@@ -284,17 +284,19 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
   const levelState = useRef<{ revision: number; controller: LevelController } | undefined>(undefined);
   const nativeAudio = useMemo(() => {
     const s = network?.stream;
-    if (s?.playMethod !== 'DirectPlay' || !s.externalAudio?.length || s.isLive || s.protectedContent) return;
-    return nativeLibraryAudio(s.externalAudio, s.audioIndices, s.audioTracks, async ({ revision, url }) => {
+    if (s?.playMethod !== 'DirectPlay' || s.isLive || s.protectedContent) return;
+    const bind = async ({ revision, url }: LibraryAudioBinding) => {
       if (!surface.current) throw new Error(t('player:stateUnavailable'));
       return surface.current.loadLibraryAudio(revision, url);
-    });
+    };
+    if (s.decoderTracks?.audioFiles.length) return nativeCompanionAudio(s.decoderTracks.audioFiles, bind);
+    if (s.externalAudio?.length) return nativeLibraryAudio(s.externalAudio, s.audioIndices, s.audioTracks, bind);
   }, [network, t]);
   const audioControls = useMemo<LibraryAudioControls | undefined>(() => {
     if (!network || !(nativeAudio || network.switchStream && (network.stream.serverAudioSelection ||
       network.stream.playMethod !== 'DirectPlay' && network.stream.audioTracks.length > 1))) return;
     return {
-      tracks: network.stream.audioTracks,
+      rows: list => nativeAudio?.rows(list) ?? network.stream.audioTracks,
       selected: list => nativeAudio ? nativeAudio.selected(list) : network.stream.audioIndex,
       async select(index, list) {
         if (!nativeAudio) {

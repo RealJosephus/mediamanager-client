@@ -12,6 +12,7 @@
     "./picture-gestures": "./osd/picture-gestures.mjs",
     "./playback-filters": "./src/playback-filters.ts",
     "./source-runtime": "./src/source-runtime.ts",
+    "./decoder-tracks": "./src/decoder-tracks.ts",
     "./source-endpoint": "./src/source-endpoint.mjs",
     "./video-mask": "./src/video-mask.ts",
     "./video-shaders": "./src/video-shaders.ts",

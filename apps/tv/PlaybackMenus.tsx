@@ -35,7 +35,7 @@ export interface TrackControls {
 }
 
 export interface LibraryAudioControls {
-  tracks: readonly SourceAudioTrack[];
+  rows(list: PlaybackTracks): readonly SourceAudioTrack[];
   selected(list: PlaybackTracks): number | undefined;
   select(index: number, list: PlaybackTracks): Promise<void>;
 }
@@ -254,7 +254,7 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
   function audioOptions(): TrackRow[] {
     if (!libraryAudio || !list) return audio.map(option);
     const selected = libraryAudio.selected(list);
-    return libraryAudio.tracks.map((track, ordinal) => ({
+    return libraryAudio.rows(list).map((track, ordinal) => ({
       ...track, ...audioLabels.get(track.index), key: 'library-' + track.index, selected: selected === track.index,
       label: audioLabels.get(track.index)?.label ?? mediaTrackLabel(track, ordinal + 1),
       press() { onInteract?.(); void load({ audioIndex: track.index }); },

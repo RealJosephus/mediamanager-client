@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sourceTracks } from '../../apps/tv/source-tracks.ts';
+import { nativeCompanionAudio, nativeLibraryAudio } from '../../apps/tauri/playback/library-audio.ts';
+import { audioFileIndex, companionSubtitleBase, decoderAudioRows, sameDecoderFiles, validDecoderTracks } from '../../packages/host-core/src/decoder-tracks.ts';
+import type { SourcePreparedStream } from '../../packages/plugin-sdk/src/index.ts';
 import type { PlaybackTrack } from '../../apps/tauri/playback/tracks.ts';
 
 function track(kind: PlaybackTrack['kind'], id: number, selected: boolean, sourceIndex?: number): PlaybackTrack {
@@ -34,4 +37,73 @@ test('TV does not mistake a reduced HLS track list for the original edition', ()
   assert.equal(mapped.audio.selected, undefined);
   assert.equal(mapped.subtitle.id(3), undefined);
   assert.equal(mapped.subtitle.selected, -1);
+});
+
+const audioFiles = [
+  { title: 'Spanish', format: 'mka', url: 'https://media.test/video.es.mka' },
+  { title: 'Commentary', format: 'flac', url: 'https://media.test/video.flac' },
+] as const;
+const raw: SourcePreparedStream = {
+  id: 'one', url: 'https://media.test/video.mkv', hasAudio: false, playMethod: 'DirectPlay',
+  decoderTracks: { audioFiles }, audioIndices: [], audioTracks: [], subtitleIndices: [companionSubtitleBase],
+  isHls: false, selectedQualityId: 'original', qualities: [{ id: 'original', label: 'Original', original: true }],
+  externalSubtitles: [{ index: companionSubtitleBase, url: 'https://media.test/video.en.srt', format: 'srt', isDefault: false, isForced: false }],
+};
+
+test('raw direct play rejects conflicting negotiation, unrelated resources and changed renewal order', () => {
+  assert.ok(validDecoderTracks(raw));
+  assert.ok(!validDecoderTracks({ ...raw, isHls: true }));
+  assert.ok(!validDecoderTracks({ ...raw, audioIndices: [4] }));
+  assert.ok(!validDecoderTracks({ ...raw, externalAudio: [] }));
+  assert.ok(!validDecoderTracks({ ...raw, protectedContent: true }));
+  for (const url of ['file:///private', 'https://other.test/audio', 'https://user@media.test/video', 'https://media.test/video#clip']) {
+    assert.ok(!validDecoderTracks({ ...raw, decoderTracks: { audioFiles: [{ ...audioFiles[0], url }] } }));
+    assert.ok(!validDecoderTracks({ ...raw, externalSubtitles: [{ ...raw.externalSubtitles[0]!, url }] }));
+  }
+  assert.ok(!validDecoderTracks({ ...raw, subtitleIndices: [2], externalSubtitles: [{ ...raw.externalSubtitles[0]!, index: 2 }] }));
+  assert.ok(sameDecoderFiles(raw, { ...raw, decoderTracks: { audioFiles: audioFiles.map(file => ({ ...file, url: file.url + '?new' })) } }));
+  assert.ok(!sameDecoderFiles(raw, { ...raw, decoderTracks: { audioFiles: [...audioFiles].reverse() } }));
+  assert.ok(!sameDecoderFiles(raw, { ...raw, decoderTracks: undefined }));
+  const mapped = sourceTracks({ revision: 1, tracks: [track('audio', 4, true, 3), track('subtitle', 9, true, 5)] }, raw, new Map());
+  assert.equal(mapped.audio.selected, 3);
+  assert.equal(mapped.subtitle.selected, 5);
+});
+
+test('a decoder expands the selected companion without losing the original tracks or renumbering other files', async () => {
+  const list = { revision: 2, tracks: [track('audio', 4, false, 1), track('audio', 5, true, 4)] };
+  const attached: string[] = [];
+  const audio = nativeCompanionAudio(audioFiles, async ({ revision, url }) => {
+    attached.push(url);
+    assert.equal(revision, 2);
+    return '[7,8]';
+  });
+  const last = audioFileIndex(1, 0), second = audioFileIndex(0, 1);
+  assert.deepEqual(audio.rows(list).map(row => row.index), [1, 4, audioFileIndex(0, 0), last]);
+  assert.equal(audio.selected(list), 4);
+  assert.equal(await audio.resolve(4, list), 5);
+  assert.deepEqual(attached, []);
+  assert.deepEqual(await Promise.all([audio.resolve(second, list), audio.resolve(audioFileIndex(0, 0), list)]), [8, 7]);
+  assert.deepEqual(attached, [audioFiles[0].url]);
+  const active = { ...list, tracks: [track('audio', 4, false, 1), track('audio', 5, false, 4),
+    track('audio', 7, false), { ...track('audio', 8, true), language: 'es', title: 'Stereo' }] };
+  assert.equal(audio.selected(active), second);
+  const rows = audio.rows(active);
+  assert.deepEqual(rows.map(row => row.index), [1, 4, audioFileIndex(0, 0), second, last]);
+  assert.equal(rows[3]?.title, 'Spanish · Stereo');
+  assert.equal(rows[3]?.language, 'es');
+  await assert.rejects(audio.resolve(audioFileIndex(0, 2), active), /changed/);
+  assert.deepEqual(audio.rows({ ...list, revision: 3 }).map(row => row.index), [1, 4, audioFileIndex(0, 0), last]);
+  assert.throws(() => decoderAudioRows(audioFiles, [{ index: 1 }, { index: 1 }], () => []), /Duplicate/);
+  assert.throws(() => audioFileIndex(0, 65536), RangeError);
+});
+
+test('a late native attachment cannot select a track from the previous load and indexed sources stay strict', async () => {
+  const attachment = Promise.withResolvers<string>();
+  const audio = nativeCompanionAudio(audioFiles, () => attachment.promise);
+  const pending = audio.resolve(audioFileIndex(0, 0), { revision: 2, tracks: [] });
+  audio.rows({ revision: 3, tracks: [] });
+  attachment.resolve('[7,8]');
+  await assert.rejects(pending, /Invalid companion/);
+  const indexed = nativeLibraryAudio([{ ...audioFiles[0], tracks: [{ index: 6 }] }], [1], [{ index: 6 }], async () => '[7,8]');
+  await assert.rejects(indexed.resolve(6, { revision: 3, tracks: [] }), /list changed/);
 });

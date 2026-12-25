@@ -1,6 +1,7 @@
 import { bookPreferences, checkBookProgress, type BookState, type ReadingDirection } from './reading.ts';
 import { checkedActionDraftKeys } from './admin-draft.ts';
 import { connectionAddress } from '@mediamanager/host-core/source-runtime';
+import { sameDecoderFiles, validDecoderTracks } from '@mediamanager/host-core/decoder-tracks';
 import { connectionFlows } from './connection-flows.ts';
 import { connectionName, detectServer, serverDisplayName } from './server-probe.ts';
 import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
@@ -1139,7 +1140,7 @@ export function createLibraryHub(
 
   function currentStream(stream: SourcePreparedStream) {
     if (stream.timelineStartMs !== undefined && !playbackMilliseconds(stream.timelineStartMs)) return false;
-    if (!sidecarsBelongToStream(stream) || !validVideoRepresentations(stream)) return false;
+    if (!sidecarsBelongToStream(stream) || !validVideoRepresentations(stream) || !validDecoderTracks(stream)) return false;
     if (stream.expiresAtMs === undefined) return true;
     if (!stream.id || !Number.isSafeInteger(stream.expiresAtMs) || stream.expiresAtMs <= Date.now()) return false;
     try {
@@ -2516,7 +2517,7 @@ export function createLibraryHub(
         const next = await session.refreshStream!(binding.sourceSessionId!);
         if (!current()) throw new Error('request');
         await grant.verify();
-        if (!current() || next.id !== binding.sourceSessionId || !currentStream(next)
+        if (!current() || next.id !== binding.sourceSessionId || !currentStream(next) || !sameDecoderFiles(previous, next)
           || next.expiresAtMs === undefined || next.expiresAtMs <= deadline
           || next.mediaSourceId !== previous.mediaSourceId || next.selectedQualityId !== previous.selectedQualityId
           || next.audioIndex !== previous.audioIndex || next.playMethod !== previous.playMethod

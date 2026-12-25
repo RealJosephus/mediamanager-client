@@ -361,6 +361,14 @@ export interface SourceExternalAudioFile {
   tracks: readonly SourceAudioTrack[];
 }
 
+/** Unindexed files on the same origin as an original video. The decoder
+ * discovers the actual audio streams when the viewer selects a file. */
+export interface SourceCompanionAudio {
+  url: string;
+  title: string;
+  format: SourceExternalAudioFile['format'];
+}
+
 export interface SourceStreamStripStats {
   deliveryMode: StreamDeliveryMode | 'client-proxy';
   fallbackReason?: string;
@@ -423,6 +431,10 @@ export interface SourcePreparedStream {
   audioIndex?: number;
   audioTracks: readonly SourceAudioTrack[];
   externalAudio?: readonly SourceExternalAudioFile[];
+  /** Raw direct play only. Do not mix with server track indices or externalAudio.
+   * Main tracks come from the decoder. Keep file order stable across renewals.
+   * Sidecar subtitle indices start at 0x40000000 in this mode. */
+  decoderTracks?: { audioFiles: readonly SourceCompanionAudio[] };
   /** Listed external tracks available through a new source negotiation. */
   serverAudioSelection?: boolean;
   externalSubtitles: readonly SourceExternalSubtitle[];

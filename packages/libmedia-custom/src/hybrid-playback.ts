@@ -378,7 +378,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       if (startAtMs !== undefined) await waitForMedia(native.seek(startAtMs), signal);
     }
     await both(prepareVideo(),
-      libraryAudio ? Promise.resolve() : loadAudio(audio, loadOptions?.ext).then(entry => { current = entry; }));
+      libraryAudio ? Promise.resolve() : loadAudio(audio, audio.extension ?? loadOptions?.ext).then(entry => { current = entry; }));
     const tracks = libraryAudio ? libraryAudio.flatMap(group => group.tracks.map(track => ({ ...track, id: track.index })))
       : current!.session.tracks;
     async function resolveAudio(id: number) {

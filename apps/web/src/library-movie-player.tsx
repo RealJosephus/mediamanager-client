@@ -79,6 +79,7 @@ interface Attempt {
   stoppedSessionId?: string;
   retiring?: Promise<void>;
   resume?: { clock: TransportState; tracks: ReturnType<typeof trackSelection>; levels?: PlaybackLevels };
+  restoreFileOnFailure?: Attempt['resume'];
 }
 interface StartOptions {
   previous?: LibraryStream;
@@ -365,7 +366,7 @@ function captionIds(menu: NonNullable<LibraryPlayer['captions']>, stream: Librar
   const embeddedTracks = menu.tracks.filter(track => !stream.externalSubtitles.some(entry => entry.index === track.index));
   for (const track of menu.tracks) {
     const index = track.index ?? (embeddedTracks.length === embedded.length ? embedded[embeddedTracks.indexOf(track)] : undefined);
-    if (index !== undefined && stream.subtitleIndices.includes(index)) byIndex.set(index, track.id);
+    if (index !== undefined && (stream.decoderTracks || stream.subtitleIndices.includes(index))) byIndex.set(index, track.id);
   }
   return byIndex;
 }
@@ -385,6 +386,7 @@ function trackSelection(player: LibraryPlayer, stream: LibraryStream, rewind?: R
   return {
     audio: stream.playMethod !== 'DirectPlay' || player.switchAudioRequiresNewSession
       ? stream.audioIndex
+      : stream.decoderTracks ? audio?.tracks.find(track => track.id === selected)?.index
       : (audio ? audioIndex(audio.tracks, audioIndices(stream), audio.tracks.findIndex(track => track.id === selected))
         : stream.audioIndices.length === 1 ? stream.audioIndices[0] : undefined),
     subtitle: rewind ? rewind.persistent(subtitle) : subtitle,
@@ -529,6 +531,24 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     catch { if (mounted.current) setError('library:reportError'); }
     finally { if (mounted.current) setPhase('idle'); }
   }
+  // Renewing URLs and switching an unindexed companion both keep the original
+  // source session. A failed companion open gets one return to the last file.
+  function replaceDecoder(active: Attempt, stream: LibraryStream, resume: NonNullable<Attempt['resume']>,
+    options: StartOptions, fallback?: Attempt['resume']) {
+    const previous = active.player;
+    const replacement: Attempt = { controller: new AbortController(), recovery: active.recovery, reported: active.reported,
+      stream, videoLimits: active.videoLimits, resume, restoreFileOnFailure: fallback };
+    attempt.current = replacement;
+    active.controller.abort();
+    replacement.retiring = Promise.resolve().then(async () => {
+      if (!previous) return;
+      const remote = previous.nativeDisplay?.immersiveActive;
+      await previous.destroy();
+      if (remote) resume.clock = previous.state();
+    });
+    setImmersive(false);
+    return start({ ...options, position: live ? 0 : resume.clock.time, paused: resume.clock.paused }, true);
+  }
   async function start(options: StartOptions = {}, allowBusy = false): Promise<void> {
     const container = surface.current, frame = stage.current;
     if (!container || !frame || (!allowBusy && phase !== 'idle')) return;
@@ -647,18 +667,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           const clock = previous.state();
           // Keep the source session and its watch binding alive across decoder lifetimes.
           const resume = { clock, tracks: trackSelection(previous, stream, active.rewind), levels: previous.levels?.saved() };
-          const replacement: Attempt = { controller: new AbortController(), recovery: active.recovery, reported: active.reported,
-            stream: retainVideoQuality(next, previous.renditions?.selected()), videoLimits: active.videoLimits,
-            resume };
-          attempt.current = replacement;
-          active.controller.abort();
-          replacement.retiring = Promise.resolve().then(async () => {
-            const remote = previous.nativeDisplay?.immersiveActive;
-            await previous.destroy();
-            if (remote) resume.clock = previous.state();
-          });
-          setImmersive(false);
-          void start({ ...options, position: live ? 0 : clock.time, paused: clock.paused }, true);
+          void replaceDecoder(active, retainVideoQuality(next, previous.renditions?.selected()), resume, options);
         }, expire, async (next, deadline) => {
           const player = active.player;
           if (signal.aborted || attempt.current !== active || !player?.nativeDisplay?.immersiveActive ||
@@ -691,6 +700,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           packing: stream.spatialVideo?.packing ?? edition?.spatialVideo?.packing },
       } : undefined;
       active.opening = playback.open(container, frame, { ...active.stream, localRecovery: options.localRecovery, headsetMovie, protectedContent, title: movie.title, startTime: startPosition, startPaused: options.paused || !!restore,
+        ...stream.decoderTracks && { audioIndex: restore?.tracks.audio ?? options.audioStreamIndex },
         renewMatroskaWindows: stream.matroskaWindows?.expiresAtMs ? () => source.call('renewMatroskaWindows', stream.id) : undefined,
         groupTransport: group && groupTransport(group),
         hidePreviews: live || movie.spoilerHidden },
@@ -821,9 +831,16 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       signal.addEventListener('abort', () => window.clearInterval(timer), { once: true });
       await started;
       if (group && !signal.aborted) attachGroupPlayer(group, player, signal);
-      if (!signal.aborted) { sample(); if (!signal.aborted) setPhase('playing'); }
+      if (!signal.aborted) { active.restoreFileOnFailure = undefined; sample(); if (!signal.aborted) setPhase('playing'); }
     } catch (reason) {
       if (signal.aborted) return;
+      if (active.restoreFileOnFailure && active.stream && !active.retiring && attempt.current === active) {
+        const returning = replaceDecoder(active, active.stream, active.restoreFileOnFailure, { quality: active.quality });
+        const restored = attempt.current;
+        await returning;
+        if (restored === attempt.current && attempt.current?.player) setError('library:trackError');
+        return;
+      }
       // Some mobile browsers require another gesture after asynchronous server negotiation.
       if (reason instanceof DOMException && reason.name === 'NotAllowedError') {
         setError(live ? 'library:liveTapToPlay' : 'library:tapToPlay');
@@ -909,7 +926,17 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       return switchStream({ quality: currentQuality?.original ? active?.quality : currentQuality, audioStreamIndex: index });
     },
   } : undefined;
-  const audio = serverAudio ?? player?.audio;
+  const playingAudio = player?.audio;
+  const audio = serverAudio ?? (playingAudio && player?.changeAudioFile ? {
+    ...playingAudio,
+    async select(index: number) {
+      if (!active || active !== attempt.current || !stream || phase !== 'playing') return;
+      if (!player.changeAudioFile!(index)) return playingAudio.select(index);
+      const current = { clock: player.state(), tracks: trackSelection(player, stream, active.rewind), levels: player.levels?.saved() };
+      return replaceDecoder(active, stream, { ...current, tracks: { ...current.tracks, audio: index } },
+        { quality: active.quality }, current);
+    },
+  } : playingAudio);
   const sourceLabels = useMemo(() => stream && audioTrackLabels(stream.audioTracks,
     matchingVersion ? editionFor(movie) : undefined), [stream, movie, matchingVersion, t]);
   const audioLabels = new Map<number, TrackLabel>();

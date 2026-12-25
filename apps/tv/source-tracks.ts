@@ -3,7 +3,7 @@ import type { PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
 
 /** Source indices survive a stream change. Decoder IDs belong only to the current load. */
 export function sourceTracks(list: PlaybackTracks,
-  stream: Pick<SourcePreparedStream, 'audioIndices' | 'subtitleIndices' | 'externalSubtitles' | 'playMethod'>,
+  stream: Pick<SourcePreparedStream, 'audioIndices' | 'subtitleIndices' | 'externalSubtitles' | 'playMethod' | 'decoderTracks'>,
   external: ReadonlyMap<number, number>) {
   const attached = new Set(external.values());
   const sidecars = new Set(stream.externalSubtitles.map(entry => entry.index));
@@ -12,7 +12,7 @@ export function sourceTracks(list: PlaybackTracks,
     const byIndex = new Map<number, number>();
     for (const [ordinal, track] of available.entries()) {
       // HLS demuxer indices refer to its own segments, not to the edition.
-      const index = stream.playMethod === 'DirectPlay' && track.sourceIndex !== undefined && indices.includes(track.sourceIndex)
+      const index = stream.playMethod === 'DirectPlay' && track.sourceIndex !== undefined && (stream.decoderTracks || indices.includes(track.sourceIndex))
         ? track.sourceIndex : available.length === indices.length ? indices[ordinal] : undefined;
       if (index !== undefined) byIndex.set(index, track.id);
     }

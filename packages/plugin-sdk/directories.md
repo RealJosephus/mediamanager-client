@@ -17,3 +17,9 @@ The host reloads the directory and checks the chosen group before calling `selec
 Recheck access, object identity and the selected version before issuing a playback URL. Resolve the matching companions through this same account. Return the actual authorized audio track order and external subtitles in `SourcePreparedStream`. Use `readDanmakuSidecar` for authorized XML. Artwork and media requests must respect the source transport policy. Reauthorize expiring URLs with `refreshStream`. Clear private bindings on disposal.
 
 The UI receives labels, file properties, companion names and a short-lived navigation revision. It requests a listed folder or ancestor by position. The host revokes the listing on a profile lock, account change, disconnect or shutdown.
+
+## Files without a media index
+
+For an original video without a stream catalog, set `decoderTracks` to an object containing `audioFiles` in stable order. Each file has an authorized same-origin URL, title and format. The player reads the main stream table and opens each companion only on selection. A file with several streams expands to expose them individually.
+
+Leave `audioIndices` and `audioTracks` empty and omit `audioIndex` and `externalAudio`. The decoder determines the audio present in the original file. Provide external subtitle indices starting at 1073741824 in both `subtitleIndices` and `externalSubtitles`. Sidecars must stay on the original origin. On renewal keep the same files, names, formats, languages and order. The player retains its selection across the new URLs.

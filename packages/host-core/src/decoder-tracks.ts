@@ -1,0 +1,77 @@
+import type { SourceAudioTrack, SourceCompanionAudio, SourcePreparedStream } from '@mediamanager/plugin-sdk';
+
+// Keep indices stable when the next audio file has a different number of
+// tracks. Reserve the low range for the original demuxer's stream indices.
+const embeddedLimit = 0x1000000, stride = 0x10000;
+export const companionSubtitleBase = 0x40000000;
+const fileLimit = (companionSubtitleBase - embeddedLimit) / stride;
+
+export function validDecoderTracks(stream: SourcePreparedStream) {
+  if (stream.decoderTracks === undefined) return true;
+  if (stream.playMethod !== 'DirectPlay' || stream.isHls || stream.isLive || stream.protectedContent || stream.matroskaWindows
+    || stream.separateVideo || stream.serverAudioSelection || stream.externalAudio || stream.audioIndex !== undefined
+    || stream.audioIndices.length || stream.audioTracks.length) return false;
+  try {
+    const root = new URL(stream.url);
+    const sameOrigin = (address: string) => {
+      const url = new URL(address);
+      return (url.protocol === 'https:' || url.protocol === 'http:') && url.origin === root.origin &&
+        !url.username && !url.password && !url.hash;
+    };
+    const files = stream.decoderTracks.audioFiles;
+    const subtitles = new Set(stream.subtitleIndices);
+    return sameOrigin(stream.url) && !stream.fallbackUrl && Array.isArray(files) && files.length <= fileLimit &&
+      files.every(file => sameOrigin(file.url) && typeof file.title === 'string' && !!file.title.trim()
+        && ['mka', 'flac', 'dts'].includes(file.format)) &&
+      new Set(files.map(file => file.url)).size === files.length &&
+      subtitles.size === stream.subtitleIndices.length && subtitles.size === stream.externalSubtitles.length &&
+      stream.externalSubtitles.every(entry => sameOrigin(entry.url) && Number.isSafeInteger(entry.index)
+        && entry.index >= companionSubtitleBase && subtitles.delete(entry.index));
+  } catch { return false; }
+}
+
+export function sameDecoderFiles(previous: SourcePreparedStream, next: SourcePreparedStream) {
+  const before = previous.decoderTracks?.audioFiles, after = next.decoderTracks?.audioFiles;
+  if (!before || !after) return !before && !after;
+  return before.length === after.length && before.every((file, i) => file.title === after[i]?.title && file.format === after[i]?.format)
+    && previous.externalSubtitles.length === next.externalSubtitles.length &&
+    previous.externalSubtitles.every((entry, i) => {
+      const other = next.externalSubtitles[i];
+      return other && entry.index === other.index && entry.format === other.format && entry.language === other.language && entry.title === other.title;
+    });
+}
+
+export function audioFileIndex(file: number, ordinal: number) {
+  if (!Number.isInteger(file) || !Number.isInteger(ordinal) || file < 0 || file >= fileLimit || ordinal < 0 || ordinal >= stride)
+    throw new RangeError('Audio file or track is out of range');
+  return embeddedLimit + file * stride + ordinal;
+}
+
+export function audioFileAt(files: readonly SourceCompanionAudio[], index?: number) {
+  if (index === undefined || index < embeddedLimit) return;
+  const number = Math.floor((index - embeddedLimit) / stride);
+  const file = files[number];
+  if (!file || !Number.isSafeInteger(index)) throw Error('Audio file is unavailable');
+  return { file, number, ordinal: (index - embeddedLimit) % stride };
+}
+
+type Track = { title?: string | null; language?: string | null };
+export function decoderAudioRows(files: readonly SourceCompanionAudio[], main: readonly (Track & { index?: number })[],
+  loaded: (file: number) => readonly Track[] | undefined): SourceAudioTrack[] {
+  const rows: SourceAudioTrack[] = main.map(({ index, title, language }, i) => {
+    if (index !== undefined && (!Number.isSafeInteger(index) || index < 0 || index >= embeddedLimit)) throw Error('Invalid audio stream');
+    return { index: index ?? i, title: title ?? undefined, language: language ?? undefined };
+  });
+  if (new Set(rows.map(row => row.index)).size !== rows.length) throw Error('Duplicate audio stream');
+  files.forEach((file, number) => {
+    const tracks = loaded(number);
+    // A file choice is expanded only after a decoder has opened that file.
+    if (!tracks?.length) rows.push({ index: audioFileIndex(number, 0), title: file.title });
+    else tracks.forEach(({ title, language }, ordinal) => {
+      const suffix = title && title !== file.title ? title : tracks.length > 1 ? String(ordinal + 1) : undefined;
+      rows.push({ index: audioFileIndex(number, ordinal), title: suffix ? file.title + ' · ' + suffix : file.title,
+        language: language ?? undefined });
+    });
+  });
+  return rows;
+}

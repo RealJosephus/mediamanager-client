@@ -1,6 +1,7 @@
 import type { LevelController } from '@mediamanager/app-state/playback-levels';
 import type { TransportState } from '@mediamanager/app-state/player-controls';
 import { mediaFailureCode, serverStreamFallback } from '@mediamanager/app-state/video';
+import { audioFileAt, audioFileIndex, decoderAudioRows } from '@mediamanager/host-core/decoder-tracks';
 import { confirmHls } from './direct-stream';
 import { browserDecoderAvailable } from './playback-probe';
 import { adoptPreparedAudioContext, appleTouchBrowser, browserLevels } from './browser-levels';
@@ -112,6 +113,8 @@ export interface FilePlayback {
   statistics(): PlaybackStatistics;
   hasUnlistedAudioTracks?(): boolean;
   switchAudioRequiresNewSession?: boolean;
+  changeAudioFile?(index: number): boolean;
+  originalTracks?: readonly AudioTrack[];
   loadSubtitleFonts?(signal: AbortSignal): Promise<Uint8Array[]>;
   captions?: {
     tracks: { id: number; index?: number; label: string; language?: string; styled?: boolean; bitmap?: boolean; forced?: boolean }[];
@@ -311,6 +314,7 @@ export interface NetworkMovie {
   hidePreviews?: boolean;
   audioIndex?: number; audioIndices: readonly number[]; isHls?: boolean; playMethod?: 'DirectPlay' | 'DirectStream' | 'Transcode';
   externalAudio?: readonly SourceExternalAudioFile[];
+  decoderTracks?: import('@mediamanager/plugin-sdk').SourcePreparedStream['decoderTracks'];
   audioTracks?: readonly SourceAudioTrack[];
   externalSubtitles?: readonly { index: number; url: string; format: RemoteCaption['format']; title?: string; language?: string }[];
 }
@@ -332,6 +336,8 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
   const preferredAudio = !movie.isHls && ordinal >= 0 && movie.audioIndices.length > 1
     ? { ordinal, count: movie.audioIndices.length, decoderAvailable: !!movie.extension && browserDecoderAvailable() } : undefined;
   const files = movie.playMethod === 'DirectPlay' && !movie.protectedContent && !movie.isLive ? movie.externalAudio : undefined;
+  const companions = movie.playMethod === 'DirectPlay' && !movie.protectedContent && !movie.isLive ? movie.decoderTracks?.audioFiles : undefined;
+  const selectedFile = companions && audioFileAt(companions, movie.audioIndex);
   let cluster: Awaited<ReturnType<typeof openMatroskaWindows>>;
   if (!files?.length && movie.matroskaWindows && movie.extension === 'mkv' && movie.playMethod === 'DirectPlay' && !movie.contentType) {
     try {
@@ -366,13 +372,16 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
         ...files.map(({ format, tracks, url }) => ({ file: { directoryKey: '.', pathKey: String(tracks[0]!.index), input: url },
           ext: format, tracks })),
       ] : undefined,
-      startTime: movie.startTime, audioIndex: movie.isHls ? undefined : movie.audioIndex, isHls: movie.isHls, playMethod: movie.playMethod,
+      selectedFile, discoverTracks: !!movie.decoderTracks, startTime: movie.startTime,
+      audioIndex: movie.isHls || selectedFile || movie.audioIndex === -1 ? undefined : movie.audioIndex,
+      isHls: movie.isHls, playMethod: movie.playMethod,
       cluster: filtered, isLive: movie.isLive, groupTransport: movie.groupTransport, startPaused: movie.startPaused,
       native: !split && movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio,
         crossOrigin: 'anonymous', preferredAudio, groupTransport: movie.groupTransport, startPaused: movie.startPaused } : undefined,
     }, signal, message => {
       if (!opening || !movie.fallbackUrl && !filtered || message.startsWith('media-http-')) onError(message);
-    }, undefined, []);
+    }, selectedFile && { directoryKey: '.', pathKey: String(selectedFile.number),
+      input: selectedFile.file.url, extension: selectedFile.file.format }, []);
     opening = false;
     return playback;
   }
@@ -388,6 +397,30 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
     session = await open(movie.fallbackUrl ?? movie.url);
     if (movie.fallbackUrl) streamStripStats = serverStreamFallback();
     else if (movie.matroskaWindows?.expiresAtMs) streamStripStats = { deliveryMode: 'server', fallbackReason: 'Matroska decoder fallback' };
+  }
+  if (companions?.length) {
+    const active = session.audio;
+    const original = selectedFile ? session.originalTracks ?? [] : active?.tracks ?? [];
+    const rows = decoderAudioRows(companions, original, file => file === selectedFile?.number ? active?.tracks : undefined);
+    if (!original.length) rows.unshift({ index: -1, title: t('common:off') });
+    const current = new Map<number, number>();
+    active?.tracks.forEach((track, ordinal) => current.set(selectedFile ? audioFileIndex(selectedFile.number, ordinal)
+      : track.index ?? ordinal, track.id));
+    session.changeAudioFile = index => audioFileAt(companions, index)?.number !== selectedFile?.number;
+    session.audio = {
+      tracks: rows.map(track => ({ ...track, id: track.index })),
+      selected() {
+        const selected = active?.selected();
+        for (const [index, id] of current) if (id === selected) return index;
+        return -1;
+      },
+      async select(index) {
+        const id = current.get(index);
+        if (id === undefined || !active) throw Error('Audio file switch required');
+        await active.select(id);
+      },
+      delay: active?.delay,
+    };
   }
   const remoteCaptions: RemoteCaption[] = (movie.externalSubtitles ?? []).map((entry, position) => ({
     index: entry.index, url: entry.url, format: entry.format, language: entry.language,
@@ -418,6 +451,8 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
 
 interface MediaInput {
   software?: boolean;
+  selectedFile?: ReturnType<typeof audioFileAt>;
+  discoverTracks?: boolean;
   libraryAudio?: Parameters<typeof openHybridPlayback<EngineInput>>[0]['libraryAudio'];
   protectedContent?: boolean;
   groupTransport?: PresentationTransport;
@@ -432,7 +467,7 @@ interface MediaInput {
 }
 
 async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: MediaInput, owner: AbortSignal,
-  onError: (message: string) => void, companion: AssociatedAudioFile<File> | undefined, captions: readonly LocalCaption[]): Promise<FilePlayback> {
+  onError: (message: string) => void, companion: AssociatedAudioFile<File | string> | undefined, captions: readonly LocalCaption[]): Promise<FilePlayback> {
   // Interrupt a stalled probe, first frame or initial seek before libmedia
   // can report a format failure. Once playing, let the session owner sample
   // its last position and release the decoder through the normal stop path.
@@ -452,7 +487,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     (typeof MediaSource === 'function' || 'ManagedMediaSource' in window);
   // Seek the demuxer before attaching MSE. Starting at zero and immediately clearing both
   // SourceBuffers can stall a resumed MKV before the first frame at the requested position.
-  const startAtMs = (media.cluster || preferMediaSource && !media.libraryAudio) && media.startTime && media.startTime > 0
+  const startAtMs = (media.selectedFile || media.cluster || preferMediaSource && !media.libraryAudio) && media.startTime && media.startTime > 0
     ? BigInt(Math.round(media.startTime * 1000)) : undefined;
   const shaderSignal = shaderLifetime(surface, signal, media.protectedContent);
   const filterLife = new AbortController();
@@ -553,7 +588,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       signal.throwIfAborted();
       // Separate demuxers assign their own stream IDs to the same container track.
       const index = media.libraryAudio ? media.audioIndex : prepared?.audioIndex;
-      const initial = index !== undefined ? hybrid.tracks.find(track => track.index === index) : hybrid.tracks[0];
+      const initial = media.selectedFile ? hybrid.tracks[media.selectedFile.ordinal] :
+        index !== undefined ? hybrid.tracks.find(track => track.index === index) : hybrid.tracks[0];
       if (!initial) throw Error(t('player:audioUnavailable'));
       let selected = initial.id;
       await hybrid.play(selected);
@@ -576,6 +612,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         async select(id: number) { await hybrid.selectAudio(id); selected = id; }, delay: hybrid.setAudioDelay };
       const filterTarget = browserPlaybackFilters({ video, pcm: hybrid.getPcmOutput, lifetime: filterLife.signal });
       return { filterTarget, ...visualTargets(),
+        originalTracks: media.selectedFile && prepared ? playerAudioTracks(prepared.player).tracks : undefined,
         levels: browserLevels({ engine: hybrid, hasAudio: true, canChangeSpeed, signal: filterLife.signal }),
         chapters: hybrid.chapters, cuePreview: cuePreview(prepared?.player), destroy,
         replaceVideo(input, extension, commit) {
@@ -600,7 +637,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     const Engine = await loadPlaybackDecoder();
     signal.throwIfAborted();
     return playHybrid(Engine, companion ?? media.libraryAudio![0]!.file,
-      !media.libraryAudio && native ? undefined : await loadPlayer(Engine, () => true));
+      !media.libraryAudio && !media.selectedFile && native ? undefined : await loadPlayer(Engine, () => true));
   }
   const type = native?.contentType.split(';', 1)[0];
   const url = typeof input === 'string' ? input : URL.createObjectURL(type && input.type !== type ? input.slice(0, input.size, type) : input);
@@ -773,7 +810,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
             const fallback = failure === 'first-frame-timeout' ? t('player:firstFrameTimeout') : failure;
             return { pipeline: serverPipeline ?? t('player:softwareDecoder'), fallback, ...paths, width: stats.width, height: stats.height,
               frames: Number(stats.videoFrameRenderCount), dropped: stats.videoFrameDropCount };
-          }, audio: audio.tracks.length > 1 && audio.selected() !== -1 ? audioControls : undefined,
+          }, audio: audio.tracks.length > (media.discoverTracks ? 0 : 1) && audio.selected() !== -1 ? audioControls : undefined,
             captions: engineCaptions(player, host), play: () => player.play(), pause: () => player.pause(), setImmersive: presentation.setImmersive,
             seek: navigation.seek,
             state: () => ({ time: Number(player.currentTime) / 1000, duration: Number(player.getDuration()) / 1000, paused, ended, ...capabilities }) };
