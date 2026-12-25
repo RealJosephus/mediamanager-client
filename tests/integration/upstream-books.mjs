@@ -32,6 +32,15 @@ export async function verifyUpstreamBooks(t, { kind, version, root, serverId, pl
   const books = join(directory, 'Documents');
   await mkdir(books, { recursive: true });
   const spoken = await makeSpokenFixture(jellyfin ? books : join(directory, 'Spoken', 'Author'));
+  if (!jellyfin) {
+    const album = join(directory, 'Spoken', 'Glacier', 'Winter passes');
+    await mkdir(album, { recursive: true });
+    for (const index of [1, 2, 3]) {
+      execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-t', '720',
+        '-metadata', 'title=Winter pass ' + index, '-metadata', 'album=Winter passes', '-metadata', 'track=' + index,
+        '-metadata', 'artist=Glacier', '-metadata', 'album_artist=Glacier', '-c:a', 'flac', join(album, '0' + index + ' - Pass.flac')]);
+    }
+  }
   for (const [source, name] of fixtures) {
     const file = source === 'password-protected.pdf' ? new URL('../browser/fixtures/' + source, import.meta.url) : join(generated, source);
     await copyFile(file, join(books, name));
@@ -140,8 +149,12 @@ export async function verifyUpstreamBooks(t, { kind, version, root, serverId, pl
     const views = await (await admin('Users/' + reader.userId + '/Views')).json();
     t.diagnostic('Library types ' + JSON.stringify(views.Items.map(item => [item.Type, item.CollectionType])));
     const spoken = views.Items.find(view => view.CollectionType === 'audiobooks');
-    const page = await (await admin('Users/' + reader.userId + '/Items?Recursive=true&ParentId=' + spoken.Id +
-      '&Fields=ParentId,Chapters,Overview,CanDownload,ProviderIds')).json();
+    const page = await eventually('spoken album and loose audio indexing', async () => {
+      const page = await (await admin('Users/' + reader.userId + '/Items?Recursive=true&ParentId=' + spoken.Id +
+        '&Fields=ParentId,Chapters,Overview,CanDownload,ProviderIds')).json();
+      if (page.Items.filter(row => row.Type === 'Audio' && row.RunTimeTicks > 0).length === 4 &&
+        page.Items.some(row => row.Type === 'Audio' && row.AlbumId)) return page;
+    });
     t.diagnostic('Spoken hierarchy ' + JSON.stringify(page.Items.map(row => [row.Id, row.Name, row.Type, row.ParentId,
       row.AlbumId, row.Album, row.SupportsResume, row.PlayAccess])));
   }

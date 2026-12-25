@@ -261,7 +261,8 @@ test('spoken views round-trip the server tab names and queue only the signed-in 
     pager(path, query) {
       const items = path === 'AudioBooks/NextUp' ? next : path === 'Artists' ? [{ Id: '7', Name: 'A. Reader', Type: 'MusicArtist' }]
         : query.has('SearchTerm') ? [part, album, song] : query.get('ParentId') === album.Id ? [part, second]
-          : query.get('ParentId') === song.AlbumId ? [song] : query.get('IncludeItemTypes') === 'MusicAlbum' ? [album] : [part];
+          : query.get('ParentId') === song.AlbumId ? [song] : query.get('IncludeItemTypes') === 'MusicAlbum,Audio'
+            ? [album, part, second, { ...part, Id: '27', AlbumId: undefined, Name: 'A separate book' }] : [part];
       return Response.json({ Items: items, TotalRecordCount: items.length });
     },
   });
@@ -270,8 +271,9 @@ test('spoken views round-trip the server tab names and queue only the signed-in 
   assert.deepEqual(view.tabs, ['audiobooks', 'authors', 'genres', 'folders']);
   assert.equal(view.defaultLandingTab, 'authors');
   const page = (tab: typeof view.tabs[number]) => session.libraryPage!(revision, { viewId: '17', tab, offset: 0, limit: 30 });
-  assert.equal((await page('audiobooks')).entries[0]?.kind, 'album');
-  assert.equal(calls.at(-1)?.query.get('IncludeItemTypes'), 'MusicAlbum');
+  const titles = await page('audiobooks');
+  assert.deepEqual(titles.entries.map(item => [item.kind, item.id]), [['album', '20'], ['audiobook', '27']]);
+  assert.equal(calls.at(-1)?.query.get('IncludeItemTypes'), 'MusicAlbum,Audio');
   assert.equal((await page('authors')).entries[0]?.kind, 'artist');
   assert.equal(calls.at(-1)?.path, 'Artists');
   assert.equal(calls.at(-1)?.query.get('PersonTypes'), null);

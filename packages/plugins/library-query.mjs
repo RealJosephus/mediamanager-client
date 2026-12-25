@@ -1,5 +1,5 @@
 // @ts-check
-import { cardPage, checkedId, record } from './presentation-cards.mjs';
+import { cardPage, checkedId, record, validId } from './presentation-cards.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryRequest} Query */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryView} View */
@@ -71,7 +71,8 @@ export async function fetchLibrary({ variant, userId, views, hideMissing, hidePl
   const spoken = variant && view.kind === 'audiobooks';
   const group = named[spoken && tab === 'authors' ? 'artists' : tab];
   let types = tab === 'videos' && view.kind === 'movies' ? 'Movie' : itemTypes[tab] ?? contents[view.kind];
-  if (spoken && tab === 'audiobooks') types = 'MusicAlbum';
+  const spokenTitles = spoken && tab === 'audiobooks';
+  if (spokenTitles) types = 'MusicAlbum,Audio';
   if (!variant && view.kind === 'books' && (tab === 'favorites' || tab === 'suggestions')) types = 'Book,AudioBook';
   if (group) {
     path = group[0];
@@ -86,7 +87,7 @@ export async function fetchLibrary({ variant, userId, views, hideMissing, hidePl
     params.set('SortBy', 'Random');
     if (hidePlayed) params.set('IsPlayed', 'false');
   }
-  if (!group && (types.includes('AudioBook') || tab === 'folders' && (spoken || view.kind === 'books')))
+  if (!group && (spokenTitles || types.includes('AudioBook') || tab === 'folders' && (spoken || view.kind === 'books')))
     params.set('Fields', params.get('Fields') + ',Chapters');
   if (types) params.set('IncludeItemTypes', types);
   if ((tab === 'series' || tab === 'movies') && tab === view.kind) videoLibraryQuery(params, tab, sort, !!descending, variant);
@@ -128,11 +129,28 @@ export async function fetchLibrary({ variant, userId, views, hideMissing, hidePl
     } else if (letter === '#') params.set('NameLessThan', 'A');
     else params.set('NameStartsWith', letter);
   }
-  const page = cardPage(await get(path + '?' + params), start, limit, row => {
+  const read = async (/** @type {number} */ at, /** @type {number} */ count) => cardPage(await get(path + '?' + params), at, count, row => {
+    // Both releases also expose stand-alone M4Bs as Audio under ordinary
+    // folders. Only the server can say whether a track belongs to an album.
+    if (spokenTitles && row.Type === 'Audio' && validId(row.AlbumId)) return;
     if (!group && (view.kind === 'photos' || tab === 'photos' || tab === 'photo-albums') &&
         !['Photo', 'PhotoAlbum', 'Folder'].includes(row.Type)) return;
     return map(row, spoken && row.Type === 'Audio' ? 'audiobook' : group?.[1]);
   });
+  let page = await read(start, limit);
+  if (spokenTitles) {
+    const entries = [...page.entries];
+    // The paging token is a server row offset, including suppressed parts.
+    // Do not guess a displayed total from the number of chapters on disk.
+    while (page.next !== null && limit > entries.length && sort !== 'random') {
+      const count = limit - entries.length;
+      params.set('StartIndex', String(page.next));
+      params.set('Limit', String(count));
+      page = await read(page.next, count);
+      entries.push(...page.entries);
+    }
+    page = { entries, next: page.next, total: undefined };
+  }
   return { ...page, start, alphabet: alphabetical ? variant ? 'jump' : 'filter' : undefined,
     next: tab === 'suggestions' || sort === 'random' ? null : page.next };
 }

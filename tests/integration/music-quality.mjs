@@ -25,7 +25,7 @@ export async function makeSpokenFixture(directory) {
 }
 
 export async function verifySpoken(t, { catalog, file, observer, origin, kind, readState }) {
-  const list = async session => (await session.browseAudiobooks('', 0)).entries;
+  const list = async session => (await session.browseAudiobooks('', 0)).entries.filter(entry => kind !== 'emby' || entry.title === 'Tidal Reading');
   const [book] = await list(catalog);
   assert.ok(book?.isAudiobook, '12-minute M4B indexed as an audiobook');
   t.diagnostic(JSON.stringify({ kind, title: book.title, duration: book.duration, chapters: book.chapters, position: book.position }));
@@ -67,12 +67,35 @@ export async function verifySpoken(t, { catalog, file, observer, origin, kind, r
   assert.ok(view?.tabs.includes('audiobooks'), JSON.stringify(model.library.views.map(row => [row.kind, row.tabs])));
   const { entries } = await presentation.libraryPage(model.revision, { viewId: view.id, tab: 'audiobooks', offset: 0, limit: 48 });
   if (kind === 'emby') {
-    const album = entries.find(row => row.kind === 'album' && row.id === saved.albumId);
+    const loose = entries.find(row => row.id === saved.id);
+    assert.equal(loose?.kind, 'audiobook');
+    assert.equal(loose.position, 370);
+    assert.deepEqual(loose.chapters, saved.chapters);
+    const album = entries.find(row => row.kind === 'album' && row.title === 'Winter passes');
     assert.ok(album, JSON.stringify(entries.map(row => [row.id, row.kind, row.title])));
-    const tracks = await catalog.albumTracks(album.id);
-    assert.deepEqual(tracks.filter(track => track.continueHere).map(track => [track.id, track.position]), [[book.id, 370]]);
-    assert.deepEqual(tracks[0].chapters, saved.chapters);
+    const initial = await catalog.albumTracks(album.id);
+    assert.deepEqual(initial.map(track => track.trackNumber), [1, 2, 3]);
+    assert.ok(initial.every(track => track.isAudiobook && !track.continueHere && !entries.some(row => row.id === track.id)));
+    const second = initial[1], part = await catalog.prepareTrack(second.id, musicProfiles);
+    try {
+      const bytes = await fetch(part.url, { headers: { Range: 'bytes=0-31' }, signal: AbortSignal.timeout(20000) });
+      assert.equal(bytes.status, 206);
+      assert.equal(new Uint8Array(await bytes.arrayBuffer()).byteLength, 32);
+      await catalog.update(part.id, 'start', 0, false);
+      await catalog.update(part.id, 'progress', 367, false);
+    } finally { await catalog.update(part.id, 'stop', 370, true); }
+    let tracks = await catalog.albumTracks(album.id);
+    for (let i = 0; i < 24 && !tracks.some(track => track.continueHere && track.position === 370); i++) {
+      await delay(500);
+      tracks = await catalog.albumTracks(album.id);
+    }
+    assert.deepEqual(tracks.filter(track => track.continueHere).map(track => [track.id, track.position]), [[second.id, 370]]);
     assert.ok(!(await observer.albumTracks(album.id)).some(track => track.continueHere));
+    const single = await presentation.libraryPage(model.revision, { viewId: view.id, tab: 'audiobooks', offset: 0, limit: 1 });
+    assert.equal(single.entries.length, 1);
+    assert.ok(single.next !== null);
+    const following = await presentation.libraryPage(model.revision, { viewId: view.id, tab: 'audiobooks', offset: single.next, limit: 1 });
+    assert.deepEqual([...single.entries, ...following.entries].map(row => row.id), entries.map(row => row.id));
   } else {
     const card = entries.find(row => row.id === book.id);
     assert.equal(card?.kind, 'audiobook');
