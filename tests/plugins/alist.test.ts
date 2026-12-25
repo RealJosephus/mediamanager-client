@@ -119,6 +119,25 @@ test('standalone source reauthorizes paged direct files under the account root, 
   assert.deepEqual(await storage.listKeys(), []);
 });
 
+test('a failed connection revokes its new token without logging out a previously saved session', async () => {
+  for (const step of ['me', 'fs/list']) {
+    const { state, connect, storage } = fixture();
+    state.fail = step;
+    await assert.rejects(connect(), /^Error: forbidden$/);
+    assert.equal(state.loggedOut, true);
+    assert.deepEqual(await storage.listKeys(), []);
+  }
+  const { state, connect, restore, storage } = fixture();
+  await (await connect()).dispose!();
+  state.fail = 'fs/list';
+  await assert.rejects(restore(), /^Error: forbidden$/);
+  assert.equal(state.loggedOut, false);
+  assert.deepEqual(await storage.listKeys(), ['session']);
+  state.fail = '';
+  await (await restore()).signOut();
+  assert.equal(state.loggedOut, true);
+});
+
 test('restore rechecks identity, persists only started occurrences and clears a completed resume point', async () => {
   const { connect, restore, state, storage } = fixture();
   const session = await connect();

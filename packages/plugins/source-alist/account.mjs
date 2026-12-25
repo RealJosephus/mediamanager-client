@@ -120,15 +120,24 @@ export async function account(context, values) {
       ![0, 2].includes(user.role) || user.disabled !== false) throw Error('unauthorized');
     return { userId: String(user.id), username: user.username, base: absolute(user.base_path || '/') };
   }
-  const who = await identity(context.signal);
-  const same = other => who.userId === other.userId && who.base === other.base && who.username === other.username;
-  if (saved && !same(saved) || values && who.username !== values.username) throw Error('unauthorized');
   const page = (path, number, perPage, signal) => request('fs/list',
     { path: join(root, path), password, page: number, per_page: perPage, refresh: false }, signal);
-  const first = await page('/', 1, 1, context.signal);
-  if (!Number.isSafeInteger(first?.total) || first.total < 0) throw Error('response');
-  const serverId = await digest(context, origin);
-  if (values) await context.storage.set('session', JSON.stringify({ origin, ...who, root, folderPassword: password, token }));
+  async function verify() {
+    const who = await identity(context.signal);
+    const same = other => who.userId === other.userId && who.base === other.base && who.username === other.username;
+    if (saved && !same(saved) || values && who.username !== values.username) throw Error('unauthorized');
+    const first = await page('/', 1, 1, context.signal);
+    if (!Number.isSafeInteger(first?.total) || first.total < 0) throw Error('response');
+    const serverId = await digest(context, origin);
+    if (context.signal?.aborted) throw Error('closed');
+    if (values) await context.storage.set('session', JSON.stringify({ origin, ...who, root, folderPassword: password, token }));
+    return { who, same, serverId };
+  }
+  const { who, same, serverId } = await verify().catch(async error => {
+    // A failed restoration can leave an existing session usable on the server.
+    if (values) await request('auth/logout', undefined, AbortSignal.timeout(5000)).catch(() => {});
+    throw error;
+  });
 
   async function list(path, signal) {
     absolute(path);
