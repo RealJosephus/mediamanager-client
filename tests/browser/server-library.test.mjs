@@ -1219,6 +1219,14 @@ test('administrator API keys manage backups, viewer templates and plugin release
       });
       return res.writeHead(200, { 'Content-Type': 'image/png' }).end(profilePicture);
     }
+    if (url.pathname === '/Items/Counts') {
+      assert.equal(req.method, 'GET');
+      if (!url.searchParams.has('UserId')) return json(200, { MovieCount: 12345, EpisodeCount: 513 });
+      assert.equal(url.searchParams.get('UserId'), accountId);
+      assert.deepEqual([...url.searchParams.keys()], url.searchParams.has('IsFavorite') ? ['UserId', 'IsFavorite'] : ['UserId']);
+      if (url.searchParams.has('IsFavorite')) assert.equal(url.searchParams.get('IsFavorite'), 'true');
+      return json(200, { MovieCount: url.searchParams.has('IsFavorite') ? 42 : 201, EpisodeCount: 0 });
+    }
     switch (req.url) {
       case '/Packages': return json(200, [{ name: 'Fixture', guid: pluginId, versions: [{
         version: '1.0.0', checksum: 'a'.repeat(64), repositoryUrl: 'https://repository.example/index.json',
@@ -1294,12 +1302,6 @@ test('administrator API keys manage backups, viewer templates and plugin release
         return res.writeHead(204).end();
       }
       case '/Users': return json(200, [{ Name: 'Library viewer', Id: accountId }, ...createdViewers]);
-      case '/Items/Counts': {
-        assert.equal(req.method, 'GET');
-        if (!url.searchParams.has('UserId')) return json(200, { MovieCount: 12345, EpisodeCount: 513 });
-        assert.equal(url.searchParams.get('UserId'), accountId);
-        return json(200, { MovieCount: url.searchParams.get('IsFavorite') === 'true' ? 42 : 201, EpisodeCount: 0 });
-      }
       case '/Users/CopyDataOptions':
         return json(200, { DataOptions: [{ Id: 'userpolicy' }, { Id: 'userconfiguration' }, { Id: 'userdata' }] });
       case '/emby/Users/New': {
