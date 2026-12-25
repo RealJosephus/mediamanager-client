@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { filmClassification, verifyLibraryFilters } from './library-filters.mjs';
+import { verifyFallbackFonts } from './library-fonts.mjs';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
@@ -787,10 +788,16 @@ async function verifyDirectPlayback(t, { root, plugin, reader, file, writes, adm
   assert.ok(Math.abs(movie.duration - 600) < 1);
   const stream = await reader.prepare(id, 0, plugin.playbackTypes);
   assert.equal(stream.playMethod, 'DirectPlay');
+  if (kind === 'jellyfin') await t.test('viewer reads only enabled fonts for the current video', child =>
+    verifyFallbackFonts(child, { source: reader, stream, media, root: '/media',
+      read: async () => (await admin('System/Configuration/encoding')).json(),
+      write: value => admin('System/Configuration/encoding', 'POST', value) }));
+  else assert.equal(reader.subtitleFonts, undefined);
   await verifyRange(root, stream, file);
   await reader.update(stream.id, 'start', 0, false);
   await reader.update(stream.id, 'progress', 99, false);
   await reader.update(stream.id, 'stop', 135, true);
+  if (kind === 'jellyfin') assert.deepEqual(await reader.subtitleFonts(stream.id), []);
   try {
     await eventually('server-side resume', async () => (await reader.details(id)).position === 135);
   } catch (error) {

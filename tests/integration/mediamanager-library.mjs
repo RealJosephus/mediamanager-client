@@ -20,6 +20,7 @@ import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../.
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { filmClassification, verifyLibraryFilters } from './library-filters.mjs';
+import { verifyFallbackFonts } from './library-fonts.mjs';
 import { verifyFolderClassification, verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyVersions } from './video-versions.mjs';
 import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
@@ -505,12 +506,16 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.deepEqual(movie.chapters, [{ start: 0, title: 'Opening' }, { start: 30, title: 'Finale' }]);
     assert.deepEqual((await catalog.browse('', 0, true)).entries, []);
     const stream = await catalog.prepare(movie.id, 0, playbackTypes);
+    await t.test('subtitle fonts use the authorized directory and the active viewer session', child =>
+      verifyFallbackFonts(child, { source: catalog, stream, media, root: media, read: () => readConfiguration('/encoding'),
+        write: value => provision('/System/Configuration/encoding', value) }));
     const response = await fetch(stream.url, { headers: { Range: 'bytes=8-47' } });
     assert.equal(response.status, 206);
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), (await readFile(filename)).subarray(8, 48));
     await catalog.update(stream.id, 'start', 0, false);
     await catalog.update(stream.id, 'progress', 12.5, true);
     await catalog.update(stream.id, 'stop', 21.75, true);
+    assert.deepEqual(await catalog.subtitleFonts(stream.id), []);
     const saved = await catalog.details(movie.id);
     assert.equal(saved.position, 21.75);
     const continuing = await catalog.browse('', 0, true);

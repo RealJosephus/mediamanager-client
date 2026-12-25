@@ -941,6 +941,9 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   refreshStream?(sessionId: string): Promise<SourcePreparedStream>;
   /** Recheck this slot's approval and return the current ticket, renewing near expiry. */
   renewMatroskaWindows?(sessionId: string, initialEndpoint: string): Promise<SourceMatroskaWindows | undefined>;
+  /** Optional server fonts for the active subtitle renderer, in fallback order.
+   * URLs are temporary and scoped to the connected source. Size is in bytes. */
+  subtitleFonts?(sessionId: string): Promise<readonly { url: string; size: number }[]>;
   /** Read the approved stream base, set it for this profile, or withdraw consent with null. */
   matroskaProxyBase?(value?: string | null): Promise<string | null>;
   /** Enumerate all immediate children, starting at /. The host grants further

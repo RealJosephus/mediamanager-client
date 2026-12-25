@@ -37,3 +37,4 @@ def build_font(bold):
 collection = TTCollection()
 collection.fonts = [build_font(False), build_font(True)]
 collection.save(sys.argv[1])
+collection.fonts[0].save(sys.argv[1] + ".ttf")

@@ -1,4 +1,4 @@
-import { maxSubtitleFontBytes, readSubtitleFontFaces } from './subtitle-fonts.ts';
+import { maxSubtitleFontBytes, readSubtitleFontFaces, webFontBudget } from './subtitle-fonts.ts';
 
 export interface AssDialogueUpdate {
   generation: number;
@@ -39,7 +39,14 @@ export async function createAssOverlay(options: AssOverlayOptions) {
   for (const [index, attachment] of attachments.entries()) {
     const before = fonts.length;
     try {
-      const descriptors = readSubtitleFontFaces(attachment);
+      const compressed = webFontBudget(attachment);
+      if (compressed !== undefined) {
+        if (compressed > remaining) throw new RangeError('Compressed subtitle font exceeds the remaining budget');
+        remaining -= compressed;
+        fonts.push(Uint8Array.from(attachment));
+        continue;
+      }
+      const descriptors = readSubtitleFontFaces(attachment, remaining);
       for (const face of descriptors) {
         signal.throwIfAborted();
         const bytes = face.bytes;

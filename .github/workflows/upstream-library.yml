@@ -15,6 +15,8 @@ on:
       - 'tests/integration/server-admin.mjs'
       - 'tests/integration/collections.mjs'
       - 'tests/integration/library-filters.mjs'
+      - 'tests/integration/library-fonts.mjs'
+      - 'packages/libmedia-custom/src/subtitle-fonts.ts'
       - 'tests/integration/metadata.mjs'
       - 'tests/integration/account-copy.mjs'
       - 'tests/integration/video-versions.mjs'
@@ -108,7 +110,7 @@ jobs:
           node-version: 24.16.0
           package-manager-cache: false
       - run: |
-          bash tools/ci/install-ubuntu.sh --no-install-recommends ffmpeg libarchive-tools p7zip-full
+          bash tools/ci/install-ubuntu.sh --no-install-recommends ffmpeg libarchive-tools p7zip-full fonts-dejavu-core
       - name: Pin the most recently published Emby release for this run
         if: matrix.version == 'latest'
         id: pin

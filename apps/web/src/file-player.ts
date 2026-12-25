@@ -29,6 +29,7 @@ import { shaderLifetime, webShaderTarget, type ShaderTarget } from './video-shad
 import type { MaskFrameSource } from './video-mask-plan';
 import { prepareSubtitleFiles, readRemoteSubtitleFonts, readSubtitleFonts, withSubtitleOverlays, type RemoteCaption } from './subtitle-overlays';
 import type { AssDialogueUpdate } from '@mediamanager/libmedia-custom/ass-overlay';
+import { readFallbackSubtitleFonts, type SubtitleFontList } from '@mediamanager/libmedia-custom/subtitle-fonts';
 import type { SourceAudioTrack, SourceExternalAudioFile, SourceMatroskaWindows, SourceSpatialVideo, SourceStreamStripStats } from '@mediamanager/plugin-sdk';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
@@ -311,6 +312,7 @@ export interface NetworkMovie {
   fallbackUrl?: string; streamStripStats?: SourceStreamStripStats;
   matroskaWindows?: SourceMatroskaWindows;
   renewMatroskaWindows?: () => Promise<SourceMatroskaWindows | undefined>;
+  subtitleFonts?: SubtitleFontList;
   hidePreviews?: boolean;
   audioIndex?: number; audioIndices: readonly number[]; isHls?: boolean; playMethod?: 'DirectPlay' | 'DirectStream' | 'Transcode';
   externalAudio?: readonly SourceExternalAudioFile[];
@@ -427,6 +429,11 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
     index: entry.index, url: entry.url, format: entry.format, language: entry.language, vobSub: entry.vobSub,
     label: mediaTrackLabel({ title: entry.title, language: entry.language }, position + 1),
   }));
+  const list = movie.subtitleFonts;
+  if (list) {
+    const embedded = session.loadSubtitleFonts;
+    session.loadSubtitleFonts = async owner => readFallbackSubtitleFonts(await embedded?.(owner) ?? [], list, owner);
+  }
   const playback = await withSubtitleOverlays(session, surface, [], signal, onSubtitleError, remoteCaptions);
   const player = withOrderedSeeks({ ...playback, switchAudioRequiresNewSession: Boolean(cluster), statistics() {
     const observed = cluster?.stats();

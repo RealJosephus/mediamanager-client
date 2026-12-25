@@ -15,6 +15,8 @@ on:
       - 'packages/plugins/guide-labels.mjs'
       - 'tests/integration/collections.mjs'
       - 'tests/integration/library-filters.mjs'
+      - 'tests/integration/library-fonts.mjs'
+      - 'packages/libmedia-custom/src/subtitle-fonts.ts'
       - 'tests/integration/metadata.mjs'
       - 'tests/integration/account-copy.mjs'
       - 'tests/integration/video-versions.mjs'
@@ -102,7 +104,7 @@ jobs:
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       - run: pnpm --filter @mediamanager/app-state... install --frozen-lockfile
       - run: |
-          bash tools/ci/install-ubuntu.sh --no-install-recommends ffmpeg
+          bash tools/ci/install-ubuntu.sh --no-install-recommends ffmpeg fonts-dejavu-core
       - run: npm ci --bin-links=false --ignore-scripts && npm run build
         working-directory: .test-input/server
       - run: node --test tests/integration/mediamanager-library.mjs tests/integration/mediamanager-sync-play.mjs

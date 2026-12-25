@@ -2549,6 +2549,22 @@ export function createLibraryHub(
       return lease.pending;
     },
 
+    async subtitleFonts(id: string): Promise<readonly { url: string; size: number }[]> {
+      const binding = playbackSessions.get(id);
+      if (!binding?.sourceSessionId || binding.stopping || closed || disconnecting.has(binding.slotId)) return [];
+      const runtime = runtimes.get(binding.slotId), session = runtime?.session, address = runtime?.slot.address;
+      if (!address || !session?.subtitleFonts) return [];
+      const current = () => !closed && !binding.stopping && playbackSessions.get(id) === binding
+        && !disconnecting.has(binding.slotId) && runtimes.get(binding.slotId)?.session === session;
+      const descriptors = await withPersonalAccess(binding.slotId, 'online', async () => current()
+        ? session.subtitleFonts!(binding.sourceSessionId!) : []);
+      if (!current() || !Array.isArray(descriptors)) return [];
+      return descriptors.flatMap(entry => {
+        const url = scopedMediaLink(address, entry?.url);
+        return url && Number.isSafeInteger(entry.size) && entry.size > 0 ? [{ url, size: entry.size }] : [];
+      });
+    },
+
     async renewMatroskaWindows(id: string) {
       const binding = playbackSessions.get(id);
       if (!binding?.sourceSessionId || !binding.windowEndpoint || closed || binding.stopping || disconnecting.has(binding.slotId)) return;

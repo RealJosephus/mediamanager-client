@@ -703,6 +703,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       active.opening = playback.open(container, frame, { ...active.stream, localRecovery: options.localRecovery, headsetMovie, protectedContent, title: movie.title, startTime: startPosition, startPaused: options.paused || !!restore,
         ...stream.decoderTracks && { audioIndex: restore?.tracks.audio ?? options.audioStreamIndex },
         renewMatroskaWindows: stream.matroskaWindows?.expiresAtMs ? () => source.call('renewMatroskaWindows', stream.id) : undefined,
+        subtitleFonts: () => source.call('subtitleFonts', stream.id),
         groupTransport: group && groupTransport(group),
         hidePreviews: live || movie.spoilerHidden },
         signal, playbackFailed, () => { if (!signal.aborted) setError('library:trackError'); });

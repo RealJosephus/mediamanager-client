@@ -1,6 +1,58 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readRemoteSubtitleFonts, readSubtitleFontFaces } from '../../packages/libmedia-custom/src/subtitle-fonts.ts';
+import { readFallbackSubtitleFonts, readRemoteSubtitleFonts, readSubtitleFontFaces, webFontBudget } from '../../packages/libmedia-custom/src/subtitle-fonts.ts';
+
+test('fallback fonts respect attachment priority, exact lengths and the remaining budget', async t => {
+  const calls: [string, RequestInit][] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    calls.push([url, init]);
+    return new Response(url === 'short' ? 'a' : url === 'oversized' ? 'abc' : 'OK', { status: url === 'partial' ? 206 : 200 });
+  });
+  const embedded = Uint8Array.of(9, 8, 7);
+  const list = async () => ['short', 'oversized', 'partial', 'good', 'good', 'next', 'last']
+    .map(url => ({ url, size: 2 }));
+  const fonts = await readFallbackSubtitleFonts([embedded], list, t.signal, 13);
+  assert.deepEqual(fonts, [embedded, Uint8Array.of(79, 75), Uint8Array.of(79, 75)]);
+  assert.deepEqual(calls.map(([url]) => url), ['short', 'oversized', 'partial', 'good', 'next']);
+  for (const [, init] of calls) {
+    assert.deepEqual([init.credentials, init.redirect, init.referrerPolicy, init.cache], ['omit', 'error', 'no-referrer', 'no-store']);
+  }
+  assert.deepEqual(await readFallbackSubtitleFonts([embedded], async () => { throw Error('Disconnected'); }, t.signal), [embedded]);
+});
+
+test('changing subtitle tracks cancels both a pending list and a pending font body', async t => {
+  const first = new AbortController();
+  const listing = readFallbackSubtitleFonts([], () => new Promise(() => {}), first.signal);
+  first.abort();
+  await assert.rejects(listing, error => error === first.signal.reason);
+  const second = new AbortController();
+  const started = Promise.withResolvers<void>(), stopped = Promise.withResolvers<void>();
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    pull() { started.resolve(); }, cancel() { stopped.resolve(); },
+  })));
+  const reading = readFallbackSubtitleFonts([], async () => [{ url: 'font', size: 100 }], second.signal);
+  await started.promise;
+  second.abort();
+  await assert.rejects(reading, error => error === second.signal.reason);
+  await stopped.promise;
+});
+
+test('a compressed font consumes at least its reconstructed SFNT size', () => {
+  for (const tag of ['wOFF', 'wOF2']) {
+    const bytes = Buffer.alloc(180);
+    bytes.write(tag);
+    bytes.writeUInt32BE(bytes.length, 8);
+    bytes.writeUInt16BE(3, 12);
+    bytes.writeUInt32BE(500, 16);
+    bytes.writeUInt32BE(90, 20);
+    assert.equal(webFontBudget(bytes), 500);
+    bytes.writeUInt32BE(80, 16);
+    assert.equal(webFontBudget(bytes), 180);
+    assert.throws(() => webFontBudget(bytes.subarray(0, 60)), RangeError);
+    bytes.writeUInt16BE(2, 14);
+    assert.throws(() => webFontBudget(bytes), RangeError);
+  }
+});
 
 function attachment(attachmentOffset: number, attachmentLength: number) {
   return { mediaType: 'Attachment', metadata: { attachmentOffset, attachmentLength } };

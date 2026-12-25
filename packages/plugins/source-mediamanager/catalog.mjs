@@ -1,5 +1,6 @@
 // @ts-check
 import { libraryBooks } from '../library-books.mjs';
+import { libraryFonts } from '../library-fonts.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
 import { accountProfile } from '../media-browser-profile.mjs';
@@ -642,6 +643,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     devicePlayback: login.User.Policy?.EnableMediaPlayback === false ? undefined :
       devicePlayback(request, typeof login.ServerId === 'string' ? login.ServerId : '', String(login.User.Id), deviceId),
     syncPlay,
+    subtitleFonts: libraryFonts(request, root, id => playback?.id === id ? token : undefined),
     serverId: typeof login.ServerId === 'string' ? login.ServerId : '',
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
@@ -1097,6 +1099,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     nextUp: offset => client.nextUp(offset),
     details: client.details,
     videoExtras: client.videoExtras,
+    subtitleFonts: client.subtitleFonts,
     setFavorite: client.setFavorite,
     approveDeviceSignIn: client.approveDeviceSignIn,
     ingestCrossSourceWatchEvents: client.ingestCrossSourceWatchEvents,

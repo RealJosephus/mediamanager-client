@@ -2256,13 +2256,17 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
     '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-t', '10',
     '-c:v', 'libvpx', '-c:a', 'libopus', '-threads', '1', '-g', '8', videoFile]);
   const videoBytes = await readFile(videoFile);
+  const fallbackBytes = await readFile((process.env.TTC_FIXTURE ?? '.test-input/caption.ttc') + '.ttf');
+  const fontRequests = () => requests.map(entry => entry.url.pathname)
+    .filter(path => path.includes('FallbackFont') || path.endsWith('/Configuration/encoding'));
+  const fontPath = '/media/FallbackFont/Fonts/Caption%20Fixture.ttf';
   const srtBody = '1\n00:00:00,000 --> 00:00:10,000\nExternal SRT line\n';
   const assBody = [
     '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 128', 'PlayResY: 72', '',
     '[V4+ Styles]', 'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    'Style: Default,DejaVu Sans,28,&H0000FF00,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1', '',
+    'Style: Default,Caption Fixture,28,&H0000FF00,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1', '',
     '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-    'Dialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,,Styled ASS',
+    'Dialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,,AAAA',
   ].join('\n');
 
   const user = 'a'.repeat(32), token = 'b'.repeat(32), itemId = '8'.repeat(32);
@@ -2288,6 +2292,10 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
       await allowStop.promise;
     }
     const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (url.pathname === fontPath && url.searchParams.get('ApiKey') === token) {
+      res.writeHead(200, { 'Content-Type': 'font/ttf', 'Content-Length': fallbackBytes.length }).end(fallbackBytes);
+      return;
+    }
     if (url.pathname === '/media/Videos/' + itemId + '/stream' && url.searchParams.get('ApiKey') === token) {
       const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
       const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || videoBytes.length - 1), videoBytes.length - 1);
@@ -2324,6 +2332,12 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
       return;
     }
     if (!req.headers.authorization?.includes('Token="' + token + '"')) { json(401, {}); return; }
+    if (url.pathname === '/media/System/Configuration/encoding') return json(200, { EnableFallbackFont: true });
+    if (url.pathname === '/media/FallbackFont/Fonts') return json(200, [
+      { Name: '../Outside.otf', Size: 1 }, { Name: 'bad.woff2', Size: 20 * 1024 * 1024 },
+      { Name: 'Caption Fixture.ttf', Size: fallbackBytes.length }, { Name: 'Caption Fixture.ttf', Size: fallbackBytes.length },
+      { Name: 'Not a font.png', Size: 28 },
+    ]);
     if (url.pathname === '/media/Users/' + user + '/Items') {
       json(200, { Items: [{ Id: itemId, Type: 'Movie', Name: 'Captioned Film', ProductionYear: 2026 }], TotalRecordCount: 1, StartIndex: 0 });
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + itemId) {
@@ -2386,6 +2400,7 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
   await page.waitForFunction(() => Array.from(document.querySelector('.surface video')?.textTracks ?? [])
     .some(track => track.mode === 'showing' && Array.from(track.activeCues ?? []).some(cue => cue.text === 'External SRT line')));
   assert.deepEqual(subtitleFetches, ['srt']);
+  assert.deepEqual(fontRequests(), []);
 
   await chooseTrack(subtitles, /Team South · Restored translation/);
   let greenPixels = 0;
@@ -2400,6 +2415,10 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
   }
   assert.ok(greenPixels >= 20, 'External ASS subtitle should render visible green glyphs over the black video');
   assert.deepEqual(subtitleFetches, ['srt', 'ass']);
+  assert.deepEqual(fontRequests(), ['/media/System/Configuration/encoding', '/media/FallbackFont/Fonts', fontPath]);
+  const activeFaces = () => page.evaluate(() => [...document.fonts].filter(font => font.family.includes('Caption'))
+    .map(font => [font.status, font.weight]));
+  assert.deepEqual(await activeFaces(), [['loaded', '400']]);
 
   await page.locator('.surface video').evaluate(video => { video.pause(); video.currentTime = 1; });
   const next = page.waitForRequest(request => request.url().includes('/Subtitles/6/') &&
@@ -2416,6 +2435,8 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
   assert.equal((await received).status(), 206);
   assert.deepEqual(rangeHeaders, ['bytes=0-1048575', 'bytes=1048576-' + (graphics.length - 1)]);
   assert.deepEqual(subtitleFetches, ['srt', 'ass', 'pgs']);
+  assert.deepEqual(await activeFaces(), []);
+  assert.equal(fontRequests().length, 3);
   await chooseTrack(subtitles, 'Off');
   await page.locator('.bitmap-subtitles').waitFor({ state: 'detached' });
   await closePanel(page);

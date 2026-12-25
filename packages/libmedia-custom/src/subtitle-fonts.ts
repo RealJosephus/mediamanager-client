@@ -1,4 +1,4 @@
-import { boundedBody, discardMedia, fetchMediaResponse, matchesMediaVersion, mediaVersion, originalMediaBytes, parseContentRange, type MediaVersion } from './media-range.ts';
+import { awaitMedia, boundedBody, discardMedia, fetchMediaResponse, matchesMediaVersion, mediaVersion, originalMediaBytes, parseContentRange, type MediaVersion } from './media-range.ts';
 
 export interface SubtitleFontFace {
   names: string[];
@@ -55,6 +55,56 @@ function checksum(bytes: Uint8Array) {
 }
 
 export const maxSubtitleFontBytes = 64 * 1024 * 1024;
+
+/** FreeType handles compressed web fonts directly. Charge the reconstructed
+ * SFNT size as well as bounding the actual bytes handed to the renderer. */
+export function webFontBudget(bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  const format = view.getUint32(0);
+  if (format !== 0x774f4646 && format !== 0x774f4632) return;
+  const woff2 = format === 0x774f4632;
+  const header = woff2 ? 48 : 44;
+  if (bytes.length <= header || view.getUint32(8) !== bytes.length || view.getUint16(14) !== 0)
+    throw new RangeError('Invalid compressed font header');
+  const tables = view.getUint16(12), size = view.getUint32(16);
+  if (!tables || size < 12 + tables * 16 || (woff2
+    ? !view.getUint32(20) || view.getUint32(20) > bytes.length - header - tables
+    : bytes.length < header + tables * 20)) throw new RangeError('Invalid compressed font size');
+  return Math.max(bytes.length, size);
+}
+
+export type SubtitleFontList = () => Promise<readonly { url: string; size: number }[]>;
+
+/** Embedded faces retain their order and first claim on the byte budget.
+ * A failed or delayed optional resource must not disable the subtitle track. */
+export async function readFallbackSubtitleFonts(embedded: readonly Uint8Array[], list: SubtitleFontList,
+  owner: AbortSignal, maxBytes = maxSubtitleFontBytes) {
+  const fonts = [...embedded];
+  let remaining = embedded.reduce((budget, bytes) => budget - bytes.length, maxBytes);
+  owner.throwIfAborted();
+  if (remaining <= 0) return fonts;
+  const signal = AbortSignal.any([owner, AbortSignal.timeout(10000)]);
+  const seen = new Set<string>();
+  try {
+    const descriptors = await awaitMedia(list(), signal);
+    for (const { url, size } of descriptors) {
+      signal.throwIfAborted();
+      if (!Number.isSafeInteger(size) || size <= 0 || size > remaining || seen.has(url)) continue;
+      seen.add(url);
+      remaining -= size;
+      try {
+        const response = await fetchMediaResponse(fetch, url, {
+          signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
+        });
+        if (response.status !== 200 || response.redirected) { discardMedia(response); continue; }
+        const bytes = await boundedBody(response, size, undefined, signal);
+        if (bytes.length === size) fonts.push(bytes);
+      } catch { signal.throwIfAborted(); }
+    }
+  } catch { owner.throwIfAborted(); }
+  owner.throwIfAborted();
+  return fonts;
+}
 
 function faceByteSize(tables: Table[]): number {
   const entries = tables.filter(table => table.tag !== 0x44534947);

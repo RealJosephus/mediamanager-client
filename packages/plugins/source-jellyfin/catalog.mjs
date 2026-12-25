@@ -1,5 +1,6 @@
 // @ts-check
 import { libraryBooks } from '../library-books.mjs';
+import { libraryFonts } from '../library-fonts.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
 import { accountProfile } from '../media-browser-profile.mjs';
@@ -620,6 +621,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     devicePlayback: login.User.Policy?.EnableMediaPlayback === false ? undefined :
       devicePlayback(request, serverId, userId, deviceId),
     syncPlay,
+    subtitleFonts: libraryFonts(request, root, id => playback?.id === id ? token : undefined),
     serverId,
     userId,
     bookReader,
@@ -1037,6 +1039,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     nextUp: offset => client.nextUp(offset),
     details: client.details,
     videoExtras: client.videoExtras,
+    subtitleFonts: client.subtitleFonts,
     setFavorite: client.setFavorite,
     readDanmakuSidecar: danmuProbe ? client.readDanmakuSidecar : undefined,
     approveDeviceSignIn: client.approveDeviceSignIn,

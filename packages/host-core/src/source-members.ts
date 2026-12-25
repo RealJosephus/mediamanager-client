@@ -16,6 +16,7 @@ export const sourceMembers = {
   editHome: 'method', updatePresentation: 'method', refreshItem: 'method', setPlayed: 'method', hideFromResume: 'method',
   approveDeviceSignIn: 'method', browseMovies: 'method', browseSeries: 'method', browseTrending: 'method', catalogDetails: 'method', seriesSeasons: 'method',
   seasonEpisodes: 'method', nextUp: 'method', details: 'method', videoExtras: 'method', prepare: 'method', selectQuality: 'method', refreshStream: 'method', renewMatroskaWindows: 'method',
+  subtitleFonts: 'method',
   matroskaProxyBase: 'method',
   listDirectory: 'method', selectVfsVideo: 'method',
   browseArtists: 'method', browseAlbums: 'method', browseTracks: 'method', browseAudiobooks: 'method', albumTracks: 'method',
