@@ -739,7 +739,11 @@ export async function verifyAccountOperations(session, address, connect, kind) {
   const visible = await view(accountPage.value);
   assert.ok(Number(visible.values['counts:MovieCount']) > 0);
   assert.equal(visible.values['counts:EpisodeCount'], '0');
-  if (kind !== 'emby') {
+  if (kind === 'emby') {
+    assert.ok(!Object.hasOwn(stats.values, 'counts:ItemCount'));
+    assert.ok(!Object.hasOwn(visible.values, 'counts:ItemCount'));
+    assert.ok(!Object.hasOwn(visible.values, 'favorites:MovieCount'));
+  } else {
     assert.equal(visible.values['favorites:MovieCount'], '0');
     assert.ok(Number(stats.values['counts:EpisodeCount']) > 0);
   }

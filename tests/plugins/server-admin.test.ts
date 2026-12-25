@@ -1990,6 +1990,23 @@ test('library statistics resolve the selected account on each read and preserve 
   await assert.rejects(session.loadAdminState('counts'), /response/);
 });
 
+test('Emby shows real category counts without claiming an empty library or an unsupported favorite count', async () => {
+  const reads: string[] = [];
+  const session = embyAdmin(async path => {
+    if (path === 'Users/' + id) return Response.json({ Id: id, ServerId: 'server', Policy: { IsAdministrator: true } });
+    if (path === 'Users') return Response.json([{ Id: id, Name: 'Owner' }]);
+    reads.push(path);
+    return Response.json({ ItemCount: 0, EpisodeCount: 10, SongCount: 11, GameCount: 4, GameSystemCount: 2 });
+  }, id, 'server', 'en-US', address + '/emby/');
+  const summary = await session.loadAdminState('counts');
+  const account = await session.loadAdminState(summary.pages![0]!.value);
+  assert.ok(validateUiSchema(account.schema).valid);
+  assert.deepEqual(account.values, { 'counts:EpisodeCount': '10', 'counts:SongCount': '11',
+    'counts:GameCount': '4', 'counts:GameSystemCount': '2' });
+  assert.deepEqual(summary.values, account.values);
+  assert.deepEqual(reads, ['Items/Counts', 'Items/Counts?UserId=' + id]);
+});
+
 test('system controls recheck elevation and identity, skip refresh after a stop and page the activity feed', async () => {
   const info = { Id: 'one', ServerName: 'Media', CanSelfRestart: true, HasPendingRestart: true, ProgramDataPath: '/config' };
   let allowed = true, status = 200;

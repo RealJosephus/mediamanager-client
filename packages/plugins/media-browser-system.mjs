@@ -14,6 +14,7 @@ const countLabels = new Map([
   ['ArtistCount', 'Artists'], ['AlbumCount', 'Albums'], ['SongCount', 'Songs'], ['MusicVideoCount', 'Music videos'],
   ['BoxSetCount', 'Collections'], ['BookCount', 'Books'], ['AudioBookCount', 'Audiobooks'],
   ['ProgramCount', 'TV programs'], ['TrailerCount', 'Trailers'],
+  ['GameCount', 'Games'], ['GameSystemCount', 'Game systems'],
 ]);
 const driveLabels = new Map([
   ['Fixed', 'Fixed drive'], ['Network', 'Network drive'], ['Ram', 'RAM disk'], ['CDRom', 'Optical drive'],
@@ -45,8 +46,8 @@ export function systemPage(page) {
 
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{ storageInfo?: boolean, favoriteCounts?: boolean }} [options] */
-export function systemAdmin(tr, request, { storageInfo = true, favoriteCounts = true } = {}) {
+ * @param {{ storageInfo?: boolean, categoryCountsOnly?: boolean }} [options] */
+export function systemAdmin(tr, request, { storageInfo = true, categoryCountsOnly = false } = {}) {
   async function info() {
     const data = await (await request('System/Info')).json();
     if (typeof data?.Id !== 'string' || !data.Id || typeof data.ServerName !== 'string') throw Error('response');
@@ -107,7 +108,7 @@ export function systemAdmin(tr, request, { storageInfo = true, favoriteCounts = 
       /** @type {Record<string, string>} */
       const values = {};
       for (const [key, label] of countLabels) {
-        if (!Object.hasOwn(data, key)) continue;
+        if (!Object.hasOwn(data, key) || key === 'ItemCount' && categoryCountsOnly) continue;
         const count = data[key];
         if (!Number.isSafeInteger(count) || count < 0) throw Error('response');
         const field = id + ':' + key;
@@ -118,7 +119,7 @@ export function systemAdmin(tr, request, { storageInfo = true, favoriteCounts = 
       const title = line([account?.name, favorites ? tr('Favorites') : tr('Library statistics')]);
       return { section: { id, title, fields }, values };
     }
-    const groups = await Promise.all(account && favoriteCounts ? [read(false), read(true)] : [read(false)]);
+    const groups = await Promise.all(account && !categoryCountsOnly ? [read(false), read(true)] : [read(false)]);
     const pages = account ? undefined : Array.from(accounts, ([key, entry]) => ({ value: 'counts:' + key, label: entry.name }));
     return { schema: { version: 1, sections: groups.map(group => group.section) },
       values: Object.assign({}, ...groups.map(group => group.values)), pages, editableFields: [], baselineSnapshot: { page } };

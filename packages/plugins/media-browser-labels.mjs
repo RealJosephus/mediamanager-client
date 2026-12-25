@@ -11,6 +11,7 @@ import libraryLabels from './media-browser-library-labels.mjs';
 /** @type {Record<string, readonly string[]>} */
 export default {
   ...libraryLabels,
+  "Game systems": ["Game systems", "游戏平台", "遊戲平台", "遊戲平台", "ゲーム機", "게임 시스템", "Spielsysteme", "Plateformes de jeu", "Sistemas de juego", "منصات الألعاب", "מערכות משחק"],
   "Songs": ["Songs", "歌曲", "歌曲", "歌曲", "曲", "곡", "Titel", "Morceaux", "Canciones", "الأغاني", "שירים"],
   "Favorites": ["Favourites", "收藏", "收藏", "收藏", "お気に入り", "즐겨찾기", "Favoriten", "Favoris", "Favoritos", "المفضّلة", "מועדפים"],
   "Total items": ["Total items", "条目总数", "項目總數", "項目總數", "総アイテム数", "전체 항목 수", "Einträge insgesamt", "Nombre total d’éléments", "Total de elementos", "إجمالي العناصر", "סך כל הפריטים"],
