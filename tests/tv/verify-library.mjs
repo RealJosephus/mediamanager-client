@@ -187,5 +187,16 @@ if (sqlite) {
     const cache = database.prepare("SELECT instance_slot_id FROM plugin_storage WHERE storage_key LIKE 'response-comment-%'").all();
     assert.deepEqual(cache.map(r => r.instance_slot_id).sort(), [saved.slot_id, 'local'].sort());
   } finally { database.close(); }
-} else assert.equal(requests.filter(r => r.path === 'comments.xml' && !r.status).length, 1, 'Explicit XML is fetched only on demand');
+} else {
+  assert.equal(requests.filter(r => r.path === 'comments.xml' && !r.status).length, 1, 'Explicit XML is fetched only on demand');
+  const directory = requests.filter(r => r.path.startsWith('directory/'));
+  assert.equal(directory.filter(r => r.path === 'directory/api/auth/login/hash').length, 1);
+  assert.ok(directory.every(r => !r.status && (!r.code || r.code === 200)));
+  const reads = directory.filter(r => r.method === 'GET' && r.from === 0);
+  assert.deepEqual([...new Set(reads.map(r => r.index))].sort(), [0, 1, 2]);
+  assert.equal(reads[0].index, 0, 'Open the main file before requesting any companions');
+  assert.ok(directory.slice(directory.lastIndexOf(reads.at(-1)) + 1).some(r => r.path === 'directory/api/fs/list'));
+  assert.ok(requests.slice(requests.indexOf(directory[0])).every(r => !r.path.startsWith(start)),
+    'A directory playback must never write to the other media server');
+}
 console.log('Verified paused rendition switches, ordered album playback, audiobook resume and chapter seeks, live segment reads and tuner release, and DVR creation and cancellation.');

@@ -6,10 +6,12 @@ import { appendFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readerFixture } from './reader/fixture.mjs';
+import { directoryFixture } from './directory-fixture.mjs';
 
 const [moviePath, output, media] = process.argv.slice(2);
 assert.ok(moviePath && output && media);
 const video = await readFile(moviePath);
+const directory = directoryFixture(video, await readFile(join(media, 'companion.flac')));
 const commentsXml = await readFile(new URL('./comments.xml', import.meta.url));
 await mkdir(output, { recursive: true });
 const log = join(output, 'requests.jsonl');
@@ -78,6 +80,7 @@ const server = createServer(async (req, res) => {
   for await (const part of req) parts.push(part);
   const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
   const record = (data = {}) => appendFileSync(log, JSON.stringify({ path, method: req.method, ...data }) + '\n');
+  if (path.startsWith('directory/')) return directory(req, res, path.slice('directory/'.length), body, record);
   const json = (status, data) => {
     if (status >= 400) record({ status });
     return res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));

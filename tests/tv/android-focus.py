@@ -991,6 +991,62 @@ def test_books():
     wait_focus("Network television")
 
 
+def test_directory_source():
+    open_saved_library()
+    select_button("Sources")
+    select_button("AList", scroll=True)
+    select_button("Sign in to AList", scroll=True)
+    wait_focus("Back")
+    remote("DPAD_DOWN")
+    for label, credential in [("Server URL", sys.argv[2] + "/directory"), ("Username", "viewer"), ("Password", "tv-files")]:
+        wait_focus(label)
+        adb("shell", "input", "text", credential)
+        if label != "Password":
+            wait_input(label, credential)
+        remote("ENTER")
+    for label in ["One-time code", "Starting folder", "Folder password"]:
+        wait_focus(label)
+        remote("ENTER")
+    wait_button("Server files")
+    select_button("Server files")
+    wait_focus("Café")
+    remote("DPAD_CENTER")
+    wait_focus(r"Sea #2\.mkv")
+    remote("DPAD_CENTER")
+    wait_focus("Play")
+    remote("DPAD_CENTER")
+    wait_focus("Pause")
+    wait_pixel("directory-play", (0, 255, 0))
+    remote("MEDIA_PAUSE")
+    wait_focus("Play")
+    select_button("Audio and subtitles")
+    wait_focus("Close")
+    for track in [r".*Sea #2\.fr\.flac.*", r".*Sea #2\.es\.srt.*"]:
+        select_button(track, activate=False, scroll=True)
+        remote("DPAD_CENTER")
+        finish = time.monotonic() + 15
+        while time.monotonic() < finish:
+            if any(re.fullmatch(track, control_label(node)) and node.get("checked") == "true" for node in window()):
+                break
+        else:
+            raise AssertionError(f"Companion was not selected: {track}")
+    remote("BACK")
+    wait_focus("Audio and subtitles")
+    remote("BACK")
+    wait_focus(r"Play|Resume playback · .*")
+    remote("BACK")
+    wait_focus(r"Sea #2\.mkv")
+    remote("BACK")
+    wait_focus("Café")
+    remote("BACK")
+    wait_button("Server files")
+    reopen_library()
+    select_button("Server files")
+    wait_focus("Café")
+    remote("DPAD_CENTER")
+    wait_focus(r"Sea #2\.mkv")
+
+
 def save_window(case):
     (out / f"{case}-screen.png").write_bytes(adb("exec-out", "screencap", "-p"))
     snapshot = out / "window.xml"
@@ -1001,7 +1057,7 @@ def save_window(case):
 try:
     # Authenticate once through the remote. Each remaining case cold-launches the release app.
     suite = unittest.TestSuite()
-    for check in (test_network_library, test_cached_media, test_music, test_live_guide, test_books):
+    for check in (test_network_library, test_cached_media, test_music, test_live_guide, test_books, test_directory_source):
         suite.addTest(unittest.FunctionTestCase(check, tearDown=partial(save_window, check.__name__)))
     if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
         sys.exit(1)

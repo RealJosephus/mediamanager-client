@@ -3,6 +3,7 @@ set -euo pipefail
 out=$1
 mkdir -p "$out"
 python3 tests/browser/book-fixtures.py "$out/books" --long-chapter
+ffmpeg -v error -y -i "$2" -map 0:a:1 -map_metadata -1 -map_chapters -1 -c:a flac "$out/companion.flac"
 # Retain the source timeline and the selected commentary audio. Mark only the
 # second scene so a paused seek can distinguish this rendition from DirectPlay.
 ffmpeg -v error -y -i "$2" -map 0:v:0 -map 0:a:1 -map_chapters -1 \

@@ -15,6 +15,7 @@ import { commentPort } from '../../apps/tv/danmaku-port.ts';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { ClientMediaStore } from '../../packages/sqlite-engine/src/index.ts';
 import { bilibiliEndpoints, bvid, key } from '../plugins/bilibili-endpoints.ts';
+import { directoryFixture } from './directory-fixture.mjs';
 
 // The executable embeds DanmakuVM.h from the production TV module. No source interpreter fallback.
 const [, , executable, imageDirectory] = process.argv;
@@ -69,6 +70,7 @@ let portraitPresent = false;
 const originalTriggers = '[{"Type":"IntervalTrigger","IntervalTicks":9223372036854775807,"MaxRuntimeTicks":-9223372036854775808}]';
 let triggers = originalTriggers;
 const binary = Uint8Array.from({ length: 192 * 1024 + 19 }, (_, i) => i % 251);
+const directory = directoryFixture(binary, binary);
 let address, pollMode = 'waiting', stallStarted, stallClosed, negotiation;
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, address), route = url.pathname.replace(/^\/base\/(?:emby\/)?/, '');
@@ -77,6 +79,9 @@ const server = createServer(async (req, res) => {
   const body = Buffer.concat(pieces);
   const json = (value, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
   calls.push({ path: url.pathname, method: req.method, headers: req.headers, body });
+  if (route.startsWith('directory/')) {
+    return directory(req, res, route.slice('directory/'.length), body.length ? JSON.parse(body) : undefined, () => {});
+  }
   const login = { User: { Id: user, Name: 'Viewer', Policy: { SyncPlayAccess: 'JoinGroups' } }, AccessToken: 'viewer-token', ServerId: 'server' };
   if (route === 'Sessions') {
     assert.equal(url.searchParams.get('controllableByUserId'), user);
@@ -254,6 +259,37 @@ try {
   const owner = sandbox(), hub = createLibraryHub(owner.plugins, '1', { mediaStore: store });
   const input = (pluginId, values = {}) => ({ pluginId, deviceId: 'tv', values: { address, username: 'Alice', ...values } });
   const manager = await hub.connectSlot(input('source-mediamanager'));
+  {
+    const pluginId = 'source-alist';
+    const credentials = input(pluginId, { address: address + 'directory/', username: 'viewer', password: 'tv-files' });
+    await assert.rejects(hub.connectSlot(credentials), /forbidden/);
+    await hub.setPluginEnabled(pluginId, true);
+    const { slotId, capabilities } = await hub.connectSlot(credentials);
+    assert.ok(capabilities.includes('vfs'));
+    const top = await hub.browseFiles(slotId);
+    assert.deepEqual(top.entries.map(item => item.name), ['Café']);
+    const folder = await hub.browseFiles(slotId, { revision: top.revision, directory: 0 });
+    assert.deepEqual(folder.trail, ['/', 'Café']);
+    assert.deepEqual(folder.entries[0].companions, {
+      audio: ['Sea #2.fr.flac'], subtitles: ['Sea #2.es.srt'], comments: ['Sea #2.xml'], artwork: [],
+    });
+    const detail = await hub.openFileVideo(slotId, folder.revision, 0);
+    assert.equal(detail.title, 'Sea #2');
+    const comments = await hub.readDanmakuSidecar(slotId, detail.danmakuSidecars[0].id);
+    assert.match(comments, />Tide</);
+    const play = await hub.prepare(detail.id, 0, [], true, { slotId, mediaSourceId: detail.versionId, supportsExternalAudio: true });
+    assert.equal(decodeURIComponent(new URL(play.url).pathname), '/base/directory/d/Viewer #1/Café/Sea #2.mkv');
+    assert.equal(new URL(play.decoderTracks.audioFiles[0].url).searchParams.get('sign'), 'file_1:0');
+    assert.equal(play.externalSubtitles[0].language, 'es');
+    await hub.update(play.id, 'start', 0, false);
+    await hub.update(play.id, 'stop', 21.75, true);
+    assert.equal((await hub.openFileVideo(slotId, folder.revision, 0)).position, 21.75);
+    await hub.closeFiles(slotId);
+    await assert.rejects(hub.openFileVideo(slotId, folder.revision, 0), /configuration-changed/);
+    await hub.removeSlot(slotId);
+    assert.equal(calls.at(-1).path, '/base/directory/api/auth/logout');
+    assert.deepEqual(await store.scopedPluginStorage(pluginId, slotId).listKeys(), []);
+  }
   const jelly = await hub.connectSlot(input('source-jellyfin', { danmuProbe: true }));
   assert.deepEqual((await hub.listSyncGroups(manager.slotId)).groups.map(g => g.name), ['Sunday']);
   assert.equal(hub.realtimeSlots().find(s => s.slotId === jelly.slotId).syncMessageTypes.length > 0, true);
