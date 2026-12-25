@@ -342,6 +342,21 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.ok(validateUiSchema(index.schema).valid);
     assert.ok(index.pages.some(entry => entry.value === 'users'));
     assert.ok(index.pages.some(entry => entry.value === 'tasks'));
+    if (kind === 'jellyfin') await child.test('edit the original grouping candidates exposed by the home settings API', async () => {
+      const initial = await account.presentation({ television: false });
+      const { groupingOptions } = await account.homeEditor(initial.revision);
+      const path = 'Users/' + account.userId;
+      const groups = await (await admin(path + '/GroupingOptions')).json();
+      assert.deepEqual(groupingOptions, groups.map(row => ({ id: row.Id, name: row.Name, grouped: false })));
+      const selected = ['Movies', 'Series'].map(name => groupingOptions.find(row => row.name === name).id);
+      const changed = await account.updatePresentation(initial.revision, { groupedViews: selected });
+      const readGroups = async () => (await (await admin(path)).json()).Configuration.GroupedFolders;
+      assert.deepEqual((await readGroups()).sort(), [...selected].sort());
+      const reopened = await account.homeEditor(changed.revision);
+      assert.deepEqual(reopened.groupingOptions.filter(row => row.grouped).map(row => row.id).sort(), [...selected].sort());
+      await account.updatePresentation(changed.revision, { groupedViews: [] });
+      assert.deepEqual(await readGroups(), []);
+    });
     await child.test('the metadata editor supplies item-specific choices and the original movie values', async scenario => {
       const read = async path => (await admin(path)).json();
       const detail = await read('Users/' + account.userId + '/Items/' + indexed.Id);

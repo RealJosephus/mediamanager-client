@@ -115,7 +115,7 @@
   "exclude": "排除的媒體庫",
   "excludeFromHome": "從首頁排除",
   "hidden": "隱藏媒體庫",
-  "grouped": "合併顯示媒體庫",
+  "grouped": "按媒體類型合併顯示媒體庫",
   "landing": "起始頁面",
   "parent": "媒體庫",
   "parentId": "項目 ID",

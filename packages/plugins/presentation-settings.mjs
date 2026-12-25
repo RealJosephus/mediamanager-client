@@ -53,7 +53,7 @@ const accountKeys = { autoplayNext: 'EnableNextEpisodeAutoPlay', hidePlayedInLat
 const displayKeys = { logoAsTitle: 'enableLogoAsTitle', useEpisodeImages: 'useEpisodeImagesInNextUpAndResume', hideSpoilers: 'hideEpisodeSpoilerInfo',
   enableFocusPreviews: 'enableHomescreenFocusPreviews', skipBackSeconds: 'skipBackLength', skipForwardSeconds: 'skipForwardLength',
   seriesDisplay: 'seriesDisplay', guideChannelStyle: 'guideChannelStyle', guideOrder: 'livetv-channelorder', showGuideChannelNumber: 'showChannelNumberInGuide' };
-const lists = { orderedViews: 'OrderedViews', hiddenViews: 'MyMediaExcludes', excludedViews: 'LatestItemsExcludes', groupedViews: 'GroupedFolders' };
+const lists = { orderedViews: 'OrderedViews', hiddenViews: 'MyMediaExcludes', excludedViews: 'LatestItemsExcludes' };
 
 /** @param {Row} item @param {boolean} variant */
 function writeId(item, variant) {
@@ -95,8 +95,7 @@ export function changes({ variant, config, settings, patch, sources, views }) {
   for (const [name, field] of Object.entries(lists)) {
     const ids = patch[/** @type {keyof typeof lists} */ (name)];
     if (!ids) continue;
-    const available = sources.filter(item => views.some(view => view.id === item.Id &&
-      (name === 'hiddenViews' ? view.canHide : name === 'groupedViews' ? view.canGroup : true)));
+    const available = sources.filter(item => views.some(view => view.id === item.Id && (name !== 'hiddenViews' || view.canHide)));
     if (!Array.isArray(ids) || new Set(ids).size !== ids.length) throw new Error('request');
     const chosen = ids.map(id => {
       const item = available.find(item => item.Id === id);

@@ -135,7 +135,6 @@ export function libraryView(row, config, prefs, variant, root, admin = false) {
     excludeFromHome: included(row, config.LatestItemsExcludes),
     canSetLanding: variant || kind !== 'music-videos', canFilterHdr: variant,
     canHide: variant || row.Type === 'Channel' || ['collections', 'playlists'].includes(kind),
-    canGroup: !variant && ['movies', 'series', 'mixed'].includes(kind), grouped: included(row, config.GroupedFolders),
     canRefresh: admin && kind !== 'live-tv' && (!variant || kind !== 'collections'),
     canScan: admin && kind !== 'live-tv' && (!variant || !['collections', 'playlists'].includes(kind)),
     hidden: included(row, config.MyMediaExcludes) };

@@ -3776,7 +3776,7 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('button', { name: 'Choose files' }).waitFor();
 }
 
-async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = false, editor } = {}) {
+async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibraries = false, emby = false, editor } = {}) {
   const player = await listen(t, await createPlayerServer());
   const [user, library, series, episode, season] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
   const viewId = emby ? '7' : library;
@@ -3791,7 +3791,8 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
   const person = { Id: '8'.repeat(32), Name: 'Avery Day', Type: 'Person' };
   const studio = { Id: 'b'.repeat(32), Name: 'North Studios', Type: 'Studio' };
   const mutations = [], searches = [], titlePages = [];
-  let holdViews, configuration = {};
+  const groups = [{ Id: 'c'.repeat(32), Name: 'Drama East' }, { Id: 'd'.repeat(32), Name: 'Drama West' }];
+  let holdViews, configuration = splitLibraries ? { GroupedFolders: [] } : {}, accountVersion = 1;
   let favorite = false, played = false;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -3806,7 +3807,11 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
     if (path === '/System/Info/Public') return res.end(JSON.stringify({ ProductName: 'MediaManager' }));
     const Policy = editor ? { IsAdministrator: editor.allowed } : undefined;
     if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava', Policy }, ServerId: 'tv', AccessToken: 'login' });
-    if (path === '/Users/' + user) return json({ Id: user, Configuration: configuration, Policy });
+    if (path === '/Users/' + user) {
+      res.setHeader('ETag', '"account-' + accountVersion + '"');
+      return json({ Id: user, Configuration: configuration, Policy });
+    }
+    if (!emby && path === '/Users/' + user + '/GroupingOptions') return json(groups);
     if (editor?.shelf && path === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Book') {
       const offset = Number(url.searchParams.get('StartIndex'));
       editor.shelf.push([url.searchParams.get('SearchTerm'), offset]);
@@ -3914,15 +3919,19 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
       return res.writeHead(204).end();
     }
     if (saveConfiguration && req.method === 'POST' && path === '/Users/' + user + '/Configuration') {
+      if (!emby && req.headers['if-match'] !== '"account-' + accountVersion + '"') return res.writeHead(412).end();
       let body = '';
       for await (const chunk of req) body += chunk;
       const patch = JSON.parse(body);
       const status = await saveConfiguration(patch);
-      if (status === 204) configuration = patch;
+      if (status === 204) { configuration = patch; accountVersion++; }
       return res.writeHead(status).end();
     }
     if (path === (emby ? '/Users/' + user + '/Views' : '/UserViews')) {
       if (holdViews) await holdViews.promise;
+      if (!emby && configuration.GroupedFolders && configuration.GroupedFolders.length < 2) {
+        return json({ Items: groups.map(row => ({ ...row, CollectionType: 'tvshows' })) });
+      }
       return json({ Items: [{ Id: viewId, Guid: library, Name: 'Drama', CollectionType: 'tvshows' }] });
     }
     if (path === '/DisplayPreferences/usersettings') return json({ CustomPrefs: { homesection0: 'smalllibrarytiles', homesection1: 'latestmedia' } });
@@ -4009,7 +4018,7 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, emby = fals
     await page.locator('.alphabet-grid').getByRole('button', { name: letter, exact: true }).click();
   }
   return { page, button, mutations, searches, titlePages, browseByLetter, film, user, episode,
-    changeConfiguration(value) { configuration = value; }, delayViews() {
+    changeConfiguration(value) { configuration = value; accountVersion++; }, delayViews() {
     holdViews = Promise.withResolvers();
     return holdViews;
   } };
@@ -4661,6 +4670,40 @@ test('home settings and app settings share live device switches without a server
   await application();
   assert.equal(await spotlight.getAttribute('aria-checked'), 'true');
   assert.equal(await blur.getAttribute('aria-checked'), 'true');
+});
+
+test('home settings can merge and split two underlying libraries while a combined view is active', async t => {
+  const writes = [];
+  const { page, button } = await openSearchCatalog(t, { splitLibraries: true, saveConfiguration(value) {
+    writes.push(value.GroupedFolders);
+    return 204;
+  } });
+  await button('Customize home').click();
+  const dialog = page.locator('.home-settings');
+  await dialog.getByRole('button', { name: 'My media', exact: true }).click();
+  const group = dialog.getByRole('group', { name: 'Group libraries by media type' });
+  const east = group.getByRole('switch', { name: 'Drama East' });
+  const west = group.getByRole('switch', { name: 'Drama West' });
+  const save = dialog.locator('footer button');
+  await dialog.locator('.home-library-summary').getByText('Drama East', { exact: true }).waitFor();
+  assert.equal(await dialog.locator('.home-library-row').count(), 2);
+  await east.click();
+  await east.click();
+  assert.ok(await save.isDisabled());
+  await east.press('Space');
+  await west.click();
+  await save.click();
+  await dialog.getByText('Saved', { exact: true }).waitFor();
+  await dialog.locator('.home-library-summary').getByText('Drama', { exact: true }).waitFor();
+  assert.equal(await dialog.locator('.home-library-row').count(), 1);
+  assert.equal(await east.getAttribute('aria-checked'), 'true');
+  assert.equal(await west.getAttribute('aria-checked'), 'true');
+  await west.click();
+  await save.click();
+  await dialog.locator('.home-library-summary').getByText('Drama East', { exact: true }).waitFor();
+  assert.equal(await dialog.locator('.home-library-row').count(), 2);
+  assert.equal(await west.getAttribute('aria-checked'), 'false');
+  assert.deepEqual(writes, [['c'.repeat(32), 'd'.repeat(32)], ['c'.repeat(32)]]);
 });
 
 test('home settings reveal conflicts without overwriting newer preferences', async t => {
@@ -6506,6 +6549,8 @@ test('restores a filtered home, browses the selected library and renews an expir
     if (path === '/Items/' + '8'.repeat(32) + '/Ancestors') return json(200, [{ Id: '5'.repeat(32) }, { Id: hidden }]);
     if (path === '/Items/' + movie + '/Ancestors') return json(200, [{ Id: library }]);
     if (path === '/UserViews') return json(200, { Items: views });
+    if (path === '/Users/' + user + '/GroupingOptions') return json(200,
+      views.filter(view => view.CollectionType === 'movies' || view.CollectionType === 'tvshows'));
     if (path === '/DisplayPreferences/usersettings') {
       if (req.method === 'POST') {
         const parts = [];

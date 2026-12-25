@@ -14,7 +14,8 @@ const defaults = [{ Id: b, Name: 'B', CollectionType: 'movies' }, { Id: a, Name:
   { Id: song, Name: 'Sound', CollectionType: 'music' }, { Id: set, Name: 'Sets', CollectionType: 'boxsets' }];
 
 async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof emby, initial: {
-  views?: Row[]; prefs?: Row; config?: Row; policy?: Row; version?: string; sections?: Row[];
+  views?: Row[]; groups?: Row[]; prefs?: Row; config?: Row; policy?: Row; version?: string; sections?: Row[];
+  configurationWrite?(headers: Headers): Response | void;
   collectionWrite?(): Promise<Response>;
   membershipWrite?(method: string, query: URLSearchParams): void;
   playlistWrite?(path: string, body: Row, headers: Headers): Response | void;
@@ -45,10 +46,16 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
           if (path.startsWith('Collections/')) initial.membershipWrite?.(method, query);
           if (path === 'DisplayPreferences/usersettings') Object.assign(prefs, body.CustomPrefs);
           if (path === 'usersettings/' + user + '/Partial') Object.assign(prefs, body);
-          if (path === 'Users/' + user + '/Configuration') Object.assign(config, body);
+          if (path === 'Users/' + user + '/Configuration') {
+            const rejected = initial.configurationWrite?.(new Headers(init?.headers));
+            if (rejected) return rejected;
+            Object.assign(config, body);
+          }
           return new Response(null, { status: 204 });
         }
-        if (path === 'Users/' + user) return Response.json({ Id: user, Configuration: config, Policy: initial.policy });
+        if (path === 'Users/' + user) return Response.json({ Id: user, Configuration: config, Policy: initial.policy },
+          { headers: { ETag: '"account-12"' } });
+        if (path === 'Users/' + user + '/GroupingOptions') return Response.json(initial.groups ?? defaults.slice(0, 2));
         if (path === 'System/Info/Public') return Response.json({ Version: initial.version ?? (connect === emby ? '4.9.5.0' : '10.11.0') });
         if (path === 'UserViews' || path === 'Users/' + user + '/Views') return Response.json({ Items: views });
         if (path === 'DisplayPreferences/usersettings') return Response.json({ Id: 'display', CustomPrefs: prefs, Client: 'emby' });
@@ -60,6 +67,59 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
       } });
   return { session, calls, prefs, config };
 }
+
+test('home settings can split merged views using the original libraries without losing inaccessible selections', async () => {
+  for (const connect of [mediaManager, jellyfin]) {
+    const groups = [{ Id: a, Name: 'Family movies', PrivatePath: 'server-only' }, { Id: b, Name: 'Cinema' }];
+    const writes: (string | null)[] = [];
+    const { session, config, calls } = await fixture(connect, {
+      groups, views: [{ Id: show, Name: 'Movies', CollectionType: 'movies' }], config: { GroupedFolders: [a, b, song] },
+      configurationWrite(headers) { writes.push(headers.get('if-match')); },
+    });
+    const { revision } = await session.presentation!({ television: false });
+    await assert.rejects(session.updatePresentation!(revision, { groupedViews: [] }), /configuration-changed/);
+    assert.ok(!calls.some(call => call.path.endsWith('/GroupingOptions')));
+    const editor = await session.homeEditor!(revision);
+    assert.deepEqual(editor.views.map(view => view.id), [show]);
+    assert.deepEqual(editor.groupingOptions, [
+      { id: a, name: 'Family movies', grouped: true }, { id: b, name: 'Cinema', grouped: true },
+    ]);
+    await assert.rejects(session.updatePresentation!(revision, { groupedViews: [show] }), /forbidden/);
+    await assert.rejects(session.updatePresentation!(revision, { groupedViews: [b, b] }), /request/);
+    groups[0]!.Name = 'New name';
+    await assert.rejects(session.updatePresentation!(revision, { groupedViews: [b] }), /configuration-changed/);
+    groups[0]!.Name = 'Family movies';
+    config.GroupedFolders = [a, song];
+    await assert.rejects(session.updatePresentation!(revision, { groupedViews: [b] }), /configuration-changed/);
+    config.GroupedFolders = [a, b, song];
+    const next = await session.updatePresentation!(revision, { groupedViews: [b], excludedViews: [show] });
+    assert.deepEqual(config.GroupedFolders, [b, song]);
+    assert.deepEqual(config.LatestItemsExcludes, [show, b]);
+    assert.equal(config.ProfilePin, 'private-value');
+    assert.deepEqual(writes, [connect === mediaManager ? '"account-12"' : null]);
+    const restored = await session.homeEditor!(next.revision);
+    assert.deepEqual(restored.groupingOptions?.map(row => row.grouped), [false, true]);
+    groups.pop();
+    await assert.rejects(session.updatePresentation!(next.revision, { groupedViews: [] }), /configuration-changed/);
+    assert.equal(writes.length, 1);
+  }
+});
+
+test('grouping refuses stale native writes, duplicate server IDs and unsupported sources', async () => {
+  const { session, config } = await fixture(mediaManager, { configurationWrite: () => new Response(null, { status: 412 }) });
+  const { revision } = await session.presentation!({ television: true });
+  await session.homeEditor!(revision);
+  await assert.rejects(session.updatePresentation!(revision, { groupedViews: [a, b] }), /configuration-changed/);
+  assert.equal(config.GroupedFolders, undefined);
+  const duplicate = await fixture(jellyfin, { groups: [{ Id: 'a'.repeat(32), Name: 'A' }, { Id: 'A'.repeat(32), Name: 'B' }] });
+  const model = await duplicate.session.presentation!({ television: false });
+  await assert.rejects(duplicate.session.homeEditor!(model.revision), /response/);
+  const other = await fixture(emby);
+  const account = await other.session.presentation!({ television: false });
+  assert.equal((await other.session.homeEditor!(account.revision)).groupingOptions, undefined);
+  await assert.rejects(other.session.updatePresentation!(account.revision, { groupedViews: [] }), /unsupported/);
+  assert.ok(!other.calls.some(call => call.path.endsWith('/GroupingOptions') || call.path.endsWith('/Configuration')));
+});
 
 test('only the Emby source asks for the standalone Next Up feed on each library page', async () => {
   for (const connect of [jellyfin, mediaManager, emby]) {

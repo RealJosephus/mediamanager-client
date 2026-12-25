@@ -524,7 +524,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     return { url: url.href, headers: { authorization: authorizationHeader(deviceId, version) + ', Token="' + token + '"' } };
   }
   const videos = videoLibrary({ request, deviceStorage: deviceStorage, userId: String(login.User.Id), root, providerIds: extractProviderIds,
-      variant: false, native: true, token: () => token, loginPolicy: policy, selfPolicy,
+    variant: false, native: true, token: () => token, loginPolicy: policy, selfPolicy, reviewConfiguration: configurationEditor(request),
     isId: id => guid.test(id), isSourceId: validSourceId, chapters: movieChapters, spatial: videoMetadata,
     segments: readMediaSegments, preview: readTrickplay });
   return {

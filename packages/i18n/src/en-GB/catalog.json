@@ -115,7 +115,7 @@
   "exclude": "Excluded libraries",
   "excludeFromHome": "Exclude from home",
   "hidden": "Hide library",
-  "grouped": "Group library",
+  "grouped": "Group libraries by media type",
   "landing": "Start on",
   "parent": "Library",
   "parentId": "Item ID",

@@ -68,11 +68,9 @@ export interface SourceLibraryView {
   canSetLanding?: boolean;
   canFilterHdr?: boolean;
   canHide?: boolean;
-  canGroup?: boolean;
   canRefresh?: boolean;
   canScan?: boolean;
   hidden?: boolean;
-  grouped?: boolean;
 }
 export interface SourceLibraryViewConfig {
   views: readonly SourceLibraryView[];
@@ -127,6 +125,8 @@ export interface SourceHomeEditor {
   blocks: readonly SourceHomeBlock[];
   choices: readonly SourceHomeChoice[];
   views: readonly SourceLibraryView[];
+  /** Original libraries remain selectable even when several share a single visible view. */
+  groupingOptions?: readonly { id: string; name: string; grouped: boolean }[];
   readOnly: boolean;
   resetsWhenEmpty: boolean;
 }

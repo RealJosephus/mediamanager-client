@@ -15,7 +15,8 @@ export function fixedReorder(blocks: readonly SourceHomeBlock[], index: number, 
   });
 }
 
-export function viewChanges(initial: readonly SourceLibraryView[], views: readonly SourceLibraryView[]): SourcePresentationPatch {
+export function viewChanges(initial: readonly SourceLibraryView[], views: readonly SourceLibraryView[],
+  initialGroups: SourceHomeEditor['groupingOptions'] = [], groups = initialGroups): SourcePresentationPatch {
   const patch: SourcePresentationPatch = {};
   if (views.some((view, i) => view.id !== initial[i]?.id)) patch.orderedViews = views.map(v => v.id);
   const old = new Map(initial.map(v => [v.id, v]));
@@ -25,7 +26,9 @@ export function viewChanges(initial: readonly SourceLibraryView[], views: readon
   }
   if (Object.keys(landing).length) patch.landing = landing;
   if (views.some(v => !!v.hidden !== !!old.get(v.id)?.hidden)) patch.hiddenViews = views.filter(v => v.canHide && v.hidden).map(v => v.id);
-  if (views.some(v => !!v.grouped !== !!old.get(v.id)?.grouped)) patch.groupedViews = views.filter(v => v.canGroup && v.grouped).map(v => v.id);
+  if (groups.some((group, i) => group.grouped !== initialGroups[i]?.grouped)) {
+    patch.groupedViews = groups.filter(group => group.grouped).map(group => group.id);
+  }
   if (views.some(v => v.excludeFromHome !== old.get(v.id)?.excludeFromHome)) patch.excludedViews = views.filter(v => v.excludeFromHome).map(v => v.id);
   return patch;
 }
@@ -119,13 +122,18 @@ export function useHomeDraft(panel: HomeSettingsPanel, editor: SourceHomeEditor,
   const fixed = account.model.home.format === 'fixed';
   const [blocks, replace] = useState(editor.blocks), [block, configure] = useState<SourceHomeBlock>();
   const [views, update] = useState(editor.views), [settings, patch] = useState<Partial<SourceDisplaySettings>>({});
+  const [groups, setGroups] = useState(editor.groupingOptions ?? []);
   const { changed, save } = controller;
   function display(next: Partial<SourceDisplaySettings>) {
     const diff = displayChanges(account.model.settings, { ...settings, ...next });
     patch(diff); changed(Object.keys(diff).length > 0);
   }
   function changeViews(next: readonly SourceLibraryView[]) {
-    update(next); changed(Object.keys(viewChanges(editor.views, next)).length > 0);
+    update(next); changed(Object.keys(viewChanges(editor.views, next, editor.groupingOptions, groups)).length > 0);
+  }
+  function changeGroup(id: string, grouped: boolean) {
+    const next = groups.map(group => group.id === id ? { ...group, grouped } : group);
+    setGroups(next); changed(Object.keys(viewChanges(editor.views, views, editor.groupingOptions, next)).length > 0);
   }
   function changeBlocks(next: readonly SourceHomeBlock[]) {
     replace(next); changed(next.some((row, i) => row.value !== editor.blocks[i]?.value));
@@ -138,9 +146,9 @@ export function useHomeDraft(panel: HomeSettingsPanel, editor: SourceHomeEditor,
   function submit() {
     if (!controller.canSubmit) return;
     void save(panel === 'sections' ? { action: 'replace', values: blocks.map(row => row.value) }
-      : panel === 'display' ? { settings } : viewChanges(editor.views, views));
+      : panel === 'display' ? { settings } : viewChanges(editor.views, views, editor.groupingOptions, groups));
   }
-  return { fixed, blocks, block, views, values: { ...account.model.settings, ...settings }, display, configure, reorder, submit,
+  return { fixed, blocks, block, views, groups, changeGroup, values: { ...account.model.settings, ...settings }, display, configure, reorder, submit,
     changeView(next: SourceLibraryView) { changeViews(views.map(view => view.id === next.id ? next : view)); },
     chooseSection(id: string, value: SourceHomeBlock['value']) {
       changeBlocks(blocks.map(row => row.id === id ? { ...row, value } : row));

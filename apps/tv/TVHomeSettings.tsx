@@ -77,14 +77,14 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
   editor: SourceHomeEditor; controller: Editor; panel: HomeSettingsPanel; ask(value: Confirmation): void;
 }) {
   const t = useMessages();
-  const { fixed, blocks, block, views, values, display, configure, reorder, submit, changeView, chooseSection, editBlock, cancelBlock }
+  const { fixed, blocks, block, views, groups, changeGroup, values, display, configure, reorder, submit, changeView, chooseSection, editBlock, cancelBlock }
     = useHomeDraft(panel, editor, account, controller);
   const { saving, save } = controller;
   if (block) return <BlockEditor editor={editor} block={block} change={editBlock}
     cancel={cancelBlock} busy={saving} submit={() => void save({ action: 'save', block })} />;
   const content = (
     <ScrollView className="flex-1" contentContainerStyle={{ gap: 18, padding: 8 }} keyboardShouldPersistTaps="handled">
-      {panel === 'libraries' ? views.map((view, index) => <View key={view.id} className="gap-3 bg-stage p-4 rounded-lg">
+      {panel === 'libraries' ? <>{views.map((view, index) => <View key={view.id} className="gap-3 bg-stage p-4 rounded-lg">
         <Text className="text-ink text-xl">{view.name}</Text>
         <View className="flex-row flex-wrap gap-3">
           <Reorder index={index} count={views.length} move={to => reorder(index, to)} />
@@ -92,11 +92,15 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
             selected={[view.defaultLandingTab]} choices={view.tabs.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
             choose={value => changeView({ ...view, defaultLandingTab: value as SourceLibraryView['defaultLandingTab'] })} />}
           {view.canHide && <Action label={t('catalog:hidden')} toggle checked={!!view.hidden} press={() => changeView({ ...view, hidden: !view.hidden })} />}
-          {view.canGroup && <Action label={t('catalog:grouped')} toggle checked={!!view.grouped} press={() => changeView({ ...view, grouped: !view.grouped })} />}
           <Action label={t('catalog:excludeFromHome')} toggle checked={view.excludeFromHome}
             press={() => changeView({ ...view, excludeFromHome: !view.excludeFromHome })} />
         </View>
-      </View>) : panel === 'display' ? <>
+      </View>)}
+      {groups.length > 0 && <View className="gap-3 bg-stage p-4 rounded-lg">
+        <Text className="text-ink text-xl">{t('catalog:grouped')}</Text>
+        {groups.map(group => <Action key={group.id} label={group.name} toggle checked={group.grouped} disabled={saving}
+          press={() => changeGroup(group.id, !group.grouped)} />)}
+      </View>}</> : panel === 'display' ? <>
         <Text className="text-ink text-xl">{t('home:deviceAutosave')}</Text>
         <TVDeviceDisplaySwitches home={home} failed={home.orders.movies.failed || home.orders.series.failed} />
         {(['movies', 'series'] as const).map(category => home.views.some(({ view }) => view.kind === category) &&

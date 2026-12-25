@@ -115,7 +115,7 @@
   "exclude": "除外したライブラリ",
   "excludeFromHome": "ホームから除外",
   "hidden": "ライブラリを非表示",
-  "grouped": "ライブラリをグループ化",
+  "grouped": "メディアの種類ごとにライブラリをまとめる",
   "landing": "開始画面",
   "parent": "ライブラリ",
   "parentId": "項目 ID",

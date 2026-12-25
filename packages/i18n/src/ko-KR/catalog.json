@@ -115,7 +115,7 @@
   "exclude": "제외된 라이브러리",
   "excludeFromHome": "홈에서 제외",
   "hidden": "라이브러리 숨기기",
-  "grouped": "라이브러리 그룹화",
+  "grouped": "미디어 유형별로 라이브러리 그룹화",
   "landing": "시작 화면",
   "parent": "라이브러리",
   "parentId": "항목 ID",

@@ -115,7 +115,7 @@
   "exclude": "Ausgeschlossene Mediatheken",
   "excludeFromHome": "Von Startseite ausschließen",
   "hidden": "Mediathek ausblenden",
-  "grouped": "Mediathek gruppieren",
+  "grouped": "Mediatheken nach Medientyp gruppieren",
   "landing": "Starten mit",
   "parent": "Mediathek",
   "parentId": "Eintrags-ID",

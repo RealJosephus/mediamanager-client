@@ -115,7 +115,7 @@
   "exclude": "Bibliotecas excluidas",
   "excludeFromHome": "Excluir de Inicio",
   "hidden": "Ocultar biblioteca",
-  "grouped": "Agrupar biblioteca",
+  "grouped": "Agrupar bibliotecas por tipo de contenido",
   "landing": "Iniciar en",
   "parent": "Biblioteca",
   "parentId": "ID del elemento",

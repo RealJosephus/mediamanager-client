@@ -115,7 +115,7 @@
   "exclude": "排除的媒体库",
   "excludeFromHome": "从首页排除",
   "hidden": "隐藏媒体库",
-  "grouped": "合并显示媒体库",
+  "grouped": "按媒体类型合并显示媒体库",
   "landing": "起始页面",
   "parent": "媒体库",
   "parentId": "项目 ID",

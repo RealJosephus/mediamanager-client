@@ -124,7 +124,7 @@ function EditorPanel({ editor, panel, controller, account, children }: {
   editor: SourceHomeEditor; panel: Panel; controller: Editor; account: AccountHome; children: ReactNode;
 }) {
   const t = useMessages();
-  const { fixed, blocks, block, views, values, display, configure, reorder, submit, changeView, chooseSection, editBlock, cancelBlock }
+  const { fixed, blocks, block, views, groups, changeGroup, values, display, configure, reorder, submit, changeView, chooseSection, editBlock, cancelBlock }
     = useHomeDraft(panel, editor, account, controller);
   const { save, saveFailed, saving } = controller;
   const failureId = useId();
@@ -161,11 +161,15 @@ function EditorPanel({ editor, panel, controller, account, children }: {
             choices={view.tabs.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
             onChange={defaultLandingTab => changeView({ ...view, defaultLandingTab })} />}
           {view.canHide && <SettingSwitch label={t('catalog:hidden')} checked={!!view.hidden} onChange={hidden => changeView({ ...view, hidden })} />}
-          {view.canGroup && <SettingSwitch label={t('catalog:grouped')} checked={!!view.grouped} onChange={grouped => changeView({ ...view, grouped })} />}
           <SettingSwitch label={t('catalog:excludeFromHome')} checked={view.excludeFromHome} onChange={excludeFromHome => changeView({ ...view, excludeFromHome })} />
         </details>
         {views.length > 1 && <Reorder index={index} name={view.name} count={views.length} move={to => moveRow(index, to)} />}
       </div>)}
+      {groups.length > 0 && <fieldset className="home-editor">
+        <legend>{t('catalog:grouped')}</legend>
+        {groups.map(group => <SettingSwitch key={group.id} label={group.name} checked={group.grouped}
+          onChange={value => changeGroup(group.id, value)} />)}
+      </fieldset>}
     </> : panel === 'display' ?
       <DisplaySettings values={values} change={display} />
     : <>

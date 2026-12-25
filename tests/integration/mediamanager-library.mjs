@@ -536,6 +536,26 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       const reset = await home.updatePresentation(filtered.revision, { excludedViews: [] });
       assert.deepEqual(await resume(reset), [[movie.id, saved.position]]);
     });
+    await t.test('combine and split two scanned movie libraries without losing access to either one', async () => {
+      const home = catalog.presentation, initial = await home.presentation({ television: false });
+      const original = await home.homeEditor(initial.revision);
+      const ids = ['Delegated', 'Movies'].map(name => original.groupingOptions.find(group => group.name === name).id);
+      assert.equal(new Set(ids).size, 2);
+      assert.ok(original.groupingOptions.every(option => !option.grouped));
+      const combined = await home.updatePresentation(initial.revision, { groupedViews: ids });
+      assert.ok(!combined.library.views.some(view => ids.includes(view.id)));
+      const merged = combined.library.views.find(view => view.kind === 'movies' && !initial.library.views.some(v => v.id === view.id));
+      assert.ok(merged);
+      const page = await home.libraryPage(combined.revision, { viewId: merged.id, tab: 'movies', offset: 0, limit: 48 });
+      assert.ok(page.entries.some(row => row.id === movie.id));
+      assert.ok(page.entries.some(row => row.title === delegatedTitle));
+      const active = await home.homeEditor(combined.revision);
+      assert.deepEqual(active.groupingOptions.filter(option => option.grouped).map(option => option.id).sort(), [...ids].sort());
+      const separate = await home.updatePresentation(combined.revision, { groupedViews: [] });
+      assert.ok(!separate.library.views.some(view => view.id === merged.id));
+      assert.ok(ids.every(id => separate.library.views.some(view => view.id === id)));
+      assert.ok((await home.homeEditor(separate.revision)).groupingOptions.every(option => !option.grouped));
+    });
     const resumed = await catalog.prepare(movie.id, saved.position, playbackTypes);
     assert.notEqual(resumed.id, stream.id);
     await catalog.update(resumed.id, 'start', saved.position, false);

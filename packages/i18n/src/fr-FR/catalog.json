@@ -115,7 +115,7 @@
   "exclude": "Médiathèques exclues",
   "excludeFromHome": "Exclure de l’accueil",
   "hidden": "Masquer la médiathèque",
-  "grouped": "Regrouper la médiathèque",
+  "grouped": "Regrouper les médiathèques par type de média",
   "landing": "Démarrer sur",
   "parent": "Médiathèque",
   "parentId": "Identifiant de l’élément",
