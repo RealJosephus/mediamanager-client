@@ -39,7 +39,7 @@ import { restoreSchemaValues, isUiFieldVisible, pluginInputValues, type QualityO
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
 import { Text } from './LocalizedText';
-import { AppState, BackHandler, findNodeHandle, Image, Platform, Pressable, ScrollView, TextInput, TVEventControl, View, type PressableInstance } from 'react-native';
+import { AppState, BackHandler, Dimensions, findNodeHandle, Image, Keyboard, Platform, Pressable, ScrollView, TextInput, TVEventControl, View, type PressableInstance } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action, BrowseSearch, LibraryHeading, NavigationAction, PageFooter, RetryNotice, actionListContent } from './Action';
 import { TVFolioAppIcon } from './Brand';
@@ -78,6 +78,38 @@ function card(entry: SourceCatalogEntry, kind: Card['kind'], slotId?: string): C
 function mergedCard(entry: MergedCatalogEntry): Card {
   return { key: entry.key, id: entry.targetItemId, kind: entry.domain, title: entry.title,
     slotId: entry.targetSlotId, poster: entry.posterUrl, merged: entry };
+}
+
+// A TV keyboard can cover the bottom of an edge-to-edge activity without
+// resizing its window. Resize the actual scroll viewport so native focus
+// traversal can reveal each input, even when Next keeps the keyboard open.
+function CredentialScroll({ children }: { children: ReactNode }) {
+  const frame = useRef<ComponentRef<typeof View>>(null);
+  const [overlap, setOverlap] = useState(0);
+  const measure = () => {
+    if (Platform.OS !== 'android') return;
+    frame.current?.measureInWindow((_, y, __, height) => {
+      const keyboard = Keyboard.metrics();
+      if (!frame.current) return;
+      if (!keyboard) { setOverlap(0); return; }
+      const screen = Dimensions.get('screen').height;
+      // Floating keyboards can report visibility without a bottom inset.
+      const top = keyboard.screenY > 0 && keyboard.screenY < screen ? keyboard.screenY
+        : screen - (keyboard.height > 0 ? keyboard.height : screen / 2);
+      setOverlap(Math.max(0, Math.min(height - 56, y + height - top + 8)));
+    });
+  };
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const show = Keyboard.addListener('keyboardDidShow', measure);
+    const hide = Keyboard.addListener('keyboardDidHide', () => setOverlap(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  const fields = <ScrollView keyboardShouldPersistTaps="handled" style={overlap ? { marginBottom: overlap } : undefined}
+    contentContainerStyle={actionListContent}>{children}</ScrollView>;
+  return Platform.OS === 'android' ? <View ref={frame} collapsable={false} style={{ flex: 1 }} onLayout={measure}>
+    {fields}
+  </View> : fields;
 }
 
 function QualitySettings({ hub, slots, locale, autoLoad = false }: {
@@ -1104,8 +1136,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     </LibraryHeading>
     {visibleError}
     {busy && !paging && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
-    {assistance.form ? <ScrollView key={assistancePage?.revision ?? 'pending'} keyboardShouldPersistTaps="handled"
-      contentContainerStyle={actionListContent}>
+    {assistance.form ? <CredentialScroll key={assistancePage?.revision ?? 'pending'}>
       {assistance.form.busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
       {!!assistancePage?.description && <Text className="text-secondary text-xl">{assistancePage.description}</Text>}
       {assistancePage?.schema && <PluginFields scope={'connection-' + assistancePage.revision}
@@ -1128,7 +1159,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         <Action label={t(assistance.form.busy || assistancePage?.submitLabel ? 'common:cancel' : 'common:done')}
           preferred={!assistancePage?.submitLabel} press={assistance.cancel} />
       </View>
-    </ScrollView> : challenge ? <View className="items-start gap-3">
+    </CredentialScroll> : challenge ? <View className="items-start gap-3">
       {!!deviceSignIn.image && challenge.qrUrl && <View className="flex-row gap-5 items-center">
         <Image accessibilityLabel={t('library:deviceSignInQrAlt')} source={{ uri: 'data:image/png;base64,' + toBase64(deviceSignIn.image) }}
           style={{ width: 256, height: 256 }} />
@@ -1140,7 +1171,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         ? t('library:deviceSignInOnline', { address: challenge.verificationUrl }) : t('library:deviceSignInLocal')}</Text>}
       <Text className="text-secondary text-lg">{t('library:deviceSignInPending')}</Text>
       <Action label={t('common:cancel')} preferred press={deviceSignIn.cancel} />
-    </View> : hub && login ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={actionListContent}>
+    </View> : hub && login ? <CredentialScroll>
       {!resetDiscovery && renewing && login.discoverySlotsWithKey?.includes(renewing.slotId) &&
         <Text className="text-secondary text-lg">{t('library:discoveryKeySaved')}</Text>}
       {login.uiSchema && <PluginFields key={login.id} scope={JSON.stringify([login.id, device.current])} schema={login.uiSchema} locale={locales.uiLocale}
@@ -1174,7 +1205,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
               address: address.trim(), id: createLibraryDeviceId() });
           }} />}
       </View>
-    </ScrollView> : hub && sources ? <ScrollView contentContainerStyle={actionListContent}>
+    </CredentialScroll> : hub && sources ? <ScrollView contentContainerStyle={actionListContent}>
       <View className="flex-row flex-wrap gap-3 pb-1">
         {([
           ['sources', 'home:sourcesAndPlugins'],

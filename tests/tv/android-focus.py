@@ -155,10 +155,15 @@ def wait_input(label, expected):
 def wait_secret(label, length):
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
-        if any(node.get("content-desc") == label and node.get("secret-length") == str(length)
-               and node.get("focused") == "true" for node in window()):
-            return
-    raise AssertionError(f"The secure {label} editor did not acknowledge the hardware input")
+        snapshot = hierarchy()
+        keyboard_top = snapshot.get("keyboard-top")
+        for node in snapshot.iter("node"):
+            if node.get("content-desc") != label or node.get("focused") != "true":
+                continue
+            bottom = int(re.findall(r"-?\d+", node.get("bounds"))[-1])
+            if node.get("secret-length") == str(length) and (not keyboard_top or bottom <= int(keyboard_top)):
+                return
+    raise AssertionError(f"The secure {label} editor must remain visible and acknowledge the hardware input")
 
 
 def wait_text(pattern, timeout=20):

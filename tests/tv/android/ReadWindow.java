@@ -46,14 +46,20 @@ public final class ReadWindow extends Instrumentation {
             xml.startTag(null, "hierarchy");
             xml.attribute(null, "package", String.valueOf(root.getPackageName()));
             boolean keyboard = false;
+            int keyboardTop = Integer.MAX_VALUE;
             for (AccessibilityWindowInfo window : automation.getWindows()) {
                 if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
                     Rect keyboardBounds = new Rect();
                     window.getBoundsInScreen(keyboardBounds);
-                    if (!keyboardBounds.isEmpty()) keyboard = true;
+                    if (!keyboardBounds.isEmpty()) {
+                        keyboard = true;
+                        // Some keyboards expose only a full-window surface.
+                        if (keyboardBounds.top > 0) keyboardTop = Math.min(keyboardTop, keyboardBounds.top);
+                    }
                 }
             }
             xml.attribute(null, "keyboard", Boolean.toString(keyboard));
+            if (keyboardTop != Integer.MAX_VALUE) xml.attribute(null, "keyboard-top", Integer.toString(keyboardTop));
             writeNode(xml, root);
             xml.endTag(null, "hierarchy");
             xml.flush();
