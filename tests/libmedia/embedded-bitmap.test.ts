@@ -54,7 +54,8 @@ test('a DVD packet is rewrapped as a single Matroska track with unmodified codec
     assert.equal(index?.tracks?.[0]?.number, 1);
     assert.equal(index?.tracks?.[0]?.type, 17);
     assert.equal(index?.timestampScaleNs, 1000000);
-    assert.ok(Buffer.from(file).includes(privateData));
-    assert.ok(Buffer.from(file).includes(data));
+    const bytes = Buffer.from(file);
+    assert.ok(bytes.includes(Buffer.from(privateData)));
+    assert.ok(bytes.includes(Buffer.from(data)));
   }
 });
