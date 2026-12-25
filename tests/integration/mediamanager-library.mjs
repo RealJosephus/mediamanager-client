@@ -26,7 +26,7 @@ import { verifyShelfEditing } from './books.mjs';
 import { verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
 import { verifyLyricGrant, verifyLyrics } from './lyrics.mjs';
 import { verifyArtwork } from './artwork.mjs';
-import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLibraryOptions, verifyLiveSources, verifyNetworkSettings, verifyTimelinePreviews } from './server-admin.mjs';
+import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLibraryOptions, verifyLiveSources, verifyNetworkSettings, verifyServerLists, verifyTimelinePreviews } from './server-admin.mjs';
 import { guideAccount } from './guide-account.mjs';
 import { tunerDiscovery } from './tuner-discovery.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
@@ -747,6 +747,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     await t.test('discover a tuner by UDP, review its settings and add it only once', async () => {
       await tuners.verify(reopenedAdmin, () => readConfiguration('/LiveTv'));
     });
+    await t.test('change ordered path, origin, receiver and sorting rules and restore the server configuration', () =>
+      verifyServerLists(reopenedAdmin, readConfiguration, original => provision('/System/Configuration', original)));
     await t.test('change timeline preview generation settings and restore the server configuration', () =>
       verifyTimelinePreviews(reopenedAdmin, readConfiguration, original => provision('/System/Configuration', original)));
     await t.test('edit ordered network rules through the native configuration and restore the original settings', () =>

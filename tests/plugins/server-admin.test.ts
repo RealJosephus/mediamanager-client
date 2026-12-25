@@ -1497,6 +1497,60 @@ test('network passwords and plugin API keys stay write-only and reject conflicti
   }
 });
 
+test('ordered server rules preserve unknown row data privately and bind changes to a reviewed list', async () => {
+  let config = { ServerName: 'Current', SortRemoveWords: ['the', 'a'], SortReplaceCharacters: ['.'], SortRemoveCharacters: ['-'],
+    CodecsUsed: ['hevc'], CorsHosts: ['*'], CastReceiverApplications: [{ Name: 'Kitchen', Id: 'aa', AppToken: 'private-cast' }],
+    ContentTypes: [{ Name: '/media/books', Value: 'books' }],
+    PathSubstitutions: [{ From: '/mnt', To: 'M:\\', Service: 'private-1' }, { From: '/mnt/tv', To: 'T:\\', Service: 'private-2' }] };
+  let writes = 0;
+  const editor = adminOperations(async (path, init) => {
+    assert.equal(path, 'System/Configuration');
+    if (init?.method !== 'POST') return Response.json(config);
+    config = JSON.parse(String(init.body));
+    writes++;
+    return new Response(null, { status: 204 });
+  }, address);
+  const start = await editor.loadAdminState('server');
+  assert.ok(validateUiSchema(start.schema).valid);
+  assert.doesNotMatch(JSON.stringify(start), /private-/);
+  for (const key of Object.keys(config).slice(1)) {
+    const field = start.schema.sections[0]!.fields.find(field => field.id === key);
+    assert.equal(field?.kind, 'record-list', key);
+    assert.equal(field?.labelKey, 'server:setting_' + key);
+  }
+  const save = (fields: Record<string, unknown>) => editor.saveAdminState(fields, start.baselineSnapshot);
+  const first = { row: 'row.0', From: '/mnt', To: 'M:\\' };
+  const second = { row: 'row.1', From: '/mnt/tv', To: 'T:\\' };
+  assert.deepEqual(start.values.PathSubstitutions, [first, second]);
+  for (const paths of [[first, first], [{ ...second, row: 'row.8' }], [{ ...first, From: ' ' }], [{ ...first, Other: 'no' }]]) {
+    await assert.rejects(save({ PathSubstitutions: paths }), /invalid-setting/);
+  }
+  for (const list of [['*', 'https://client.test'], ['https://a', 'https://a:443/'], ['https://name@a'],
+    ['https://site.test/ui'], ['https://site.test?key'], ['https://site.test#fragment'], ['https://site.test\n'], ['file:///tmp']]) {
+    await assert.rejects(save({ CorsHosts: list.map(entry => ({ entry })) }), /invalid-setting/);
+  }
+  config.PathSubstitutions[1]!.Service = 'private-other';
+  await assert.rejects(save({ PathSubstitutions: [first] }), /configuration-changed/);
+  assert.equal(writes, 0);
+  config.PathSubstitutions[1]!.Service = 'private-2';
+  config.ServerName = 'Updated elsewhere';
+  const after = await save({ PathSubstitutions: [{ ...second, To: 'U:\\' }, first, { row: '', From: '/home', To: '\\\\nas\\media' }],
+    ContentTypes: [], SortRemoveWords: [{ entry: 'an' }, { entry: 'a' }], CodecsUsed: [{ entry: 'av1' }],
+    CorsHosts: [{ entry: 'HTTPS://Bücher.example:443/' }, { entry: 'tauri://localhost' }, { entry: 'http://[::1]:9090' }],
+    CastReceiverApplications: [{ row: 'row.0', Name: 'Hall', Id: 'bb' }] });
+  assert.equal(config.ServerName, 'Updated elsewhere');
+  assert.deepEqual(config.PathSubstitutions, [{ From: '/mnt/tv', To: 'U:\\', Service: 'private-2' },
+    { From: '/mnt', To: 'M:\\', Service: 'private-1' }, { From: '/home', To: '\\\\nas\\media' }]);
+  assert.deepEqual(config.CastReceiverApplications, [{ Name: 'Hall', Id: 'bb', AppToken: 'private-cast' }]);
+  assert.deepEqual(config.SortRemoveWords, ['an', 'a']);
+  assert.deepEqual(config.ContentTypes, []);
+  assert.deepEqual(config.CodecsUsed, ['av1']);
+  assert.deepEqual(config.CorsHosts, ['https://xn--bcher-kva.example', 'tauri://localhost', 'http://[::1]:9090']);
+  assert.equal(writes, 1);
+  assert.doesNotMatch(JSON.stringify(after), /private-/);
+  await assert.rejects(save({ ContentTypes: [] }), /configuration-changed/);
+});
+
 test('native configuration retains Int64 thresholds across unrelated edits and distinguishes adjacent revisions', async () => {
   for (const conditional of [true, false]) {
     let value = '9223372036854775807', name = 'Original', writes = 0;

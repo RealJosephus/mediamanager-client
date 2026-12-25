@@ -48,6 +48,41 @@ export async function verifyLibraryOptions(owner, page, read, restore, kind = 'm
   assert.deepEqual(restored.PathInfos, original.LibraryOptions.PathInfos);
 }
 
+export async function verifyServerLists(owner, read, restore, kind = 'mediamanager') {
+  const original = await read();
+  const view = await owner.loadAdminState('server');
+  assert.ok(validateUiSchema(view.schema).valid);
+  const fields = view.schema.sections.flatMap(section => section.fields);
+  const examples = {
+    PathSubstitutions: [{ From: '/mnt/remote/tv', To: '/local/tv' }, { From: '/mnt/remote', To: '/local' }],
+    ContentTypes: [{ Name: '/mnt/example-books', Value: 'books' }],
+    CastReceiverApplications: [{ Id: 'ABCD1234', Name: 'Guest display' }],
+    CorsHosts: ['https://cast.example', 'https://player.example:4443'],
+    SortRemoveWords: ['a', 'an', 'the'], SortRemoveCharacters: [',', '-'], SortReplaceCharacters: ['.', '+'], CodecsUsed: ['h264'],
+  };
+  const changes = {};
+  for (const [key, entries] of Object.entries(examples)) {
+    if (kind !== 'mediamanager' && !Array.isArray(original[key])) continue;
+    assert.equal(fields.find(field => field.id === key)?.kind, 'record-list', key);
+    assert.ok(view.editableFields.includes(key));
+    changes[key] = entries.map(entry => typeof entry === 'string' ? { entry } : { row: '', ...entry });
+  }
+  assert.ok(Object.keys(changes).length > 0);
+  try {
+    const saved = await owner.saveAdminState(changes, view.baselineSnapshot);
+    const current = await read();
+    for (const key of Object.keys(changes)) {
+      assert.deepEqual(current[key], examples[key], key);
+      assert.deepEqual(saved.values[key], changes[key].map((row, i) => 'row' in row ? { ...row, row: 'row.' + i } : row), key);
+    }
+    assert.deepEqual(current.PluginRepositories, original.PluginRepositories);
+    assert.deepEqual(current.MetadataOptions, original.MetadataOptions);
+    assert.equal(current.ServerName, original.ServerName);
+  } finally { await restore(original); }
+  const restored = await read();
+  for (const key of Object.keys(changes)) assert.deepEqual(restored[key], original[key], key);
+}
+
 export async function verifyTimelinePreviews(owner, read, restore) {
   const original = await read();
   const current = original.TrickplayOptions;

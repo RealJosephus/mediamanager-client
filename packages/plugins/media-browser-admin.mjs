@@ -7,6 +7,7 @@ import { readConfiguration, writeConfiguration } from './media-browser-configura
 import { accountAdmin } from './media-browser-accounts.mjs';
 import { policyInput, policyRecords } from './media-browser-policy.mjs';
 import { networkInput, networkRecords } from './media-browser-network.mjs';
+import { serverList, serverRecords } from './media-browser-server-lists.mjs';
 import { previewLink, previewPage, previewValue } from './media-browser-trickplay.mjs';
 import { splashscreenAdmin } from './media-browser-branding.mjs';
 import { connectedClients } from './media-browser-clients.mjs';
@@ -173,7 +174,9 @@ function settingsSection(name, record, prefix, values, page, tr, controls, polic
     const labelKey = page || prefix ? 'server:setting_' + key : undefined;
     if (key.startsWith(clearPrefix)) throw new Error('response');
     const control = controls?.get(key);
-    const preference = page === 'network' ? networkInput(id, value, label, tr) : policy && policyInput(id, value, label, tr, policy);
+    const preference = page === 'network' ? networkInput(id, value, label, tr)
+      : page === 'server' ? serverList(id, value, label, tr)
+      : policy && policyInput(id, value, label, tr, policy);
     if (preference) {
       fields.push(preference.field);
       values[id] = preference.value;
@@ -730,6 +733,7 @@ export function adminOperations(request, root, options = {}) {
       } else {
         if (field.kind === 'secret' && slot(page) && (changes[id] === '' || Object.hasOwn(changes, clearPrefix + id))) throw new Error('invalid-setting');
         target[key] = page === 'trickplay' ? previewValue(field, changes[field.id])
+          : page === 'server' && field.kind === 'record-list' ? serverRecords(field, changes[field.id], before[key])
           : page === 'network' && field.kind === 'record-list'
           ? networkRecords(field, changes[field.id], before[key], options.allowPublishedEquals)
           : settingValue(field, changes[field.id], before[key], selected?.settings);

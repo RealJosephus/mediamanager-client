@@ -29,7 +29,7 @@ test('shared administrator translations preserve placeholders, user data and ser
     for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(accessLabels[match[1]!] ?? dictionary[match[1]!], match[1]);
   }
   for (const module of ['accounts', 'admin', 'backups', 'clients', 'keys', 'libraries', 'library-options', 'library-providers',
-    'lineups', 'live', 'logs', 'mappings', 'network', 'packages', 'policy', 'schedules', 'system']) {
+    'lineups', 'live', 'logs', 'mappings', 'network', 'packages', 'policy', 'schedules', 'server-lists', 'system']) {
     const code = await readFile(new URL('../../packages/plugins/media-browser-' + module + '.mjs', import.meta.url), 'utf8');
     for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(dictionary[match[1]!], module + ' ' + match[1]);
     if (['system', 'packages', 'policy', 'schedules', 'library-options'].includes(module)) for (const map of code.matchAll(/new Map\(\[([\s\S]*?)\]\)/g)) {
@@ -63,6 +63,7 @@ test('shared administrator translations preserve placeholders, user data and ser
   }
   const id = 'a'.repeat(32);
   const source = adminOperations(async path => {
+    if (path === 'System/Configuration') return Response.json({ CorsHosts: ['*'], PathSubstitutions: [], CastReceiverApplications: [] });
     if (path === 'System/Configuration/network') return Response.json({ CertificatePassword: 'private-value' });
     if (path === 'System/Info/Public') return Response.json({ Version: '10.11.0' });
     if (path === 'Users') return Response.json([{ Id: id, Name: 'Create account' }]);
@@ -76,6 +77,11 @@ test('shared administrator translations preserve placeholders, user data and ser
   }, 'https://server.example/');
   for (const { value } of supportedLocaleCatalog) {
     const tr = localize(adminLabels, value);
+    const rules = await source.loadAdminState('server', undefined, value);
+    const [origins, substitutions, receivers] = rules.schema.sections[0]!.fields;
+    assert.equal(origins!.columns![0]!.label, tr('Allowed origin'));
+    assert.equal(substitutions!.columns![1]!.label, tr('Client path'));
+    assert.equal(receivers!.columns![0]!.label, tr('Receiver application ID'));
     const network = await source.loadAdminState('network', undefined, value);
     const passwordFields = network.schema.sections[0]!.fields;
     assert.equal(passwordFields[0]!.description, tr('Leave blank to keep the stored value.'));
