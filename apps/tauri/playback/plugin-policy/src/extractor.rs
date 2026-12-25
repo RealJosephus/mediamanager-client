@@ -314,7 +314,10 @@ esac
         let base = Url::parse(&address).unwrap().origin().ascii_serialization();
         let registry = Extractors::from_environment();
         let plugin = "fixture-resolver";
-        assert_eq!(registry.available(), [plugin]);
+        let provider = env::var("MM_TEST_MEDIA_PROVIDER").unwrap();
+        let mut available = registry.available();
+        available.sort();
+        assert_eq!(available, [plugin, provider.as_str()]);
         let id = "1".repeat(36);
         for (root, target) in [
             ("", address.as_str()),
@@ -335,5 +338,17 @@ esac
                     .is_some_and(|formats| formats.iter().any(|format| format["url"] == address))
         );
         assert!(registry.active.lock().unwrap().is_empty());
+        let page = env::var("MM_TEST_MEDIA_PAGE").unwrap();
+        let video = registry
+            .begin("2".repeat(36), &provider, &base, &page)
+            .unwrap()
+            .run()
+            .unwrap();
+        assert!(registry.active.lock().unwrap().is_empty());
+        std::fs::write(
+            env::var("MM_TEST_MEDIA_OUTPUT").unwrap(),
+            serde_json::to_vec(&video).unwrap(),
+        )
+        .unwrap();
     }
 }

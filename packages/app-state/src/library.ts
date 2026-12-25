@@ -19,7 +19,7 @@ import {
 import {
   createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, schemaInputError,
   fieldValueError, fileAttachment, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
-  isMediaAddress, type MediaLinkRule, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
+  isMediaAddress, scopedMediaLink, type MediaLinkRule, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
   type SourceCatalogDetail, type SourceDirectAudioProfile, type SourceTrackEntry,
   type SourceDownloadRequest,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
@@ -436,6 +436,8 @@ export function createLibraryHub(
         && typeof session.browseGenreTracks === 'function';
       if (capability === 'audiobooks') return music && typeof session.browseAudiobooks === 'function';
       if (capability === 'offlineDownload') return session.playable && !!session.userId && typeof session.openDownload === 'function';
+      if (capability === 'streamExtractor') return session.playable && declared.includes('urlResolver')
+        && [session.resolveMediaLink, session.details, session.prepare].every(method => typeof method === 'function');
       if (capability === 'vfs') return session.playable && declared.includes('playback') &&
         [session.listDirectory, session.selectVfsVideo, session.details, session.prepare].every(method => typeof method === 'function');
       if (capability === 'liveTvDvr') return session.listChannels && session.epgGrid;
@@ -1540,6 +1542,12 @@ export function createLibraryHub(
         if (!session.editCollection) throw new Error('forbidden');
         return session.editCollection(revision, change, signal);
       });
+    },
+    async resolveMediaLink(slotId: string, input: string) {
+      const { slot, session } = requirePlayable(slotId);
+      const url = scopedMediaLink(slot.address, input);
+      if (!url || !slot.capabilities.includes('streamExtractor') || !session.resolveMediaLink) throw new Error('forbidden');
+      return withPersonalAccess(slotId, 'online', () => session.resolveMediaLink!(url));
     },
     async searchCatalog(slotId: string, revision: string, query: SourceSearchRequest) {
       const session = requirePlayable(slotId).session;

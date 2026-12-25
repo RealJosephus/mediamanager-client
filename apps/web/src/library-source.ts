@@ -208,6 +208,7 @@ export function openLibrarySource(host?: LibraryHost) {
       setFavorite: (...args) => call('setFavorite', ...args),
       hideFromResume: (...args) => call('hideFromResume', ...args),
     } satisfies HomeClient,
+    resolveMediaLink: (...args: Parameters<Hub['resolveMediaLink']>) => call('resolveMediaLink', ...args),
     reportBookProgress: (...args: Parameters<Hub['reportBookProgress']>) => call('reportBookProgress', ...args),
     setReadingDirection: (...args: Parameters<Hub['setReadingDirection']>) => call('setReadingDirection', ...args),
     readPreference: (name: Parameters<Hub['readPreference']>[0]) => call('readPreference', name),

@@ -87,6 +87,7 @@
   "query": "Buscar en tu biblioteca",
   "unsupportedLink": "Ninguna fuente activa puede abrir este enlace.",
   "openIn": "Abrir en {name}",
+  "resolveFailed": "No se pudo abrir este enlace. Comprueba que la página tenga un vídeo que se pueda reproducir e inténtalo de nuevo.",
   "recentSearch": "Búsquedas recientes",
   "clear": "Borrar",
   "clearSearch": "Borrar búsqueda",

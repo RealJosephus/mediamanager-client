@@ -87,6 +87,7 @@
   "query": "搜索媒體庫",
   "unsupportedLink": "已啓用的來源無法打開此連結。",
   "openIn": "在 {name} 中打開",
+  "resolveFailed": "無法開啟此連結。請確認網頁上有可播放的影片後再試。",
   "recentSearch": "最近搜索",
   "clear": "清除",
   "clearSearch": "清除搜尋",

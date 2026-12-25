@@ -11,7 +11,7 @@ export const sourceMembers = {
   playlistDirectory: 'method', mediaList: 'method', editPlaylist: 'method',
   playlistSettings: 'method', savePlaylistSettings: 'method',
   collectionDirectory: 'method', editCollection: 'method',
-  searchCatalog: 'method', recordSearch: 'method',
+  searchCatalog: 'method', recordSearch: 'method', resolveMediaLink: 'method',
   presentation: 'method', fetchPage: 'method', libraryPage: 'method', homeEditor: 'method',
   editHome: 'method', updatePresentation: 'method', refreshItem: 'method', setPlayed: 'method', hideFromResume: 'method',
   approveDeviceSignIn: 'method', browseMovies: 'method', browseSeries: 'method', browseTrending: 'method', catalogDetails: 'method', seriesSeasons: 'method',

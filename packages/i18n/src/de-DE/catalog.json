@@ -87,6 +87,7 @@
   "query": "Mediathek durchsuchen",
   "unsupportedLink": "Keine aktive Quelle kann diesen Link öffnen.",
   "openIn": "In {name} öffnen",
+  "resolveFailed": "Dieser Link ließ sich nicht öffnen. Prüfe, ob die Seite ein abspielbares Video enthält, und versuche es erneut.",
   "recentSearch": "Letzte Suchanfragen",
   "clear": "Leeren",
   "clearSearch": "Suche löschen",

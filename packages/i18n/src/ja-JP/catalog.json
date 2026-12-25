@@ -87,6 +87,7 @@
   "query": "ライブラリを検索",
   "unsupportedLink": "有効なソースではこのリンクを開けません。",
   "openIn": "{name} で開く",
+  "resolveFailed": "リンクを開けませんでした。ページに再生可能な動画があることを確認し、もう一度お試しください。",
   "recentSearch": "最近の検索",
   "clear": "クリア",
   "clearSearch": "検索をクリア",

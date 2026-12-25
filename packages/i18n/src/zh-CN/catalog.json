@@ -87,6 +87,7 @@
   "query": "搜索媒体库",
   "unsupportedLink": "已启用的来源无法打开此链接。",
   "openIn": "在 {name} 中打开",
+  "resolveFailed": "无法打开此链接。请确认网页上有可播放的视频后重试。",
   "recentSearch": "最近搜索",
   "clear": "清除",
   "clearSearch": "清空搜索",

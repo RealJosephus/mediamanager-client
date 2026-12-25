@@ -87,6 +87,7 @@
   "query": "Rechercher dans la médiathèque",
   "unsupportedLink": "Aucune source active ne peut ouvrir ce lien.",
   "openIn": "Ouvrir dans {name}",
+  "resolveFailed": "Impossible d’ouvrir ce lien. Vérifiez que la page propose une vidéo lisible et réessayez.",
   "recentSearch": "Recherches récentes",
   "clear": "Effacer",
   "clearSearch": "Effacer la recherche",

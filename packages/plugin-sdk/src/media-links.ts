@@ -39,6 +39,20 @@ export function isMediaAddress(text: string) {
   return text.split(/\s+/).some(addressToken);
 }
 
+/** Explicit resolver requests only. A pasted address never becomes a federated
+ * search term. Require the exact connected origin and a whole path segment. */
+export function scopedMediaLink(base: string | undefined, input: string) {
+  if (!base || typeof input !== 'string' || input.length > 8192 || !/^https?:\/\/[^/]/i.test(input)
+    || /[\\#\s\u0000-\u001f\u007f]/.test(input) || /[?#]/.test(base)) return;
+  try {
+    const root = new URL(base), url = new URL(input);
+    if (url.origin !== root.origin || root.username || root.password || url.username || url.password
+      || /%(?:2f|5c|00)/i.test(url.pathname) || url.href.length > 8192) return;
+    const prefix = root.pathname.replace(/\/+$/, '');
+    if (url.pathname === prefix || url.pathname.startsWith(prefix + '/')) return url.href;
+  } catch { return; }
+}
+
 function accepts(rule: MediaLinkRule, id: string) {
   if (rule.prefix && !id.startsWith(rule.prefix)) return false;
   const tail = id.slice(rule.prefix?.length ?? 0);

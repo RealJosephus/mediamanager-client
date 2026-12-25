@@ -4,7 +4,7 @@ import { catalogAlphabet as alphabet, catalogCount, catalogShapes, catalogSizes,
   defaultSearchExclusions, routeViews, searchLayout, searchTypeSelection, useCatalogControls, useCatalogLayout, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
-import { isMediaAddress, matchMediaLink } from '@mediamanager/plugin-sdk';
+import { isMediaAddress, matchMediaLink, scopedMediaLink } from '@mediamanager/plugin-sdk';
 import { useShellActions } from './shell-bar';
 import { SearchSources, SearchTypeFilter, type LocalSearchItem } from './search-sources';
 import { LocalFileRow } from './local-shelves';
@@ -243,7 +243,33 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   }) : [];
   const direct = media.filter(item => scope.selected.includes(workspaceSearchId(item.site.id)));
   const link = search && (isMediaAddress(term) || !!media.length);
-  const invalidLink = link && !direct.length;
+  const resolvers = link ? home.accounts.flatMap(({ slot, presentationState }) => {
+    if (presentationState || !scope.selected.includes(slot.slotId) || !slot.capabilities.includes('streamExtractor')) return [];
+    const url = scopedMediaLink(slot.address, term);
+    return url ? [{ slot, url }] : [];
+  }) : [];
+  const invalidLink = link && !direct.length && !resolvers.length;
+  const [resolving, setResolving] = useState<string>(), [linkFailure, failLink] = useState<string>();
+  const currentLink = useRef(0);
+  const resolverScope = JSON.stringify(resolvers.map(({ slot }) => [slot.slotId, slot.serverId]));
+  useLayoutEffect(() => {
+    setResolving(undefined);
+    failLink(undefined);
+    return () => { currentLink.current++; };
+  }, [resolverScope, foreground, draft]);
+  async function openLink({ slot, url }: typeof resolvers[number], button: HTMLButtonElement) {
+    if (resolving || !foreground || draft.trim() !== term || actions.busy) return;
+    const request = ++currentLink.current;
+    setResolving(slot.slotId);
+    failLink(undefined);
+    try {
+      const entry = await actions.source.resolveMediaLink(slot.slotId, url);
+      if (request === currentLink.current && button.isConnected) {
+        actions.openCard({ slot, card: { ...entry, kind: 'video', playable: true } }, 'open', button);
+      }
+    } catch { if (request === currentLink.current) failLink(slot.slotId); }
+    finally { if (request === currentLink.current) setResolving(undefined); }
+  }
   const local = search && scope.selected.includes(localSearchId);
   const libraryAccounts = search ? home.accounts.filter(a => scope.selected.includes(a.slot.slotId)) : home.accounts;
   const available = [...new Set(libraryAccounts.flatMap(a => a.model.search?.groups ?? []))];
@@ -463,11 +489,21 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       <SearchSources trigger={sourceButton} scope={scope} local={hasLocal} slots={home.scope.slots} current={home.scope.merged ? undefined : home.scope.activeSlotId} />
       <SourceNotices home={home} actions={actions} failures={unavailable} />
       {direct.map(({ site, id, input }) => <button type="button" className="media-link-result" key={site.id}
-        disabled={actions.busy || draft.trim() !== term || !shell.onOpenWorkspace}
+        disabled={actions.busy || !!resolving || draft.trim() !== term || !shell.onOpenWorkspace}
         onClick={() => shell.onOpenWorkspace?.(site.id, input)}>
         <Icon name="online-video" /><span>{t('catalog:openIn', { name: site.name })}</span>
         <bdi dir="ltr">{id}</bdi><Icon name="forward" size={18} />
       </button>)}
+      {resolvers.map(match => <Fragment key={match.slot.slotId}>
+        <button type="button" className="media-link-result" aria-busy={resolving === match.slot.slotId}
+          disabled={actions.busy || !!resolving || draft.trim() !== term}
+          onClick={event => void openLink(match, event.currentTarget)}>
+          <Icon name="online-video" /><span>{t('catalog:openIn', { name: actions.sourceName(match.slot) })}</span>
+          <bdi dir="auto">{resolving === match.slot.slotId ? t('library:loading') : new URL(match.url).host}</bdi>
+          <Icon name="forward" size={18} />
+        </button>
+        {linkFailure === match.slot.slotId && <p role="alert">{t('catalog:resolveFailed')}</p>}
+      </Fragment>)}
       {localItems.length > 0 && <section><h2>{t('catalog:localFiles')}</h2>
         <MediaFileList className="local-search-results">{localItems.map(item => {
           const { download } = item;

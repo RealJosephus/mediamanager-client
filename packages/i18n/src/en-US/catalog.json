@@ -87,6 +87,7 @@
   "query": "Search your library",
   "unsupportedLink": "This link cannot be opened by an enabled source.",
   "openIn": "Open in {name}",
+  "resolveFailed": "Could not open this link. Check that the page offers a playable video and try again.",
   "recentSearch": "Recently searched",
   "clear": "Clear",
   "clearSearch": "Clear search",

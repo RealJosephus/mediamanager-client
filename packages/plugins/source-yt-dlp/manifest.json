@@ -1,0 +1,119 @@
+{
+  "id": "source-yt-dlp",
+  "name": "yt-dlp",
+  "version": "1.0.0",
+  "slot": "source",
+  "entry": "catalog.mjs",
+  "defaultEnabled": false,
+  "requiredHostCapabilities": [
+    "sidecarProcess"
+  ],
+  "sourceCapabilities": [
+    "catalog",
+    "metadata",
+    "search",
+    "onlineVideo",
+    "urlResolver",
+    "streamExtractor",
+    "playback",
+    "qualitySelection",
+    "userState"
+  ],
+  "uiSchema": {
+    "version": 1,
+    "sections": [
+      {
+        "id": "connection",
+        "title": "Open videos with yt-dlp",
+        "titleKey": "title.connection",
+        "fields": [
+          {
+            "id": "address",
+            "kind": "text",
+            "format": "url",
+            "label": "Allowed site or folder URL",
+            "labelKey": "label.address",
+            "required": true
+          },
+          {
+            "id": "page",
+            "kind": "text",
+            "label": "First video page URL",
+            "labelKey": "label.page",
+            "description": "Paste more links from this site in Search. Page addresses and progress are saved on this device.",
+            "descriptionKey": "hint.page",
+            "required": true
+          }
+        ]
+      }
+    ],
+    "i18n": {
+      "en-GB": {
+        "title.connection": "Open videos with yt-dlp",
+        "label.address": "Allowed site or folder URL",
+        "label.page": "First video page URL",
+        "hint.page": "Paste more links from this site in Search. Page addresses and progress are saved on this device."
+      },
+      "zh-CN": {
+        "title.connection": "用 yt-dlp 打开视频",
+        "label.address": "允许访问的站点或目录网址",
+        "label.page": "首个视频页面网址",
+        "hint.page": "可在搜索框粘贴此站点的更多链接。页面网址和播放进度保存在本机。"
+      },
+      "zh-TW": {
+        "title.connection": "使用 yt-dlp 開啟影片",
+        "label.address": "允許存取的網站或資料夾網址",
+        "label.page": "第一個影片頁面網址",
+        "hint.page": "可在搜尋框貼上此網站的其他連結。頁面網址和播放進度會儲存在此裝置。"
+      },
+      "zh-HK": {
+        "title.connection": "使用 yt-dlp 開啟影片",
+        "label.address": "允許存取的網站或資料夾網址",
+        "label.page": "第一個影片頁面網址",
+        "hint.page": "可在搜尋欄貼上此網站的其他連結。頁面網址和播放進度會儲存在此裝置。"
+      },
+      "ja-JP": {
+        "title.connection": "yt-dlp で動画を開く",
+        "label.address": "許可するサイトまたはフォルダーの URL",
+        "label.page": "最初の動画ページの URL",
+        "hint.page": "同じサイトのリンクは検索欄にも貼り付けられます。ページの URL と再生位置はこの端末に保存されます。"
+      },
+      "ko-KR": {
+        "title.connection": "yt-dlp로 동영상 열기",
+        "label.address": "허용할 사이트 또는 폴더 URL",
+        "label.page": "첫 동영상 페이지 URL",
+        "hint.page": "검색창에 이 사이트의 다른 링크를 붙여넣을 수 있습니다. 페이지 주소와 재생 위치가 이 기기에 저장됩니다."
+      },
+      "de-DE": {
+        "title.connection": "Videos mit yt-dlp öffnen",
+        "label.address": "Zugelassene Website- oder Ordner-URL",
+        "label.page": "URL der ersten Videoseite",
+        "hint.page": "Weitere Links dieser Website kannst du in die Suche einfügen. Seitenadressen und Wiedergabepositionen werden auf diesem Gerät gespeichert."
+      },
+      "fr-FR": {
+        "title.connection": "Ouvrir des vidéos avec yt-dlp",
+        "label.address": "URL du site ou du dossier autorisé",
+        "label.page": "URL de la première page vidéo",
+        "hint.page": "Collez d’autres liens de ce site dans la recherche. Les adresses des pages et la progression sont enregistrées sur cet appareil."
+      },
+      "es-ES": {
+        "title.connection": "Abrir vídeos con yt-dlp",
+        "label.address": "URL del sitio o la carpeta permitidos",
+        "label.page": "URL de la primera página de vídeo",
+        "hint.page": "Pega más enlaces de este sitio en la búsqueda. Las direcciones de las páginas y el progreso se guardan en este dispositivo."
+      },
+      "ar-EG": {
+        "title.connection": "فتح الفيديوهات باستخدام yt-dlp",
+        "label.address": "عنوان الموقع أو المجلد المسموح به",
+        "label.page": "عنوان صفحة الفيديو الأولى",
+        "hint.page": "الصق المزيد من روابط هذا الموقع في البحث. تُحفظ عناوين الصفحات ومواضع التشغيل على هذا الجهاز."
+      },
+      "he-IL": {
+        "title.connection": "פתיחת סרטונים באמצעות yt-dlp",
+        "label.address": "כתובת האתר או התיקייה המורשים",
+        "label.page": "כתובת דף הסרטון הראשון",
+        "hint.page": "אפשר להדביק קישורים נוספים מאתר זה בחיפוש. כתובות הדפים ומיקומי הצפייה נשמרים במכשיר הזה."
+      }
+    }
+  }
+}

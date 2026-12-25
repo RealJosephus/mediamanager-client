@@ -8,17 +8,32 @@ format selection and URL renewal logic inside the provider.
 
 Install a trusted yt-dlp compatible executable separately on the desktop.
 Before starting the client, set `MM_MEDIA_EXTRACTORS` to a JSON object mapping
-each approved provider ID to its absolute executable path. A Linux installation
-with a provider called `source-example` could use the following value.
+each approved provider ID to its absolute executable path. To use the bundled
+`source-yt-dlp` provider on Linux, for example, set the following value.
 
 ```json
-{"source-example":"/opt/media/bin/yt-dlp"}
+{"source-yt-dlp":"/opt/media/bin/yt-dlp"}
 ```
 
 On Windows use an absolute path to an .exe file. Keep this configuration and
 the executable outside plugin packages. The desktop checks the installed
 manifest and configured file before enabling a provider. The service is
 unavailable on mobile, TV and in the browser.
+
+Enable the provider in Sources. Add a connection with an allowed site or
+folder URL and one video page under it. Paste another full page URL in Search
+and choose the matching connection to open it. This explicit action calls
+`resolveMediaLink`. The client checks both the origin and the path boundary
+before forwarding the address. It keeps addresses out of catalog text queries.
+The provider keeps up to 200 recent pages and their progress in the connection's
+local storage. Signing out clears them. Only use public page addresses.
+
+The provider accepts clear on-demand videos with independently accessible
+media files or a playable HLS or DASH manifest. It also reads chapters,
+language tracks and external caption files. It does not import cookies from
+a browser or forward arbitrary extractor headers to the media player. Sites
+that require those headers, protected media, or a separate script runtime
+may be unavailable.
 
 The only plugin input is one HTTP(S) URL under its connected server path or a
 declared HTTPS origin. The desktop checks the initial URL independently.

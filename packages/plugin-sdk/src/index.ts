@@ -4,7 +4,7 @@ export { imageAttachment, maxImageBytes, validImageAttachment, validImagePreview
 import { validExtensions, validFileLimit } from './file-data.ts';
 export { attachmentBytes, fileAttachment, filePayload, maxFileBytes } from './file-data.ts';
 import { validMediaLinkRule, type MediaLinkRule } from './media-links.ts';
-export { isMediaAddress, matchMediaLink, type MediaLinkRule } from './media-links.ts';
+export { isMediaAddress, matchMediaLink, scopedMediaLink, type MediaLinkRule } from './media-links.ts';
 export { matchesBrowserRecord, readableBrowserPath } from './browser-address.ts';
 
 export type * from './playback-filters.ts';
@@ -909,6 +909,9 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   setPlaybackReceiver?(enabled: boolean): Promise<void>;
   decodeDeviceCommand?(message: unknown): SourceDeviceCommand | undefined | Promise<SourceDeviceCommand | undefined>;
   approveDeviceSignIn?(code: string): Promise<void>;
+  /** Resolve one explicitly chosen URL under this connection. The result uses
+   * an opaque ID and can be reopened through details without publishing URLs. */
+  resolveMediaLink?(address: string): Promise<SourceCatalogEntry>;
   browseMovies?(search: string, offset: number, resumeOnly?: boolean, metadataLocale?: string, order?: SourceDiscoveryOrder): Promise<SourceCatalogPage>;
   browseSeries?(search: string, offset: number, metadataLocale?: string, order?: SourceDiscoveryOrder): Promise<SourceCatalogPage>;
   browseTrending?(window: 'day' | 'week', offset: number, metadataLocale?: string): Promise<{
