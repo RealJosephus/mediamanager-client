@@ -56,6 +56,13 @@ async function decoded(page, width, height, paused, minimum = 2) {
   return snapshot.time;
 }
 
+async function stopVideo(page) {
+  const stage = page.locator('.native-library-playback');
+  await stage.hover({ position: { x: 120, y: 120 } });
+  await page.locator('.native-library-playback:not(.inactive)').getByRole('button',
+    { name: 'Stop playback', exact: true }).click();
+}
+
 export async function playNativePages(page, directory, relaunch) {
   const { reads, root, server } = await videoPages(directory);
   try {
@@ -105,7 +112,7 @@ export async function playNativePages(page, directory, relaunch) {
     await closePanel(page);
     await page.getByRole('button', { name: 'Play', exact: true }).click();
     const stopping = await decoded(page, 320, 180, false, after + 4);
-    await page.locator('.native-library-playback').getByRole('button', { name: 'Stop playback', exact: true }).click();
+    await stopVideo(page);
     await page.getByRole('button', { name: /Resume playback/i }).waitFor();
     const restored = await relaunch();
     page = restored;
@@ -113,7 +120,7 @@ export async function playNativePages(page, directory, relaunch) {
     await restored.getByRole('button', { name: /Resume playback/i }).click();
     const resumed = await decoded(restored, 640, 360, false);
     assert.ok(Math.abs(resumed - stopping) < 1.5, JSON.stringify({ stopping, resumed }));
-    await restored.locator('.native-library-playback').getByRole('button', { name: 'Stop playback', exact: true }).click();
+    await stopVideo(restored);
     for (const size of [360, 180]) assert.ok(reads.some(row => row.name.endsWith(size + '.mp4') && row.range));
     assert.ok(reads.some(row => row.name.endsWith('second.html')));
     assert.ok(reads.every(row => !row.auth && !row.origin && row.name.startsWith('/screening-queue/')));
