@@ -42,6 +42,50 @@ test('cancels ignored, misaddressed and oversized responses but accepts an exact
   assert.deepEqual(fonts, [Uint8Array.of(1, 2, 3)]);
 });
 
+test('font reads reject transformed bodies, malformed lengths and cross-edition attachment data', async t => {
+  const variants: Record<string, string>[] = [
+    { 'Content-Encoding': 'gzip' }, { 'Content-Type': 'multipart/byteranges' }, { 'Content-Length': '3e0' },
+    { 'X-Stream-Window-Range': 'bytes 30000-30002/100000' }, { 'X-Stream-Stripped-Bytes': '1' },
+    {}, { ETag: '"other"' }, { 'Content-Range': 'bytes 70000-70002/99999' }, {},
+  ];
+  const cancelled: number[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const start = Number(new Headers(init.headers).get('Range')?.match(/bytes=(\d+)/)?.[1]);
+    const index = start / 10000;
+    const headers = { 'Content-Range': 'bytes ' + start + '-' + (start + 2) + '/100000', ETag: '"same"', ...variants[index] };
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(Uint8Array.of(1, 2, index));
+        if (index === 5 || index === 8) controller.close();
+      },
+      cancel() { cancelled.push(index); },
+    }), { status: 206, headers });
+  });
+  const fonts = await readRemoteSubtitleFonts('https://library.example/movie.mkv',
+    variants.map((_, i) => attachment(10000 * i, 3)), t.signal);
+  assert.deepEqual(fonts, [Uint8Array.of(1, 2, 5), Uint8Array.of(1, 2, 8)]);
+  assert.deepEqual(cancelled, [0, 1, 2, 3, 4, 6, 7]);
+});
+
+test('an aborted subtitle selection stops a non-cooperative font response and never starts another request', { timeout: 5000 }, async t => {
+  const request = new AbortController();
+  const reading = Promise.withResolvers<void>();
+  let fetches = 0, cancellations = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    fetches++;
+    return new Response(new ReadableStream({
+      pull() { reading.resolve(); },
+      cancel() { cancellations++; return new Promise<void>(() => {}); },
+    }, { highWaterMark: 0 }), { status: 206 });
+  });
+  const pending = readRemoteSubtitleFonts('https://library.example/movie.mkv', [attachment(10, 5), attachment(9000, 3)], request.signal);
+  await reading.promise;
+  request.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(fetches, 1);
+  assert.equal(cancellations, 1);
+});
+
 test('cancelling an ASS selection never starts the next attachment chunk', async () => {
   const request = new AbortController();
   let reads = 0;

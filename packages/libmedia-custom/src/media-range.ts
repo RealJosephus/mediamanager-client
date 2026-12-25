@@ -11,8 +11,33 @@ export class MediaHttpError extends Error {
 
 export function checkMediaStatus(response: Response) {
   if (response.status < 400 || response.status >= 600) return;
-  void response.body?.cancel().catch(() => undefined);
+  discardMedia(response);
   throw new MediaHttpError(response.status);
+}
+
+export function discardMedia(response: Response) {
+  void response.body?.cancel().catch(() => undefined);
+}
+
+/** Transport implementations may resolve after a seek or ignore abort while
+ * opening a request. Discard late bodies before they can select a route. */
+export async function fetchMediaResponse(fetcher: typeof fetch, url: URL | string, init: RequestInit & { signal: AbortSignal }): Promise<Response> {
+  const { signal } = init;
+  signal.throwIfAborted();
+  const pending = Promise.resolve(fetcher(url, init));
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+    pending.then(response => {
+      signal.removeEventListener('abort', abort);
+      if (signal.aborted) discardMedia(response);
+      else resolve(response);
+    }, reason => {
+      signal.removeEventListener('abort', abort);
+      reject(reason);
+    });
+  });
 }
 
 export function parseContentRange(header: string | null) {
@@ -42,6 +67,11 @@ function modificationDate(etag: string | null, date: string | null) {
     ? date : undefined;
 }
 
+export function mediaVersion(size: number, headers: Headers): MediaVersion {
+  const etag = headers.get('ETag');
+  return { size, etag, modified: modificationDate(etag, headers.get('Last-Modified')) };
+}
+
 export function matchesMediaVersion(expected: MediaVersion, etag: string | null, date: string | null) {
   return (expected.etag === undefined || expected.etag === etag)
     && (!('modified' in expected) || expected.modified === modificationDate(etag, date));
@@ -61,7 +91,9 @@ export function originalMediaBytes(headers: Headers) {
     && !transformHeaders.some(name => headers.has(name));
 }
 
-export async function readMediaRange(response: Response, start: number, end: number, expected?: MediaVersion, received?: (bytes: number) => void) {
+export async function readMediaRange(response: Response, start: number, end: number, expected?: MediaVersion,
+  received?: (bytes: number) => void, signal?: AbortSignal) {
+  if (signal?.aborted) { discardMedia(response); signal.throwIfAborted(); }
   checkMediaStatus(response);
   const range = parseContentRange(response.headers.get('Content-Range'));
   const etag = response.headers.get('ETag');
@@ -72,26 +104,38 @@ export async function readMediaRange(response: Response, start: number, end: num
     || !range || range.start !== start || range.end !== Math.min(end, range.size - 1)
     || (length !== null && (!/^\d+$/.test(length) || Number(length) !== range.end - range.start + 1))
     || (expected && (range.size !== expected.size || !matchesMediaVersion(expected, etag, date)))) {
-    await response.body?.cancel();
+    discardMedia(response);
     throw new Error('The media origin did not return the expected byte range');
   }
-  const bytes = await boundedBody(response, range.end - range.start + 1, received);
+  const bytes = await boundedBody(response, range.end - range.start + 1, received, signal);
   if (bytes.length !== range.end - range.start + 1) throw new Error('The media byte range was incomplete');
   return { ...range, etag, modified, bytes };
 }
 
-export async function boundedBody(response: Response, maxBytes: number, received?: (bytes: number) => void) {
+export async function boundedBody(response: Response, maxBytes: number, received?: (bytes: number) => void, signal?: AbortSignal) {
   if (!response.body) throw new Error('The media response was empty');
   const reader = response.body.getReader();
+  // Cancelling settles pending reads immediately. The transport's own
+  // cleanup can take arbitrarily long and must not hold up the next cursor.
+  let cancelled = false;
+  const cancel = () => {
+    if (cancelled) return;
+    cancelled = true;
+    void reader.cancel(signal?.reason).catch(() => undefined);
+  };
+  signal?.addEventListener('abort', cancel, { once: true });
   let bytes = new Uint8Array();
   let size = 0;
   try {
+    signal?.throwIfAborted();
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new RangeError('Invalid media byte window');
     for (;;) {
       const next = await reader.read();
+      signal?.throwIfAborted();
       if (next.done) break;
       if (!next.value.length) continue;
       received?.(next.value.length);
+      signal?.throwIfAborted();
       if (next.value.length > maxBytes - size) throw new Error('The media response exceeded its byte window');
       // Copy before the next pull. Custom transports can reuse buffers, and
       // retaining every fragment would make memory depend on chunk count.
@@ -104,6 +148,13 @@ export async function boundedBody(response: Response, maxBytes: number, received
       bytes.set(next.value, size);
       size = end;
     }
-  } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+  } catch (error) {
+    cancel();
+    signal?.throwIfAborted();
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+    reader.releaseLock();
+  }
   return bytes.length === size ? bytes : bytes.slice(0, size);
 }

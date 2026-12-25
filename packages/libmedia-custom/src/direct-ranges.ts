@@ -1,4 +1,4 @@
-import { checkMediaStatus, MediaHttpError, originalMediaBytes, parseContentRange, readMediaRange } from './media-range.ts';
+import { checkMediaStatus, discardMedia, fetchMediaResponse, MediaHttpError, originalMediaBytes, parseContentRange, readMediaRange } from './media-range.ts';
 
 // A browser combines duplicate response fields into a single string. A comma
 // inside a quoted entity tag is data, but a second tag is not a validator.
@@ -55,7 +55,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
   }
   function request(entry: string, start: number, end: number, signal: AbortSignal, preview = false) {
     signal.throwIfAborted();
-    return fetcher(entry, {
+    return fetchMediaResponse(fetcher, entry, {
       headers: { Range: 'bytes=' + start + '-' + end }, credentials: 'omit', referrerPolicy: 'no-referrer', signal,
       ...(fallback || preview ? { cache: 'no-store' } : {}),
       ...(preview && { redirect: origins.get(entry) ? 'follow' : 'error' }),
@@ -70,7 +70,11 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let rest: Uint8Array | undefined;
     function discard() {
-      if (reader) void reader.cancel().catch(() => undefined);
+      signal.removeEventListener('abort', discard);
+      if (reader) {
+        void reader.cancel(signal.reason).catch(() => undefined);
+        reader.releaseLock();
+      }
       reader = undefined;
       rest = undefined;
     }
@@ -92,7 +96,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
       if (signal.aborted || !response.body || !originalMediaBytes(response.headers) || invalidLength || whole && raw !== null
         || switching && (whole || !range || unknownSize) || !whole && (response.status !== 206 ||
           raw !== null && (!range || range.start !== offset || range.end > end || range.size !== size))) {
-        void response.body?.cancel().catch(() => undefined);
+        discardMedia(response);
         signal.throwIfAborted();
         throw new InvalidRange('Unexpected Matroska stream range (HTTP ' + response.status + ')');
       }
@@ -101,6 +105,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
       if (!range || whole || unknownSize) blocked = true;
       responseEnd = whole ? size - 1 : range?.end ?? (length ? offset + count - 1 : end);
       reader = response.body.getReader();
+      signal.addEventListener('abort', discard, { once: true });
       observe(entry, response, switching);
     }
     async function read(output: Uint8Array) {
@@ -108,12 +113,14 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
       while (!rest?.byteLength) {
         try {
           if (!reader) await open();
+          signal.throwIfAborted();
           const chunk = await reader!.read();
           signal.throwIfAborted();
           if (chunk.done) {
             if (offset !== responseEnd + 1) throw Error('Incomplete Matroska range');
             // Some origins cap a large window. Resume its contiguous suffix
             // only when the movie actually needs the next byte.
+            signal.removeEventListener('abort', discard);
             reader!.releaseLock();
             reader = undefined;
             continue;
@@ -167,10 +174,10 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     if (blocked || !current || origins.get(entry) !== storageOrigin(entry, response)
       || version.etag !== current.etag || version.modified !== current.modified) {
       blocked = true;
-      await response.body?.cancel().catch(() => undefined);
+      discardMedia(response);
       throw Error('Changed Matroska preview source');
     }
-    const { bytes } = await readMediaRange(response, start, end, { size });
+    const { bytes } = await readMediaRange(response, start, end, { size }, undefined, signal);
     signal.throwIfAborted();
     if (blocked) throw Error('Changed Matroska preview source');
     return { status: response.status, bytes };

@@ -1,4 +1,4 @@
-import { rangeValidator, readMediaRange, type MediaVersion } from './media-range.ts';
+import { fetchMediaResponse, rangeValidator, readMediaRange, type MediaVersion } from './media-range.ts';
 import { av1ContentCodec, hevcContentCodec, vp9ContentCodec } from './mp4-video-codec.ts';
 import { quickTimeChapters, type Mp4Box as Box } from './quicktime-chapters.ts';
 import { inspectStandaloneAudio } from './standalone-audio.ts';
@@ -169,8 +169,8 @@ export async function inspectBookChapters(address: string, signal: AbortSignal) 
     const headers = new Headers({ Range: 'bytes=' + start + '-' + end });
     const validator = rangeValidator(version);
     if (validator) headers.set('If-Range', validator);
-    const response = await fetch(url, { signal, headers, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
-    const data = await readMediaRange(response, start, end, version);
+    const response = await fetchMediaResponse(fetch, url, { signal, headers, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
+    const data = await readMediaRange(response, start, end, version, undefined, signal);
     version ??= { size: data.size, etag: data.etag, modified: data.modified };
     pages.set(index, data.bytes);
     return data.bytes;

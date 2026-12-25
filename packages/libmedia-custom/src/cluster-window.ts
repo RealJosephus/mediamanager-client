@@ -1,4 +1,4 @@
-import { boundedBody, checkMediaStatus, matchesMediaVersion, MediaHttpError, parseContentRange, rangeValidator,
+import { boundedBody, checkMediaStatus, discardMedia, fetchMediaResponse, matchesMediaVersion, MediaHttpError, parseContentRange, rangeValidator,
   readMediaRange as readMatroskaRange, singleMediaBody, type MediaVersion } from './media-range.ts';
 export { readMatroskaRange };
 import { CLUSTER_ID, matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex, validateClusterPayload,
@@ -126,10 +126,11 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     deliveryMode = 'server';
   }
   const sizeProbe = 64 * 1024;
-  function fetchMedia(url: URL, init: RequestInit) {
-    return fetcher(url, { ...init, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
-      ...(delegated ? { redirect: 'error' } : {}),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(15000), ...(init.signal ? [init.signal] : [])]) });
+  async function fetchMedia(url: URL, init: RequestInit) {
+    const lifetime = AbortSignal.any([signal, AbortSignal.timeout(15000), ...(init.signal ? [init.signal] : [])]);
+    const response = await fetchMediaResponse(fetcher, url, { ...init, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
+      ...(delegated ? { redirect: 'error' } : {}), signal: lifetime });
+    return { response, lifetime };
   }
   function received(count: number) { retainedBytes += count; }
   async function readRange(url: URL, start: number, end: number, expected?: MediaVersion, cursor?: AbortSignal, account = received) {
@@ -137,8 +138,8 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     const headers = new Headers({ Range: 'bytes=' + start + '-' + end });
     const validator = rangeValidator(expected);
     if (validator) headers.set('If-Range', validator);
-    const response = await fetchMedia(url, { headers, signal: cursor ?? null });
-    return readMatroskaRange(response, start, end, expected, account);
+    const { response, lifetime } = await fetchMedia(url, { headers, signal: cursor ?? null });
+    return readMatroskaRange(response, start, end, expected, account, lifetime);
   }
   async function raw(start: number, end: number, expected?: MediaVersion, cursor?: AbortSignal,
     { account = received, attachment = false, select = useServer, serverOnly = false }: {
@@ -280,7 +281,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
         url.searchParams.set(descriptor.tracksParameter, keep.join(','));
         if (positions && descriptor.layoutParameter) url.searchParams.set(descriptor.layoutParameter, 'sparse');
         const headers = validator ? { 'If-Range': validator } : undefined;
-        const response = await fetchMedia(url, { headers, signal: request });
+        const { response, lifetime } = await fetchMedia(url, { headers, signal: request });
         checkMediaStatus(response);
         const original = parseContentRange(response.headers.get('X-Stream-Window-Range'));
         if (response.status !== 200 || response.headers.has('Content-Range') || response.headers.has('ETag') || response.headers.has('Last-Modified')
@@ -291,10 +292,10 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
           || !matchesMediaVersion(prefix, response.headers.get('X-Stream-Source-ETag'), response.headers.get('X-Stream-Source-Last-Modified'))
           || response.headers.get('X-Stream-Keep-Tracks') !== keep.join(',')
           || delegated && response.headers.get('X-Stream-Strip-Mode') !== 'client-proxy') {
-          await response.body?.cancel();
+          discardMedia(response);
           throw Error('Invalid Cluster response');
         }
-        const encoded = await boundedBody(response, Math.min(maxClusterBytes + clusterHeaderProbe, length + clusterHeaderProbe), account);
+        const encoded = await boundedBody(response, Math.min(maxClusterBytes + clusterHeaderProbe, length + clusterHeaderProbe), account, lifetime);
         request.throwIfAborted();
         const declared = response.headers.get('Content-Length');
         if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) !== encoded.length)) throw Error('Incomplete Cluster response');
@@ -436,8 +437,8 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
       if (!url) throw Error('No preview origin');
       const headers = new Headers({ Range: 'bytes=' + start + '-' + end });
       if (validator) headers.set('If-Range', validator);
-      const response = await fetchMedia(url, { headers, signal: hover });
-      const { bytes } = await readMatroskaRange(response, start, end, prefix, received);
+      const { response, lifetime } = await fetchMedia(url, { headers, signal: hover });
+      const { bytes } = await readMatroskaRange(response, start, end, prefix, received, lifetime);
       hover.throwIfAborted();
       signal.throwIfAborted();
       return { status: response.status, bytes };

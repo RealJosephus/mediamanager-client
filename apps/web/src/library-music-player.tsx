@@ -3,7 +3,7 @@ import { musicGainDb, musicTrackClock, type MusicClock, type useMusicListening }
 import { formatWallClockTime } from '@mediamanager/i18n';
 import { chapterIndexAt, chapterName, chapterOption } from '@mediamanager/app-state/timeline';
 import { useMessages } from '@mediamanager/i18n/react';
-import { boundedBody } from '@mediamanager/libmedia-custom/media-range';
+import { boundedBody, discardMedia, fetchMediaResponse } from '@mediamanager/libmedia-custom/media-range';
 import { inspectBookChapters } from '@mediamanager/libmedia-custom/local-media';
 import { createPlaybackPresentation } from '@mediamanager/libmedia-custom/playback-presentation';
 import { useEffect, useRef, useState } from 'react';
@@ -298,16 +298,16 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
         signal.addEventListener('abort', abort, { once: true });
         const timeout = setTimeout(abort, 10000);
         try {
-          const response = await fetch(stream.url, { credentials: 'omit', signal: window.signal, redirect: 'error' });
+          const response = await fetchMediaResponse(fetch, stream.url, { credentials: 'omit', signal: window.signal, redirect: 'error' });
           if (response.status >= 400) {
-            await response.body?.cancel().catch(() => undefined);
+            discardMedia(response);
             if (!signal.aborted) failed({ status: response.status });
             return;
           }
           if (response.status !== 200 || !response.headers.get('Content-Type')?.startsWith('audio/')) {
-            await response.body?.cancel();
+            discardMedia(response);
           } else {
-            const bytes = await boundedBody(response, 2 * 1024 * 1024);
+            const bytes = await boundedBody(response, 2 * 1024 * 1024, undefined, window.signal);
             signal.throwIfAborted();
             if (bytes.length) tail = URL.createObjectURL(new Blob([bytes], { type: stream.contentType }));
           }

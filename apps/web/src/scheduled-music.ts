@@ -1,7 +1,7 @@
 import type { MusicDecoderClock, MusicOutput, QueueMusic } from '@mediamanager/app-state/music-playback';
 import { musicGainDb } from '@mediamanager/app-state/music-playback';
 import type { QueuedTrack } from '@mediamanager/app-state/music';
-import { boundedBody } from '@mediamanager/libmedia-custom/media-range';
+import { boundedBody, discardMedia, fetchMediaResponse } from '@mediamanager/libmedia-custom/media-range';
 import { levelNode } from './music-levels';
 import type { PcmOutput } from './playback-audio-filters';
 
@@ -71,13 +71,13 @@ export async function scheduledMusic(entry: QueuedTrack, output: MusicOutput, li
     const { signal } = pending;
     try {
       signal.throwIfAborted();
-      const response = await fetch(url, { signal, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer' });
+      const response = await fetchMediaResponse(fetch, url, { signal, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer' });
       const limit = Math.min(48 * 1024 * 1024, bytesPerTrack / 2);
       if (response.status !== 200 || Number(response.headers.get('Content-Length')) > limit) {
-        await response.body?.cancel();
+        discardMedia(response);
         throw Error('Streaming required');
       }
-      const bytes = await boundedBody(response, limit);
+      const bytes = await boundedBody(response, limit, undefined, signal);
       signal.throwIfAborted();
       const buffer = await context.decodeAudioData(bytes.buffer);
       signal.throwIfAborted();

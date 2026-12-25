@@ -1,4 +1,4 @@
-import { boundedBody, parseContentRange } from './media-range.ts';
+import { boundedBody, discardMedia, fetchMediaResponse, matchesMediaVersion, mediaVersion, originalMediaBytes, parseContentRange, type MediaVersion } from './media-range.ts';
 
 export interface SubtitleFontFace {
   names: string[];
@@ -181,25 +181,32 @@ export async function readSubtitleFonts(file: Blob, streams: FontStreams, signal
   return fonts;
 }
 
-async function remoteRange(url: string, start: number, end: number, signal: AbortSignal) {
-  const response = await fetch(url, { headers: { Range: `bytes=${start}-${end}` },
-    credentials: 'omit', referrerPolicy: 'no-referrer', signal });
-  // CORS can hide Content-Range on a direct URL. Always bound the body, even
-  // if the server advertises the expected length or ignores Range entirely.
-  const extent = response.headers.get('Content-Range');
-  const range = parseContentRange(extent);
-  const length = response.headers.get('Content-Length');
-  if (response.status !== 206 || (extent !== null && (range?.start !== start || range.end !== end)) ||
-    (length !== null && Number(length) !== end - start + 1)) {
-    await response.body?.cancel();
-    throw Error('Invalid font attachment range');
-  }
-  return boundedBody(response, end - start + 1);
+function remoteRanges(url: string): ReadRange {
+  let version: MediaVersion | undefined;
+  return async (start, end, signal) => {
+    const response = await fetchMediaResponse(fetch, url, { headers: { Range: `bytes=${start}-${end}` },
+      credentials: 'omit', referrerPolicy: 'no-referrer', signal });
+    // A cross-origin server can hide Content-Range. Keep that case distinct
+    // from a visible range, and never join font chunks from different editions.
+    const headers = response.headers, extent = headers.get('Content-Range');
+    const range = parseContentRange(extent), length = headers.get('Content-Length');
+    const observed = mediaVersion(range?.size ?? 0, headers);
+    if (response.status !== 206 || !originalMediaBytes(headers)
+      || (extent !== null && (range?.start !== start || range.end !== end))
+      || (length !== null && (!/^\d+$/.test(length) || Number(length) !== end - start + 1))
+      || version && (version.size !== observed.size || !matchesMediaVersion(version, headers.get('ETag'), headers.get('Last-Modified')))) {
+      discardMedia(response);
+      throw Error('Invalid font attachment range');
+    }
+    const bytes = await boundedBody(response, end - start + 1, undefined, signal);
+    if (bytes.length === end - start + 1) version ??= observed;
+    return bytes;
+  };
 }
 
 export async function readRemoteSubtitleFonts(source: string | ReadRange, streams: FontStreams, signal: AbortSignal,
   maxBytes = maxSubtitleFontBytes): Promise<Uint8Array[]> {
-  const read: ReadRange = typeof source === 'string' ? remoteRange.bind(null, source) : source;
+  const read: ReadRange = typeof source === 'string' ? remoteRanges(source) : source;
   const fonts: Uint8Array[] = [];
   const ranges = fontRanges(streams, maxBytes);
   for (let i = 0; i < ranges.length; i++) {
