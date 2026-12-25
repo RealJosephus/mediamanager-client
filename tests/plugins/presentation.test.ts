@@ -972,6 +972,51 @@ test('Emby checks every appended occurrence across pages, including album and se
   assert.equal(writes, 1);
 });
 
+test('Emby 4.9 reassigns positional playlist handles after moving a film between duplicates', async () => {
+  let writes = 0, reads = 0;
+  const { session } = await fixture(emby, {
+    playlistWrite(path) {
+      writes++;
+      assert.equal(path, 'Playlists/' + set + '/Items/502/Move/0');
+    },
+    pager(path) {
+      if (path.endsWith('/' + set)) return Response.json({ Id: set, Name: 'Encore', Type: 'Playlist', CanEditItems: true });
+      if (writes) reads++;
+      const items = (writes ? [b, a, a] : [a, b, a]).map((Id, index) => ({
+        Type: 'Movie', Id, Name: 'Film', PlaylistItemId: String(reads === 1 ? [502, 501, 503][index] : 501 + index),
+      }));
+      return Response.json({ Items: items, TotalRecordCount: items.length });
+    },
+  });
+  const { revision } = await session.presentation!({ television: false });
+  const move = { type: 'move' as const, id: set, index: 1, entryId: '502', itemId: b, to: 0 };
+  assert.deepEqual(await session.editPlaylist!(revision, move), { id: set });
+  assert.equal(reads, 3);
+  const list = await session.mediaList!(revision, set, 0);
+  assert.deepEqual(list.entries.map(row => [row.card.id, row.entryId]), [[b, '501'], [a, '502'], [a, '503']]);
+  await assert.rejects(session.editPlaylist!(revision, move), /configuration-changed/);
+  assert.equal(writes, 1);
+});
+
+test('unchanged handles on two copies cannot confirm an Emby playlist move', async () => {
+  let writes = 0, reads = 0;
+  const { session } = await fixture(emby, {
+    playlistWrite() { writes++; },
+    pager(path) {
+      if (path.endsWith('/' + set)) return Response.json({ Id: set, Name: 'Encore', Type: 'Playlist', CanEditItems: true });
+      if (writes) reads++;
+      const handles = reads < 3 ? ['501', '502'] : ['502', '501'];
+      return Response.json({ Items: handles.map(PlaylistItemId => ({
+        Id: a, Name: 'Film', Type: 'Movie', PlaylistItemId,
+      })), TotalRecordCount: 2 });
+    },
+  });
+  const { revision } = await session.presentation!({ television: false });
+  await session.editPlaylist!(revision, { type: 'move', id: set, index: 1, entryId: '502', itemId: a, to: 0 });
+  assert.equal(reads, 4);
+  assert.equal(writes, 1);
+});
+
 test('Emby checks the destination page and rejects a replaced edition before a cross-page move', async () => {
   const ids = Array.from({ length: 42 }, (_, index) => String(100 + index));
   const members = ids.map((Id, index) => ({ Type: 'Audio', Id, Name: 'Track ' + index, ListItemEntryId: String(500 + index) }));

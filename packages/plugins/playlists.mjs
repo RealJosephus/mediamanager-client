@@ -289,7 +289,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   // Match the projected order as well as the moved occurrence so an unchanged
   // page containing another copy of the same track cannot acknowledge the move.
   /** @param {string} revision @param {MediaList} from @param {Member} member
-   * @param {number} to @param {AbortSignal} [signal] @returns {Promise<(page: MediaList) => boolean>} */
+   * @param {number} to @param {AbortSignal} [signal] @returns {Promise<(page: MediaList, rows: Row[]) => boolean>} */
   async function reviewMove(revision, from, member, to, signal) {
     const offset = Math.floor(to / limit) * limit;
     const destination = Math.floor(member.index / limit) * limit === offset ? from
@@ -309,13 +309,24 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       else if (index < member.index && index >= to) index++;
       if (index >= offset && index < offset + limit) expected.set(index, row);
     }
-    return page => {
+    return (page, rows) => {
       if (page.total !== from.total) return false;
       const current = new Map(page.entries.map(row => [row.index, row]));
+      // Emby 4.9 can first move a PlaylistItemId with its item and then
+      // reassign every handle by position. Require the complete destination
+      // window, a visible change of media and unique handles in their old
+      // slots. A no-op move between copies must still prove its occurrence.
+      const byPosition = destination.entries.length === rows.length && current.size === rows.length &&
+        rows.every(row => row.ListItemEntryId == null) &&
+        destination.entries.every(before => {
+          const row = current.get(before.index);
+          return row?.canMove && row.entryId === before.entryId;
+        }) && destination.entries.some(before => expected.has(before.index) &&
+          expected.get(before.index)?.card.id !== before.card.id);
       for (const [index, before] of expected) {
         const row = current.get(index);
         if (!row?.entryId || row.card.id !== before.card.id ||
-          row.entryId !== before.entryId && previous.has(row.entryId)) return false;
+          !byPosition && row.entryId !== before.entryId && previous.has(row.entryId)) return false;
       }
       return true;
     };
