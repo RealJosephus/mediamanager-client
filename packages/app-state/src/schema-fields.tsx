@@ -131,6 +131,23 @@ export function recordListSummary(field: UiSchemaField, value: unknown, schema: 
   return value.map((row, index) => (index + 1) + '. ' + recordCells(field, row, schema, locale)).join('\n') || '—';
 }
 
+/** Pending choices use the same translated labels as the form. Never fall
+ * back to provider identifiers, including when a choice has disappeared. */
+export function selectionSummary(field: UiSchemaField, value: unknown, schema: UiSchemaDocument | undefined, locale: string) {
+  if (field.kind === 'switch' && typeof value === 'boolean') return t(value ? 'common:on' : 'common:off');
+  if (field.kind !== 'select' && field.kind !== 'multiselect') return;
+  const selected = new Set(Array.isArray(value) ? value : value == null ? [] : [value]);
+  const labels = field.options?.filter(option => selected.has(option.value))
+    .map(option => schemaText(schema, option.labelKey, option.label, locale)) ?? [];
+  return labels.length === selected.size ? labels.join(', ') || '—' : t('admin:private');
+}
+
+export function conflictSummary(field: UiSchemaField, value: unknown, schema: UiSchemaDocument | undefined, locale: string) {
+  if (['secret', 'rule-io', 'key-value-table'].includes(field.kind)) return t('admin:private');
+  if (field.kind === 'record-list') return recordListSummary(field, value, schema, locale);
+  return selectionSummary(field, value, schema, locale) ?? (typeof value === 'string' ? value : JSON.stringify(value) ?? '—');
+}
+
 // Render one editable row at a time. A large cast should not mount hundreds
 // of native controls, and a duplicate name must keep its own position.
 function Records({ controls: { Group, Input, Button, Choices, Notice }, field, value, label, set, disabled, schema, locale }: FieldProps) {

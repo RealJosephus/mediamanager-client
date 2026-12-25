@@ -5,7 +5,7 @@ import { createRealtimeSockets } from '@mediamanager/app-state/realtime-sockets'
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage, i18n } from '@mediamanager/i18n';
-import { recordListSummary, schemaText } from '@mediamanager/app-state/schema-fields';
+import { conflictSummary, schemaText, selectionSummary } from '@mediamanager/app-state/schema-fields';
 import type { UiSchemaField, UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useEffect, useState } from 'react';
 import { Text } from './LocalizedText';
@@ -55,16 +55,7 @@ export function LibraryAdmin({ hub, slot, entry, close, insets }: {
   const section = schema?.sections.find(group => group.id === selectedSection) ?? schema?.sections[0];
   const changed = section ? Object.keys(admin.changes(section)) : [];
   const review = schema?.sections.flatMap(group => admin.modified(group).map(field => ({ field, group }))) ?? [];
-  const privateValue = (field: UiSchemaField, value: unknown) => {
-    if (['secret', 'key-value-table', 'rule-io'].includes(field.kind)) return t('admin:private');
-    if (field.kind === 'record-list') return recordListSummary(field, value, schema, locale);
-    if (typeof value === 'boolean') return t(value ? 'common:on' : 'common:off');
-    if (field.options && (field.kind === 'select' || field.kind === 'multiselect')) {
-      return field.options.filter(item => Array.isArray(value) ? value.includes(item.value) : value === item.value)
-        .map(item => schemaText(schema, item.labelKey, item.label, locale)).join(', ') || '—';
-    }
-    return typeof value === 'string' ? value : JSON.stringify(value) ?? '—';
-  };
+  const privateValue = (field: UiSchemaField, value: unknown) => conflictSummary(field, value, schema, locale);
   const label = (field: UiSchemaField) => schemaText(schema, field.labelKey, field.label, locale, field.textParameters);
   const exit = useAdminExit(admin, close, () => selectSection(undefined));
   useBackAction('administration', exit.back, admin.trail.length + 1);
@@ -108,6 +99,8 @@ export function LibraryAdmin({ hub, slot, entry, close, insets }: {
                 : label(field)} press={() => selectSection(group.id)} />
               : <Text className="text-admin-ink text-lg">{label(field)}</Text>}
             {!admin.activeInput(field) && <Text className="text-admin-secondary text-lg">{t('admin:hidden')}</Text>}
+            {!admin.conflict && admin.activeInput(field) && ['switch', 'select', 'multiselect'].includes(field.kind) &&
+              <Text className="text-admin-secondary text-lg">{selectionSummary(field, admin.draft[field.id], schema, locale)}</Text>}
             {admin.conflict && !admin.conflict.unavailable && <View className="flex-row gap-3">
               <Text className="flex-1 text-admin-ink text-xl">{t('admin:server')}{' · '}{privateValue(field, admin.view!.values[field.id])}</Text>
               <Text className="flex-1 text-admin-ink text-xl">{t('admin:draft')}{' · '}{privateValue(field, admin.draft[field.id])}</Text>

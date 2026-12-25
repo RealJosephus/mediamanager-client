@@ -2,7 +2,7 @@ import { useWindowAppearance } from './window-appearance';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { Confirmation, Modal } from './modal';
 import { adminErrorKey, useLibraryAdmin, useAdminExit } from '@mediamanager/app-state/admin';
-import { recordListSummary, schemaText } from '@mediamanager/app-state/schema-fields';
+import { conflictSummary, schemaText, selectionSummary } from '@mediamanager/app-state/schema-fields';
 import type { SourceAdminFormats, UiSchemaField, UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage } from '@mediamanager/i18n';
@@ -61,14 +61,8 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
   const title = pageTitle(-1) ?? t('admin:title');
   const disabled = admin.busy || !!admin.conflict;
   const document = admin.view?.document;
-  const summary = (field: UiSchemaField, value: unknown) => {
-    if (document || field.kind === 'secret' || field.kind === 'rule-io' || field.kind === 'key-value-table') return t('admin:private');
-    if (field.kind === 'record-list') return recordListSummary(field, value, schema, locale);
-    if (typeof value === 'boolean') return t(value ? 'common:on' : 'common:off');
-    if (field.options && (field.kind === 'select' || field.kind === 'multiselect')) return field.options.filter(item => Array.isArray(value) ? value.includes(item.value) : value === item.value)
-      .map(item => schemaText(schema, item.labelKey, item.label, locale)).join(', ') || '—';
-    return typeof value === 'string' ? value : JSON.stringify(value) ?? '—';
-  };
+  const summary = (field: UiSchemaField, value: unknown) =>
+    document ? t('admin:private') : conflictSummary(field, value, schema, locale);
   return <section className="server-library admin-panel">
     <header className="mm-topbar admin-topbar">
       <BrandScopeCapsule scopeLabel={slot.serverName} onStartHub={exit.library} />
@@ -132,6 +126,8 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
                 {admin.actionInput(field.id) && <>{schemaText(schema, group.titleKey, group.title, locale)} · </>}{text(field)}
               </button>}
             {!admin.activeInput(field) && <p>{t('admin:hidden')}</p>}
+            {!admin.conflict && !document && admin.activeInput(field) &&
+              <bdi className="admin-choice-summary">{selectionSummary(field, admin.draft[field.id], schema, locale)}</bdi>}
             {field.kind === 'secret' && <span> · {t('admin:changed')}</span>}
             {admin.conflict && !admin.conflict.unavailable && field.kind !== 'secret' && <div className="admin-compare">
               <div>{t('admin:server')}<bdi>{summary(field, admin.view!.values[field.id])}</bdi></div>

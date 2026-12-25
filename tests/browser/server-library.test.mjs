@@ -1475,6 +1475,10 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await policyReview.getByText('Maximum parental rating', { exact: true }).waitFor();
   assert.doesNotMatch(await policyReview.innerText(), /native\.auth|directory\.auth|provider\.1|rating\.12|entry\.0|private-device-key/);
   assert.match(await policyReview.innerText(), /Lounge · Media viewer/);
+  for (const label of ['12A', 'Directory', 'Western movies']) {
+    await policyReview.getByText(label, { exact: true }).waitFor();
+  }
+  assert.doesNotMatch(await policyReview.innerText(), /Restricted|e{32}/);
   await accountAction('Day of week Weekends').waitFor();
   assert.ok(await accountAction('Move up').isDisabled());
   assert.doesNotMatch(await policyReview.innerText(), /protected-row|row\.0/);
