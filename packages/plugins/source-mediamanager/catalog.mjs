@@ -14,7 +14,8 @@ import { configurationEditor, metadataLockIds } from './configuration-admin.mjs'
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback } from '../device-playback.mjs';
 import { subtitleTracks, videoLibrary } from '../video-library.mjs';
-import { recordingList, recorderTimers, programBadges } from '../recording.mjs';
+import { recordingList, recorderTimers } from '../recording.mjs';
+import { guidePrograms } from '../library-programs.mjs';
 import { playbackTicks, reportablePosition, buildQualities, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { isManagementIdentity } from '../media-browser-auth.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
@@ -1326,38 +1327,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
     });
   };
 
-  /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['epgGrid']>} */
-  const epgGrid = async (startIso, endIso, channelIds) => {
-    const start = instant(startIso), end = instant(endIso);
-    if (end <= start) throw new Error('response');
-    if (channelIds && !channelIds.length) return [];
-    const query = new URLSearchParams({ UserId: userId, MinEndDate: start, MaxStartDate: end, Fields: 'Overview',
-      SortBy: 'StartDate', SortOrder: 'Ascending', Limit: '100', EnableTotalRecordCount: 'true' });
-    if (channelIds) query.set('ChannelIds', channelIds.map(identifier).join(','));
-    /** @type {Map<string, import('../../plugin-sdk/src/index.ts').SourceEpgProgram>} */
-    const programs = new Map();
-    const seenPages = new Set();
-    for (let offset = 0;;) {
-      query.set('StartIndex', String(offset));
-      const page = await read('LiveTv/Programs', query);
-      if (!page.Items.length) break;
-      const signature = JSON.stringify(page.Items.map(/** @param {{ Id: string }} row */ row => row.Id));
-      if (seenPages.has(signature)) throw new Error('response');
-      seenPages.add(signature);
-      for (const row of page.Items) {
-        const channelId = identifier(row.ChannelId), id = identifier(row.Id);
-        const first = instant(row.StartDate), last = instant(row.EndDate);
-        if (last <= first || first >= end || last <= start || (channelIds && !channelIds.includes(channelId))) continue;
-        if (typeof row.Name !== 'string') throw new Error('response');
-        programs.set(id, { id, channelId, title: row.Name, overview: row.Overview ?? undefined,
-          startIso: first, endIso: last, isSeries: row.IsSeries === true, timerId: row.TimerId || undefined,
-          seriesTimerId: row.SeriesTimerId || undefined, ...programBadges(row, false) });
-      }
-      offset += page.Items.length;
-      if (Number.isSafeInteger(page.TotalRecordCount) ? offset >= page.TotalRecordCount : page.Items.length < 100) break;
-    }
-    return [...programs.values()].sort((a, b) => a.startIso.localeCompare(b.startIso) || a.endIso.localeCompare(b.endIso) || a.id.localeCompare(b.id));
-  };
+  const { epgGrid, listSuggestedPrograms } = guidePrograms(read, userId, identifier, instant, false);
 
   const { recordingDefaults, scheduleRecording, listRecordingTimers, editRecordingTimer, cancelRecordingTimer } = recorderTimers({
     request, timerPath, identifier, instant, minimumPaddingSeconds: 0, weekdayFilter: true, channelList: false,
@@ -1423,7 +1393,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
     await request('LiveStreams/Close?' + new URLSearchParams({ LiveStreamId: liveStreamId }), { method: 'POST', keepalive: true });
   }
   return { tune, closeTuner, guide: {
-    seriesTimeBasis: /** @type {const} */ ('utc'), listChannels, epgGrid, listRecordingTimers, listRecordings: recordingList(read, userId, identifier),
+    seriesTimeBasis: /** @type {const} */ ('utc'), listChannels, epgGrid, listSuggestedPrograms, listRecordingTimers, listRecordings: recordingList(read, userId, identifier),
     ...(canRecord ? { recordingDefaults, scheduleRecording, editRecordingTimer, cancelRecordingTimer } : {}),
   } };
 }

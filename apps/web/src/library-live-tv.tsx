@@ -1,6 +1,6 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { adjacentProgram, channelLabel, groupGuidePrograms, guideSections, offsetChanges, programTags, programTime, recordingDays, recordingInfo, useGuideGrid, useLiveGuide, type LiveGuide, type LiveTvLibrary, type Placement } from '@mediamanager/app-state/live-tv';
+import { adjacentProgram, channelLabel, groupGuidePrograms, guideSections, offsetChanges, programFilters, programTags, programTime, suggestedInfo, recordingDays, recordingInfo, useGuideGrid, useLiveGuide, type LiveGuide, type LiveTvLibrary, type Placement } from '@mediamanager/app-state/live-tv';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceMediaCard, SourceChannelEntry, SourceEpgProgram, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
@@ -30,6 +30,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
   const api = useMemo<LiveTvLibrary>(() => ({
     liveChannels: (...args) => source.call('liveChannels', ...args),
     livePrograms: (...args) => source.call('livePrograms', ...args),
+    suggestedPrograms: (...args) => source.call('suggestedPrograms', ...args),
     recordings: (...args) => source.call('recordings', ...args),
     recordingTimers: (...args) => source.call('recordingTimers', ...args),
     recordingDefaults: (...args) => source.call('recordingDefaults', ...args),
@@ -54,7 +55,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
     else if (!guide.back()) close();
   };
   useBackAction('page', () => { if (!guide.saving) back(); }, 1 + Number(!!setup)
-    + Number(!!(program || timer || channel)) + Number(guide.timersOpen || guide.isRecordings));
+    + Number(!!(program || timer || channel)) + Number(guide.timersOpen || guide.isRecordings || guide.isSuggestions));
   const title = detail?.title ?? (channel ? channelLabel(channel) : t('library:liveTv'));
   const movie = recording ? { ...recording, type: 'recording' as const, slotId: slot.slotId,
     versionId: recording.id, versionIdIsPlaceholder: true, versions: [], chapters: [] } : watching ?
@@ -172,7 +173,22 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
             </Confirmation>}
           </>}
         </fieldset>
-      </div> : guide.isRecordings ? <>
+      </div> : guide.isSuggestions ? <>
+        <div className="live-filters">
+          {programFilters(guide, t).map(filter => <ChoiceMenu key={filter.label} label={filter.label} value={filter.value}
+            choices={filter.choices} onChange={filter.choose} />)}
+        </div>
+        {!guide.loading && !guide.error && (!guide.suggestions.length
+          ? <EmptyState icon="tv" title={t('library:noSuggestedPrograms')} /> : <ul className="live-list">
+          {guide.suggestions.map(row => <li key={row.id}><button data-live-item={row.id} onClick={() => guide.chooseProgram(row)}>
+            <Icon name="tv" size={18} /><strong dir="auto">{row.title}</strong><span>{suggestedInfo(guide, row, t)}</span>
+          </button></li>)}
+        </ul>)}
+        <div className="library-nav">
+          {guide.hasPrevious && <button className="secondary" disabled={guide.loading} onClick={guide.previousPage}>{t('library:previousPage')}</button>}
+          {guide.next !== null && <button className="secondary" disabled={guide.loading} onClick={guide.nextPage}>{t('library:nextPage')}</button>}
+        </div>
+      </> : guide.isRecordings ? <>
         {!guide.loading && !guide.error && (!guide.recordings.length
           ? <EmptyState icon="film" title={t('library:noRecordings')} /> : <ul className="live-list">
           {guide.recordings.map(row => <li key={row.id}><button data-live-item={row.id} disabled={!row.canPlay} onClick={() => play(row)}>

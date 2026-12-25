@@ -134,6 +134,10 @@
   .live-cell-text { gap: 0; }
   .live-cell-text .live-tags { display: none; }
 }
+.live-filters {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--panel-gap); max-width: 42rem; margin-block: var(--panel-gap);
+}
 .live-list { display: grid; gap: var(--mm-space-xs); }
 .live-list button {
   display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center;

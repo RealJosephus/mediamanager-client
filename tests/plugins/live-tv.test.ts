@@ -131,6 +131,44 @@ for (const profile of profiles) {
     } finally { await session.signOut(); }
   });
 
+  test(profile.name + ' retains live recommendation rank and uses real offsets for upcoming broadcasts', async () => {
+    const calls: string[][] = [];
+    const { session } = await fixture(profile, ({ url, path }) => {
+      assert.equal(path, 'LiveTv/Programs/Recommended');
+      const q = url.searchParams;
+      assert.equal(q.get('UserId'), userId);
+      assert.equal(q.get('Fields'), 'Overview,ChannelInfo');
+      const airing = q.get('IsAiring') === 'true';
+      assert.equal(q.get('HasAired'), airing ? null : 'false');
+      assert.equal(q.get(airing ? 'IsNews' : 'IsSeries'), 'true');
+      calls.push([q.get('StartIndex')!, q.get('Limit')!]);
+      const start = airing ? 0 : Number(q.get('StartIndex'));
+      const Items = ['third', 'first', 'second'].map(Id => ({ Id, ChannelId: channelId, ChannelName: 'Local',
+        ChannelNumber: '7.2', Name: Id, StartDate: guideStart, EndDate: guideEnd, IsNews: airing, IsSeries: !airing,
+        IsLive: airing, TimerId: 'scheduled' })).slice(start, start + Number(q.get('Limit')));
+      return Response.json({ Items, TotalRecordCount: airing ? 200 : 0 });
+    });
+    const recommended = session.listSuggestedPrograms!;
+    const now = { when: 'now', category: 'news' } as const;
+    const page = await recommended(now, 0, 2);
+    assert.deepEqual(page.entries.map(item => item.id), ['third', 'first']);
+    assert.equal(page.next, 2);
+    const last = await recommended(now, page.next!, 2);
+    assert.equal(last.next, null);
+    assert.deepEqual(last.entries.map(item => item.id), ['second']);
+    const row = last.entries[0]!;
+    assert.equal(row.timerId, 'scheduled');
+    assert.equal(row.category, 'news');
+    assert.equal(row.indicators?.live, true);
+    assert.deepEqual(row.channel, { id: channelId, name: 'Local', number: '7.2' });
+    const future = await recommended({ when: 'upcoming', category: 'series' }, 1, 1);
+    assert.deepEqual(future.entries.map(item => item.id), ['first']);
+    assert.equal(future.next, 2);
+    await assert.rejects(recommended(now, -1, 2), /request/);
+    await assert.rejects(recommended({ ...now, category: 'constructor' as never }, 0, 2), /request/);
+    assert.deepEqual(calls, [['0', '3'], ['0', '5'], ['1', '2']]);
+  });
+
   test(profile.name + ' pages overlapping guide programs, reads recorder defaults and manages both timer types', async () => {
     const { session, requests } = await fixture(profile, ({ path, method, url }) => {
       if (path === 'LiveTv/Channels') {

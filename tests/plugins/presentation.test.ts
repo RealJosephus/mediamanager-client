@@ -72,6 +72,30 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   return { session, calls, prefs, config };
 }
 
+test('on-now home sections keep native channel rank and do not page by the candidate count', async () => {
+  for (const connect of [mediaManager, jellyfin]) {
+    const { session } = await fixture(connect, { prefs: { homesection0: 'livetv' }, pager(path, query) {
+      assert.equal(path, 'LiveTv/Programs/Recommended');
+      assert.equal(query.get('IsAiring'), 'true');
+      assert.equal(query.get('StartIndex'), '0');
+      const Items = Array.from({ length: 13 }, (_, index) => ({ Type: 'LiveTvProgram', Id: String(index + 1).padStart(32, '0'),
+        Name: 'Show ' + (13 - index), ChannelId: show }));
+      return Response.json({ Items: Items.slice(0, Number(query.get('Limit'))), TotalRecordCount: 200 });
+    } });
+    const model = await session.presentation!({ television: false });
+    const section = model.home.sections.find(row => row.kind === 'on-now')!;
+    const titles: string[] = [];
+    for (let offset: number | null = 0; offset !== null;) {
+      const page = await session.fetchPage!(model.revision, section.id, offset);
+      assert.ok(page.entries.every(row => row.kind === 'program' && row.channelId === show));
+      titles.push(...page.entries.map(row => row.title));
+      assert.ok(titles.length <= 13 && (page.next === null || page.next > offset));
+      offset = page.next;
+    }
+    assert.deepEqual(titles, Array.from({ length: 13 }, (_, index) => 'Show ' + (13 - index)));
+  }
+});
+
 test('legacy and current library controllers bind their own facet identifiers and scoped media types', async () => {
   for (const [connect, version, modern] of [[jellyfin, '10.11.11', false], [jellyfin, '12.4', true], [mediaManager, '', true]] as const) {
     const { session, calls } = await fixture(connect, { version, pager(path, query) {

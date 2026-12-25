@@ -1,6 +1,7 @@
 // @ts-check
 import { cardPage, checkedId, included, key, record, validId } from './presentation-cards.mjs';
 import { videoLibraryQuery } from './library-query.mjs';
+import { suggestedPage } from './library-programs.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceHomeKind} Kind */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceHomeSection} Section */
@@ -310,8 +311,10 @@ export async function fetchSection({ plan, sectionId, offset, order, descending 
       if (!Array.isArray(list)) throw new Error('response');
       return recommendations({ Items: list, TotalRecordCount: list.length });
     }
-    case 'on-now':
-      path = 'LiveTv/Programs'; query.set('IsAiring', 'true'); break;
+    case 'on-now': {
+      const page = await suggestedPage((path, params) => get(path + '?' + params), query, { when: 'now' }, offset, size);
+      return { ...await recommendations(page), next: page.next };
+    }
     case 'active-recordings':
       path = 'LiveTv/Recordings'; query.set('IsInProgress', 'true'); break;
     case 'playlists':

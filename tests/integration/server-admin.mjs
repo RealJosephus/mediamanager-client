@@ -395,7 +395,10 @@ function recordingListings() {
     '<title>Studio reports</title><sub-title>Report ' + (index + 1) + '</sub-title>' +
     '<episode-num system="xmltv_ns">0.' + index + '.0</episode-num>' +
     (index === 0 ? '<new />' : '<previously-shown />') + '</programme>');
-  return { first, xml: listings.join('') };
+  const now = Date.now();
+  const current = '<programme start="' + xmlDate(now - 600000) + '" stop="' + xmlDate(now + 3600000) +
+    '" channel="c1"><title>Morning shuttle</title></programme>';
+  return { first, xml: current + listings.join('') };
 }
 
 async function verifyRecorder(recorder, first) {
@@ -414,6 +417,19 @@ async function verifyRecorder(recorder, first) {
   assert.deepEqual(episodes.map(row => [Date.parse(row.startIso), row.isSeries, row.indicators.repeat]),
     [[first, true, false], [first + 86400000, true, true]]);
   const [pilot] = episodes;
+  const live = await recorder.listSuggestedPrograms({ when: 'now' }, 0, 1);
+  assert.deepEqual(live.entries.map(row => [row.channel.name, row.channel.id, row.channelId, row.title]),
+    [['Local channel', pilot.channelId, pilot.channelId, 'Morning shuttle']]);
+  assert.equal(live.next, null);
+  const filter = { when: 'upcoming', category: 'series' };
+  const page = await recorder.listSuggestedPrograms(filter, 0, 1);
+  assert.equal(page.next, 1);
+  const tail = await recorder.listSuggestedPrograms(filter, page.next, 1);
+  assert.equal(tail.next, null);
+  assert.deepEqual([...page.entries, ...tail.entries].map(row => [row.id, row.channel.name, row.startIso]),
+    episodes.map(row => [row.id, 'Local channel', row.startIso]));
+  assert.deepEqual(await recorder.listSuggestedPrograms({ when: 'upcoming', category: 'movie' }, 0, 1),
+    { entries: [], next: null });
   const input = { programId: pilot.id, channelId: pilot.channelId, recordAnyTime: true, startIso: pilot.startIso, endIso: pilot.endIso };
   const defaults = await recorder.recordingDefaults({ ...input, series: false });
   await recorder.scheduleRecording({ ...input, series: false, options: { defaults,

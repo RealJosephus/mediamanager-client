@@ -53,6 +53,20 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
         if (path === 'Users/' + user + '/Items') return json({ Items: [], TotalRecordCount: 0 });
         if (path === 'LiveTv/Channels') return json({ Items: [{ Id: channel, Name: 'Studio TV', Number: '7' },
           { Id: other, Name: 'Regional TV', Number: '8' }], TotalRecordCount: 2 });
+        if (path === 'LiveTv/Programs/Recommended') {
+          const query = url.searchParams;
+          const current = { ...item, Type: 'LiveTvProgram', ChannelName: 'Studio TV', ChannelNumber: '7' };
+          if (query.get('IsAiring') === 'true') return json({ Items: [current], TotalRecordCount: 200 });
+          if (query.get('HasAired') !== 'false') return res.writeHead(400).end();
+          const skip = Number(query.get('StartIndex'));
+          const rows = Array.from({ length: 25 }, (_, index) => {
+            const time = Date.parse(end) + index * 3600000;
+            return { ...current, Id: String(index + 1).padStart(32, '0'), Name: 'Report ' + (index + 1),
+              IsLive: false, IsNews: index === 1, IsSeries: false, StartDate: new Date(time).toISOString(),
+              EndDate: new Date(time + 3600000).toISOString() };
+          }).filter(row => !query.has('IsNews') || row.IsNews);
+          return json({ Items: rows.slice(skip, skip + Number(query.get('Limit'))), TotalRecordCount: 0 });
+        }
         if (path === 'LiveTv/Programs') {
           const first = Date.parse(url.searchParams.get('MinEndDate'));
           if (!Number.isFinite(first)) return json({ Items: [item], TotalRecordCount: 1 });
@@ -149,6 +163,44 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     failures.clear();
     await button('Retry').press('Enter');
     await button('7 · Studio TV').and(page.locator(':focus')).waitFor();
+    await nowPlaying.waitFor();
+    failures.set('GET LiveTv/Programs/Recommended', 503);
+    await button('Recommended').click();
+    await page.locator('.live-guide [role=alert]').waitFor();
+    assert.equal(await button('Watch live').count(), 0);
+    failures.clear();
+    await button('Retry').click();
+    const suggested = page.locator('.live-list button').filter({ hasText: 'Studio broadcast' });
+    await suggested.waitFor();
+    assert.match(await suggested.innerText(), /7 · Studio TV/);
+    assert.equal(await button('Next page').count(), 0);
+    await suggested.click();
+    await button('Watch live').waitFor();
+    await button('Back').click();
+    await suggested.and(page.locator(':focus')).waitFor();
+    for (const control of await page.locator('.live-filters button').all()) {
+      const rect = await control.boundingBox();
+      assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= 354 && rect.height >= 44);
+    }
+    await page.locator('.live-filters').getByRole('button', { name: /Airtime/ }).click();
+    await page.getByRole('option', { name: 'Coming up', exact: true }).click();
+    await button('Next page').click();
+    await page.locator('.live-list button').filter({ hasText: 'Report 25' }).waitFor();
+    assert.equal(await page.locator('.live-list button').count(), 1);
+    await button('Previous page').waitFor();
+    await page.locator('.live-filters').getByRole('button', { name: /Program category/ }).click();
+    await page.getByRole('option', { name: 'News', exact: true }).click();
+    const news = page.locator('.live-list button').filter({ has: page.getByText('Report 2', { exact: true }) });
+    await news.waitFor();
+    assert.equal(await button('Previous page').count(), 0);
+    assert.equal(await button('Next page').count(), 0);
+    await news.click();
+    await page.getByRole('heading', { name: 'Report 2', exact: true }).waitFor();
+    await button('Record this program').waitFor();
+    assert.equal(await button('Watch live').count(), 0);
+    await button('Back').click();
+    await news.and(page.locator(':focus')).waitFor();
+    await button('Back').click();
     await nowPlaying.waitFor();
     await page.setViewportSize({ width: 568, height: 260 });
     const aboveNavigation = button => button.evaluate(node => {

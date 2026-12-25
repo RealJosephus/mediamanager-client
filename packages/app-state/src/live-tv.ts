@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { message } from '@mediamanager/i18n';
-import type { SourceChannelEntry, SourceEpgProgram, SourceRecordingDefaults, SourceRecordingEntry, SourceRecordingScheduleRequest, SourceRecordingTimer, SourceSeriesRecordingOptions } from '@mediamanager/plugin-sdk';
+import type { SourceChannelEntry, SourceEpgProgram, SourceProgramFilter, SourceSuggestedProgram, SourceRecordingDefaults,
+  SourceRecordingEntry, SourceRecordingScheduleRequest, SourceRecordingTimer, SourceSeriesRecordingOptions } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 
 export type LiveTvLibrary = Pick<ReturnType<typeof createLibraryHub>, 'liveChannels' | 'livePrograms' | 'recordings' | 'recordingTimers'
-  | 'recordingDefaults' | 'scheduleRecording' | 'cancelRecordingTimer' | 'editRecordingTimer'>;
+  | 'suggestedPrograms' | 'recordingDefaults' | 'scheduleRecording' | 'cancelRecordingTimer' | 'editRecordingTimer'>;
 
 export const guideSections = {
-  onNow: 'library:onNow', grid: 'library:programGuide', channels: 'library:guideChannels',
+  onNow: 'library:onNow', grid: 'library:programGuide', channels: 'library:guideChannels', suggestions: 'library:guideSuggestions',
   recordings: 'library:recordings', timers: 'library:recordingTimers', series: 'library:seriesTimers',
 } as const;
 type GuideSection = keyof typeof guideSections;
@@ -54,15 +55,19 @@ export function guideWindow(anchor: number, daily: boolean) {
 
 export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string, hourCycle: 'auto' | 'h23' | 'h12' = 'auto') {
   const [section, changeSection] = useState<GuideSection>('onNow');
-  const [features, setFeatures] = useState({ recordings: false, timers: false, options: false });
+  const [features, setFeatures] = useState({ recordings: false, timers: false, options: false, suggestions: false });
+  const [filter, changeFilter] = useState<SourceProgramFilter>({ when: 'now' });
+  const [suggestions, setSuggestions] = useState<readonly SourceSuggestedProgram[]>([]);
   const [recordings, setRecordings] = useState<readonly SourceRecordingEntry[]>([]);
   const [channelPages, setChannelPages] = useState([0]);
-  const [recordingPages, setRecordingPages] = useState([0]);
+  const [listPages, setListPages] = useState([0]);
   const isRecordings = section === 'recordings';
-  const offsets = isRecordings ? recordingPages : channelPages;
-  const setOffsets = isRecordings ? setRecordingPages : setChannelPages;
+  const isSuggestions = section === 'suggestions';
+  const offsets = isRecordings || isSuggestions ? listPages : channelPages;
+  const setOffsets = isRecordings || isSuggestions ? setListPages : setChannelPages;
   const previous = useRef<GuideSection>('onNow');
   const sections = (Object.keys(guideSections) as GuideSection[]).filter(key => key === 'recordings' ? features.recordings
+    : key === 'suggestions' ? features.suggestions
     : key === 'timers' || key === 'series' ? features.timers : true);
   const offset = offsets.at(-1)!;
   const [clock, setClock] = useState(Date.now);
@@ -150,9 +155,17 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     setLoading(true);
     if (!retry) {
       setError(undefined);
-      setChannels(channel ? [channel] : []); setPrograms([]); setNext(null);
+      setChannels(channel ? [channel] : []); setPrograms([]); setSuggestions([]); setNext(null);
     }
     async function read() {
+      if (isSuggestions) {
+        const page = await api.suggestedPrograms(slotId, filter, offset);
+        if (!active) return;
+        const distinct = new Map(page.entries.map(item => [item.channelId, item.channel]));
+        setChannels([...distinct.values()]); setPrograms(page.entries);
+        setSuggestions(page.entries); setNext(page.next);
+        return;
+      }
       if (isRecordings) {
         const page = await api.recordings(slotId, offset);
         if (active) { setRecordings(page.entries); setNext(page.next); }
@@ -169,7 +182,8 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       else {
         const page = await api.liveChannels(slotId, offset);
         if (!active) return;
-        setFeatures({ recordings: page.recordingsAvailable, timers: page.timersAvailable, options: page.recordingOptionsAvailable });
+        setFeatures({ recordings: page.recordingsAvailable, timers: page.timersAvailable,
+          options: page.recordingOptionsAvailable, suggestions: page.suggestionsAvailable });
         entries = page.entries;
         setNext(page.next); setBasis(page.seriesTimeBasis); setChannels(entries);
       }
@@ -181,17 +195,23 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       if (active) setError(reason instanceof Error && reason.message === 'forbidden' ? 'library:forbidden' : 'library:requestError');
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [api, slotId, offset, channel, startIso, endIso, timersOpen, isRecordings, section, revision]);
+  }, [api, slotId, offset, channel, startIso, endIso, timersOpen, isRecordings, isSuggestions, filter, section, revision]);
+
+  function setFilter(value: SourceProgramFilter) {
+    if (!isSuggestions || pendingWrite.current || value.when === filter.when && value.category === filter.category) return;
+    setError(undefined); setNotice(undefined); setLoading(true); setSuggestions([]); setNext(null);
+    setChannels([]); setPrograms([]); setListPages([0]); changeFilter(value);
+  }
 
   function setSection(name: GuideSection) {
     if (name === section || pendingWrite.current) return;
-    if (!isRecordings && !timersOpen) previous.current = section;
+    if (!isRecordings && !isSuggestions && !timersOpen) previous.current = section;
     setError(undefined); setNotice(undefined); setSubmission(undefined); setNext(null); setLoading(true);
     // The previous view has a different time window and channel selection.
     // Clear its actions in the same commit as the view switch, before effects run.
-    setChannels([]); setPrograms([]); setTimers([]); setRecordings([]);
+    setChannels([]); setPrograms([]); setTimers([]); setRecordings([]); setSuggestions([]);
     clearSetup(); setProgram(undefined); setTimer(undefined); setTimerPrompt(undefined); setChannel(undefined);
-    setRecordingPages([0]); changeSection(name);
+    setListPages([0]); changeSection(name);
   }
   function setChannel(value?: SourceChannelEntry) {
     // A channel opens on the guide's date. Browsing its daily schedule must not move the guide.
@@ -268,7 +288,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       setTimer(undefined);
       if (staleTimer.current) { setTimers([]); setLoading(true); setRevision(value => value + 1); }
     }
-    else if (timersOpen || isRecordings) setSection(previous.current);
+    else if (timersOpen || isRecordings || isSuggestions) setSection(previous.current);
     else if (channel) { setLoading(true); setChannel(undefined); }
     else return false;
     setNotice(undefined); setError(undefined); setSubmission(undefined);
@@ -302,7 +322,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     return grouped;
   }, [programs]);
   return {
-    sections, section, setSection, recordings, isRecordings,
+    sections, section, setSection, recordings, isRecordings, suggestions, isSuggestions, filter, setFilter,
     channels, byChannel, channel, setChannel, program, chooseProgram, timers, timersOpen, timer, chooseTimer,
     airing: (id: string) => byChannel.get(id)?.filter(row => Date.parse(row.startIso) <= clock && Date.parse(row.endIso) > clock) ?? [],
     startIso, endIso, basis, formats, locale, next, hasPrevious: offsets.length > 1, anyTime, fields, canSave, submission,
@@ -316,7 +336,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     setAnyTime: (value: boolean) => { setAnyTime(value); setSubmission(undefined); },
     timerPrompt, requestCancel: () => setTimerPrompt('cancel'), dismissPrompt: () => setTimerPrompt(undefined),
     discard: () => back(true),
-    loading, saving, error: error === 'library:requestError' && channels.length ? 'library:guideUnavailable' as const : error,
+    loading, saving, error: error === 'library:requestError' && channels.length && !isSuggestions ? 'library:guideUnavailable' as const : error,
     notice, clock, move, back, now: () => { setClock(Date.now()); setSelectedTime(undefined); },
     // Returning from playback mounts the list before the read effect runs. Don't
     // restore focus to a stale recording that will disappear during refresh.
@@ -416,6 +436,25 @@ export function programTags(program: SourceEpgProgram, enabled: SourceEpgProgram
     ...program.recording ? ['library:recordingActive' as const] : program.timerId ? ['library:recordingScheduled' as const] : [],
     ...program.seriesTimerId ? ['library:seriesTimer' as const] : [],
   ];
+}
+
+export function programFilters(guide: LiveGuide, t: typeof message) {
+  const { filter, setFilter } = guide;
+  return [
+    { label: t('library:broadcastWindow'), value: filter.when,
+      choices: [{ value: 'now', label: t('library:onNow') }, { value: 'upcoming', label: t('library:comingUp') }],
+      choose: (value: string) => setFilter({ ...filter, when: value === 'upcoming' ? value : 'now' }) },
+    { label: t('library:programCategory'), value: filter.category ?? 'all',
+      choices: [{ value: 'all', label: t('library:allProgramCategories') },
+        ...Object.entries(categories).map(([value, name]) => ({ value, label: t(name) }))],
+      choose: (value: string) => setFilter({ when: filter.when, category: Object.hasOwn(categories, value)
+        ? value as keyof typeof categories : undefined }) },
+  ];
+}
+
+export function suggestedInfo(guide: LiveGuide, item: SourceSuggestedProgram, t: typeof message) {
+  return [channelLabel(item.channel), guide.formats.date.format(new Date(item.startIso)),
+    programTime(guide, item, true), ...programTags(item).map(name => t(name))].join(' · ');
 }
 
 export function recordingInfo(guide: LiveGuide, item: SourceRecordingEntry, t: typeof message) {

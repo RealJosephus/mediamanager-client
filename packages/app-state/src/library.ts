@@ -31,7 +31,7 @@ import { checkPreference, type LibraryPersistence, type PreferenceName } from '@
 import { searchGroupStore } from './search-scope.ts';
 import type { SourceCollectionEdit, SourceItemRefreshRequest, SourcePlaylistEdit, SourcePlaylistSettingsChange, SourcePresentationRequest, SourceHomeView, SourceSearchRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest, SourceLibrarySort } from '@mediamanager/plugin-sdk';
 import { libraryOrders, type LibraryOrders, type OrderedPresentation } from './library-orders.ts';
-import type { SourceRecordingEdit, SourceRecordingScheduleRequest, SourceRecordingTimer } from '@mediamanager/plugin-sdk';
+import type { SourceProgramFilter, SourceRecordingEdit, SourceRecordingScheduleRequest, SourceRecordingTimer } from '@mediamanager/plugin-sdk';
 
 export interface RealtimeSlot extends SourceRealtimeConnection { slotId: string }
 
@@ -1605,13 +1605,18 @@ export function createLibraryHub(
       const rows = await withPersonalAccess(slotId, 'online', () => session.listChannels!(offset, limit + 1));
       return { entries: rows.slice(0, limit), next: rows.length > limit ? offset + limit : null,
         recordingsAvailable: !!session.listRecordings, timersAvailable: !!session.listRecordingTimers,
-        recordingOptionsAvailable: !!session.recordingDefaults,
+        recordingOptionsAvailable: !!session.recordingDefaults, suggestionsAvailable: !!session.listSuggestedPrograms,
         seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
     },
     async livePrograms(slotId: string, startIso: string, endIso: string, channelIds: readonly string[]) {
       const session = liveSession(slotId);
       if (!session.epgGrid) throw new Error('unsupported');
       return channelIds.length ? withPersonalAccess(slotId, 'online', () => session.epgGrid!(startIso, endIso, channelIds)) : [];
+    },
+    async suggestedPrograms(slotId: string, filter: SourceProgramFilter, offset = 0) {
+      const session = liveSession(slotId);
+      if (!session.listSuggestedPrograms) throw new Error('unsupported');
+      return withPersonalAccess(slotId, 'online', () => session.listSuggestedPrograms!(filter, offset, 24));
     },
     async recordings(slotId: string, offset = 0) {
       const session = liveSession(slotId);

@@ -688,6 +688,15 @@ export interface SourceEpgProgram {
   seriesTimerId?: string;
 }
 
+export interface SourceProgramFilter {
+  when: 'now' | 'upcoming';
+  category?: SourceEpgProgram['category'];
+}
+
+export interface SourceSuggestedProgram extends SourceEpgProgram {
+  channel: SourceChannelEntry;
+}
+
 export interface SourceRecordingEntry extends SourceCatalogEntry {
   inProgress: boolean;
   canPlay: boolean;
@@ -987,6 +996,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   readonly seriesTimeBasis?: 'utc' | 'server';
   listChannels?(offset?: number, limit?: number): Promise<readonly SourceChannelEntry[]>;
   epgGrid?(startIso: string, endIso: string, channelIds?: readonly string[]): Promise<readonly SourceEpgProgram[]>;
+  listSuggestedPrograms?(filter: SourceProgramFilter, offset: number, limit: number):
+    Promise<{ entries: readonly SourceSuggestedProgram[]; next: number | null }>;
   prepareLiveChannel?(channelId: string, supported: readonly string[], useDecoder: boolean): Promise<SourcePreparedStream>;
   /** Called before the player first requests stream bytes, so teardown can also release a pending encoding. */
   beginLiveStreamRead?(sessionId: string): void | Promise<void>;

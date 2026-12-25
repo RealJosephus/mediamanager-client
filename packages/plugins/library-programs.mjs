@@ -1,0 +1,98 @@
+// @ts-check
+import { programBadges } from './recording.mjs';
+
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceProgramFilter} Filter */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceSession} Session */
+/** @typedef {Record<string, any>} Row */
+/** @typedef {(path: string, query: URLSearchParams) => Promise<{ Items: Row[], TotalRecordCount?: number }>} Read */
+
+const categories = { movie: 'IsMovie', series: 'IsSeries', kids: 'IsKids', news: 'IsNews', sports: 'IsSports' };
+
+/**
+ * An airing page is a ranked prefix. Jellyfin scores a window of programs,
+ * ignores StartIndex, and reports the window size as TotalRecordCount.
+ * Look one ahead in rank order. Future listings use ordinary offsets.
+ * @param {Read} read @param {URLSearchParams} query @param {Filter} filter @param {number} offset @param {number} limit
+ */
+export async function suggestedPage(read, query, filter, offset, limit) {
+  const airing = filter.when === 'now';
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 ||
+    offset + limit >= 2147483647 || !airing && filter.when !== 'upcoming') throw new Error('request');
+  if (filter.category !== undefined) {
+    if (!Object.hasOwn(categories, filter.category)) throw new Error('request');
+    query.set(categories[filter.category], 'true');
+  }
+  query.set('IsAiring', String(airing));
+  if (!airing) query.set('HasAired', 'false');
+  query.set('Fields', [query.get('Fields'), 'ChannelInfo'].filter(Boolean).join(','));
+  query.set('StartIndex', String(airing ? 0 : offset));
+  query.set('Limit', String((airing ? offset : 0) + limit + 1));
+  query.set('EnableTotalRecordCount', 'false');
+  const page = await read('LiveTv/Programs/Recommended', query);
+  if (!Array.isArray(page?.Items)) throw new Error('response');
+  const start = airing ? offset : 0;
+  const more = page.Items.length > start + limit;
+  const Items = page.Items.slice(start, start + limit);
+  return { Items, next: more ? offset + limit : null };
+}
+
+/**
+ * @param {Read} read @param {string} userId @param {(value: unknown) => string} identifier
+ * @param {(value: unknown) => string} instant @param {boolean} explicitNewFlag
+ */
+export function guidePrograms(read, userId, identifier, instant, explicitNewFlag) {
+  /** @param {Row} row @returns {import('../plugin-sdk/src/index.ts').SourceEpgProgram} */
+  function program(row) {
+    const channelId = identifier(row.ChannelId), id = identifier(row.Id);
+    if (typeof row.Name !== 'string') throw new Error('response');
+    return { id, channelId, title: row.Name, overview: row.Overview ?? undefined,
+      startIso: instant(row.StartDate), endIso: instant(row.EndDate), isSeries: row.IsSeries === true,
+      timerId: row.TimerId || undefined, seriesTimerId: row.SeriesTimerId || undefined, ...programBadges(row, explicitNewFlag) };
+  }
+
+  /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['epgGrid']>} */
+  const epgGrid = async (startIso, endIso, channelIds) => {
+    const start = instant(startIso), end = instant(endIso);
+    if (end <= start) throw new Error('response');
+    if (channelIds && !channelIds.length) return [];
+    const query = new URLSearchParams({ UserId: userId, MinEndDate: start, MaxStartDate: end, Fields: 'Overview',
+      SortBy: 'StartDate', SortOrder: 'Ascending', Limit: '100', EnableTotalRecordCount: 'true' });
+    if (channelIds) query.set('ChannelIds', channelIds.map(identifier).join(','));
+    /** @type {Map<string, import('../plugin-sdk/src/index.ts').SourceEpgProgram>} */
+    const programs = new Map();
+    const seenPages = new Set();
+    for (let offset = 0;;) {
+      query.set('StartIndex', String(offset));
+      const page = await read('LiveTv/Programs', query);
+      if (!page.Items.length) break;
+      const signature = JSON.stringify(page.Items.map(row => row.Id));
+      if (seenPages.has(signature)) throw new Error('response');
+      seenPages.add(signature);
+      for (const row of page.Items) {
+        const item = program(row);
+        if (item.endIso <= item.startIso || item.startIso >= end || item.endIso <= start ||
+          channelIds && !channelIds.includes(item.channelId)) continue;
+        programs.set(item.id, item);
+      }
+      offset += page.Items.length;
+      if (page.TotalRecordCount !== undefined && Number.isSafeInteger(page.TotalRecordCount) ? offset >= page.TotalRecordCount : page.Items.length < 100) break;
+    }
+    return [...programs.values()].sort((a, b) => a.startIso.localeCompare(b.startIso) || a.endIso.localeCompare(b.endIso) || a.id.localeCompare(b.id));
+  };
+
+  /** @type {NonNullable<Session['listSuggestedPrograms']>} */
+  const listSuggestedPrograms = async (filter, offset, limit) => {
+    const query = new URLSearchParams({ UserId: userId, Fields: 'Overview', EnableImages: 'false' });
+    const page = await suggestedPage(read, query, filter, offset, limit);
+    const entries = page.Items.map(row => {
+      const item = program(row);
+      if (item.endIso <= item.startIso) throw new Error('response');
+      const number = row.ChannelNumber == null ? undefined : String(row.ChannelNumber);
+      const name = typeof row.ChannelName === 'string' && row.ChannelName.trim() ? row.ChannelName : number;
+      if (!name) throw new Error('response');
+      return { ...item, channel: { id: item.channelId, name, number: number === name ? undefined : number } };
+    });
+    return { entries, next: page.next };
+  };
+  return { epgGrid, listSuggestedPrograms };
+}

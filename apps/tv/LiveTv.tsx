@@ -1,7 +1,7 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import { tuneTelevision, type TelevisionPlayback } from './live-playback';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
-import { channelLabel, guideSections, programTags, programTime, recordingDays, recordingInfo, useLiveGuide, type LiveGuide } from '@mediamanager/app-state/live-tv';
+import { channelLabel, guideSections, programFilters, programTags, programTime, suggestedInfo, recordingDays, recordingInfo, useLiveGuide, type LiveGuide } from '@mediamanager/app-state/live-tv';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { i18n } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { ProgramGrid } from './ProgramGrid';
+import { TVChoices } from './PluginFields';
 import { Action, CatalogTabs, ConfirmationDialog, LibraryHeading, NavigationAction, actionListContent } from './Action';
 import type { openLibrary } from './library';
 import { supportsVideo, VideoPlayer } from './VideoPlayer';
@@ -120,7 +121,19 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
         </ConfirmationDialog>}
       </>}
       {guide.saving && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
-    </ScrollView> : guide.isRecordings ? <>
+    </ScrollView> : guide.isSuggestions ? <>
+      <View className="flex-row flex-wrap gap-2">
+        {programFilters(guide, t).map(filter => <TVChoices key={filter.label} label={filter.label} selected={[filter.value]}
+          disabled={false} choices={filter.choices} choose={filter.choose} />)}
+        {guide.hasPrevious && <Action label={t('library:previousPage')} disabled={guide.loading} press={guide.previousPage} />}
+        {guide.next !== null && <Action label={t('library:nextPage')} disabled={guide.loading} press={guide.nextPage} />}
+      </View>
+      {guide.loading ? <Text className="text-secondary text-lg">{t('library:loading')}</Text> : !guide.error && <FlashList
+        data={guide.suggestions} keyExtractor={row => row.id}
+        ListEmptyComponent={<Text className="text-secondary text-lg">{t('library:noSuggestedPrograms')}</Text>}
+        renderItem={({ item }) => <View className="p-2"><Action label={[item.title, suggestedInfo(guide, item, t)].join(' · ')}
+          press={() => guide.chooseProgram(item)} /></View>} />}
+    </> : guide.isRecordings ? <>
       {(guide.hasPrevious || guide.next !== null) && <View className="flex-row gap-2">
         {guide.hasPrevious && <Action label={t('library:previousRecordings')} disabled={guide.loading} press={guide.previousPage} />}
         {guide.next !== null && <Action label={t('library:nextRecordings')} disabled={guide.loading} press={guide.nextPage} />}
