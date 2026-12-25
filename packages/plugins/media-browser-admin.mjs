@@ -8,7 +8,8 @@ import { accountAdmin } from './media-browser-accounts.mjs';
 import { accountChoices, accountField, accountValue } from './media-browser-user-choice.mjs';
 import { policyInput, policyRecords } from './media-browser-policy.mjs';
 import { networkInput, networkRecords } from './media-browser-network.mjs';
-import { serverList, serverRecords } from './media-browser-server-lists.mjs';
+import { checkResumeRange, serverInput, serverRecords } from './media-browser-server-lists.mjs';
+import { serverLanguages } from './media-browser-locales.mjs';
 import { encoderInput, encoderValue } from './media-browser-encoding.mjs';
 import { providerDefaults } from './media-browser-provider-defaults.mjs';
 import { previewLink, previewPage, previewValue } from './media-browser-trickplay.mjs';
@@ -179,14 +180,14 @@ function settingsSection(name, record, prefix, values, page, tr, controls, polic
     const control = controls?.get(key);
     const preference = page === 'network' ? networkInput(id, value, label, tr)
       : page === 'encoding' ? encoderInput(id, value, label, tr)
-      : page === 'server' ? serverList(id, value, label, tr)
+      : page === 'server' ? serverInput(id, value, label, tr)
       : policy && policyInput(id, value, label, tr, policy);
     if (preference) {
       fields.push(preference.field);
       values[id] = preference.value;
     } else if (control) {
       fields.push({ id, label, labelKey, ...control });
-      values[id] = control.kind === 'status-card' ? 'No entries available.' : value;
+      values[id] = control.kind === 'status-card' ? 'No entries available.' : page === 'server' ? value ?? '' : value;
     } else if ((value == null || typeof value === 'string') && credentialName.test(key)) {
       addCredential(fields, values, { id, label, labelKey, kind: 'secret' }, value, tr);
     } else if (page === 'Branding' && (key === 'LoginDisclaimer' || key === 'CustomCss')) {
@@ -537,6 +538,7 @@ export function adminOperations(request, root, options = {}) {
         return { ...editor, baselineSnapshot: { ...editor.baselineSnapshot, document: record } };
       }
       if (page === 'server') {
+        for (const key of directorySettings.get(page) ?? []) if (!Object.hasOwn(record, key)) record[key] = undefined;
         const previews = previewLink(record, tr);
         if (previews) pages = [previews];
         const providers = defaults.link(record);
@@ -601,7 +603,8 @@ export function adminOperations(request, root, options = {}) {
         }
         const visible = page === 'server' && options.inlineNetwork
           ? Object.fromEntries(Object.entries(record).filter(([key]) => !options.inlineNetwork?.keys.has(key))) : record;
-        sections.push({ ...settingsSection(title, visible, '', values, page, tr), titleKey });
+        const controls = page === 'server' ? await serverLanguages(request, visible) : undefined;
+        sections.push({ ...settingsSection(title, visible, '', values, page, tr, controls), titleKey });
       }
     } else if (page.startsWith('user:') && adminGuid.test(page.slice(5))) {
       const editor = await options.accountEditor?.read(page.slice(5), tr, review?.document);
@@ -741,6 +744,7 @@ export function adminOperations(request, root, options = {}) {
     const target = user ? settingsRecord(record[part]) : page === 'LiveTv'
       ? settingsRecord(review ? review.document : await get(configurationPath(page))) : record;
     const before = user ? settingsRecord(original[part]) : original;
+    if (page === 'server') checkResumeRange(before, target, changes);
     if (policy && section.fields.some(field => field.id === 'policy.EnableLyricManagement' && field.kind === 'select')
       && !Object.prototype.hasOwnProperty.call(changes, 'policy.EnableLyricManagement')) {
       throw new Error('lyric-permission-required');

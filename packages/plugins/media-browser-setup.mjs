@@ -1,4 +1,5 @@
 // @ts-check
+import { localeChoices } from './media-browser-locales.mjs';
 import { atLeast } from './presentation.mjs';
 import { libraryTypes, newLibrary } from './media-browser-libraries.mjs';
 
@@ -11,20 +12,6 @@ import { libraryTypes, newLibrary } from './media-browser-libraries.mjs';
  *   family: import('./media-browser-access.mjs').Family, tr: ReturnType<typeof import('./localize.mjs').localize>, target: string,
  *   step(page: Page, submit: Submit): Page, choice: typeof import('./media-browser-access.mjs').choice,
  *   form: typeof import('./media-browser-access.mjs').form, verify(signal: AbortSignal): Promise<void> }} Setup */
-
-/** @param {unknown} raw @param {string} key @param {string} name @param {unknown} selected */
-function choices(raw, key, name, selected) {
-  if (!Array.isArray(raw)) throw Error('response');
-  /** @type {Map<string, string>} */
-  const options = new Map();
-  for (const row of raw) {
-    const id = row?.[key], label = row?.[name];
-    if (typeof id === 'string' && id.trim() && typeof label === 'string' && label.trim() && !options.has(id)) options.set(id, label);
-  }
-  if (!options.size) throw Error('response');
-  if (typeof selected === 'string' && selected.trim() && !options.has(selected)) options.set(selected, selected);
-  return Array.from(options, ([value, label]) => ({ value, label }));
-}
 
 /** @param {unknown} error */
 function status(error) { return /** @type {{status?: number}} */ (error)?.status; }
@@ -57,7 +44,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     ['PreferredMetadataLanguage', 'Metadata language', cultures, 'TwoLetterISOLanguageName', 'DisplayName', 'en'],
     ['MetadataCountryCode', 'Metadata country', countries, 'TwoLetterISORegionName', 'DisplayName', 'US'],
   ]) {
-    const options = choices(rows, key, display, original[id]);
+    const options = localeChoices(rows, key, display, original[id]);
     fields.push({ id, label: tr(label), kind: 'select', options, required: true,
       defaultValue: options.find(option => option.value === (original[id] || fallback))?.value ?? options[0]?.value });
   }

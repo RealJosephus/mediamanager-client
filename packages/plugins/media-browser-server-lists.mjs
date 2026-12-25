@@ -11,11 +11,43 @@ const keys = new Map([
   ['CastReceiverApplications', ['Id', 'Name']],
 ]);
 
+const integers = new Set([
+  'MinResumePct', 'MaxResumePct', 'MinResumeDurationSeconds', 'MinAudiobookResume', 'MaxAudiobookResume',
+  'InactiveSessionThreshold', 'LibraryMonitorDelay', 'LibraryUpdateDuration', 'CacheSize', 'LogFileRetentionDays',
+  'RemoteClientBitrateLimit', 'ImageExtractionTimeoutMs', 'LibraryScanFanoutConcurrency', 'LibraryMetadataRefreshConcurrency',
+  'DummyChapterDuration', 'ParallelImageEncodingLimit', 'ActivityLogRetentionDays',
+]);
+const percentages = ['MinResumePct', 'MaxResumePct'];
+
+/** @param {Record<string, unknown>} before @param {Record<string, unknown>} current @param {Readonly<Record<string, unknown>>} changes */
+export function checkResumeRange(before, current, changes) {
+  if (!percentages.some(key => Object.hasOwn(changes, key))) return;
+  for (const key of percentages) {
+    if (before[key] !== current[key]) throw Error('configuration-changed');
+  }
+  const { MinResumePct, MaxResumePct } = { ...current, ...changes };
+  if (typeof MinResumePct === 'number' && typeof MaxResumePct === 'number' && MinResumePct > MaxResumePct) throw Error('invalid-setting');
+}
+
 /** @param {string} id @param {unknown} value @param {string} label @param {Translate} tr
  * @returns {{field: Field, value: unknown} | undefined} */
-export function serverList(id, value, label, tr) {
+export function serverInput(id, value, label, tr) {
+  const common = { id, label, labelKey: 'server:setting_' + id };
+  if (id === 'PreviousVersionStr' || id === 'PreviousVersion') {
+    const text = value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value);
+    return { field: { ...common, kind: 'status-card', ...!text && { statusKey: 'server:choice_None' } }, value: text || 'None' };
+  }
+  if (integers.has(id) && (value == null || typeof value === 'number')) {
+    // Audiobooks use two independent intervals in minutes, measured from
+    // opposite ends. Only video percentage thresholds form an ordered pair.
+    const max = percentages.includes(id) || id === 'MinAudiobookResume' || id === 'MaxAudiobookResume' ? 100 : 2147483647;
+    const min = id === 'MaxResumePct' || id === 'MaxAudiobookResume' ? 1 : 0;
+    return { field: { ...common, kind: 'number', min, max, step: 1, required: value != null,
+      ...id === 'ActivityLogRetentionDays' && { description: tr('A value of zero removes all past entries when activity log cleanup runs.') } },
+      value: value ?? '' };
+  }
   if (!Array.isArray(value)) return;
-  const field = { id, label, labelKey: 'server:setting_' + id, kind: /** @type {const} */ ('record-list') };
+  const field = { ...common, kind: /** @type {const} */ ('record-list') };
   if (single.has(id)) {
     if (!value.every(item => item == null || typeof item === 'string')) return;
     const column = id === 'CorsHosts' ? tr('Allowed origin') : id === 'SortRemoveWords' ? tr('Word')

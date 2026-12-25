@@ -1733,6 +1733,59 @@ test('server provider defaults check live choices per media type without rewriti
   }
 });
 
+test('global settings resolve server locales and recheck both limits of the resume window during a merge', async () => {
+  let french = true, writes = 0;
+  const config = { ServerName: 'Cinema', UICulture: 'custom-locale', PreferredMetadataLanguage: 'en', MetadataCountryCode: 'US',
+    PreviousVersionStr: '10.10.7', MinResumePct: 5, MaxResumePct: 90, MinResumeDurationSeconds: 100,
+    MinAudiobookResume: 1, MaxAudiobookResume: 5, ActivityLogRetentionDays: 30, ParallelImageEncodingLimit: 2,
+    LibraryScanFanoutConcurrency: 0 };
+  const session = adminOperations(async (path, init) => {
+    if (path === 'Localization/Options') return Response.json([{ Value: 'fr-FR', Name: 'French' }]);
+    if (path === 'Localization/Cultures') return Response.json([
+      { TwoLetterISOLanguageName: 'en', DisplayName: 'English' },
+      ...french ? [{ TwoLetterISOLanguageName: 'fr', DisplayName: 'French' }] : [],
+    ]);
+    if (path === 'Localization/Countries') return Response.json([{ TwoLetterISORegionName: 'CA', DisplayName: 'Canada' }]);
+    assert.equal(path, 'System/Configuration');
+    if (init?.method === 'POST') {
+      Object.assign(config, JSON.parse(String(init.body)));
+      writes++;
+    }
+    return Response.json(config);
+  }, address);
+  const first = await session.loadAdminState('server');
+  assert.ok(validateUiSchema(first.schema).valid);
+  const fields = first.schema.sections[0]!.fields;
+  assert.equal(fields.find(field => field.id === 'CachePath')?.kind, 'directory-picker');
+  assert.equal(fields.find(field => field.id === 'MetadataPath')?.kind, 'directory-picker');
+  assert.deepEqual(fields.find(field => field.id === 'UICulture')?.options?.map(option => option.value), ['fr-FR', 'custom-locale']);
+  const save = (changes: Record<string, unknown>) => session.saveAdminState(changes, first.baselineSnapshot);
+  await assert.rejects(save({ PreviousVersionStr: '1' }), /forbidden/);
+  for (const change of [
+    { MinResumePct: 91 }, { MinResumePct: 5, MaxResumePct: 4 }, { MaxResumePct: 101 }, { MinResumeDurationSeconds: 1.5 },
+    { MinAudiobookResume: 101 }, { MaxAudiobookResume: 0 }, { ParallelImageEncodingLimit: -1 }, { ActivityLogRetentionDays: -1 },
+    { LibraryScanFanoutConcurrency: 2147483648 }, { MetadataCountryCode: 'ZZ' }, { PreferredMetadataLanguage: 'de' },
+  ]) await assert.rejects(save(change), /invalid-setting/);
+  config.MaxResumePct = 85;
+  await assert.rejects(save({ MinResumePct: 15 }), /configuration-changed/);
+  french = false;
+  await assert.rejects(save({ PreferredMetadataLanguage: 'fr' }), /invalid-setting/);
+  assert.equal(writes, 0);
+  french = true;
+  const saved = await save({ MinAudiobookResume: 7, MaxAudiobookResume: 3, ActivityLogRetentionDays: 0,
+    PreferredMetadataLanguage: 'fr', UICulture: 'fr-FR', MetadataCountryCode: 'CA', MinResumeDurationSeconds: 0 });
+  assert.equal(saved.values.MaxResumePct, 85);
+  assert.equal(saved.values.ActivityLogRetentionDays, 0);
+  assert.equal(config.MinAudiobookResume, 7);
+  assert.equal(config.MaxAudiobookResume, 3);
+  assert.equal(config.MetadataCountryCode, 'CA');
+  assert.equal(config.PreferredMetadataLanguage, 'fr');
+  assert.equal(config.UICulture, 'fr-FR');
+  assert.equal(config.PreviousVersionStr, '10.10.7');
+  assert.ok(!Object.hasOwn(config, 'CachePath'));
+  assert.equal(writes, 1);
+});
+
 test('ordered server rules preserve unknown row data privately and bind changes to a reviewed list', async () => {
   let config = { ServerName: 'Current', SortRemoveWords: ['the', 'a'], SortReplaceCharacters: ['.'], SortRemoveCharacters: ['-'],
     CodecsUsed: ['hevc'], CorsHosts: ['*'], CastReceiverApplications: [{ Name: 'Kitchen', Id: 'aa', AppToken: 'private-cast' }],
