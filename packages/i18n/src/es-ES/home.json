@@ -74,6 +74,7 @@
   "noResults": "Sin coincidencias",
   "admin": "Administrador",
   "manage": "Gestionar servidor",
+  "myAccount": "Mi cuenta",
   "cache": "Caché HTTPS local",
   "temporary": "Caché temporal y flujos locales",
   "cacheHint": "Guarda fotos o vídeos desde una dirección HTTPS.",

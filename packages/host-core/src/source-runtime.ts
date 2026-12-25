@@ -122,7 +122,7 @@ function sessionClient(instance: SourceInstance, primary: string | undefined, au
         } else if (signalIndex !== undefined) {
           proxy[name] = (...args: unknown[]) => withSignal(args[signalIndex] as AbortSignal | undefined,
             operation => invoke(name, args.slice(0, signalIndex), operation));
-        } else if (name === 'performAdminAction') {
+        } else if (name === 'performAdminAction' || name === 'performAccountAction') {
           proxy[name] = (id: string, inputs: unknown, baseline: unknown, context?: import('@mediamanager/plugin-sdk').SourceAdminOperation) =>
             withSignal(context?.signal, operation => invoke(name, [id, inputs, baseline, context?.id], operation));
         } else if (name === 'signOut') {

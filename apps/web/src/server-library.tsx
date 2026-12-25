@@ -173,7 +173,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   }, [openStartHub]);
   const [standaloneSearch, setStandaloneSearch] = useState(false);
   const shell = useShellActions();
-  const { adminSlot, setAdminSlotId, adminEntry, adminKey, editMetadata } = useAdminTarget(slots, unavailable, locks.locked);
+  const { adminSlot, setAdminSlotId, adminEntry, adminKey, editMetadata, openAccount } = useAdminTarget(slots, unavailable, locks.locked);
   const [section, setSection] = useState<LibrarySection>('home');
   const [draft, setDraft] = useState(''), [search, setSearch] = useState('');
   const [seriesDraft, setSeriesDraft] = useState(''), [seriesSearch, setSeriesSearch] = useState('');
@@ -1841,6 +1841,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         onReauthenticate={reauthenticate}
         onSetWatchDestinations={setWatchDestinations}
         onManageServer={slotId => setAdminSlotId(slotId)}
+        onManageAccount={openAccount}
         onRemoveSlot={(slotId, discovery) => setRemoval({ kind: 'slot', slotId, discovery })}
         onTogglePlugin={togglePlugin}
         onConfigureCatalog={editCatalog}

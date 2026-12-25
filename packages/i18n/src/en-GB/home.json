@@ -74,6 +74,7 @@
   "noResults": "No matches",
   "admin": "Administrator",
   "manage": "Manage server",
+  "myAccount": "My account",
   "cache": "Local HTTPS cache",
   "temporary": "Temporary cache and local streams",
   "cacheHint": "Save photos or videos from an HTTPS address.",

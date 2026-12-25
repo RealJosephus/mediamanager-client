@@ -74,6 +74,7 @@
   "noResults": "一致なし",
   "admin": "管理者",
   "manage": "サーバーを管理",
+  "myAccount": "マイアカウント",
   "cache": "ローカル HTTPS キャッシュ",
   "temporary": "一時キャッシュとローカル配信",
   "cacheHint": "HTTPS アドレスから写真や動画を保存します。",

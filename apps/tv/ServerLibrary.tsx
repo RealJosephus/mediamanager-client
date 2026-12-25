@@ -150,7 +150,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [sources, setSources] = useState(false);
-  const { adminSlot, setAdminSlotId, adminEntry, adminKey, editMetadata } = useAdminTarget(slots, overview?.unavailable, overview?.locked);
+  const { adminSlot, setAdminSlotId, adminEntry, adminKey, editMetadata, openAccount } = useAdminTarget(slots, overview?.unavailable, overview?.locked);
   const [destinations, setDestinations] = useState<Awaited<ReturnType<Hub['watchSyncDestinations']>>>([]);
   const [login, setLogin] = useState<RegisteredSourcePluginInfo>();
   const [alias, setAlias] = useState('');
@@ -1186,7 +1186,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             {!profile.isLocked(slot.slotId) && <Action label={t(slot.playable || slot.isApiKeyAdmin ? 'home:reconnect' : 'home:settings')} press={() => reauthenticate(slot)} />}
             {index > 0 && <Action label={t('library:moveUp')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, -1); return refreshSlots(hub); }, applySlots)} />}
             {index < slots.length - 1 && <Action label={t('library:moveDown')} press={() => void run(async () => { await hub.moveSlot(slot.slotId, 1); return refreshSlots(hub); }, applySlots)} />}
-            {!overview?.unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin') && <Action label={t('home:manage')} press={() => setAdminSlotId(slot.slotId)} />}
+            {!overview?.unavailable.includes(slot.slotId) && !profile.isLocked(slot.slotId) && slot.capabilities.includes('declarativeAccount') &&
+              <Action label={t('home:myAccount')} disabled={busy} press={() => openAccount(slot.slotId)} />}
+            {!overview?.unavailable.includes(slot.slotId) && !profile.isLocked(slot.slotId) && slot.capabilities.includes('declarativeAdmin') && <Action label={t('home:manage')} press={() => setAdminSlotId(slot.slotId)} />}
             {(!discoveryIds.has(slot.pluginId) || slots.some(other => other !== slot && other.pluginId === slot.pluginId)) &&
             <Action label={t(discoveryIds.has(slot.pluginId) ? 'common:delete' : 'library:removeSource')} disabled={busy}
               press={() => setRemoval({ kind: 'slot', slotId: slot.slotId, discovery: discoveryIds.has(slot.pluginId) })} />}

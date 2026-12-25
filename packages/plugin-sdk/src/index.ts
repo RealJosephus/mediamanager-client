@@ -55,6 +55,7 @@ export type SourceDomainCapability =
   | 'profileLock'
   | 'userState'
   | 'crossSourceSyncHub'
+  | 'declarativeAccount'
   | 'declarativeItemAdmin'
   | 'declarativeAdmin';
 
@@ -957,6 +958,12 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   syncClock?(): Promise<{ receivedMs: number; sentMs: number }>;
   sendSyncAction?(action: SyncAction): Promise<void>;
   decodeSyncEvent?(message: unknown): SyncEvent | undefined | Promise<SyncEvent | undefined>;
+  /** Forms for the signed-in person. These grants are separate from server and item administration. */
+  loadAccountState?(page?: string, uiLocale?: string, formats?: SourceAdminFormats): Promise<SourceAdminState>;
+  readAccountImage?(baseline: Readonly<Record<string, unknown>>, fieldId: string): Promise<string>;
+  saveAccountState?(changes: Readonly<Record<string, unknown>>, baseline: Readonly<Record<string, unknown>>): Promise<SourceAdminState>;
+  performAccountAction?(actionId: string, values: Readonly<Record<string, unknown>>, baseline: Readonly<Record<string, unknown>>,
+    operation?: SourceAdminOperation): Promise<SourceAdminActionResult>;
   /** Native forms use the same provider-owned configuration grant without loading page HTML. */
   loadAdminState?(page?: string, presentation?: 'form', uiLocale?: string, formats?: SourceAdminFormats): Promise<SourceAdminState>;
   /** Item-only accounts never receive a server settings entry point. Revalidate every page and operation. */
@@ -1710,7 +1717,7 @@ const VALID_SOURCE_CAPS = new Set<string>([
   'manageRecordings',
   'catalog', 'metadata', 'search', 'onlineVideo', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
   'qualitySelection', 'externalMatroskaProxy', 'deviceSignIn', 'connectionFlow', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music', 'instantMix', 'musicGenres', 'audiobooks',
-  'syncPlay', 'devicePlayback', 'profileLock', 'userState', 'crossSourceSyncHub', 'declarativeAdmin', 'declarativeItemAdmin',
+  'syncPlay', 'devicePlayback', 'profileLock', 'userState', 'crossSourceSyncHub', 'declarativeAdmin', 'declarativeItemAdmin', 'declarativeAccount',
 ]);
 const VALID_UI_KINDS = new Set<string>([
   'text', 'secret', 'number', 'switch', 'select', 'multiselect', 'key-value-table', 'record-list',

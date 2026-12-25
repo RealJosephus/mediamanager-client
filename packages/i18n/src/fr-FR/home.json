@@ -74,6 +74,7 @@
   "noResults": "Aucun résultat",
   "admin": "Administrateur",
   "manage": "Gérer le serveur",
+  "myAccount": "Mon compte",
   "cache": "Cache HTTPS local",
   "temporary": "Cache temporaire et flux locaux",
   "cacheHint": "Enregistrez des photos ou vidéos depuis une adresse HTTPS.",

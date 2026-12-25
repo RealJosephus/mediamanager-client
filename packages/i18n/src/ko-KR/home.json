@@ -74,6 +74,7 @@
   "noResults": "일치 항목 없음",
   "admin": "관리자",
   "manage": "서버 관리",
+  "myAccount": "내 계정",
   "cache": "로컬 HTTPS 캐시",
   "temporary": "임시 캐시 및 로컬 스트림",
   "cacheHint": "HTTPS 주소에서 사진이나 동영상을 저장하세요.",

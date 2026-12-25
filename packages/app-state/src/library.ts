@@ -260,7 +260,7 @@ export function createLibraryHub(
   const disconnecting = new Map<string, Promise<void>>();
   const disabling = new Set<string>();
   const negotiating = new Map<Promise<LibraryStream>, string>();
-  const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; presentation?: 'form';
+  const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; presentation?: 'form'; account: boolean;
     directories: Map<string, Set<string>>; running?: { actionId: string; controller?: AbortController } }>();
   const adminAccess = new Map<string, symbol>();
   const adminPending = new WeakMap<SourceSession, Promise<void>>();
@@ -435,6 +435,7 @@ export function createLibraryHub(
       if (capability === 'offlineDownload') return session.playable && !!session.userId && typeof session.openDownload === 'function';
       if (capability === 'liveTvDvr') return session.listChannels && session.epgGrid;
       if (capability === 'manageRecordings') return session.scheduleRecording && session.cancelRecordingTimer;
+      if (capability === 'declarativeAccount') return !!session.userId && session.accountKind === 'user' && !!session.loadAccountState;
       if (capability === 'declarativeItemAdmin') return !!session.userId && session.accountKind !== 'anonymous' && !!session.loadItemAdminState;
       return capability !== 'declarativeAdmin' || session.loadAdminState;
     });
@@ -878,7 +879,8 @@ export function createLibraryHub(
   function requireAdmin(slotId: string) {
     const runtime = runtimes.get(slotId);
     if (closed || disconnecting.has(slotId) || !runtime?.slot.enabled ||
-      !(runtime.slot.capabilities.includes('declarativeAdmin') && runtime.session.loadAdminState ||
+      !(runtime.slot.capabilities.includes('declarativeAccount') && runtime.session.loadAccountState ||
+        runtime.slot.capabilities.includes('declarativeAdmin') && runtime.session.loadAdminState ||
         runtime.slot.capabilities.includes('declarativeItemAdmin') && runtime.session.loadItemAdminState)) {
       throw new Error('forbidden');
     }
@@ -988,20 +990,23 @@ export function createLibraryHub(
     }
   }
 
-  function publishAdminView(slotId: string, state: SourceAdminState, session: SourceSession, presentation?: 'form'): AdminView {
+  function publishAdminView(slotId: string, state: SourceAdminState, session: SourceSession, presentation?: 'form', account = false): AdminView {
     if (requireAdmin(slotId) !== session) throw new Error('forbidden');
     if (!validateUiSchema(state.schema).valid) throw new Error('response');
     const revision = createId();
     const fields = state.schema.sections.flatMap(section => section.fields);
     const values = { ...Object.fromEntries(fields.filter(field => field.defaultValue !== undefined)
       .map(field => [field.id, field.defaultValue])), ...state.values };
-    const editableFields = session.saveAdminState ? fields.filter(field => isInputField(field) &&
+    if (account && (state.document || fields.some(field => field.kind === 'sandbox-html-link' ||
+      field.kind === 'directory-picker' && !field.options?.length))) throw new Error('response');
+    const editableFields = (account ? session.saveAccountState : session.saveAdminState) ? fields.filter(field => isInputField(field) &&
       state.editableFields?.includes(field.id) && !state.asymmetricProtectedFields?.includes(field.id)).map(field => field.id) : [];
     const document = presentation === 'form' ? undefined : state.document;
-    const actionDraftKeys = checkedActionDraftKeys(state, !!session.performAdminAction);
-    adminSnapshots.set(slotId, { revision, presentation, state: { ...state, values, editableFields, document }, directories: new Map() });
+    const canPerformActions = !!(account ? session.performAccountAction : session.performAdminAction);
+    const actionDraftKeys = checkedActionDraftKeys(state, canPerformActions);
+    adminSnapshots.set(slotId, { revision, presentation, account, state: { ...state, values, editableFields, document }, directories: new Map() });
     return { schema: state.schema, values, editableFields, actionDraftKeys, asymmetricProtectedFields: state.asymmetricProtectedFields, pages: state.pages, document, revision,
-      canBrowseDirectories: !!directoryProvider(slotId, session), canPerformActions: !!session.performAdminAction };
+      canBrowseDirectories: !account && !!directoryProvider(slotId, session), canPerformActions };
   }
 
   function directoryProvider(slotId: string, session: SourceSession): SourceSession['browseAdminDirectory'] {
@@ -1780,22 +1785,29 @@ export function createLibraryHub(
       await session.approveDeviceSignIn(code.trim());
     },
 
-    async loadAdminView(slotId: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats): Promise<AdminView> {
+    async loadAdminView(slotId: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats, scope?: 'account'): Promise<AdminView> {
       const session = requireAdmin(slotId);
-      const root = runtimes.get(slotId)!.slot.capabilities.includes('declarativeAdmin');
-      if (!root && !page) throw new Error('forbidden');
+      const { capabilities } = runtimes.get(slotId)!.slot;
+      const account = scope === 'account';
+      const root = capabilities.includes('declarativeAdmin') && !!session.loadAdminState;
+      if (account ? !capabilities.includes('declarativeAccount') || !session.loadAccountState
+        : scope !== undefined || !root && (!page || !capabilities.includes('declarativeItemAdmin') || !session.loadItemAdminState)) {
+        throw new Error('forbidden');
+      }
       return adminOperation(slotId, session, 'load', async check => {
         adminSnapshots.delete(slotId);
-        const state = root ? await session.loadAdminState!(page, presentation, locale, formats)
+        const state = account ? await session.loadAccountState!(page, locale, formats)
+          : root ? await session.loadAdminState!(page, presentation, locale, formats)
           : await session.loadItemAdminState!(page!, presentation, locale, formats);
         check();
-        return publishAdminView(slotId, state, session, presentation);
+        return publishAdminView(slotId, state, session, presentation, account);
       });
     },
 
     async browseAdminDirectory(slotId: string, revision: string, fieldId: string, parent?: string) {
       const session = requireAdmin(slotId);
       const snapshot = adminSnapshot(slotId, revision);
+      if (snapshot.account) throw new Error('forbidden');
       const section = snapshot.state.schema.sections.find(group => group.fields.some(field => field.id === fieldId));
       const field = section?.fields.find(field => field.id === fieldId);
       const browse = directoryProvider(slotId, session);
@@ -1827,11 +1839,12 @@ export function createLibraryHub(
 
     async readAdminImage(slotId: string, revision: string, fieldId: string) {
       const session = requireAdmin(slotId);
-      const { state: snapshot } = adminSnapshot(slotId, revision);
+      const { state: snapshot, account } = adminSnapshot(slotId, revision);
+      const read = account ? session.readAccountImage : session.readAdminImage;
       const field = snapshot.schema.sections.flatMap(section => section.fields).find(field => field.id === fieldId);
-      if (!session.readAdminImage || field?.kind !== 'image-preview' || !isUiFieldVisible(field, snapshot.values)
+      if (!read || field?.kind !== 'image-preview' || !isUiFieldVisible(field, snapshot.values)
         || !isUiFieldEnabled(field, snapshot.values)) throw new Error('forbidden');
-      const image = await session.readAdminImage(snapshot.baselineSnapshot, fieldId);
+      const image = await read.call(session, snapshot.baselineSnapshot, fieldId);
       if (requireAdmin(slotId) !== session) throw new Error('forbidden');
       adminSnapshot(slotId, revision);
       if (!validImagePreview(image)) throw new Error('invalid-setting');
@@ -1840,8 +1853,9 @@ export function createLibraryHub(
 
     async saveAdminView(slotId: string, revision: string, changes: Readonly<Record<string, unknown>>): Promise<AdminView> {
       const session = requireAdmin(slotId);
-      const { state: snapshot, directories, presentation } = adminSnapshot(slotId, revision);
-      if (!session.saveAdminState) throw new Error('forbidden');
+      const { state: snapshot, directories, presentation, account } = adminSnapshot(slotId, revision);
+      const save = account ? session.saveAccountState : session.saveAdminState;
+      if (!save) throw new Error('forbidden');
       const fields = snapshot.schema.sections.flatMap(section => section.fields);
       const values = { ...snapshot.values, ...changes };
       for (const [key, value] of Object.entries(changes)) {
@@ -1852,9 +1866,9 @@ export function createLibraryHub(
           && !directories.get(key)?.has(String(value))) throw new Error('forbidden');
       }
       return adminOperation(slotId, session, 'write', async check => {
-        const state = await session.saveAdminState!(changes, snapshot.baselineSnapshot);
+        const state = await save.call(session, changes, snapshot.baselineSnapshot);
         check();
-        return publishAdminView(slotId, state, session, presentation);
+        return publishAdminView(slotId, state, session, presentation, account);
       });
     },
 
@@ -1867,7 +1881,8 @@ export function createLibraryHub(
       delete draft[actionId];
       const section = snapshot.schema.sections.find(group => group.fields.some(field =>
         field.id === actionId && field.kind === 'danger-action' && isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft)));
-      if (!session.performAdminAction || !section) throw new Error('forbidden');
+      const perform = current.account ? session.performAccountAction?.bind(session) : session.performAdminAction?.bind(session);
+      if (!perform || !section) throw new Error('forbidden');
       const action = section.fields.find(field => field.id === actionId)!;
       if (action.attachment && (!Object.hasOwn(values, actionId) || !(action.attachment === 'image'
         ? validImageAttachment(values[actionId]) : fileAttachment(values[actionId], action.extensions, action.maxBytes)))) {
@@ -1886,7 +1901,7 @@ export function createLibraryHub(
       return adminOperation(slotId, session, 'write', async () => {
         current.running = { actionId, controller };
         try {
-          return await session.performAdminAction!(actionId, values, snapshot.baselineSnapshot,
+          return await perform(actionId, values, snapshot.baselineSnapshot,
             controller && { id: createId(), signal: controller.signal });
         } finally { delete current.running; }
       });

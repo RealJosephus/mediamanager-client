@@ -74,6 +74,7 @@
   "noResults": "Keine Treffer",
   "admin": "Administrator",
   "manage": "Server verwalten",
+  "myAccount": "Mein Konto",
   "cache": "Lokaler HTTPS-Cache",
   "temporary": "Temporärer Cache und lokale Streams",
   "cacheHint": "Speichere Fotos oder Videos von einer HTTPS-Adresse.",

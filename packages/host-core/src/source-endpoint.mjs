@@ -70,7 +70,7 @@ export function sourceEndpoint(provider, storage, takeOriginalBody, encode, sha2
           const values = packed.map(box => box[0]);
           const signalIndex = signalArguments[name];
           if (controller && signalIndex !== undefined) values[signalIndex] = controller.signal;
-          if (name === 'performAdminAction' && controller) values[3] = { id: values[3], signal: controller.signal };
+          if ((name === 'performAdminAction' || name === 'performAccountAction') && controller) values[3] = { id: values[3], signal: controller.signal };
           if (name === 'openDownload') values[2].signal = controller.signal;
           const result = await session[name](...values);
           if (name !== 'openDownload') return result;

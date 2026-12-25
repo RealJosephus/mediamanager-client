@@ -14,16 +14,18 @@ export type EditMetadata = (slotId: string, page: string | undefined, title: str
 /** Enter a provider-supplied page directly, without adding the account's administration root to Back. */
 export function useAdminTarget(slots: readonly ConnectionSlot[], unavailable?: readonly string[], locked?: readonly string[]) {
   const t = useMessages();
-  const [target, setTarget] = useState<{ slotId: string; item?: { page: string; title: string; label?: string; account: string } }>();
+  const [target, setTarget] = useState<{ slotId: string; profile?: string; item?: { page: string; title: string; label?: string; account: string } }>();
   const account = (slot: ConnectionSlot) => JSON.stringify([slot.pluginId, slot.serverId, slot.userId, slot.deviceId]);
-  function available(id: string, item = false) {
+  function available(id: string, item = false, profile = false) {
     return slots.find(slot => slot.slotId === id && slot.enabled
-      && (slot.capabilities.includes('declarativeAdmin') || item && slot.capabilities.includes('declarativeItemAdmin'))
+      && (profile ? slot.capabilities.includes('declarativeAccount')
+        : slot.capabilities.includes('declarativeAdmin') || item && slot.capabilities.includes('declarativeItemAdmin'))
       && !unavailable?.includes(id) && !locked?.includes(id));
   }
-  const slot = target && available(target.slotId, !!target.item);
+  const slot = target && available(target.slotId, !!target.item, !!target.profile);
   const item = target?.item;
-  const adminSlot = slot && (!item || account(slot) === item.account) ? slot : undefined;
+  const owner = target?.profile ?? item?.account;
+  const adminSlot = slot && (!owner || account(slot) === owner) ? slot : undefined;
   useEffect(() => {
     if (target && !adminSlot) setTarget(current => current === target ? undefined : current);
   }, [target, adminSlot]);
@@ -34,13 +36,18 @@ export function useAdminTarget(slots: readonly ConnectionSlot[], unavailable?: r
   };
   return {
     adminSlot, editMetadata,
-    adminEntry: item && adminSlot ? { value: item.page, label: (item.label || t('catalog:editMetadata')) + ' · ' + item.title } : undefined,
-    adminKey: adminSlot && JSON.stringify([adminSlot.slotId, account(adminSlot), item?.page]),
+    adminEntry: target?.profile && adminSlot ? { value: '', label: [t('home:myAccount'), adminSlot.username].filter(Boolean).join(' · '), account: true as const }
+      : item && adminSlot ? { value: item.page, label: (item.label || t('catalog:editMetadata')) + ' · ' + item.title } : undefined,
+    adminKey: adminSlot && JSON.stringify([adminSlot.slotId, account(adminSlot), target?.profile, item?.page]),
+    openAccount: (slotId: string) => {
+      const current = available(slotId, false, true);
+      if (current) setTarget({ slotId, profile: account(current) });
+    },
     setAdminSlotId: (slotId?: string) => setTarget(slotId ? { slotId } : undefined),
   };
 }
 
-export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 'form', revision = 0, entry?: UiSchemaOption) {
+export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 'form', revision = 0, entry?: UiSchemaOption & { account?: true }) {
   const [view, setView] = useState<AdminView>();
   const [selection, setSelection] = useState<{ id: string; key?: string }>();
   const [draft, setDraft] = useState<Readonly<Record<string, unknown>>>({});
@@ -67,12 +74,12 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     return () => clearTimeout(timer);
   }, [disclosure, dismiss]);
   const [trail, setTrail] = useState<readonly UiSchemaOption[]>([]);
-  const currentPage = trail.at(-1)?.value ?? entry?.value;
+  const currentPage = trail.at(-1)?.value ?? (entry?.account ? undefined : entry?.value);
   const operation = useRef(false);
   const { formatLocale, hourCycle } = useDeviceFormats();
   const viewRevision = JSON.stringify([revision, i18n.resolvedLanguage, formatLocale, hourCycle]);
   const observed = useRef(viewRevision);
-  const load = () => host.loadAdminView(slotId, currentPage, presentation, { formatLocale, hourCycle });
+  const load = () => host.loadAdminView(slotId, currentPage, presentation, { formatLocale, hourCycle }, entry?.account ? 'account' : undefined);
   const [conflict, setConflict] = useState<{ locked: string[]; unavailable?: boolean }>();
   const [reload, retry] = useState(0);
   const lifetime = useRef(0);
@@ -110,7 +117,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       if (active) setError(reason instanceof Error ? reason.message : 'request');
     }).finally(() => { if (active) setBusy(false); });
     return () => { active = false; ++lifetime.current; };
-  }, [host, slotId, currentPage, presentation, reload]);
+  }, [host, slotId, currentPage, presentation, entry?.account, reload]);
 
   async function reconcile(previous: AdminView, values: typeof draft) {
     const token = lifetime.current;

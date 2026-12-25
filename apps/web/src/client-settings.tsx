@@ -109,6 +109,7 @@ export function ClientSettingsModal({
   onReauthenticate,
   onSetWatchDestinations,
   onManageServer,
+  onManageAccount,
   onRemoveSlot,
   onTogglePlugin,
   onConfigureCatalog,
@@ -141,6 +142,7 @@ export function ClientSettingsModal({
   onReauthenticate(slot: ConnectionSlot): void;
   onSetWatchDestinations(next: readonly WatchSyncDestination[]): void;
   onManageServer(slotId: string): void;
+  onManageAccount(slotId: string): void;
   onRemoveSlot(slotId: string, discovery: boolean): void;
   onTogglePlugin(pluginId: string, enabled: boolean): void;
   onConfigureCatalog(plugin: RegisteredSourcePluginInfo): void;
@@ -365,7 +367,12 @@ export function ClientSettingsModal({
                               }}
                             />
                           )}
-                          {!unavailable.includes(slot.slotId) && slot.capabilities.includes('declarativeAdmin') && (
+                          {!unavailable.includes(slot.slotId) && !profile.isLocked(slot.slotId) && slot.capabilities.includes('declarativeAccount') && (
+                            <button type="button" className="secondary" disabled={busy} onClick={() => onManageAccount(slot.slotId)}>
+                              {t('home:myAccount')}
+                            </button>
+                          )}
+                          {!unavailable.includes(slot.slotId) && !profile.isLocked(slot.slotId) && slot.capabilities.includes('declarativeAdmin') && (
                             <button
                               type="button"
                               className="secondary"

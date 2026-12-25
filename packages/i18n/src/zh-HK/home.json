@@ -74,6 +74,7 @@
   "noResults": "沒有匹配項",
   "admin": "管理員",
   "manage": "管理伺服器",
+  "myAccount": "我的帳戶",
   "cache": "本機 HTTPS 快取",
   "temporary": "臨時快取和本機串流",
   "cacheHint": "從 HTTPS 網址儲存照片或影片。",

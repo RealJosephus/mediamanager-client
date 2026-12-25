@@ -272,6 +272,82 @@ test('native and web administrator views forward independent formatting preferen
   assert.deepEqual(calls, [['activity', undefined, 'zh-CN', formats], ['activity', 'form', 'zh-CN', formats]]);
 });
 
+test('a standard account form has a separate grant from server and item administration', async () => {
+  const calls: unknown[] = [];
+  const form = (value: string): SourceAdminState => ({
+    schema: { version: 1, sections: [{ id: 'personal', title: 'Private', fields: [
+      { kind: 'text', id: 'nickname', label: 'Nickname' },
+      { kind: 'image-preview', id: 'avatar', label: 'Avatar' },
+      { kind: 'danger-action', id: 'apply', label: 'Apply', confirmMessage: 'Apply changes?' },
+    ] }] }, editableFields: ['nickname'], values: { nickname: value }, baselineSnapshot: { grant: value },
+  });
+  const plugin: SourcePlugin = { manifest: { id: 'profile-source', version: '1.0.0', slot: 'source', name: 'Test',
+    sourceCapabilities: ['declarativeAccount'] }, async connect() {
+    return { serverId: 'server', serverName: 'Server', userId: 'user', accountKind: 'user', playable: true, signOut: async () => {},
+      async loadAdminState() { throw new Error('unexpected server access'); },
+      async loadItemAdminState() { throw new Error('unexpected item access'); },
+      async performAdminAction() { throw new Error('unexpected server action'); },
+      async saveAdminState() { throw new Error('unexpected server write'); },
+      async readAdminImage() { throw new Error('unexpected server image'); },
+      async browseAdminDirectory() { throw new Error('unexpected directory access'); },
+      async loadAccountState(page, language, formats) {
+        if (page === 'html') return { ...form('name'), document: {
+          title: 'Internal', origin: 'https://example.net', html: '', adapterScript: '', valueField: 'nickname',
+        } };
+        calls.push([page, language, formats]);
+        return form('name');
+      },
+      async readAccountImage(baseline, field) {
+        calls.push([field, baseline]);
+        return 'https://example.net/image.jpg';
+      },
+      async saveAccountState(changes, baseline) {
+        calls.push([changes, baseline]);
+        return form(String(changes.nickname));
+      },
+      async performAccountAction(action, inputs, baseline) {
+        calls.push([action, inputs, baseline]);
+        return { outcome: 'completed', message: 'Applied' };
+      },
+    };
+  } };
+  const hub = createLibraryHub([plugin], '1', { locale: 'zh-CN' });
+  const { slotId, capabilities } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: {} });
+  assert.deepEqual(capabilities, ['declarativeAccount']);
+  await assert.rejects(hub.loadAdminView(slotId), /forbidden/);
+  await assert.rejects(hub.loadAdminView(slotId, 'settings'), /forbidden/);
+  const formats = { formatLocale: 'de-DE', hourCycle: 'h12' } as const;
+  const first = await hub.loadAdminView(slotId, undefined, 'form', formats, 'account');
+  assert.equal(first.canBrowseDirectories, false);
+  assert.equal(first.canPerformActions, true);
+  assert.deepEqual(first.editableFields, ['nickname']);
+  assert.ok(!Object.hasOwn(first, 'baselineSnapshot'));
+  assert.equal(await hub.readAdminImage(slotId, first.revision, 'avatar'), 'https://example.net/image.jpg');
+  await assert.rejects(hub.browseAdminDirectory(slotId, first.revision, 'nickname'), /forbidden/);
+  const second = await hub.saveAdminView(slotId, first.revision, { nickname: 'new' });
+  await assert.rejects(hub.performAdminAction(slotId, first.revision, 'apply', { nickname: 'new' }), /configuration-changed/);
+  await assert.rejects(hub.performAdminAction(slotId, second.revision, 'apply', { other: true }), /forbidden/);
+  await hub.performAdminAction(slotId, second.revision, 'apply', { nickname: 'saved' });
+  assert.deepEqual(calls, [[undefined, 'zh-CN', formats], ['avatar', { grant: 'name' }],
+    [{ nickname: 'new' }, { grant: 'name' }], ['apply', { nickname: 'saved' }, { grant: 'new' }]]);
+  await assert.rejects(hub.loadAdminView(slotId, 'html', 'form', formats, 'account'), /response/);
+  await assert.rejects(hub.readAdminImage(slotId, second.revision, 'avatar'), /configuration-changed/);
+});
+
+test('account forms require an authenticated personal identity even when a provider exports the method', async () => {
+  for (const accountKind of ['admin-api-key', 'anonymous', 'user'] as const) {
+    const plugin: SourcePlugin = { manifest: { id: 'profile-source', version: '1.0.0', slot: 'source', name: 'Test',
+      sourceCapabilities: ['declarativeAccount'] }, async connect() {
+      return { serverId: 'server', serverName: 'Server', accountKind, playable: false, signOut: async () => {},
+        async loadAccountState() { throw new Error('unexpected account access'); } };
+    } };
+    const hub = createLibraryHub([plugin], '1');
+    const slot = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: {} });
+    assert.deepEqual(slot.capabilities, []);
+    await assert.rejects(hub.loadAdminView(slot.slotId, undefined, undefined, undefined, 'account'), /forbidden/);
+  }
+});
+
 test('a standard item editor can confirm a scoped action without exposing server administration', async () => {
   const calls: unknown[] = [];
   const plugin: SourcePlugin = { manifest: { id: 'item-source', version: '1.0.0', slot: 'source', name: 'Test',

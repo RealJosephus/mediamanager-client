@@ -20,8 +20,8 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
   source: Source; slot: ConnectionSlot; locale: string; revision?: number; entry?: UiSchemaOption; close(): void;
 }) {
   const host = useMemo(() => ({
-    loadAdminView: (id: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats) =>
-      source.call('loadAdminView', id, page, presentation, formats),
+    loadAdminView: (id: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats, scope?: 'account') =>
+      source.call('loadAdminView', id, page, presentation, formats, scope),
     saveAdminView: (id: string, revision: string, changes: Readonly<Record<string, unknown>>) =>
       source.call('saveAdminView', id, revision, changes),
     browseAdminDirectory: (id: string, revision: string, field: string, parent?: string) =>

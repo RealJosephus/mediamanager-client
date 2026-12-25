@@ -74,6 +74,7 @@
   "noResults": "没有匹配项",
   "admin": "管理员",
   "manage": "管理服务器",
+  "myAccount": "我的账号",
   "cache": "本地 HTTPS 缓存",
   "temporary": "临时缓存和本地串流",
   "cacheHint": "从 HTTPS 网址保存照片或视频。",

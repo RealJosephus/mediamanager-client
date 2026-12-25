@@ -4,6 +4,10 @@ The Web, desktop, mobile and TV clients use the same [source session contract](s
 
 ## Expose a page
 
+For the signed-in person's own settings, declare `declarativeAccount` and implement `loadAccountState(page, uiLocale, formats)`. The first call uses an undefined page. Bind each revision to the authenticated user and check the current identity and permissions again before every change. The host offers this entry only to a signed-in user. It never grants access to server or item administration.
+
+Account forms use `saveAccountState`, `readAccountImage` and `performAccountAction` with the same arguments and confirmation flow as their administration counterparts. Implement only the methods the form needs. They have their own dispatch even when the same session also administers the server. Account forms cannot open HTML or browse server directories. Keep passwords in secret fields and out of the baseline, returned values and messages.
+
 Declare `declarativeAdmin` in the manifest's `sourceCapabilities`. Implement `loadAdminState` only on sessions authorized to administer this server. For an administrator API key, set `accountKind` to `'admin-api-key'` and `playable` to `false`. Check authorization when restoring the session and before sensitive operations. The server must authorize each request.
 
 The host first calls `loadAdminState(undefined, presentation, uiLocale, formats)`. Subsequent calls pass a page identifier from the previous view's `pages`. Treat that identifier as input and verify access again. Keep provider IDs, server URLs and credentials out of page identifiers. The host can request `'form'` on platforms without an HTML editor.
