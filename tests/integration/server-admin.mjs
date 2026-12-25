@@ -423,6 +423,9 @@ async function verifyRecorder(recorder, first) {
   assert.deepEqual(live.entries.map(row => [row.channel.name, row.channel.id, row.channelId, row.title]),
     [['Local channel', pilot.channelId, pilot.channelId, 'Morning shuttle']]);
   assert.equal(live.next, null);
+  const upcoming = await recorder.listSuggestedPrograms({ when: 'upcoming' }, 0, 3);
+  assert.deepEqual(upcoming.entries.map(row => row.id), episodes.map(row => row.id));
+  assert.equal(upcoming.next, null);
   const filter = { when: 'upcoming', category: 'series' };
   const page = await recorder.listSuggestedPrograms(filter, 0, 1);
   assert.deepEqual(page.entries.map(row => row.id), [episodes[0].id]);

@@ -24,8 +24,9 @@ export async function suggestedPage(read, query, filter, offset, limit) {
     if (!Object.hasOwn(categories, filter.category)) throw new Error('request');
     query.set(categories[filter.category], 'true');
   }
-  query.set('IsAiring', String(airing));
-  if (!airing) {
+  if (airing) query.set('IsAiring', 'true');
+  else {
+    if (!query.has('MinStartDate')) throw new Error('request');
     query.set('HasAired', 'false');
     query.set('SortBy', 'StartDate');
     query.set('SortOrder', 'Ascending');
@@ -98,6 +99,13 @@ export function guidePrograms(read, request, userId, identifier, instant, explic
   /** @type {NonNullable<Session['listSuggestedPrograms']>} */
   const listSuggestedPrograms = async (filter, offset, limit) => {
     const query = new URLSearchParams({ UserId: userId, Fields: 'Overview', EnableImages: 'false' });
+    // On 10.11.11 IsAiring=false requires a future start AND a past end.
+    // GuideInfo starts at the server clock. A strict start bound also
+    // excludes an in-progress show on a device with a skewed clock.
+    if (filter.when === 'upcoming') {
+      const { startIso } = await guideRange();
+      query.set('MinStartDate', new Date(Date.parse(startIso) + 1).toISOString());
+    }
     const page = await suggestedPage(read, query, filter, offset, limit);
     const entries = page.Items.map(row => {
       const item = program(row);
