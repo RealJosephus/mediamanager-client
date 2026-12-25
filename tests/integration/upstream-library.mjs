@@ -678,7 +678,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
         const counted = await tagList('Dawn', 0, 1, true), beyond = await tagList('Dawn', 2, 1, true);
         const whole = await tagList('Dawn', 0, 2, true);
         const descending = await tagList('Dawn', 0, 2, true, 'Descending');
-        // The 4.9 endpoint always reports zero. The newer endpoint counts a
+        // Paged 4.9 tag searches report zero. The newer endpoint counts a
         // nonempty page unless disabled, including when a page has only one hit.
         const total = version.startsWith('4.9.') ? 0 : names.length;
         scenario.diagnostic(JSON.stringify({ version, counts: [first, second, filtered, counted, beyond].map(row => row.TotalRecordCount) }));
@@ -693,6 +693,14 @@ test('upstream source plays real media and persists per-account sessions', { tim
         assert.deepEqual(whole.Items, [...first.Items, ...second.Items]);
         assert.deepEqual(descending, whole);
         assert.equal(whole.TotalRecordCount, total);
+        if (version.startsWith('4.9.')) {
+          const unpaged = await read('Tags?' + new URLSearchParams({ UserId: account.userId,
+            SearchTerm: 'Dawn', EnableTotalRecordCount: 'false' }));
+          assert.deepEqual(unpaged.Items, whole.Items);
+          assert.equal(unpaged.TotalRecordCount, names.length);
+          assert.deepEqual((await tagList('D', 0, 10)).Items, []);
+          assert.deepEqual((await tagList('Dawn h', 0, 10)).Items, filtered.Items);
+        }
         const byName = (a, b) => a.Name.localeCompare(b.Name);
         assert.deepEqual(whole.Items.slice().sort(byName),
           after.TagItems.map(({ Name, Id }) => ({ Name, Id: String(Id) })).sort(byName));
