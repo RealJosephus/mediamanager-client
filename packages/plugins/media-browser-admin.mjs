@@ -5,6 +5,7 @@ import adminLabels from './media-browser-labels.mjs';
 import { adminGuid, configurationPath } from './media-browser-controls.mjs';
 import { readConfiguration, writeConfiguration } from './media-browser-configuration.mjs';
 import { accountAdmin } from './media-browser-accounts.mjs';
+import { accountChoices, accountField, accountValue } from './media-browser-user-choice.mjs';
 import { policyInput, policyRecords } from './media-browser-policy.mjs';
 import { networkInput, networkRecords } from './media-browser-network.mjs';
 import { serverList, serverRecords } from './media-browser-server-lists.mjs';
@@ -226,11 +227,12 @@ function settingsSection(name, record, prefix, values, page, tr, controls, polic
   return { id: prefix || 'settings', title: name, fields };
 }
 
-/** @param {AdminField} field @param {unknown} value @param {unknown} before @param {PackageConfiguration['settings']} [settings] */
-function settingValue(field, value, before, settings) {
+/** @param {AdminField} field @param {unknown} value @param {unknown} before @param {PackageConfiguration['settings']} [settings]
+ * @param {unknown} [priorAccounts] */
+function settingValue(field, value, before, settings, priorAccounts) {
   const editor = settings?.editors.get(field.id);
   if (editor) {
-    const parsed = editor.parse(value);
+    const parsed = editor.parse(value, priorAccounts);
     if (!settings?.accepts(field.id, parsed)) throw new Error('invalid-setting');
     return parsed;
   }
@@ -480,7 +482,8 @@ export function adminOperations(request, root, options = {}) {
         if (type !== 'plugin' || name) throw new Error('forbidden');
         const { fields, values, editableFields } = packageForm(current.settings, record, tr);
         const section = { id: 'settings', title: 'Plugin configuration', titleKey: 'server:pluginSettings', fields };
-        return { schema: { version: 1, sections: [section] }, values, editableFields, baselineSnapshot: snapshot };
+        return { schema: { version: 1, sections: [section] }, values, editableFields,
+          baselineSnapshot: { ...snapshot, accounts: current.settings.accounts } };
       }
       const owned = await pageResources(id);
       if (type === 'html') {
@@ -565,6 +568,18 @@ export function adminOperations(request, root, options = {}) {
         delete record.ListingProviders;
       }
       const { label: title, labelKey: titleKey } = configuration;
+      if (page === 'xbmcmetadata') {
+        const { UserId, ...other } = record;
+        const accounts = accountChoices(await get('Users'));
+        const owner = accountField({ id: 'UserId', kind: 'select', label: tr('User data in NFO files'),
+          description: tr('NFO files can include play history, progress, ratings and favorites for the selected account.') }, UserId, accounts, tr);
+        const section = settingsSection(title, other, '', values, page, tr);
+        section.fields.unshift(owner.field);
+        values.UserId = owner.value;
+        return { schema: { version: 1, sections: [{ ...section, titleKey }] }, values,
+          editableFields: section.fields.filter(field => field.kind !== 'status-card').map(field => field.id),
+          baselineSnapshot: { page, record: { ...record, UserId }, accounts } };
+      }
       if (page === 'encoding' && options.encodingFields) {
         // Keep the entire wire document private for the next optimistic merge.
         // Some servers omit a directory until an administrator selects one.
@@ -740,10 +755,12 @@ export function adminOperations(request, root, options = {}) {
       } else {
         if (field.kind === 'secret' && slot(page) && (changes[id] === '' || Object.hasOwn(changes, clearPrefix + id))) throw new Error('invalid-setting');
         target[key] = page === 'trickplay' ? previewValue(field, changes[field.id])
+          : page === 'xbmcmetadata' && key === 'UserId'
+          ? accountValue(changes[field.id], baseline.accounts, latest.baselineSnapshot.accounts)
           : page === 'server' && field.kind === 'record-list' ? serverRecords(field, changes[field.id], before[key])
           : page === 'network' && field.kind === 'record-list'
           ? networkRecords(field, changes[field.id], before[key], options.allowPublishedEquals)
-          : settingValue(field, changes[field.id], before[key], selected?.settings);
+          : settingValue(field, changes[field.id], before[key], selected?.settings, baseline.accounts);
       }
     }
     if (user) await (review?.write ?? request)('Users/' + id + '/' + part, { method: 'POST', body: JSON.stringify(target) });

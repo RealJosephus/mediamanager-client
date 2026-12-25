@@ -48,6 +48,48 @@ export async function verifyLibraryOptions(owner, page, read, restore, kind = 'm
   assert.deepEqual(restored.PathInfos, original.LibraryOptions.PathInfos);
 }
 
+export async function verifyNfoAccount(owner, read, restore, packages = false) {
+  const path = 'System/Configuration/xbmcmetadata';
+  const original = await read(path);
+  const normalize = value => value?.replaceAll('-', '').toLowerCase() ?? '';
+  const visible = await read('Users');
+  const user = visible.find(item => normalize(item.Id) !== normalize(original.UserId));
+  assert.ok(user?.Name);
+  const id = normalize(user.Id);
+  const editor = async page => {
+    const form = await owner.loadAdminState(page);
+    assert.ok(validateUiSchema(form.schema).valid);
+    const field = form.schema.sections.flatMap(section => section.fields).find(field => field.id === 'UserId');
+    assert.equal(field.kind, 'select');
+    assert.equal(field.options.find(option => option.value === id).label, user.Name);
+    assert.ok(!JSON.stringify(form).includes('AuthenticationProviderId'));
+    return form;
+  };
+  const named = await editor('xbmcmetadata');
+  const rest = ({ UserId, ...other }) => other;
+  try {
+    const updated = await owner.saveAdminState({ UserId: id }, named.baselineSnapshot);
+    assert.equal(updated.values.UserId, id);
+    const after = await read(path);
+    assert.equal(normalize(after.UserId), id);
+    assert.deepEqual(rest(after), rest(original));
+    let active = updated;
+    if (packages) {
+      const installed = await read('Plugins?includeNodeDetails=true');
+      const nfo = installed.find(item => item.NodePackage?.id === 'nfo');
+      assert.equal(nfo.NodePackage.settings.find(item => item.id === 'UserId').editor, 'user');
+      active = await editor('plugin:' + nfo.Id);
+      assert.equal(active.values.UserId, id);
+    }
+    const cleared = await owner.saveAdminState({ UserId: '' }, active.baselineSnapshot);
+    assert.equal(cleared.values.UserId, '');
+    assert.equal(normalize((await read(path)).UserId), '');
+  } finally { await restore(original); }
+  const restored = await read(path);
+  assert.equal(normalize(restored.UserId), normalize(original.UserId));
+  assert.deepEqual(rest(restored), rest(original));
+}
+
 export async function verifyProviderDefaults(owner, read, restore) {
   const path = 'System/Configuration', choices = 'Libraries/AvailableOptions?LibraryContentType=movies&IsNewLibrary=false';
   const original = await read(path);

@@ -3,6 +3,8 @@ import { fieldValueIssue, httpOrigins, isRecordList } from '../../plugin-sdk/src
 import { localize } from '../localize.mjs';
 import labels from './admin-labels.mjs';
 import { adminGuid } from '../media-browser-controls.mjs';
+import { accountChoices, accountField, accountValue } from '../media-browser-user-choice.mjs';
+import adminLabels from '../media-browser-labels.mjs';
 
 /** @typedef {import('../media-browser-admin.mjs').AdminField} Field */
 /** @typedef {import('../media-browser-packages.mjs').PackageEditor} Editor */
@@ -157,8 +159,9 @@ function hostEditor(original, saved, locale) {
 
 /** @param {unknown} declarations @param {unknown} document @param {boolean} active @param {string} locale
  * @param {() => Promise<unknown>} readFolders
+ * @param {() => Promise<unknown>} [readAccounts]
  * @returns {Promise<import('../media-browser-packages.mjs').PackageSettings>} */
-export async function packageSettings(declarations, document, active, locale, readFolders) {
+export async function packageSettings(declarations, document, active, locale, readFolders, readAccounts) {
   if (!Array.isArray(declarations) || !declarations.length || !record(document)) throw new Error('response');
   /** @type {Field[]} */
   const fields = [];
@@ -168,6 +171,8 @@ export async function packageSettings(declarations, document, active, locale, re
   const editors = new Map();
   /** @type {Map<string, string> | undefined} */
   let folders;
+  /** @type {import('../media-browser-user-choice.mjs').AccountChoices | undefined} */
+  let accounts;
   for (const item of declarations) {
     if (!record(item) || !text(item.id) || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(item.id)
       || ['constructor', 'prototype'].includes(item.id) || validators.has(item.id)
@@ -175,7 +180,9 @@ export async function packageSettings(declarations, document, active, locale, re
       throw new Error('response');
     }
     const id = item.id, field = control(item, id, locale);
-    if (item.editor !== undefined && (field.kind !== 'rule-io' || item.shape !== 'array'
+    if (item.editor === 'user') {
+      if (field.kind !== 'text' || field.multiline || !readAccounts) throw new Error('response');
+    } else if (item.editor !== undefined && (field.kind !== 'rule-io' || item.shape !== 'array'
       || (item.editor !== 'media-folders' && item.editor !== 'http-origins' && item.editor !== 'http-hosts'))) throw new Error('response');
     /** @param {unknown} value */
     const valid = value => {
@@ -189,7 +196,13 @@ export async function packageSettings(declarations, document, active, locale, re
     // defaults and must yield a complete document for its declared controls.
     if (!active && !Object.hasOwn(document, id)) continue;
     if (!Object.hasOwn(document, id) || !valid(document[id])) throw new Error('response');
-    if (item.editor !== undefined) {
+    if (item.editor === 'user' && readAccounts) {
+      accounts ??= accountChoices(await readAccounts());
+      const owner = accountField({ id, label: field.label, description: field.description, kind: 'select' },
+        document[id], accounts, localize(adminLabels, locale));
+      fields.push(owner.field);
+      editors.set(id, { value: owner.value, parse(input, previous) { return accountValue(input, previous, accounts); } });
+    } else if (item.editor !== undefined) {
       const typed = item.editor === 'media-folders'
         ? folderEditor(field, document[id], folders ??= mediaFolders(await readFolders()))
         : item.editor === 'http-hosts' ? hostEditor(field, document[id], locale) : originEditor(field, document[id]);
@@ -197,5 +210,5 @@ export async function packageSettings(declarations, document, active, locale, re
       editors.set(id, typed.editor);
     } else fields.push(field);
   }
-  return { fields, editors, accepts: (id, value) => validators.get(id)?.(value) === true };
+  return { fields, editors, accounts, accepts: (id, value) => validators.get(id)?.(value) === true };
 }

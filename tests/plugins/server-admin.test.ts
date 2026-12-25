@@ -426,6 +426,81 @@ test('a same-version replacement invalidates the settings editor, script grants 
   assert.deepEqual(writes, ['DELETE ' + path + '/1.0.0?installedDigest=' + node.digest + '&enabled=true']);
 });
 
+test('named NFO and declared account settings recheck the selected user and keep other account details private', async () => {
+  for (const route of ['package', 'named', 'upstream']) {
+    const named = route !== 'package', conditional = route !== 'upstream';
+    const page = named ? 'xbmcmetadata' : 'plugin:' + id;
+    const key = named ? 'UserId' : 'HistoryOwner';
+    const endpoint = named ? 'System/Configuration/xbmcmetadata' : 'Plugins/' + id + '/Configuration';
+    const entry = { id: key, kind: 'text', label: 'History owner', nullable: true, editor: 'user' };
+    const node = { id: 'choices', version: '1.0.0', enabled: true, digest: 'c'.repeat(64), settings: [
+      entry, { id: 'SaveImagePathsInNfo', label: 'Include paths', kind: 'switch' },
+      { ...entry, id: 'SecondOwner' },
+    ] };
+    const alice = { Id: 'b'.repeat(32), Name: 'Alice', Policy: { AuthenticationProviderId: 'private-provider' } };
+    const bob = { Id: 'CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC', Name: 'Bob', Policy: alice.Policy };
+    const later = { ...alice, Id: 'd'.repeat(32), Name: 'New user' };
+    let users = [alice, bob], writes = 0, lists = 0;
+    const selected = 'c'.repeat(32);
+    const stored: Record<string, unknown> = { SaveImagePathsInNfo: true, ...(named ? {} : {
+      HistoryOwner: null, SecondOwner: alice.Id.toUpperCase(), Extra: 'private-unreported',
+    }) };
+    const request = async (path: string, init?: RequestInit) => {
+      if (path === 'Plugins?includeNodeDetails=true') return Response.json([{ Id: id, Name: 'Choices',
+        Version: '1.0.0', Status: 'Active', CanUninstall: true, NodePackage: node }]);
+      if (path === 'Users') { lists++; return Response.json(users); }
+      assert.equal(path, endpoint);
+      const tag = '"settings-' + writes + '"';
+      if (!init?.method) return Response.json(stored, { headers: { ETag: tag } });
+      assert.equal(init.method, 'POST');
+      assert.equal(new Headers(init.headers).get('if-match'), conditional ? tag : null);
+      Object.assign(stored, JSON.parse(String(init.body)));
+      writes++;
+      return new Response(null, { status: 204 });
+    };
+    const session = adminOperations(request, address, {
+      packages: { guard: packageGuard(request) }, reviewConfiguration: conditional ? configurationEditor(request) : undefined,
+    });
+    const form = await session.loadAdminState(page);
+    assert.ok(validateUiSchema(form.schema).valid);
+    assert.equal(lists, 1);
+    assert.equal(form.values[key], '');
+    assert.equal(form.schema.sections[0]!.fields[0]?.kind, 'select');
+    assert.deepEqual(form.schema.sections[0]!.fields[0]?.options?.map(option => [option.value, option.label]),
+      [['', 'No account'], [alice.Id, 'Alice'], [selected, 'Bob']]);
+    if (!named) assert.equal(form.values.SecondOwner, alice.Id);
+    assert.doesNotMatch(JSON.stringify(form), /private-|AuthenticationProviderId/);
+    const save = (value: string) => session.saveAdminState({ [key]: value }, form.baselineSnapshot);
+    users = [alice, later];
+    await assert.rejects(save(selected), /configuration-changed/);
+    await assert.rejects(save(later.Id), /invalid-setting/);
+    users = [alice, { ...bob, Name: 'Someone else' }];
+    await assert.rejects(save(selected), /configuration-changed/);
+    users = [alice, { ...alice, Id: alice.Id.toUpperCase() }];
+    await assert.rejects(save(alice.Id), /response/);
+    users = [bob, alice];
+    assert.equal(writes, 0);
+    const saved = await save(selected);
+    assert.equal(stored[key], bob.Id);
+    assert.equal(saved.values[key], selected);
+    if (!named) assert.equal(stored.Extra, 'private-unreported');
+    await assert.rejects(save(alice.Id), /configuration-changed/);
+    users = [alice];
+    const unavailable = await session.loadAdminState(page);
+    assert.equal(unavailable.values[key], 'missing');
+    assert.ok(unavailable.schema.sections[0]!.fields[0]?.options?.find(option => option.value === 'missing')?.disabled);
+    assert.doesNotMatch(JSON.stringify(unavailable), /cccccccc/i);
+    await assert.rejects(session.saveAdminState({ [key]: 'missing' }, unavailable.baselineSnapshot), /invalid-setting/);
+    const changed = await session.saveAdminState({ SaveImagePathsInNfo: false }, unavailable.baselineSnapshot);
+    assert.equal(stored[key], bob.Id);
+    const cleared = await session.saveAdminState({ [key]: '' }, changed.baselineSnapshot);
+    assert.equal(cleared.values[key], '');
+    assert.equal(stored[key], '');
+    assert.equal(stored.SaveImagePathsInNfo, false);
+    assert.equal(writes, 3);
+  }
+});
+
 test('package array editors preserve unknown library entries, validate available choices and normalize only edited origins', async () => {
   const page = 'plugin:' + id;
   const first = 'b'.repeat(32), second = 'c'.repeat(32), old = 'd'.repeat(32);

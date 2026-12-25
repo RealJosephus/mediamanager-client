@@ -26,7 +26,7 @@ import { verifyShelfEditing } from './books.mjs';
 import { verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
 import { verifyLyricGrant, verifyLyrics } from './lyrics.mjs';
 import { verifyArtwork } from './artwork.mjs';
-import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLibraryOptions, verifyLiveSources, verifyNetworkSettings, verifyProviderDefaults, verifyServerLists, verifyTimelinePreviews } from './server-admin.mjs';
+import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLibraryOptions, verifyLiveSources, verifyNetworkSettings, verifyNfoAccount, verifyProviderDefaults, verifyServerLists, verifyTimelinePreviews } from './server-admin.mjs';
 import { guideAccount } from './guide-account.mjs';
 import { tunerDiscovery } from './tuner-discovery.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
@@ -749,12 +749,15 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     });
     await t.test('change ordered path, origin, receiver and sorting rules and restore the server configuration', () =>
       verifyServerLists(reopenedAdmin, readConfiguration, original => provision('/System/Configuration', original)));
+    const readAdmin = async path => {
+      const response = await fetch(address + '/' + path, { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    await t.test('choose an account on the NFO settings page and clear it through the installed package', () =>
+      verifyNfoAccount(reopenedAdmin, readAdmin, original => provision('/System/Configuration/xbmcmetadata', original), true));
     await t.test('change server provider defaults and read the actual library option defaults', () =>
-      verifyProviderDefaults(reopenedAdmin, async path => {
-        const response = await fetch(address + '/' + path, { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
-        assert.equal(response.status, 200);
-        return response.json();
-      }, original => provision('/System/Configuration', original)));
+      verifyProviderDefaults(reopenedAdmin, readAdmin, original => provision('/System/Configuration', original)));
     await t.test('change timeline preview generation settings and restore the server configuration', () =>
       verifyTimelinePreviews(reopenedAdmin, readConfiguration, original => provision('/System/Configuration', original)));
     await t.test('edit ordered network rules through the native configuration and restore the original settings', () =>

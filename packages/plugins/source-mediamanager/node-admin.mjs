@@ -142,7 +142,7 @@ export function packageGuard(request) {
       const review = await configurationEditor(request)('Plugins/' + id + '/Configuration');
       const settings = row.settings === undefined ? undefined
         : await packageSettings(row.settings, review.document, row.enabled && row.status === 'Active', locale,
-          async () => (await request('Library/MediaFolders')).json());
+          async () => (await request('Library/MediaFolders')).json(), async () => (await request('Users')).json());
       // Only interpret the response using declarations from the same package.
       // This also protects legacy HTML forms during a same-version upgrade.
       if (!matches(row, await installed(id))) throw new Error('configuration-changed');
