@@ -516,7 +516,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     const continuing = await catalog.browse('', 0, true);
     assert.deepEqual(continuing.entries.map(item => [item.id, item.position]), [[movie.id, saved.position]]);
     await t.test('the signed-in library filters scanned film metadata and stream languages', scenario =>
-      verifyLibraryFilters(scenario, catalog.presentation, mkvTitle, { streams: true }));
+      verifyLibraryFilters(scenario, catalog.presentation, mkvTitle, { sidecarTitle }));
     await t.test('home exclusions respect the scanned library without hiding an explicitly opened movie', async () => {
       const home = catalog.presentation;
       const initial = await home.presentation({ television: false });
