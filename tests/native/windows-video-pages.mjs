@@ -94,9 +94,12 @@ export async function playNativePages(page, directory, relaunch) {
     const group = page.getByRole('group', { name: 'Quality' });
     await group.getByRole('button', { name: /360p/ }).click();
     await group.getByRole('option', { name: /180p/ }).click();
-    await group.getByRole('button', { name: /180p/ }).waitFor();
+    // Replacing a direct file remounts the controls. Inspect the new decoder
+    // before checking the selected rendition in its own drawer.
     const after = await decoded(page, 320, 180, true);
     assert.ok(Math.abs(after - before) < 0.4, JSON.stringify({ before, after }));
+    await openPanel(page, 'quality');
+    await group.getByRole('button', { name: /180p/ }).waitFor();
     await closePanel(page);
     await page.getByRole('button', { name: 'Play', exact: true }).click();
     await page.waitForFunction(async time => (await window.__TAURI_INTERNALS__.invoke('playback_status')).time > time + 2, after);
@@ -115,6 +118,12 @@ export async function playNativePages(page, directory, relaunch) {
     console.log('WebView2 opened a scoped page, switched the decoded resolution while paused and resumed from SQLite.');
   } catch (error) {
     await page.screenshot({ path: '.test-output/video-pages.png', mask: [page.locator('input')] }).catch(() => {});
+    console.error('Video decoder', await page.evaluate(async () => {
+      const { invoke } = window.__TAURI_INTERNALS__;
+      const { time, duration, paused, buffering } = await invoke('playback_status');
+      const { width, height } = await invoke('playback_statistics');
+      return { width, height, time, duration, paused, buffering };
+    }).catch(() => null));
     console.error('Video page reads', reads.map(row => [row.name, !!row.range]));
     throw error;
   } finally {
