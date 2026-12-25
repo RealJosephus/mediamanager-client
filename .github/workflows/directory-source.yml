@@ -1,0 +1,89 @@
+name: Directory source integration
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/directory-source.yml'
+      - 'packages/plugins/source-alist/**'
+      - 'packages/app-state/src/media-directory.ts'
+      - 'packages/app-state/src/files.ts'
+      - 'packages/host-core/src/decoder-tracks.ts'
+      - 'apps/web/src/library-files.*'
+      - 'tests/integration/alist.mjs'
+      - 'tests/integration/library-audio-fixture.mjs'
+      - 'tests/subtitles/bitmap-fixture.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  alist:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      MEDIAMANAGER_CI_ALIST_REFERENCE: 'true'
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: validation
+          POSTGRES_DB: postgres
+          POSTGRES_PASSWORD: local-library-validation
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U validation"
+          --health-interval 2s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: RealJosephus/mediamanager
+          path: .test-input/server
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - run: pnpm install --frozen-lockfile
+      - id: engine
+        run: |
+          revision=$(node packages/libmedia-custom/player-build.mjs)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "MM_LIBMEDIA_REVISION=$revision" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: RealJosephus/libmedia
+          ref: ${{ steps.engine.outputs.revision }}
+          path: .test-input/libmedia
+          persist-credentials: false
+      - name: Build AVPlayer from source
+        working-directory: .test-input/libmedia
+        run: |
+          npm ci --ignore-scripts --legacy-peer-deps
+          pnpm --dir packages/cheap --ignore-workspace install --frozen-lockfile --ignore-scripts
+          npm run build-avplayer
+          npm run build-avtranscoder
+      - name: Build the designated API-only AList host
+        shell: pwsh
+        timeout-minutes: 30
+        run: ./.test-input/server/tools/ci/build-alist.ps1
+      - run: npm ci --bin-links=false --ignore-scripts
+        working-directory: .test-input/server
+      - name: Build the installable browser player
+        env:
+          LIBMEDIA_DIST: .test-input/libmedia/dist
+        run: |
+          bash tools/ci/install-ubuntu.sh --playwright chromium
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          pnpm --filter @mediamanager/web build
+      - name: Check signed media from an isolated drive and non-administrator account
+        run: node --test tests/integration/alist.mjs
+        env:
+          MEDIAMANAGER_SERVER_ROOT: ${{ github.workspace }}/.test-input/server
+          MEDIAMANAGER_TEST_POSTGRES: postgresql://validation:local-library-validation@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
