@@ -9,6 +9,7 @@ import { accountChoices, accountField, accountValue } from './media-browser-user
 import { policyInput, policyRecords } from './media-browser-policy.mjs';
 import { networkInput, networkRecords } from './media-browser-network.mjs';
 import { serverList, serverRecords } from './media-browser-server-lists.mjs';
+import { encoderInput, encoderValue } from './media-browser-encoding.mjs';
 import { providerDefaults } from './media-browser-provider-defaults.mjs';
 import { previewLink, previewPage, previewValue } from './media-browser-trickplay.mjs';
 import { splashscreenAdmin } from './media-browser-branding.mjs';
@@ -105,7 +106,7 @@ const fieldOptions = new Map(Object.entries({
   SubtitleMode: ['Default', 'Always', 'OnlyForced', 'None', 'Smart'], SyncPlayAccess: ['CreateAndJoinGroups', 'JoinGroups', 'None'],
 }));
 const directorySettings = new Map([
-  ['server', ['MetadataPath', 'CachePath']], ['encoding', ['TranscodingTempPath']],
+  ['server', ['MetadataPath', 'CachePath']], ['encoding', ['TranscodingTempPath', 'FallbackFontPath']],
   ['LiveTv', ['RecordingPath', 'MovieRecordingPath', 'SeriesRecordingPath']],
 ]);
 
@@ -177,6 +178,7 @@ function settingsSection(name, record, prefix, values, page, tr, controls, polic
     if (key.startsWith(clearPrefix)) throw new Error('response');
     const control = controls?.get(key);
     const preference = page === 'network' ? networkInput(id, value, label, tr)
+      : page === 'encoding' ? encoderInput(id, value, label, tr)
       : page === 'server' ? serverList(id, value, label, tr)
       : policy && policyInput(id, value, label, tr, policy);
     if (preference) {
@@ -205,10 +207,6 @@ function settingsSection(name, record, prefix, values, page, tr, controls, polic
     } else if (page && directorySettings.get(page)?.includes(key) && (value == null || typeof value === 'string')) {
       fields.push({ id, label, labelKey, kind: 'directory-picker' });
       values[id] = value ?? '';
-    } else if (page === 'encoding' && key === 'HardwareDecodingCodecs' && Array.isArray(value) && value.every(codec => typeof codec === 'string' && codec)) {
-      const codecs = new Set(['h264', 'hevc', 'mpeg2video', 'mpeg4', 'vc1', 'vp8', 'vp9', 'av1', ...value]);
-      fields.push({ id, label, labelKey, kind: 'multiselect', options: Array.from(codecs, value => ({ value, label: value })) });
-      values[id] = value;
     } else if (value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every(item => typeof item === 'string')) {
       fields.push({ id, label, labelKey, kind: 'key-value-table' });
       values[id] = value;
@@ -596,6 +594,11 @@ export function adminOperations(request, root, options = {}) {
         }
         sections.push({ id: 'settings', title, titleKey, fields });
       } else {
+        if (page === 'encoding') {
+          for (const key of [...directorySettings.get(page) ?? [], 'QsvDevice', 'VaapiDevice']) {
+            if (!Object.hasOwn(record, key)) record[key] = undefined;
+          }
+        }
         const visible = page === 'server' && options.inlineNetwork
           ? Object.fromEntries(Object.entries(record).filter(([key]) => !options.inlineNetwork?.keys.has(key))) : record;
         sections.push({ ...settingsSection(title, visible, '', values, page, tr), titleKey });
@@ -758,6 +761,8 @@ export function adminOperations(request, root, options = {}) {
           : page === 'xbmcmetadata' && key === 'UserId'
           ? accountValue(changes[field.id], baseline.accounts, latest.baselineSnapshot.accounts)
           : page === 'server' && field.kind === 'record-list' ? serverRecords(field, changes[field.id], before[key])
+          : page === 'encoding' && (field.kind === 'record-list' || field.id === 'EncodingThreadCount' && field.kind === 'select')
+          ? encoderValue(field, changes[field.id])
           : page === 'network' && field.kind === 'record-list'
           ? networkRecords(field, changes[field.id], before[key], options.allowPublishedEquals)
           : settingValue(field, changes[field.id], before[key], selected?.settings, baseline.accounts);
@@ -797,6 +802,7 @@ export function adminOperations(request, root, options = {}) {
       if (libraries.owns(baseline.page)) {
         if (fieldId !== 'libraryPath') throw new Error('forbidden');
       } else if (!directorySettings.get(baseline.page)?.includes(fieldId)
+        || baseline.page === 'encoding' && options.encodingFields && !options.encodingFields.some(field => field.id === fieldId && field.kind === 'directory-picker')
         || !Object.prototype.hasOwnProperty.call(settingsRecord(baseline.record), fieldId)) throw new Error('forbidden');
       const entries = await get(parent === undefined ? 'Environment/Drives' : 'Environment/DirectoryContents?' +
         new URLSearchParams({ path: parent, includeFiles: 'false', includeDirectories: 'true' }));

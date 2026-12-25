@@ -975,7 +975,8 @@ async function editAdminSchema(t, engine) {
   await button('Apply').click();
   assert.equal(await button('Hardware Decoding Codecs h264, av1').evaluate(node => document.activeElement === node), true);
   assert.deepEqual(browsed, []);
-  await button('Browse directories').click();
+  await page.getByRole('group', { name: 'Transcoding Temp Path', exact: true })
+    .getByRole('button', { name: 'Browse directories' }).click();
   await page.getByRole('button', { name: /^Open directory/ }).click();
   await option('Media volume').click();
   await page.getByRole('button', { name: /^Open directory/ }).click();

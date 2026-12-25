@@ -11,6 +11,8 @@ import libraryLabels from './media-browser-library-labels.mjs';
 /** @type {Record<string, readonly string[]>} */
 export default {
   ...libraryLabels,
+  "Maximum threads": ["Maximum threads", "最大线程数", "最大執行緒數", "最大線程數", "最大スレッド数", "최대 스레드 수", "Maximale Threadanzahl", "Nombre maximal de threads", "Máximo de hilos", "الحد الأقصى لمؤشرات الترابط", "מספר התהליכונים המרבי"],
+  "File extension": ["File extension", "文件扩展名", "副檔名", "檔案副檔名", "ファイル拡張子", "파일 확장자", "Dateiendung", "Extension de fichier", "Extensión de archivo", "امتداد الملف", "סיומת קובץ"],
   "User data in NFO files": ["User data in NFO files", "NFO 文件中的用户数据", "NFO 檔案中的使用者資料", "NFO 檔案中的用戶資料", "NFO ファイルのユーザーデータ", "NFO 파일의 사용자 데이터", "Benutzerdaten in NFO-Dateien", "Données utilisateur dans les fichiers NFO", "Datos de usuario en archivos NFO", "بيانات المستخدم في ملفات NFO", "נתוני משתמש בקובצי NFO"],
   "No account": ["No account", "不选择账号", "不選擇帳號", "不選擇帳戶", "アカウントなし", "계정 없음", "Kein Konto", "Aucun compte", "Ninguna cuenta", "بدون حساب", "ללא חשבון"],
   "Previously selected account is unavailable": ["Previously selected account is unavailable", "之前选择的账号已不可用", "先前選取的帳號已無法使用", "之前選擇的帳戶已無法使用", "以前選択したアカウントは利用できません", "이전에 선택한 계정을 사용할 수 없습니다", "Das zuvor ausgewählte Konto ist nicht verfügbar", "Le compte sélectionné précédemment est indisponible", "La cuenta seleccionada anteriormente no está disponible", "الحساب المحدد سابقًا غير متاح", "החשבון שנבחר בעבר אינו זמין"],

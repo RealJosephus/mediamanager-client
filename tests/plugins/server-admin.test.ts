@@ -290,6 +290,65 @@ test('Emby shared forms require a current administrator, the current revision an
   assert.equal(writes, 1);
 });
 
+test('Jellyfin encoding controls keep executable paths read-only and validate typed edits before writing', async () => {
+  const extensions = 'AllowOnDemandMetadataBasedKeyframeExtractionForExtensions';
+  const stored: Record<string, unknown> = {
+    EncoderAppPathDisplay: '/opt/ffmpeg', EncoderAppPath: null, EncodingThreadCount: 24,
+    HardwareDecodingCodecs: ['new-codec'], [extensions]: ['mkv'], H264Crf: 21, H265Crf: 27,
+    ThrottleDelaySeconds: 30, SegmentKeepSeconds: 180, MaxMuxingQueueSize: 2048, SubtitleExtractionTimeoutMinutes: 30,
+    DownMixAudioBoost: 2, TonemappingPeak: 100, VppTonemappingBrightness: 16, VppTonemappingContrast: 1,
+  };
+  let writes = 0;
+  const session = adminOperations(async (path, options) => {
+    if (path === 'Environment/Drives') return Response.json([{ Type: 'Directory', Path: '/fonts' }]);
+    assert.equal(path, 'System/Configuration/encoding');
+    if (options?.method === 'POST') {
+      Object.assign(stored, JSON.parse(String(options.body)));
+      writes++;
+    }
+    return Response.json(stored);
+  }, address);
+  const view = await session.loadAdminState('encoding');
+  assert.ok(validateUiSchema(view.schema).valid);
+  const field = (id: string) => view.schema.sections[0]?.fields.find(entry => entry.id === id);
+  assert.equal(field('EncodingThreadCount')?.kind, 'select');
+  assert.equal(view.values.EncodingThreadCount, '24');
+  assert.equal(field('FallbackFontPath')?.kind, 'directory-picker');
+  assert.equal(field('TranscodingTempPath')?.kind, 'directory-picker');
+  assert.ok(field('HardwareDecodingCodecs')?.options?.some(option => option.value === 'mpeg1video'));
+  assert.ok(field('HardwareDecodingCodecs')?.options?.some(option => option.value === 'new-codec'));
+  assert.deepEqual(view.values[extensions], [{ extension: 'mkv' }]);
+  for (const id of ['EncoderAppPathDisplay', 'EncoderAppPath']) {
+    assert.equal(field(id)?.kind, 'status-card');
+    assert.ok(!view.editableFields?.includes(id));
+    await assert.rejects(session.saveAdminState({ [id]: '/other' }, view.baselineSnapshot), /forbidden/);
+    await assert.rejects(session.browseAdminDirectory(view.baselineSnapshot, id), /forbidden/);
+  }
+  for (const change of [
+    { H264Crf: 52 }, { H265Crf: -1 }, { ThrottleDelaySeconds: 9 }, { SegmentKeepSeconds: 3601 },
+    { MaxMuxingQueueSize: 128.1 }, { SubtitleExtractionTimeoutMinutes: 71583 }, { VppTonemappingBrightness: 100.1 },
+    { VppTonemappingContrast: 0.9 }, { TonemappingPeak: -1 }, { DownMixAudioBoost: 0.51 }, { EncodingThreadCount: '17' },
+    { [extensions]: [{ extension: 'mkv' }, { extension: '.MKV' }] }, { [extensions]: [{ extension: 'dir/mkv' }] },
+    { [extensions]: [{ extension: '' }] }, { [extensions]: ['mp4'] },
+  ]) await assert.rejects(session.saveAdminState(change, view.baselineSnapshot), /invalid-setting/);
+  const [fonts] = await session.browseAdminDirectory(view.baselineSnapshot, 'FallbackFontPath');
+  stored.H265Crf = 19;
+  await assert.rejects(session.saveAdminState({ H265Crf: 26 }, view.baselineSnapshot), /configuration-changed/);
+  const result = await session.saveAdminState({ H264Crf: 51, EncodingThreadCount: '-1', FallbackFontPath: fonts!.value,
+    VppTonemappingContrast: 1.23456, DownMixAudioBoost: 1.7, [extensions]: [{ extension: ' .MKV ' }, { extension: 'webm' }],
+  }, view.baselineSnapshot);
+  assert.equal(writes, 1);
+  assert.deepEqual(stored[extensions], ['mkv', 'webm']);
+  assert.equal(stored.EncodingThreadCount, -1);
+  assert.equal(stored.H265Crf, 19);
+  assert.equal(stored.FallbackFontPath, '/fonts');
+  assert.ok(!Object.hasOwn(stored, 'TranscodingTempPath'));
+  assert.equal(result.values.VppTonemappingContrast, 1.23456);
+  await session.saveAdminState({ EncodingThreadCount: '0', [extensions]: [] }, result.baselineSnapshot);
+  assert.equal(stored.EncodingThreadCount, 0);
+  assert.deepEqual(stored[extensions], []);
+});
+
 test('Emby transcoding merges a granted directory and decimal gain without exporting encoder internals', async () => {
   const stored = { DownMixAudioBoost: 2, EnableThrottling: true, EnableHevcEncoding: true, CodecConfigurations: [{ CodecId: 'original' }] };
   let writes = 0;

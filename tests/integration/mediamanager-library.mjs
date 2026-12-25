@@ -26,7 +26,7 @@ import { verifyShelfEditing } from './books.mjs';
 import { verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
 import { verifyLyricGrant, verifyLyrics } from './lyrics.mjs';
 import { verifyArtwork } from './artwork.mjs';
-import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLibraryOptions, verifyLiveSources, verifyNetworkSettings, verifyNfoAccount, verifyProviderDefaults, verifyServerLists, verifyTimelinePreviews } from './server-admin.mjs';
+import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyEncoding, verifyLibraryOptions, verifyLiveSources, verifyNetworkSettings, verifyNfoAccount, verifyProviderDefaults, verifyServerLists, verifyTimelinePreviews } from './server-admin.mjs';
 import { guideAccount } from './guide-account.mjs';
 import { tunerDiscovery } from './tuner-discovery.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
@@ -754,6 +754,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.equal(response.status, 200);
       return response.json();
     };
+    await t.test('round-trip encoding parameters and file extensions without changing encoder paths', () =>
+      verifyEncoding(reopenedAdmin, readAdmin, original => provision('/System/Configuration/encoding', original)));
     await t.test('choose an account on the NFO settings page and clear it through the installed package', () =>
       verifyNfoAccount(reopenedAdmin, readAdmin, original => provision('/System/Configuration/xbmcmetadata', original), true));
     await t.test('change server provider defaults and read the actual library option defaults', () =>

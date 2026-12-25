@@ -48,6 +48,38 @@ export async function verifyLibraryOptions(owner, page, read, restore, kind = 'm
   assert.deepEqual(restored.PathInfos, original.LibraryOptions.PathInfos);
 }
 
+export async function verifyEncoding(owner, read, restore) {
+  const path = 'System/Configuration/encoding';
+  const original = await read(path);
+  const view = await owner.loadAdminState('encoding');
+  assert.ok(validateUiSchema(view.schema).valid);
+  const field = id => view.schema.sections[0].fields.find(field => field.id === id);
+  assert.equal(field('TranscodingTempPath').kind, 'directory-picker');
+  assert.equal(field('FallbackFontPath').kind, 'directory-picker');
+  assert.equal(field('EncodingThreadCount').kind, 'select');
+  assert.equal(view.values.EncodingThreadCount, String(original.EncodingThreadCount));
+  assert.ok(!view.editableFields.includes('EncoderAppPathDisplay'));
+  assert.ok(!view.editableFields.includes('EncoderAppPath'));
+  const extensions = 'AllowOnDemandMetadataBasedKeyframeExtractionForExtensions';
+  const changes = { H264Crf: original.H264Crf === 22 ? 23 : 22, DownMixAudioBoost: original.DownMixAudioBoost === 1.8 ? 1.9 : 1.8,
+    EncodingThreadCount: original.EncodingThreadCount === 1 ? '2' : '1' };
+  if (Object.hasOwn(original, extensions)) changes[extensions] = [{ extension: 'MKV' }, { extension: '.WebM' }];
+  try {
+    const saved = await owner.saveAdminState(changes, view.baselineSnapshot);
+    const current = await read(path);
+    assert.equal(current.EncodingThreadCount, Number(changes.EncodingThreadCount));
+    assert.equal(current.H264Crf, changes.H264Crf);
+    assert.equal(current.DownMixAudioBoost, changes.DownMixAudioBoost);
+    assert.equal(saved.values.EncodingThreadCount, changes.EncodingThreadCount);
+    if (changes[extensions]) assert.deepEqual(current[extensions], ['mkv', 'webm']);
+    for (const key of ['EncoderAppPath', 'EncoderAppPathDisplay', 'HardwareDecodingCodecs', 'FallbackFontPath', 'TranscodingTempPath']) {
+      assert.deepEqual(current[key], original[key]);
+    }
+  } finally { await restore(original); }
+  const restored = await read(path);
+  for (const key of Object.keys(changes)) assert.deepEqual(restored[key], original[key]);
+}
+
 export async function verifyNfoAccount(owner, read, restore, packages = false) {
   const path = 'System/Configuration/xbmcmetadata';
   const original = await read(path);
