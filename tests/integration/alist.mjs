@@ -203,8 +203,9 @@ test('the installed player signs in, plays direct companions and restores progre
     await caption(page, 120);
     assert.equal(downloads.filter(name => name.endsWith('.sub')).length, before);
     await chooseTrack(subtitles, /\.en\.srt/);
-    await page.waitForFunction(() => Array.from(document.querySelector('.surface video')?.textTracks ?? [])
-      .some(track => track.mode === 'showing' && Array.from(track.activeCues ?? []).some(cue => cue.text === 'The selected file')));
+    // The original file runs on the software surface so that the decoder can discover its own tracks.
+    await page.locator('.text-subtitle-overlay').filter({ hasText: /^The selected file$/ }).waitFor();
+    await page.locator('.bitmap-subtitles canvas:visible').waitFor({ state: 'hidden' });
     await closePanel(page);
     await openPanel(page, 'comments');
     await page.getByRole('switch', { name: 'Show danmaku' }).click();
@@ -222,9 +223,12 @@ test('the installed player signs in, plays direct companions and restores progre
       await audible(page, hz);
     }
     await openPanel(page, 'tracks');
-    await chooseTrack(audio, /Embedded/);
+    await audio.getByRole('button', { expanded: false }).click();
+    await audio.getByRole('option').filter({ hasNotText: /\.(?:mka|flac|dts)\b/i }).click();
+    await audible(page, 330);
     await closePanel(page);
-    await page.waitForFunction(() => document.querySelector('.surface video')?.currentTime > 5);
+    await page.waitForFunction(() => window.AVPlayer?.Instances.some(player =>
+      Number(player.currentTime) > 5000 && player.getStats().videoFrameRenderCount > 0));
     await videoBack(page).click();
     await page.waitForSelector('button.start:enabled');
     await page.keyboard.press('Escape');
@@ -238,6 +242,8 @@ test('the installed player signs in, plays direct companions and restores progre
     assert.deepEqual(errors, []);
   } catch (error) {
     t.diagnostic(JSON.stringify({ errors, calls, downloads, responses, alerts: await page.getByRole('alert').allTextContents(),
+      captions: await page.locator('.text-subtitle-overlay, .ASS-dialogue').allTextContents(),
+      engines: await page.evaluate(() => window.AVPlayer?.Instances.map(p => [Number(p.currentTime), p.status])),
       headings: await page.getByRole('heading').allTextContents(), options: await page.getByRole('option').allTextContents() }));
     throw error;
   }
