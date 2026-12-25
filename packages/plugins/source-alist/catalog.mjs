@@ -182,14 +182,16 @@ async function open(context, values) {
     sessions.set(id, { ...current, expires: stream.expiresAtMs });
     return stream;
   }
-  function update(id, event, position, paused, tracks, ended) {
+  function update(id, event, position, paused, tracks, ended, duration) {
     const session = sessions.get(id);
     if (!session || closed) return;
     if (event === 'stop') sessions.delete(id);
     if (event === 'start') { session.started = true; return; }
     if (!session.started || !Number.isFinite(position) || position < 0) return;
+    const measured = Number.isFinite(duration) && duration > 0 ? duration : 0;
     return write(session.bound, last => event === 'stop' && ended
-      ? { position: 0, duration: position || last.duration, played: true } : { ...last, position });
+      ? { position: 0, duration: measured || position || last.duration, played: true }
+      : { ...last, position, duration: measured || last.duration });
   }
   async function readDanmakuSidecar(reference, signal) {
     const [id, version, index] = reference.split('.');

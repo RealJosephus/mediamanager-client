@@ -118,7 +118,8 @@ async function open(context, values) {
     await persist(next => {
       const last = next.get(entry.id)?.entry;
       next.delete(entry.id);
-      next.set(entry.id, { page, entry: { ...entry, position: last?.position ?? 0, played: last?.played ?? false } });
+      next.set(entry.id, { page, entry: { ...entry, duration: entry.duration || last?.duration || 0,
+        position: last?.position ?? 0, played: last?.played ?? false } });
     });
     return { ...item(entry.id).entry };
   }
@@ -173,15 +174,16 @@ async function open(context, values) {
       next.set(id, { ...row, entry: { ...row.entry, ...update(row.entry) } });
     });
   }
-  async function update(id, event, position, paused, tracks, ended) {
+  async function update(id, event, position, paused, tracks, ended, duration) {
     const state = sessions.get(id);
     if (!state || closed) return;
     if (event === 'stop') sessions.delete(id);
     if (event === 'start') { state.started = true; return; }
     if (!state.started || !Number.isFinite(position) || position < 0) return;
     const completed = event === 'stop' && ended === true;
+    const measured = Number.isFinite(duration) && duration > 0 ? duration : 0;
     await progress(state.itemId, last => ({ position: completed ? 0 : position, played: completed,
-      duration: completed ? position || last.duration : last.duration }));
+      duration: measured || (completed && position) || last.duration }));
   }
   async function dispose() {
     closed = true;

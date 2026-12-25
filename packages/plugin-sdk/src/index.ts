@@ -1033,6 +1033,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
     tracks?: { audio?: number; subtitle?: number },
     /** True only for a stop after reaching the end of the actual stream. */
     ended?: boolean,
+    /** Finite duration in seconds from the playing decoder, when known for an on-demand item. */
+    duration?: number,
   ): Promise<void>;
   signOut(): Promise<void>;
   /** Release the local runtime while keeping the persisted login valid. */

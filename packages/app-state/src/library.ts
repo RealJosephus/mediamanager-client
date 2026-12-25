@@ -206,6 +206,7 @@ interface PlaybackBinding {
   slotId: string;
   sourceSessionId?: string;
   position: number;
+  duration?: number;
   paused: boolean;
   tracks?: { audio?: number; subtitle?: number };
   watch?: WatchItem & { itemId: string; versionId: string };
@@ -2568,6 +2569,7 @@ export function createLibraryHub(
       paused: boolean,
       tracks?: { audio?: number; subtitle?: number },
       ended = false,
+      duration?: number,
     ): Promise<void> {
       const binding = playbackSessions.get(id);
       if (binding?.stopping) return binding.stopping;
@@ -2590,10 +2592,12 @@ export function createLibraryHub(
       }
       binding.position = position;
       binding.paused = paused;
+      if (duration !== undefined && duration > 0 && playbackSeconds(duration)) binding.duration = duration;
       if (tracks) binding.tracks = tracks;
       const updatedAt = Date.now();
       if (event === 'start') binding.startedAt = updatedAt;
-      const data = binding.watch;
+      const data = binding.watch && binding.duration && !binding.watch.duration
+        ? { ...binding.watch, duration: binding.duration } : binding.watch;
       const mutation = data && binding.startedAt !== undefined
         ? watchMutation(runtime.slot, data.itemId, data.versionId, data, position, ended || data.played === true, updatedAt)
         : undefined;
@@ -2603,7 +2607,9 @@ export function createLibraryHub(
         if (forward) { binding.lastForwardAt = updatedAt; flushWatchQueue(); }
       })() : undefined;
       const report = (async () => {
-        const completion: [true] | [] = event === 'stop' && ended ? [true] : [];
+        const complete = event === 'stop' && ended;
+        const completion: [boolean, number] | [true] | [] = binding.duration
+          ? [complete, binding.duration] : complete ? [true] : [];
         await Promise.all([runtime.session.update?.(binding.sourceSessionId ?? id, event, position, paused, tracks, ...completion), write]);
         if (mutation && runtime.session.update) {
           await mediaStore?.markWatchProgressSynced(runtime.slot.slotId, mutation.itemId, mutation.mediaSourceId, updatedAt);

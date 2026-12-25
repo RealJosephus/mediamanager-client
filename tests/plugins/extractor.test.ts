@@ -29,7 +29,8 @@ function fixture() {
         tbr: height * 4, dynamic_range: height > 1080 ? 'HDR10' : 'SDR' })),
     ].filter(row => row.format_id !== state.omit);
     if (state.reverse) formats.reverse();
-    return { id: state.id, title: target === page ? 'Cliffs' : 'Harbor', description: 'Live at the coast', duration: 100,
+    return { id: state.id, title: target === page ? 'Cliffs' : 'Harbor', description: 'Live at the coast',
+      duration: target === page ? 100 : undefined,
       thumbnail: link('image'), upload_date: '20251230', chapters: [{ start_time: 10, title: 'Rocks' }],
       subtitles: { en: [{ url: link('captions'), ext: 'vtt' }] }, formats };
   };
@@ -65,7 +66,14 @@ test('direct address resolution is explicit, scoped, and unavailable to ordinary
     assert.equal(detail.chapters[0]?.title, 'Rocks');
     const stream = await hub.prepare(result.id, 0, [], true, { slotId, mediaSourceId: detail.versionId });
     assert.equal(stream.separateVideo?.length, 3);
-    await hub.update(stream.id, 'stop', 0, true);
+    assert.equal(detail.duration, 0);
+    await hub.update(stream.id, 'start', 0, false, undefined, false, 93.25);
+    await hub.update(stream.id, 'progress', 32, false, undefined, false, Infinity);
+    await hub.update(stream.id, 'stop', 35, true, undefined, false, -1);
+    const restored = await hub.resolveMediaLink(slotId, second);
+    assert.equal(restored.position, 35);
+    assert.equal(restored.duration, 93.25);
+    assert.equal((await hub.details(result.id, undefined, slotId)).duration, 93.25);
     assert.deepEqual(state.calls, [page, second]);
     await hub.removeSlot(slotId);
     await assert.rejects(hub.resolveMediaLink(slotId, page), /unauthorized|forbidden/);

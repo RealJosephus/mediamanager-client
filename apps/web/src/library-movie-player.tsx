@@ -468,7 +468,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     const cleanup = () => active.retiring ?? active.player?.destroy() ?? active.opening?.then(player => player.destroy(), () => {});
     const stream = active.stream;
     const report = (clock = snapshot) => shouldReport && stream
-      ? source.call('update', stream.id, 'stop', finalPosition ?? clock?.time ?? position, clock?.paused ?? true, tracks, completed || finalPosition === undefined && clock?.ended === true)
+      ? source.call('update', stream.id, 'stop', finalPosition ?? clock?.time ?? position, clock?.paused ?? true, tracks,
+        completed || finalPosition === undefined && clock?.ended === true, live ? undefined : clock?.duration)
       : Promise.resolve();
     if (active.retiring && active.resume) {
       // Stop can land while the immersive process is relinquishing its decoder.
@@ -753,7 +754,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       let previousAspect: number | undefined;
       setState(previous);
       active.lastClock = previous;
-      const started = source.call('update', stream.id, active.reported ? 'progress' : 'start', previous.time, previous.paused, trackSelection(player, stream));
+      const started = source.call('update', stream.id, active.reported ? 'progress' : 'start', previous.time, previous.paused,
+        trackSelection(player, stream), false, live ? undefined : previous.duration);
       active.reported = true;
       let lastCheck = performance.now(), sending = false, changed = false;
       function progress(immediate: boolean) {
@@ -761,7 +763,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         if (sending) { changed ||= immediate; return; }
         if (!immediate && ((!live && previous.paused) || performance.now() - lastCheck < 10000)) return;
         sending = true; changed = false; lastCheck = performance.now();
-        void source.call('update', stream.id, 'progress', previous.time, previous.paused, trackSelection(player, stream))
+        void source.call('update', stream.id, 'progress', previous.time, previous.paused, trackSelection(player, stream),
+          false, live ? undefined : previous.duration)
           .catch(() => { if (!signal.aborted) setError('library:reportError'); })
           .finally(() => { sending = false; if (changed) progress(true); });
       }

@@ -147,7 +147,8 @@ test('restore rechecks identity, persists only started occurrences and clears a 
   assert.equal(stream.expiresAtMs, undefined);
   assert.deepEqual(stream.decoderTracks?.audioFiles, []);
   await session.update!(stream.id, 'start', 0, false);
-  await session.update!(stream.id, 'stop', 25.75, true);
+  await session.update!(stream.id, 'progress', 20, false, undefined, false, 85.25);
+  await session.update!(stream.id, 'stop', 25.75, true, undefined, false, Infinity);
   const failed = await session.prepare!(detail.id, 0, [], true);
   await session.update!(failed.id, 'stop', 0, true);
   await session.dispose!();
@@ -156,6 +157,8 @@ test('restore rechecks identity, persists only started occurrences and clears a 
   const resumed = await select(again);
   assert.equal(resumed.versionId, detail.versionId);
   assert.equal(resumed.position, 25.75);
+  assert.equal(resumed.duration, 85.25);
+  assert.equal(resumed.versions[0]?.duration, 85.25);
   const playing = await again.prepare!(resumed.id, resumed.position, [], true);
   await again.update!(playing.id, 'start', 25.75, false);
   await again.update!(playing.id, 'stop', 85, true, undefined, true);

@@ -443,7 +443,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const previous = session.running;
     session.running = previous.catch(() => undefined).then(async () => {
       const tracks = await readTracks?.().catch(() => undefined);
-      await target.update(session.stream.id, event, state.ended ? state.duration : state.time, state.paused, tracks, state.ended);
+      await target.update(session.stream.id, event, state.ended ? state.duration : state.time, state.paused,
+        tracks, state.ended, session.stream.isLive ? undefined : state.duration);
     });
     void session.running.catch(() => { if (mounted.current) setError(t('library:reportError')); });
     return session.running;
