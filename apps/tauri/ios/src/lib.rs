@@ -233,7 +233,7 @@ pub unsafe extern "C" fn mm_ios_player_select_track(
 pub unsafe extern "C" fn mm_ios_player_library_video(
     player: *mut IosPlayer,
     revision: u64,
-    source: *const c_char,
+    url: *const c_char,
 ) -> bool {
     let Some(player) = (unsafe { player.as_ref() }) else {
         return false;
@@ -440,7 +440,7 @@ pub unsafe extern "C" fn mm_ios_player_track_delay(
 pub unsafe extern "C" fn mm_ios_player_add_remote_subtitle(
     player: *mut IosPlayer,
     revision: u64,
-    url: *const c_char,
+    source: *const c_char,
     title: *const c_char,
     language: *const c_char,
 ) -> u32 {

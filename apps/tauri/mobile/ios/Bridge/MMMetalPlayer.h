@@ -25,7 +25,7 @@ bool mm_ios_player_library_video(MMIosPlayer * _Nonnull player, uint64_t revisio
 bool mm_ios_player_music_queue(MMIosPlayer * _Nonnull player, uint64_t revision, const char * _Nonnull url, double gain_db, const char * _Nonnull sourcePluginId);
 char * _Nullable mm_ios_player_library_audio(MMIosPlayer * _Nonnull player, uint64_t revision, const char * _Nonnull url);
 uint32_t mm_ios_player_add_remote_subtitle(MMIosPlayer * _Nonnull player, uint64_t revision,
-    const char * _Nonnull url, const char * _Nonnull title, const char * _Nonnull language);
+    const char * _Nonnull source, const char * _Nonnull title, const char * _Nonnull language);
 bool mm_ios_player_set_sample_output(MMIosPlayer * _Nonnull player, void * _Nullable layer);
 char * _Nullable mm_ios_player_snapshot(MMIosPlayer * _Nonnull player, bool statistics);
 void mm_ios_player_free_string(char * _Nonnull value);
