@@ -3,6 +3,7 @@ import { displayMenus } from '@mediamanager/app-state/home-editor';
 import type { LibraryHome } from '@mediamanager/app-state/home';
 import type { usePreference, useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
+import { useTransferTest } from '@mediamanager/app-state/transfer-test';
 import { useSearchScope, type SearchGroup } from '@mediamanager/app-state/search-scope';
 import { newSearchGroup, searchChoices, SearchGroupEditor, SearchGroupList } from './search-sources';
 import { DeviceDisplaySwitches } from './home-settings';
@@ -577,7 +578,9 @@ export function ClientSettingsModal({
               </section>
             )}
 
-            {tab === 'quality' && <QualitySettingsPanel source={source} />}
+            {tab === 'quality' && <QualitySettingsPanel source={source} locale={resolveFormatLocale(localePrefs.formatLocale.value)}
+              slots={slots.filter(slot => slot.enabled && slot.playable && slot.userId && !slot.isApiKeyAdmin &&
+                !profile.isLocked(slot.slotId) && !unavailable.includes(slot.slotId))} />}
 
             {error && <p role="alert" className="error">{t(error)}</p>}
           </div>
@@ -587,8 +590,12 @@ export function ClientSettingsModal({
   );
 }
 
-function QualitySettingsPanel({ source }: { readonly source: Source }) {
+function QualitySettingsPanel({ source, slots, locale }: { source: Source; slots: readonly ConnectionSlot[]; locale: string }) {
   const t = useMessages();
+  const tests = useTransferTest({
+    testTransfer: (slotId, id) => source.call('testTransfer', slotId, id),
+    cancelTransferTest: (slotId, id) => source.call('cancelTransferTest', slotId, id),
+  }, slots, locale);
   const [values, setValues] = useState<QualityDefaults>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
@@ -617,37 +624,53 @@ function QualitySettingsPanel({ source }: { readonly source: Source }) {
   ] as const;
 
   return (
-    <section className="mm-settings-card" aria-label={t('library:qualityDefaults')}>
-      {values && <>
-        <ChoiceMenu<string>
-          label={t(networkField.labelKey)}
-          description={t('library:qualityDefaultsNote')}
-          value={values.network}
-          choices={networkField.choices.map(choice => ({ value: choice.value, label: t(choice.labelKey) }))}
-          disabled={pending}
-          onChange={value => void update(parseQualityDefaults({ ...values, network: value }))}
-        />
+    <>
+      <section className="mm-settings-card" aria-label={t('library:qualityDefaults')}>
+        {values && <>
+          <ChoiceMenu<string>
+            label={t(networkField.labelKey)}
+            description={t('library:qualityDefaultsNote')}
+            value={values.network}
+            choices={networkField.choices.map(choice => ({ value: choice.value, label: t(choice.labelKey) }))}
+            disabled={pending}
+            onChange={value => void update(parseQualityDefaults({ ...values, network: value }))}
+          />
+          <div className="mm-settings-grid-2">
+            {networkGroups.map(group => (
+              <div className="mm-settings-subcard" key={group.video} role="group" aria-label={group.title}>
+                <strong>{group.title}</strong>
+                {qualitySettings.filter(field => field.key === group.video || field.key === group.music).map(field => (
+                  <ChoiceMenu<string>
+                    key={field.key}
+                    label={t(field.labelKey)}
+                    shortLabel={t(field.key === group.video ? 'player:videos' : 'library:music')}
+                    value={values[field.key]}
+                    choices={field.choices.map(choice => ({ value: choice.value, label: t(choice.labelKey) }))}
+                    disabled={pending}
+                    onChange={value => void update(parseQualityDefaults({ ...values, [field.key]: value }))}
+                  />
+                ))}
+              </div>
+            ))}
+          </div>
+        </>}
+        {error && <p role="alert">{t('library:qualityError')}</p>}
+      </section>
+      {tests.length > 0 && <section className="mm-settings-card" aria-label={t('library:transferTitle')}>
+        <h4>{t('library:transferTitle')}</h4>
+        <p className="mm-transfer-note">{t('library:transferNote')}</p>
         <div className="mm-settings-grid-2">
-          {networkGroups.map(group => (
-            <div className="mm-settings-subcard" key={group.video} role="group" aria-label={group.title}>
-              <strong>{group.title}</strong>
-              {qualitySettings.filter(field => field.key === group.video || field.key === group.music).map(field => (
-                <ChoiceMenu<string>
-                  key={field.key}
-                  label={t(field.labelKey)}
-                  shortLabel={t(field.key === group.video ? 'player:videos' : 'library:music')}
-                  value={values[field.key]}
-                  choices={field.choices.map(choice => ({ value: choice.value, label: t(choice.labelKey) }))}
-                  disabled={pending}
-                  onChange={value => void update(parseQualityDefaults({ ...values, [field.key]: value }))}
-                />
-              ))}
+          {tests.map(row => <div key={row.slotId} className="mm-settings-subcard mm-transfer" role="group" aria-label={row.label}>
+            <strong dir="auto">{row.label}</strong>
+            <div role={row.failed ? 'alert' : 'status'} aria-atomic="true">
+              {row.status}
+              {row.suggestion && <div>{row.suggestion}</div>}
             </div>
-          ))}
+            <button type="button" className="secondary" disabled={row.disabled} onClick={row.press}>{row.action}</button>
+          </div>)}
         </div>
-      </>}
-      {error && <p role="alert">{t('library:qualityError')}</p>}
-    </section>
+      </section>}
+    </>
   );
 }
 

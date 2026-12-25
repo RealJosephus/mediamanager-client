@@ -123,6 +123,52 @@ export function qualityBudget(options, permitted, canPlayHls = true) {
   return rate;
 }
 
+/**
+ * Power-of-two samples avoid spare buffer capacity on servers that send
+ * the entire rented array. No media or playback session participates.
+ * @param {import('./media-browser-admin.mjs').AdminRequest} request
+ * @param {{ EnableVideoPlaybackTranscoding?: boolean, EnableMediaPlayback?: boolean } | undefined} policy
+ * @returns {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['sampleTransfer']> | undefined}
+ */
+export function transferSampler(request, policy) {
+  if (policy?.EnableMediaPlayback === false) return;
+  return async (size, signal) => {
+    if (![131072, 524288, 1048576, 2097152].includes(size) || signal.aborted) throw Error('request');
+    const response = await request('Playback/BitrateTest?Size=' + size, { signal, cache: 'no-store' });
+    const declared = response.headers.get('Content-Length');
+    const type = response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase();
+    if (signal.aborted || response.redirected || response.status !== 200 || type !== 'application/octet-stream' ||
+      declared !== null && declared !== String(size) || response.headers.has('Content-Range') ||
+      (response.headers.get('Content-Encoding') ?? 'identity').toLowerCase() !== 'identity') {
+      void response.body?.cancel().catch(() => {});
+      throw Error('response');
+    }
+    let bytes = 0;
+    const reader = response.body?.getReader();
+    if (!reader) throw Error('response');
+    const abort = () => { void reader.cancel().catch(() => {}); };
+    signal.addEventListener('abort', abort);
+    try {
+      while (!signal.aborted) {
+        const part = await reader.read();
+        if (part.done) break;
+        bytes += part.value.byteLength;
+        if (bytes > size) { abort(); throw Error('response'); }
+      }
+    } finally {
+      signal.removeEventListener('abort', abort);
+      reader.releaseLock();
+    }
+    if (signal.aborted || bytes !== size) throw Error('response');
+    if (policy?.EnableVideoPlaybackTranscoding !== true) return { bytes };
+    /** @param {'ultra' | 'high' | 'medium' | 'low'} preferredTier */
+    const budget = preferredTier => qualityBudget({ preferredTier }, true);
+    return { bytes, videoBitrates: {
+      ultra: budget('ultra'), high: budget('high'), medium: budget('medium'), low: budget('low'),
+    } };
+  };
+}
+
 /** @param {unknown} value */
 function positive(value) {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;

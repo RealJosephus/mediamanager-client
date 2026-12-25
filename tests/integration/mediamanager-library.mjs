@@ -704,6 +704,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
 
     const reopenedAdmin = await restoreSource(adminContext);
     assert.equal(reopenedAdmin.serverId, adminSession.serverId);
+    await t.test('measure an authenticated transfer after restoring the session', async () => {
+      assert.equal((await reopenedAdmin.sampleTransfer(131072, AbortSignal.timeout(15000))).bytes, 131072);
+    });
     await t.test('publish branding and reject an edit overtaken after the conditional read', async () => {
       const path = '/System/Configuration/branding';
       const publicOptions = async () => (await fetch(address + '/Branding/Configuration')).json();

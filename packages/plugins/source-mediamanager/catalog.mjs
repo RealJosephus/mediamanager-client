@@ -16,7 +16,7 @@ import { devicePlayback } from '../device-playback.mjs';
 import { subtitleTracks, videoLibrary } from '../video-library.mjs';
 import { recordingList, recorderTimers } from '../recording.mjs';
 import { guidePrograms } from '../library-programs.mjs';
-import { playbackTicks, reportablePosition, buildQualities, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
+import { playbackTicks, reportablePosition, transferSampler, buildQualities, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { isManagementIdentity } from '../media-browser-auth.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
@@ -645,6 +645,10 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       devicePlayback(request, typeof login.ServerId === 'string' ? login.ServerId : '', String(login.User.Id), deviceId),
     syncPlay,
     subtitleFonts: libraryFonts(request, root, id => playback?.id === id ? token : undefined),
+    sampleTransfer: transferSampler(async (path, options) => {
+      if (!token) throw Error('unauthorized');
+      return request(path, options);
+    }, policy),
     serverId: typeof login.ServerId === 'string' ? login.ServerId : '',
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
@@ -1101,6 +1105,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     details: client.details,
     videoExtras: client.videoExtras,
     subtitleFonts: client.subtitleFonts,
+    sampleTransfer: client.sampleTransfer,
     setFavorite: client.setFavorite,
     approveDeviceSignIn: client.approveDeviceSignIn,
     ingestCrossSourceWatchEvents: client.ingestCrossSourceWatchEvents,

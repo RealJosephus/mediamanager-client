@@ -37,6 +37,7 @@ export type SourceDomainCapability =
   | 'urlResolver'
   | 'streamExtractor'
   | 'qualitySelection'
+  | 'transferTest'
   | 'externalMatroskaProxy'
   | 'deviceSignIn'
   | 'connectionFlow'
@@ -459,6 +460,13 @@ export interface SourcePreparedStream {
 
 /** Optional host preference. Explicit user selections always take priority. */
 export type SourceQualityTier = 'original' | 'ultra' | 'high' | 'medium' | 'low';
+
+/** Result of reading an uncached test object, with no media session or side effects.
+ * A tier is optional and its value is the actual video target in bits per second. */
+export interface SourceTransferSample {
+  bytes: number;
+  videoBitrates?: Partial<Record<Exclude<SourceQualityTier, 'original'>, number>>;
+}
 
 export interface SourceTrackOptions {
   /** Duration of the queued track, when the catalog has one. The requested position remains absolute. */
@@ -954,6 +962,9 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   ): Promise<SourcePreparedStream>;
   /** Negotiate a replacement after the outgoing playback has stopped. */
   selectQuality?(optionId: string, positionMs: number, request: SourceQualityRequest): Promise<SourcePreparedStream>;
+  /** Only on explicit user request. Consume the entire body within the account
+   * boundary and return the observed byte count. Honor cancellation while reading. */
+  sampleTransfer?(bytes: number, signal: AbortSignal): Promise<SourceTransferSample>;
   /** Renew the current authorization without allocating a new playback session.
    * Keep the same id, edition, quality, track selection and protection. Return
    * the complete stream with new URLs and a later absolute expiresAtMs. */
@@ -1788,7 +1799,7 @@ const VALID_SOURCE_CAPS = new Set<string>([
   'offlineDownload',
   'manageRecordings',
   'catalog', 'metadata', 'search', 'onlineVideo', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
-  'qualitySelection', 'externalMatroskaProxy', 'deviceSignIn', 'connectionFlow', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music', 'instantMix', 'musicGenres', 'audiobooks',
+  'qualitySelection', 'transferTest', 'externalMatroskaProxy', 'deviceSignIn', 'connectionFlow', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music', 'instantMix', 'musicGenres', 'audiobooks',
   'syncPlay', 'devicePlayback', 'profileLock', 'userState', 'crossSourceSyncHub', 'declarativeAdmin', 'declarativeItemAdmin', 'declarativeAccount',
 ]);
 const VALID_UI_KINDS = new Set<string>([

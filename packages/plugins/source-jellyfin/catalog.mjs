@@ -13,7 +13,7 @@ import { collectionWrites } from './collections.mjs';
 import { playlistRules } from './playlist-moves.mjs';
 import { recordingList, recorderTimers } from '../recording.mjs';
 import { guidePrograms } from '../library-programs.mjs';
-import { playbackTicks, reportablePosition, buildQualities, matchVideoProfile, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
+import { playbackTicks, reportablePosition, transferSampler, buildQualities, matchVideoProfile, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
@@ -623,6 +623,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
       devicePlayback(request, serverId, userId, deviceId),
     syncPlay,
     subtitleFonts: libraryFonts(request, root, id => playback?.id === id ? token : undefined),
+    sampleTransfer: transferSampler(authorized, policy),
     serverId,
     userId,
     bookReader,
@@ -1041,6 +1042,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     details: client.details,
     videoExtras: client.videoExtras,
     subtitleFonts: client.subtitleFonts,
+    sampleTransfer: client.sampleTransfer,
     setFavorite: client.setFavorite,
     readDanmakuSidecar: danmuProbe ? client.readDanmakuSidecar : undefined,
     approveDeviceSignIn: client.approveDeviceSignIn,

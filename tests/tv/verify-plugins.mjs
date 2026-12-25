@@ -83,6 +83,13 @@ const server = createServer(async (req, res) => {
     return directory(req, res, route.slice('directory/'.length), body.length ? JSON.parse(body) : undefined, () => {});
   }
   const login = { User: { Id: user, Name: 'Viewer', Policy: { SyncPlayAccess: 'JoinGroups' } }, AccessToken: 'viewer-token', ServerId: 'server' };
+  if (route === 'Playback/BitrateTest') {
+    assert.equal(req.method, 'GET');
+    assert.match(req.headers.authorization, /Token="viewer-token"/);
+    const size = Number(url.searchParams.get('Size'));
+    assert.ok([131072, 524288, 1048576, 2097152].includes(size));
+    return res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': size }).end(Buffer.alloc(size));
+  }
   if (route === 'Sessions') {
     assert.equal(url.searchParams.get('controllableByUserId'), user);
     return json([{ Id: 'monitor', UserId: user, DeviceId: 'other', DeviceName: 'Living room',
@@ -294,6 +301,13 @@ try {
     assert.deepEqual(await store.scopedPluginStorage(pluginId, slotId).listKeys(), []);
   }
   const jelly = await hub.connectSlot(input('source-jellyfin', { danmuProbe: true }));
+  for (const { slotId, capabilities } of [manager, jelly]) {
+    assert.ok(capabilities.includes('transferTest'));
+    const transfer = await hub.testTransfer(slotId, 'manual');
+    assert.ok(transfer.bytes >= 131072 && transfer.bytes <= 5898240);
+    assert.ok(transfer.bitsPerSecond > 0);
+    assert.equal(transfer.videoTier, undefined);
+  }
   assert.deepEqual((await hub.listSyncGroups(manager.slotId)).groups.map(g => g.name), ['Sunday']);
   assert.equal(hub.realtimeSlots().find(s => s.slotId === jelly.slotId).syncMessageTypes.length > 0, true);
   assert.deepEqual(await hub.decodeSyncEvent(jelly.slotId, { MessageType: 'SyncPlayGroupUpdate',
@@ -330,6 +344,7 @@ try {
     const connected = await api(pluginId).connect({ address, loginMethod: 'api-key', apiKey: 'admin-test-key' }, adminContext);
     assert.equal(connected.accountKind, 'admin-api-key');
     assert.equal(connected.playable, false);
+    assert.equal(connected.sampleTransfer, undefined);
     assert.equal((await connected.loadAdminState('users')).pages[0].label, 'Viewer');
     const profile = await connected.loadAdminState('user:' + user);
     const policy = profile.schema.sections.find(section => section.id === 'policy.');

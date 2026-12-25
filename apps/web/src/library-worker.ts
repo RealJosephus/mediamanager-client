@@ -202,6 +202,8 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'readPreference': return hub.readPreference(...command.args);
     case 'writePreference': return hub.writePreference(...command.args);
     case 'qualityDefaults': return hub.qualityDefaults();
+    case 'testTransfer': return hub.testTransfer(...command.args);
+    case 'cancelTransferTest': return hub.cancelTransferTest(...command.args);
     case 'setQualityDefaults': return hub.setQualityDefaults(...command.args);
     case 'loadMusicQueue': return hub.loadMusicQueue();
     case 'saveMusicQueue': return hub.saveMusicQueue(...command.args);
@@ -299,9 +301,10 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     else data.hostPort.close();
     return;
   }
-  // Connection forms own no account. Start and cancel on the same lane so an
-  // unrelated sign-in cannot postpone activation until after cancellation.
+  // Keep the start and cancel of each independent operation on the same
+  // lane. A slow sign-in must never move a start behind its cancellation.
   if (data.method === 'cancelDeviceSignIn' || data.method === 'cancelAdminAction'
+    || data.method === 'testTransfer' || data.method === 'cancelTransferTest'
     || data.method === 'beginConnectionFlow' || data.method === 'submitConnectionFlow' || data.method === 'cancelConnectionFlow') {
     respond(data, () => execute(data));
     return;

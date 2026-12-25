@@ -34,7 +34,9 @@ for (const [engine, secure, backend] of [
       Alice: { id: 'a'.repeat(32), token: 'c'.repeat(32), title: 'Alice’s movie' },
       Bob: { id: 'b'.repeat(32), token: 'd'.repeat(32), title: 'Bob’s movie' },
     };
-    const signIns = [], logouts = [];
+    const signIns = [], logouts = [], transfers = [];
+    let mode = 'complete';
+    const downloading = Promise.withResolvers(), cancelled = Promise.withResolvers();
     let programsChecked = 0, escaped = 0, probes = 0, authRequests = 0;
     const server = await createPlayerServer();
     const servePlayer = server.listeners('request')[0];
@@ -73,10 +75,25 @@ for (const [engine, secure, backend] of [
         const account = accounts[Username];
         if (!account || Pw !== 'library-fixture-password') return json(401, {});
         signIns.push({ name: Username, deviceId: /DeviceId="([a-f0-9]+)"/.exec(auth)?.[1] });
-        return json(200, { User: { Id: account.id, Name: Username }, AccessToken: account.token, ServerId: 'in-process-fixture' });
+        return json(200, { User: { Id: account.id, Name: Username, Policy: { EnableVideoPlaybackTranscoding: true } }, AccessToken: account.token, ServerId: 'in-process-fixture' });
       }
       const account = Object.values(accounts).find(item => auth.includes(`Token="${item.token}"`));
       if (!account) return json(401, {});
+      if (path === '/media/Playback/BitrateTest') {
+        const size = Number(new URL(request.url, 'http://localhost').searchParams.get('Size'));
+        if (request.method !== 'GET' || ![131072, 524288, 1048576, 2097152].includes(size)) return json(400, {});
+        transfers.push({ account: account.id, size });
+        const headers = { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' };
+        if (mode === 'short') return response.writeHead(200, headers).end(Buffer.alloc(size - 1));
+        response.writeHead(200, { ...headers, 'Content-Length': size });
+        if (mode === 'pending') {
+          response.once('close', () => cancelled.resolve());
+          response.write(Buffer.alloc(1024));
+          downloading.resolve();
+          return;
+        }
+        return response.end(Buffer.alloc(size));
+      }
       if (path === `/media/Users/${account.id}/Items`) {
         return json(200, { Items: [{ Id: account.id, Type: 'Movie', Name: account.title, ProductionYear: 2020 }], TotalRecordCount: 1 });
       }
@@ -159,6 +176,34 @@ for (const [engine, secure, backend] of [
     const profile = 'Video on cellular or metered networks ';
     await librarySettings(pages[0]).click();
     await chooseQuality(pages[0]);
+    const speed = pages[0].getByRole('region', { name: 'Server speed test' });
+    const alice = speed.getByRole('group', { name: /Alice/ });
+    const bob = speed.getByRole('group', { name: /Bob/ });
+    const start = alice.getByRole('button', { name: 'Test speed' });
+    await start.waitFor();
+    assert.deepEqual(transfers, []);
+    if (engine === chromium && secure) {
+      mode = 'short';
+      await start.click();
+      await alice.getByRole('alert').filter({ hasText: 'Could not measure the download speed.' }).waitFor();
+      mode = 'pending';
+      await alice.getByRole('button', { name: 'Retry' }).click();
+      const within = promise => Promise.race([promise, new Promise((_, reject) =>
+        AbortSignal.timeout(10000).addEventListener('abort', () => reject(Error('Transfer did not reach its expected state'))))]);
+      await within(downloading.promise);
+      assert.ok(await bob.getByRole('button', { name: 'Test speed' }).isDisabled());
+      await alice.getByRole('button', { name: 'Cancel' }).click();
+      await within(cancelled.promise);
+      assert.deepEqual(transfers.splice(0), Array.from({ length: 2 }, () => ({ account: accounts.Alice.id, size: 131072 })));
+      mode = 'complete';
+    }
+    await start.click();
+    await alice.getByRole('status').filter({ hasText: /Mbps · .* MiB downloaded/ }).waitFor();
+    const sizes = [131072, 524288, 1048576, 2097152, 2097152];
+    assert.ok(transfers.length >= 1 && transfers.length <= sizes.length);
+    assert.deepEqual(transfers, sizes.slice(0, transfers.length).map(size => ({ account: accounts.Alice.id, size })));
+    assert.equal(await bob.getByRole('status').innerText(), '');
+    assert.ok(await bob.getByRole('button', { name: 'Test speed' }).isEnabled());
     await pages[0].getByRole('button', { name: profile + 'Source default', exact: true }).click();
     await pages[0].getByRole('option', { name: 'Medium', exact: true }).click();
     await pages[0].getByRole('button', { name: profile + 'Medium', exact: true }).waitFor();
@@ -173,6 +218,9 @@ for (const [engine, secure, backend] of [
     await reopened.getByText(accounts.Bob.title, { exact: true }).waitFor();
     await librarySettings(reopened, 2).click();
     await chooseQuality(reopened);
+    const restoredTest = reopened.getByRole('region', { name: 'Server speed test' }).getByRole('group', { name: /Alice/ });
+    await restoredTest.getByRole('button', { name: 'Test speed' }).waitFor();
+    assert.equal(await restoredTest.getByRole('status').innerText(), '');
     await reopened.getByRole('button', { name: profile + 'Medium', exact: true }).waitFor();
     assert.equal(signIns.length, 2, 'Restoring saved tokens requires no new sign-in');
     assert.deepEqual(logouts, []);

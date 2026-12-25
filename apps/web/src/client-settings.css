@@ -300,6 +300,11 @@ dialog.modal.mm-settings-modal[data-polarity="light"] .mm-settings-subcard {
   font-weight: 600;
 }
 
+.mm-transfer-note, .mm-transfer { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.mm-transfer-note { margin: 0; color: var(--mm-ink-secondary); }
+.mm-transfer > [role="status"] { font-variant-numeric: tabular-nums; }
+.mm-transfer > button { min-block-size: 44px; margin-block-start: auto; }
+
 .mm-source-list {
   list-style: none;
   padding: 0;

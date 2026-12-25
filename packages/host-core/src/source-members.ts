@@ -16,7 +16,7 @@ export const sourceMembers = {
   editHome: 'method', updatePresentation: 'method', refreshItem: 'method', setPlayed: 'method', hideFromResume: 'method',
   approveDeviceSignIn: 'method', browseMovies: 'method', browseSeries: 'method', browseTrending: 'method', catalogDetails: 'method', seriesSeasons: 'method',
   seasonEpisodes: 'method', nextUp: 'method', details: 'method', videoExtras: 'method', prepare: 'method', selectQuality: 'method', refreshStream: 'method', renewMatroskaWindows: 'method',
-  subtitleFonts: 'method',
+  subtitleFonts: 'method', sampleTransfer: 'method',
   matroskaProxyBase: 'method',
   listDirectory: 'method', selectVfsVideo: 'method',
   browseArtists: 'method', browseAlbums: 'method', browseTracks: 'method', browseAudiobooks: 'method', albumTracks: 'method',
@@ -50,7 +50,7 @@ type SignalArguments = {
   [K in keyof SourceSession as SignalPosition<SourceSession[K]> extends never ? never : K]-?: SignalPosition<SourceSession[K]>;
 };
 export const signalArguments: Readonly<Record<string, number | undefined>> = {
-  listDirectory: 1, selectVfsVideo: 1,
+  listDirectory: 1, selectVfsVideo: 1, sampleTransfer: 1,
   bookManifest: 1, readDanmakuSidecar: 1, reportBookProgress: 2, editPlaylist: 2, editCollection: 2,
   playlistSettings: 2, savePlaylistSettings: 2,
   scheduleRecording: 1, editRecordingTimer: 3, cancelRecordingTimer: 3,

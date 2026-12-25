@@ -5,7 +5,7 @@ import { sameDecoderFiles, validDecoderTracks } from '@mediamanager/host-core/de
 import { connectionFlows } from './connection-flows.ts';
 import { connectionName, detectServer, serverDisplayName } from './server-probe.ts';
 import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
-import { defaultQualitySettings, parseQualityDefaults, playbackTier, preferredSeparateVideo,
+import { defaultQualitySettings, measureTransfer, parseQualityDefaults, playbackTier, preferredSeparateVideo,
   type QualityDefaults, type QualityNetwork } from './quality-preferences.ts';
 import { readMusicQueue, type SavedMusicQueue } from './music-queue.ts';
 import { catalogOrder, videoCandidate, videoGroup } from './catalog-merge.ts';
@@ -268,6 +268,7 @@ export function createLibraryHub(
   const adminAccess = new Map<string, symbol>();
   const adminPending = new WeakMap<SourceSession, Promise<void>>();
   const pendingWrites = new Map<string, Map<AbortController, string>>();
+  const transferTests = new Map<string, { id: string; controller: AbortController }>();
   const readingGrants = new Map<string, { readingId: string; controller: AbortController; book?: Pick<SourceBookManifest, 'id' | 'format'> }>();
   const directories = mediaDirectories(createId);
   // The settings list includes locked and temporarily unavailable accounts.
@@ -437,6 +438,8 @@ export function createLibraryHub(
         && typeof session.browseGenreTracks === 'function';
       if (capability === 'audiobooks') return music && typeof session.browseAudiobooks === 'function';
       if (capability === 'offlineDownload') return session.playable && !!session.userId && typeof session.openDownload === 'function';
+      if (capability === 'transferTest') return session.playable && !!session.userId && session.accountKind === 'user'
+        && typeof session.sampleTransfer === 'function';
       if (capability === 'streamExtractor') return session.playable && declared.includes('urlResolver')
         && [session.resolveMediaLink, session.details, session.prepare].every(method => typeof method === 'function');
       if (capability === 'vfs') return session.playable && declared.includes('playback') &&
@@ -815,6 +818,8 @@ export function createLibraryHub(
 
   function revokePersonalAccess(slotId: string) {
     revokeReader(slotId);
+    transferTests.get(slotId)?.controller.abort();
+    transferTests.delete(slotId);
     directories.revoke(slotId);
     const writes = pendingWrites.get(slotId);
     pendingWrites.delete(slotId);
@@ -1455,6 +1460,29 @@ export function createLibraryHub(
       }
     },
     qualityDefaults,
+    async testTransfer(slotId: string, id: string) {
+      const { slot, session } = requirePlayable(slotId);
+      if (!slot.capabilities.includes('transferTest') || !session.sampleTransfer) throw Error('forbidden');
+      if (typeof id !== 'string' || !id || id.length > 128 || transferTests.has(slotId)) throw Error('request');
+      const controller = new AbortController();
+      const { signal } = controller;
+      transferTests.set(slotId, { id, controller });
+      const deadline = setTimeout(() => controller.abort(), 15000);
+      try {
+        return await Promise.race([
+          new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(Error('aborted')), { once: true })),
+          withPersonalAccess(slotId, 'online', () => measureTransfer((bytes, active) =>
+            session.sampleTransfer!(bytes, active), signal)),
+        ]);
+      } finally {
+        clearTimeout(deadline);
+        if (transferTests.get(slotId)?.controller === controller) transferTests.delete(slotId);
+      }
+    },
+    async cancelTransferTest(slotId: string, id: string) {
+      const active = transferTests.get(slotId);
+      if (active && active.id === id) active.controller.abort();
+    },
     async setQualityDefaults(input: QualityDefaults) {
       const defaults = parseQualityDefaults(input);
       const encoded = JSON.stringify(defaults);
@@ -2662,7 +2690,7 @@ export function createLibraryHub(
     async release(): Promise<void> {
       releaseGeneration++;
       directories.clear();
-      for (const slotId of [...readingGrants.keys(), ...pendingWrites.keys()]) revokePersonalAccess(slotId);
+      for (const slotId of [...readingGrants.keys(), ...pendingWrites.keys(), ...transferTests.keys()]) revokePersonalAccess(slotId);
       for (const start of starting.values()) start.controller.abort();
       await assistance.cancelAll();
       await queueWrites;

@@ -21,6 +21,7 @@ import { usePlaybackPlugins } from './playback-plugins';
 import { TVHome, type HomeLocation } from './TVHome';
 import { TVDeviceDisplaySwitches } from './TVHomeSettings';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
+import { useTransferTest } from '@mediamanager/app-state/transfer-test';
 import { discoveryOrders, useLocalePreferences, usePreference } from '@mediamanager/app-state/preferences';
 import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { useConnectionForm, withoutSecrets } from '@mediamanager/app-state/connection-form';
@@ -79,8 +80,11 @@ function mergedCard(entry: MergedCatalogEntry): Card {
     slotId: entry.targetSlotId, poster: entry.posterUrl, merged: entry };
 }
 
-function QualitySettings({ hub, autoLoad = false }: { hub: Hub; autoLoad?: boolean }) {
+function QualitySettings({ hub, slots, locale, autoLoad = false }: {
+  hub: Hub; slots: readonly ConnectionSlot[]; locale: string; autoLoad?: boolean;
+}) {
   const t = useMessages();
+  const tests = useTransferTest(hub, slots, locale);
   const [values, setValues] = useState<QualityDefaults>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
@@ -111,6 +115,17 @@ function QualitySettings({ hub, autoLoad = false }: { hub: Hub; autoLoad?: boole
       />
     </View>)}
     {error && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:qualityError')}</Text>}
+    {tests.length > 0 && <>
+      <Text className="text-ink text-xl font-semibold">{t('library:transferTitle')}</Text>
+      <Text className="text-secondary text-lg">{t('library:transferNote')}</Text>
+      {tests.map(row => <View key={row.slotId} className="gap-2 rounded-xl bg-stage p-4">
+        <Text className="text-ink text-xl font-semibold">{row.label}</Text>
+        {row.status && <Text accessibilityLiveRegion="polite" accessibilityRole={row.failed ? 'alert' : undefined}
+          className={row.failed ? 'text-red-200 text-lg' : 'text-secondary text-lg'}>{row.status}</Text>}
+        {row.suggestion && <Text className="text-ink text-lg">{row.suggestion}</Text>}
+        <Action label={row.action} accessibilityLabel={row.action + ' · ' + row.label} disabled={row.disabled} press={row.press} />
+      </View>)}
+    </>}
   </View>;
 }
 
@@ -1244,7 +1259,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           home={home}
         />
       ) : (
-        <QualitySettings hub={hub} autoLoad />
+        <QualitySettings hub={hub} slots={originSlots} locale={locales.formatLocale} autoLoad />
       )}
     </ScrollView> : hub && <>
       <View className="flex-row flex-wrap gap-3">

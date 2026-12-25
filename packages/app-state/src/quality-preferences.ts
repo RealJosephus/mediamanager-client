@@ -1,4 +1,46 @@
-import type { QualityOption, SourcePreparedStream, SourceQualityTier } from '@mediamanager/plugin-sdk';
+import type { QualityOption, SourcePreparedStream, SourceQualityTier, SourceSession } from '@mediamanager/plugin-sdk';
+
+export type TransferResult = {
+  bytes: number;
+  bitsPerSecond: number;
+  videoTier?: Exclude<SourceQualityTier, 'original'>;
+};
+
+/** Measure complete authenticated transfers, including the trip to the source.
+ * If the small probe already takes 750 ms, stop before committing more data.
+ * Otherwise exclude the warm-up from the speed, but include it in usage. */
+export async function measureTransfer(sample: NonNullable<SourceSession['sampleTransfer']>, signal: AbortSignal,
+  now = () => globalThis.performance?.now?.() ?? Date.now()): Promise<TransferResult> {
+  const started = now();
+  let measuredFrom = started, measuredBytes = 0, bytes = 0;
+  const sizes = [131072, 524288, 1048576, 2097152, 2097152];
+  for (const [index, size] of sizes.entries()) {
+    if (signal.aborted) throw Error('aborted');
+    const result = await sample(size, signal);
+    const finished = now();
+    if (signal.aborted) throw Error('aborted');
+    if (result?.bytes !== size || !Number.isFinite(finished) || finished < measuredFrom) throw Error('response');
+    bytes += size;
+    if (index === 0 && finished - started < 750) {
+      measuredFrom = finished;
+      continue;
+    }
+    measuredBytes += size;
+    const elapsed = finished - measuredFrom;
+    if (elapsed < 1200 && index > 0 && index < sizes.length - 1) continue;
+    if (!(elapsed > 0)) throw Error('response');
+    const bitsPerSecond = Math.floor(measuredBytes * 8000 / elapsed);
+    if (!Number.isSafeInteger(bitsPerSecond) || bitsPerSecond <= 0) throw Error('response');
+    // Keep headroom for traffic variation. A source may forbid transcoding
+    // or offer no known tier below this budget. Do not select one in that case.
+    const videoTier = (['ultra', 'high', 'medium', 'low'] as const).find(tier => {
+      const rate = result.videoBitrates?.[tier];
+      return rate !== undefined && Number.isSafeInteger(rate) && rate > 0 && rate <= bitsPerSecond * 0.8;
+    });
+    return { bytes, bitsPerSecond, videoTier };
+  }
+  throw Error('response');
+}
 
 export type QualityNetwork = 'standard' | 'metered';
 export type QualityDefaults = {
@@ -18,7 +60,7 @@ export const qualityNetworks = ['automatic', 'standard', 'metered'] as const;
 export const qualityFields = ['standardVideo', 'meteredVideo', 'standardMusic', 'meteredMusic'] as const;
 
 const tierLabels = { source: 'Source default', original: 'Original', ultra: 'Ultra', high: 'High', medium: 'Medium', low: 'Low' };
-const tierKeys = {
+export const tierKeys = {
   source: 'library:tierSource', original: 'library:tierOriginal', ultra: 'library:tierUltra',
   high: 'library:tierHigh', medium: 'library:tierMedium', low: 'library:tierLow',
 } as const;
