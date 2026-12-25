@@ -146,11 +146,13 @@ for (const profile of profiles) {
   test(profile.name + ' retains live recommendation rank and uses real offsets for upcoming broadcasts', async () => {
     const calls: string[][] = [];
     const { session } = await fixture(profile, ({ url, path }) => {
-      assert.equal(path, 'LiveTv/Programs/Recommended');
       const q = url.searchParams;
       assert.equal(q.get('UserId'), userId);
       assert.equal(q.get('Fields'), 'Overview,ChannelInfo');
       const airing = q.get('IsAiring') === 'true';
+      assert.equal(path, airing ? 'LiveTv/Programs/Recommended' : 'LiveTv/Programs');
+      assert.equal(q.get('SortBy'), airing ? null : 'StartDate');
+      assert.equal(q.get('SortOrder'), airing ? null : 'Ascending');
       assert.equal(q.get('HasAired'), airing ? null : 'false');
       assert.equal(q.get(airing ? 'IsNews' : 'IsSeries'), 'true');
       calls.push([q.get('StartIndex')!, q.get('Limit')!]);

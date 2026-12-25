@@ -425,8 +425,10 @@ async function verifyRecorder(recorder, first) {
   assert.equal(live.next, null);
   const filter = { when: 'upcoming', category: 'series' };
   const page = await recorder.listSuggestedPrograms(filter, 0, 1);
+  assert.deepEqual(page.entries.map(row => row.id), [episodes[0].id]);
   assert.equal(page.next, 1);
   const tail = await recorder.listSuggestedPrograms(filter, page.next, 1);
+  assert.deepEqual(tail.entries.map(row => row.id), [episodes[1].id]);
   assert.equal(tail.next, null);
   assert.deepEqual([...page.entries, ...tail.entries].map(row => [row.id, row.channel.name, row.startIso]),
     episodes.map(row => [row.id, 'Local channel', row.startIso]));

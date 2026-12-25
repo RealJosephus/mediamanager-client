@@ -11,7 +11,9 @@ const categories = { movie: 'IsMovie', series: 'IsSeries', kids: 'IsKids', news:
 /**
  * An airing page is a ranked prefix. Jellyfin scores a window of programs,
  * ignores StartIndex, and reports the window size as TotalRecordCount.
- * Look one ahead in rank order. Future listings use ordinary offsets.
+ * Look one ahead in rank order. For future listings Jellyfin delegates to
+ * Programs, but its Recommended controller drops StartIndex before 10.11.
+ * Request that ordered listing directly so even old servers page in SQL.
  * @param {Read} read @param {URLSearchParams} query @param {Filter} filter @param {number} offset @param {number} limit
  */
 export async function suggestedPage(read, query, filter, offset, limit) {
@@ -23,12 +25,16 @@ export async function suggestedPage(read, query, filter, offset, limit) {
     query.set(categories[filter.category], 'true');
   }
   query.set('IsAiring', String(airing));
-  if (!airing) query.set('HasAired', 'false');
+  if (!airing) {
+    query.set('HasAired', 'false');
+    query.set('SortBy', 'StartDate');
+    query.set('SortOrder', 'Ascending');
+  }
   query.set('Fields', [query.get('Fields'), 'ChannelInfo'].filter(Boolean).join(','));
   query.set('StartIndex', String(airing ? 0 : offset));
   query.set('Limit', String((airing ? offset : 0) + limit + 1));
   query.set('EnableTotalRecordCount', 'false');
-  const page = await read('LiveTv/Programs/Recommended', query);
+  const page = await read(airing ? 'LiveTv/Programs/Recommended' : 'LiveTv/Programs', query);
   if (!Array.isArray(page?.Items)) throw new Error('response');
   const start = airing ? offset : 0;
   const more = page.Items.length > start + limit;

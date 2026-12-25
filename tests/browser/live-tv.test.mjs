@@ -56,11 +56,12 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
         if (path === 'LiveTv/GuideInfo') return json({
           StartDate: new Date().toISOString(), EndDate: new Date(Date.now() + 3 * 86400000).toISOString(),
         });
-        if (path === 'LiveTv/Programs/Recommended') {
+        if (path === 'LiveTv/Programs/Recommended' || path === 'LiveTv/Programs' && url.searchParams.has('IsAiring')) {
           const query = url.searchParams;
           const current = { ...item, Type: 'LiveTvProgram', ChannelName: 'Studio TV', ChannelNumber: '7' };
           if (query.get('IsAiring') === 'true') return json({ Items: [current], TotalRecordCount: 200 });
-          if (query.get('HasAired') !== 'false') return res.writeHead(400).end();
+          if (path !== 'LiveTv/Programs' || query.get('HasAired') !== 'false' || query.get('SortBy') !== 'StartDate' ||
+            query.get('SortOrder') !== 'Ascending') return res.writeHead(400).end();
           const skip = Number(query.get('StartIndex'));
           const rows = Array.from({ length: 25 }, (_, index) => {
             const time = Date.parse(end) + index * 3600000;
