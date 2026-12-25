@@ -22,6 +22,7 @@ on:
       - 'tests/native/windows-desktop.py'
       - 'tests/native/windows-library.mjs'
       - 'tests/native/windows-library-music.mjs'
+      - 'tests/native/windows-playback-clock.mjs'
       - 'tests/native/windows-video-pages.mjs'
       - 'tests/integration/music-source.mjs'
       - 'tests/native/track-fixture.py'

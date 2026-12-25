@@ -13,6 +13,7 @@ import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { createMusicFixture } from '../integration/music-source.mjs';
 import { playNativeMusic, restoreNativeMusic } from './windows-library-music.mjs';
+import { untilClock } from './windows-playback-clock.mjs';
 import { playNativePages } from './windows-video-pages.mjs';
 
 const [exe, mediaPath, dataDirectory, extractor] = process.argv.slice(2);
@@ -331,10 +332,7 @@ try {
   const speed = page.getByRole('button', { name: /^Playback speed / });
   await speed.click();
   await page.getByRole('option', { name: '1.5x', exact: true }).click();
-  await page.waitForFunction(async () => {
-    const status = await window.__TAURI_INTERNALS__.invoke('playback_status');
-    return status.paused && status.levels?.rate === 1.5;
-  });
+  await untilClock(page, status => status.paused && status.levels?.rate === 1.5);
   await openPanel(page, 'settings');
   const statistics = page.getByRole('switch', { name: 'Playback statistics' });
   const statsBounds = await statistics.boundingBox();

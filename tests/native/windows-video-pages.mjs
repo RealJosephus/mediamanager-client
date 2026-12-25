@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { librarySettings } from '../browser/library-controls.mjs';
 import { openPanel, closePanel } from '../browser/playback-controls.mjs';
+import { untilClock } from './windows-playback-clock.mjs';
 
 async function videoPages(directory) {
   const sources = new Map(), reads = [];
@@ -44,14 +45,15 @@ async function videoPages(directory) {
   return { reads, root: 'http://127.0.0.1:' + server.address().port + '/screening-queue/', server };
 }
 
-async function decoded(page, width, height, paused) {
-  await page.waitForFunction(async ({ width, height, paused }) => {
+async function decoded(page, width, height, paused, minimum = 2) {
+  const snapshot = await untilClock(page, clock => clock.width === width && clock.height === height &&
+    clock.time >= minimum && clock.paused === paused && clock.duration >= 59 && !clock.buffering, view => view.evaluate(async () => {
     const { invoke } = window.__TAURI_INTERNALS__;
-    const video = await invoke('playback_statistics'), status = await invoke('playback_status');
-    return video.width === width && video.height === height && status.time >= 2 && status.paused === paused
-      && status.duration >= 59 && !status.buffering;
-  }, { width, height, paused });
-  return page.evaluate(async () => (await window.__TAURI_INTERNALS__.invoke('playback_status')).time);
+    const { width, height } = await invoke('playback_statistics');
+    const { time, duration, paused, buffering } = await invoke('playback_status');
+    return { width, height, time, duration, paused, buffering };
+  }));
+  return snapshot.time;
 }
 
 export async function playNativePages(page, directory, relaunch) {
@@ -96,13 +98,13 @@ export async function playNativePages(page, directory, relaunch) {
     await group.getByRole('option', { name: /180p/ }).click();
     // Replacing a direct file remounts the controls. Inspect the new decoder
     // before checking the selected rendition in its own drawer.
-    const after = await decoded(page, 320, 180, true);
+    const after = await decoded(page, 320, 180, true, before - 0.4);
     assert.ok(Math.abs(after - before) < 0.4, JSON.stringify({ before, after }));
     await openPanel(page, 'quality');
     await group.getByRole('button', { name: /180p/ }).waitFor();
     await closePanel(page);
     await page.getByRole('button', { name: 'Play', exact: true }).click();
-    await page.waitForFunction(async time => (await window.__TAURI_INTERNALS__.invoke('playback_status')).time > time + 2, after);
+    const stopping = await decoded(page, 320, 180, false, after + 4);
     await page.locator('.native-library-playback').getByRole('button', { name: 'Stop playback', exact: true }).click();
     await page.getByRole('button', { name: /Resume playback/i }).waitFor();
     const restored = await relaunch();
@@ -110,7 +112,7 @@ export async function playNativePages(page, directory, relaunch) {
     await restored.locator('.card-link').filter({ hasText: 'Ocean crossing' }).first().click();
     await restored.getByRole('button', { name: /Resume playback/i }).click();
     const resumed = await decoded(restored, 640, 360, false);
-    assert.ok(resumed > after + 1, JSON.stringify({ after, resumed }));
+    assert.ok(Math.abs(resumed - stopping) < 1.5, JSON.stringify({ stopping, resumed }));
     await restored.locator('.native-library-playback').getByRole('button', { name: 'Stop playback', exact: true }).click();
     for (const size of [360, 180]) assert.ok(reads.some(row => row.name.endsWith(size + '.mp4') && row.range));
     assert.ok(reads.some(row => row.name.endsWith('second.html')));

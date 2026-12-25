@@ -1,22 +1,8 @@
 import assert from 'node:assert/strict';
-import { setTimeout as delay } from 'node:timers/promises';
 import { once } from 'node:events';
+import { status, untilClock } from './windows-playback-clock.mjs';
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
-const status = page => page.evaluate(() => window.__TAURI_INTERNALS__.invoke('playback_status'));
-
-// Poll resolved IPC responses in Node. An async predicate returning a Promise
-// can pass waitForFunction's in-page truthiness check before its result arrives.
-async function untilClock(page, predicate) {
-  const deadline = Date.now() + 15000;
-  let clock;
-  do {
-    clock = await status(page);
-    if (predicate(clock)) return clock;
-    await delay(25);
-  } while (Date.now() < deadline);
-  throw Error('Timed out waiting for the playback clock ' + JSON.stringify(clock));
-}
 
 export async function playNativeMusic(page, fixture) {
   await button(page, 'Back').click();
