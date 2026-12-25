@@ -551,13 +551,17 @@ export async function verifyEmbyEncoding(owner, read, restore, folder) {
     assert.equal(updated.HardwareAccelerationMode, before.HardwareAccelerationMode);
     await assert.rejects(owner.saveAdminState({ EnableThrottling: before.EnableThrottling }, view.baselineSnapshot), /configuration-changed/);
     const current = await owner.loadAdminState('encoding');
-    await owner.saveAdminState({ EnableThrottling: before.EnableThrottling }, current.baselineSnapshot);
-    assert.equal((await read()).EnableThrottling, before.EnableThrottling);
+    await owner.saveAdminState({ EnableThrottling: before.EnableThrottling, TranscodingTempPath: '' }, current.baselineSnapshot);
+    const cleared = await read();
+    assert.equal(cleared.EnableThrottling, before.EnableThrottling);
+    assert.equal(cleared.TranscodingTempPath ?? '', '');
   } finally {
-    await restore(before);
+    // Undefined properties disappear from a JSON patch. Explicitly reset a
+    // previously unconfigured directory even if the assertions above fail.
+    await restore({ ...before, TranscodingTempPath: before.TranscodingTempPath ?? null });
     const current = await read();
     assert.equal(current.EnableThrottling, before.EnableThrottling);
-    assert.equal(current.TranscodingTempPath, before.TranscodingTempPath);
+    assert.equal(current.TranscodingTempPath ?? '', before.TranscodingTempPath ?? '');
   }
 }
 
