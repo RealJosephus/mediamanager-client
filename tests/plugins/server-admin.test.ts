@@ -1633,13 +1633,19 @@ test('network passwords and plugin API keys stay write-only and reject conflicti
 
 test('server provider defaults check live choices per media type without rewriting library policies or sibling rules', async () => {
   for (const conditional of [true, false]) {
-    let writes = 0, missing = false;
+    let writes = 0, missing = false, templates = 0;
     const tag = '"' + '9'.repeat(64) + '"';
     const defaults = (ItemType: string) => ({ ItemType, MetadataFetcherOrder: ['Offline', 'One'],
       DisabledMetadataFetchers: ['Two', 'Offline'], LocalMetadataReaderOrder: ['Reader'], DisabledMetadataSavers: [],
       DisabledImageFetchers: [] as string[], ImageFetcherOrder: [] as string[], Secret: 'private-' + ItemType });
     let config = { ServerName: 'Home', MetadataOptions: [defaults('Movie'), defaults('Series')] };
     const request = async (path: string, init?: RequestInit) => {
+      if (path === 'System/Configuration/MetadataOptions/Default') {
+        templates++;
+        return Response.json({ DisabledMetadataSavers: [], LocalMetadataReaderOrder: [], DisabledMetadataFetchers: [],
+          MetadataFetcherOrder: [], DisabledImageFetchers: [], ImageFetcherOrder: [], Secret: 'private-template' });
+      }
+      if (path === 'Libraries/AvailableOptions?LibraryContentType=books&IsNewLibrary=false') return Response.json({ TypeOptions: [] });
       if (path === 'Libraries/AvailableOptions?LibraryContentType=movies&IsNewLibrary=false') return Response.json({
         TypeOptions: [{ Type: 'Movie', MetadataFetchers: [{ Name: 'One' }, ...missing ? [] : [{ Name: 'Two' }]],
           ImageFetchers: [{ Name: 'Covers' }] }], MetadataReaders: [{ Name: 'Reader' }, { Name: 'Other' }],
@@ -1697,13 +1703,33 @@ test('server provider defaults check live choices per media type without rewriti
     await assert.rejects(save({ DisabledMetadataSavers: [] }), /configuration-changed/);
     const again = await editor.loadAdminState(page);
     const added = await editor.saveAdminState({ types: [rows[1], { row: '', type: 'Book' }, rows[0]] }, again.baselineSnapshot);
+    assert.equal(templates, 1);
     assert.equal(added.pages![1]!.value, page + ':Book');
     assert.deepEqual({ ...config.MetadataOptions[1] }, { ItemType: 'Book', DisabledMetadataSavers: [], LocalMetadataReaderOrder: [],
-      DisabledMetadataFetchers: [], MetadataFetcherOrder: [], DisabledImageFetchers: [], ImageFetcherOrder: [] });
+      DisabledMetadataFetchers: [], MetadataFetcherOrder: [], DisabledImageFetchers: [], ImageFetcherOrder: [], Secret: 'private-template' });
     assert.equal(config.MetadataOptions[2]!.Secret, 'private-Movie');
     config.MetadataOptions[1]!.ImageFetcherOrder = ['Concurrent'];
     await assert.rejects(editor.saveAdminState({ types: [] }, added.baselineSnapshot), /configuration-changed/);
     assert.equal(writes, 2);
+    const newest = await editor.loadAdminState(page);
+    const exchanged = await editor.saveAdminState({ types: [
+      { row: 't.0', type: 'Movie' }, { row: 't.1', type: 'Episode' }, { row: 't.2', type: 'Series' }, { row: '', type: 'Book' },
+    ] }, newest.baselineSnapshot);
+    assert.equal(templates, 2);
+    assert.deepEqual(config.MetadataOptions.map(item => item.Secret), ['private-Movie', 'private-template', 'private-Series', 'private-template']);
+    assert.deepEqual(config.MetadataOptions[1]!.ImageFetcherOrder, []);
+    assert.deepEqual(config.MetadataOptions[3]!.ImageFetcherOrder, ['Concurrent']);
+    assert.doesNotMatch(JSON.stringify(exchanged), /private-/);
+    const book = await editor.loadAdminState(page + ':Book');
+    assert.ok(!book.editableFields!.includes('MetadataFetcherOrder'));
+    assert.deepEqual(book.values.ImageFetcherOrder, [{ name: 'Concurrent' }]);
+    await assert.rejects(editor.saveAdminState({ MetadataFetcherOrder: [{ name: 'Unsupported' }] }, book.baselineSnapshot), /forbidden/);
+    config.MetadataOptions[0]!.ItemType = 'movie';
+    config.MetadataOptions[0]!.DisabledMetadataFetchers = ['two', 'TWO', 'offline'];
+    const movie = await editor.loadAdminState(page + ':Movie');
+    assert.deepEqual(movie.values.DisabledMetadataFetchers, ['Two', 'offline']);
+    assert.deepEqual(movie.values.MetadataFetcherOrder, [{ name: 'Two' }, { name: 'offline' }]);
+    assert.equal(writes, 3);
   }
 });
 

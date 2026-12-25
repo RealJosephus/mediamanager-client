@@ -153,6 +153,15 @@ export async function verifyProviderDefaults(owner, read, restore) {
     assert.deepEqual(others(updated), others(original));
     assert.deepEqual(updated.PluginRepositories, original.PluginRepositories);
     assert.equal((await options())[group].find(item => item.Name === name).DefaultEnabled, !provider.DefaultEnabled);
+    const current = await owner.loadAdminState('provider-defaults');
+    const columns = current.schema.sections[0].fields.find(field => field.id === 'types').columns;
+    const extra = columns[0].options.find(option => !current.values.types.some(row => row.type === option.value));
+    assert.ok(extra);
+    const template = await read(path + '/MetadataOptions/Default');
+    await owner.saveAdminState({ types: [...current.values.types, { row: '', type: extra.value }] }, current.baselineSnapshot);
+    const extended = await read(path);
+    assert.deepEqual(extended.MetadataOptions.slice(0, -1), updated.MetadataOptions);
+    assert.deepEqual(extended.MetadataOptions.at(-1), { ...template, ItemType: extra.value });
   } finally { await restore(original); }
   assert.deepEqual((await read(path)).MetadataOptions, original.MetadataOptions);
   assert.equal((await options())[group].find(item => item.Name === name).DefaultEnabled, provider.DefaultEnabled);

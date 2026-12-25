@@ -27,18 +27,23 @@ const names = ['DisabledMetadataSavers', 'LocalMetadataReaderOrder', 'DisabledMe
 
 /** @param {string} type */
 const pageFor = type => root + ':' + encodeURIComponent(type);
+const typeNames = new Map([...collections.keys()].map(name => [name.toLowerCase(), name]));
+
+/** @param {string} type */
+const canonicalType = type => typeNames.get(type.toLowerCase()) ?? type;
 
 /** @param {Translate} tr @param {Settings} document */
 function index(tr, document) {
   const entries = records(document.MetadataOptions);
-  const known = new Map([...collections.keys()].map(name => [name.toLowerCase(), name]));
+  const known = new Set(collections.keys());
   const rows = entries.map(({ ItemType }, i) => {
     if (typeof ItemType !== 'string' || !ItemType.trim() || /[\u0000-\u001f]/.test(ItemType)) throw Error('response');
-    known.set(ItemType.toLowerCase(), ItemType);
-    return { row: 't.' + i, type: ItemType };
+    const type = canonicalType(ItemType);
+    known.add(type);
+    return { row: 't.' + i, type };
   });
-  const choices = [...known.values()].map(type => ({ value: type, label: providerTypeLabel(tr, type) }));
-  const pages = rows.filter(({ type }, i) => rows.findIndex(row => row.type === type) === i)
+  const choices = [...known].map(type => ({ value: type, label: providerTypeLabel(tr, type) }));
+  const pages = rows.filter(({ type }) => rows.filter(row => row.type.toLowerCase() === type.toLowerCase()).length === 1)
     .map(({ type }) => ({ value: pageFor(type), label: providerTypeLabel(tr, type) }));
   const form = libraryForm();
   /** @type {Field} */
@@ -53,8 +58,10 @@ function index(tr, document) {
       const type = String(row.type), key = type.toLowerCase(), old = previous.get(String(row.row));
       if (used.has(key) || row.row && !old || !choices.some(option => option.value === type)) throw Error('invalid-setting');
       used.add(key);
-      const initial = old ?? Object.fromEntries(names.map(name => [name, []]));
-      return { ...initial, ItemType: type };
+      // Reordering rows and changing their type selectors must both keep each
+      // type's private settings with that type, including unknown properties.
+      if (old?.ItemType.toLowerCase() === key) return old;
+      return entries.find(entry => entry.ItemType.toLowerCase() === key) ?? { ItemType: type };
     });
   });
   return { title: tr('Server metadata defaults'), pages, editor: form.editor, target: document };
@@ -67,7 +74,10 @@ function list(form, tr, entry, offered, disabled, priority, title) {
   const present = new Set(installed.map(name => name.toLowerCase()));
   const blocked = disabled ? strings(entry[disabled]) : [];
   const order = priority ? strings(entry[priority]) : [];
-  const choices = [...new Set([...installed, ...blocked, ...order])].map(value => ({ value,
+  const namesByKey = new Map([...order, ...blocked, ...installed].map(name => [name.toLowerCase(), name]));
+  /** @param {string[]} values */
+  const normalized = values => [...new Set(values.map(value => namesByKey.get(value.toLowerCase()) ?? value))];
+  const choices = normalized([...installed, ...blocked, ...order]).map(value => ({ value,
     label: present.has(value.toLowerCase()) ? value : tr('{name} (unavailable)', { name: value }) }));
   // Omitted priority entries follow the server's own order. Keep explicit
   // entries separate from the disabled list, including names from absent plugins.
@@ -75,18 +85,24 @@ function list(form, tr, entry, offered, disabled, priority, title) {
     const label = tr('Disabled providers for {group}', { group: title });
     if (choices.length) {
       form.add({ id: disabled, kind: 'multiselect', label, options: choices },
-        [...new Set(blocked)], [blocked, choices.map(item => item.value), installed], (target, value) => { target[disabled] = value; });
+        normalized(blocked), [blocked, choices.map(item => item.value), installed], (target, value) => { target[disabled] = value; });
     } else {
       form.editor.fields.push({ id: disabled, kind: 'status-card', label, statusKey: 'server:noEntries' });
       form.editor.values[disabled] = tr('No providers available');
     }
   }
   if (priority) {
+    const label = tr('Provider order for {group}', { group: title });
+    if (!choices.length) {
+      form.editor.fields.push({ id: priority, kind: 'status-card', label, statusKey: 'server:noEntries' });
+      form.editor.values[priority] = tr('No providers available');
+      return;
+    }
     /** @type {Field} */
-    const field = { id: priority, kind: 'record-list', label: tr('Provider order for {group}', { group: title }),
+    const field = { id: priority, kind: 'record-list', label,
       description: tr('Providers omitted here keep their server order after the listed providers.'),
-      columns: [{ id: 'name', label: tr('Provider'), required: true, ...choices.length && { options: choices } }] };
-    form.add(field, order.map(name => ({ name })), [order, choices.map(item => item.value), installed], (target, value) => {
+      columns: [{ id: 'name', label: tr('Provider'), required: true, options: choices }] };
+    form.add(field, normalized(order).map(name => ({ name })), [order, choices.map(item => item.value), installed], (target, value) => {
       if (!isRecordList(value, field.columns)) throw Error('invalid-setting');
       const updated = value.map(row => String(row.name));
       if (updated.some(name => /[\u0000-\u001f]/.test(name)) || new Set(updated.map(name => name.toLowerCase())).size !== updated.length)
@@ -102,14 +118,14 @@ export function providerDefaults(request, tr, review) {
   async function editor(page, document) {
     if (!Array.isArray(document.MetadataOptions)) throw Error('forbidden');
     if (page === root) return index(tr, document);
-    const entries = records(document.MetadataOptions).filter(row => typeof row.ItemType === 'string' && pageFor(row.ItemType) === page);
+    const entries = records(document.MetadataOptions).filter(row => typeof row.ItemType === 'string' && pageFor(canonicalType(row.ItemType)) === page);
     const entry = entries[0];
     if (!entry || entries.length !== 1) throw Error('configuration-changed');
-    const type = String(entry.ItemType);
+    const type = canonicalType(entry.ItemType);
     const collection = collections.get(type);
     const query = new URLSearchParams({ LibraryContentType: collection ?? 'mixed', IsNewLibrary: 'false' });
     const catalog = record(await (await request('Libraries/AvailableOptions?' + query)).json());
-    const match = records(catalog.TypeOptions).find(item => item.Type === type);
+    const match = records(catalog.TypeOptions).find(item => typeof item.Type === 'string' && item.Type.toLowerCase() === type.toLowerCase());
     const form = libraryForm();
     list(form, tr, entry, match?.MetadataFetchers, 'DisabledMetadataFetchers', 'MetadataFetcherOrder', tr('Metadata providers'));
     list(form, tr, entry, match?.ImageFetchers, 'DisabledImageFetchers', 'ImageFetcherOrder', tr('Image providers'));
@@ -143,7 +159,19 @@ export function providerDefaults(request, tr, review) {
         if (!fields.fields.some(field => field.id === id && field.kind !== 'status-card')) throw Error('forbidden');
       }
       if (keys.length) {
+        const existing = new Set(records(document.MetadataOptions));
         fields.merge(target, fields.values, changes);
+        if (page === root) {
+          const entries = records(document.MetadataOptions);
+          if (entries.some(entry => !existing.has(entry))) {
+            const template = record(await (await request(path + '/MetadataOptions/Default')).json());
+            for (const name of names) {
+              if (!Array.isArray(template[name])) throw Error('response');
+              strings(template[name]);
+            }
+            document.MetadataOptions = entries.map(entry => existing.has(entry) ? entry : { ...template, ItemType: entry.ItemType });
+          }
+        }
         if (revision) await revision.commit(document);
         else await request(path, { method: 'POST', body: writeConfiguration(path, document) });
       }
