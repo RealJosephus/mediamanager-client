@@ -10,6 +10,7 @@ import test from 'node:test';
 import { chromium, firefox, webkit } from 'playwright';
 import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
+import { presentationGraphics } from '../subtitles/bitmap-fixture.mjs';
 import { parseMatroskaCues, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
 import { attachController, chooseTrack, outputTone, openPanel, closePanel, toggleStats, videoBack } from './playback-controls.mjs';
 
@@ -2182,7 +2183,7 @@ for (const protocol of ['HLS', 'DASH']) for (const source of ['MediaManager', 'J
   });
 }
 
-test('loads external SRT and ASS server subtitles lazily and reports their stream index', { timeout: 90000 }, async t => {
+test('loads SRT and ASS on demand and shows PGS before its final window arrives', { timeout: 90000 }, async t => {
   const player = await listen(t, await createPlayerServer());
   const directory = await mkdtemp(join(tmpdir(), 'mm-library-subs-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -2202,13 +2203,16 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
 
   const user = 'a'.repeat(32), token = 'b'.repeat(32), itemId = '8'.repeat(32);
   const requests = [], subtitleFetches = [];
+  const graphics = presentationGraphics({ cycles: 96 }), tail = Promise.withResolvers();
+  const rangeHeaders = [];
+  t.after(() => tail.resolve());
   const stopping = Promise.withResolvers(), allowStop = Promise.withResolvers();
   t.after(() => allowStop.resolve());
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, range');
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, OPTIONS');
-    res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range');
+    res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range, ETag');
     if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
     const url = new URL(req.url, 'http://localhost');
     const parts = [];
@@ -2238,6 +2242,18 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end(assBody);
       return;
     }
+    if (url.pathname === '/media/Videos/' + itemId + '/' + itemId + '/Subtitles/6/0/Stream.pgssub' && url.searchParams.get('ApiKey') === token) {
+      rangeHeaders.push(req.headers.range);
+      const request = /^bytes=(\d+)-(\d+)$/u.exec(req.headers.range ?? '');
+      if (!request) return res.writeHead(416).end();
+      const start = Number(request[1]), end = Math.min(Number(request[2]), graphics.length - 1);
+      if (!start) subtitleFetches.push('pgs');
+      else await tail.promise;
+      res.writeHead(206, { 'Content-Type': 'application/octet-stream', 'Content-Length': end - start + 1,
+        'Content-Range': 'bytes ' + start + '-' + end + '/' + graphics.length, ETag: '"current"' })
+        .end(graphics.subarray(start, end + 1));
+      return;
+    }
     if (url.pathname === '/media/System/Info/Public') return res.end(JSON.stringify({ ProductName: 'MediaManager' }));
     if (url.pathname === '/media/Users/AuthenticateByName') {
       json(200, { User: { Id: user, Name: 'Caption viewer' }, AccessToken: token });
@@ -2251,6 +2267,7 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
         MediaSources: [{ Id: itemId, MediaStreams: [
           { Type: 'Subtitle', Index: 4, Codec: 'srt', IsExternal: true, Language: 'eng', Title: 'Team North', IsHearingImpaired: true },
           { Type: 'Subtitle', Index: 5, Codec: 'ass', IsExternal: true, Language: 'eng', DisplayTitle: 'Team South · Restored translation' },
+          { Type: 'Subtitle', Index: 6, Codec: 'pgssub', IsExternal: true, Language: 'eng', Title: 'Team East' },
         ] }] });
     } else if (url.pathname === '/media/Items/' + itemId + '/PlaybackInfo') {
       json(200, {
@@ -2264,6 +2281,8 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
               DeliveryUrl: `/Videos/${itemId}/${itemId}/Subtitles/4/0/Stream.srt?ApiKey=${token}` },
             { Type: 'Subtitle', Index: 5, Codec: 'ass', IsExternal: true, Language: 'eng', DeliveryMethod: 'External',
               DeliveryUrl: `/Videos/${itemId}/${itemId}/Subtitles/5/0/Stream.ass?ApiKey=${token}` },
+            { Type: 'Subtitle', Index: 6, Codec: 'pgssub', IsExternal: true, Language: 'eng', Title: 'Team East', DeliveryMethod: 'External',
+              DeliveryUrl: '/Videos/' + itemId + '/' + itemId + '/Subtitles/6/0/Stream.pgssub?ApiKey=' + token },
           ],
         }],
       });
@@ -2283,7 +2302,7 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await page.getByRole('button', { name: 'Captioned Film 2026', exact: true }).click();
   await page.locator('.media-info li').first().waitFor();
-  const names = ['Team North · SDH', 'Team South · Restored translation'];
+  const names = ['Team North · SDH', 'Team South · Restored translation', 'Team East'];
   assert.deepEqual(await page.locator('.media-info li bdi').allTextContents(), names);
   await page.locator('.detail-tracks .choice-trigger').click();
   for (const title of names) {
@@ -2318,7 +2337,23 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
   assert.ok(greenPixels >= 20, 'External ASS subtitle should render visible green glyphs over the black video');
   assert.deepEqual(subtitleFetches, ['srt', 'ass']);
 
+  await page.locator('.surface video').evaluate(video => { video.pause(); video.currentTime = 1; });
+  const next = page.waitForRequest(request => request.url().includes('/Subtitles/6/') &&
+    request.headers().range?.startsWith('bytes=1048576-'));
+  const received = page.waitForResponse(response => response.url().includes('/Subtitles/6/') &&
+    response.headers()['content-range']?.startsWith('bytes 1048576-'));
+  try {
+    await Promise.all([next, chooseTrack(subtitles, /Team East/)]);
+    await page.locator('.bitmap-subtitles canvas').waitFor();
+    const pixel = await page.locator('.bitmap-subtitles canvas').evaluate(canvas =>
+      [...canvas.getContext('2d').getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data]);
+    assert.ok(pixel.every(value => value >= 220), 'A PGS rectangle must be visible while the second response is stalled');
+  } finally { tail.resolve(); }
+  assert.equal((await received).status(), 206);
+  assert.deepEqual(rangeHeaders, ['bytes=0-1048575', 'bytes=1048576-' + (graphics.length - 1)]);
+  assert.deepEqual(subtitleFetches, ['srt', 'ass', 'pgs']);
   await chooseTrack(subtitles, 'Off');
+  await page.locator('.bitmap-subtitles').waitFor({ state: 'detached' });
   await closePanel(page);
   await videoBack(page).click();
   const restart = page.getByRole('button', { name: /^(Start|Resume) playback$/ });
@@ -2331,6 +2366,7 @@ test('loads external SRT and ASS server subtitles lazily and reports their strea
   const progress = requests.filter(({ url }) => url.pathname.endsWith('/Progress'));
   assert.ok(progress.some(({ body }) => body.SubtitleStreamIndex === 4));
   assert.ok(progress.some(({ body }) => body.SubtitleStreamIndex === 5));
+  assert.ok(progress.some(({ body }) => body.SubtitleStreamIndex === 6));
   const stopped = requests.find(({ url }) => url.pathname.endsWith('/Stopped'));
   assert.equal(stopped.body.SubtitleStreamIndex, -1);
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();

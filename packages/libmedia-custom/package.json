@@ -18,6 +18,7 @@
     "./native-playback": "./src/native-playback.ts",
     "./playback-presentation": "./src/playback-presentation.ts",
     "./subrip": "./src/subrip.ts",
+    "./remote-subtitle": "./src/remote-subtitle.ts",
     "./subtitle-text": "./src/subtitle-text.ts",
     "./subtitle-fonts": "./src/subtitle-fonts.ts"
   },

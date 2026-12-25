@@ -1,9 +1,11 @@
 import { initWasm, PgsParser, VobSubParserLowLevel } from 'libbitsub';
+import { readRemoteSubtitle } from './remote-subtitle.ts';
 import { maxVobSubBytes, vobSubTiming } from './vobsub-index.ts';
 
-export type BitmapRequest = { file: File; vobSubData?: File } | { index: number };
+export interface BitmapRemote { url: string; format: 'sup' | 'mks' }
+export type BitmapRequest = { file: File; vobSubData?: File } | { remote: BitmapRemote } | { index: number };
 export type BitmapReply =
-  | { type: 'ready'; starts: Float64Array }
+  | { type: 'ready'; starts: Float64Array; file?: File }
   | { type: 'error'; message: string }
   | { type: 'frame'; index: number; end: number; image?: {
     pixels: Uint8ClampedArray<ArrayBuffer>; width: number; height: number;
@@ -44,13 +46,41 @@ async function load(file: File, vobSubData?: File) {
   return vob;
 }
 
+// A selected bitmap track owns this worker, its parser and its fetch. The
+// player terminates all three together on a track switch or playback exit.
+async function loadRemote({ url, format }: BitmapRemote) {
+  const signal = new AbortController().signal;
+  await initWasm();
+  if (format === 'mks') {
+    const file = await readRemoteSubtitle(url, format, signal);
+    parser = await load(file);
+    return file;
+  }
+  const pgs = new PgsParser();
+  parser = pgs;
+  let published = 0, last = 0;
+  const file = await readRemoteSubtitle(url, format, signal, block => {
+    pgs.feed(block);
+    const now = performance.now();
+    if (pgs.count > published && (!published || now - last >= 100)) {
+      self.postMessage({ type: 'ready', starts: pgs.getTimestamps() } satisfies BitmapReply);
+      published = pgs.count;
+      last = now;
+    }
+  });
+  pgs.finishFeed();
+  return file;
+}
+
 self.onmessage = async ({ data }: MessageEvent<BitmapRequest>) => {
   try {
-    if ('file' in data) {
-      parser = await load(data.file, data.vobSubData);
+    if (!('index' in data)) {
+      let file: File | undefined;
+      if ('remote' in data) file = await loadRemote(data.remote);
+      else parser = await load(data.file, data.vobSubData);
       if (!parser.count) throw Error('The bitmap subtitle file contains no cues.');
       const times = parser.getTimestamps();
-      self.postMessage({ type: 'ready', starts: timeOrigin ? times.map(time => time + timeOrigin) : times } satisfies BitmapReply);
+      self.postMessage({ type: 'ready', starts: timeOrigin ? times.map(time => time + timeOrigin) : times, file } satisfies BitmapReply);
       return;
     }
     const { index } = data;

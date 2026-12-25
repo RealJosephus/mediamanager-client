@@ -1,5 +1,6 @@
 import { mediaTrackLabel, message as t } from '@mediamanager/i18n';
 import { maxVobSubBytes, readVobSubTracks, type LocalCaption } from '@mediamanager/libmedia-custom/local-library';
+import { readRemoteSubtitle, type RemoteSubtitleFormat } from '@mediamanager/libmedia-custom/remote-subtitle';
 import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
 import { readRemoteSubtitleFonts, readSubtitleFonts } from '@mediamanager/libmedia-custom/subtitle-fonts';
 import { parseWebVttCues, readSubtitleText, utf8WebVtt, type TextCue } from '@mediamanager/libmedia-custom/subtitle-text';
@@ -12,11 +13,9 @@ export interface RemoteCaption {
   index: number;
   label: string;
   language?: string;
-  format: 'vtt' | 'srt' | 'ass' | 'ssa' | 'sup' | 'mks';
+  format: RemoteSubtitleFormat;
   url: string;
 }
-
-const MAX_REMOTE_TEXT_SUBTITLE_BYTES = 16 * 1024 * 1024;
 
 function createVideoTextOverlay(video: HTMLVideoElement, file: File, label: string, language: string, onError?: () => void) {
   const element = video.ownerDocument.createElement('track');
@@ -127,6 +126,20 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
   const remoteFirst = first + files.length;
   const remoteTracks = remote.map((entry, i) => ({ id: remoteFirst + i, index: entry.index, label: entry.label, language: entry.language }));
   const cachedRemote = new Map<number, File>();
+  let cachedBytes = 0;
+  // A playback may expose multiple renditions of one source stream. Cache
+  // completed files by the selected option and bound the whole session.
+  function remember(id: number, file: File) {
+    cachedBytes -= cachedRemote.get(id)?.size ?? 0;
+    cachedRemote.delete(id);
+    cachedRemote.set(id, file);
+    cachedBytes += file.size;
+    for (const [oldest, entry] of cachedRemote) {
+      if (cachedBytes <= maxVobSubBytes && cachedRemote.size <= 16) break;
+      cachedBytes -= entry.size;
+      cachedRemote.delete(oldest);
+    }
+  }
   let active: AbortController | undefined;
   let overlay: { destroy(): void | Promise<void>; delay(milliseconds: number): void | Promise<void> } | undefined;
   let selected = -1, milliseconds = 0, pending = Promise.resolve();
@@ -156,31 +169,25 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
         const video = session.video;
         const surface = { container, frame: session.subtitleFrame ?? (() => ({ time: session.state().time, width: 0, height: 0 })) };
         try {
-          if (remoteEntry) {
-            let remoteFile = cachedRemote.get(remoteEntry.index);
-            if (!remoteFile) {
-              const limit = remoteEntry.format === 'sup' || remoteEntry.format === 'mks'
-                ? maxVobSubBytes : MAX_REMOTE_TEXT_SUBTITLE_BYTES;
-              const response = await fetch(remoteEntry.url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: request.signal });
-              if (!response.ok) throw Error('HTTP ' + response.status);
-              const contentLength = Number(response.headers.get('content-length'));
-              if (Number.isFinite(contentLength) && contentLength > limit) throw Error('Subtitle exceeds maximum allowed size');
-              const blob = await response.blob();
-              if (blob.size > limit) throw Error('Subtitle exceeds maximum allowed size');
-              remoteFile = new File([blob], 'subtitle.' + remoteEntry.format);
-              if (request.signal.aborted || signal.aborted) return;
-              cachedRemote.set(remoteEntry.index, remoteFile);
-            }
+          if (remoteEntry && (remoteEntry.format === 'sup' || remoteEntry.format === 'mks')) {
+            const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
+            if (request.signal.aborted || signal.aborted) return;
+            const cached = cachedRemote.get(id);
+            if (cached) remember(id, cached);
+            overlay = await createBitmapOverlay({ ...surface, video, signal: request.signal,
+              ...(cached ? { file: cached } : { remote: { url: remoteEntry.url, format: remoteEntry.format } }),
+              onComplete: file => { if (!request.signal.aborted && !signal.aborted) remember(id, file); },
+              onError: () => { if (!request.signal.aborted) reportUnreadable(remoteEntry.label); } });
+          } else if (remoteEntry) {
+            const remoteFile = cachedRemote.get(id) ?? await readRemoteSubtitle(remoteEntry.url, remoteEntry.format, request.signal);
+            if (request.signal.aborted || signal.aborted) return;
+            remember(id, remoteFile);
             if (remoteEntry.format === 'vtt' || remoteEntry.format === 'srt') {
               const vttFile = remoteEntry.format === 'srt' ? await subRipToWebVtt(remoteFile) : await utf8WebVtt(remoteFile);
               if (request.signal.aborted || signal.aborted) return;
               if (video) overlay = createVideoTextOverlay(video, vttFile, remoteEntry.label, remoteEntry.language ?? '',
                 () => { if (!request.signal.aborted) reportUnreadable(remoteEntry.label); });
               else overlay = createCanvasTextOverlay(container, surface.frame, parseWebVttCues(await readSubtitleText(vttFile)));
-            } else if (remoteEntry.format === 'sup' || remoteEntry.format === 'mks') {
-              const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
-              overlay = await createBitmapOverlay({ ...surface, video, file: remoteFile, signal: request.signal,
-                onError: () => { if (!request.signal.aborted) reportUnreadable(remoteEntry.label); } });
             } else {
               const [{ createAssOverlay }, subtitles] = await Promise.all([
                 import('@mediamanager/libmedia-custom/ass-overlay'), readSubtitleText(remoteFile),
@@ -234,7 +241,7 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
     signal.removeEventListener('abort', abort);
     abort();
     try { await pending.catch(() => {}); await overlay?.destroy(); }
-    finally { await session.destroy(); }
+    finally { cachedRemote.clear(); cachedBytes = 0; await session.destroy(); }
   } };
   const initial = original?.selected();
   if (initial !== undefined && embedded.some(track => track.id === initial)) {

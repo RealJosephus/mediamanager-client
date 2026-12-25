@@ -1,14 +1,13 @@
-import type { BitmapReply, BitmapRequest } from './bitmap-subtitle-worker.ts';
+import type { BitmapRemote, BitmapReply, BitmapRequest } from './bitmap-subtitle-worker.ts';
 
-interface Options {
-  file: File;
-  vobSubData?: File;
+type Options = ({ file: File; vobSubData?: File; remote?: never } | { file?: never; vobSubData?: never; remote: BitmapRemote }) & {
   container: HTMLElement;
   video?: HTMLVideoElement;
   frame(): { time: number; width: number; height: number };
   signal: AbortSignal;
   onError(message: string): void;
-}
+  onComplete?(file: File): void;
+};
 
 function cueAt(starts: Float64Array, milliseconds: number) {
   let low = 0, high = starts.length;
@@ -21,7 +20,7 @@ function cueAt(starts: Float64Array, milliseconds: number) {
 }
 
 /** Own one parser worker for the selected file. Transfer cropped pixels only when the cue changes. */
-export async function createBitmapOverlay({ file, vobSubData, container, video, frame, signal, onError }: Options) {
+export async function createBitmapOverlay({ file, vobSubData, remote, container, video, frame, signal, onError, onComplete }: Options) {
   signal.throwIfAborted();
   const layer = container.ownerDocument.createElement('div'), canvas = container.ownerDocument.createElement('canvas');
   layer.className = 'bitmap-subtitles';
@@ -33,6 +32,7 @@ export async function createBitmapOverlay({ file, vobSubData, container, video, 
   const worker = new Worker(new URL('./bitmap-subtitle-worker.ts', import.meta.url), { type: 'module' });
   let starts: Float64Array | undefined;
   let renderedIndex = -1, cueEnd = 0, hasPixels = false, inFlight = false, delayMs = 0;
+  let pendingIndex: Float64Array | undefined;
   let boxWidth = container.clientWidth, boxHeight = container.clientHeight, lastWidth = 0, lastHeight = 0;
   let animation = 0, videoCallback: number | undefined, closed = false, cancelLoad: (() => void) | undefined;
   const resize = new ResizeObserver(([entry]) => {
@@ -54,6 +54,7 @@ export async function createBitmapOverlay({ file, vobSubData, container, video, 
     if (canvas.hidden !== hidden) canvas.hidden = hidden;
     if (index >= 0 && index !== renderedIndex && !inFlight) {
       inFlight = true;
+      pendingIndex = starts;
       worker.postMessage({ index } satisfies BitmapRequest);
     }
   }
@@ -81,10 +82,14 @@ export async function createBitmapOverlay({ file, vobSubData, container, video, 
       cancelLoad = () => reject(signal.reason);
       worker.onerror = event => { event.preventDefault(); reject(Error(event.message)); };
       worker.onmessage = ({ data }: MessageEvent<BitmapReply>) => {
-        if (data.type === 'ready') resolve(data.starts);
+        if (data.type === 'ready') {
+          if (data.file && !closed) onComplete?.(data.file);
+          resolve(data.starts);
+        }
         if (data.type === 'error') reject(Error(data.message));
       };
-      worker.postMessage({ file, vobSubData } satisfies BitmapRequest);
+      const request: BitmapRequest = remote ? { remote } : { file, vobSubData };
+      worker.postMessage(request);
     });
     cancelLoad = undefined;
     signal.throwIfAborted();
@@ -97,8 +102,16 @@ export async function createBitmapOverlay({ file, vobSubData, container, video, 
     worker.onmessage = ({ data }: MessageEvent<BitmapReply>) => {
       if (closed) return;
       if (data.type === 'error') { fail(data.message); return; }
-      if (data.type !== 'frame') return;
+      if (data.type === 'ready') {
+        if (data.file) onComplete?.(data.file);
+        // A newly received clear composition can shorten the last cue.
+        if (renderedIndex === (starts?.length ?? 0) - 1) renderedIndex = -1;
+        starts = data.starts;
+        update();
+        return;
+      }
       inFlight = false;
+      if (pendingIndex !== starts) { update(); return; }
       renderedIndex = data.index;
       cueEnd = data.end;
       hasPixels = !!data.image;
