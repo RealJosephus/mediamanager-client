@@ -139,6 +139,11 @@ export async function verifyUpstreamBooks(t, { kind, version, root, serverId, pl
   if (!jellyfin) {
     const views = await (await admin('Users/' + reader.userId + '/Views')).json();
     t.diagnostic('Library types ' + JSON.stringify(views.Items.map(item => [item.Type, item.CollectionType])));
+    const spoken = views.Items.find(view => view.CollectionType === 'audiobooks');
+    const page = await (await admin('Users/' + reader.userId + '/Items?Recursive=true&ParentId=' + spoken.Id +
+      '&Fields=ParentId,Chapters,Overview,CanDownload,ProviderIds')).json();
+    t.diagnostic('Spoken hierarchy ' + JSON.stringify(page.Items.map(row => [row.Id, row.Name, row.Type, row.ParentId,
+      row.AlbumId, row.Album, row.SupportsResume, row.PlayAccess])));
   }
   // Jellyfin can finish the document scan while the M4B is still waiting for ffprobe.
   const spokenItem = await eventually('M4B indexing and runtime probe', async () => {
