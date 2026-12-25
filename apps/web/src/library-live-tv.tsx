@@ -212,6 +212,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
         </ul>)}
       </> : <>
         {(channel || guide.channels.length > 0) && <div className="live-day">
+          {channel && guide.calendar && <h2>{t('library:channelSchedule')}</h2>}
           {(channel || guide.section === 'grid') && guide.calendar
             ? <ChoiceMenu hideLabel label={t('library:guideDate')} value={guide.calendar.value} choices={guide.calendar.choices}
               onChange={value => { guide.selectDate(value); grid.current?.scrollTo({ left: 0 }); }} />

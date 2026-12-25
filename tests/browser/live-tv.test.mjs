@@ -474,6 +474,12 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('Back').click();
     await button('7 · Studio TV').click();
     await page.getByRole('heading', { name: /Channel schedule/ }).waitFor();
+    await calendar.waitFor();
+    const today = await calendar.innerText();
+    await button('Next day').click();
+    assert.notEqual(await calendar.innerText(), today);
+    await button('Now').click();
+    assert.equal(await calendar.innerText(), today);
     await broadcast.click();
     await button('Back').click();
     await broadcast.and(page.locator(':focus')).waitFor();
