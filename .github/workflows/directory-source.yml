@@ -34,7 +34,7 @@ jobs:
         ports:
           - 5432/tcp
         options: >-
-          --health-cmd "pg_isready -U validation"
+          --health-cmd "pg_isready -U validation -d postgres"
           --health-interval 2s --health-timeout 5s --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,5 +85,6 @@ jobs:
       - name: Check signed media from an isolated drive and non-administrator account
         run: node --test tests/integration/alist.mjs
         env:
+          LIBMEDIA_DIST: .test-input/libmedia/dist
           MEDIAMANAGER_SERVER_ROOT: ${{ github.workspace }}/.test-input/server
           MEDIAMANAGER_TEST_POSTGRES: postgresql://validation:local-library-validation@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres

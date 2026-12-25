@@ -133,6 +133,15 @@ test('the installed player signs in, plays direct companions and restores progre
   const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1360, height: 900 } });
   page.setDefaultTimeout(15000);
   const errors = [], downloads = [], calls = [];
+  const responses = [];
+  page.on('response', response => {
+    const url = new URL(response.url());
+    if (url.origin === service.baseUrl && url.pathname.startsWith('/d/')) {
+      responses.push([url.pathname.split('.').pop(), response.status(), response.headers()['content-range']]);
+    } else if (url.origin === webOrigin && url.pathname.startsWith('/engine/')) {
+      responses.push([url.pathname.split('/').pop(), response.status()]);
+    }
+  });
   page.on('pageerror', error => errors.push(error.name));
   page.on('request', request => {
     const url = new URL(request.url());
@@ -228,7 +237,7 @@ test('the installed player signs in, plays direct companions and restores progre
     assert.equal(calls.filter(path => path === '/api/auth/login/hash').length, 1);
     assert.deepEqual(errors, []);
   } catch (error) {
-    t.diagnostic(JSON.stringify({ errors, calls, downloads, alerts: await page.getByRole('alert').allTextContents(),
+    t.diagnostic(JSON.stringify({ errors, calls, downloads, responses, alerts: await page.getByRole('alert').allTextContents(),
       headings: await page.getByRole('heading').allTextContents(), options: await page.getByRole('option').allTextContents() }));
     throw error;
   }
