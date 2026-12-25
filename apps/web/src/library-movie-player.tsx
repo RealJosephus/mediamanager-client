@@ -1000,7 +1000,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     fingerprint: { title: movie.seriesName || movie.title, seasonNumber: movie.seasonNumber, episodeNumber: movie.episodeNumber,
       durationSeconds: state.duration || movie.duration },
     clock: nativeActive ? state : () => player.state(), levels: player.levels,
-    readSidecar: movie.canReadDanmakuSidecar && movie.slotId ? () => source.call('readDanmakuSidecar', movie.slotId!, movie.id) : undefined,
+    serverFiles: movie.danmakuSidecars,
+    readSidecar: movie.canReadDanmakuSidecar && movie.slotId
+      ? reference => source.call('readDanmakuSidecar', movie.slotId!, reference ?? movie.id) : undefined,
   } : undefined);
   const chapters = live || movie.spoilerHidden ? undefined : matchingVersion && movie.chapters.length ? movie.chapters : player?.chapters;
   const episode = movie.type === 'episode' ? episodeHeading(movie) : undefined;

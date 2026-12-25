@@ -10,7 +10,7 @@ import { portablePlugin, standaloneDescriptor, webPrograms } from '../../tools/p
 test('browser and Hermes provider inputs are standalone modules exposing only SDK operations', async () => {
   const programs = await webPrograms();
   const ids = new Set(programs.keys());
-  for (const id of ['source-mediamanager', 'source-jellyfin', 'source-emby', 'source-tmdb', 'source-bilibili-api', 'danmaku-dandanplay',
+  for (const id of ['source-mediamanager', 'source-jellyfin', 'source-emby', 'source-tmdb', 'source-bilibili-api', 'source-alist', 'danmaku-dandanplay',
     'mask-mediapipe-selfie', 'shader-pack', 'standard-playback-filters']) assert.ok(ids.has(id), id);
   for (const [id, program] of programs) {
     assert.equal(program.file, 'assets/provider-' + createHash('sha256').update(program.code).digest('hex') + '.js');

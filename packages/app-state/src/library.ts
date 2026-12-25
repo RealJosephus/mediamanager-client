@@ -2373,7 +2373,7 @@ export function createLibraryHub(
         if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
         return { ...detail, versions, positionKnown: active?.positionKnown, position: active?.position ?? detail.position, slotId: runtime.slot.slotId,
           ...(!runtime.session.setPlayed && { canSetPlayed: false }),
-          ...(runtime.session.readDanmakuSidecar && { canReadDanmakuSidecar: true }) };
+          ...(runtime.session.readDanmakuSidecar && detail.danmakuSidecars?.length !== 0 && { canReadDanmakuSidecar: true }) };
       });
     },
 
@@ -2595,7 +2595,8 @@ export function createLibraryHub(
         if (forward) { binding.lastForwardAt = updatedAt; flushWatchQueue(); }
       })() : undefined;
       const report = (async () => {
-        await Promise.all([runtime.session.update?.(binding.sourceSessionId ?? id, event, position, paused, tracks), write]);
+        const completion: [true] | [] = event === 'stop' && ended ? [true] : [];
+        await Promise.all([runtime.session.update?.(binding.sourceSessionId ?? id, event, position, paused, tracks, ...completion), write]);
         if (mutation && runtime.session.update) {
           await mediaStore?.markWatchProgressSynced(runtime.slot.slotId, mutation.itemId, mutation.mediaSourceId, updatedAt);
         }

@@ -306,6 +306,9 @@ export interface SourceSpatialVideo {
 }
 
 export interface SourceVideoDetail extends SourceVideoMetadata {
+  /** Opaque account-local choices for readDanmakuSidecar. Empty means this
+   * edition has no XML. Omit for a server lookup by catalog item ID. */
+  danmakuSidecars?: readonly { id: string; name: string }[];
   playbackSettings?: import('./presentation.ts').SourcePlaybackSettings;
   positionKnown?: boolean;
   spatialVideo?: SourceSpatialVideo;
@@ -884,7 +887,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Scoped settings record the provider can read to reuse a key after verifying the endpoint. */
   readonly discoveryCredentialKey?: string;
   /** Exposed only when this connection is configured to read comment sidecars. */
-  readDanmakuSidecar?(itemId: string, signal?: AbortSignal): Promise<string>;
+  readDanmakuSidecar?(reference: string, signal?: AbortSignal): Promise<string>;
   readonly serverId: string;
   readonly serverName: string;
   readonly address?: string;
@@ -1023,6 +1026,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
     position: number,
     paused: boolean,
     tracks?: { audio?: number; subtitle?: number },
+    /** True only for a stop after reaching the end of the actual stream. */
+    ended?: boolean,
   ): Promise<void>;
   signOut(): Promise<void>;
   /** Release the local runtime while keeping the persisted login valid. */

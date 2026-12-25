@@ -8,13 +8,18 @@ import { companionOwner, companionStem } from '../../packages/plugin-sdk/src/com
 import { mediaName } from './media-files';
 import type { openLibrary } from './library';
 
-export interface CommentMedia { scope: string; fingerprint: DanmakuFingerprint; localUri?: string; readSidecar?(signal: AbortSignal): Promise<string> }
+export interface CommentMedia {
+  scope: string; fingerprint: DanmakuFingerprint; localUri?: string;
+  serverFiles?: LibraryMovie['danmakuSidecars'];
+  readSidecar?(signal: AbortSignal, reference?: string): Promise<string>;
+}
 export function libraryCommentMedia(hub: Awaited<ReturnType<typeof openLibrary>>, movie: LibraryMovie): CommentMedia | undefined {
   const scope = movie.slotId;
   if (!scope) return;
   return { scope, fingerprint: { title: movie.seriesName || movie.title, seasonNumber: movie.seasonNumber,
     episodeNumber: movie.episodeNumber, durationSeconds: movie.duration },
-    readSidecar: movie.canReadDanmakuSidecar ? signal => hub.readDanmakuSidecar(scope, movie.id,
+    serverFiles: movie.danmakuSidecars,
+    readSidecar: movie.canReadDanmakuSidecar ? (signal, reference) => hub.readDanmakuSidecar(scope, reference ?? movie.id,
       AbortSignal.any([signal, AbortSignal.timeout(20000)])) : undefined };
 }
 export function commentFiles(uri: string) {

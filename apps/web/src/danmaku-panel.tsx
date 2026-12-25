@@ -35,7 +35,8 @@ interface PlaybackComments {
   media?: File;
   sidecars?: readonly File[];
   readLocalSidecar?(): Promise<string | null>;
-  readSidecar?(): Promise<string | null>;
+  serverFiles?: readonly { id: string; name: string }[];
+  readSidecar?(reference?: string): Promise<string | null>;
   readFingerprint?(): Promise<Pick<DanmakuFingerprint, 'prefixMd5' | 'fileSizeBytes'>>;
 }
 
@@ -76,6 +77,7 @@ function DanmakuMatches({ list, page, matches, selected, request, error, dismiss
 }
 
 interface CurrentSelection {
+  serverFile?: string;
   pluginId?: string;
   settings: DanmakuSettings;
   timeline?: readonly DanmakuComment[];
@@ -84,7 +86,7 @@ interface CurrentSelection {
 }
 
 function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, scope = 'local', media, sidecars, readLocalSidecar,
-  readSidecar, readFingerprint, selection }: PlaybackComments & { selection: RefObject<CurrentSelection> }) {
+  readSidecar, serverFiles, readFingerprint, selection }: PlaybackComments & { selection: RefObject<CurrentSelection> }) {
   const t = useMessages(), client = useRef<ReturnType<typeof openPluginWorker>>(null);
   const closePanel = useClosePlayerPanel(), group = useId();
   const [choosing, setChoosing] = useState(false), [automaticStatus, setAutomaticStatus] = useState<MessageKey>();
@@ -145,15 +147,15 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
       if (match) { setMatches([match]); setSelected(match.id); }
       return;
     }
-    if (sidecars && sidecars.length > 1) return;
+    if (sidecars && sidecars.length > 1 || serverFiles && serverFiles.length > 1) return;
     const local = sidecars?.[0] ?? await readLocalSidecar?.().catch(() => null);
     if (client.current !== worker) return;
     if (local != null) return load(worker, undefined, local);
     if (readSidecar) {
       try {
-        const xml = await readSidecar();
+        const xml = await readSidecar(serverFiles?.[0]?.id);
         if (client.current !== worker) return;
-        if (xml) { await load(worker, undefined, xml); return; }
+        if (xml) { await load(worker, undefined, xml, {}, serverFiles?.[0]?.id); return; }
       } catch { /* An optional server companion may not exist for this episode. */ }
     }
     if (client.current !== worker) return;
@@ -192,7 +194,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
   const schema = plugin?.manifest.uiSchema;
   const serviceValues = () => pluginInputValues(schema, values);
   async function load(worker: ReturnType<typeof openPluginWorker>, match?: DanmakuMatch, xml?: File | string,
-    fields: SourcePluginFieldValues = match ? serviceValues() : {}) {
+    fields: SourcePluginFieldValues = match ? serviceValues() : {}, serverFile?: string) {
     const fp = typeof xml === 'string' ? { ...fingerprint, sidecarXmlText: xml } : fingerprint;
     const { timeline, visible } = await worker.call('loadDanmaku', fp, fields, selection.current.settings.rules,
       match, typeof xml === 'string' ? undefined : xml);
@@ -200,6 +202,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
     selection.current.timeline = timeline;
     selection.current.match = match;
     selection.current.file = typeof xml === 'string' ? undefined : xml;
+    selection.current.serverFile = serverFile;
     setComments(visible); setSelected(match?.id); setRendererFailed(false);
   }
   async function lookup(worker: ReturnType<typeof openPluginWorker>, method: 'match' | 'search',
@@ -278,7 +281,16 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
   if (choosing && results) return results;
   const { file, match } = selection.current;
   const files = sidecars && sidecars.length > 1 ? file && !sidecars.includes(file) ? [...sidecars, file] : sidecars : undefined;
-  const sourceLabel = match?.label ?? (files ? undefined : file?.name);
+  const sourceLabel = match?.label ?? serverFiles?.find(entry => entry.id === selection.current.serverFile)?.name
+    ?? (files ? undefined : file?.name);
+  function loadServerFile(reference?: string) {
+    run(async worker => {
+      const xml = await readSidecar?.(reference);
+      if (worker !== client.current) return;
+      if (!xml) throw new Error('xml');
+      await load(worker, undefined, xml, {}, reference);
+    }, 'file');
+  }
   return <>
     <div ref={status} className="danmaku-status" tabIndex={-1}>
       {request && request.source !== 'match' && request.source !== 'online' ? <p role="status">{t('danmaku:loading')}</p>
@@ -303,12 +315,11 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
       {files && <ChoiceMenu label={t('danmaku:commentFile')} value={file ? files.indexOf(file) : undefined} disabled={busy}
         choices={files.map((file, i) => ({ value: i, label: file.name }))}
         onChange={i => run(worker => load(worker, undefined, files[i]), 'file')} />}
-      {readSidecar && <button type="button" className="secondary" disabled={busy} onClick={() => run(async worker => {
-        const xml = await readSidecar();
-        if (worker !== client.current) return;
-        if (!xml) throw new Error('xml');
-        await load(worker, undefined, xml);
-      }, 'file')}>{t('danmaku:sidecar')}</button>}
+      {readSidecar && (serverFiles && serverFiles.length > 1
+        ? <ChoiceMenu label={t('danmaku:commentFile')} value={selection.current.serverFile} disabled={busy}
+          choices={serverFiles.map(entry => ({ value: entry.id, label: entry.name }))} onChange={loadServerFile} />
+        : <button type="button" className="secondary" disabled={busy}
+          onClick={() => loadServerFile(serverFiles?.[0]?.id)}>{t('danmaku:sidecar')}</button>)}
       {error?.source === 'file' && <CommentFeedback>{t(error.message)}</CommentFeedback>}
       <DanmakuDelay key={plugin.id} settings={settings} busy={busy} onChange={updateSettings} />
       <PlaybackOptions name={group} label={t('danmaku:online')}>

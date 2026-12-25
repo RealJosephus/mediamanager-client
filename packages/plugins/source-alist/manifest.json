@@ -1,0 +1,169 @@
+{
+  "id": "source-alist",
+  "name": "AList",
+  "version": "1.0.0",
+  "slot": "source",
+  "entry": "catalog.mjs",
+  "defaultEnabled": false,
+  "sourceCapabilities": [
+    "vfs",
+    "playback",
+    "userState"
+  ],
+  "uiSchema": {
+    "version": 1,
+    "sections": [
+      {
+        "id": "connection",
+        "title": "AList Connection",
+        "titleKey": "title.connection",
+        "fields": [
+          {
+            "id": "address",
+            "kind": "text",
+            "format": "url",
+            "label": "Server URL",
+            "required": true,
+            "labelKey": "label.address"
+          },
+          {
+            "id": "username",
+            "kind": "text",
+            "autocomplete": "username",
+            "label": "Username",
+            "required": true,
+            "labelKey": "label.username"
+          },
+          {
+            "id": "password",
+            "kind": "secret",
+            "autocomplete": "current-password",
+            "label": "Password",
+            "labelKey": "label.password",
+            "required": true
+          },
+          {
+            "id": "otp",
+            "kind": "secret",
+            "label": "One-time code",
+            "labelKey": "label.otp"
+          },
+          {
+            "id": "root",
+            "kind": "text",
+            "label": "Starting folder",
+            "labelKey": "label.root",
+            "defaultValue": "/"
+          },
+          {
+            "id": "folderPassword",
+            "kind": "secret",
+            "label": "Folder password",
+            "labelKey": "label.folderPassword"
+          }
+        ]
+      }
+    ],
+    "i18n": {
+      "en-GB": {
+        "title.connection": "AList Connection",
+        "label.address": "Server URL",
+        "label.username": "Username",
+        "label.password": "Password",
+        "label.otp": "One-time code",
+        "label.root": "Starting folder",
+        "label.folderPassword": "Folder password"
+      },
+      "zh-CN": {
+        "title.connection": "AList 连接",
+        "label.address": "服务器网址",
+        "label.username": "用户名",
+        "label.password": "密码",
+        "label.otp": "一次性验证码",
+        "label.root": "起始目录",
+        "label.folderPassword": "目录密码"
+      },
+      "zh-TW": {
+        "title.connection": "AList 連線",
+        "label.address": "伺服器網址",
+        "label.username": "使用者名稱",
+        "label.password": "密碼",
+        "label.otp": "一次性驗證碼",
+        "label.root": "起始資料夾",
+        "label.folderPassword": "資料夾密碼"
+      },
+      "zh-HK": {
+        "title.connection": "AList 連接",
+        "label.address": "伺服器網址",
+        "label.username": "用户名",
+        "label.password": "密碼",
+        "label.otp": "一次性驗證碼",
+        "label.root": "起始資料夾",
+        "label.folderPassword": "資料夾密碼"
+      },
+      "ja-JP": {
+        "title.connection": "AList 接続",
+        "label.address": "サーバー URL",
+        "label.username": "ユーザー名",
+        "label.password": "パスワード",
+        "label.otp": "ワンタイムコード",
+        "label.root": "開始フォルダー",
+        "label.folderPassword": "フォルダーのパスワード"
+      },
+      "ko-KR": {
+        "title.connection": "AList 연결",
+        "label.address": "서버 URL",
+        "label.username": "사용자 이름",
+        "label.password": "비밀번호",
+        "label.otp": "일회용 인증 코드",
+        "label.root": "시작 폴더",
+        "label.folderPassword": "폴더 비밀번호"
+      },
+      "de-DE": {
+        "title.connection": "AList-Verbindung",
+        "label.address": "Server-URL",
+        "label.username": "Benutzername",
+        "label.password": "Passwort",
+        "label.otp": "Einmalcode",
+        "label.root": "Startordner",
+        "label.folderPassword": "Ordnerpasswort"
+      },
+      "fr-FR": {
+        "title.connection": "Connexion à AList",
+        "label.address": "URL du serveur",
+        "label.username": "Nom d’utilisateur",
+        "label.password": "Mot de passe",
+        "label.otp": "Code à usage unique",
+        "label.root": "Dossier de départ",
+        "label.folderPassword": "Mot de passe du dossier"
+      },
+      "es-ES": {
+        "title.connection": "Conexión a AList",
+        "label.address": "URL del servidor",
+        "label.username": "Nombre de usuario",
+        "label.password": "Contraseña",
+        "label.otp": "Código de un solo uso",
+        "label.root": "Carpeta inicial",
+        "label.folderPassword": "Contraseña de la carpeta"
+      },
+      "ar-EG": {
+        "title.connection": "الاتصال بـ AList",
+        "label.address": "عنوان الخادم",
+        "label.username": "اسم المستخدم",
+        "label.password": "كلمة المرور",
+        "label.otp": "رمز لمرة واحدة",
+        "label.root": "مجلد البداية",
+        "label.folderPassword": "كلمة مرور المجلد"
+      },
+      "he-IL": {
+        "title.connection": "חיבור ל־AList",
+        "label.address": "כתובת השרת",
+        "label.username": "שם משתמש",
+        "label.password": "סיסמה",
+        "label.otp": "קוד חד־פעמי",
+        "label.root": "תיקיית התחלה",
+        "label.folderPassword": "סיסמת התיקייה"
+      }
+    }
+  }
+}

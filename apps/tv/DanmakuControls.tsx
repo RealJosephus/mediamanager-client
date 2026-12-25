@@ -23,7 +23,7 @@ import { commentFiles, readXml, type CommentMedia } from './danmaku-media';
 import { localFingerprint, openComments, providers as installed, type CommentSession } from './danmaku-runtime';
 
 type Panel = 'main' | 'xml' | 'online' | 'connection' | 'filters' | 'appearance';
-type CommentSource = { kind: 'xml'; file: File | string } | { kind: 'server' }
+type CommentSource = { kind: 'xml'; file: File | string } | { kind: 'server'; reference?: string }
   | { kind: 'online'; match: DanmakuMatch; values: SourcePluginFieldValues };
 const settingsFile = { id: 'filters', kind: 'rule-io', label: localText('danmaku:filter'), ruleFormat: 'json' } as const;
 function Input({ label, value, change, disabled, numeric = false, url = false }: {
@@ -122,6 +122,8 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
       const last = lastSource.current;
       if (last && last.provider === provider && last.media === media) await load(session, signal, last.source);
       else if (local.length === 1) await load(session, signal, { kind: 'xml', file: local[0]! });
+      else if (media.readSidecar && media.serverFiles?.length === 1)
+        await load(session, signal, { kind: 'server', reference: media.serverFiles[0]!.id });
     }
     void initialize().catch(reason => { if (!signal.aborted) setError(danmakuError(reason)); }).finally(() => {
       if (!signal.aborted) { locked.current = false; setBusy(false); }
@@ -178,7 +180,7 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
     if (source.kind === 'xml') xml = await readXml(source.file, signal);
     if (source.kind === 'server') {
       if (!media.readSidecar) throw new Error('unsupported');
-      xml = await media.readSidecar(signal);
+      xml = await media.readSidecar(signal, source.reference);
     }
     if (signal.aborted) return;
     const prefs = currentSettings.current;
@@ -272,8 +274,9 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
                 {providers.length > 1 && providers.map(p => <Action focusable={!restoring} key={p.manifest.id} label={pluginLabel(p.manifest)}
                   checked={p === provider} press={() => setProvider(p)} />)}
                 <Action {...menuLink('xml')} label={t('danmaku:openXml')} />
-                {media.readSidecar && <Action focusable={!restoring} label={t('danmaku:sidecar')} disabled={unavailable}
-                  press={() => run((s, signal) => load(s, signal, { kind: 'server' }))} />}
+                {media.readSidecar && (media.serverFiles?.length ?? 0) <= 1 &&
+                  <Action focusable={!restoring} label={t('danmaku:sidecar')} disabled={unavailable}
+                    press={() => run((s, signal) => load(s, signal, { kind: 'server', reference: media.serverFiles?.[0]?.id }))} />}
                 <Action {...menuLink('online')} label={t('danmaku:online')} />
                 <Action {...menuLink('filters')} label={t('danmaku:filter')} />
                 <Action {...menuLink('appearance')} label={t('danmaku:appearance')} />
@@ -281,6 +284,8 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
               </>}
             </>}
             {panel === 'xml' && <>
+              {media.readSidecar && media.serverFiles?.map(entry => <Action key={entry.id} label={entry.name} disabled={unavailable}
+                press={() => run((s, signal) => load(s, signal, { kind: 'server', reference: entry.id }))} />)}
               {files.map(file => <Action key={file.uri} label={file.name} disabled={unavailable}
                 press={() => run((s, signal) => load(s, signal, { kind: 'xml', file }))} />)}
               {Platform.OS === 'android' && <Action label={t('danmaku:chooseFile')} disabled={unavailable} press={() => run(async (s, signal) => {
