@@ -320,8 +320,19 @@ def check_thumbnail(index, centered=False):
 
 def reopen_library():
     adb("shell", "am", "force-stop", package)
-    adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity")
-
+    # The stock TV launcher can put its first-run shop dialog above the
+    # next activity during a cold launch. Close it only while our app is
+    # stopped. Never relaunch after a crash or dismiss an in-app dialog.
+    launcher = hierarchy()
+    if launcher.get("package") == "com.google.android.tvlauncher":
+        actions = {control_label(node) for node in launcher.iter("node") if node.get("focusable") == "true"}
+        if {"Go to Shop", "Dismiss"} <= actions:
+            remote("BACK")
+            wait_button("Go to Shop", present=False)
+    launch = adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity").decode()
+    assert "Status: ok" in launch, launch
+    print(launch, flush=True)
+    return launch
 
 
 def open_saved_library():
@@ -777,10 +788,8 @@ def test_cached_media():
     memory = adb("shell", "cat", "/proc/meminfo").decode()
     ram = int(re.search(r"^MemTotal:\s+(\d+)", memory, re.M)[1])
     assert 1024 * 1024 <= ram <= 2 * 1024 * 1024, ram
-    adb("shell", "am", "force-stop", package)
-    launch = adb("shell", "am", "start", "-W", "-n", package + "/.MainActivity").decode()
-    assert "Status: ok" in launch, launch
-    print(launch, ram, "KiB RAM", flush=True)
+    launch = reopen_library()
+    print(ram, "KiB RAM", flush=True)
     wait_focus("Network television")
     select_button("Files")
     wait_focus(r"Photo 001\.png")
@@ -1080,5 +1089,7 @@ try:
     if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
         sys.exit(1)
 finally:
+    events = adb("logcat", "-d", "-b", "events", "-s", "am_proc_died:I", "am_crash:I", "am_anr:I", "am_kill:I")
+    (out / "process-events.log").write_bytes(b"\n".join(line for line in events.splitlines() if package.encode() in line))
     (out / "device.log").write_bytes(adb("logcat", "-d", "-s", "ReactNativeJS:V", "ReactNative:W", "AndroidRuntime:E", "MMPlayback:I"))
     adb("shell", "am", "force-stop", package)
