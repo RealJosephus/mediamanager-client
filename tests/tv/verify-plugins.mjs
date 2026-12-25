@@ -85,7 +85,10 @@ const server = createServer(async (req, res) => {
   const login = { User: { Id: user, Name: 'Viewer', Policy: { SyncPlayAccess: 'JoinGroups' } }, AccessToken: 'viewer-token', ServerId: 'server' };
   if (route === 'Playback/BitrateTest') {
     assert.equal(req.method, 'GET');
-    assert.match(req.headers.authorization, /Token="viewer-token"/);
+    if (url.pathname === '/base/emby/Playback/BitrateTest') {
+      assert.match(req.headers['x-emby-authorization'], /Token="viewer-token"/);
+      assert.equal(req.headers['x-emby-token'], 'viewer-token');
+    } else assert.match(req.headers.authorization, /Token="viewer-token"/);
     const size = Number(url.searchParams.get('Size'));
     assert.ok([131072, 524288, 1048576, 2097152].includes(size));
     return res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': size }).end(Buffer.alloc(size));
@@ -301,13 +304,15 @@ try {
     assert.deepEqual(await store.scopedPluginStorage(pluginId, slotId).listKeys(), []);
   }
   const jelly = await hub.connectSlot(input('source-jellyfin', { danmuProbe: true }));
-  for (const { slotId, capabilities } of [manager, jelly]) {
+  async function checkTransfer({ slotId, capabilities }) {
     assert.ok(capabilities.includes('transferTest'));
     const transfer = await hub.testTransfer(slotId, 'manual');
     assert.ok(transfer.bytes >= 131072 && transfer.bytes <= 5898240);
     assert.ok(transfer.bitsPerSecond > 0);
     assert.equal(transfer.videoTier, undefined);
   }
+  await checkTransfer(manager);
+  await checkTransfer(jelly);
   assert.deepEqual((await hub.listSyncGroups(manager.slotId)).groups.map(g => g.name), ['Sunday']);
   assert.equal(hub.realtimeSlots().find(s => s.slotId === jelly.slotId).syncMessageTypes.length > 0, true);
   assert.deepEqual(await hub.decodeSyncEvent(jelly.slotId, { MessageType: 'SyncPlayGroupUpdate',
@@ -447,10 +452,12 @@ try {
   assert.deepEqual(await store.scopedPluginStorage('source-jellyfin', cancelled.id).listKeys(), []);
   const embyMount = await hub.connectSlot(input('source-emby', { address: new URL('emby/', address).href }));
   assert.equal(new URL(hub.realtimeSlots().find(s => s.slotId === embyMount.slotId).url).pathname, '/base/embywebsocket');
+  await checkTransfer(embyMount);
   assert.equal(await hub.setProfileLock(embyMount.slotId, '0168'), 'accepted');
   await hub.lockProfiles();
   assert.equal(hub.realtimeSlots().some(s => s.slotId === embyMount.slotId), false);
   await assert.rejects(hub.playbackDevices(embyMount.slotId));
+  await assert.rejects(hub.testTransfer(embyMount.slotId, 'locked'));
   assert.equal(await hub.unlockProfile(embyMount.slotId, '168'), 'rejected');
   assert.equal(await hub.unlockProfile(embyMount.slotId, '0168'), 'accepted');
   assert.equal(hub.realtimeSlots().some(s => s.slotId === embyMount.slotId), true);

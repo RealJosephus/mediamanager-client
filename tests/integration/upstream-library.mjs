@@ -340,7 +340,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     const account = await plugin.restoreSource(transport);
     child.after(() => account.signOut());
     assert.equal(account.userId, opened.userId);
-    if (kind === 'jellyfin') await child.test('measure an authenticated transfer after restoring the session', async () => {
+    await child.test('measure an authenticated transfer after restoring the session', async () => {
       assert.equal((await account.sampleTransfer(131072, AbortSignal.timeout(15000))).bytes, 131072);
     });
     const index = await account.loadAdminState();

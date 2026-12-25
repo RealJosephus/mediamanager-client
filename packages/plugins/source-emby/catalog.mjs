@@ -9,7 +9,7 @@ import { atLeast } from '../presentation.mjs';
 import { subtitleTracks, videoLibrary } from '../video-library.mjs';
 import { recordingList, recorderTimers } from '../recording.mjs';
 import { guidePrograms } from '../library-programs.mjs';
-import { playbackTicks, reportablePosition, buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
+import { playbackTicks, reportablePosition, transferSampler, buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
@@ -365,13 +365,13 @@ export async function connectEmby({ address, username, password, deviceId, versi
   let lifecycleLock = Promise.resolve();
   const policy = login.User.Policy;
   /** @param {string} path @param {RequestInit} [options] */
-  async function adminRequest(path, options) {
+  async function authorized(path, options) {
     if (!token) throw new Error('unauthorized');
     return request(path, options);
   }
   const admin = serverId && policy?.IsAdministrator === true &&
-    (!restored || await currentAdmin(adminRequest, userId, serverId).catch(() => false))
-    ? embyAdmin(adminRequest, userId, serverId, locale, root, deviceId) : undefined;
+    (!restored || await currentAdmin(authorized, userId, serverId).catch(() => false))
+    ? embyAdmin(authorized, userId, serverId, locale, root, deviceId) : undefined;
   const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
   /** @type {Pick<import('../../plugin-sdk/src/index.ts').SourceSession, 'profileLockEnabled' | 'setProfileLock' | 'verifyProfilePin'> | undefined} */
   const profileLock = proxyStorage && !isManagementIdentity(userId) ? {
@@ -618,6 +618,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     segments: readMarkers, preview: readThumbnails });
   return {
     matroskaProxyBase: proxy?.proxyBase,
+    sampleTransfer: transferSampler(authorized, policy),
     renewMatroskaWindows: proxy?.renew,
     /** @param {{ set(k: string, v: string): Promise<void> }} storage */
     persistSession: storage => storage.set('session', JSON.stringify({
@@ -756,7 +757,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     serverId,
     userId,
     bookReader,
-    personal: accountProfile(adminRequest, userId, serverId, { postDeletes: true }),
+    personal: accountProfile(authorized, userId, serverId, { postDeletes: true }),
     admin,
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
     /** @param {string} itemId @param {boolean} favorite */
@@ -1223,6 +1224,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
         { ...selection.options, qualityId: id }),
     renewMatroskaWindows: client.renewMatroskaWindows,
     matroskaProxyBase: client.matroskaProxyBase,
+    sampleTransfer: client.sampleTransfer,
     /** @param {string} sessionId @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */
     update: (sessionId, event, position, paused, tracks) => client.update(sessionId, event, position, paused, tracks),
     signOut: () => client.signOut(),
