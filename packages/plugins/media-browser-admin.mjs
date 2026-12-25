@@ -8,6 +8,7 @@ import { accountAdmin } from './media-browser-accounts.mjs';
 import { policyInput, policyRecords } from './media-browser-policy.mjs';
 import { networkInput, networkRecords } from './media-browser-network.mjs';
 import { serverList, serverRecords } from './media-browser-server-lists.mjs';
+import { providerDefaults } from './media-browser-provider-defaults.mjs';
 import { previewLink, previewPage, previewValue } from './media-browser-trickplay.mjs';
 import { splashscreenAdmin } from './media-browser-branding.mjs';
 import { connectedClients } from './media-browser-clients.mjs';
@@ -168,7 +169,7 @@ function settingsSection(name, record, prefix, values, page, tr, controls, polic
   const fields = [];
   for (const [key, value] of Object.entries(record)) {
     // Repository changes must go through the dedicated, source-aware editor.
-    if (page === 'server' && (key === 'PluginRepositories' || key === 'TrickplayOptions')
+    if (page === 'server' && (key === 'PluginRepositories' || key === 'TrickplayOptions' || key === 'MetadataOptions' && Array.isArray(value))
       || page === 'Branding' && key === 'SplashscreenLocation') continue;
     const id = prefix + key, label = settingLabel(key);
     const labelKey = page || prefix ? 'server:setting_' + key : undefined;
@@ -372,6 +373,7 @@ export function adminOperations(request, root, options = {}) {
   const branding = options.splashscreen ? splashscreenAdmin(tr, request, options.reviewConfiguration,
     typeof options.splashscreen === 'object' ? options.splashscreen.exposesLocation : undefined) : undefined;
   const metadata = metadataEditor(tr, request, options);
+  const defaults = providerDefaults(request, tr, options.reviewConfiguration);
   // Keep the original wire records on this connection. Bound retention to one
   // revision per fixed settings page and one per kind of record editor.
   const sessionId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
@@ -381,6 +383,7 @@ export function adminOperations(request, root, options = {}) {
   /** @param {string} page */
   const slot = page => configurationPages.has(page) || page === 'trickplay' || page === 'repositories' || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
     : extension?.pages?.owns(page) ? 'extension'
+    : defaults.owns(page) ? 'defaults'
     : page === 'libraries' ? page : page.startsWith('library:') ? 'library'
     : page.startsWith('task:') ? 'task'
     : metadata.owns(page) ? 'metadata'
@@ -441,6 +444,7 @@ export function adminOperations(request, root, options = {}) {
     if (copy?.owns(page)) return copy.load(page);
     copy?.reset();
     if (metadata.owns(page)) return metadata.load(page);
+    if (defaults.owns(page)) return defaults.load(page);
     if (extension?.pages?.owns(page)) return extension.pages.load(page, tr, locale);
     if (systemPage(page)) return system.load(page);
     if (page === 'logs' || page.startsWith('log:')) return logs.load(page);
@@ -534,6 +538,8 @@ export function adminOperations(request, root, options = {}) {
       if (page === 'server') {
         const previews = previewLink(record, tr);
         if (previews) pages = [previews];
+        const providers = defaults.link(record);
+        if (providers) pages = [...pages ?? [], providers];
       }
       if (page === 'network' && options.inlineNetwork) {
         const document = record;
@@ -672,6 +678,7 @@ export function adminOperations(request, root, options = {}) {
   /** @param {string} page @param {Readonly<Record<string, unknown>>} baseline @param {Readonly<Record<string, unknown>>} changes @param {'form'} [presentation] */
   async function savePage(page, baseline, changes, presentation) {
     if (metadata.owns(page)) return metadata.save(page, baseline, changes);
+    if (defaults.owns(page)) return defaults.save(page, baseline, changes);
     const original = settingsRecord(baseline.record);
     const [type, id] = page.split(':');
     const resource = configurationPages.has(page) || page === 'trickplay' ? settingsPath(page)

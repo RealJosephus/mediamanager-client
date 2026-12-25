@@ -27,7 +27,7 @@ import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
 import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
 import { subtitleSample, verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
 import { verifyLyrics } from './lyrics.mjs';
-import { verifyAccountOperations, verifyBranding, verifyLibraryOptions, verifyLiveSources, verifyNetworkSettings, verifyServerLists, verifyTimelinePreviews } from './server-admin.mjs';
+import { verifyAccountOperations, verifyBranding, verifyLibraryOptions, verifyLiveSources, verifyNetworkSettings, verifyProviderDefaults, verifyServerLists, verifyTimelinePreviews } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 
@@ -361,6 +361,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
     await child.test('edit ordered server lists and restore the original settings', () =>
       verifyServerLists(account, async () => (await admin('System/Configuration')).json(),
         original => admin('System/Configuration', 'POST', original), kind));
+    if (kind === 'jellyfin') await child.test('change provider defaults and verify their effect on available library options', () =>
+      verifyProviderDefaults(account, async path => (await admin(path)).json(), original => admin('System/Configuration', 'POST', original)));
     if (kind === 'jellyfin') await child.test('configure timeline previews and verify the restored document', () =>
       verifyTimelinePreviews(account, async () => (await admin('System/Configuration')).json(),
         original => admin('System/Configuration', 'POST', original)));

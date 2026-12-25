@@ -314,6 +314,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       if (sharedPages().some(item => item.value === page) || page === 'live-sources' || page.startsWith('log:') || page.startsWith('activity:')
         || page === 'live-discover' || page.startsWith('live-lineup:') || page.startsWith('user:')
         || page.startsWith('user-copy:') || page.startsWith('user-template:')
+        || page === 'provider-defaults' || page.startsWith('provider-defaults:')
         || page.startsWith('task:') || page.startsWith('library:') || page.startsWith('metadata:')) {
         return publish(await shared.loadAdminState(page, undefined, clientLocale, formats), undefined, true);
       }

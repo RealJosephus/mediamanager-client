@@ -19,6 +19,11 @@ const typeNames = new Map([
   ['Book', 'Books'], ['AudioBook', 'Audiobooks'], ['Photo', 'Photos'], ['Video', 'Videos'], ['BoxSet', 'Collections'], ['Playlist', 'Playlists'],
 ]);
 
+/** @param {Translate} tr @param {string} type */
+export function providerTypeLabel(tr, type) {
+  return typeNames.has(type) ? tr(String(typeNames.get(type))) : type;
+}
+
 /** @param {Row[]} rows @param {(row: Row) => unknown} code */
 function choices(rows, code) {
   /** @type {Map<string, string>} */
@@ -135,7 +140,7 @@ export async function libraryChoices(request, tr, options, collection, root, pag
     if (typeof type !== 'string' || !type.trim()) throw Error('response');
     const value = root + ':type:' + encodeURIComponent(type);
     if (pages.some(option => option.value === value)) throw Error('response');
-    const label = tr('Providers and images for {type}', { type: typeNames.has(type) ? tr(String(typeNames.get(type))) : type });
+    const label = tr('Providers and images for {type}', { type: providerTypeLabel(tr, type) });
     const detail = typeEditor(tr, options, entry);
     if (!detail.fields.length) continue;
     if (page === value) return { title: label, detail };

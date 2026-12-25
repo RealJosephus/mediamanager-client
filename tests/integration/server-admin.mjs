@@ -48,6 +48,42 @@ export async function verifyLibraryOptions(owner, page, read, restore, kind = 'm
   assert.deepEqual(restored.PathInfos, original.LibraryOptions.PathInfos);
 }
 
+export async function verifyProviderDefaults(owner, read, restore) {
+  const path = 'System/Configuration', choices = 'Libraries/AvailableOptions?LibraryContentType=movies&IsNewLibrary=false';
+  const original = await read(path);
+  const movie = document => document.MetadataOptions.find(item => item.ItemType === 'Movie');
+  const options = async () => (await read(choices)).TypeOptions.find(item => item.Type === 'Movie');
+  const before = await options();
+  const group = before.MetadataFetchers.length ? 'MetadataFetchers' : 'ImageFetchers';
+  const provider = before[group][0];
+  assert.ok(provider);
+  const disabled = 'Disabled' + group;
+  const order = group === 'MetadataFetchers' ? 'MetadataFetcherOrder' : 'ImageFetcherOrder';
+  const general = await owner.loadAdminState('server');
+  assert.ok(!general.editableFields.includes('MetadataOptions'));
+  const index = await owner.loadAdminState(general.pages.find(page => page.value === 'provider-defaults').value);
+  assert.ok(validateUiSchema(index.schema).valid);
+  const detail = await owner.loadAdminState(index.pages.find(page => page.value.endsWith(':Movie')).value);
+  assert.ok(validateUiSchema(detail.schema).valid);
+  assert.deepEqual(detail.values[disabled], movie(original)[disabled]);
+  const name = provider.Name;
+  const blocked = detail.values[disabled].filter(entry => entry.toLowerCase() !== name.toLowerCase());
+  if (provider.DefaultEnabled) blocked.push(name);
+  try {
+    const saved = await owner.saveAdminState({ [disabled]: blocked, [order]: [{ name }] }, detail.baselineSnapshot);
+    assert.deepEqual(saved.values[disabled], blocked);
+    assert.deepEqual(saved.values[order], [{ name }]);
+    const updated = await read(path);
+    assert.deepEqual(movie(updated), { ...movie(original), [disabled]: blocked, [order]: [name] });
+    const others = document => document.MetadataOptions.filter(item => item.ItemType !== 'Movie');
+    assert.deepEqual(others(updated), others(original));
+    assert.deepEqual(updated.PluginRepositories, original.PluginRepositories);
+    assert.equal((await options())[group].find(item => item.Name === name).DefaultEnabled, !provider.DefaultEnabled);
+  } finally { await restore(original); }
+  assert.deepEqual((await read(path)).MetadataOptions, original.MetadataOptions);
+  assert.equal((await options())[group].find(item => item.Name === name).DefaultEnabled, provider.DefaultEnabled);
+}
+
 export async function verifyServerLists(owner, read, restore, kind = 'mediamanager') {
   const original = await read();
   const view = await owner.loadAdminState('server');

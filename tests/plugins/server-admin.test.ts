@@ -1497,6 +1497,82 @@ test('network passwords and plugin API keys stay write-only and reject conflicti
   }
 });
 
+test('server provider defaults check live choices per media type without rewriting library policies or sibling rules', async () => {
+  for (const conditional of [true, false]) {
+    let writes = 0, missing = false;
+    const tag = '"' + '9'.repeat(64) + '"';
+    const defaults = (ItemType: string) => ({ ItemType, MetadataFetcherOrder: ['Offline', 'One'],
+      DisabledMetadataFetchers: ['Two', 'Offline'], LocalMetadataReaderOrder: ['Reader'], DisabledMetadataSavers: [],
+      DisabledImageFetchers: [] as string[], ImageFetcherOrder: [] as string[], Secret: 'private-' + ItemType });
+    let config = { ServerName: 'Home', MetadataOptions: [defaults('Movie'), defaults('Series')] };
+    const request = async (path: string, init?: RequestInit) => {
+      if (path === 'Libraries/AvailableOptions?LibraryContentType=movies&IsNewLibrary=false') return Response.json({
+        TypeOptions: [{ Type: 'Movie', MetadataFetchers: [{ Name: 'One' }, ...missing ? [] : [{ Name: 'Two' }]],
+          ImageFetchers: [{ Name: 'Covers' }] }], MetadataReaders: [{ Name: 'Reader' }, { Name: 'Other' }],
+        MetadataSavers: [{ Name: 'Nfo' }],
+      });
+      assert.equal(path, 'System/Configuration');
+      if (init?.method !== 'POST') return Response.json(config, { headers: { ETag: tag } });
+      assert.equal(new Headers(init.headers).get('if-match'), conditional ? tag : null);
+      config = JSON.parse(String(init.body));
+      writes++;
+      return new Response(null, { status: 204 });
+    };
+    const editor = adminOperations(request, address, conditional ? { reviewConfiguration: configurationEditor(request) } : {});
+    const start = await editor.loadAdminState('server');
+    assert.ok(!start.editableFields!.includes('MetadataOptions'));
+    assert.doesNotMatch(JSON.stringify(start), /private-/);
+    await assert.rejects(editor.saveAdminState({ MetadataOptions: '[]' }, start.baselineSnapshot), /forbidden/);
+    const page = start.pages!.find(page => page.value === 'provider-defaults')!.value;
+    const index = await editor.loadAdminState(page);
+    assert.ok(validateUiSchema(index.schema).valid);
+    const rows = [{ row: 't.0', type: 'Movie' }, { row: 't.1', type: 'Series' }];
+    assert.deepEqual(index.values.types, rows);
+    for (const item of [{ row: '', type: 'Series' }, { row: '', type: 'Unspecified' }, { row: 't.9', type: 'Book' }]) {
+      await assert.rejects(editor.saveAdminState({ types: [...rows, item] }, index.baselineSnapshot), /invalid-setting/);
+    }
+    const detail = await editor.loadAdminState(index.pages![0]!.value);
+    assert.ok(validateUiSchema(detail.schema).valid);
+    assert.doesNotMatch(JSON.stringify(detail), /private-/);
+    assert.deepEqual(detail.values.DisabledMetadataFetchers, ['Two', 'Offline']);
+    const priority = detail.schema.sections[0]!.fields.find(field => field.id === 'MetadataFetcherOrder');
+    assert.equal(priority?.columns?.[0]?.options?.find(item => item.value === 'Offline')?.label, 'Offline (unavailable)');
+    const save = (changes: Record<string, unknown>) => editor.saveAdminState(changes, detail.baselineSnapshot);
+    await assert.rejects(save({ DisabledImageFetchers: ['One'] }), /invalid-setting/);
+    await assert.rejects(save({ MetadataFetcherOrder: [{ name: 'Two' }, { name: 'Two' }] }), /invalid-setting/);
+    await assert.rejects(save({ LocalMetadataReaderOrder: [{ name: 'Injected' }] }), /invalid-setting/);
+    await assert.rejects(save({ ItemType: 'Series' }), /forbidden/);
+    config.MetadataOptions[0]!.DisabledMetadataFetchers = [];
+    await assert.rejects(save({ DisabledMetadataFetchers: ['Offline'] }), /configuration-changed/);
+    config.MetadataOptions[0]!.DisabledMetadataFetchers = ['Two', 'Offline'];
+    missing = true;
+    await assert.rejects(save({ DisabledMetadataFetchers: ['Offline'] }), /configuration-changed/);
+    missing = false;
+    assert.equal(writes, 0);
+    config.ServerName = 'Outside change';
+    config.MetadataOptions[1]!.MetadataFetcherOrder = ['Other'];
+    config.MetadataOptions[0]!.ImageFetcherOrder = ['Covers'];
+    const updated = await save({ DisabledMetadataFetchers: ['Offline'], MetadataFetcherOrder: [{ name: 'Two' }, { name: 'Offline' }],
+      DisabledMetadataSavers: ['Nfo'], LocalMetadataReaderOrder: [{ name: 'Other' }, { name: 'Reader' }] });
+    assert.deepEqual(updated.values.DisabledMetadataFetchers, ['Offline']);
+    assert.deepEqual(config.MetadataOptions[0], { ...defaults('Movie'), DisabledMetadataFetchers: ['Offline'],
+      MetadataFetcherOrder: ['Two', 'Offline'], ImageFetcherOrder: ['Covers'], DisabledMetadataSavers: ['Nfo'],
+      LocalMetadataReaderOrder: ['Other', 'Reader'] });
+    assert.deepEqual(config.MetadataOptions[1], { ...defaults('Series'), MetadataFetcherOrder: ['Other'] });
+    assert.equal(config.ServerName, 'Outside change');
+    await assert.rejects(save({ DisabledMetadataSavers: [] }), /configuration-changed/);
+    const again = await editor.loadAdminState(page);
+    const added = await editor.saveAdminState({ types: [rows[1], { row: '', type: 'Book' }, rows[0]] }, again.baselineSnapshot);
+    assert.equal(added.pages![1]!.value, page + ':Book');
+    assert.deepEqual(config.MetadataOptions[1], { ItemType: 'Book', DisabledMetadataSavers: [], LocalMetadataReaderOrder: [],
+      DisabledMetadataFetchers: [], MetadataFetcherOrder: [], DisabledImageFetchers: [], ImageFetcherOrder: [] });
+    assert.equal(config.MetadataOptions[2]!.Secret, 'private-Movie');
+    config.MetadataOptions[1]!.ImageFetcherOrder = ['Concurrent'];
+    await assert.rejects(editor.saveAdminState({ types: [] }, added.baselineSnapshot), /configuration-changed/);
+    assert.equal(writes, 2);
+  }
+});
+
 test('ordered server rules preserve unknown row data privately and bind changes to a reviewed list', async () => {
   let config = { ServerName: 'Current', SortRemoveWords: ['the', 'a'], SortReplaceCharacters: ['.'], SortRemoveCharacters: ['-'],
     CodecsUsed: ['hevc'], CorsHosts: ['*'], CastReceiverApplications: [{ Name: 'Kitchen', Id: 'aa', AppToken: 'private-cast' }],
