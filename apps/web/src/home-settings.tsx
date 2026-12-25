@@ -1,7 +1,7 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import type { AccountHome, LibraryHome } from '@mediamanager/app-state/home';
 import { deviceDisplayOptions, segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
-  useHomeDraft, useHomeEditor, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
+  useHomeDraft, useHomeEditor, useLanguageMenus, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor } from '@mediamanager/plugin-sdk';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -171,7 +171,7 @@ function EditorPanel({ editor, panel, controller, account, children }: {
           onChange={value => changeGroup(group.id, value)} />)}
       </fieldset>}
     </> : panel === 'display' ?
-      <DisplaySettings values={values} change={display} />
+      <DisplaySettings values={values} languages={editor.trackLanguages} change={display} />
     : <>
       {editor.readOnly && <p role="status">{t('catalog:readonly')}</p>}
       <fieldset disabled={editor.readOnly || !!block}>
@@ -243,15 +243,22 @@ function BlockSettings({ editor, block, change, cancel, submit }: { editor: Sour
   </div>;
 }
 
-export function DisplaySettings({ values, change }: { values: SourceDisplaySettings; change(value: Partial<SourceDisplaySettings>): void }) {
+export function DisplaySettings({ values, change, languages }: { values: SourceDisplaySettings; languages?: SourceHomeEditor['trackLanguages'];
+  change(value: Partial<SourceDisplaySettings>): void }) {
   const t = useMessages();
+  const menus = useLanguageMenus(languages, t('contracts:choice_AnyLanguage'));
   return <>
     <section className="mm-settings-card">
       <h3>{t('home:profile')}</h3>
       {displayToggles.map(name => typeof values[name] === 'boolean' &&
         <SettingSwitch key={name} label={t(`catalog:${name}` as const)} checked={!!values[name]} onChange={value => change({ [name]: value })} />)}
-      {(['audioLanguage', 'subtitleLanguage'] as const).map(name => values[name] !== undefined && <label key={name}>{t(`catalog:${name}` as const)}
-        <input value={values[name]} onChange={event => change({ [name]: event.target.value })} /></label>)}
+      {(['audioLanguage', 'subtitleLanguage'] as const).map(name => {
+        const menu = menus[name], value = values[name], label = t(`catalog:${name}` as const);
+        if (value === undefined) return null;
+        return menu ? <ChoiceMenu<string> key={name} label={label} value={value} choices={menu.choices}
+          searchKeywords={row => menu.keywords.get(row.value) ?? ''} onChange={code => change({ [name]: code })} />
+          : <label key={name}>{label}<input value={value} onChange={event => change({ [name]: event.target.value })} /></label>;
+      })}
       {durationFields.map(name => values[name] !== undefined &&
         <ChoiceMenu<number> key={name} label={t(`catalog:${name}` as const)} value={values[name]}
           choices={durationOptions(name, values[name]!).map(value => ({ value, label: String(value) }))} onChange={value => change({ [name]: value })} />)}

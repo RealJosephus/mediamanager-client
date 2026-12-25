@@ -267,6 +267,7 @@ const server = createServer(async (req, res) => {
   }
   if (path === 'UserViews') return list([{ Id: 'f'.repeat(32), Name: 'Cinema', CollectionType: 'movies' }]);
   if (path === 'Users/' + userId + '/GroupingOptions') return json(200, [{ Id: 'f'.repeat(32), Name: 'Cinema' }]);
+  if (path === 'Localization/Cultures') return json(200, [{ ThreeLetterISOLanguageName: 'eng', DisplayName: 'English' }]);
   if (path === 'DisplayPreferences/usersettings') return json(200, { CustomPrefs: Object.fromEntries(
     Array.from({ length: 10 }, (_, i) => ['homesection' + i, ['resume', 'smalllibrarytiles'][i] ?? 'none'])) });
   if (path === 'Users/' + userId + '/Items/Resume') {

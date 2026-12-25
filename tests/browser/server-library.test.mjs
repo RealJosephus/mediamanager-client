@@ -14,6 +14,12 @@ import { presentationGraphics } from '../subtitles/bitmap-fixture.mjs';
 import { parseMatroskaCues, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
 import { attachController, chooseTrack, outputTone, openPanel, closePanel, toggleStats, videoBack } from './playback-controls.mjs';
 
+const playbackCultures = [
+  { DisplayName: 'English', TwoLetterISOLanguageName: 'en', ThreeLetterISOLanguageName: 'eng' },
+  { DisplayName: 'French', TwoLetterISOLanguageName: 'fr', ThreeLetterISOLanguageName: 'fra', ThreeLetterISOLanguageNames: ['fra', 'fre'] },
+  { DisplayName: 'German', TwoLetterISOLanguageName: 'de', ThreeLetterISOLanguageName: 'deu' },
+];
+
 async function listen(t, server) {
   // These fixtures serve HTTP only. Keep WebSocket handshakes out of the HTTP request assertions.
   server.on('upgrade', (_request, socket) => socket.destroy());
@@ -1292,6 +1298,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
       case '/Users/' + viewerId: return json(200, createdViewers[0]);
       case '/Channels': return json(200, { Items: [] });
       case '/Devices': return json(200, { Items: [{ Id: 'private-device-key', Name: 'Lounge', AppName: 'Media viewer' }] });
+      case '/Localization/Cultures': return json(200, playbackCultures);
       case '/Library/SelectableMediaFolders': return json(200, [{ Id: 'e'.repeat(32), Name: 'Western movies' }]);
       case '/Users/' + accountId + '/Images/Primary': {
         assert.equal(req.headers['if-match'], profilePicture ? '"account-photo"' : '"account"');
@@ -3824,6 +3831,7 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
       return json({ Id: user, Configuration: configuration, Policy });
     }
     if (!emby && path === '/Users/' + user + '/GroupingOptions') return json(groups);
+    if (path === '/Localization/Cultures') return json(playbackCultures);
     if (editor?.shelf && path === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Book') {
       const offset = Number(url.searchParams.get('StartIndex'));
       editor.shelf.push([url.searchParams.get('SearchTerm'), offset]);
@@ -4582,31 +4590,56 @@ test('search opens credits across libraries and returns to the selected work and
   await movie.waitFor();
 });
 
-test('home settings keep the focused language and both actions above the keyboard', async t => {
+function audioPreference(dialog) {
+  const control = dialog.getByRole('button', { name: /^Preferred audio language/ });
+  return {
+    control,
+    async select(label) {
+      await control.click();
+      await dialog.page().getByRole('option', { name: label, exact: true }).click();
+      assert.equal((await control.innerText()).trim(), label);
+    },
+  };
+}
+
+test('home settings keep language search and its result above the keyboard and restore focus to the selected language', async t => {
   const { page, button } = await openSearchCatalog(t);
   await button('Customize home').click();
   const dialog = page.locator('.home-settings');
   await dialog.getByRole('button', { name: 'Display and playback' }).click();
-  const language = dialog.getByLabel('Audio language code');
-  await language.fill('en');
+  const { control } = audioPreference(dialog);
+  await control.click();
+  const menu = page.getByRole('dialog', { name: 'Preferred audio language', exact: true });
+  const language = menu.getByRole('searchbox');
+  await language.fill('fre');
+  await menu.getByRole('option', { name: 'French' }).waitFor();
   const save = dialog.getByRole('button', { name: 'Save', exact: true });
-  assert.ok(await save.isEnabled());
   for (const [width, height] of [[568, 320], [274, 168], [354, 780]]) {
     await page.setViewportSize({ width, height });
     const inset = height === 320 ? 152 : 0;
     await keyboardInset(page, inset);
     await page.waitForFunction(limit => {
-      const dialog = document.querySelector('.home-settings');
+      const dialog = document.querySelector('.choice-panel[open][data-searchable]');
       const field = dialog.querySelector('input');
       return field === document.activeElement && dialog.scrollHeight <= dialog.clientHeight + 1 &&
         dialog.scrollWidth <= dialog.clientWidth + 1 &&
-        [field, dialog.querySelector('.navigate'), dialog.querySelector('footer button')].every(node => {
+        [field, dialog.querySelector('[role=option]')].every(node => {
           const box = node.getBoundingClientRect();
           return box.top >= 0 && box.bottom <= limit && [box.top + 2, box.bottom - 2].every(y =>
             node.contains(document.elementFromPoint(box.x + box.width / 2, y)));
         });
     }, height - inset);
-    assert.equal(await language.inputValue(), 'en');
+    assert.equal(await language.inputValue(), 'fre');
+  }
+  await language.press('Enter');
+  await control.and(page.locator(':focus')).waitFor();
+  assert.equal((await control.innerText()).trim(), 'French');
+  assert.ok(await save.isEnabled());
+  for (const selector of ['.navigate', 'footer button']) {
+    assert.ok(await dialog.locator(selector).evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }));
   }
 });
 
@@ -4632,11 +4665,11 @@ test('home settings only warn when leaving real changes behind', async t => {
   await exclude.click();
   assert.ok(await save.isDisabled());
   await dialog.getByRole('button', { name: 'Display and playback' }).click();
-  const language = dialog.getByLabel('Audio language code');
+  const language = audioPreference(dialog);
   const autoplay = dialog.locator('.home-editor .setting-switch').first();
-  await language.fill('de');
+  await language.select('German');
   await autoplay.click();
-  await language.fill('');
+  await language.select('Any language');
   assert.ok(await save.isEnabled());
   await page.keyboard.press('Escape');
   await page.getByRole('alertdialog').getByRole('button', { name: 'Continue editing' }).click();
@@ -4728,9 +4761,9 @@ test('home settings reveal conflicts without overwriting newer preferences', asy
   const dialog = page.locator('.home-settings');
   const display = dialog.getByRole('button', { name: 'Display and playback' });
   await display.click();
-  const language = dialog.getByLabel('Audio language code');
-  await language.fill('en');
-  changeConfiguration({ AudioLanguagePreference: 'fr' });
+  const language = audioPreference(dialog);
+  await language.select('English');
+  changeConfiguration({ AudioLanguagePreference: 'fra' });
   await page.setViewportSize({ width: 274, height: 168 });
   await dialog.locator('footer button').press('Enter');
   const alert = dialog.getByRole('alert');
@@ -4743,11 +4776,11 @@ test('home settings reveal conflicts without overwriting newer preferences', asy
   }));
   await page.keyboard.press('Enter');
   await page.getByRole('alertdialog').getByRole('button', { name: 'Continue editing' }).click();
-  assert.equal(await language.inputValue(), 'en');
+  assert.equal((await language.control.innerText()).trim(), 'English');
   await refresh.press('Enter');
   await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click();
   await display.and(page.locator(':focus')).waitFor();
-  assert.equal(await language.inputValue(), 'fr');
+  assert.equal((await language.control.innerText()).trim(), 'French');
   assert.equal(await alert.count(), 0);
   assert.equal(writes.length, 0);
 });
@@ -4763,8 +4796,8 @@ test('home settings retry failed saves in place and preserve the reading positio
   const dialog = page.locator('.home-settings');
   const display = dialog.getByRole('button', { name: 'Display and playback' });
   await display.click();
-  const language = dialog.getByLabel('Audio language code');
-  await language.fill('de');
+  const language = audioPreference(dialog);
+  await language.select('German');
   const body = dialog.locator('.home-settings-body');
   const position = await body.evaluate(node => { node.scrollTop = node.scrollHeight; return node.scrollTop; });
   assert.ok(position > 0);
@@ -4776,7 +4809,7 @@ test('home settings retry failed saves in place and preserve the reading positio
   } finally { first.resolve(503); }
   const retry = dialog.getByRole('button', { name: 'Retry' });
   await retry.and(page.locator(':focus')).waitFor();
-  assert.equal(await language.inputValue(), 'de');
+  assert.equal((await language.control.innerText()).trim(), 'German');
   assert.equal(await body.evaluate(node => node.scrollTop), position);
   assert.equal(await retry.getAttribute('aria-describedby'), await dialog.getByRole('alert').getAttribute('id'));
   for (const [width, height] of [[274, 168], [354, 566]]) {
@@ -4795,16 +4828,17 @@ test('home settings retry failed saves in place and preserve the reading positio
   const saved = dialog.locator('footer').getByText('Saved', { exact: true });
   await saved.waitFor();
   await display.and(page.locator(':focus')).waitFor();
-  assert.equal(await language.inputValue(), 'de');
+  assert.equal((await language.control.innerText()).trim(), 'German');
   assert.equal(await body.evaluate(node => node.scrollTop), beforeRetry);
   assert.equal(await save.count(), 0);
   assert.equal(await dialog.getByRole('alert').count(), 0);
   assert.equal(writes.length, 2);
   assert.deepEqual(writes[1], writes[0]);
-  await language.fill('en');
+  assert.equal(writes[1].AudioLanguagePreference, 'deu');
+  await language.select('English');
   assert.equal(await saved.count(), 0);
   assert.ok(await save.isEnabled());
-  await language.fill('de');
+  await language.select('German');
   assert.ok(await save.isDisabled());
   await page.keyboard.press('Escape');
   await button('Customize home').and(page.locator(':focus')).waitFor();
@@ -6561,6 +6595,7 @@ test('restores a filtered home, browses the selected library and renews an expir
     if (path === '/Items/' + '8'.repeat(32) + '/Ancestors') return json(200, [{ Id: '5'.repeat(32) }, { Id: hidden }]);
     if (path === '/Items/' + movie + '/Ancestors') return json(200, [{ Id: library }]);
     if (path === '/UserViews') return json(200, { Items: views });
+    if (path === '/Localization/Cultures') return json(200, playbackCultures);
     if (path === '/Users/' + user + '/GroupingOptions') return json(200,
       views.filter(view => view.CollectionType === 'movies' || view.CollectionType === 'tvshows'));
     if (path === '/DisplayPreferences/usersettings') {

@@ -53,9 +53,14 @@ const controls: FieldControls = {
     : <div className="schema-section">{children}</div>,
   Button: ({ label, press, disabled, preferred }) => <button type="button" className="secondary" autoFocus={preferred} disabled={disabled} onClick={press}>{label}</button>,
   Switch: ({ label, checked, press, disabled, description }) => <SettingSwitch label={label} description={description} checked={checked} disabled={disabled} onChange={press} />,
-  Choices: ({ label, choices, selected, multiple, disabled, choose }) => multiple
-    ? <MultiChoiceMenu label={label} choices={choices} value={selected} disabled={disabled} onChange={choose} />
-    : <ChoiceMenu label={label} choices={choices} value={selected[0]} disabled={disabled} onChange={choose} />,
+  Choices: ({ label, choices, selected, multiple, disabled, choose }) => {
+    const searchable = choices.length >= 10 || choices.some(option => option.keywords);
+    const keywords = new Map(choices.map(row => [row.value, row.keywords]));
+    const searchKeywords = searchable ? (row: { value: string }) => keywords.get(row.value) ?? '' : undefined;
+    return multiple
+      ? <MultiChoiceMenu<string> label={label} choices={choices} value={selected} disabled={disabled} searchKeywords={searchKeywords} onChange={choose} />
+      : <ChoiceMenu<string> label={label} choices={choices} value={selected[0]} disabled={disabled} searchKeywords={searchKeywords} onChange={choose} />;
+  },
   Notice: ({ label, text, error }) => label
     ? <div className="schema-status-card" role="status"><strong>{label}</strong><span className="admin-note">{text}</span></div>
     : <span role={error ? 'alert' : 'status'}>{text}</span>,

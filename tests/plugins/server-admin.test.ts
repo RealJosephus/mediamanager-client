@@ -1155,6 +1155,7 @@ test('account actions keep the current preferences, protect the active admin and
   const writes: unknown[] = [];
   const session = adminOperations(async (path, init) => {
     if (path === 'Users') return Response.json([{ Id: owner, Name: 'Owner' }, reader]);
+    if (path === 'Localization/Cultures') return Response.json([{ DisplayName: 'English', ThreeLetterISOLanguageName: 'eng' }]);
     if (path === 'Auth/Providers') return Response.json([{ Name: 'Default', Id: 'native' }]);
     if (path === 'Auth/PasswordResetProviders') return Response.json([{ Name: 'Default', Id: 'default' }]);
     assert.equal(path, 'Users/' + id);
@@ -1190,6 +1191,9 @@ test('account settings keep private fields in the source and resolve prefixed se
     Configuration: { AudioLanguagePreference: 'eng', ServiceToken: 'original-credential' } };
   const session = adminOperations(async (path, init) => {
     if (path === 'Users/' + id) return Response.json(record);
+    if (path === 'Localization/Cultures') return Response.json([
+      { DisplayName: 'English', ThreeLetterISOLanguageName: 'eng' }, { DisplayName: 'Italian', ThreeLetterISOLanguageName: 'ita' },
+    ]);
     assert.equal(path, 'Users/' + id + '/Configuration');
     assert.equal(init?.method, 'POST');
     record.Configuration = JSON.parse(String(init.body));
@@ -1201,6 +1205,11 @@ test('account settings keep private fields in the source and resolve prefixed se
   assert.doesNotMatch(JSON.stringify(form), /internal-only|original-credential/);
   assert.equal(form.values[key], '');
   const save = (changes: Record<string, unknown>) => session.saveAdminState(changes, form.baselineSnapshot);
+  const preferences = form.schema.sections.flatMap(section => section.fields);
+  assert.equal(preferences.find(field => field.id === 'preferences.AudioLanguagePreference')?.kind, 'select');
+  assert.equal(preferences.find(field => field.id === 'preferences.SubtitleLanguagePreference')?.kind, 'select');
+  assert.equal(form.values['preferences.SubtitleLanguagePreference'], '');
+  await assert.rejects(save({ 'preferences.AudioLanguagePreference': 'it' }), /invalid-setting/);
   await assert.rejects(save({ [key]: '' }), /invalid-setting/);
   await assert.rejects(save({ [clear]: true, [key]: 'ambiguous' }), /invalid-setting/);
   const next = await save({ 'preferences.AudioLanguagePreference': 'ita' });

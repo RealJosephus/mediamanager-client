@@ -15,6 +15,7 @@ const defaults = [{ Id: b, Name: 'B', CollectionType: 'movies' }, { Id: a, Name:
 
 async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof emby, initial: {
   views?: Row[]; groups?: Row[]; prefs?: Row; config?: Row; policy?: Row; version?: string; sections?: Row[];
+  languages?: Row[];
   configurationWrite?(headers: Headers): Response | void;
   collectionWrite?(): Promise<Response>;
   membershipWrite?(method: string, query: URLSearchParams): void;
@@ -56,6 +57,9 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
         if (path === 'Users/' + user) return Response.json({ Id: user, Configuration: config, Policy: initial.policy },
           { headers: { ETag: '"account-12"' } });
         if (path === 'Users/' + user + '/GroupingOptions') return Response.json(initial.groups ?? defaults.slice(0, 2));
+        if (path === 'Localization/Cultures') return Response.json(initial.languages ?? [
+          { DisplayName: 'English', ThreeLetterISOLanguageName: 'eng', TwoLetterISOLanguageName: 'en' },
+        ]);
         if (path === 'System/Info/Public') return Response.json({ Version: initial.version ?? (connect === emby ? '4.9.5.0' : '10.11.0') });
         if (path === 'UserViews' || path === 'Users/' + user + '/Views') return Response.json({ Items: views });
         if (path === 'DisplayPreferences/usersettings') return Response.json({ Id: 'display', CustomPrefs: prefs, Client: 'emby' });
@@ -67,6 +71,38 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
       } });
   return { session, calls, prefs, config };
 }
+
+test('playback language menus use the native codes and keep legacy selections scoped to their original field', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const french = { DisplayName: 'French', ThreeLetterISOLanguageName: 'fra', TwoLetterISOLanguageName: 'fr',
+      ThreeLetterISOLanguageNames: ['fra', 'fre'] };
+    const english = { DisplayName: 'English', ThreeLetterISOLanguageName: 'eng', TwoLetterISOLanguageName: 'en' };
+    const languages = [english, french, { ...french, DisplayName: 'French (France)' }];
+    const eng = connect === emby ? 'en' : 'eng', fra = connect === emby ? 'fr' : 'fra';
+    const legacy = connect === emby ? 'eng' : 'en';
+    const { session, config, calls } = await fixture(connect, { languages,
+      config: { AudioLanguagePreference: legacy, SubtitleLanguagePreference: 'old', OtherSetting: true } });
+    const { revision } = await session.presentation!({ television: false });
+    assert.ok(!calls.some(row => row.path === 'Localization/Cultures'));
+    const { trackLanguages } = await session.homeEditor!(revision);
+    assert.deepEqual(trackLanguages?.audioLanguage?.map(row => row.value), [eng, fra, legacy]);
+    assert.deepEqual(trackLanguages?.subtitleLanguage?.map(row => row.value), [eng, fra, 'old']);
+    assert.match(trackLanguages?.audioLanguage?.[1]?.keywords ?? '', /fre/);
+    const set = (value: string) => session.updatePresentation!(revision, { settings: { audioLanguage: value, subtitleLanguage: eng } });
+    await assert.rejects(set('old'), /request/);
+    french.DisplayName = 'Changed';
+    await assert.rejects(set(fra), /configuration-changed/);
+    assert.equal(config.AudioLanguagePreference, legacy);
+    french.DisplayName = 'French';
+    const next = await set(fra);
+    assert.equal(config.AudioLanguagePreference, fra);
+    assert.equal(config.SubtitleLanguagePreference, eng);
+    assert.equal(config.OtherSetting, true);
+    await session.updatePresentation!(next.revision, { settings: { audioLanguage: '', subtitleLanguage: '' } });
+    assert.equal(config.AudioLanguagePreference, '');
+    assert.equal(config.SubtitleLanguagePreference, '');
+  }
+});
 
 test('home settings can split merged views using the original libraries without losing inaccessible selections', async () => {
   for (const connect of [mediaManager, jellyfin]) {

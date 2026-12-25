@@ -1,4 +1,4 @@
-import type { SourceCatalogEntry, SourceChapter, SourceMediaSegment } from './index.ts';
+import type { SourceCatalogEntry, SourceChapter, SourceMediaSegment, UiSchemaOption } from './index.ts';
 
 export type SourceCardKind = 'movie' | 'series' | 'episode' | 'season' | 'video' | 'trailer' | 'collection' | 'playlist'
   | 'artist' | 'album' | 'track' | 'audiobook' | 'book' | 'photo' | 'photo-album' | 'folder' | 'library' | 'channel' | 'program'
@@ -127,6 +127,8 @@ export interface SourceHomeEditor {
   views: readonly SourceLibraryView[];
   /** Original libraries remain selectable even when several share a single visible view. */
   groupingOptions?: readonly { id: string; name: string; grouped: boolean }[];
+  /** Available playback preferences by field. An empty selection means any language. */
+  trackLanguages?: Partial<Record<'audioLanguage' | 'subtitleLanguage', readonly UiSchemaOption[]>>;
   readOnly: boolean;
   resetsWhenEmpty: boolean;
 }

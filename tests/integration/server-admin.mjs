@@ -589,6 +589,34 @@ export async function verifyAccountOperations(session, address, connect, kind) {
     finally { await user.signOut(); }
   }
   await checkLogin(name, initialPassword ? password : '');
+  const preferences = await view(added.value);
+  const audio = 'preferences.AudioLanguagePreference', subtitle = 'preferences.SubtitleLanguagePreference';
+  const english = kind === 'emby' ? 'en' : 'eng', japanese = kind === 'emby' ? 'ja' : 'jpn';
+  for (const [key, code] of [[audio, english], [subtitle, japanese]]) {
+    const option = preferences.schema.sections.flatMap(row => row.fields).find(row => row.id === key);
+    assert.equal(option?.kind, 'select', kind + ' must offer track language choices for ' + key);
+    assert.ok(option.options.some(row => row.value === code));
+  }
+  const assigned = await session.saveAdminState({ [audio]: english, [subtitle]: japanese }, preferences.baselineSnapshot);
+  assert.equal(assigned.values[audio], english);
+  assert.equal(assigned.values[subtitle], japanese);
+  const listener = await signIn(name, initialPassword ? password : '');
+  try {
+    const model = await listener.presentation({ television: false });
+    assert.equal(model.settings.audioLanguage, english);
+    assert.equal(model.settings.subtitleLanguage, japanese);
+    const editor = await listener.homeEditor(model.revision);
+    assert.ok(editor.trackLanguages.audioLanguage.some(row => row.value === japanese));
+    const changed = await listener.updatePresentation(model.revision, { settings: { audioLanguage: japanese, subtitleLanguage: english } });
+    assert.equal(changed.settings.audioLanguage, japanese);
+    assert.equal(changed.settings.subtitleLanguage, english);
+  } finally { await listener.signOut(); }
+  const reread = await view(added.value);
+  assert.equal(reread.values[audio], japanese);
+  assert.equal(reread.values[subtitle], english);
+  const any = await session.saveAdminState({ [audio]: '', [subtitle]: '' }, reread.baselineSnapshot);
+  assert.equal(any.values[audio], '');
+  assert.equal(any.values[subtitle], '');
   const policy = await view(added.value);
   const schedule = 'policy.AccessSchedules', tags = 'policy.BlockedTags', unrated = 'policy.BlockUnratedItems';
   const lyric = 'policy.EnableLyricManagement';

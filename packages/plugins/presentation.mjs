@@ -3,6 +3,7 @@ import { checkedId, included, key, libraryView, mediaCard, record, validId } fro
 import { fetchSection, fixedBlocks, homeChoices, homePlan, serverBlock, storedType } from './home-layout.mjs';
 import { actionChanges, readActions, saveActions } from './segment-preferences.mjs';
 import { changes, completeSlots, readSettings } from './presentation-settings.mjs';
+import { trackLanguages } from './media-browser-locales.mjs';
 import { searchable, searchItems } from './search-query.mjs';
 import { collectionCandidate, managesCollections, playlistMethods } from './playlists.mjs';
 import { fetchLibrary } from './library-query.mjs';
@@ -54,7 +55,8 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   let generation = 0;
   /** @type {Awaited<ReturnType<typeof load>> | undefined} */
   let active;
-  /** @type {{revision: string; sources: Row[]; views: View[]; groups?: Awaited<ReturnType<typeof getGroups>>; blocks: Row[]; readOnly: boolean} | undefined} */
+  /** @type {{revision: string; sources: Row[]; views: View[]; groups?: Awaited<ReturnType<typeof getGroups>>;
+   * languages: Map<string, string>; blocks: Row[]; readOnly: boolean} | undefined} */
   let editor;
   /** @param {string} path */
   const get = async path => (await request(path)).json();
@@ -213,8 +215,8 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   /** @type {Contract['homeEditor']} */
   const homeEditor = async revision => {
     const state = check(revision);
-    const [sources, raw, groups] = await Promise.all([getViews(true), state.server ? get(homePath + '?isEditMode=true').then(list) : [],
-      variant ? undefined : getGroups()]);
+    const [sources, raw, groups, cultures] = await Promise.all([getViews(true), state.server ? get(homePath + '?isEditMode=true').then(list) : [],
+      variant ? undefined : getGroups(), get('Localization/Cultures')]);
     const views = mapViews(sources, state.config, state.prefs, true, state.policy.IsAdministrator === true);
     const fixed = fixedBlocks(state.prefs, variant);
     const unsafe = raw.some(row => !validId(row.Id)) || new Set(raw.map(row => row.Id)).size !== raw.length;
@@ -222,8 +224,11 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       : fixed.rows.map(({ id, value, defaultValue }) => ({ id, value, defaultValue }));
     const readOnly = state.server ? unsafe : fixed.unsafe;
     check(revision);
-    editor = { revision, sources, views, groups, blocks: raw, readOnly };
+    const languages = trackLanguages(cultures, variant);
+    editor = { revision, sources, views, groups, blocks: raw, readOnly, languages: languages.labels };
     return { revision, views, blocks, readOnly, resetsWhenEmpty: state.server, choices: homeChoices(variant, state.server),
+      trackLanguages: { audioLanguage: languages.choices(state.settings.audioLanguage),
+        subtitleLanguage: languages.choices(state.settings.subtitleLanguage) },
       groupingOptions: groups?.map(row => ({ id: row.Id, name: row.Name, grouped: included(row, state.config.GroupedFolders) })) };
   };
 
@@ -293,6 +298,18 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const { account, display } = changes({ config: state.config, variant, settings: state.settings, patch: { ...patch, settings },
       sources: editor?.sources ?? state.sources, views: editor?.views ?? state.views });
     Object.assign(account, modes);
+    const languages = [account.AudioLanguagePreference, account.SubtitleLanguagePreference].filter(Boolean);
+    if (languages.length) {
+      const current = editor;
+      if (current?.revision !== revision) throw new Error('configuration-changed');
+      const latest = trackLanguages(await get('Localization/Cultures'), variant);
+      check(revision);
+      for (const language of languages) {
+        const prior = current.languages.get(language);
+        if (!prior) throw new Error('request');
+        if (latest.labels.get(language) !== prior) throw new Error('configuration-changed');
+      }
+    }
     if (patch.groupedViews !== undefined) {
       if (variant) throw new Error('unsupported');
       const groups = editor?.groups, chosen = patch.groupedViews;

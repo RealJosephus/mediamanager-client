@@ -116,6 +116,7 @@ const controls = {
   Switch: function Switch(props) { return <Action light={useContext(FormContext).light} toggle {...props} />; },
   Choices: function Choices(props: ChoiceProps) {
     const { label, selected, choices, disabled } = props;
+    const searchable = choices.length >= 10 || choices.some(row => row.keywords);
     const { light } = useContext(FormContext), t = useMessages();
     const [draft, setDraft] = useState<readonly string[]>();
     const trigger = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
@@ -155,7 +156,8 @@ const controls = {
             style={{ maxHeight: '80%', width: '50%', backgroundColor: light ? '#fff' : '#141416', padding: 24, borderRadius: 16, gap: 12 }}>
             <Text accessibilityRole="header" className={light ? 'text-black text-2xl' : 'text-white text-2xl'}>{label}</Text>
             <ChoiceResults choices={choices} label={label} light={light} panelHint={props.search?.panelHint}
-              searchKeywords={props.search && (row => props.search?.keywords.get(row.value) ?? '')}>
+              searchKeywords={props.search ? row => props.search?.keywords.get(row.value) ?? ''
+                : searchable ? row => row.keywords ?? '' : undefined}>
               {(results, first, searching) => {
                 const target = results.find(option => !option.disabled);
                 return <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={actionListContent}>

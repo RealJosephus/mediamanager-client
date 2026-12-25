@@ -1616,6 +1616,8 @@ export interface UiSchemaOption {
   value: string;
   label: string;
   labelKey?: string;
+  /** Additional public search terms such as aliases. Raw option values are never searched implicitly. */
+  keywords?: string;
   disabled?: boolean;
 }
 
@@ -1796,6 +1798,7 @@ function validateOptions(field: Record<string, unknown>, errors: string[]) {
       if (!isPlainRecord(rawOption) || typeof rawOption.value !== 'string'
         || (!rawOption.value.trim() && !(rawOption.value === '' && field.kind === 'select' && field.required === false))
         || (rawOption.disabled !== undefined && typeof rawOption.disabled !== 'boolean')
+        || (rawOption.keywords !== undefined && typeof rawOption.keywords !== 'string')
         || typeof rawOption.label !== 'string' || !rawOption.label.trim()) {
         errors.push(`Field ${String(field.id)} contains an invalid option entry.`);
         continue;

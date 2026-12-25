@@ -11,7 +11,7 @@ import { policyChoices, writePolicyChoice } from './media-browser-policy-choices
 import { accessChoices, checkAccessPolicies, writeAccessChoice } from './media-browser-policy-access.mjs';
 import { networkInput, networkRecords } from './media-browser-network.mjs';
 import { checkResumeRange, serverInput, serverRecords } from './media-browser-server-lists.mjs';
-import { serverLanguages } from './media-browser-locales.mjs';
+import { accountLanguages, serverLanguages } from './media-browser-locales.mjs';
 import { encoderInput, encoderValue } from './media-browser-encoding.mjs';
 import { providerDefaults } from './media-browser-provider-defaults.mjs';
 import { previewLink, previewPage, previewValue } from './media-browser-trickplay.mjs';
@@ -41,7 +41,7 @@ import { backupAdmin } from './media-browser-backups.mjs';
  * merge(document: Settings, settings: Settings, changed: readonly string[]): Settings
  * }} InlineNetwork */
 /** @typedef {import('./media-browser-packages.mjs').PackageConfiguration} PackageConfiguration */
-/** @typedef {Map<string, Pick<AdminField, 'kind' | 'options' | 'description' | 'statusKey'>>} PolicyControls */
+/** @typedef {Map<string, Pick<AdminField, 'kind' | 'options' | 'description' | 'statusKey' | 'required'>>} PolicyControls */
 /** @typedef {{
  * read(id: string, tr: Translate, document?: unknown): Promise<{record: Record<string, unknown>, controls: PolicyControls}>,
  * rename(id: string, previous: string, name: string): Promise<void>,
@@ -189,7 +189,7 @@ function settingsSection(name, record, prefix, values, page, tr, controls, polic
       values[id] = preference.value;
     } else if (control) {
       fields.push({ id, label, labelKey, ...control });
-      values[id] = control.kind === 'status-card' ? 'No entries available.' : page === 'server' ? value ?? '' : value;
+      values[id] = control.kind === 'status-card' ? 'No entries available.' : control.kind === 'select' ? value ?? '' : value;
     } else if ((value == null || typeof value === 'string') && credentialName.test(key)) {
       addCredential(fields, values, { id, label, labelKey, kind: 'secret' }, value, tr);
     } else if (page === 'Branding' && (key === 'LoginDisclaimer' || key === 'CustomCss')) {
@@ -615,7 +615,10 @@ export function adminOperations(request, root, options = {}) {
       const editor = await options.accountEditor?.read(page.slice(5), tr, review?.document);
       record = editor ? editor.record : review ? review.document : await get('Users/' + page.slice(5));
       if (!record?.Configuration || !record.Policy) throw new Error('response');
-      const choices = await policyChoices(request, settingsRecord(record.Policy), values, tr, options.policy);
+      const [choices, languages] = await Promise.all([
+        policyChoices(request, settingsRecord(record.Policy), values, tr, options.policy),
+        accountLanguages(request, settingsRecord(record.Configuration), options.shortLibraryLanguages === true),
+      ]);
       policyBindings = choices.bindings;
       const access = await accessChoices(request, choices.visible, tr, { ...options.access, blocks: !!editor });
       accessBindings = access.bindings;
@@ -623,7 +626,7 @@ export function adminOperations(request, root, options = {}) {
       const permissions = settingsSection('Account permissions', choices.visible, 'policy.', values, undefined, tr, controls,
         { ...options.policy, locale: formats.formatLocale ?? locale, hourCycle: formats.hourCycle });
       permissions.fields.unshift(...choices.fields);
-      sections.push({ ...settingsSection('Account settings', record.Configuration, 'preferences.', values, undefined, tr), titleKey: 'server:account' },
+      sections.push({ ...settingsSection('Account settings', record.Configuration, 'preferences.', values, undefined, tr, languages), titleKey: 'server:account' },
         { ...permissions, titleKey: 'server:permissions' });
     } else if (page.startsWith('task:') && adminGuid.test(page.slice(5))) {
       record = await get('ScheduledTasks/' + page.slice(5));

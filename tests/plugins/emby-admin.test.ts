@@ -84,6 +84,7 @@ test('copies to existing users require server support and the authenticated serv
   const info = { Id: 'server', Version: '4.9.1.0' };
   const request = async (path: string) => {
     if (path === 'System/Info/Public') return Response.json(info);
+    if (path === 'Localization/Cultures') return Response.json([{ DisplayName: 'English', TwoLetterISOLanguageName: 'en' }]);
     if (path === 'Users/' + owner) return Response.json({ Id: owner, ServerId: info.Id, Policy: { IsAdministrator: true } });
     if (path === 'Users/' + target) return Response.json({ Id: target, Name: 'Reader', Policy: { IsAdministrator: false },
       Configuration: { EnableNextEpisodeAutoPlay: true } });

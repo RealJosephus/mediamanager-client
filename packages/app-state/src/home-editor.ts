@@ -1,5 +1,6 @@
 import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEdit, SourceHomeEditor, SourcePresentationPatch, SourceLibraryView } from '@mediamanager/plugin-sdk';
-import { useEffect, useRef, useState } from 'react';
+import { mediaLanguageEndonym, mediaLanguageName } from '@mediamanager/i18n';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AccountHome, HomeClient, LibraryHome } from './home.ts';
 import { moved } from './reorder.ts';
 export { moved } from './reorder.ts';
@@ -97,6 +98,20 @@ export function displayChanges(initial: SourceDisplaySettings, values: Partial<S
 }
 
 export type HomeSettingsPanel = 'sections' | 'libraries' | 'display';
+
+export function useLanguageMenus(source: SourceHomeEditor['trackLanguages'], anyLanguage: string) {
+  return useMemo(() => {
+    function menu(key: 'audioLanguage' | 'subtitleLanguage') {
+      const options = source?.[key];
+      if (!options) return;
+      const choices = [{ value: '', label: anyLanguage }, ...options];
+      const keywords = new Map(options.map(row => [row.value, [row.value, row.keywords, mediaLanguageEndonym(row.value),
+        mediaLanguageName(row.value), mediaLanguageName(row.value, 'en')].filter(Boolean).join(' ')]));
+      return { choices, keywords };
+    }
+    return { audioLanguage: menu('audioLanguage'), subtitleLanguage: menu('subtitleLanguage') };
+  }, [source, anyLanguage]);
+}
 
 /** Both settings entry points edit the same live device preferences, outside the server draft. */
 export function deviceDisplayOptions({ hero, sourceBadges, videoPrefs }: LibraryHome, hover = false) {

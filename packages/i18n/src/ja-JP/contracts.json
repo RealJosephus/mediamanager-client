@@ -304,6 +304,7 @@
   "choice_Compatible": "互換",
   "choice_MatchSource": "ソースに合わせる",
   "choice_None": "なし",
+  "choice_AnyLanguage": "指定なし",
   "choice_NightmodeDialogue": "夜間モード（セリフ強調）",
   "choice_none": "なし",
   "choice_clip": "クリップ",

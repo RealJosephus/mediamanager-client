@@ -1,7 +1,7 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import type { AccountHome, HomeClient, LibraryHome } from '@mediamanager/app-state/home';
 import { deviceDisplayOptions, segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
-  useHomeDraft, useHomeEditor, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
+  useHomeDraft, useHomeEditor, useLanguageMenus, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
 import type { useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceHomeBlock, SourceHomeEditor, SourceLibraryView } from '@mediamanager/plugin-sdk';
@@ -80,6 +80,7 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
   const { fixed, blocks, block, views, groups, changeGroup, values, display, configure, reorder, submit, changeView, chooseSection, editBlock, cancelBlock }
     = useHomeDraft(panel, editor, account, controller);
   const { saving, save } = controller;
+  const menus = useLanguageMenus(panel === 'display' ? editor.trackLanguages : undefined, t('contracts:choice_AnyLanguage'));
   if (block) return <BlockEditor editor={editor} block={block} change={editBlock}
     cancel={cancelBlock} busy={saving} submit={() => void save({ action: 'save', block })} />;
   const content = (
@@ -112,11 +113,15 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
         <Text className="text-ink text-xl">{t('home:profile')}</Text>
         {displayToggles.map(name => typeof values[name] === 'boolean' && <Action key={name} label={t(`catalog:${name}` as const)}
           toggle checked={!!values[name]} press={() => display({ [name]: !values[name] })} />)}
-        {(['audioLanguage', 'subtitleLanguage'] as const).map(name => values[name] !== undefined && <View key={name}>
-          <Text className="text-ink text-lg">{t(`catalog:${name}` as const)}</Text>
-          <TextInput className="text-ink bg-stage rounded-lg p-3 text-xl border-2 border-transparent focus:border-white"
-            accessibilityLabel={t(`catalog:${name}` as const)} value={values[name]} editable={!saving} onChangeText={value => display({ [name]: value })} />
-        </View>)}
+        {(['audioLanguage', 'subtitleLanguage'] as const).map(name => {
+          const menu = menus[name], value = values[name], label = t(`catalog:${name}` as const);
+          if (value === undefined) return null;
+          return menu ? <TVChoices key={name} label={label} selected={[value]} disabled={saving} choices={menu.choices}
+            search={{ keywords: menu.keywords }} choose={code => display({ [name]: code })} />
+            : <View key={name}><Text className="text-ink text-lg">{label}</Text>
+              <TextInput className="text-ink bg-stage rounded-lg p-3 text-xl border-2 border-transparent focus:border-white"
+                accessibilityLabel={label} value={value} editable={!saving} onChangeText={code => display({ [name]: code })} /></View>;
+        })}
         {durationFields.map(name => values[name] !== undefined && <TVChoices key={name} label={t(`catalog:${name}` as const)} disabled={saving}
           selected={[String(values[name])]} choices={durationOptions(name, values[name]!).map(n => ({ value: String(n), label: String(n) }))}
           choose={value => display({ [name]: Number(value) })} />)}
