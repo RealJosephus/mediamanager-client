@@ -10,7 +10,7 @@ import { readMusicQueue, type SavedMusicQueue } from './music-queue.ts';
 import { catalogOrder, videoCandidate, videoGroup } from './catalog-merge.ts';
 import { mediaDirectories, type DirectoryTarget, type MediaDirectory } from './media-directory.ts';
 import {
-  accessibleMediaSlots, canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isPersonalMediaSlot, mergeCatalogEntries,
+  accessibleMediaSlots, canReportPlaybackToSlot, canSyncCrossSourceStateToSlot, createConnectionSlot, isDirectoryOnly, isPersonalMediaSlot, mergeCatalogEntries,
   normalizeProviderIds, providerIdsCompatible,
   resolveDetailTarget, resolveStreamDeliveryRoute, sortByLatestRelease,
   type CatalogCandidate, type ConnectionSlot, type StreamRouteContext,
@@ -107,7 +107,7 @@ export type LibrarySeriesPage = SourceCatalogPage;
 export type LibrarySeries = SourceSeriesDetail & { slotId?: string };
 export type LibraryEpisode = SourceEpisodeEntry;
 export type LibraryNextUpPage = SourceNextUpPage;
-export type LibraryMovie = SourceVideoDetail & { slotId?: string; canReadDanmakuSidecar?: boolean };
+export type LibraryMovie = SourceVideoDetail & { slotId?: string; canReadDanmakuSidecar?: boolean; canSetPlayed?: boolean };
 export type LibraryStream = SourcePreparedStream & { slotId?: string; renewable?: boolean; mediaReferrer?: string; sourcePluginId?: string;
   preferredTier?: SourcePrepareOptions['preferredTier'] };
 export type LibraryBook = SourceBookManifest & BookState & { slotId: string; readingId: string; signal: AbortSignal };
@@ -1351,7 +1351,7 @@ export function createLibraryHub(
     const playableRuntimes = priorityOrder
       .filter(id => !retry || retry.has(id) || known.some(row => row.slotId === id))
       .map(id => runtimes.get(id))
-      .filter((rt): rt is SlotRuntime => Boolean(rt && isPersonalMediaSlot(rt.slot)));
+      .filter((rt): rt is SlotRuntime => Boolean(rt && isPersonalMediaSlot(rt.slot) && !isDirectoryOnly(rt.slot)));
     const ids = normalizeProviderIds(entry.providerIds);
     if (!playableRuntimes.length || !Object.keys(ids).length) return { matches: [], unavailable, ids };
     const access = catalogAccess(playableRuntimes);
@@ -2371,6 +2371,7 @@ export function createLibraryHub(
         const active = versions.find(version => version.id === detail.versionId);
         if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
         return { ...detail, versions, positionKnown: active?.positionKnown, position: active?.position ?? detail.position, slotId: runtime.slot.slotId,
+          ...(!runtime.session.setPlayed && { canSetPlayed: false }),
           ...(runtime.session.readDanmakuSidecar && { canReadDanmakuSidecar: true }) };
       });
     },
@@ -2644,7 +2645,7 @@ export function createLibraryHub(
       // An explicitly selected discovery source supplies only its own cards.
       // Playback lookups remain deferred until a user opens a specific title.
       const { discoverySlotId } = browseOptions;
-      const activeRuntimes = enabledRuntimes.filter(({ slot }) => !slot.isApiKeyAdmin &&
+      const activeRuntimes = enabledRuntimes.filter(({ slot }) => !slot.isApiKeyAdmin && !isDirectoryOnly(slot) &&
         (discoverySlotId === undefined || !slot.playable && slot.slotId === discoverySlotId));
       if (discoverySlotId !== undefined && !activeRuntimes.length) throw new Error('unavailable');
 

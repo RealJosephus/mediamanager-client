@@ -461,7 +461,7 @@ export function videoActions(item: LibraryMovie | LibrarySeries, actions: VideoA
   if (actions.collect && !playing) result.push({ key: 'collect', icon: 'layers', label: message('catalog:addToCollection'), press: actions.collect });
   if (item.favorite !== undefined) result.push({ key: 'favorite', icon: item.favorite ? 'heart-filled' : 'heart',
     label: message(item.favorite ? 'library:unfavorite' : 'library:favorite'), pressed: item.favorite, press: actions.favorite });
-  if (!playing && ('type' in item || item.played !== undefined)) result.push({ key: 'played', icon: 'check',
+  if (!playing && ('type' in item ? item.canSetPlayed !== false : item.played !== undefined)) result.push({ key: 'played', icon: 'check',
     label: message(item.played ? 'home:markUnplayed' : 'home:markPlayed'), pressed: !!item.played, press: actions.played });
   if (actions.edit && !playing) result.push({ key: 'edit', icon: 'edit', label: item.metadataPageLabel || message('catalog:editMetadata'), press: actions.edit });
   return result;

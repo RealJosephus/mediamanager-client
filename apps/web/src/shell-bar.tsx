@@ -431,6 +431,7 @@ export function StartHubView({
   onOpenMusic,
   onOpenBooks,
   onOpenPhotos,
+  onOpenFolders,
   onOpenDownloads,
 }: {
   readonly discoveryLinks?: readonly DiscoveryLink[];
@@ -452,6 +453,7 @@ export function StartHubView({
   onOpenMusic?(): void;
   onOpenBooks?(): void;
   onOpenPhotos?(): void;
+  onOpenFolders?(): void;
   onOpenDownloads?(): void;
 }) {
   const t = useMessages();
@@ -475,6 +477,7 @@ export function StartHubView({
     if (onOpenMusic) serverLibraries.push({ key: 'srv-music', icon: 'music', label: t('library:music'), onClick: onOpenMusic });
     if (onOpenBooks) serverLibraries.push({ key: 'srv-books', icon: 'book-open', label: t('library:books'), onClick: onOpenBooks });
     if (onOpenPhotos) serverLibraries.push({ key: 'srv-photos', icon: 'photo', label: t('home:bentoPhotos'), onClick: onOpenPhotos });
+    if (onOpenFolders) serverLibraries.push({ key: 'srv-folders', icon: 'folder', label: t('library:serverFiles'), onClick: onOpenFolders });
     if (onOpenDownloads) serverLibraries.push({ key: 'downloads', icon: 'download', label: t('home:bentoDownloads'), onClick: onOpenDownloads });
   }
 

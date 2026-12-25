@@ -37,6 +37,7 @@ type Props = {
   open(entry: CatalogCard, action: 'open' | 'play' | 'series'): void;
   shelf(section: 'movie' | 'series' | 'resume' | 'next'): void;
   live?(): void; music?(): void; photos?(): void; books?(): void;
+  folders?(): void; catalog: boolean; personal: boolean;
   groups: readonly ConnectionSlot[]; group(slotId: string): void;
 };
 function rowShape(view: SourceHomeView): SourceCardShape {
@@ -193,9 +194,9 @@ export function TVHome(props: Props) {
   };
   const nav: Destination[] = [
     { label: t('home:home'), icon: 'home', press: () => navigate({ path: [] }) },
-    { label: t('home:library'), icon: 'library', press: () => navigate({ path: ['libraries'] }) },
   ];
-  nav.push({ label: t('library:search'), icon: 'search',
+  if (props.catalog) nav.push({ label: t('home:library'), icon: 'library', press: () => navigate({ path: ['libraries'] }) });
+  if (props.catalog || home.scope.slots.some(slot => slot.capabilities.includes('search'))) nav.push({ label: t('library:search'), icon: 'search',
     press: () => navigate({ path: [{ type: 'search' }] }) });
   if (live) nav.push({ label: t('library:liveTv'), icon: 'tv', press: live });
   nav.push({ label: t('home:files'), icon: 'folder', press: props.files }, { label: t('library:sources'), icon: 'user', press: props.sources });
@@ -240,8 +241,9 @@ export function TVHome(props: Props) {
           <View className="flex-row flex-wrap gap-3">
             <Action label={t('library:allMovies')} press={() => props.shelf('movie')} />
             <Action label={t('library:shows')} press={() => props.shelf('series')} />
-            <Action label={t('library:continueWatching')} press={() => props.shelf('resume')} />
-            <Action label={t('library:nextUp')} press={() => props.shelf('next')} />
+            {props.personal && <Action label={t('library:continueWatching')} press={() => props.shelf('resume')} />}
+            {props.personal && <Action label={t('library:nextUp')} press={() => props.shelf('next')} />}
+            {props.folders && <Action icon="folder" label={t('library:serverFiles')} press={props.folders} />}
           </View>
         </ScrollView> : page ? <TVCatalog key={JSON.stringify(page)} route={page} home={catalog} hub={hub} plugins={props.plugins} actions={actions} insets={insets}
           visit={search} restore={location.search} visitFolder={next => navigate({ path: folderPath(location.path, next) })} />
@@ -252,6 +254,7 @@ export function TVHome(props: Props) {
             {music && <Action label={t('library:music')} press={music} />}
             {books && <Action label={t('library:books')} press={books} />}
             {photos && <Action label={t('player:photos')} press={photos} />}
+            {props.folders && <Action icon="folder" label={t('library:serverFiles')} preferred={!props.catalog} press={props.folders} />}
             {accountChoices(props.groups).map(({ value, label }) => <Action key={value}
               label={t('library:syncPlay') + (props.groups.length > 1 ? ' · ' + label : '')} press={() => props.group(value)} />)}
           </View>

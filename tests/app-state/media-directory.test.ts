@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
+import { directoryRows } from '../../packages/app-state/src/files.ts';
+import { homeSlots } from '../../packages/app-state/src/home.ts';
+import { videoActions } from '../../packages/app-state/src/video.ts';
 import { mediaListing } from '../../packages/app-state/src/media-directory.ts';
 import type { SourcePlugin, SourceVfsEntry, SourceVfsVideo } from '../../packages/plugin-sdk/src/index.ts';
 
@@ -62,6 +65,28 @@ function provider(read: (path: string, signal?: AbortSignal) => Promise<readonly
   };
 }
 const credentials = { pluginId: 'test-directory', values: {}, deviceId: 'device' };
+
+test('a directory-only source has no catalog requests and a sorted companion match selects the original row', async t => {
+  const selected: SourceVfsVideo[] = [];
+  const hub = createLibraryHub([provider(async () => [
+    file('Film 10.MKV'), file('Film 2.fr.srt'), file('Film 2.mp4'), folder('Archive'), file('Photo.jpg'),
+  ], selected)], '1');
+  t.after(() => hub.close());
+  const slot = await hub.connectSlot(credentials);
+  const scope = await hub.connectionOverview();
+  assert.equal(scope.landing, 'home');
+  assert.deepEqual(homeSlots(scope), []);
+  assert.deepEqual(homeSlots({ ...scope, locked: [slot.slotId] }).map(row => row.slotId), [slot.slotId]);
+  assert.deepEqual(homeSlots({ ...scope, unavailable: [slot.slotId] }).map(row => row.slotId), [slot.slotId]);
+  const page = await hub.browseFiles(slot.slotId);
+  const collator = new Intl.Collator('en-US', { numeric: true, sensitivity: 'base' });
+  assert.deepEqual(directoryRows(page, '', collator).map(row => row.index), [3, 2, 0, 1, 4]);
+  const results = directoryRows(page, ' FR.SRT ', collator);
+  assert.deepEqual(results.map(row => row.index), [2, 1]);
+  const detail = await hub.openFileVideo(slot.slotId, page.revision, results[0]!.index);
+  assert.equal(selected[0]?.file.name, 'Film 2.mp4');
+  assert.deepEqual(videoActions(detail, { played() {}, favorite() {} }), []);
+});
 
 test('only an authorized listing can bind a video ID and a changed sidecar invalidates the displayed selection', async t => {
   const selected: SourceVfsVideo[] = [];

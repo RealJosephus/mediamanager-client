@@ -9,7 +9,8 @@ import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@medi
 import { LibraryPlaylists } from './library-playlists';
 import { appendEntries, useLibraryHome, type CatalogCard, type ConnectionOverview, type VideoPlaylist } from '@mediamanager/app-state/home';
 import { catalogWork, refreshVisiblePages } from '@mediamanager/app-state/catalog';
-import { accessibleMediaSlots, isPersonalMediaSlot } from '@mediamanager/host-core';
+import { accessibleMediaSlots, isDirectoryOnly, isPersonalMediaSlot } from '@mediamanager/host-core';
+import { useMediaDirectory } from '@mediamanager/app-state/files';
 import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { Icon } from './transport';
 import { CatalogTabs, moveAlongRow } from './catalog-rail';
@@ -64,6 +65,7 @@ type LibrarySection = 'home' | 'movies' | 'resume' | 'shows' | 'nextUp' | 'books
 const BookReader = lazy(() => import('./book-reader'));
 const LibraryLiveTv = lazy(() => import('./library-live-tv'));
 const LibraryPhotos = lazy(() => import('./library-photos').then(module => ({ default: module.LibraryPhotos })));
+const LibraryFiles = lazy(() => import('./library-files').then(module => ({ default: module.LibraryFiles })));
 const LibraryAdmin = lazy(() => import('./library-admin'));
 const LibraryMusic = lazy(() => import('./library-music'));
 const LibrarySyncPlay = lazy(() => import('./library-sync-play'));
@@ -283,6 +285,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     onClick={sync.resume}><Icon name="people" /><bdi>{groupLabel}</bdi></button>;
   const accountLabel = activeSlot?.username || activeSlot?.serverName || null;
   const mediaSlots = slots.filter(slot => !slot.isApiKeyAdmin);
+  const fileSlots = accessible.filter(slot => slot.capabilities.includes('vfs'));
+  const folders = useMediaDirectory(origin?.files, fileSlots, locales, detail => {
+    libraryOpener.current = null;
+    clearDetail(); setMovie(detail);
+  });
+  const catalogAvailable = mediaSlots.some(slot => !isDirectoryOnly(slot) && (mergedMode || slot.slotId === activeSlotId));
   const hasMultipleSlots = mediaSlots.length > 1;
   const home = useLibraryHome(source.current?.home, { slots, activeSlotId, preferredSlotId, merged: mergedMode, unavailable, locked: locks.locked },
     { locale, television: false }, String(revision), source.current, plugins);
@@ -336,6 +344,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     setDownloadStart(undefined);
   }
   function leaveSubpage() {
+    folders.close();
     setLiveOpen(false);
     setLiveTarget(undefined);
     setPhotosOpen(false);
@@ -1170,7 +1179,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const headingKey: LibraryMessage = section === 'books' ? 'library:books' : section === 'resume' ? 'library:continueWatching'
     : section === 'shows' ? 'library:shows' : section === 'nextUp' ? 'library:nextUp' : 'library:movies';
   const hasPlayableSlot = !discovery && mediaSlots.some(slot => slot.playable);
-  const hasPersonalFeed = !discovery && accessible.some(slot => slot.slotId === activeSlotId);
+  const hasPersonalFeed = !discovery && accessible.some(slot => slot.slotId === activeSlotId && !isDirectoryOnly(slot));
   const readerSlots = accessible.filter(slot => slot.capabilities.includes('reader'));
   const photoSlots = accessible.filter(slot => slot.capabilities.includes('photos'));
   const downloadSlots = canStoreDownloads ? accessibleMediaSlots(access, 'downloads') : [];
@@ -1255,7 +1264,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const panel = foreground && secondary();
   // Browsing downloads uses the same shell from a detail, a card or the home bar.
   const subpage = connected && !detailVisible && !adminSlot && !book && !localResult
-    ? expanded ? 'music' : !panel ? undefined : downloadSlot ? 'downloads' : liveOpen ? 'live' : 'photos'
+    ? expanded ? 'music' : !panel ? undefined : downloadSlot ? 'downloads' : liveOpen ? 'live' : folders.slot ? 'folders' : 'photos'
     : undefined;
   const covered = !foreground || !subpage && (expanded || !!panel);
   function withMusic(page: ReactNode) {
@@ -1327,6 +1336,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       <LibraryLiveTv source={source.current} playback={playback} slots={liveSlots} currentSlot={liveTarget?.slot.slotId ?? activeSlotId}
         target={liveTarget?.card} locale={locales.formatLocale} hourCycle={locales.hourCycle} close={() => { setLiveTarget(undefined); setLiveOpen(false); }} />
     </Suspense>);
+    if (folders.slot && !detail) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>
+      <LibraryFiles files={folders} />
+    </Suspense>;
     if (photosOpen && source.current && photoSlots.length) return (<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
       <LibraryPhotos source={source.current} slots={photoSlots} currentSlot={activeSlotId} close={() => setPhotosOpen(false)}
         editMetadata={editMetadata} editor={editor} />
@@ -1342,10 +1354,14 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   }
   const openMusic = musicSlots.length ? navigate(() => setMusicOpen(true)) : undefined;
   const openPhotos = photoSlots.length ? navigate(() => setPhotosOpen(true)) : undefined;
+  const openFolders = !groupPlaying && fileSlots.length ? (id?: string) => {
+    if (folders.slot && !id) return;
+    leaveSubpage(); setStartHubOpen(false); folders.select(id ?? activeSlotId);
+  } : undefined;
   const openBooks = readerSlots.length ? navigate(() => browseBooks(bookSearch)) : undefined;
   const openLive = !groupPlaying && liveSlots.length ? navigate(() => setLiveOpen(true)) : undefined;
   const selectedSection = subpage ?? section;
-  const videoSections = mediaSlots.length > 0 && <>
+  const videoSections = (catalogAvailable || discovery) && <>
     <button aria-current={selectedSection === 'movies' ? 'page' : undefined} disabled={busy} aria-label={t('library:allMovies')}
       onClick={navigate(() => browseMovies(search, 0, false))}><Icon name="film" size={17} />{t(discovery ? 'library:movies' : 'library:allMovies')}</button>
     {hasPersonalFeed && <button aria-current={selectedSection === 'resume' ? 'page' : undefined} disabled={busy}
@@ -1379,7 +1395,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const detailDepth = detailSteps({ movie, series, seasonId }) + trail.reduce((sum, item) => sum + detailSteps(item), 0);
   const hasParent = movie?.type === 'episode' && !!(movie.seriesId || series);
   const returnToList = !series && !trail.length && lists.route?.id && !lists.route.itemIds ? lists.route : undefined;
-  const rootLabel = t(trail.length || section === 'home' ? 'library:musicBack' : section === 'nextUp' ? 'library:backToNextUp'
+  const rootLabel = t(trail.length || folders.slot || section === 'home' ? 'library:musicBack' : section === 'nextUp' ? 'library:backToNextUp'
     : section === 'resume' ? 'library:continueWatching' : section === 'shows' ? 'library:backToShows' : 'library:back');
   const movieParent = hasParent ? seasonLabel(season?.number ?? movie.seasonNumber, season?.name) : rootLabel;
   const seriesParent = season && series ? series.title : rootLabel;
@@ -1584,7 +1600,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     {connected && <>
       {source.current && <div inert={detailVisible} aria-hidden={detailVisible || undefined}>
         <LibraryHomeScreen key={mergedMode ? 'merged' : activeSlotId} covered={covered || !!subpage} subpage={subpage} detailOpen={detailVisible || !!creditSlot} roomStatus={roomStatus} {...sharedCardActions} home={home} source={source.current} active={inHome && !startHubOpen && !subpage} tools={tools}
-          capsule={capsuleProps} discoveryNavigation={discoveryNavigation}
+          capsule={capsuleProps} discoveryNavigation={discoveryNavigation} folders={openFolders}
+          directories={fileSlots.filter(slot => isDirectoryOnly(slot) && (mergedMode || activeSlotId === slot.slotId))}
           onOpenFeed={feed => {
             setStartHubOpen(false);
             if (feed === 'resume' && hasPersonalFeed) browseMovies('', 0, true);
@@ -1598,8 +1615,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           canOpenFeeds={{
             resume: hasPersonalFeed && mediaSlots.length > 0,
             nextUp: hasPersonalFeed && mediaSlots.length > 0,
-            movies: mediaSlots.length > 0,
-            shows: mediaSlots.length > 0,
+            movies: catalogAvailable,
+            shows: catalogAvailable,
             music: musicSlots.length > 0,
             books: readerSlots.length > 0,
             photos: photoSlots.length > 0,
@@ -1632,6 +1649,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
                   onOpenMusic={openMusic}
                   onOpenBooks={openBooks}
                   onOpenPhotos={openPhotos}
+                  onOpenFolders={openFolders && (() => openFolders())}
                   onOpenDownloads={downloads && (() => downloads())}
                 />
               </div>

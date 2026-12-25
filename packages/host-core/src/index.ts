@@ -54,6 +54,11 @@ export function isPersonalMediaSlot(slot: ConnectionSlot): boolean {
   return slot.enabled && slot.playable && !slot.isApiKeyAdmin;
 }
 
+/** A directory provider can play a selection without exposing a searchable catalog. */
+export function isDirectoryOnly(slot: ConnectionSlot): boolean {
+  return slot.capabilities.includes('vfs') && !slot.capabilities.includes('catalog');
+}
+
 /** Unavailable accounts stay visible for recovery, but cannot provide live services. */
 export function accessibleMediaSlots(scope: {
   slots: readonly ConnectionSlot[];

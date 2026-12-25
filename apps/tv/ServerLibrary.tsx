@@ -30,7 +30,9 @@ import { FlashList } from '@shopify/flash-list';
 import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
 import { preferredTracks } from '@mediamanager/i18n';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, MergedSourceRef, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
-import { accessibleMediaSlots, isPersonalMediaSlot, type ConnectionSlot } from '@mediamanager/host-core';
+import { accessibleMediaSlots, isDirectoryOnly, isPersonalMediaSlot, type ConnectionSlot } from '@mediamanager/host-core';
+import { useMediaDirectory } from '@mediamanager/app-state/files';
+import { FileLibrary } from './FileLibrary';
 import { accountChoices, sourceAlias, sourceRemovalReview, type SourceRemoval } from '@mediamanager/app-state/accounts';
 import { restoreSchemaValues, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
@@ -237,6 +239,11 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     { television: true, locale: locales.uiLocale }, String(revision), hub, plugins);
   const lists = useListNavigation(home);
   const photoSlots = originSlots.filter(slot => slot.capabilities.includes('photos'));
+  const fileSlots = originSlots.filter(slot => slot.capabilities.includes('vfs'));
+  const folders = useMediaDirectory(hub, fileSlots, locales, detail => {
+    setTrail([]); setAlternatives(undefined); setMovie(detail);
+  });
+  const openFolders = !groupPlaying && fileSlots.length ? () => folders.select(sourceSlot?.slotId) : undefined;
   const liveSlots = originSlots.filter(slot => slot.capabilities.includes('liveTvDvr'));
   const musicSlots = originSlots.filter(slot => slot.capabilities.includes('music'));
   const readerSlots = originSlots.filter(slot => slot.capabilities.includes('reader'));
@@ -321,7 +328,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   }, []);
 
   useEffect(() => {
-    if (!legacy || !hub || !slots.length || movie || series || discovery || sources || photosOpen || liveOpen || booksOpen) return;
+    if (!legacy || !hub || !slots.length || movie || series || discovery || sources || folders.slot || photosOpen || liveOpen || booksOpen) return;
     if (overview?.landing === 'discovery' && (!discoveryOrder.loaded || !period.loaded)) return;
     let active = true;
     load(hub, shelf, catalogSlot, query, 0).then(page => { if (active) setCatalog(page); }, () => {
@@ -330,7 +337,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       else setCatalog(null);
     });
     return () => { active = false; };
-  }, [legacy, hub, slots, shelf, catalogSlot, query, sources, movie, series, discovery, photosOpen, liveOpen, booksOpen, overview?.landing, discoveryOrder.loaded, discoveryOrder.value, period.loaded, period.value, t]);
+  }, [legacy, hub, slots, shelf, catalogSlot, query, sources, movie, series, discovery, folders.slot, photosOpen, liveOpen, booksOpen, overview?.landing, discoveryOrder.loaded, discoveryOrder.value, period.loaded, period.value, t]);
 
   const warning = catalog?.warnings?.length ? t('library:sourceUnavailable', { names: catalog.warnings.join(', ') }) : undefined;
   function readCatalog(mode: 'more' | 'retry') {
@@ -757,6 +764,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     else if (sources) { if (overview?.landing === 'administration') close(); else setSources(false); }
     else if (issue) setIssue(undefined);
     else if (movie || series || discovery || work) closeDetail();
+    else if (folders.slot) folders.back();
     else if (legacy && overview?.landing === 'home') setLegacy(false);
     else if (location.path.length) navigate({ path: location.path.slice(0, -1) });
     else return false;
@@ -773,7 +781,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   }, []);
   // tvOS cannot redispatch an intercepted Menu press to the system. Leave the root gesture to UIKit.
   const handlesBack = !!(removal || prompt || sync.visible || player || adminSlot || login || sources || discovery || issue || movie || series || work ||
-    legacy && overview?.landing === 'home' || location.path.length || expanded || photosOpen || liveOpen || booksOpen);
+    legacy && overview?.landing === 'home' || location.path.length || expanded || folders.slot || photosOpen || liveOpen || booksOpen);
   useEffect(() => {
     if (Platform.OS !== 'ios' || !handlesBack) return;
     TVEventControl.enableTVMenuKey();
@@ -947,6 +955,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   </View>);
   if (liveOpen && hub && liveSlots.length) return withMusic(<LiveTv hub={hub} slots={liveSlots} insets={insets}
     target={targetCard?.card} currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setLiveOpen(false); setTargetCard(undefined); }} />);
+  if (folders.slot && !movie && !series && !discovery && !sources && !login) {
+    return withMusic(<FileLibrary files={folders} insets={insets} />);
+  }
   if (photosOpen && hub && photoSlots.length) return withMusic(<PhotoLibrary hub={hub} slots={photoSlots} insets={insets}
     editMetadata={editMetadata} editor={editor}
     currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setPhotosOpen(false); setTargetCard(undefined); }} />);
@@ -1061,6 +1072,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       live={!groupPlaying && liveSlots.length ? () => setLiveOpen(true) : undefined}
       music={musicSlots.length ? () => setMusicOpen(true) : undefined}
       photos={photoSlots.length ? () => setPhotosOpen(true) : undefined}
+      folders={openFolders} catalog={!!overview?.merged
+        ? originSlots.some(slot => !isDirectoryOnly(slot)) : !!sourceSlot && !isDirectoryOnly(sourceSlot)}
+      personal={!!sourceSlot && !isDirectoryOnly(sourceSlot)}
       books={readerSlots.length ? () => setBooksOpen(true) : undefined}
       shelf={changeShelf} groups={groupSlots} group={sync.open} />
       {work?.origin && <WorkPanel hub={hub} slotId={work.origin.slotId} item={work.origin} visit={work}
@@ -1239,6 +1253,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         {!!sourceSlot && <Action label={t('library:continueWatching')} checked={shelf === 'resume'} press={() => changeShelf('resume')} />}
         {!!sourceSlot && <Action label={t('library:nextUp')} checked={shelf === 'next'} press={() => changeShelf('next')} />}
         {photoSlots.length > 0 && <Action label={t('player:photos')} press={() => setPhotosOpen(true)} />}
+        {openFolders && <Action icon="folder" label={t('library:serverFiles')} press={openFolders} />}
         {accountChoices(groupSlots).map(({ value, label }) => <Action key={value} label={t('library:syncPlay')
           + (groupSlots.length > 1 ? ' · ' + label : '')} press={() => sync.open(value)} />)}
         {!groupPlaying && liveSlots.length > 0 && <Action label={t('library:liveTv')} press={() => setLiveOpen(true)} />}

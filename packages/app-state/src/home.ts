@@ -1,4 +1,4 @@
-import type { ConnectionSlot } from '@mediamanager/host-core';
+import { isDirectoryOnly, type ConnectionSlot } from '@mediamanager/host-core';
 import type { IconName } from '@mediamanager/design-tokens';
 import type { message } from '@mediamanager/i18n';
 import type {
@@ -100,7 +100,8 @@ export interface HomePage {
 }
 type Scope = Pick<ConnectionOverview, 'slots' | 'preferredSlotId' | 'activeSlotId' | 'merged' | 'unavailable' | 'locked'>;
 export function homeSlots(scope: Scope) {
-  return scope.slots.filter(slot => slot.enabled && slot.playable && !slot.isApiKeyAdmin && (scope.merged || scope.activeSlotId === slot.slotId));
+  return scope.slots.filter(slot => slot.enabled && slot.playable && !slot.isApiKeyAdmin && (scope.merged || scope.activeSlotId === slot.slotId)
+    && (!isDirectoryOnly(slot) || scope.unavailable.includes(slot.slotId) || scope.locked?.includes(slot.slotId)));
 }
 
 export function cardKey(entry: CatalogCard) {
@@ -320,7 +321,7 @@ function failedAccount(slot: ConnectionSlot, error: NonNullable<Load['error']>, 
 // The identity changes on a scope or client switch, including lock/unlock.
 function useSearchProfiles(scope: Scope, initial: HomeState, revision: string) {
   const slots = scope.slots.filter(slot => !scope.merged && slot.slotId !== scope.activeSlotId &&
-    slot.enabled && slot.playable && !slot.isApiKeyAdmin && slot.capabilities.includes('search'));
+    slot.enabled && slot.playable && !slot.isApiKeyAdmin && !isDirectoryOnly(slot) && slot.capabilities.includes('search'));
   const key = JSON.stringify([initial.scope, slots]);
   const identity = useMemo(() => ({ key, slots }), [initial, key]);
   const [result, setResult] = useState<{ identity: typeof identity; values: Map<string, Load> }>();
@@ -404,6 +405,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     const request = scope.merged && slots.length > 1 ? { ...options, videoShelfLimit: catalogPageSize } : options;
     for (const { slotId } of slots) {
       if (scope.unavailable.includes(slotId)) { put(slotId, { error: { code: 'unavailable', revision } }); continue; }
+      if (scope.locked?.includes(slotId)) { put(slotId, { error: { code: 'forbidden', revision } }); continue; }
       if (!background) void client.homeStructure(slotId, options.television, scope.merged).then(structure => put(slotId, { structure }), () => {});
       void client.presentation(slotId, request, scope.merged).then(
         model => put(slotId, { model }), error => put(slotId, { error: { code: reason(error), revision } }));

@@ -1,0 +1,26 @@
+.server-files > nav, .server-files > footer {
+  display: flex; align-items: center; gap: var(--mm-space-xs); overflow-x: auto; padding: 4px;
+}
+.server-files > nav button {
+  display: flex; flex: none; align-items: center; gap: var(--mm-space-xs); border-radius: var(--control-radius);
+  min-height: var(--tap-target); padding-inline: var(--mm-space-xs); color: var(--mm-ink-secondary);
+}
+.server-files > nav button[aria-current] { color: var(--mm-ink); font-weight: 600; }
+.server-files > nav bdi { max-width: min(60vw, 36ch); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.server-files > footer { justify-content: center; font-variant-numeric: tabular-nums; }
+.server-files .file-rows { list-style: none; padding: 4px; margin: 0; scroll-margin-block: var(--bar-height); }
+.file-rows > li > :is(button, div) {
+  width: 100%; display: grid; align-items: center; grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--mm-space-sm); text-align: start; padding: var(--mm-space-sm); border-radius: var(--control-radius);
+  min-height: max(54px, var(--tap-target)); overflow-wrap: anywhere;
+}
+.file-rows > li > div, .file-rows small { color: var(--mm-ink-secondary); }
+.file-rows small { font-size: 13px; font-variant-numeric: tabular-nums; }
+.file-rows span small { display: flex; flex-wrap: wrap; column-gap: var(--mm-space-sm); }
+.file-rows button:is(:hover, :focus-visible), .server-files > nav button:is(:hover, :focus-visible) {
+  background-color: var(--mm-surface-2); color: var(--mm-ink);
+}
+@media (max-width: 720px) {
+  .file-rows > li > :is(button, div) { grid-template-columns: auto minmax(0, 1fr); row-gap: var(--mm-space-xs); }
+  .file-rows :is(button, div) > small { grid-column: 2; }
+}

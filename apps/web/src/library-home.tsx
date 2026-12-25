@@ -32,7 +32,8 @@ export type HomeFeedTarget = 'resume' | 'nextUp' | 'movies' | 'shows' | 'music' 
 type Props = Omit<CatalogActions, 'refresh' | 'sourceName'> & {
   home: LibraryHome; active: boolean; covered: boolean; tools: ReactNode; roomStatus?: ReactNode; profile: string; count: number;
   capsule?: ScopeCapsuleProps; children?: ReactNode; discoveryNavigation?: ReactNode; detailOpen?: boolean;
-  subpage?: 'music' | 'photos' | 'live' | 'downloads';
+  subpage?: 'music' | 'photos' | 'live' | 'downloads' | 'folders';
+  folders?(slotId?: string): void; directories?: readonly ConnectionSlot[];
   canOpenFeeds?: Partial<Record<HomeFeedTarget, boolean>>;
   onOpenFeed?(feed: HomeFeedTarget): void;
   files?(): void; live?(): void; onHome(): void; retry(): void; sources(): void;
@@ -521,17 +522,19 @@ export function LibraryHomeScreen(props: Props) {
         onLocalMedia={files}
       />}
       <nav aria-label={t('home:navigation')} onKeyDown={moveAlongRow}>
-        {props.discoveryNavigation ?? (canBrowse && <>
+        {props.discoveryNavigation ?? ((canBrowse || !!props.directories?.length) && <>
           <button aria-current={active && !props.capsule?.inStartHub && !path.length ? 'page' : undefined} onClick={() => { props.onHome(); setPath([]); }}>
             <Icon name="home" size={18} />{t('home:home')}</button>
-          <button aria-current={!props.capsule?.inStartHub && props.subpage !== 'live' && props.subpage !== 'downloads'
+          {canBrowse && <button aria-current={!props.capsule?.inStartHub && props.subpage !== 'live' && props.subpage !== 'downloads' && props.subpage !== 'folders'
             && (!active || path.length && path.at(-1)?.type !== 'search') ? 'page' : undefined}
             ref={libraryTrigger} aria-haspopup={docked ? undefined : 'dialog'} aria-expanded={docked ? undefined : drawer}
-            onClick={libraryButton}><Icon name="library" size={18} />{t('home:library')}</button>
+            onClick={libraryButton}><Icon name="library" size={18} />{t('home:library')}</button>}
         </>)}
         {searchable && <button title={t('catalog:query')} aria-current={active && !props.capsule?.inStartHub && path.at(-1)?.type === 'search' ? 'page' : undefined}
           onClick={search}><Icon name="search" size={18} />{t('library:search')}</button>}
         {live && <button aria-current={props.subpage === 'live' ? 'page' : undefined} onClick={live}><Icon name="tv" size={18} />{t('library:liveTv')}</button>}
+        {props.folders && <button aria-current={props.subpage === 'folders' ? 'page' : undefined}
+          onClick={() => props.folders?.()}><Icon name="folder" size={18} />{t('library:serverFiles')}</button>}
         {files && <button onClick={files}><Icon name="folder" size={18} />{t('home:files')}</button>}
       </nav>
       <div className="mm-topbar-end">
@@ -558,6 +561,11 @@ export function LibraryHomeScreen(props: Props) {
         standalone={active && !path.length && !home.accounts.length && !home.pending.length && home.failed.length === 1} />}
     <div className="home-body" ref={body} hidden={!active}>
       <RetainedPage active={foreground && (!path.length || sheet)} covered={props.detailOpen && !browsing}>
+        {props.folders && !!props.directories?.length && <section className="home-row">
+          <h2>{t('library:serverFiles')}</h2>
+          <div className="library-nav">{props.directories.map(slot => <button key={slot.slotId}
+            onClick={() => props.folders?.(slot.slotId)}><Icon name="folder" size={18} /><bdi>{home.sourceName(slot)}</bdi></button>)}</div>
+        </section>}
         <HomeContent key={home.key} home={home} actions={actions} hero={hero.value === 'true'} edit={() => edit({})}
           open={libraryButton} manage={props.manage} browse={browse} resolveRowAction={resolveRowAction} />
       </RetainedPage>

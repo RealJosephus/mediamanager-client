@@ -16,6 +16,7 @@
     "./stream-address": "./src/stream-address.ts",
     "./danmaku": "./src/danmaku.ts",
     "./device-sign-in": "./src/device-sign-in.ts",
+    "./files": "./src/files.ts",
     "./gamepad": "./src/gamepad.ts",
     "./home-editor": "./src/home-editor.ts",
     "./home": "./src/home.ts",
