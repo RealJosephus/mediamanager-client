@@ -480,7 +480,8 @@ test('a failed origin read or mismatched compact edition switches to the validat
   const bytes = indexedMovie();
   const descriptor = { endpoint: 'https://library.example/media?route=auto', fallbackEndpoint: 'https://library.example/media?route=server',
     windowParameter: 'window', tracksParameter: 'tracks' };
-  for (const fault of ['blocked-prefix', 'blocked-probe', 'different-edition', 'missing-tag', 'wrong-size', 'raw-validator', 'encoded', 'multipart', 'both-replaced']) {
+  for (const fault of ['blocked-prefix', 'blocked-probe', 'different-edition', 'missing-tag', 'wrong-size', 'raw-validator',
+    'X-Stream-Retained-Bytes', 'X-Stream-Stripped-Tracks', 'X-Stream-Stripped-Bytes', 'encoded', 'multipart', 'both-replaced']) {
     const calls: string[] = [];
     const stream = await openMatroskaWindows({ descriptor, audioIndices: [3, 7], selectedAudioIndex: 7,
       signal: new AbortController().signal,
@@ -500,6 +501,7 @@ test('a failed origin read or mismatched compact edition switches to the validat
           'X-Stream-Raw-Bytes': String(end - start + (preferred && fault === 'wrong-size' ? 0 : 1)),
           'X-Stream-Source-ETag': fault === 'both-replaced' || preferred && fault === 'different-edition' ? '"v2"' : '"v1"' });
         if (preferred && fault === 'raw-validator') headers.set('ETag', '"v1"');
+        if (preferred && fault.startsWith('X-Stream-')) headers.set(fault, '1');
         if (preferred && fault === 'encoded') headers.set('Content-Encoding', 'gzip');
         if (preferred && fault === 'multipart') headers.set('Content-Type', 'Multipart/byteranges; boundary=multi');
         if (preferred && fault === 'missing-tag') headers.delete('X-Stream-Source-ETag');
@@ -613,6 +615,59 @@ for (const delegated of [true, false]) test('subtitle attachment fallback keeps 
   await assert.rejects(read(), { name: 'AbortError' });
   assert.deepEqual(calls, [descriptor.endpoint]);
   assert.deepEqual(stream.stats(), { ...previous, retainedBytes: previous.retainedBytes + 64 });
+});
+
+test('cancelling a font while waiting for consent leaves a shared renewal usable by another reader', { timeout: 5000 }, async () => {
+  const bytes = indexedMovie();
+  const descriptor = { endpoint: 'https://proxy.example/stream?ticket=first', expiresAtMs: Date.now() + 300000,
+    tracksParameter: 'keepTracks', windowParameter: 'window' };
+  const owner = new AbortController(), font = new AbortController();
+  const lease = Promise.withResolvers<typeof descriptor>();
+  const calls: string[] = [];
+  let renewals = 0, opening = true;
+  const stream = await openMatroskaWindows({ descriptor, audioIndices: [3, 7], selectedAudioIndex: 7,
+    signal: owner.signal, originalUrl: 'https://library.example/media',
+    async renew() {
+      if (opening) return descriptor;
+      renewals++;
+      return lease.promise;
+    },
+    async fetcher(input, init) {
+      const range = new Headers(init?.headers).get('Range')!;
+      const [, first, last] = /^bytes=(\d+)-(\d+)$/u.exec(range)!;
+      if (!opening) calls.push(String(input) + ' ' + range);
+      return new Response(bytes.slice(Number(first), Number(last) + 1), { status: 206, headers: {
+        'Content-Range': range.replace('=', ' ') + '/' + bytes.length, ETag: '"edition"',
+      } });
+    } });
+  assert.ok(stream);
+  opening = false;
+  const cancelled = stream.readAttachmentRange(70000, 70031, font.signal);
+  const active = stream.readAttachmentRange(70100, 70131, owner.signal);
+  font.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  assert.deepEqual(calls, []);
+  const endpoint = 'https://proxy.example/stream?ticket=next';
+  lease.resolve({ ...descriptor, endpoint });
+  assert.deepEqual(await active, bytes.slice(70100, 70132));
+  assert.equal(renewals, 1);
+  assert.deepEqual(calls, [endpoint + ' bytes=70100-70131']);
+  assert.equal(stream.stats().fallbackReason, undefined);
+});
+
+test('ending playback releases the opening probe even if the source ignores its cancellation', { timeout: 5000 }, async () => {
+  const owner = new AbortController();
+  const descriptor = { endpoint: 'https://proxy.example/stream?ticket=old', expiresAtMs: Date.now() + 100,
+    tracksParameter: 'keepTracks', windowParameter: 'window' };
+  const lease = Promise.withResolvers<typeof descriptor>();
+  let reads = 0;
+  const opening = openMatroskaWindows({ descriptor, signal: owner.signal, audioIndices: [3, 7], selectedAudioIndex: 7,
+    renew: () => lease.promise, fetcher: async () => { reads++; return new Response(null, { status: 403 }); } });
+  owner.abort();
+  await assert.rejects(opening, { name: 'AbortError' });
+  lease.resolve(descriptor);
+  await lease.promise;
+  assert.equal(reads, 0);
 });
 
 test('renews a window lease, retires a refused endpoint and validates raw source coordinates on fallback', async () => {

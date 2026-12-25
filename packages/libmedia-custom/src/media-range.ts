@@ -24,15 +24,19 @@ export function discardMedia(response: Response) {
 export async function fetchMediaResponse(fetcher: typeof fetch, url: URL | string, init: RequestInit & { signal: AbortSignal }): Promise<Response> {
   const { signal } = init;
   signal.throwIfAborted();
-  const pending = Promise.resolve(fetcher(url, init));
+  return awaitMedia(Promise.resolve(fetcher(url, init)), signal, discardMedia);
+}
+
+/** Unsubscribe one cursor without cancelling an operation shared with another. */
+export function awaitMedia<T>(pending: Promise<T>, signal: AbortSignal, discard?: (result: T) => void): Promise<T> {
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason);
     if (signal.aborted) abort();
     else signal.addEventListener('abort', abort, { once: true });
-    pending.then(response => {
+    pending.then(result => {
       signal.removeEventListener('abort', abort);
-      if (signal.aborted) discardMedia(response);
-      else resolve(response);
+      if (signal.aborted) discard?.(result);
+      else resolve(result);
     }, reason => {
       signal.removeEventListener('abort', abort);
       reject(reason);

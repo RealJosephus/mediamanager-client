@@ -1,4 +1,4 @@
-import { boundedBody, checkMediaStatus, discardMedia, fetchMediaResponse, matchesMediaVersion, MediaHttpError, parseContentRange, rangeValidator,
+import { awaitMedia, boundedBody, checkMediaStatus, discardMedia, fetchMediaResponse, matchesMediaVersion, MediaHttpError, parseContentRange, rangeValidator,
   readMediaRange as readMatroskaRange, singleMediaBody, type MediaVersion } from './media-range.ts';
 export { readMatroskaRange };
 import { CLUSTER_ID, matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex, validateClusterPayload,
@@ -102,13 +102,16 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   const original = delegated && originalUrl ? mediaUrl(originalUrl) : undefined;
   let renewal: Promise<MatroskaWindowEndpoint | undefined> | undefined;
   let strippedBytes = 0, retainedBytes = 0, deliveryMode: string | undefined, fallbackReason: string | undefined;
-  async function endpoint() {
+  async function endpoint(cursor?: AbortSignal) {
     signal.throwIfAborted();
+    cursor?.throwIfAborted();
     if (!delegated) return activeUrl;
     if (fallbackReason) throw Error('Window ticket unavailable');
-    renewal ??= Promise.resolve(renew?.()).finally(() => { renewal = undefined; });
-    const next = await renewal;
+    renewal ??= awaitMedia(Promise.resolve(renew?.()), AbortSignal.any([signal, AbortSignal.timeout(15000)]))
+      .finally(() => { renewal = undefined; });
+    const next = await (cursor ? awaitMedia(renewal, cursor) : renewal);
     signal.throwIfAborted();
+    cursor?.throwIfAborted();
     if (!next?.expiresAtMs || next.expiresAtMs <= Date.now() || fallbackReason) throw Error('Window ticket expired');
     const address = mediaUrl(next.endpoint);
     if (address.origin !== initialUrl.origin || address.pathname !== initialUrl.pathname) throw Error('Window endpoint changed');
@@ -157,7 +160,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     if (fallbackReason && original) return read(original);
     let address: URL | undefined;
     try {
-      address = await endpoint();
+      address = await endpoint(cursor);
       const result = await read(address);
       if (!attachment && delegated && !fallbackReason) deliveryMode = 'client-proxy';
       return result;
@@ -275,7 +278,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     for (const candidate of new Set([recover ? fallbackUrl : activeUrl, fallbackUrl])) {
       if (!candidate || delegated && fallbackReason) continue;
       try {
-        const url = new URL(candidate === initialUrl ? await endpoint() : candidate);
+        const url = new URL(candidate === initialUrl ? await endpoint(request) : candidate);
         request.throwIfAborted();
         url.searchParams.set(descriptor.windowParameter, start + '-' + (end - 1));
         url.searchParams.set(descriptor.tracksParameter, keep.join(','));
@@ -287,6 +290,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
         if (response.status !== 200 || response.headers.has('Content-Range') || response.headers.has('ETag') || response.headers.has('Last-Modified')
           || response.headers.get('X-Stream-Window-Layout') !== (positions ? 'sparse' : null)
           || response.headers.has('Accept-Ranges') || !singleMediaBody(response.headers)
+          || ['X-Stream-Retained-Bytes', 'X-Stream-Stripped-Tracks', 'X-Stream-Stripped-Bytes'].some(name => response.headers.has(name))
           || original?.start !== start || original.end !== end - 1 || original.size !== prefix.size
           || response.headers.get('X-Stream-Raw-Bytes') !== String(length)
           || !matchesMediaVersion(prefix, response.headers.get('X-Stream-Source-ETag'), response.headers.get('X-Stream-Source-Last-Modified'))
