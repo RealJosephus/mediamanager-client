@@ -1,4 +1,4 @@
-import type { SourceCatalogEntry, SourceMediaSegment } from './index.ts';
+import type { SourceCatalogEntry, SourceChapter, SourceMediaSegment } from './index.ts';
 
 export type SourceCardKind = 'movie' | 'series' | 'episode' | 'season' | 'video' | 'trailer' | 'collection' | 'playlist'
   | 'artist' | 'album' | 'track' | 'audiobook' | 'book' | 'photo' | 'photo-album' | 'folder' | 'library' | 'channel' | 'program'
@@ -41,6 +41,8 @@ export interface SourceMediaCard extends SourceCatalogEntry {
   canHideFromResume?: boolean;
   canAddToCollection?: boolean;
   segments?: readonly SourceMediaSegment[];
+  /** Chapters carried from a spoken title into its playback queue. */
+  chapters?: readonly SourceChapter[];
 }
 export interface SourceCardPage {
   entries: readonly SourceMediaCard[];

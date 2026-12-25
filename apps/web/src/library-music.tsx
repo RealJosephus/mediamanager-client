@@ -170,7 +170,7 @@ function MusicCatalog({ library, lists, field, heading, queueTab, pane, editMeta
   const list = useRef<HTMLOListElement>(null);
   const { action, request } = usePageAction(list, library.loading, '.music-item', route.album ? heading : field, route);
   const reorder = useListReorder(false);
-  const play = t(library.discNumber === undefined ? 'library:playAlbum' : 'library:playDisc');
+  const play = t(library.resumeAlbum ? 'library:startOver' : library.discNumber === undefined ? 'library:playAlbum' : 'library:playDisc');
   return <>
     {!route.album && !library.queueView && <BrowseSearch shortcut field={field} results={list} draft={library.draft} label={t(library.searchLabel)}
       change={library.setDraft} query={route.search} loading={library.loading} failed={library.failed && !library.canLoadMore} search={library.search}
@@ -179,8 +179,11 @@ function MusicCatalog({ library, lists, field, heading, queueTab, pane, editMeta
       {library.discs.length > 1 && <ChoiceMenu<string> hideLabel label={t('library:musicDiscs')} value={String(library.discNumber ?? 'all')}
         choices={[{ value: 'all', label: t('library:allDiscs') }, ...library.discs.map(number => ({ value: String(number), label: t('library:musicDisc', { number }) }))]}
         onChange={value => library.chooseDisc(value === 'all' ? undefined : Number(value))} />}
-      <button className="primary" aria-label={play} title={play} onClick={() => library.enqueue(library.visibleTracks, 0)}>
-        <Icon name="play" size={16} /><span>{t('common:play')}</span>
+      {library.resumeAlbum && <button className="primary" onClick={library.resumeAlbum}>
+        <Icon name="play" size={16} /><span>{t('home:resume-audio')}</span>
+      </button>}
+      <button className={library.resumeAlbum ? undefined : 'primary'} aria-label={play} title={play} onClick={library.playAlbum}>
+        <Icon name="play" size={16} /><span>{library.resumeAlbum ? play : t('common:play')}</span>
       </button>
       <IconButton icon="queue-add" label={t(library.discNumber === undefined ? 'library:queueAlbum' : 'library:queueDisc')}
         onClick={() => library.enqueue(library.visibleTracks)} />

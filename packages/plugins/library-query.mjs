@@ -68,13 +68,16 @@ export async function fetchLibrary({ variant, userId, views, hideMissing, hidePl
   else params.set('Fields', params.get('Fields') + ',ChildCount');
   if (search?.trim()) params.set('SearchTerm', search.trim());
   let path = 'Users/' + encodeURIComponent(userId) + '/Items';
-  const group = named[tab];
+  const spoken = variant && view.kind === 'audiobooks';
+  const group = named[spoken && tab === 'authors' ? 'artists' : tab];
   let types = tab === 'videos' && view.kind === 'movies' ? 'Movie' : itemTypes[tab] ?? contents[view.kind];
+  if (spoken && tab === 'audiobooks') types = 'MusicAlbum';
+  if (!variant && view.kind === 'books' && (tab === 'favorites' || tab === 'suggestions')) types = 'Book,AudioBook';
   if (group) {
     path = group[0];
-    if (tab === 'genres' && view.kind === 'music') path = 'MusicGenres';
-    if (tab === 'authors') params.set('PersonTypes', 'Author');
-    if (tab === 'artists' || tab === 'album-artists') types = 'Audio,MusicAlbum';
+    if (tab === 'genres' && (view.kind === 'music' || spoken)) path = 'MusicGenres';
+    if (tab === 'authors' && !spoken) params.set('PersonTypes', 'Author');
+    if (tab === 'artists' || tab === 'album-artists' || spoken) types = 'Audio,MusicAlbum';
     params.set('Fields', 'ItemCounts');
   } else if (tab === 'folders') types = view.kind === 'photos' ? 'Photo,PhotoAlbum,Folder' : '';
   else if (tab === 'upcoming') { path = 'Shows/Upcoming'; types = ''; }
@@ -83,6 +86,8 @@ export async function fetchLibrary({ variant, userId, views, hideMissing, hidePl
     params.set('SortBy', 'Random');
     if (hidePlayed) params.set('IsPlayed', 'false');
   }
+  if (!group && (types.includes('AudioBook') || tab === 'folders' && (spoken || view.kind === 'books')))
+    params.set('Fields', params.get('Fields') + ',Chapters');
   if (types) params.set('IncludeItemTypes', types);
   if ((tab === 'series' || tab === 'movies') && tab === view.kind) videoLibraryQuery(params, tab, sort, !!descending, variant);
   else if (sort === 'release' && (tab === 'episodes' || types === 'Movie' && view.kind === 'movies')) {
@@ -126,7 +131,7 @@ export async function fetchLibrary({ variant, userId, views, hideMissing, hidePl
   const page = cardPage(await get(path + '?' + params), start, limit, row => {
     if (!group && (view.kind === 'photos' || tab === 'photos' || tab === 'photo-albums') &&
         !['Photo', 'PhotoAlbum', 'Folder'].includes(row.Type)) return;
-    return map(row, group?.[1]);
+    return map(row, spoken && row.Type === 'Audio' ? 'audiobook' : group?.[1]);
   });
   return { ...page, start, alphabet: alphabetical ? variant ? 'jump' : 'filter' : undefined,
     next: tab === 'suggestions' || sort === 'random' ? null : page.next };

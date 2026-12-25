@@ -57,7 +57,7 @@ const tabs = {
   movies: ['movies', 'suggestions', 'favorites', 'collections', 'genres', 'studios', 'playlists', 'persons'],
   series: ['series', 'suggestions', 'upcoming', 'genres', 'studios', 'episodes', 'collections', 'playlists', 'persons'],
   music: ['albums', 'suggestions', 'album-artists', 'artists', 'playlists', 'songs', 'genres', 'collections'],
-  books: ['folders', 'books', 'authors', 'suggestions', 'genres', 'collections', 'favorites'],
+  books: ['folders', 'books', 'audiobooks', 'authors', 'suggestions', 'genres', 'collections', 'favorites'],
   audiobooks: ['audiobooks', 'authors', 'genres', 'folders'],
   photos: ['folders', 'photos', 'photo-albums'], 'home-videos': ['folders', 'photos', 'photo-albums', 'videos'],
   'music-videos': ['folders', 'suggestions', 'music-videos', 'playlists'],
@@ -71,11 +71,16 @@ const variantTabs = {
   series: ['series', 'suggestions', 'upcoming', 'favorites', 'collections', 'genres', 'tags', 'studios', 'episodes', 'folders', 'playlists'],
   music: ['albums', 'suggestions', 'album-artists', 'artists', 'playlists', 'songs', 'genres', 'tags', 'collections', 'folders'],
   books: ['books', 'collections', 'genres', 'tags', 'folders'],
+  audiobooks: ['audiobooks', 'authors', 'playlists', 'genres', 'tags', 'folders'],
   mixed: ['mixed', 'videos', 'series', 'photos', 'favorites', 'collections', 'genres', 'tags', 'studios', 'playlists', 'folders'],
 };
 
-/** @param {Tab} tab @param {boolean} variant */
-export function tabName(tab, variant) {
+/** @param {Tab} tab @param {boolean} variant @param {View['kind']} [kind] */
+export function tabName(tab, variant, kind) {
+  if (variant && kind === 'audiobooks') {
+    if (tab === 'audiobooks') return 'albums';
+    if (tab === 'authors') return 'artists';
+  }
   return tab === 'on-now' ? variant ? 'suggestions' : 'programs' : tab === 'series-timers' ? variant ? 'series' : 'seriestimers'
     : tab === 'mixed' && variant ? 'moviesshows' : tab.replaceAll('-', '');
 }
@@ -92,7 +97,7 @@ function enabledTabs(row, variant) {
     if (tab === 'mixed') return available.has('movies') && available.has('series');
     if (tab === 'series' && available.has('movies')) return false;
     if (tab === 'videos' && available.has('movies')) return !available.has('series') || kind === 'movies';
-    return available.has(tabName(tab, variant));
+    return available.has(tabName(tab, variant, kind));
   });
 }
 
@@ -117,7 +122,7 @@ export function libraryView(row, config, prefs, variant, root, admin = false) {
   const landing = prefIds.map(raw => {
     const saved = prefs['landing-' + raw] ?? prefs['landing-' + key(raw)];
     const candidate = saved === 'shows' ? 'series' : kind === 'movies' && variant && saved === 'movies' ? 'videos' : saved;
-    return available.find(tab => tabName(tab, variant) === candidate);
+    return available.find(tab => tabName(tab, variant, kind) === candidate);
   }).find(Boolean);
   const first = kind === 'series' && available.includes('episodes') ? 'episodes' : /** @type {Tab} */ (available[0]);
   return { id, kind, name: row.Name, tabs: available, defaultLandingTab: landing ?? first,

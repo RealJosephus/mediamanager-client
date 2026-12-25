@@ -3,7 +3,8 @@ import test from 'node:test';
 import type { SourceListMember, SourceMediaList } from '../../packages/plugin-sdk/src/index.ts';
 import { mergeMembers, playlistMix, playlistSequence } from '../../packages/app-state/src/playlists.ts';
 import { lyricText, lyricTimeline } from '../../packages/app-state/src/music-lyrics.ts';
-import { createMusicQueue, readMusicQueue, type SavedMusicQueue } from '../../packages/app-state/src/music-queue.ts';
+import { createMusicQueue, musicQueueTrack, readMusicQueue, type SavedMusicQueue } from '../../packages/app-state/src/music-queue.ts';
+import { spokenAlbumPlayback } from '../../packages/app-state/src/music.ts';
 
 const track = { id: 'same-song', title: 'Reprise', position: 0, duration: 120 };
 const collection = [1, 2, 3].map(key => ({ key, slotId: key === 2 ? 'guest' : 'listener', track }));
@@ -102,6 +103,28 @@ test('a revoked, changed, interrupted or malformed playlist cannot produce a par
   const short = await playlistMusicSequence(partial, encore, async offset =>
     offset ? { ...partial, next: null, entries: [] } : partial, () => true);
   assert.deepEqual(short, { start: 1, cards: [opening.card, encore.card] });
+});
+
+test('a spoken album resumes at the authorized part and starts over without rewriting source progress', async () => {
+  const chapters = [{ title: 'Descent', start: 360 }];
+  const book = musicQueueTrack({ ...track, kind: 'audiobook', overview: '', playable: true, duration: 720, chapters, position: 370 });
+  const parts = [1, 2, 3].map(index => ({ ...book, id: String(index), continueHere: index === 2 }));
+  const plan = spokenAlbumPlayback(parts)!;
+  assert.deepEqual(plan.resume().map(part => part.id), ['2', '3']);
+  assert.equal(spokenAlbumPlayback(parts.slice(0, 1)), undefined);
+  assert.equal(spokenAlbumPlayback([parts[1]!, parts[1]!]), undefined);
+  assert.equal(spokenAlbumPlayback([parts[1]!, track]), undefined);
+  const queue = createMusicQueue({ async loadMusicQueue() { return { entries: [], position: 0 }; }, async saveMusicQueue() {} });
+  await queue.restore();
+  queue.enqueue('reader', plan.resume(), 0);
+  assert.equal(queue.resumePosition(), 360);
+  assert.deepEqual(queue.snapshot().entries[0]?.track.chapters, chapters);
+  assert.equal(queue.snapshot().entries[0]?.track.continueHere, undefined);
+  queue.enqueue('reader', plan.restart(), 0);
+  assert.equal(queue.resumePosition(), 0);
+  assert.deepEqual(queue.snapshot().entries.map(item => item.track.position), [0, 0, 0]);
+  assert.equal(parts[1]?.position, 370);
+  queue.dispose();
 });
 
 test('spoken resumes rewind once and exact chapter selections survive suspension', async () => {

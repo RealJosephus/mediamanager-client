@@ -586,6 +586,8 @@ export interface SourceTrackEntry extends SourceItemEditor {
   replayGainDb?: number;
   peak?: number;
   isAudiobook?: boolean;
+  /** Sole source-selected starting point within a spoken album listing. */
+  continueHere?: boolean;
   chapters?: readonly SourceChapter[];
 }
 

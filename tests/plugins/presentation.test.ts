@@ -248,6 +248,79 @@ test('older layouts honor aliases and enabled tabs without leaking unplayed epis
   assert.deepEqual(calls.find(row => row.path.endsWith('/Partial'))?.body, { ['landing-' + b]: 'videos' });
 });
 
+test('spoken views round-trip the server tab names and queue only the signed-in album continuation', async () => {
+  const album = { Id: '20', Type: 'MusicAlbum', Name: 'Over the passes', SupportsResume: true };
+  const part = { Id: '23', Type: 'Audio', Name: 'Pass 1', AlbumId: album.Id, SupportsResume: true, IndexNumber: 1,
+    RunTimeTicks: 7_200_000_000, Chapters: [{ StartPositionTicks: 3_600_000_000, Name: 'Descent' }] };
+  const second = { ...part, Id: '24', Name: 'Pass 2', IndexNumber: 2 };
+  const song = { ...part, Id: '25', AlbumId: '26', SupportsResume: false };
+  let next: Row[] = [{ ...second, UserData: { PlaybackPositionTicks: 3_700_000_000 } }];
+  const { session, calls, prefs } = await fixture(emby, {
+    views: [{ Id: '17', Guid: a, Name: 'Spoken', CollectionType: 'audiobooks', Subviews: ['albums', 'artists', 'genres', 'folders'] },
+      { Id: '3', Name: 'Records', CollectionType: 'music' }], prefs: { ['landing-' + a]: 'artists' },
+    pager(path, query) {
+      const items = path === 'AudioBooks/NextUp' ? next : path === 'Artists' ? [{ Id: '7', Name: 'A. Reader', Type: 'MusicArtist' }]
+        : query.has('SearchTerm') ? [part, album, song] : query.get('ParentId') === album.Id ? [part, second]
+          : query.get('ParentId') === song.AlbumId ? [song] : query.get('IncludeItemTypes') === 'MusicAlbum' ? [album] : [part];
+      return Response.json({ Items: items, TotalRecordCount: items.length });
+    },
+  });
+  const { revision, library } = await session.presentation!({ television: false });
+  const view = library.views.find(view => view.id === '17')!;
+  assert.deepEqual(view.tabs, ['audiobooks', 'authors', 'genres', 'folders']);
+  assert.equal(view.defaultLandingTab, 'authors');
+  const page = (tab: typeof view.tabs[number]) => session.libraryPage!(revision, { viewId: '17', tab, offset: 0, limit: 30 });
+  assert.equal((await page('audiobooks')).entries[0]?.kind, 'album');
+  assert.equal(calls.at(-1)?.query.get('IncludeItemTypes'), 'MusicAlbum');
+  assert.equal((await page('authors')).entries[0]?.kind, 'artist');
+  assert.equal(calls.at(-1)?.path, 'Artists');
+  assert.equal(calls.at(-1)?.query.get('PersonTypes'), null);
+  await page('genres');
+  assert.equal(calls.at(-1)?.path, 'MusicGenres');
+  const card = (await page('folders')).entries[0]!;
+  assert.equal(card.kind, 'audiobook');
+  assert.deepEqual(card.chapters, [{ start: 360, title: 'Descent' }]);
+  const query = { text: 'Pass', offset: 0, limit: 30 };
+  const books = await session.searchCatalog!(revision, { ...query, group: 'books' });
+  assert.equal(calls.at(-1)?.query.get('IncludeItemTypes'), 'Book,Audio,MusicAlbum');
+  assert.deepEqual(books.entries.map(entry => entry.id), ['23', '20']);
+  assert.deepEqual((await session.searchCatalog!(revision, { ...query, excludeGroups: ['books'] })).entries.map(row => row.id), ['25']);
+  assert.deepEqual((await session.searchCatalog!(revision, { ...query, excludeGroups: ['songs', 'albums'] })).entries.map(row => row.id), ['23', '20']);
+  const tracks = await session.albumTracks!(album.Id);
+  assert.deepEqual(tracks.map(track => [track.id, !!track.continueHere, track.position]), [['23', false, 0], ['24', true, 370]]);
+  assert.deepEqual(tracks[1]?.chapters, card.chapters);
+  const cursor = calls.at(-1)!;
+  assert.equal(cursor.path, 'AudioBooks/NextUp');
+  assert.equal(cursor.query.get('UserId'), user);
+  assert.equal(cursor.query.get('AlbumId'), album.Id);
+  assert.equal(cursor.query.get('Limit'), '1');
+  next = [song];
+  await assert.rejects(session.albumTracks!(album.Id), /response/);
+  next = [{ ...part, AlbumId: '26' }];
+  await assert.rejects(session.albumTracks!(album.Id), /response/);
+  next = [];
+  assert.ok(!(await session.albumTracks!(album.Id)).some(track => track.continueHere));
+  assert.ok(!(await session.albumTracks!(song.AlbumId))[0]?.isAudiobook);
+  assert.notEqual(calls.at(-1)?.path, 'AudioBooks/NextUp');
+  await session.updatePresentation!(revision, { landing: { '17': 'audiobooks' } });
+  assert.equal(prefs['landing-' + a], 'albums');
+});
+
+test('book views expose playable spoken chapters separately from printed works', async () => {
+  for (const connect of [jellyfin, mediaManager]) {
+    const { session, calls } = await fixture(connect, { views: [{ Id: a, Name: 'Reading', CollectionType: 'books' }],
+      pager: () => Response.json({ Items: [{ Id: b, Type: 'AudioBook', Name: 'Reading', RunTimeTicks: 7_200_000_000,
+        UserData: { PlaybackPositionTicks: 3_700_000_000 }, Chapters: [{ StartPositionTicks: 3_600_000_000, Name: 'Return' }] }], TotalRecordCount: 1 }) });
+    const model = await session.presentation!({ television: false });
+    const [item] = (await session.libraryPage!(model.revision, { viewId: a, tab: 'audiobooks', offset: 0, limit: 24 })).entries;
+    assert.equal(calls.at(-1)?.query.get('IncludeItemTypes'), 'AudioBook');
+    assert.ok(calls.at(-1)?.query.get('Fields')?.split(',').includes('Chapters'));
+    assert.equal(item?.kind, 'audiobook');
+    assert.equal(item?.position, 370);
+    assert.deepEqual(item?.chapters, [{ start: 360, title: 'Return' }]);
+  }
+});
+
 test('home media respects excluded parent aliases without hiding explicitly opened libraries', async () => {
   const hidden = 'ABCD1234-FEDC-4321-8888-901234567890';
   const items = [

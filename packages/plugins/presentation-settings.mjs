@@ -111,7 +111,7 @@ export function changes({ variant, config, settings, patch, sources, views }) {
     const item = sources.find(item => item.Id === id), view = views.find(view => view.id === id);
     if (!item || !view || !view.tabs.includes(tab)) throw new Error('forbidden');
     if (!variant && view.kind === 'music-videos') throw new Error('unsupported');
-    display['landing-' + (view.kind === 'live-tv' ? 'livetv' : writeId(item, variant))] = tabName(tab, variant);
+    display['landing-' + (view.kind === 'live-tv' ? 'livetv' : writeId(item, variant))] = tabName(tab, variant, view.kind);
   }
   return { account, display };
 }

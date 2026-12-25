@@ -116,8 +116,10 @@ function MusicCatalog({ library, slots, lists, editMetadata }: { lists: ReturnTy
       {library.discs.map(number => <Action key={number} label={t('library:musicDisc', { number })}
         checked={library.discNumber === number} press={() => library.chooseDisc(number)} />)}
     </View>}
-    {library.visibleTracks.length > 0 && <View className="flex-row gap-3">
-      <Action primary label={t(library.discNumber === undefined ? 'library:playAlbum' : 'library:playDisc')} press={() => library.enqueue(library.visibleTracks, 0)} />
+    {library.visibleTracks.length > 0 && <View className="flex-row flex-wrap gap-3">
+      {library.resumeAlbum && <Action primary label={t('home:resume-audio')} press={library.resumeAlbum} />}
+      <Action primary={!library.resumeAlbum} label={t(library.resumeAlbum ? 'library:startOver'
+        : library.discNumber === undefined ? 'library:playAlbum' : 'library:playDisc')} press={library.playAlbum} />
       <Action label={t(library.discNumber === undefined ? 'library:queueAlbum' : 'library:queueDisc')} press={() => library.enqueue(library.visibleTracks)} />
     </View>}
     <FlashList key={[library.slot.slotId, route.shelf, route.artist?.id, route.album?.id, route.genre?.id, route.search].join(':')}

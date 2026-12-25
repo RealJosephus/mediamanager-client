@@ -45,6 +45,17 @@ export function albumOrder(tracks: readonly SourceTrackEntry[]) {
     || (a.trackNumber ?? Number.MAX_SAFE_INTEGER) - (b.trackNumber ?? Number.MAX_SAFE_INTEGER));
 }
 
+/** A continuation belongs to the current source, album and selected disc only. */
+export function spokenAlbumPlayback(tracks: readonly SourceTrackEntry[]) {
+  if (!tracks.length || !tracks.every(track => track.isAudiobook)) return;
+  const index = tracks.findIndex(track => track.continueHere);
+  if (index < 0 || tracks.some((track, i) => i !== index && track.continueHere)) return;
+  return {
+    resume: () => tracks.slice(index),
+    restart: () => tracks.map(track => ({ ...track, position: 0 })),
+  };
+}
+
 const musicRoot = (): MusicRoute => ({ shelf: 'artists', search: '' });
 async function loadMusic(api: MusicLibraryApi, slotId: string, route: MusicRoute, offset: number): Promise<SourceMusicPage<MusicItem>> {
   if (route.album) {
@@ -123,6 +134,7 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
   const discNumber = discChoice?.route === route && discChoice.number !== undefined && discs.includes(discChoice.number)
     ? discChoice.number : undefined;
   const visibleTracks = discNumber === undefined ? albumTracks : albumTracks.filter(track => (track.discNumber ?? 1) === discNumber);
+  const spoken = spokenAlbumPlayback(visibleTracks);
   const entries: readonly MusicItem[] = route.album ? visibleTracks : queueView
     ? queue.entries.map(({ key, slotId, track }) => ({ ...track, kind: 'track', queueId: key, queueSlot: slotId })) : page.entries;
 
@@ -145,6 +157,8 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
       : shelf !== 'audiobooks' || slot.capabilities.includes('audiobooks')),
     ...browse, slot, entries, queueView, discHeading, emptyState, searchLabel: searchLabel[route.shelf],
     count: queue.entries.length, current, isCurrent, visibleTracks, discs, discNumber,
+    resumeAlbum: spoken ? () => enqueue(spoken.resume(), 0) : undefined,
+    playAlbum: () => enqueue(spoken ? spoken.restart() : visibleTracks, 0),
     controls, sleep: queue.sleep, queueReady: queue.ready, attached: queue.attached, position: queue.position, mediaSourceId: queue.mediaSourceId,
     storageError: !queue.storageError ? undefined : queue.ready ? 'library:musicSaveError' as const : 'library:musicRestoreError' as const,
     retryingStorage: queue.retryingStorage,

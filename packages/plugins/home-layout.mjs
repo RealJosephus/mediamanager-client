@@ -209,6 +209,9 @@ export async function fetchSection({ plan, sectionId, offset, order, descending 
     Fields: 'Overview,ProviderIds,ParentId,ProductionYear,PremiereDate,EndDate,DateCreated', EnableTotalRecordCount: 'true', EnableUserData: 'true',
     EnableImages: 'true', EnableImageTypes: 'Primary,Thumb,Backdrop,Logo', ImageTypeLimit: '1' });
   const { excluded } = request;
+  if (kind === 'resume-audio' || kind === 'latest' && views.some(view =>
+    view.id === section.libraryId && (view.kind === 'books' || view.kind === 'audiobooks')))
+    query.set('Fields', query.get('Fields') + ',Chapters');
   const needsRoot = !section.libraryId && !['on-now', 'active-recordings', 'playlists', 'collections'].includes(kind);
   /** @param {Row} page */
   async function recommendations(page) {

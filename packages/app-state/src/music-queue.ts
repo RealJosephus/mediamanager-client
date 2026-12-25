@@ -23,6 +23,7 @@ export function musicQueueTrack(item: SourceMediaCard): MusicQueueInput {
   return {
     id: item.id, title: item.title, position: item.position, duration: item.duration, versionId: item.versionId,
     posterUrl: item.posterUrl, isAudiobook: item.kind === 'audiobook',
+    ...(item.kind === 'audiobook' && item.chapters ? { chapters: item.chapters } : {}),
   };
 }
 
@@ -246,7 +247,7 @@ export function createMusicQueue(storage: QueueStorage) {
     },
     enqueue(slotId: string, tracks: readonly MusicQueueInput[], start?: number) {
       if (!state.ready || !tracks.length) return;
-      const added = tracks.map(track => {
+      const added = tracks.map(({ continueHere: _cue, ...track }) => {
         const mediaSourceId = edition(track.versionId);
         return { key: ++serial, slotId, track, ...(mediaSourceId && { mediaSourceId }) };
       });

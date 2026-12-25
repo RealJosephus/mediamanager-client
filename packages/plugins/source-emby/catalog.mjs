@@ -462,7 +462,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     const query = new URLSearchParams({ UserId: userId, StartIndex: String(offset), Limit: String(pageSize),
       SortBy: albumId ? 'ParentIndexNumber,IndexNumber,SortName' : 'SortName', SortOrder: 'Ascending',
       EnableTotalRecordCount: 'true', EnableUserData: String(audio), EnableImages: String(type !== 'Audio') });
-    if (type === 'AudioBook') query.set('Fields', 'Chapters');
+    if (audio) query.set('Fields', 'Chapters');
     if (!artists) { query.set('Recursive', 'true'); query.set('IncludeItemTypes', type); }
     if (artistId) query.set('ArtistIds', artistId);
     if (genreId) query.set('GenreIds', genreId);
@@ -522,7 +522,9 @@ export async function connectEmby({ address, username, password, deviceId, versi
     return { next, entries: rows.map(item => ({
       ...musicTrack(item, filter.albumId),
       ...videos.editEntry(item),
-      ...(audiobook ? { isAudiobook: true, posterUrl: musicCard(item).posterUrl, chapters: extractChapters(item.Chapters, seconds(item.RunTimeTicks)) } : {}),
+      ...(audiobook || item.SupportsResume === true
+        ? { isAudiobook: true, posterUrl: musicCard(item).posterUrl, chapters: extractChapters(item.Chapters, seconds(item.RunTimeTicks)) }
+        : {}),
     })) };
   }
 
@@ -684,10 +686,28 @@ export async function connectEmby({ address, username, password, deviceId, versi
       let offset = 0;
       for (;;) {
         const page = await trackPage('', offset, { albumId });
-        for (const track of page.entries) tracks.set(track.id, track);
-        if (page.next === null) return [...tracks.values()];
+        for (const track of page.entries) {
+          if (tracks.has(track.id) || track.albumId !== albumId) throw new Error('response');
+          tracks.set(track.id, track);
+        }
+        if (page.next === null) break;
+        if (!page.entries.length || page.next <= offset) throw new Error('response');
         offset = page.next;
       }
+      const entries = [...tracks.values()];
+      if (entries.length && entries.every(track => track.isAudiobook)) {
+        const query = new URLSearchParams({ UserId: userId, AlbumId: albumId, Limit: '1',
+          EnableUserData: 'true', EnableTotalRecordCount: 'false' });
+        const result = await (await request('AudioBooks/NextUp?' + query)).json();
+        if (!Array.isArray(result?.Items) || result.Items.length > 1) throw new Error('response');
+        if (result.Items.length) {
+          const item = result.Items[0], start = tracks.get(item?.Id);
+          if (!start || item.Type !== 'Audio' || item.AlbumId !== albumId) throw new Error('response');
+          start.continueHere = true;
+          if (item.UserData?.PlaybackPositionTicks != null) start.position = seconds(item.UserData.PlaybackPositionTicks);
+        }
+      }
+      return entries;
     },
     /** @param {string} trackId @param {string} [mediaSourceId] */
     async lyrics(trackId, mediaSourceId) {

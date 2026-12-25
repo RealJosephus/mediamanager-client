@@ -61,6 +61,25 @@ export async function verifySpoken(t, { catalog, file, observer, origin, kind, r
   assert.equal(saved?.position, 370);
   assert.equal((await list(observer))[0].position, 0);
   assert.ok(chapters?.some(chapter => chapter.start === 360 && chapter.title === 'Return'));
+  const presentation = typeof catalog.presentation === 'function' ? catalog : catalog.presentation;
+  const model = await presentation.presentation({ television: false });
+  const view = model.library.views.find(view => view.kind === (kind === 'emby' ? 'audiobooks' : 'books'));
+  assert.ok(view?.tabs.includes('audiobooks'), JSON.stringify(model.library.views.map(row => [row.kind, row.tabs])));
+  const { entries } = await presentation.libraryPage(model.revision, { viewId: view.id, tab: 'audiobooks', offset: 0, limit: 48 });
+  if (kind === 'emby') {
+    const album = entries.find(row => row.kind === 'album' && row.id === saved.albumId);
+    assert.ok(album, JSON.stringify(entries.map(row => [row.id, row.kind, row.title])));
+    const tracks = await catalog.albumTracks(album.id);
+    assert.deepEqual(tracks.filter(track => track.continueHere).map(track => [track.id, track.position]), [[book.id, 370]]);
+    assert.deepEqual(tracks[0].chapters, saved.chapters);
+    assert.ok(!(await observer.albumTracks(album.id)).some(track => track.continueHere));
+  } else {
+    const card = entries.find(row => row.id === book.id);
+    assert.equal(card?.kind, 'audiobook');
+    assert.equal(card.position, 370);
+    assert.deepEqual(card.chapters ?? [], saved.chapters);
+  }
+  t.diagnostic('Verified the spoken library tab and account-scoped continuation on ' + kind);
 }
 
 export async function makeMusicFixture(directory, includeLongerTrack = false) {

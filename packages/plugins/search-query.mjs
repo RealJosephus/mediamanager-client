@@ -41,6 +41,9 @@ export async function searchItems({ variant, userId, query, search, hideMissing,
     Recursive: 'true', EnableImages: 'true', EnableImageTypes: 'Primary,Thumb,Backdrop,Logo', ImageTypeLimit: '1',
     Fields: 'Overview,ParentId,ProviderIds,CanDownload,ProductionYear,PremiereDate,EndDate', EnableUserData: 'true', EnableTotalRecordCount: 'true' });
   let path = 'Users/' + encodeURIComponent(userId) + '/Items';
+  const books = search.groups.includes('books');
+  if (books && (group === 'books' || !group && !excluded.includes('books')))
+    params.set('Fields', params.get('Fields') + ',Chapters');
   /** @type {Card['kind'] | undefined} */
   let kind;
   if (!term) {
@@ -62,8 +65,13 @@ export async function searchItems({ variant, userId, query, search, hideMissing,
     else if (!variant && group === 'artists') { path = 'Artists'; kind = 'artist'; }
     else if (!variant && group === 'programs') { path = 'LiveTv/Programs'; kind = 'program'; }
     else {
-      if (group) params.set('IncludeItemTypes', types[group]);
-      else if (excluded.length) params.set('ExcludeItemTypes', excluded.filter(key => Object.hasOwn(types, key)).map(key => types[key]).join(','));
+      if (group) params.set('IncludeItemTypes', variant && group === 'books' ? 'Book,Audio,MusicAlbum' : types[group]);
+      else if (excluded.length) {
+        // Spoken titles and music share the same wire types. Keep their common page cursor.
+        const omit = excluded.filter(key => Object.hasOwn(types, key) &&
+          !(variant && books && !excluded.includes('books') && (key === 'albums' || key === 'songs')));
+        if (omit.length) params.set('ExcludeItemTypes', omit.map(key => variant && key === 'books' ? 'Book' : types[key]).join(','));
+      }
       if (hideMissing && group === 'episodes') params.set('IsMissing', 'false');
       if (variant) params.set('GroupProgramsBySeries', 'true');
     }
@@ -71,7 +79,13 @@ export async function searchItems({ variant, userId, query, search, hideMissing,
   const page = cardPage(await get(path + '?' + params), offset, limit, value => {
     const card = map(value, kind);
     // Some search providers ignore exclusions. Keep pagination based on the unfiltered server page.
-    if (card && excluded.some(key => types[key]?.split(',').includes(String(value.Type)))) return;
+    const spoken = variant && value.SupportsResume === true && (value.Type === 'Audio' || value.Type === 'MusicAlbum');
+    if (spoken && books) {
+      if (excluded.includes('books') || group && group !== 'books') return;
+    } else {
+      if (group === 'books' && value.Type !== 'Book' && value.Type !== 'AudioBook') return;
+      if (card && excluded.some(key => types[key]?.split(',').includes(String(value.Type)))) return;
+    }
     if (group === 'photos' && card?.kind !== 'photo' && card?.kind !== 'photo-album') return;
     return card;
   });

@@ -40,10 +40,11 @@ function list(input) {
  *   deviceStorage?: import('../plugin-sdk/src/index.ts').ScopedStorage; selfPolicy?: boolean;
  *   collectionWrites?: import('./playlists.mjs').CollectionWrites;
  *   playlistRules?: import('./playlists.mjs').PlaylistRules;
+ *   chapters?(entries: unknown, duration: number): import('../plugin-sdk/src/index.ts').SourceChapter[];
  *   onModel?(model: Presentation, config: Row, policy: Row, locale?: string): void; userId: string; variant: boolean; native: boolean; providerIds(raw: Row | undefined): Card['providerIds']}} input
  * @returns {Omit<Contract, 'hideFromResume'> & Partial<Pick<Contract, 'hideFromResume'>>}
  */
-export function presentationMethods({ request, userId, root, variant, native, providerIds, onModel, deviceStorage, collectionWrites, playlistRules, selfPolicy }) {
+export function presentationMethods({ request, userId, root, variant, native, providerIds, chapters, onModel, deviceStorage, collectionWrites, playlistRules, selfPolicy }) {
   const accountPath = 'Users/' + encodeURIComponent(checkedId(userId));
   const homePath = accountPath + '/HomeSections';
   const displayPath = 'DisplayPreferences/usersettings?' + new URLSearchParams({ UserId: userId, Client: 'emby' });
@@ -124,9 +125,11 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     };
     /** @param {Row} row @param {Card['kind']} [kind] @param {boolean} [canHide] @param {boolean} [episodeImages] */
     function map(row, kind, canHide = false, episodeImages = true) {
+      if (!kind && variant && row.Type === 'Audio' && row.SupportsResume === true) kind = 'audiobook';
       const card = mediaCard(row, { root, providerIds, hideSpoilers: settings.hideSpoilers, kind, episodeImages,
         canDownload: native && policy.EnableContentDownloading !== false, canHide });
       if (!card || card.missing && model.library.hideMissingEpisodes) return;
+      if (card.kind === 'audiobook' && chapters && Array.isArray(row.Chapters)) card.chapters = chapters(row.Chapters, card.duration);
       if (policy.EnableMediaPlayback === false) card.playable = false;
       if (!card.missing) Object.assign(card, itemEditor(row, policy, variant, options.locale));
       if (model.collectionEditing && !card.missing && collectionCandidate(row, variant)) card.canAddToCollection = true;
