@@ -1868,7 +1868,7 @@ async function openAdaptiveFilm(t, protocol, source) {
 
   const user = 'a'.repeat(32), token = 'b'.repeat(32), itemId = '7'.repeat(32);
   const requests = [];
-  const fixture = { negotiations: 0, emptyLow: false };
+  const fixture = { negotiations: 0, emptyLow: false, stoppedAt: 0, returnedAt: 0 };
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, range');
@@ -1944,7 +1944,9 @@ async function openAdaptiveFilm(t, protocol, source) {
     if (url.pathname === '/media/Users/' + user + '/Items') {
       json(200, { Items: [{ Id: itemId, Type: 'Movie', Name: 'Adaptive Film', ProductionYear: 2026 }], TotalRecordCount: 1, StartIndex: 0 });
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + itemId) {
-      json(200, { Id: itemId, Type: 'Movie', Name: 'Adaptive Film', ProductionYear: 2026, RunTimeTicks: 240000000, UserData: { PlaybackPositionTicks: 0 } });
+      fixture.returnedAt = fixture.stoppedAt;
+      json(200, { Id: itemId, Type: 'Movie', Name: 'Adaptive Film', ProductionYear: 2026, RunTimeTicks: 240000000,
+        UserData: { PlaybackPositionTicks: fixture.returnedAt } });
     } else if (url.pathname === '/media/Items/' + itemId + '/PlaybackInfo') {
       const sessionId = String(++fixture.negotiations).padStart(32, 'c');
       const allowDirect = body.EnableDirectPlay !== false;
@@ -1959,6 +1961,7 @@ async function openAdaptiveFilm(t, protocol, source) {
         }],
       });
     } else if (url.pathname.startsWith('/media/Sessions/Playing') || url.pathname === '/media/Videos/ActiveEncodings' || url.pathname === '/media/Sessions/Logout') {
+      if (url.pathname === '/media/Sessions/Playing/Stopped') fixture.stoppedAt = body.PositionTicks;
       res.writeHead(204).end();
     } else json(404, {});
   }));
@@ -1982,6 +1985,30 @@ async function openAdaptiveFilm(t, protocol, source) {
   const play = page.getByRole('button', { name: 'Play', exact: true });
   const quality = page.getByRole('group', { name: 'Quality' });
   return { player, page, pause, play, quality, api, itemId, token, requests, fixture };
+}
+
+async function closeAdaptiveFilm(page, fixture) {
+  await page.waitForFunction(() => Number(window.AVPlayer?.Instances[0]?.currentTime) >= 1000);
+  const before = await page.evaluate(() => Number(window.AVPlayer.Instances[0].currentTime));
+  await videoBack(page).click();
+  try {
+    await page.getByRole('button', { name: 'Resume playback', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Start over', exact: true }).waitFor();
+    await page.waitForFunction(() => !window.AVPlayer || window.AVPlayer.Instances.length === 0);
+  } catch (error) {
+    const state = await page.evaluate(() => ({
+      actions: [...document.querySelectorAll('.detail-start button')].map(button => button.textContent),
+      instances: window.AVPlayer?.Instances.length,
+      stopping: document.querySelector('.stage')?.getAttribute('aria-busy'),
+      error: !!document.querySelector('[role=alert]'),
+    }));
+    throw new Error(JSON.stringify({ before, ...fixture, ...state }), { cause: error });
+  }
+  assert.ok(fixture.stoppedAt >= (before - 400) * 10000 && fixture.stoppedAt < 240000000,
+    JSON.stringify({ before, ...fixture }));
+  assert.equal(fixture.returnedAt, fixture.stoppedAt);
+  const seconds = Math.floor(fixture.returnedAt / 1e7);
+  assert.equal(await page.locator('.detail-start .start').innerText(), 'Resume at 0:' + String(seconds).padStart(2, '0'));
 }
 
 for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks a local ${protocol} rendition without opening another encoding`, { timeout: 90000 }, async t => {
@@ -2064,9 +2091,7 @@ for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks 
   assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/Stopped')).length, 1);
 
   await closePanel(page);
-  await videoBack(page).click();
-  await page.getByRole('button', { name: 'Start playback', exact: true }).or(page.getByRole('button', { name: 'Resume playback' })).first().waitFor();
-  await page.waitForFunction(() => !window.AVPlayer || window.AVPlayer.Instances.length === 0);
+  await closeAdaptiveFilm(page, fixture);
 
   const plans = requests.filter(({ url }) => url.pathname.endsWith('/PlaybackInfo'));
   assert.equal(plans.length, 2);
@@ -2172,8 +2197,7 @@ for (const protocol of ['HLS', 'DASH']) for (const source of ['MediaManager', 'J
     await outputTone(page, 960);
     assert.equal(await recovery.count(), 0);
     assert.equal(requests.filter(r => r.url.pathname.endsWith('/PlaybackInfo')).at(-1).body.EnableDirectPlay, false);
-    await videoBack(page).click();
-    await page.getByRole('button', { name: 'Start playback', exact: true }).waitFor();
+    await closeAdaptiveFilm(page, fixture);
     const allStops = requests.filter(r => r.url.pathname.endsWith('/Stopped'));
     assert.deepEqual(allStops.map(r => r.body.PlayMethod), [
       'DirectPlay', 'DirectPlay', 'DirectStream', 'Transcode', 'DirectPlay', 'DirectPlay', 'Transcode',
