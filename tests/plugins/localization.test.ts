@@ -28,10 +28,11 @@ test('shared administrator translations preserve placeholders, user data and ser
     const code = await readFile(new URL('../../packages/plugins/media-browser-' + module + '.mjs', import.meta.url), 'utf8');
     for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(accessLabels[match[1]!] ?? dictionary[match[1]!], match[1]);
   }
-  for (const module of ['accounts', 'admin', 'backups', 'clients', 'keys', 'libraries', 'lineups', 'live', 'logs', 'mappings', 'network', 'packages', 'policy', 'schedules', 'system']) {
+  for (const module of ['accounts', 'admin', 'backups', 'clients', 'keys', 'libraries', 'library-options', 'library-providers',
+    'lineups', 'live', 'logs', 'mappings', 'network', 'packages', 'policy', 'schedules', 'system']) {
     const code = await readFile(new URL('../../packages/plugins/media-browser-' + module + '.mjs', import.meta.url), 'utf8');
     for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(dictionary[match[1]!], module + ' ' + match[1]);
-    if (['system', 'packages', 'policy', 'schedules'].includes(module)) for (const map of code.matchAll(/new Map\(\[([\s\S]*?)\]\)/g)) {
+    if (['system', 'packages', 'policy', 'schedules', 'library-options'].includes(module)) for (const map of code.matchAll(/new Map\(\[([\s\S]*?)\]\)/g)) {
       for (const match of map[1]!.matchAll(/\['[\w-]+', '([^']+)'\]/g)) assert.ok(dictionary[match[1]!], match[1]);
     }
   }

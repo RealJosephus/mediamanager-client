@@ -650,6 +650,8 @@ async function editAdminSchema(t, engine) {
   let exposeArchiveTag = false;
   let conflictReads = 0;
   const liveWrites = [];
+  const library = { ItemId: '4'.repeat(32), Name: 'Cinema', CollectionType: 'movies', Locations: ['/media'],
+    LibraryOptions: { PathInfos: [{ Path: '/media' }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: ['Atlas'] }] } };
   const tuners = ['First', 'Second'].map((FriendlyName, index) => ({
     Id: String(index + 1).repeat(32), Type: 'm3u', FriendlyName, TunerCount: 2,
     Url: 'https://private.example.test/' + index + '?token=private-value',
@@ -695,6 +697,22 @@ async function editAdminSchema(t, engine) {
         if (exposeArchiveTag) res.setHeader('ETag', '"archives,empty"');
         return json(200, []);
       case '/System/Configuration': return json(200, { ServerName: 'Schema server' });
+      case '/Library/VirtualFolders':
+        res.setHeader('ETag', '"cinema"');
+        return json(200, [library]);
+      case '/Libraries/AvailableOptions':
+        assert.equal(url.searchParams.get('LibraryContentType'), 'movies');
+        return json(200, { TypeOptions: [{ Type: 'Movie', MetadataFetchers: [{ Name: 'Atlas' }, { Name: 'Local' }],
+          SupportedImageTypes: ['Backdrop'], DefaultImageOptions: [{ Type: 'Backdrop', Limit: 5, MinWidth: 1280 }] }] });
+      case '/Localization/Cultures': return json(200, [{ DisplayName: 'English', TwoLetterISOLanguageName: 'en', ThreeLetterISOLanguageName: 'eng' }]);
+      case '/Localization/Countries': return json(200, [{ DisplayName: 'Canada', TwoLetterISORegionName: 'CA' }]);
+      case '/Library/VirtualFolders/LibraryOptions':
+        assert.equal(req.method, 'POST');
+        assert.equal(req.headers['if-match'], '"cinema"');
+        assert.equal(body.Id, library.ItemId);
+        assert.deepEqual(body.LibraryOptions.PathInfos, library.LibraryOptions.PathInfos);
+        library.LibraryOptions = body.LibraryOptions;
+        return res.writeHead(204).end();
       case '/Storage/Management':
         if (req.method === 'POST') {
           if (body.action === 'create-instance' && body.type === 'http') {
@@ -795,6 +813,28 @@ async function editAdminSchema(t, engine) {
   assert.equal(await navigation.getByRole('button').count(), 0);
   exposeArchiveTag = true;
   await retry.click();
+  await navigation.getByRole('button', { name: 'Media libraries', exact: true }).click();
+  await navigation.getByRole('button', { name: 'Cinema', exact: true }).click();
+  await button('Providers and images for Movies').click();
+  await button('Metadata providers 1. Atlas · Enabled').waitFor();
+  assert.equal(await button('Add entry · Metadata providers').count(), 0);
+  assert.equal(await button('Remove 1').count(), 0);
+  assert.equal(await page.getByRole('textbox', { name: 'Provider' }).count(), 0);
+  await button('Move down').click();
+  await button('Metadata providers 2. Atlas · Enabled').click();
+  await option('1. Local · Disabled').click();
+  await button('Status Disabled').click();
+  await option('Enabled').click();
+  await page.getByLabel('Backdrop minimum width (px)', { exact: true }).fill('1920');
+  await button('Apply changes').click();
+  await page.getByText('Changes saved.', { exact: true }).waitFor();
+  const [movie] = library.LibraryOptions.TypeOptions;
+  assert.deepEqual(movie.MetadataFetcherOrder, ['Local', 'Atlas']);
+  assert.deepEqual(movie.MetadataFetchers, ['Local', 'Atlas']);
+  assert.deepEqual(movie.ImageOptions, [{ Type: 'Backdrop', Limit: 5, MinWidth: 1920 }]);
+  await button('Back to Cinema').click();
+  await button('Back to Media libraries').click();
+  await button('Back to server administration').click();
   await navigation.getByRole('button', { name: 'Storage', exact: true }).click();
   await page.getByText('movies · Read only · Case sensitive', { exact: true }).waitFor();
   await button('Check access to /media').click();

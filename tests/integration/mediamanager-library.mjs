@@ -26,7 +26,7 @@ import { verifyShelfEditing } from './books.mjs';
 import { verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
 import { verifyLyricGrant, verifyLyrics } from './lyrics.mjs';
 import { verifyArtwork } from './artwork.mjs';
-import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLiveSources, verifyNetworkSettings } from './server-admin.mjs';
+import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyLibraryOptions, verifyLiveSources, verifyNetworkSettings } from './server-admin.mjs';
 import { guideAccount } from './guide-account.mjs';
 import { tunerDiscovery } from './tuner-discovery.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
@@ -1087,6 +1087,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         await provision(path, original);
       }
     });
+    await t.test('select subtitle languages and movie providers without rewriting library paths', () =>
+      verifyLibraryOptions(reopenedAdmin, moviesPage.value, readMovies, original => provision('/Library/VirtualFolders/LibraryOptions', original)));
     await t.test('create, rename, protect and remove a user with the management-only key', () =>
       verifyAccountOperations(reopenedAdmin, address, connectSource, 'mediamanager'));
     const accountRequest = async (resource, method, body) => {

@@ -317,7 +317,8 @@ function taskLabel(key) {
  * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, copyAccounts?: boolean | (() => Promise<boolean>), reviewConfiguration?: ReviewConfiguration,
  *   accountTemplate?: import('./account-copy.mjs').AccountTemplate, splashscreen?: boolean | { exposesLocation(version: unknown): boolean },
  *   policy?: Pick<import('./media-browser-policy.mjs').PolicyOptions, 'unrated' | 'dayGroups'>,
- *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor, allowPublishedEquals?: boolean, inlineNetwork?: InlineNetwork,
+ *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor, shortLibraryLanguages?: boolean,
+ *   allowPublishedEquals?: boolean, inlineNetwork?: InlineNetwork,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, labels?: Record<string, readonly string[]>,
  *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>, sidecarsOnly?: boolean, selfPolicy?: boolean }
  *   & Parameters<typeof backupAdmin>[2] & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
@@ -361,7 +362,7 @@ export function adminOperations(request, root, options = {}) {
   const manager = packageAdmin(tr, request, packages, options.reviewConfiguration);
   const backup = backupAdmin(tr, request, options);
   const libraries = libraryAdmin(tr, request, (name, record, prefix, values) =>
-    settingsSection(name, record, prefix, values, undefined, tr), postDeletes, options.reviewConfiguration, options.libraryEditor);
+    settingsSection(name, record, prefix, values, undefined, tr), postDeletes, options.reviewConfiguration, options.libraryEditor, options.shortLibraryLanguages);
   const live = liveSourceAdmin(tr, request, options);
   const branding = options.splashscreen ? splashscreenAdmin(tr, request, options.reviewConfiguration,
     typeof options.splashscreen === 'object' ? options.splashscreen.exposesLocation : undefined) : undefined;

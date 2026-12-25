@@ -6,6 +6,48 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, isInputField, isUiFieldVisible, validImageAttachment, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { artworkSamples, assertArtwork } from './artwork.mjs';
 
+export async function verifyLibraryOptions(owner, page, read, restore, kind = 'mediamanager') {
+  const original = await read();
+  const id = original.ItemId || original.Id;
+  assert.ok(id);
+  const view = await owner.loadAdminState(page);
+  assert.ok(validateUiSchema(view.schema).valid);
+  const fields = view.schema.sections.flatMap(section => section.fields);
+  const languages = 'options.SubtitleDownloadLanguages';
+  const english = kind === 'emby' ? 'en' : 'eng';
+  assert.ok(fields.find(field => field.id === languages)?.options.some(choice => choice.value === english));
+  assert.equal(fields.find(field => field.id === 'options.PreferredMetadataLanguage').kind, 'select');
+  assert.ok(!view.editableFields.includes('options.TypeOptions'));
+  assert.ok(!view.editableFields.includes('options.PathInfos'));
+  try {
+    const saved = await owner.saveAdminState({ [languages]: [english], 'options.PreferredMetadataLanguage': 'it' }, view.baselineSnapshot);
+    assert.deepEqual(saved.values[languages], [english]);
+    const current = (await read()).LibraryOptions;
+    assert.deepEqual(current.SubtitleDownloadLanguages, [english]);
+    assert.equal(current.PreferredMetadataLanguage, 'it');
+    assert.deepEqual(current.PathInfos, original.LibraryOptions.PathInfos);
+    const movie = saved.pages.find(link => link.value.endsWith(':type:Movie'));
+    assert.ok(movie);
+    const detail = await owner.loadAdminState(movie.value);
+    assert.ok(validateUiSchema(detail.schema).valid);
+    const providers = detail.schema.sections.flatMap(section => section.fields).find(field => field.fixedRows);
+    assert.ok(providers);
+    const rows = detail.values[providers.id];
+    const next = rows.map((row, i) => i ? row : { ...row, enabled: row.enabled === 'yes' ? 'no' : 'yes' });
+    const changed = await owner.saveAdminState({ [providers.id]: next }, detail.baselineSnapshot);
+    assert.deepEqual(changed.values[providers.id], next);
+    const updated = (await read()).LibraryOptions;
+    const options = updated.TypeOptions.find(row => row.Type === 'Movie');
+    assert.equal(options[providers.id.slice('options.'.length)].includes(next[0].name), next[0].enabled === 'yes');
+    assert.deepEqual(updated.SubtitleDownloadLanguages, [english]);
+    assert.deepEqual(updated.PathInfos, original.LibraryOptions.PathInfos);
+  } finally { await restore({ Id: id, LibraryOptions: original.LibraryOptions }); }
+  const restored = (await read()).LibraryOptions;
+  assert.deepEqual(restored.SubtitleDownloadLanguages ?? [], original.LibraryOptions.SubtitleDownloadLanguages ?? []);
+  assert.deepEqual(restored.TypeOptions, original.LibraryOptions.TypeOptions);
+  assert.deepEqual(restored.PathInfos, original.LibraryOptions.PathInfos);
+}
+
 export async function verifyNetworkSettings(owner, read, restore, kind = 'mediamanager') {
   const original = await read();
   const view = await owner.loadAdminState('network');

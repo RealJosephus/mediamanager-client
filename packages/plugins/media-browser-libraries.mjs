@@ -1,11 +1,13 @@
 // @ts-check
 import { action } from './media-browser-controls.mjs';
+import { libraryChoices } from './media-browser-library-options.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
 /** @typedef {import('./media-browser-admin.mjs').ConfigurationReview} Review */
 /** @typedef {import('./media-browser-admin.mjs').AdminRequest} Request */
 /** @typedef {{ fields: import('../plugin-sdk/src/index.ts').UiSchemaField[], values: Record<string, unknown>,
+ *   checks?: Record<string, string>, hidden?: ReadonlySet<string>,
  *   merge(record: Record<string, unknown>, before: Snapshot, changes: Snapshot): void }} LibraryFields */
 /** @typedef {(tr: import('./media-browser-admin.mjs').Translate, record: Snapshot) => Promise<LibraryFields>} LibraryEditor */
 /** @typedef {{ Name: string, Id?: string, ItemId?: string, Locations: string[], CollectionType?: string,
@@ -58,8 +60,9 @@ function paths(folder) {
  * @param {boolean} postDeletes
  * @param {import('./media-browser-admin.mjs').ReviewConfiguration} [reviewConfiguration]
  * @param {LibraryEditor} [editor]
+ * @param {boolean} [shortLanguages]
  */
-export function libraryAdmin(tr, request, fields, postDeletes, reviewConfiguration, editor) {
+export function libraryAdmin(tr, request, fields, postDeletes, reviewConfiguration, editor, shortLanguages = false) {
   const review = () => reviewConfiguration?.(endpoint);
   /** @param {Review} [snapshot] @returns {Request} */
   function writer(snapshot) {
@@ -112,9 +115,19 @@ export function libraryAdmin(tr, request, fields, postDeletes, reviewConfigurati
   async function load(page, snapshot) {
     const rows = await folders(snapshot);
     if (page === 'libraries') return index(rows);
-    const folder = rows.find(row => folderPage(row) === page);
+    const root = page.split(':type:')[0];
+    const folder = rows.find(row => folderPage(row) === root);
     if (!folder) throw new Error('configuration-changed');
     const target = identity(folder);
+    const record = folder.LibraryOptions ?? {};
+    const choices = target.id && folder.LibraryOptions
+      ? await libraryChoices(request, tr, record, folder.CollectionType, folderPage(folder), page, shortLanguages) : undefined;
+    if (page !== root) {
+      if (!choices?.detail) throw Error('configuration-changed');
+      const { fields, values } = choices.detail;
+      return { schema: { version: 1, sections: [{ id: 'options.', title: choices.title, fields }] }, values,
+        editableFields: fields.map(field => field.id), baselineSnapshot: { page, record, target, extras: choices.detail } };
+    }
     const locations = paths(folder);
     const progress = typeof folder.RefreshProgress === 'number' ? ' ' + tr.number(folder.RefreshProgress / 100,
       { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '';
@@ -137,11 +150,11 @@ export function libraryAdmin(tr, request, fields, postDeletes, reviewConfigurati
       { id: 'scanAfterAdd', kind: 'switch', label: tr('Scan after adding') },
       action('addPath', tr('Add folder'), tr('Add the selected folder to {name}?', { name: folder.Name })),
     ] });
-    const record = folder.LibraryOptions ?? {};
-    const extras = target.id && folder.LibraryOptions ? await editor?.(tr, record) : undefined;
+    const specific = target.id && folder.LibraryOptions ? await editor?.(tr, record) : undefined;
+    const extras = combine(choices?.common, specific);
     // Paths have their own endpoints. A generic JSON editor must never bypass the directory grants.
     const options = Object.fromEntries(Object.entries(record).filter(([name]) => !/^(?:pathinfos|paths|locations)$/i.test(name)
-      && !(extras && Object.hasOwn(extras.values, 'options.' + name))));
+      && !extras?.hidden?.has(name) && !(extras && Object.hasOwn(extras.values, 'options.' + name))));
     const editableFields = [];
     if (target.id && (extras || Object.keys(options).length)) {
       const section = fields(tr('Library options'), options, 'options.', values);
@@ -150,7 +163,7 @@ export function libraryAdmin(tr, request, fields, postDeletes, reviewConfigurati
       sections.push({ ...section, fields: all });
       editableFields.push(...all.map(field => field.id));
     }
-    return { schema: { version: 1, sections }, values, editableFields,
+    return { schema: { version: 1, sections }, values, editableFields, ...(choices?.pages?.length && { pages: choices.pages }),
       baselineSnapshot: { page, record, target, locations, extras } };
   }
 
@@ -214,15 +227,30 @@ export function libraryAdmin(tr, request, fields, postDeletes, reviewConfigurati
   /** @param {Snapshot} before @param {Snapshot} latest @param {Record<string, unknown>} options @param {Snapshot} changes @param {Review} [snapshot] */
   async function save(before, latest, options, changes, snapshot) {
     const target = /** @type {ReturnType<typeof identity>} */ (latest.target);
-    if (!target?.id || JSON.stringify(before.target) !== JSON.stringify(target)) throw new Error('configuration-changed');
+    if (!target?.id || before.page !== latest.page || JSON.stringify(before.target) !== JSON.stringify(target)) throw new Error('configuration-changed');
     const extras = extraFields(latest);
     if (extras) {
       const previous = extraFields(before);
       if (!previous) throw new Error('configuration-changed');
+      for (const key of Object.keys(changes)) {
+        if (previous.checks?.[key] !== extras.checks?.[key]) throw new Error('configuration-changed');
+      }
       extras.merge(options, previous.values, changes);
     }
     await writer(snapshot)(endpoint + '/LibraryOptions', { method: 'POST', body: JSON.stringify({ Id: target.id, LibraryOptions: options }) });
   }
 
   return { load, act, save, review, extraFields, owns: (/** @type {string} */ page) => page === 'libraries' || page.startsWith('library:') };
+}
+
+/** @param {LibraryFields | undefined} common @param {LibraryFields | undefined} specific
+ * @returns {LibraryFields | undefined} */
+function combine(common, specific) {
+  if (!common || !specific) return common ?? specific;
+  return { fields: [...specific.fields, ...common.fields], values: { ...specific.values, ...common.values },
+    checks: { ...specific.checks, ...common.checks }, hidden: new Set([...(specific.hidden ?? []), ...(common.hidden ?? [])]),
+    merge(record, before, changes) {
+      specific.merge(record, before, changes);
+      common.merge(record, before, changes);
+    } };
 }

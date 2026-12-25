@@ -5,10 +5,12 @@ import identificationLabels from './identification-labels.mjs';
 import versionLabels from './version-labels.mjs';
 import accountCopyLabels from './account-copy-labels.mjs';
 import guideLabels from './guide-labels.mjs';
+import libraryLabels from './media-browser-library-labels.mjs';
 
 // Columns follow the language order in localize.mjs. Only plugin-owned literals are keys.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  ...libraryLabels,
   "Scope, subnet or interface": ["Scope, subnet or interface", "范围、子网或网卡", "範圍、子網或網路介面", "範圍、子網或網絡介面", "範囲、サブネット、インターフェース", "범위, 서브넷 또는 인터페이스", "Bereich, Subnetz oder Schnittstelle", "Portée, sous-réseau ou interface", "Ámbito, subred o interfaz", "النطاق أو الشبكة الفرعية أو الواجهة", "טווח, רשת משנה או ממשק"],
   "Server URL, host or IP address": ["Server URL, host or IP address", "服务器网址、主机名或 IP 地址", "伺服器網址、主機名稱或 IP 位址", "伺服器網址、主機名稱或 IP 地址", "サーバー URL、ホスト名、IP アドレス", "서버 URL, 호스트 또는 IP 주소", "Server-URL, Host oder IP-Adresse", "URL du serveur, hôte ou adresse IP", "URL del servidor, host o dirección IP", "رابط الخادم أو المضيف أو عنوان IP", "כתובת השרת, שם מארח או כתובת IP"],
   "Use internal and external for separate addresses, or all on its own.": ["Use internal and external for separate addresses, or all on its own.", "用 internal 和 external 分别设置内外网地址。通用地址请单独使用 all。", "用 internal 和 external 分別設定內外網位址。通用位址請單獨使用 all。", "用 internal 和 external 分別設定內外網地址。通用地址請單獨使用 all。", "内部と外部を分ける場合は internal と external、共通の場合は all だけを使用します。", "내부와 외부 주소를 구분하려면 internal과 external을, 공통 주소에는 all만 사용하세요.", "Nutzen Sie internal und external für getrennte Adressen oder nur all für eine gemeinsame Adresse.", "Utilisez internal et external pour des adresses distinctes, ou all seul pour une adresse commune.", "Use internal y external para direcciones distintas, o solo all para una dirección común.", "استخدم internal وexternal لعنوانين منفصلين أو all وحده لعنوان مشترك.", "לכתובות נפרדות יש להשתמש ב־internal וב־external, ולכתובת משותפת ב־all בלבד."],

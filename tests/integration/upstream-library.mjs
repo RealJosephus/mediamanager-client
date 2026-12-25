@@ -27,7 +27,7 @@ import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
 import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
 import { subtitleSample, verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
 import { verifyLyrics } from './lyrics.mjs';
-import { verifyAccountOperations, verifyBranding, verifyLiveSources, verifyNetworkSettings } from './server-admin.mjs';
+import { verifyAccountOperations, verifyBranding, verifyLibraryOptions, verifyLiveSources, verifyNetworkSettings } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 
@@ -384,6 +384,11 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.equal(movies.values['path:0'], process.env.SOURCE_SERVER_MEDIA ?? '/media');
     assert.equal(movies.values['options.EnableRealtimeMonitor'], false);
     assert.ok(!movies.editableFields.includes('options.PathInfos'));
+    await child.test('edit subtitle languages and per-type providers using the server catalog', () =>
+      verifyLibraryOptions(account, shelves.pages.find(entry => entry.label === 'Movies').value, async () => {
+        const folders = await (await admin('Library/VirtualFolders')).json();
+        return (folders.Items ?? folders).find(folder => folder.Name === 'Movies');
+      }, original => admin('Library/VirtualFolders/LibraryOptions', 'POST', original), kind));
     if (kind === 'jellyfin') {
       if (index.schema.sections.some(section => section.id === 'create')) {
         await child.test('create a backup and compare the selected archive with its native manifest', async () => {
