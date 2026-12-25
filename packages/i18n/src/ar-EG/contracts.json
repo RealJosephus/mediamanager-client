@@ -250,6 +250,7 @@
   "setting_EnabledDevices": "الأجهزة المسموح بها",
   "setting_EnabledChannels": "القنوات المسموح بها",
   "setting_EnabledFolders": "المجلدات المسموح بها",
+  "setting_ExcludedSubFolders": "المجلدات الفرعية المستبعدة",
   "setting_InvalidLoginAttemptCount": "محاولات الدخول الفاشلة",
   "setting_LoginAttemptsBeforeLockout": "عدد المحاولات قبل القفل",
   "setting_MaxActiveSessions": "الحد الأقصى للجلسات النشطة",

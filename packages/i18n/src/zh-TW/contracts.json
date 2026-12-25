@@ -250,6 +250,7 @@
   "setting_EnabledDevices": "允許的裝置",
   "setting_EnabledChannels": "允許的頻道",
   "setting_EnabledFolders": "允許的資料夾",
+  "setting_ExcludedSubFolders": "排除的子資料夾",
   "setting_InvalidLoginAttemptCount": "登入失敗次數",
   "setting_LoginAttemptsBeforeLockout": "鎖定前允許的失敗次數",
   "setting_MaxActiveSessions": "同時線上會話上限",

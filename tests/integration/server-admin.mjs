@@ -619,6 +619,38 @@ export async function verifyAccountOperations(session, address, connect, kind) {
   const cleared = await session.saveAdminState({ ...permissions, [schedule]: [], [tags]: [], [unrated]: [], [maximum]: 'none' }, scheduled.baselineSnapshot);
   assert.equal(cleared.values[maximum], 'none');
   for (const id of [schedule, tags, unrated]) assert.deepEqual(cleared.values[id], []);
+  const folders = 'policy.EnabledFolders', deletion = 'policy.EnableContentDeletionFromFolders', devices = 'policy.EnabledDevices';
+  const grants = cleared.schema.sections.find(group => group.id === 'policy.').fields;
+  const options = id => {
+    const field = grants.find(field => field.id === id);
+    assert.equal(field?.kind, 'multiselect', kind + ' must provide named choices for ' + id);
+    return field.options;
+  };
+  const movies = options(folders).find(row => row.label === 'Movies');
+  const remove = options(deletion).find(row => row.label === 'Movies');
+  const [device] = options(devices);
+  assert.ok(movies && remove && device?.label);
+  assert.match(device.value, /^entry\.[0-9]+$/);
+  const limited = await session.saveAdminState({ ...permissions, 'policy.EnableAllFolders': false, [folders]: [movies.value],
+    'policy.EnableContentDeletion': false, [deletion]: [remove.value],
+    'policy.EnableAllDevices': false, [devices]: [device.value] }, cleared.baselineSnapshot);
+  assert.deepEqual(limited.values[folders], [movies.value]);
+  assert.deepEqual(limited.values[deletion], [remove.value]);
+  assert.deepEqual(limited.values[devices], [device.value]);
+  assert.equal(limited.values['policy.EnableAllDevices'], false);
+  const restricted = await session.saveAdminState({ ...permissions, [devices]: [], 'policy.EnableAllDevices': true,
+    [deletion]: [] }, limited.baselineSnapshot);
+  assert.deepEqual(restricted.values[devices], []);
+  assert.deepEqual(restricted.values[deletion], []);
+  const viewer = await signIn(name, initialPassword ? password : '');
+  try {
+    const { library } = await viewer.presentation({ television: false });
+    assert.ok(library.views.some(view => view.name === 'Movies'));
+    assert.ok(!library.views.some(view => ['Music', 'Delegated', 'Series', 'Pictures'].includes(view.name)));
+  } finally { await viewer.signOut(); }
+  const unrestricted = await session.saveAdminState({ ...permissions, [folders]: [], 'policy.EnableAllFolders': true }, restricted.baselineSnapshot);
+  assert.deepEqual(unrestricted.values[folders], []);
+  assert.equal(unrestricted.values['policy.EnableAllFolders'], true);
   await checkLogin(name, initialPassword ? password : '');
   const pictureFields = state => state.schema.sections.find(row => row.id === 'profileImage').fields;
   const [red, blue] = artworkSamples();

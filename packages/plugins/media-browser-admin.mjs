@@ -8,6 +8,7 @@ import { accountAdmin } from './media-browser-accounts.mjs';
 import { accountChoices, accountField, accountValue } from './media-browser-user-choice.mjs';
 import { policyInput, policyRecords } from './media-browser-policy.mjs';
 import { policyChoices, writePolicyChoice } from './media-browser-policy-choices.mjs';
+import { accessChoices, checkAccessPolicies, writeAccessChoice } from './media-browser-policy-access.mjs';
 import { networkInput, networkRecords } from './media-browser-network.mjs';
 import { checkResumeRange, serverInput, serverRecords } from './media-browser-server-lists.mjs';
 import { serverLanguages } from './media-browser-locales.mjs';
@@ -325,6 +326,7 @@ function taskLabel(key) {
  * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, copyAccounts?: boolean | (() => Promise<boolean>), reviewConfiguration?: ReviewConfiguration,
  *   accountTemplate?: import('./account-copy.mjs').AccountTemplate, splashscreen?: boolean | { exposesLocation(version: unknown): boolean },
  *   policy?: Pick<import('./media-browser-policy.mjs').PolicyOptions, 'unrated' | 'dayGroups'> & Parameters<typeof policyChoices>[4],
+ *   access?: Pick<import('./media-browser-policy-access.mjs').AccessOptions, 'subfolders' | 'reportedIds'>,
  *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor, shortLibraryLanguages?: boolean,
  *   allowPublishedEquals?: boolean, inlineNetwork?: InlineNetwork,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, labels?: Record<string, readonly string[]>,
@@ -531,6 +533,7 @@ export function adminOperations(request, root, options = {}) {
     const sections = [];
     let record;
     let policyBindings;
+    let accessBindings;
     let pages;
     if (configuration) {
       if (page === 'Branding' && branding) review ??= await options.reviewConfiguration?.(configurationPath(page));
@@ -614,7 +617,10 @@ export function adminOperations(request, root, options = {}) {
       if (!record?.Configuration || !record.Policy) throw new Error('response');
       const choices = await policyChoices(request, settingsRecord(record.Policy), values, tr, options.policy);
       policyBindings = choices.bindings;
-      const permissions = settingsSection('Account permissions', choices.visible, 'policy.', values, undefined, tr, editor?.controls,
+      const access = await accessChoices(request, choices.visible, tr, { ...options.access, blocks: !!editor });
+      accessBindings = access.bindings;
+      const controls = new Map([...access.controls, ...editor?.controls ?? []]);
+      const permissions = settingsSection('Account permissions', choices.visible, 'policy.', values, undefined, tr, controls,
         { ...options.policy, locale: formats.formatLocale ?? locale, hourCycle: formats.hourCycle });
       permissions.fields.unshift(...choices.fields);
       sections.push({ ...settingsSection('Account settings', record.Configuration, 'preferences.', values, undefined, tr), titleKey: 'server:account' },
@@ -663,7 +669,7 @@ export function adminOperations(request, root, options = {}) {
         baselineSnapshot: { page, record, displayed, brandingTag: review?.revisionTag } };
     }
     return { schema: { version: 1, sections }, values, editableFields, ...(pages && { pages }),
-      baselineSnapshot: { page, record, ...(policyBindings && { policyBindings }) } };
+      baselineSnapshot: { page, record, ...(policyBindings && { policyBindings, accessBindings }) } };
   }
 
   /** @param {string} [page] @param {'form'} [presentation] @param {string} [uiLocale]
@@ -751,6 +757,7 @@ export function adminOperations(request, root, options = {}) {
     const target = user ? settingsRecord(record[part]) : page === 'LiveTv'
       ? settingsRecord(review ? review.document : await get(configurationPath(page))) : record;
     const before = user ? settingsRecord(original[part]) : original;
+    if (policy) checkAccessPolicies(changes, before, target);
     if (page === 'server') checkResumeRange(before, target, changes);
     if (policy && section.fields.some(field => field.id === 'policy.EnableLyricManagement' && field.kind === 'select')
       && !Object.prototype.hasOwnProperty.call(changes, 'policy.EnableLyricManagement')) {
@@ -763,6 +770,7 @@ export function adminOperations(request, root, options = {}) {
       const id = clear ? field.id.slice(clearPrefix.length) : field.id;
       const key = user || libraries.owns(page) ? id.slice(section.id.length) : id;
       if (policy && writePolicyChoice(id, changes[id], baseline.policyBindings, latest.baselineSnapshot.policyBindings, before, target)) continue;
+      if (policy && writeAccessChoice(key, changes[id], baseline.accessBindings, latest.baselineSnapshot.accessBindings, target)) continue;
       if (!Object.prototype.hasOwnProperty.call(before, key) || JSON.stringify(before[key]) !== JSON.stringify(target[key])) throw new Error('configuration-changed');
       if (clear) {
         if (changes[field.id] !== true || Object.hasOwn(changes, id)) throw new Error('invalid-setting');

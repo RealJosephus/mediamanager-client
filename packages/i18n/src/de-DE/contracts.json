@@ -250,6 +250,7 @@
   "setting_EnabledDevices": "Zugelassene Geräte",
   "setting_EnabledChannels": "Zugelassene Sender",
   "setting_EnabledFolders": "Zugelassene Ordner",
+  "setting_ExcludedSubFolders": "Ausgeschlossene Unterordner",
   "setting_InvalidLoginAttemptCount": "Fehlgeschlagene Anmeldungen",
   "setting_LoginAttemptsBeforeLockout": "Anmeldeversuche bis zur Sperre",
   "setting_MaxActiveSessions": "Maximale gleichzeitige Sitzungen",

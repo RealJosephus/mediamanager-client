@@ -7,6 +7,67 @@ import { supportedLocaleCatalog } from '../../packages/i18n/src/index.ts';
 const id = 'a'.repeat(32);
 const schedule = 'policy.AccessSchedules', tags = 'policy.BlockedTags', unrated = 'policy.BlockUnratedItems';
 
+test('folder, channel, deletion and device choices bind to the identifiers accepted by each account API', async () => {
+  for (const reported of [false, true]) {
+    const folder = 'b'.repeat(32), channel = 'c'.repeat(32), site = 'd'.repeat(32);
+    const library = { Id: reported ? '7' : folder, Guid: folder, Name: 'Cinema', SubFolders: [
+      { Id: '71', Guid: site, Path: 'North' }, { Id: '72', Path: 'South' },
+    ] };
+    const policy = { EnableAllFolders: true, EnabledFolders: [] as string[], EnableAllChannels: true, EnabledChannels: [] as string[],
+      EnableAllDevices: true, EnabledDevices: ['previous-device'], EnableContentDeletion: false, EnableContentDeletionFromFolders: [] as string[],
+      ...(reported && { ExcludedSubFolders: [folder + '_' + site] }) };
+    const device = { Name: 'A device', CustomName: 'Lounge', AppName: 'TV', Id: 'device-key', ReportedDeviceId: 'original-key' };
+    const writes: unknown[] = [];
+    const source = adminOperations(async (path, init) => {
+      if (path === 'Users/' + id) return Response.json({ Id: id, Name: 'Reader', Policy: policy, Configuration: { PlayDefaultAudioTrack: true } });
+      if (reported && path === 'Library/SelectableMediaFolders') return Response.json([library, { IsUserAccessConfigurable: false }]);
+      if (path === 'Library/MediaFolders?IsHidden=false') return Response.json({ Items: [library] });
+      if (path === 'Channels') return Response.json({ Items: [{ Id: reported ? '8' : channel, Guid: channel, Name: 'Radio' }] });
+      if (path === 'Devices') return Response.json({ Items: [device, { ...device, LastUserName: 'Second user' }] });
+      assert.equal(path, 'Users/' + id + '/Policy');
+      assert.equal(init?.method, 'POST');
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      Object.assign(policy, body);
+      return new Response(null, { status: 204 });
+    }, 'https://library.invalid', { access: { reportedIds: reported, subfolders: reported } });
+    const edit = await source.loadAdminState('user:' + id);
+    assert.ok(validateUiSchema(edit.schema).valid);
+    assert.doesNotMatch(JSON.stringify(edit), /device-key|original-key|previous-device|LastUserName/);
+    const field = (name: string) => edit.schema.sections.flatMap(group => group.fields).find(row => row.id === 'policy.' + name)!;
+    assert.deepEqual(field('EnabledDevices').options?.map(row => row.label), ['Lounge · TV', 'Unavailable']);
+    assert.deepEqual(field('EnableContentDeletionFromFolders').options?.map(row => row.label), ['Cinema', 'Radio']);
+    if (reported) {
+      assert.deepEqual(field('ExcludedSubFolders').options?.map(row => row.label), ['Cinema · North', 'Cinema · South']);
+      assert.deepEqual(edit.values['policy.ExcludedSubFolders'], ['entry.0']);
+    }
+    const save = (extra: Record<string, unknown> = {}) => source.saveAdminState({
+      'policy.EnableAllFolders': false, 'policy.EnabledFolders': [folder], 'policy.EnabledChannels': [channel],
+      'policy.EnableAllChannels': false, 'policy.EnableContentDeletionFromFolders': [channel, folder],
+      'policy.EnableAllDevices': false, 'policy.EnabledDevices': ['entry.0', 'entry.1'],
+      ...(reported && { 'policy.ExcludedSubFolders': ['entry.0', 'entry.1'] }), ...extra,
+    }, edit.baselineSnapshot);
+    await assert.rejects(save({ 'policy.EnabledFolders': [channel] }), /invalid-setting/);
+    await assert.rejects(save({ 'policy.EnabledDevices': ['original-key'] }), /invalid-setting/);
+    await assert.rejects(save({ 'policy.EnabledDevices': ['entry.0', 'entry.0'] }), /invalid-setting/);
+    policy.EnableAllFolders = false;
+    await assert.rejects(save(), /configuration-changed/);
+    policy.EnableAllFolders = true;
+    device.CustomName = 'Study';
+    await assert.rejects(save(), /configuration-changed/);
+    device.CustomName = 'Lounge';
+    assert.equal(writes.length, 0);
+    const reviewed = await save();
+    assert.equal(writes.length, 1);
+    assert.deepEqual(policy.EnabledFolders, [folder]);
+    assert.deepEqual(policy.EnabledChannels, [channel]);
+    assert.deepEqual(policy.EnableContentDeletionFromFolders, [channel, folder]);
+    assert.deepEqual(policy.EnabledDevices, [reported ? 'original-key' : 'device-key', 'previous-device']);
+    if (reported) assert.deepEqual(policy.ExcludedSubFolders, [folder + '_' + site, folder + '_72']);
+    assert.deepEqual(reviewed.values['policy.EnabledDevices'], ['entry.0', 'entry.1']);
+  }
+});
+
 function fixture(dayGroups = true) {
   const row = { DayOfWeek: 'Monday', StartHour: 8.25, EndHour: 16, UserId: id };
   const policy = { AccessSchedules: [{ ...row, Private: 'opaque-a' }, { ...row, Private: 'opaque-b' }],

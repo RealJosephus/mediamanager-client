@@ -250,6 +250,7 @@
   "setting_EnabledDevices": "許可されたデバイス",
   "setting_EnabledChannels": "許可されたチャンネル",
   "setting_EnabledFolders": "許可されたフォルダ",
+  "setting_ExcludedSubFolders": "除外するサブフォルダー",
   "setting_InvalidLoginAttemptCount": "ログイン失敗回数",
   "setting_LoginAttemptsBeforeLockout": "ロックまでのログイン試行回数",
   "setting_MaxActiveSessions": "同時セッション数の上限",

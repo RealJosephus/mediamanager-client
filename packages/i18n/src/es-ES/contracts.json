@@ -250,6 +250,7 @@
   "setting_EnabledDevices": "Dispositivos permitidos",
   "setting_EnabledChannels": "Canales permitidos",
   "setting_EnabledFolders": "Carpetas permitidas",
+  "setting_ExcludedSubFolders": "Subcarpetas excluidas",
   "setting_InvalidLoginAttemptCount": "Intentos de acceso fallidos",
   "setting_LoginAttemptsBeforeLockout": "Intentos antes del bloqueo",
   "setting_MaxActiveSessions": "Máximo de sesiones activas",

@@ -250,6 +250,7 @@
   "setting_EnabledDevices": "允许的设备",
   "setting_EnabledChannels": "允许的频道",
   "setting_EnabledFolders": "允许的文件夹",
+  "setting_ExcludedSubFolders": "排除的子目录",
   "setting_InvalidLoginAttemptCount": "登录失败次数",
   "setting_LoginAttemptsBeforeLockout": "锁定前允许的失败次数",
   "setting_MaxActiveSessions": "同时在线会话上限",

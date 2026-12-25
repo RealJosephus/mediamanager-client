@@ -1274,7 +1274,7 @@ test('key administration keeps bearer tokens inside the session until confirmed 
   assert.deepEqual(writes, ['POST Auth/Keys?App=Movies+%26+Music', 'DELETE Auth/Keys/player-secret']);
 });
 
-test('only a stored policy editor exposes saved lyric rights and named folder and channel restrictions', async () => {
+test('only a stored policy editor exposes saved lyric rights and writable block lists', async () => {
   const page = 'user:' + id, path = 'Users/' + id, folder = 'b'.repeat(32), channel = 'c'.repeat(32), missing = 'd'.repeat(32);
   const policy = { EnableLyricManagement: true, BlockedMediaFolders: [missing], EnabledFolders: [],
     EnabledChannels: [], BlockedChannels: [], MaxActiveSessions: 1, Other: 'unchanged' };
@@ -1293,6 +1293,7 @@ test('only a stored policy editor exposes saved lyric rights and named folder an
       return new Response(null, { status: 204 });
     }
     if (url === 'Library/SelectableMediaFolders') return Response.json([{ Id: folder, Name: 'News' }]);
+    if (url === 'Library/MediaFolders?IsHidden=false') return Response.json({ Items: [{ Id: folder, Name: 'News' }] });
     if (url === 'Channels') return Response.json({ Items: [{ Id: channel, Name: 'Radio' }] });
     assert.equal(url, path + '/Policy');
     assert.equal(new Headers(init?.headers).get('if-match'), tag);
@@ -1307,6 +1308,9 @@ test('only a stored policy editor exposes saved lyric rights and named folder an
   const plain = adminOperations(request, address);
   const jellyfin = await plain.loadAdminState(page);
   assert.equal(jellyfin.values['policy.EnableLyricManagement'], 'choose');
+  const permissions = jellyfin.schema.sections.flatMap(section => section.fields);
+  assert.deepEqual(permissions.find(field => field.id === 'policy.EnabledFolders')?.options, [{ label: 'News', value: folder }]);
+  assert.deepEqual(permissions.find(field => field.id === 'policy.EnabledChannels')?.options, [{ label: 'Radio', value: channel }]);
   assert.ok(!jellyfin.editableFields?.includes('policy.BlockedMediaFolders'));
   await assert.rejects(plain.saveAdminState({ 'policy.MaxActiveSessions': 2 }, jellyfin.baselineSnapshot), /lyric-permission-required/);
   const admin = adminOperations(request, address, { accountEditor: accountEditor(request), reviewConfiguration: configurationEditor(request) });

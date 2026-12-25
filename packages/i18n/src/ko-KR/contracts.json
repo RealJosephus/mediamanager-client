@@ -250,6 +250,7 @@
   "setting_EnabledDevices": "허용된 기기",
   "setting_EnabledChannels": "허용된 채널",
   "setting_EnabledFolders": "허용된 폴더",
+  "setting_ExcludedSubFolders": "제외할 하위 폴더",
   "setting_InvalidLoginAttemptCount": "로그인 실패 횟수",
   "setting_LoginAttemptsBeforeLockout": "잠금 전 로그인 시도 횟수",
   "setting_MaxActiveSessions": "최대 동시 세션",

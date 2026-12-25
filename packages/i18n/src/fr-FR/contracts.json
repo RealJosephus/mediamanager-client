@@ -250,6 +250,7 @@
   "setting_EnabledDevices": "Appareils autorisés",
   "setting_EnabledChannels": "Chaînes autorisées",
   "setting_EnabledFolders": "Dossiers autorisés",
+  "setting_ExcludedSubFolders": "Sous-dossiers exclus",
   "setting_InvalidLoginAttemptCount": "Échecs de connexion",
   "setting_LoginAttemptsBeforeLockout": "Tentatives avant verrouillage",
   "setting_MaxActiveSessions": "Nombre maximal de sessions actives",

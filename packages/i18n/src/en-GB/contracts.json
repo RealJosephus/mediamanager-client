@@ -250,6 +250,7 @@
   "setting_EnabledDevices": "Enabled Devices",
   "setting_EnabledChannels": "Enabled Channels",
   "setting_EnabledFolders": "Enabled Folders",
+  "setting_ExcludedSubFolders": "Excluded subfolders",
   "setting_InvalidLoginAttemptCount": "Invalid Login Attempt Count",
   "setting_LoginAttemptsBeforeLockout": "Login Attempts Before Lockout",
   "setting_MaxActiveSessions": "Max Active Sessions",

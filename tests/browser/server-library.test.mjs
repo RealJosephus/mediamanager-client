@@ -1150,6 +1150,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
   let configuration = { PlayDefaultAudioTrack: true, AudioLanguagePreference: 'eng' };
   let viewerPolicy = { IsAdministrator: false, IsDisabled: false, EnableMediaPlayback: true, EnableLyricManagement: false,
     MaxParentalRating: null, MaxParentalSubRating: null, AuthenticationProviderId: 'native.auth', PasswordResetProviderId: 'native.reset',
+    EnableAllDevices: true, EnabledDevices: [], EnableContentDeletion: false, EnableContentDeletionFromFolders: [],
     BlockedChannels: [], EnabledChannels: [], BlockedMediaFolders: [], EnabledFolders: [], BlockedTags: [], BlockUnratedItems: [],
     AccessSchedules: [{ DayOfWeek: 'Tuesday', StartHour: 7.5, EndHour: 14, UserId: accountId, Private: 'protected-row' }] };
   let allowed = false, creations = 0;
@@ -1290,6 +1291,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
       }
       case '/Users/' + viewerId: return json(200, createdViewers[0]);
       case '/Channels': return json(200, { Items: [] });
+      case '/Devices': return json(200, { Items: [{ Id: 'private-device-key', Name: 'Lounge', AppName: 'Media viewer' }] });
       case '/Library/SelectableMediaFolders': return json(200, [{ Id: 'e'.repeat(32), Name: 'Western movies' }]);
       case '/Users/' + accountId + '/Images/Primary': {
         assert.equal(req.headers['if-match'], profilePicture ? '"account-photo"' : '"account"');
@@ -1447,6 +1449,12 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await page.getByRole('option', { name: '12A', exact: true }).click();
   await page.getByRole('button', { name: /Sign-in provider.*Default provider/ }).click();
   await page.getByRole('option', { name: 'Directory', exact: true }).click();
+  await page.getByRole('switch', { name: 'Enable All Devices' }).click();
+  for (const [field, selection] of [[/^Enabled Devices/, 'Lounge · Media viewer'], [/^Enable Content Deletion From Folders/, 'Western movies']]) {
+    await page.getByRole('button', { name: field }).click();
+    await page.getByRole('option', { name: selection, exact: true }).click();
+    await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  }
   await accountAction('Day of week Tuesday').click();
   await page.getByRole('option', { name: 'Friday', exact: true }).click();
   await accountAction('Add entry · Access Schedules').click();
@@ -1458,7 +1466,8 @@ test('administrator API keys manage backups, viewer templates and plugin release
   const policyReview = page.getByRole('region', { name: 'Review changes' });
   await policyReview.getByText('Access Schedules', { exact: true }).waitFor();
   await policyReview.getByText('Maximum parental rating', { exact: true }).waitFor();
-  assert.doesNotMatch(await policyReview.innerText(), /native\.auth|directory\.auth|provider\.1|rating\.12/);
+  assert.doesNotMatch(await policyReview.innerText(), /native\.auth|directory\.auth|provider\.1|rating\.12|entry\.0|private-device-key/);
+  assert.match(await policyReview.innerText(), /Lounge · Media viewer/);
   await accountAction('Day of week Weekends').waitFor();
   assert.ok(await accountAction('Move up').isDisabled());
   assert.doesNotMatch(await policyReview.innerText(), /protected-row|row\.0/);
@@ -1473,6 +1482,9 @@ test('administrator API keys manage backups, viewer templates and plugin release
   assert.equal(viewerPolicy.MaxParentalSubRating, 2);
   assert.equal(viewerPolicy.AuthenticationProviderId, 'directory.auth');
   assert.equal(viewerPolicy.PasswordResetProviderId, 'native.reset');
+  assert.deepEqual(viewerPolicy.EnabledDevices, ['private-device-key']);
+  assert.equal(viewerPolicy.EnableAllDevices, false);
+  assert.deepEqual(viewerPolicy.EnableContentDeletionFromFolders, ['e'.repeat(32)]);
   await accountAction('Back to User accounts').click();
   await createViewerFromTemplate(page, () => profilePicture);
   assert.equal(createdViewers.length, 1);

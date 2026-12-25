@@ -250,6 +250,7 @@
   "setting_EnabledDevices": "מכשירים מורשים",
   "setting_EnabledChannels": "ערוצים מורשים",
   "setting_EnabledFolders": "תיקיות מורשות",
+  "setting_ExcludedSubFolders": "תיקיות משנה מוחרגות",
   "setting_InvalidLoginAttemptCount": "ניסיונות כניסה כושלים",
   "setting_LoginAttemptsBeforeLockout": "ניסיונות כניסה לפני נעילה",
   "setting_MaxActiveSessions": "מספר מרבי של הפעלות פעילות",

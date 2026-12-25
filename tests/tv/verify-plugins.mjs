@@ -149,12 +149,15 @@ const server = createServer(async (req, res) => {
   }
   if (req.headers.authorization?.includes('Token="admin-test-key"')) {
     if (route === 'Channels') return json({ Items: [] });
-    if (route === 'Library/SelectableMediaFolders') return json([]);
+    if (route === 'Library/SelectableMediaFolders') return json([{ Id: movie, Name: 'Cinema' }]);
+    if (route === 'Library/MediaFolders') return json({ Items: [{ Id: movie, Name: 'Cinema' }] });
+    if (route === 'Devices') return json({ Items: [{ Id: 'private-registration', Name: 'Living room', AppName: 'Player' }] });
     if (route === 'Users/' + user) {
       res.setHeader('ETag', portraitPresent ? '"profile-with-picture"' : '"empty-profile"');
       return json({ ...login.User, PrimaryImageTag: portraitPresent ? 'picture-1' : null,
         Configuration: { PlayDefaultAudioTrack: true }, Policy: { EnableLyricManagement: false,
-          EnabledFolders: [], BlockedMediaFolders: [], EnabledChannels: [], BlockedChannels: [] } });
+          EnabledFolders: [], BlockedMediaFolders: [], EnabledChannels: [], BlockedChannels: [],
+          EnabledDevices: ['private-registration'], EnableContentDeletionFromFolders: [movie] } });
     }
     if (route === picturePath) {
       if (req.method === 'GET') {
@@ -329,6 +332,11 @@ try {
     assert.equal(connected.playable, false);
     assert.equal((await connected.loadAdminState('users')).pages[0].label, 'Viewer');
     const profile = await connected.loadAdminState('user:' + user);
+    const policy = profile.schema.sections.find(section => section.id === 'policy.');
+    assert.equal(policy.fields.find(field => field.id === 'policy.EnableContentDeletionFromFolders').options[0].label, 'Cinema');
+    assert.equal(policy.fields.find(field => field.id === 'policy.EnabledDevices').options[0].label, 'Living room · Player');
+    assert.deepEqual(profile.values['policy.EnabledDevices'], ['entry.0']);
+    assert.ok(!JSON.stringify(profile).includes('private-registration'));
     const image = 'data:image/png;base64,' + portrait;
     const uploaded = await connected.performAdminAction('uploadProfileImage', { uploadProfileImage: image }, profile.baselineSnapshot);
     assert.equal(uploaded.outcome, 'completed');
