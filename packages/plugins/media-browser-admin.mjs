@@ -7,6 +7,7 @@ import { readConfiguration, writeConfiguration } from './media-browser-configura
 import { accountAdmin } from './media-browser-accounts.mjs';
 import { policyInput, policyRecords } from './media-browser-policy.mjs';
 import { networkInput, networkRecords } from './media-browser-network.mjs';
+import { previewLink, previewPage, previewValue } from './media-browser-trickplay.mjs';
 import { splashscreenAdmin } from './media-browser-branding.mjs';
 import { connectedClients } from './media-browser-clients.mjs';
 import { accessKeys } from './media-browser-keys.mjs';
@@ -166,7 +167,8 @@ function settingsSection(name, record, prefix, values, page, tr, controls, polic
   const fields = [];
   for (const [key, value] of Object.entries(record)) {
     // Repository changes must go through the dedicated, source-aware editor.
-    if (page === 'server' && key === 'PluginRepositories' || page === 'Branding' && key === 'SplashscreenLocation') continue;
+    if (page === 'server' && (key === 'PluginRepositories' || key === 'TrickplayOptions')
+      || page === 'Branding' && key === 'SplashscreenLocation') continue;
     const id = prefix + key, label = settingLabel(key);
     const labelKey = page || prefix ? 'server:setting_' + key : undefined;
     if (key.startsWith(clearPrefix)) throw new Error('response');
@@ -374,7 +376,7 @@ export function adminOperations(request, root, options = {}) {
   /** @type {Map<string, { revision: string, snapshot: AdminState['baselineSnapshot'] }>} */
   const forms = new Map();
   /** @param {string} page */
-  const slot = page => configurationPages.has(page) || page === 'repositories' || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
+  const slot = page => configurationPages.has(page) || page === 'trickplay' || page === 'repositories' || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
     : extension?.pages?.owns(page) ? 'extension'
     : page === 'libraries' ? page : page.startsWith('library:') ? 'library'
     : page.startsWith('task:') ? 'task'
@@ -427,12 +429,12 @@ export function adminOperations(request, root, options = {}) {
   }
 
   /** @param {string} page */
-  const settingsPath = page => configurationPath(page === 'network' && options.inlineNetwork ? 'server' : page);
+  const settingsPath = page => configurationPath(page === 'trickplay' || page === 'network' && options.inlineNetwork ? 'server' : page);
 
   /** @param {string} page @param {'form'} [presentation] @param {ConfigurationReview} [review]
    * @param {PackageConfiguration} [selected] @returns {Promise<AdminState>} */
   async function loadPage(page, presentation, review, selected) {
-    const configuration = configurationPages.get(page);
+    const configuration = configurationPages.get(page === 'trickplay' ? 'server' : page);
     if (copy?.owns(page)) return copy.load(page);
     copy?.reset();
     if (metadata.owns(page)) return metadata.load(page);
@@ -522,6 +524,14 @@ export function adminOperations(request, root, options = {}) {
     if (configuration) {
       if (page === 'Branding' && branding) review ??= await options.reviewConfiguration?.(configurationPath(page));
       record = review ? { ...settingsRecord(review.document) } : settingsRecord(await get(settingsPath(page)));
+      if (page === 'trickplay') {
+        const editor = previewPage(record, tr);
+        return { ...editor, baselineSnapshot: { ...editor.baselineSnapshot, document: record } };
+      }
+      if (page === 'server') {
+        const previews = previewLink(record, tr);
+        if (previews) pages = [previews];
+      }
       if (page === 'network' && options.inlineNetwork) {
         const document = record;
         record = options.inlineNetwork.read(document);
@@ -661,7 +671,7 @@ export function adminOperations(request, root, options = {}) {
     if (metadata.owns(page)) return metadata.save(page, baseline, changes);
     const original = settingsRecord(baseline.record);
     const [type, id] = page.split(':');
-    const resource = configurationPages.has(page) ? settingsPath(page)
+    const resource = configurationPages.has(page) || page === 'trickplay' ? settingsPath(page)
       : id && adminGuid.test(id) && type === 'user' ? 'Users/' + id
       : id && adminGuid.test(id) && (type === 'plugin' || type === 'html') ? 'Plugins/' + id + '/Configuration' : undefined;
     const selected = id && resource && (type === 'plugin' || type === 'html')
@@ -719,7 +729,8 @@ export function adminOperations(request, root, options = {}) {
         target[key] = '';
       } else {
         if (field.kind === 'secret' && slot(page) && (changes[id] === '' || Object.hasOwn(changes, clearPrefix + id))) throw new Error('invalid-setting');
-        target[key] = page === 'network' && field.kind === 'record-list'
+        target[key] = page === 'trickplay' ? previewValue(field, changes[field.id])
+          : page === 'network' && field.kind === 'record-list'
           ? networkRecords(field, changes[field.id], before[key], options.allowPublishedEquals)
           : settingValue(field, changes[field.id], before[key], selected?.settings);
       }
@@ -728,7 +739,8 @@ export function adminOperations(request, root, options = {}) {
     else if (libraries.owns(page)) await libraries.save(baseline, latest.baselineSnapshot, target, changes, review);
     else if (page.startsWith('plugin:') || page.startsWith('html:')) await savePlugin(target);
     else {
-      const document = page === 'network' && options.inlineNetwork
+      const document = page === 'trickplay' ? { ...settingsRecord(latest.baselineSnapshot.document), TrickplayOptions: target }
+        : page === 'network' && options.inlineNetwork
         ? options.inlineNetwork.merge(settingsRecord(latest.baselineSnapshot.document), target,
           keys.map(key => key.startsWith(clearPrefix) ? key.slice(clearPrefix.length) : key))
         : target;

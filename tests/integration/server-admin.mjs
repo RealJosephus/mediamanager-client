@@ -48,6 +48,30 @@ export async function verifyLibraryOptions(owner, page, read, restore, kind = 'm
   assert.deepEqual(restored.PathInfos, original.LibraryOptions.PathInfos);
 }
 
+export async function verifyTimelinePreviews(owner, read, restore) {
+  const original = await read();
+  const current = original.TrickplayOptions;
+  assert.ok(current && Array.isArray(current.WidthResolutions));
+  const general = await owner.loadAdminState('server');
+  assert.equal(general.editableFields.includes('TrickplayOptions'), false);
+  const link = general.pages.find(page => page.value === 'trickplay');
+  assert.ok(link);
+  const view = await owner.loadAdminState(link.value);
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.deepEqual(view.values.WidthResolutions, current.WidthResolutions.map(width => ({ width: String(width) })));
+  const changes = { WidthResolutions: [{ width: '256' }, { width: '480' }], Interval: 7500,
+    ProcessPriority: 'Idle', ScanBehavior: 'Blocking', TileWidth: 6, TileHeight: 8, ProcessThreads: 2, Qscale: 6, JpegQuality: 85 };
+  try {
+    const saved = await owner.saveAdminState(changes, view.baselineSnapshot);
+    for (const [field, value] of Object.entries(changes)) assert.deepEqual(saved.values[field], value, field);
+    const updated = await read();
+    assert.deepEqual(updated.TrickplayOptions, { ...current, ...changes, WidthResolutions: [256, 480] });
+    assert.equal(updated.ServerName, original.ServerName);
+    assert.deepEqual(updated.PluginRepositories, original.PluginRepositories);
+  } finally { await restore(original); }
+  assert.deepEqual((await read()).TrickplayOptions, current);
+}
+
 export async function verifyNetworkSettings(owner, read, restore, kind = 'mediamanager') {
   const original = await read();
   const view = await owner.loadAdminState('network');
