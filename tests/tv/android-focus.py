@@ -1139,6 +1139,57 @@ def test_directory_source():
     wait_focus(r"Sea #2\.mkv")
 
 
+def test_home_sections():
+    reopen_library()
+    select_button("Sources")
+    select_button("Sign in to Emby Server", scroll=True)
+    wait_focus("Back")
+    remote("DPAD_DOWN")
+    for label, credential in [("Server URL", sys.argv[2] + "/home"), ("Username", "reader"), ("Password", "tv-sections")]:
+        wait_focus(label)
+        adb("shell", "input", "text", credential)
+        if label == "Password":
+            wait_secret(label, len(credential))
+        else:
+            wait_input(label, credential)
+        remote("ENTER")
+    wait_button("Cliff walk", timeout=30)
+    select_button("Customize home")
+    select_button("Edit section · Hiking")
+    select_button("Tags · Quiet", scroll=True)
+    select_button("Search · Tags", activate=False)
+    adb("shell", "input", "text", "alp")
+    wait_input("Search · Tags", "alp")
+    remote("ENTER")
+    wait_focus("Alpine", keyboard_closed=True)
+    remote("DPAD_CENTER")
+    select_button("Quiet")
+    wait_button("Quiet", present=False)
+    select_button("Done")
+    wait_focus("Tags · Alpine")
+    select_button("Save", scroll=True)
+    wait_text("Saved")
+    select_button("Edit section · Watch later")
+    select_button("Playlist · Evening", scroll=True)
+    select_button("Load more")
+    wait_focus("Weekend")
+    remote("DPAD_CENTER")
+    wait_focus("Playlist · Weekend")
+    select_button("Save", scroll=True)
+    wait_button("Edit section · Watch later", timeout=20)
+    reopen_library()
+    wait_button("Alpine ridge", timeout=30)
+    select_button("Customize home")
+    select_button("Edit section · Hiking")
+    select_button("Tags · Alpine", scroll=True)
+    wait_button("Quiet")
+    remote("BACK")
+    wait_focus("Tags · Alpine", keyboard_closed=True)
+    select_button("Cancel", scroll=True)
+    select_button("Edit section · Watch later")
+    select_button("Playlist · Weekend", activate=False, scroll=True)
+
+
 def save_window(case):
     (out / f"{case}-screen.png").write_bytes(adb("exec-out", "screencap", "-p"))
     snapshot = out / "window.xml"
@@ -1149,7 +1200,8 @@ def save_window(case):
 try:
     # Authenticate once through the remote. Each remaining case cold-launches the release app.
     suite = unittest.TestSuite()
-    for check in (test_network_library, test_cached_media, test_music, test_live_guide, test_books, test_receiver, test_directory_source):
+    for check in (test_network_library, test_cached_media, test_music, test_live_guide, test_books, test_receiver,
+                  test_directory_source, test_home_sections):
         suite.addTest(unittest.FunctionTestCase(check, tearDown=partial(save_window, check.__name__)))
     if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
         sys.exit(1)

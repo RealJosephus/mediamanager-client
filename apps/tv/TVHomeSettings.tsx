@@ -1,16 +1,17 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import type { AccountHome, HomeClient, LibraryHome } from '@mediamanager/app-state/home';
-import { changeSectionKind, homeConditions, homeLookups, homeSorts, useHomeCandidates, type HomeCandidateProps,
+import { changeSectionKind, homeConditions, homeLookups, homeSorts, type HomeCandidateProps,
   deviceDisplayOptions, segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
   fixedChoices, useHomeDraft, useHomeEditor, useLanguageMenus, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
 import type { useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceHomeBlock, SourceHomeEditor, SourceLibraryKind, SourceLibraryTab, SourceLibrarySort, SourceLibraryView } from '@mediamanager/plugin-sdk';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Text } from './LocalizedText';
-import { BackHandler, ScrollView, TextInput, View, type PressableInstance } from 'react-native';
+import { BackHandler, ScrollView, TextInput, View } from 'react-native';
 import { Action, ConfirmationDialog, LibraryHeading, Reorder, RetryNotice, TVControlsActive } from './Action';
 import { TVChoices } from './PluginFields';
+import { HomeCandidates } from './HomeCandidates';
 import { TVLocaleSettings } from './TVLocaleSettings';
 
 type Panel = HomeSettingsPanel | 'language';
@@ -145,8 +146,11 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
             <Text className="text-ink text-xl">{row.title || t(`home:${row.value}` as const)}</Text>}
           <Reorder index={i} count={blocks.length} canMove={canMoveSection} move={to => reorder(i, to)} />
           {!fixed && <>
-            {editor.choices.some(item => item === row.value) && <Action label={t('catalog:editSection')} press={() => configure(row)} />}
+            {editor.choices.some(item => item === row.value) && <Action label={t('catalog:editSection')}
+              accessibilityLabel={t('catalog:editSection') + ' · ' + (row.title || t(`home:${row.value}` as const))}
+              disabled={saving} press={() => configure(row)} />}
             <Action label={t('catalog:delete')} disabled={saving}
+              accessibilityLabel={t('catalog:delete') + ' · ' + (row.title || t(`home:${row.value}` as const))}
               press={() => ask({ text: editor.resetsWhenEmpty && blocks.length === 1 ? t('catalog:lastSection') :
                 row.title || t(`home:${row.value}` as const), label: t('catalog:delete'), confirm() { void save({ action: 'delete', id: row.id }); } })} />
           </>}
@@ -161,36 +165,6 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
       ? <RetryNotice preferred error={t('home:saveFailed')} loading={saving} retry={submit} />
       : <Action primary label={t('home:save')} disabled={!controller.canSubmit} pending={saving} press={submit} />)}
   </>;
-}
-
-function HomeCandidates(props: HomeCandidateProps & { busy: boolean }) {
-  const t = useMessages(), state = useHomeCandidates(props);
-  const trigger = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
-  const summary = state.names.map((name, i) => name || t('home:savedChoice') + ' ' + (i + 1)).join(', ');
-  function restore() { requestAnimationFrame(() => trigger.current?.requestTVFocus?.()); }
-  useEffect(() => {
-    if (!state.open) return;
-    const handler = BackHandler.addEventListener('hardwareBackPress', () => { state.toggle(); restore(); return true; });
-    return () => handler.remove();
-  }, [state.open, state.toggle]);
-  return <View className="gap-3">
-    <Action ref={trigger} label={props.label} description={summary || t(props.multiple ? 'catalog:any' : 'common:choose')}
-      disabled={props.busy} press={state.toggle} />
-    {state.open && <>
-      <TextInput className="text-ink bg-stage rounded-lg p-3 text-xl" accessibilityLabel={t('library:search')}
-        placeholder={t('catalog:searchPrompt')} value={state.search} onChangeText={state.filter} editable={!props.busy} />
-      {props.multiple && props.selected.map((value, i) => !state.entries.some(row => row.value === value) &&
-        <Action key={value} label={state.names[i] || t('home:savedChoice') + ' ' + (i + 1)} checked multiple
-          disabled={props.busy} press={() => state.remove(value)} />)}
-      {state.entries.map(row => <Action key={row.value} label={row.label} checked={props.selected.includes(row.value)}
-        multiple={props.multiple} disabled={props.busy} press={() => { state.pick(row); if (!props.multiple) restore(); }} />)}
-      {state.failed ? <RetryNotice error={t('library:requestError')} loading={state.pending} retry={state.retry} /> :
-        state.pending ? <Text className="text-secondary text-lg">{t('library:loading')}</Text> : state.more ?
-          <Action label={t('home:more')} disabled={props.busy} press={state.next} /> :
-          !state.entries.length && <Text className="text-secondary text-lg">{t('home:noResults')}</Text>}
-      <Action label={t('common:done')} disabled={props.busy} press={() => { state.toggle(); restore(); }} />
-    </>}
-  </View>;
 }
 
 function BlockEditor({ editor, block, change, busy, cancel, submit, candidates }: { editor: SourceHomeEditor; block: SourceHomeBlock;

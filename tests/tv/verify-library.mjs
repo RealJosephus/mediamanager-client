@@ -223,5 +223,20 @@ if (sqlite) {
   assert.ok(directory.slice(directory.lastIndexOf(reads.at(-1)) + 1).some(r => r.path === 'directory/api/fs/list'));
   assert.ok(requests.slice(requests.indexOf(directory[0])).every(r => !r.path.startsWith(start)),
     'A directory playback must never write to the other media server');
+  const home = requests.filter(r => r.path.startsWith('home/emby/'));
+  assert.equal(home.filter(r => r.login).length, 1, 'Restore the second account after a cold launch');
+  const saves = home.filter(r => r.saved);
+  assert.deepEqual(saves.map(r => r.saved.Id), ['custom', 'watch']);
+  assert.deepEqual(saves[0].saved.Query, { IsPlayed: false, CollectionTypes: ['movies'], TagIds: ['92'] });
+  assert.equal(saves[0].saved.DisplayMode, 'tv');
+  assert.equal(saves[1].saved.ParentId, '52');
+  assert.ok(home.some(r => r.group === 'tags' && r.search === 'alp'));
+  assert.ok(home.some(r => r.group === 'playlists' && r.start === 1));
+  const reopened = home.slice(home.indexOf(saves[1]) + 1);
+  assert.ok(reopened.some(r => r.display === 'tv'));
+  for (const [section, group, id] of [['custom', 'tags', '92'], ['watch', 'playlists', '52']]) {
+    assert.ok(reopened.some(r => r.section === section && r.updated), section);
+    assert.ok(reopened.some(r => r.group === group && r.ids === id), group);
+  }
 }
 console.log('Verified paused rendition switches, ordered album playback, audiobook resume and chapter seeks, live segment reads and tuner release, and DVR creation and cancellation.');

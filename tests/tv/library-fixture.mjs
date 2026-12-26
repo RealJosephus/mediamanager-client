@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { readerFixture } from './reader/fixture.mjs';
 import { directoryFixture } from './directory-fixture.mjs';
 import { receiverFixture } from './receiver-fixture.mjs';
+import { homeFixture } from './home-fixture.mjs';
 
 const [moviePath, output, media] = process.argv.slice(2);
 assert.ok(moviePath && output && media);
@@ -33,6 +34,7 @@ const shorts = ['Hillside', 'Sunset'].map((Name, index) => {
 });
 let collected = false;
 const books = await readerFixture(join(media, 'books'), userId, token);
+const home = homeFixture();
 const artist = { Id: '4'.repeat(32), Type: 'MusicArtist', Name: 'Studio Quartet' };
 const musicGenre = { Id: 'a1'.repeat(16), Type: 'MusicGenre', Name: 'Chamber music' };
 const album = { Id: '5'.repeat(32), Type: 'MusicAlbum', Name: 'Two rooms', AlbumArtist: artist.Name };
@@ -98,6 +100,7 @@ const server = createServer(async (req, res) => {
     return res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
   };
   const query = url.searchParams;
+  if (path.startsWith('home/emby/')) return home(req, res, path.slice('home/emby/'.length), query, body, record, json);
   if (receiver.handle(req, res, path, body, record, json)) return;
   if (path === 'Users/' + userId + '/Items/' + remoteId) return json(200, remoteMovie);
   if (path === 'Items/' + remoteId + '/PlaybackInfo' && req.method === 'POST') {
