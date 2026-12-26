@@ -8,6 +8,50 @@ const cluster = [0x1f, 0x43, 0xb6, 0x75];
 const source = { endpoint: 'https://library.example/media', windowParameter: 'extent',
   tracksParameter: 'retain', layoutParameter: 'layout' };
 
+test('a trailing SeekHead target never downloads an evicted video Cluster again', async t => {
+  const tracks = ebmlElement([0x16, 0x54, 0xae, 0x6b], concat(...[1, 2, 2].map((type, i) =>
+    ebmlElement([0xae], concat(ebmlElement([0xd7], ebmlUint(i + 1)), ebmlElement([0x83], ebmlUint(type)))))));
+  const cueId = [0x1c, 0x53, 0xbb, 0x6b];
+  const seek = (offset: number) => ebmlElement([0x11, 0x4d, 0x9b, 0x74], ebmlElement([0x4d, 0xbb], concat(
+    ebmlElement([0x53, 0xab], Uint8Array.from(cueId)),
+    ebmlElement([0x53, 0xac], Uint8Array.of(offset >>> 24, offset >>> 16, offset >>> 8, offset)))));
+  const first = ebmlElement(cluster, concat(compactFrame, ebmlElement([0xec], new Uint8Array(120000))));
+  const other = ebmlElement(cluster, compactFrame);
+  const media = concat(first, other, other, other, other);
+  const start = tracks.length + seek(0).length;
+  const cues = ebmlElement(cueId, ebmlElement([0xbb], concat(ebmlElement([0xb3], ebmlUint(0)),
+    ebmlElement([0xb7], concat(ebmlElement([0xf7], ebmlUint(1)), ebmlElement([0xf1], ebmlUint(start)))))));
+  const file = concat(ebmlElement([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array()), ebmlElement([0x18, 0x53, 0x80, 0x67],
+    concat(seek(start + media.length), tracks, media, cues)));
+  const starts: number[] = [];
+  const windows = await openMatroskaWindows({ descriptor: source, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+    async fetcher(input, init) {
+      const url = new URL(String(input)), extent = url.searchParams.get('extent');
+      const [lo, hi] = (extent ?? new Headers(init?.headers).get('Range')!.slice(6)).split('-').map(Number) as [number, number];
+      const range = 'bytes ' + lo + '-' + Math.min(file.length - 1, hi) + '/' + file.length;
+      if (!extent) return new Response(file.slice(lo, hi + 1), { status: 206, headers: { 'Content-Range': range } });
+      starts.push(lo);
+      return new Response(compactWindow.slice(), { headers: { 'X-Stream-Window-Range': range, 'X-Stream-Keep-Tracks': '1,3',
+        'X-Stream-Raw-Bytes': String(hi - lo + 1), ...url.searchParams.has('layout') && { 'X-Stream-Window-Layout': 'sparse' } } });
+    } });
+  assert.ok(windows);
+  const io = windows.createLoader(class {});
+  const bytes = new Uint8Array(file.length);
+  let total = 0;
+  while (total < bytes.length) {
+    const count = await io.read(bytes.subarray(total));
+    assert.ok(count > 0);
+    total += count;
+  }
+  assert.deepEqual(bytes.slice(-cues.length), cues);
+  assert.equal(await io.seek(BigInt(file.length - cues.length)), 0);
+  assert.equal(await io.read(bytes), cues.length);
+  assert.deepEqual(bytes.slice(0, cues.length), cues);
+  assert.deepEqual(starts, parseMatroskaHeaderIndex(file)!.clusterOffsets);
+  assert.equal(starts.length, 5);
+  await io.stop();
+});
+
 test('only verified Cluster boundaries advance sparse stripping beyond the cue index', async t => {
   for (const prefix of [8000, 90000]) for (const damaged of [false, true]) {
     const time = ebmlElement([0xe7], ebmlUint(125));

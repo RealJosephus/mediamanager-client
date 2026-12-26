@@ -406,7 +406,11 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
       if (window && position >= window.start && position < window.end) { start = window.start; break; }
     }
     let serverOnly = false;
-    if (start !== undefined && position < segmentEnd && position - start < maxClusterBytes) {
+    // A previous cue cannot cover a later top-level element. In particular,
+    // traversing the final Cues must not reload an evicted video Cluster.
+    const boundary = boundaries[floorIndex(boundaries, position)];
+    if (start !== undefined && position < segmentEnd && position - start < maxClusterBytes &&
+        (boundary === undefined || start >= boundary)) {
       const compact = await sharedCluster(start, limit, cursor);
       cursor.throwIfAborted();
       if (compact === 'server-range') serverOnly = true;

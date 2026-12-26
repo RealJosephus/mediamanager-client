@@ -39,7 +39,14 @@ export async function verifyAudioReceiver(t, { root, kind, version, plugin, user
       const frame = await until(() => commands[offset], 'Signed-in receiver WebSocket command');
       assert.equal(frame.MessageType, 'Play');
       const decoded = await receiver.decodeDeviceCommand(frame);
-      assert.ok(decoded);
+      if (!decoded) {
+        const { ItemIds, PlayCommand, StartIndex, StartPositionTicks, MediaSourceId, ControllingUserId,
+          AudioStreamIndex, SubtitleStreamIndex } = frame.Data;
+        t.diagnostic(JSON.stringify({ PlayCommand, StartIndex, StartPositionTicks, AudioStreamIndex, SubtitleStreamIndex,
+          controllingUser: ControllingUserId === receiver.userId, version: MediaSourceId === command.versionId,
+          itemIds: Array.isArray(ItemIds) ? ItemIds.map(id => id === first ? 1 : id === second ? 2 : typeof id) : typeof ItemIds }));
+        assert.fail('Unexpected receiver payload');
+      }
       return decoded;
     }
     if (kind !== 'emby') await t.test('native remote PlayNow expands a reversed playlist folder by sort name', async () => {
@@ -47,7 +54,10 @@ export async function verifyAudioReceiver(t, { root, kind, version, plugin, user
       const { id: folder } = await controller.editPlaylist(revision,
         { type: 'create', name: 'Session cast', itemIds: [second, first, second] });
       const members = await controller.mediaList(revision, folder, 0, { playback: true });
-      assert.deepEqual(members.entries.map(row => row.card.id), [second, first, second]);
+      // The stock 10.x PlaylistManager rejects duplicates on creation.
+      // Explicit PlayNow queues below retain occurrences on these releases.
+      const deduplicated = kind === 'jellyfin' && /^10\./.test(version);
+      assert.deepEqual(members.entries.map(row => row.card.id), deduplicated ? [second, first] : [second, first, second]);
       const command = await send({ type: 'play', itemId: folder, position: 0 });
       assert.equal(command.type, 'play');
       assert.deepEqual(command.queue, { index: 0, itemIds: [first, second] });
