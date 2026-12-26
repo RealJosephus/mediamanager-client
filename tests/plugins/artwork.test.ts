@@ -169,7 +169,7 @@ for (const kind of ['jellyfin', 'emby', 'mediamanager']) test(kind + ' profile p
   };
   const editor = adminOperations(request, 'https://library.invalid/', { postDeletes: kind === 'emby',
     ...(kind === 'mediamanager' && { reviewConfiguration: configurationEditor(request) }) });
-  const first = await editor.loadAdminState(page);
+  let first = await editor.loadAdminState(page);
   assert.ok(validateUiSchema(first.schema).valid);
   const send = (file: string) => editor.performAdminAction('uploadProfileImage', { uploadProfileImage: file }, first.baselineSnapshot);
   await assert.rejects(send('data:image/png;base64,bm90LWFuLWltYWdl'), /invalid-setting/);
@@ -179,6 +179,8 @@ for (const kind of ['jellyfin', 'emby', 'mediamanager']) test(kind + ' profile p
     conflict = true;
     await assert.rejects(send(preview), /configuration-changed/);
     conflict = false;
+    await assert.rejects(send(preview), /configuration-changed/);
+    first = await editor.loadAdminState(page);
   }
   assert.equal(writes, 0);
   await send(preview);

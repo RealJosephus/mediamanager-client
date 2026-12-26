@@ -44,7 +44,7 @@ import { backupAdmin } from './media-browser-backups.mjs';
 /** @typedef {Map<string, Pick<AdminField, 'kind' | 'options' | 'description' | 'statusKey' | 'required'>>} PolicyControls */
 /** @typedef {{
  * read(id: string, tr: Translate, document?: unknown): Promise<{record: Record<string, unknown>, controls: PolicyControls}>,
- * rename(id: string, previous: string, name: string): Promise<void>,
+ * rename(id: string, previous: string, name: string, consume: () => void): Promise<void>,
  * }} AccountEditor */
 /** @typedef {(path: string, options?: import('../plugin-sdk/src/index.ts').SourceRequestInit) => Promise<Response>} AdminRequest */
 /** @typedef {{document: unknown, revisionTag?: string, commit(value: unknown): Promise<void>, write: AdminRequest}} ConfigurationReview */
@@ -386,13 +386,13 @@ export function adminOperations(request, root, options = {}) {
   // revision per fixed settings page and one per kind of record editor.
   const sessionId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
   let revision = 0;
-  /** @type {Map<string, { revision: string, snapshot: AdminState['baselineSnapshot'] }>} */
+  /** @type {Map<string, { revision: string, snapshot: AdminState['baselineSnapshot'], actions?: Map<string, Set<string>> }>} */
   const forms = new Map();
   /** @param {string} page */
   const slot = page => configurationPages.has(page) || page === 'trickplay' || page === 'repositories' || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
     : extension?.pages?.owns(page) ? 'extension'
     : defaults.owns(page) ? 'defaults'
-    : page === 'libraries' || page === 'sessions' || page === 'devices' ? page : page.startsWith('library:') ? 'library'
+    : ['libraries', 'sessions', 'devices', 'users', 'system'].includes(page) ? page : page.startsWith('library:') ? 'library'
     : page.startsWith('task:') ? 'task'
     : metadata.owns(page) ? 'metadata'
     : page.startsWith('package:') ? 'catalog'
@@ -404,7 +404,18 @@ export function adminOperations(request, root, options = {}) {
     const key = typeof page === 'string' && slot(page);
     if (!key) return state;
     const grant = sessionId + '/' + ++revision;
-    forms.set(key, { revision: grant, snapshot });
+    const form = { revision: grant, snapshot };
+    if (key === 'users' || key === 'account' || key === 'system') {
+      /** @type {Map<string, Set<string>>} */
+      const actions = new Map();
+      for (const { fields } of state.schema.sections) {
+        const inputs = fields.filter(f => !['danger-action', 'status-card', 'image-preview'].includes(f.kind)).map(f => f.id);
+        for (const field of fields) if (field.kind === 'danger-action') {
+          actions.set(field.id, new Set(field.attachment ? [...inputs, field.id] : inputs));
+        }
+      }
+      forms.set(key, { ...form, actions });
+    } else forms.set(key, form);
     return JSON.parse(JSON.stringify({ ...state, baselineSnapshot: { page, revision: grant } }));
   }
   /** @param {AdminState['baselineSnapshot']} baseline */
@@ -415,6 +426,19 @@ export function adminOperations(request, root, options = {}) {
     const form = forms.get(key);
     if (!form || form.revision !== baseline.revision || form.snapshot.page !== page) throw new Error('configuration-changed');
     return form.snapshot;
+  }
+  // Check again after the last asynchronous read. Consume before the write,
+  // including when a server accepts a command but the response is lost.
+  /** @param {AdminState['baselineSnapshot']} baseline @param {string} action @param {Readonly<Record<string, unknown>>} values */
+  function reviewedAction(baseline, action, values) {
+    const snapshot = resolveForm(baseline);
+    const key = typeof snapshot.page === 'string' && slot(snapshot.page);
+    const inputs = key && forms.get(key)?.actions?.get(action);
+    if (!key || !inputs || Object.keys(values).some(id => !inputs.has(id))) throw new Error('forbidden');
+    return { snapshot, consume() {
+      resolveForm(baseline);
+      forms.delete(key);
+    } };
   }
   /** @param {string} resource */
   async function get(resource) {
@@ -903,7 +927,8 @@ export function adminOperations(request, root, options = {}) {
       if (typeof baseline?.page === 'string' && manager.owns(baseline.page)) return manager.act(action, values, resolveForm(baseline), operation);
       if (typeof baseline?.page === 'string' && libraries.owns(baseline.page)) return libraries.act(action, values, resolveForm(baseline));
       if (typeof baseline?.page === 'string' && (baseline.page === 'users' || baseline.page.startsWith('user:'))) {
-        return accounts.act(action, values, resolveForm(baseline), () => resolveForm(baseline));
+        const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);
+        return accounts.act(action, { ...values }, snapshot, consume);
       }
       if (baseline?.page === 'Branding' && branding) return branding.act(action, values, resolveForm(baseline), () => resolveForm(baseline));
       if (baseline?.page === 'sessions' || baseline?.page === 'devices') {
@@ -913,7 +938,10 @@ export function adminOperations(request, root, options = {}) {
       if (baseline?.page === 'live-sources' || baseline?.page === 'live-discover') return live.act(action, values, baseline);
       if (typeof baseline?.page === 'string' && baseline.page.startsWith('live-lineup:')) return live.lineups.act(action, values, baseline);
       if (typeof baseline?.page === 'string' && baseline.page.startsWith('live-map:')) return live.mappings.act(action, values, baseline);
-      if (baseline?.page === 'system') return system.act(action, baseline);
+      if (baseline?.page === 'system') {
+        const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);
+        return system.act(action, snapshot, consume);
+      }
       if (typeof baseline?.page === 'string' && baseline.page.startsWith('task:')) return schedule.act(action, values, resolveForm(baseline));
       if (extension?.act && baseline?.storage && baseline.page === undefined) {
         const result = await extension.act(action, baseline.storage, tr);

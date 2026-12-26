@@ -34,7 +34,8 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
   async function index() {
     const rows = await (await request('Users')).json();
     if (!Array.isArray(rows) || rows.some(row => typeof row?.Id !== 'string' || !adminGuid.test(row.Id)
-      || typeof row.Name !== 'string' || !row.Name.trim())) throw new Error('response');
+      || typeof row.Name !== 'string' || !row.Name.trim())
+      || new Set(rows.map(row => key(row.Id))).size !== rows.length) throw new Error('response');
     const pages = rows.map(row => ({ value: 'user:' + row.Id, label: row.Name }));
     const removable = rows.filter(row => !self(row.Id)).map(row => ({ value: row.Id, label: row.Name }));
     /** @type {Record<string, unknown>} */
@@ -97,7 +98,7 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
   /** @param {string} id @param {string} name @returns {Promise<User>} */
   async function current(id, name) {
     if (!adminGuid.test(id) || !name) throw new Error('forbidden');
-    const user = await (await request('Users/' + id)).json();
+    const user = await (await request('Users/' + id, { cache: 'no-store' })).json();
     if (typeof user?.Id !== 'string' || key(user.Id) !== key(id) || user.Name !== name) throw new Error('configuration-changed');
     verifyUser?.(user);
     return user;
@@ -151,6 +152,7 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
       const Name = username(inputs.newUsername);
       if (initialPassword && inputs.initialPassword != null && typeof inputs.initialPassword !== 'string') throw new Error('invalid-setting');
       const body = { Name, ...(initialPassword && inputs.initialPassword ? { Password: inputs.initialPassword } : {}) };
+      ensure();
       const user = await (await request('Users/New', { method: 'POST', body: JSON.stringify(body) })).json();
       if (typeof user?.Id !== 'string' || !adminGuid.test(user.Id) || user.Name !== Name) throw new Error('response');
       // Jellyfin 10.11 sets the password on a separately loaded user. Its creation
@@ -166,6 +168,7 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
       if (!option || typeof id !== 'string' || self(id)) throw new Error('forbidden');
       if (inputs.confirmName !== option.label) throw new Error('invalid-setting');
       await current(id, option.label);
+      ensure();
       await request('Users/' + id + (postDeletes ? '/Delete' : ''), { method: postDeletes ? 'POST' : 'DELETE' });
       return { outcome: 'completed', message: tr('Account deleted.') };
     }
@@ -177,12 +180,13 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
     if (operation === 'renameUser') {
       const Name = username(inputs.accountName);
       if (!adminGuid.test(id) || !original?.Name || Name === original.Name) throw new Error('invalid-setting');
-      if (accountEditor) await accountEditor.rename(id, original.Name, Name);
+      if (accountEditor) await accountEditor.rename(id, original.Name, Name, ensure);
       else {
         const user = await current(id, original.Name);
         if (!user.Configuration) throw new Error('invalid-setting');
         // The rename route replaces preferences and validates both provider IDs on the user policy.
         // Supply the current DTO fields without applying pending edits from the permissions form.
+        ensure();
         await request(path, { method: 'POST', body: JSON.stringify({
           Id: user.Id, Name, Configuration: user.Configuration, Policy: user.Policy ?? null,
         }) });

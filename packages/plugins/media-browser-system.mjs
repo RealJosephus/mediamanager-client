@@ -182,14 +182,16 @@ export function systemAdmin(tr, request, { storageInfo = true, categoryCountsOnl
     return { schema: { version: 1, sections }, values, baselineSnapshot: { page, id: server.Id, name } };
   }
 
-  /** @param {string} id @param {Snapshot} baseline @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
-  async function act(id, baseline) {
+  /** @param {string} id @param {Snapshot} baseline @param {() => void} consume
+   * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
+  async function act(id, baseline, consume) {
     if (baseline.page !== 'system' || (id !== 'restart' && id !== 'shutdown')) throw Error('forbidden');
     // Restart accepts local network requests on some servers. Explicitly recheck
     // administrator access via a read that always requires elevation.
     const [server] = await Promise.all([info(), events(0, 1)]);
     if (server.Id !== baseline.id || (server.ServerName || server.Id) !== baseline.name || server.IsShuttingDown) throw Error('configuration-changed');
     if (id === 'restart' && server.CanSelfRestart !== true) throw Error('forbidden');
+    consume();
     await request(id === 'restart' ? 'System/Restart' : 'System/Shutdown', { method: 'POST' });
     return { outcome: 'completed', refresh: false, message: id === 'restart' ? tr('Server restart requested.') : tr('Server shutdown requested.') };
   }

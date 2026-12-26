@@ -1219,7 +1219,9 @@ test('account actions keep the current preferences, protect the active admin and
     return Response.json(reader);
   }, address, { currentUser: 'ffffffff-ffff-ffff-ffff-ffffffffffff' });
   const list = await session.loadAdminState('users');
-  assert.deepEqual(list.baselineSnapshot.removable, [{ value: id, label: 'Reader' }]);
+  assert.deepEqual(Object.keys(list.baselineSnapshot).sort(), ['page', 'revision']);
+  const choices = list.schema.sections.flatMap(section => section.fields).find(field => field.id === 'deletedUser');
+  assert.deepEqual(choices?.options, [{ value: id, label: 'Reader' }]);
   const remove = (deletedUser: string, confirmName: string) =>
     session.performAdminAction('deleteUser', { deletedUser, confirmName }, list.baselineSnapshot);
   await assert.rejects(remove(owner, 'Owner'), /forbidden/);
@@ -1235,6 +1237,48 @@ test('account actions keep the current preferences, protect the active admin and
   await session.performAdminAction('renameUser', { accountName: 'Listener' }, user.baselineSnapshot);
   await assert.rejects(remove(id, 'Reader'), /configuration-changed/);
   assert.deepEqual(writes, [{ Id: id, Name: 'Listener', Configuration: { AudioLanguagePreference: 'fra' }, Policy: policy }]);
+});
+
+test('only the displayed account directory grants a single write even on replacement or a lost response', async () => {
+  const row = { Id: id, Name: 'Reader' };
+  const duplicate = { Id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', Name: 'Other' };
+  let rows = [row];
+  let replace: (() => Promise<unknown>) | undefined;
+  const writes: string[] = [];
+  const session = adminOperations(async (path, init) => {
+    if (path === 'Users') return Response.json(rows);
+    if (!init?.method) {
+      assert.equal(path, 'Users/' + id);
+      assert.equal(init?.cache, 'no-store');
+      await replace?.();
+      return Response.json(row);
+    }
+    writes.push(init.method + ' ' + path);
+    throw new Error('lost-response');
+  }, address, { initialPassword: false });
+  const open = async () => (await session.loadAdminState('users')).baselineSnapshot;
+  const fields = { deletedUser: id, confirmName: 'Reader' };
+  const remove = (snapshot: Awaited<ReturnType<typeof open>>) => session.performAdminAction('deleteUser', fields, snapshot);
+  const forged = { page: 'users', removable: [{ value: id, label: 'Reader' }] };
+  await assert.rejects(remove(forged), /configuration-changed/);
+  const first = await open();
+  rows = [];
+  replace = open;
+  await assert.rejects(remove(first), /configuration-changed/);
+  replace = undefined;
+  const empty = await open();
+  await assert.rejects(remove({ ...empty, ...forged }), /forbidden/);
+  await assert.rejects(session.performAdminAction('createUser', { newUsername: 'Test', initialPassword: 'injected' }, empty), /forbidden/);
+  const create = () => session.performAdminAction('createUser', { newUsername: 'Test' }, empty);
+  await assert.rejects(create(), /lost-response/);
+  await assert.rejects(create(), /configuration-changed/);
+  rows = [row, duplicate];
+  await assert.rejects(open(), /response/);
+  rows = [row];
+  const last = await open();
+  await assert.rejects(remove(last), /lost-response/);
+  await assert.rejects(remove(last), /configuration-changed/);
+  assert.deepEqual(writes, ['POST Users/New', 'DELETE Users/' + id]);
 });
 
 test('account settings keep private fields in the source and resolve prefixed secret changes against the matching section', async () => {
@@ -1506,12 +1550,15 @@ test('only a stored policy editor exposes saved lyric rights and writable block 
   assert.equal(policy.EnableLyricManagement, true);
   await assert.rejects(save([]), /configuration-changed/);
   assert.deepEqual(writes, [policy]);
-  const rename = () => admin.performAdminAction('renameUser', { accountName: 'Renamed' }, changed.baselineSnapshot);
+  let revision = changed.baselineSnapshot;
+  const rename = () => admin.performAdminAction('renameUser', { accountName: 'Renamed' }, revision);
   record.Configuration.PlayDefaultAudioTrack = false;
   tag = '"account,f"';
   conflict = true;
   await assert.rejects(rename(), /configuration-changed/);
   conflict = false;
+  await assert.rejects(rename(), /configuration-changed/);
+  revision = (await admin.loadAdminState(page)).baselineSnapshot;
   await rename();
   assert.equal(record.Name, 'Renamed');
   await assert.rejects(rename(), /configuration-changed/);
@@ -2146,6 +2193,8 @@ test('system controls recheck elevation and identity, skip refresh after a stop 
   assert.equal(more.pages?.length, 0);
   const view = await session.loadAdminState('system');
   assert.ok(validateUiSchema(view.schema).valid);
+  assert.deepEqual(Object.keys(view.baselineSnapshot).sort(), ['page', 'revision']);
+  await assert.rejects(session.performAdminAction('shutdown', {}, { page: 'system', id: info.Id, name: info.ServerName }), /configuration-changed/);
   assert.equal(view.values['storage:0'], '/config');
   assert.match(String(view.values['storage:1']), /1 KiB/);
   const run = (id: string) => session.performAdminAction(id, {}, view.baselineSnapshot);
@@ -2160,7 +2209,13 @@ test('system controls recheck elevation and identity, skip refresh after a stop 
   assert.deepEqual(writes, []);
   info.CanSelfRestart = true;
   assert.equal((await run('restart')).refresh, false);
-  assert.equal((await run('shutdown')).refresh, false);
+  await assert.rejects(run('shutdown'), /configuration-changed/);
+  info.CanSelfRestart = false;
+  const stopped = await session.loadAdminState('system');
+  info.CanSelfRestart = true;
+  await assert.rejects(session.performAdminAction('restart', {}, stopped.baselineSnapshot), /forbidden/);
+  await assert.rejects(session.performAdminAction('shutdown', { id: 'two' }, stopped.baselineSnapshot), /forbidden/);
+  assert.equal((await session.performAdminAction('shutdown', {}, stopped.baselineSnapshot)).refresh, false);
   assert.deepEqual(writes, ['POST System/Restart', 'POST System/Shutdown']);
   status = 404;
   assert.equal((await session.loadAdminState('system')).values['storage:0'], '/config');

@@ -24,10 +24,11 @@ export function accountEditor(request) {
       controls.set('EnableLyricManagement', { kind: 'switch' });
       return { record, controls };
     },
-    async rename(id, previous, Name) {
+    async rename(id, previous, Name, consume) {
       const { document, commit } = await review('Users/' + id);
       const { Id, Name: current, Configuration, Policy } = validate(id, document);
       if (current !== previous) throw new Error('configuration-changed');
+      consume();
       await commit({ Id, Name, Configuration, Policy });
     },
   };
