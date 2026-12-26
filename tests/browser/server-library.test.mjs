@@ -2306,6 +2306,8 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
 
   const user = 'a'.repeat(32), token = 'b'.repeat(32), itemId = '8'.repeat(32);
   const requests = [], subtitleFetches = [];
+  let savedSubtitle = -1;
+  const resumedStart = Promise.withResolvers();
   const graphics = presentationGraphics({ cycles: 96 }), tail = Promise.withResolvers();
   const rangeHeaders = [];
   t.after(() => tail.resolve());
@@ -2322,6 +2324,7 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
     for await (const part of req) parts.push(part);
     const body = parts.length ? JSON.parse(Buffer.concat(parts)) : undefined;
     requests.push({ url, method: req.method, body });
+    if (url.pathname.endsWith('/Sessions/Playing') && savedSubtitle === 4) resumedStart.resolve(body);
     if (url.pathname.endsWith('/Stopped')) {
       stopping.resolve();
       await allowStop.promise;
@@ -2386,7 +2389,7 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
       json(200, {
         PlaySessionId: 'd'.repeat(32),
         MediaSources: [{
-          Id: itemId, Container: 'webm', SupportsDirectPlay: true,
+          Id: itemId, Container: 'webm', SupportsDirectPlay: true, DefaultSubtitleStreamIndex: savedSubtitle,
           MediaStreams: [
             { Type: 'Video', Index: 0, Codec: 'vp8' },
             { Type: 'Audio', Index: 1, Codec: 'opus', IsDefault: true },
@@ -2489,6 +2492,18 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
   assert.ok(progress.some(({ body }) => body.SubtitleStreamIndex === 6));
   const stopped = requests.find(({ url }) => url.pathname.endsWith('/Stopped'));
   assert.equal(stopped.body.SubtitleStreamIndex, -1);
+  // A different device selected a subtitle. The fresh playback decision wins
+  // over the cached detail, without a local override or a second menu click.
+  savedSubtitle = 4;
+  await restart.first().click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  await page.waitForFunction(() => Array.from(document.querySelector('.surface video')?.textTracks ?? [])
+    .some(track => track.mode === 'showing' && Array.from(track.activeCues ?? []).some(cue => cue.text === 'External SRT line')));
+  assert.equal((await resumedStart.promise).SubtitleStreamIndex, 4);
+  assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/Sessions/Playing')).length, 2);
+  assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/PlaybackInfo')).at(-1).body.SubtitleStreamIndex, undefined);
+  await videoBack(page).click();
+  await restart.first().waitFor();
   await page.getByRole('button', { name: 'Back to movies', exact: true }).click();
   await librarySettings(page).click();
   await signOut(page);

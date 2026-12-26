@@ -365,6 +365,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         try {
           let stream = await viewer.prepare(mkv.id, 0, playbackTypes, true, options);
           assert.equal(stream.playMethod, 'DirectPlay');
+          assert.equal(stream.subtitleIndex, -1);
           sessions.add(stream.id);
           for (const step of steps) {
             assert.equal(recovery.next(stream, 'media-open', true)?.kind, 'source', step);
@@ -423,6 +424,20 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           }
           assert.equal(recovery.next(stream, 'media-open', true), undefined);
           await viewer.update(stream.id, 'stop', 18.5, true);
+          const direct = await viewer.prepare(mkv.id, 0, playbackTypes, true, { mediaSourceId: mkv.id });
+          assert.equal(direct.playMethod, 'DirectPlay');
+          await viewer.update(direct.id, 'start', 0, false, { audio: 2, subtitle: -1 });
+          await viewer.update(direct.id, 'progress', 12.5, true, { audio: 1, subtitle: 3 });
+          await viewer.update(direct.id, 'stop', 12.5, true, { audio: 1, subtitle: 3 });
+          const resumed = await viewer.prepare(mkv.id, 12.5, playbackTypes, true, { mediaSourceId: mkv.id });
+          assert.equal(resumed.audioIndex, 1, name + ' remembered audio');
+          assert.equal(resumed.subtitleIndex, 3, name + ' remembered subtitle');
+          await viewer.update(resumed.id, 'start', 12.5, false, { audio: 1, subtitle: 3 });
+          await viewer.update(resumed.id, 'progress', 14, false, { audio: 1, subtitle: -1 });
+          await viewer.update(resumed.id, 'stop', 14, true, { audio: 1, subtitle: -1 });
+          const disabled = await viewer.prepare(mkv.id, 14, playbackTypes, true, { mediaSourceId: mkv.id });
+          assert.equal(disabled.subtitleIndex, -1, name + ' remembered off');
+          await viewer.update(disabled.id, 'stop', 14, true);
         } finally { await viewer.signOut(); }
       });
     }

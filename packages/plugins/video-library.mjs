@@ -30,15 +30,20 @@ function count(value) { return typeof value === 'number' && Number.isSafeInteger
 /** @param {unknown} value */
 function ticks(value) { return count(typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value); }
 
-/** @param {Row[]} streams @param {readonly number[]} indices */
-export function subtitleTracks(streams, indices) {
+/** Only the negotiated edition can choose an account default. The container's
+ * IsDefault bit is not the viewer's saved selection.
+ * @param {Row} source @param {Row[]} streams @param {readonly number[]} indices @param {number | undefined} requested */
+export function subtitlePlan(source, streams, indices, requested) {
   const available = new Set(indices);
-  return streams.flatMap(stream => {
+  const subtitleTracks = streams.flatMap(stream => {
     const index = count(stream.Index);
     if (stream.Type !== 'Subtitle' || index === undefined || !available.delete(index)) return [];
     const title = label(stream.Title) ?? label(stream.DisplayTitle);
     return title ? [{ index, title }] : [];
   });
+  const preferred = requested ?? source.DefaultSubtitleStreamIndex ?? (indices.length ? -1 : undefined);
+  const selected = preferred === -1 || count(preferred) !== undefined && indices.includes(preferred);
+  return { subtitleTracks, ...(selected && { subtitleIndex: /** @type {number} */ (preferred) }) };
 }
 
 /** @param {Row} row @returns {Pick<Edition, 'tracks' | 'videoCodec' | 'width' | 'height' | 'dynamicRange'>} */

@@ -436,6 +436,9 @@ export interface SourcePreparedStream {
   hasAudio: boolean;
   audioIndices: readonly number[];
   subtitleIndices: readonly number[];
+  /** Source-selected subtitle in the current edition. -1 disables subtitles.
+   * Omit for decoder-managed tracks or an unavailable selection. */
+  subtitleIndex?: number;
   /** Named subtitle streams, including embedded tracks whose names a decoder may omit. */
   subtitleTracks?: readonly { index: number; title: string }[];
   /** A provider-selected full dialogue track for temporary rewind captions. */

@@ -7,8 +7,18 @@ import { applyLocaleEnvironment, diagnosticValue, i18n, message } from '../../pa
 import { listMemberCaption, nextPlaylistVideo, playlistSequence, playlistVideoDetail } from '../../packages/app-state/src/playlists.ts';
 import type { SourceListMember, SourceMediaList } from '../../packages/plugin-sdk/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
-import { diagnosticId, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTrackLabels } from '../../packages/app-state/src/video.ts';
+import { diagnosticId, initialVideoTracks, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTrackLabels } from '../../packages/app-state/src/video.ts';
 import { discoveryVideo, discoveryWork, episodeHeading, episodeLabels, episodeSeasons, mediaHeading, playbackEpisodes, refreshEditedVideo, seasonHeading, videoActions, workTerms } from '../../packages/app-state/src/video.ts';
+
+test('opening a video prefers explicit choices and limits account defaults to the current edition', () => {
+  const stream = { playMethod: 'DirectPlay' as const, audioIndex: 5, audioIndices: [1, 5], subtitleIndex: 7, subtitleIndices: [2, 7] };
+  assert.deepEqual(initialVideoTracks(stream), { audio: 5, subtitle: 7 });
+  assert.deepEqual(initialVideoTracks(stream, { audio: 1, subtitle: -1 }), { audio: 1, subtitle: -1 });
+  assert.deepEqual(initialVideoTracks({ ...stream, subtitleIndex: -1 }), { audio: 5, subtitle: -1 });
+  assert.deepEqual(initialVideoTracks({ ...stream, audioIndices: [1, 2], subtitleIndices: [3] }), { audio: undefined, subtitle: undefined });
+  assert.deepEqual(initialVideoTracks({ ...stream, playMethod: 'Transcode' }), { audio: undefined, subtitle: 7 });
+  assert.deepEqual(initialVideoTracks({ ...stream, playMethod: 'DirectStream' }, { subtitle: 2 }), { audio: undefined, subtitle: 2 });
+});
 
 test('returning from a split follows only the verified alternate, on the same connection and stream', async () => {
   const movie = { ...feature, versionItemId: 'independent' };

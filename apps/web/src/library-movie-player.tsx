@@ -7,7 +7,7 @@ import { EpisodeScreen, useVideoDirection, useVideoFullscreen } from './video-fu
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { PlaybackRecovery, type LocalRecovery } from '@mediamanager/app-state/playback-recovery';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
-import { audioTrackLabels, diagnosticId, editionFor, episodeHeading, playbackFailure, playbackLogo, retryTranscode, subtitleTrackLabels, type TrackLabel } from '@mediamanager/app-state/video';
+import { audioTrackLabels, diagnosticId, editionFor, episodeHeading, initialVideoTracks, playbackFailure, playbackLogo, retryTranscode, subtitleTrackLabels, type TrackLabel } from '@mediamanager/app-state/video';
 import { SkipSegment } from './skip-segment';
 import { useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useForegroundPlayback, type QueueMusic } from '@mediamanager/app-state/music-playback';
@@ -573,7 +573,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       if (retry && stream) {
         const previous = active.lastClock;
         const tracks = active.player && previous ? trackSelection(active.player, stream, active.rewind)
-          : restore?.tracks ?? { audio: options.audioStreamIndex ?? selection?.audio ?? stream.audioIndex, subtitle: selection?.subtitle };
+          : restore?.tracks ?? { audio: options.audioStreamIndex ?? selection?.audio ?? stream.audioIndex, subtitle: selection?.subtitle ?? stream.subtitleIndex };
         const levels = active.player?.levels?.saved() ?? restore?.levels;
         const replacement: Attempt = { controller: new AbortController(), recovery: active.recovery, videoLimits: active.videoLimits };
         if (retry.kind === 'local') {
@@ -735,8 +735,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         if (match) await player.renditions.select(match.id).catch(() => {});
         if (signal.aborted) return;
       }
-      if (!restore && selection && (selection.audio !== undefined || selection.subtitle !== undefined)) {
-        await restoreTracks(player, stream, { audio: selection.audio, subtitle: selection.subtitle }, delays.current, signal)
+      const initial = initialVideoTracks(stream, selection);
+      if (!restore && (initial.audio !== undefined || initial.subtitle !== undefined)) {
+        await restoreTracks(player, stream, { audio: initial.audio, subtitle: initial.subtitle }, delays.current, signal)
           .catch(() => { if (!signal.aborted) setError('library:trackError'); });
       }
       if (restore) {

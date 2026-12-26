@@ -13,7 +13,7 @@ import { libraryEditor } from './library-admin.mjs';
 import { configurationEditor, metadataLockIds } from './configuration-admin.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback } from '../device-playback.mjs';
-import { subtitleTracks, videoLibrary } from '../video-library.mjs';
+import { subtitlePlan, videoLibrary } from '../video-library.mjs';
 import { recordingList, recorderTimers } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { playbackTicks, reportablePosition, transferSampler, buildQualities, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
@@ -739,7 +739,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         const maxBitrate = requestedBitrate ?? 2147483647;
         const result = await (await request('Items/' + encodeURIComponent(itemId) + '/PlaybackInfo', { method: 'POST', body: JSON.stringify({
           UserId: login.User.Id, MediaSourceId: requestedSourceId, StartTimeTicks: startTicks,
-          AudioStreamIndex: requestedAudio, SubtitleStreamIndex: requestedSubtitle ?? -1, MaxStreamingBitrate: maxBitrate,
+          AudioStreamIndex: requestedAudio, SubtitleStreamIndex: requestedSubtitle, MaxStreamingBitrate: maxBitrate,
           EnableDirectPlay: allowDirectPlay, EnableDirectStream: allowDirectStream, EnableTranscoding: canPlayHls,
           DeviceProfile: {
             MaxStreamingBitrate: maxBitrate, DirectPlayProfiles,
@@ -752,7 +752,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             SubtitleProfiles: useDecoder ? [...embeddedSubtitleProfiles, ...externalSubtitleProfiles] : externalSubtitleProfiles,
           },
         }) })).json();
-        /** @typedef {{ Id?: string, Container?: string, Bitrate?: number, RequiresOpening?: boolean, IsInfiniteStream?: boolean, IsRemote?: boolean, LiveStreamId?: string, Protocol?: string, SupportsDirectPlay?: boolean, SupportsDirectStream?: boolean, SupportsTranscoding?: boolean, TranscodingUrl?: string, TranscodingSubProtocol?: string, TranscodingContainer?: string, Path?: string, Video3DFormat?: string, IsEncrypted?: boolean, TranscodeReasons?: string[], DefaultAudioStreamIndex?: number, MediaStreams?: unknown[] }} NegotiatedSource */
+        /** @typedef {{ Id?: string, Container?: string, Bitrate?: number, RequiresOpening?: boolean, IsInfiniteStream?: boolean, IsRemote?: boolean, LiveStreamId?: string, Protocol?: string, SupportsDirectPlay?: boolean, SupportsDirectStream?: boolean, SupportsTranscoding?: boolean, TranscodingUrl?: string, TranscodingSubProtocol?: string, TranscodingContainer?: string, Path?: string, Video3DFormat?: string, IsEncrypted?: boolean, TranscodeReasons?: string[], DefaultAudioStreamIndex?: number, DefaultSubtitleStreamIndex?: number | null, MediaStreams?: unknown[] }} NegotiatedSource */
         if (result.ErrorCode === 'NotAllowed') throw new Error('forbidden');
         if (result.ErrorCode === 'RateLimitExceeded' || result.ErrorCode === 'PlanLimitExceeded') throw new Error('playback-limit');
         const sources = /** @type {NegotiatedSource[]} */ (Array.isArray(result.MediaSources) ? result.MediaSources : [])
@@ -868,7 +868,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           url.searchParams.set('PlaySessionId', playback.id);
           const selectedAudio = requestedAudio ?? audioIndex;
           if (remux && selectedAudio !== undefined) url.searchParams.set('AudioStreamIndex', String(selectedAudio));
-          if (remux) url.searchParams.set('SubtitleStreamIndex', String(requestedSubtitle ?? -1));
+          if (remux && requestedSubtitle !== undefined) url.searchParams.set('SubtitleStreamIndex', String(requestedSubtitle));
           url.searchParams.set('ApiKey', token);
           // A HEAD probe or Matroska window against a remux would open an encoder.
           const delivery = remux || externalAudio.length ? { url: url.href } : await resolveDelivery(url);
@@ -882,7 +882,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
             extension: decoder?.extension, hasAudio: Boolean(audio),
             // The remux contains one track. Keep the full menu for server-side switches.
-            audioIndices: remux && audioIndex !== undefined ? [audioIndex] : audioIndices, subtitleIndices, subtitleTracks: subtitleTracks(streams, subtitleIndices), audioIndex, audioTracks,
+            audioIndices: remux && audioIndex !== undefined ? [audioIndex] : audioIndices, subtitleIndices, ...subtitlePlan(source, streams, subtitleIndices, requestedSubtitle), audioIndex, audioTracks,
             ...(externalAudio.length ? { externalAudio } : associatedTracks.length ? { serverAudioSelection: true } : {}),
             externalSubtitles, playMethod: playback.playMethod, isHls: false, qualities, selectedQualityId: 'original',
           };
@@ -913,7 +913,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         return {
           ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: transcodeUrl.href, contentType, extension, hasAudio: Boolean(audio),
           recovery: recovery(source, playback.playMethod, metadata.protectedContent),
-          audioIndices, subtitleIndices, subtitleTracks: subtitleTracks(streams, subtitleIndices), audioIndex, audioTracks, externalSubtitles, playMethod, isHls, qualities, selectedQualityId,
+          audioIndices, subtitleIndices, ...subtitlePlan(source, streams, subtitleIndices, requestedSubtitle), audioIndex, audioTracks, externalSubtitles, playMethod, isHls, qualities, selectedQualityId,
           ...(associatedTracks.length ? { serverAudioSelection: true } : {}),
         };
       });

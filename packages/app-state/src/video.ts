@@ -10,6 +10,17 @@ import { sourceLabels } from './accounts.ts';
 export type VideoClient = Pick<ReturnType<typeof createLibraryHub>, 'details' | 'videoExtras'>;
 export type Preselection = { audio?: number; subtitle?: number };
 
+/** Source indices are specific to this negotiated edition. An explicit off
+ * choice and a previously selected track both outrank the account default. */
+export function initialVideoTracks(stream: Pick<import('@mediamanager/plugin-sdk').SourcePreparedStream,
+  'audioIndex' | 'audioIndices' | 'subtitleIndex' | 'subtitleIndices' | 'playMethod'>, explicit?: Preselection): Preselection {
+  const audio = stream.playMethod === 'DirectPlay' && stream.audioIndices.length > 1
+    && stream.audioIndex !== undefined && stream.audioIndices.includes(stream.audioIndex) ? stream.audioIndex : undefined;
+  const subtitle = stream.subtitleIndex === -1
+    || stream.subtitleIndex !== undefined && stream.subtitleIndices.includes(stream.subtitleIndex) ? stream.subtitleIndex : undefined;
+  return { audio: explicit?.audio ?? audio, subtitle: explicit?.subtitle ?? subtitle };
+}
+
 // An editor can separate the selected edition from its original group. Only
 // follow the source's verified record, keeping the same account and stream.
 export async function refreshEditedVideo(movie: LibraryMovie, read: VideoClient['details']) {

@@ -16,7 +16,7 @@ import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { sourceTracks } from './source-tracks';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, videoOutputNotice } from '@mediamanager/i18n';
-import { diagnosticId, episodeHeading, playbackFailureText, playbackLogo, serverStreamFallback, streamMetrics, type TrackLabel } from '@mediamanager/app-state/video';
+import { diagnosticId, episodeHeading, initialVideoTracks, playbackFailureText, playbackLogo, serverStreamFallback, streamMetrics, type TrackLabel } from '@mediamanager/app-state/video';
 import { applyDecoderTracks, deviceTrackPreferences } from '@mediamanager/i18n/react';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
@@ -367,7 +367,10 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
     let timer: ReturnType<typeof setTimeout>;
     const alignAudio = network?.audioOnly && network.stream.playMethod === 'Transcode' && network.position > 0;
     const normalize = network?.audioOnly && !network.stream.protectedContent && network.gainDb;
-    const restoring = !!network?.levels || !!normalize || alignAudio || !!split || !!nativeAudio || !!delays.audio || !!delays.subtitle || network?.restoreAudio !== undefined || network?.restoreSubtitle !== undefined;
+    const initial = network && !network.audioOnly ? initialVideoTracks(network.stream,
+      { audio: network.restoreAudio, subtitle: network.restoreSubtitle }) : undefined;
+    const restoring = !!network?.levels || !!normalize || alignAudio || !!split || !!nativeAudio || !!delays.audio || !!delays.subtitle
+      || initial?.audio !== undefined || initial?.subtitle !== undefined;
     const openPaused = !!group || restoring || !!network?.paused;
     const sourceOptions = { referrer: network?.stream.mediaReferrer ?? '', sourcePluginId: network?.stream.sourcePluginId ?? '',
       localRecovery: network?.localRecovery ?? '' };
@@ -466,15 +469,20 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
                   const mapped = sourceTracks(list, network.stream, externalIds.current);
                   if (nativeAudio && desiredAudio.current !== undefined) {
                     await handle.selectPlaybackTrack(list.revision, false, await nativeAudio.resolve(desiredAudio.current, list));
-                  } else if (network.stream.playMethod === 'DirectPlay' && network.restoreAudio !== undefined) {
-                    const id = mapped.audio.id(network.restoreAudio);
+                  } else if (network.stream.playMethod === 'DirectPlay' && initial?.audio !== undefined && mapped.audio.selected !== initial.audio) {
+                    const id = mapped.audio.id(initial.audio);
                     if (id !== undefined) await handle.selectPlaybackTrack(list.revision, false, id);
                   }
-                  if (first && network.restoreSubtitle !== undefined) {
-                    const external = network.stream.externalSubtitles.find(track => track.index === network.restoreSubtitle);
-                    const id = mapped.subtitle.id(network.restoreSubtitle);
-                    if (external) await loadExternal(list.revision, external);
-                    else if (id !== undefined) await handle.selectPlaybackTrack(list.revision, true, id);
+                  if (first && initial?.subtitle !== undefined && mapped.subtitle.selected !== initial.subtitle) {
+                    const external = network.stream.externalSubtitles.find(track => track.index === initial.subtitle);
+                    const id = mapped.subtitle.id(initial.subtitle);
+                    try {
+                      if (external) await loadExternal(list.revision, external);
+                      else if (id !== undefined) await handle.selectPlaybackTrack(list.revision, true, id);
+                    } catch {
+                      if (!active) return;
+                      setCommandError(t('library:trackError'));
+                    }
                   }
                 }
                 if (delays.audio) await handle.trackDelay(value.trackRevision, false, delays.audio);
