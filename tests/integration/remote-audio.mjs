@@ -33,9 +33,9 @@ export async function verifyAudioReceiver(t, { root, kind, version, plugin, user
     }, 'Both scanned FLAC recordings');
     const [first, second] = songs.map(song => song.id);
     assert.notEqual(first, second);
-    async function send(command) {
+    async function send(command, revision) {
       const offset = commands.length;
-      await controller.sendDeviceCommand(id, { media: 'audio', ...command });
+      await controller.sendDeviceCommand(id, { media: 'audio', ...command }, revision);
       const frame = await until(() => commands[offset], 'Signed-in receiver WebSocket command');
       assert.equal(frame.MessageType, 'Play');
       const decoded = await receiver.decodeDeviceCommand(frame);
@@ -95,8 +95,12 @@ export async function verifyAudioReceiver(t, { root, kind, version, plugin, user
         assert.deepEqual(reviewed.entries.map(row => row.title), [songs[0].title, songs[1].title, songs[0].title]);
         assert.equal(new Set(reviewed.entries.map(row => row.queueId)).size, 3);
       }
-      assert.deepEqual(await send({ type: 'enqueue', placement: 'next', itemIds: [second, first] }),
-        { type: 'enqueue', placement: 'next', itemIds: [second, first] });
+      const request = { type: 'enqueue', placement: 'next', itemIds: [second, first] };
+      const count = commands.length;
+      assert.equal(playing.queueControls, true);
+      await assert.rejects(send(request), /configuration-changed/);
+      assert.equal(commands.length, count);
+      assert.deepEqual(await send(request, playing.revision), request);
     } finally { await report('stop', true); }
     await receiver.setPlaybackReceiver(false);
     await until(async () => !await lookup(), 'Receiver unregistered');
