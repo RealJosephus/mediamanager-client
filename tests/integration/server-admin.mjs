@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, isInputField, isUiFieldVisible, validImageAttachment, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
@@ -48,16 +50,16 @@ export async function verifyLibraryOptions(owner, page, read, restore, kind = 'm
   assert.deepEqual(restored.PathInfos, original.LibraryOptions.PathInfos);
 }
 
-async function selectServerFolder(owner, view, field, target) {
+async function selectServerPath(owner, view, field, target, type = 'directory') {
   const browse = parent => owner.browseAdminDirectory(view.baselineSnapshot, field, parent);
   const seen = new Set();
   let choices = await browse();
   for (;;) {
-    const choice = choices.find(row => row.value === target);
+    const choice = choices.find(row => row.value === target && (row.kind ?? 'directory') === type);
     if (choice) return choice.value;
-    const parent = choices.filter(row => !seen.has(row.value) && target.startsWith(row.value.replace(/\/+$/, '') + '/'))
+    const parent = choices.filter(row => row.kind !== 'file' && !seen.has(row.value) && target.startsWith(row.value.replace(/\/+$/, '') + '/'))
       .sort((a, b) => b.value.length - a.value.length)[0];
-    assert.ok(parent, 'The fixture folder must be available to the server directory picker');
+    assert.ok(parent, 'The fixture ' + type + ' must be available to the server path picker');
     seen.add(parent.value);
     choices = await browse(parent.value);
   }
@@ -94,7 +96,7 @@ export async function verifyEncoding(owner, read, restore, media) {
   const restored = await read(path);
   for (const key of Object.keys(changes)) assert.deepEqual(restored[key], original[key]);
   const next = await owner.loadAdminState('encoding');
-  const FallbackFontPath = await selectServerFolder(owner, next, 'FallbackFontPath', media);
+  const FallbackFontPath = await selectServerPath(owner, next, 'FallbackFontPath', media);
   try {
     const saved = await owner.saveAdminState({ FallbackFontPath }, next.baselineSnapshot);
     assert.equal(saved.values.FallbackFontPath, media);
@@ -273,7 +275,19 @@ export async function verifyTimelinePreviews(owner, read, restore) {
   assert.deepEqual((await read()).TrickplayOptions, current);
 }
 
-export async function verifyNetworkSettings(owner, read, restore, kind = 'mediamanager') {
+async function createCertificate(folder, name, password) {
+  const temporary = await mkdtemp(join(tmpdir(), 'mm-test-cert-'));
+  try {
+    const key = join(temporary, 'localhost.key'), certificate = join(temporary, 'localhost.pem');
+    execFileSync('openssl', ['req', '-new', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+      '-subj', '/CN=localhost', '-keyout', key, '-out', certificate], { stdio: 'pipe' });
+    const bundle = execFileSync('openssl', ['pkcs12', '-export', '-inkey', key, '-in', certificate,
+      '-passout', 'stdin'], { input: password + '\n' });
+    await writeFile(join(folder, name), bundle, { flag: 'wx' });
+  } finally { await rm(temporary, { recursive: true, force: true }); }
+}
+
+export async function verifyNetworkSettings(owner, read, restore, kind, folder, visiblePath = folder) {
   const original = await read();
   const view = await owner.loadAdminState('network');
   assert.ok(validateUiSchema(view.schema).valid);
@@ -281,6 +295,7 @@ export async function verifyNetworkSettings(owner, read, restore, kind = 'mediam
   assert.equal(fields.find(field => field.id === 'InternalHttpPort').kind, 'number');
   assert.equal(view.values.InternalHttpPort, kind === 'emby' ? original.HttpServerPortNumber : original.InternalHttpPort);
   assert.equal(view.values.CertificatePassword, '');
+  assert.equal(fields.find(field => field.id === 'CertificatePath').kind, 'file-picker');
   const keys = ['LocalNetworkSubnets', 'RemoteIPFilter', 'LocalNetworkAddresses'];
   if (kind === 'emby') {
     assert.equal(fields.find(field => field.id === 'HttpsMode').kind, 'select');
@@ -299,9 +314,18 @@ export async function verifyNetworkSettings(owner, read, restore, kind = 'mediam
     const [scope, address] = entry.split('=');
     return { scope, address };
   })]));
+  // Keep the HTTP listener intact. Only the ephemeral instance sees this encrypted bundle.
+  const name = 'Test & server ' + randomUUID() + '.pfx', password = randomUUID();
+  await createCertificate(folder, name, password);
   try {
-    const saved = await owner.saveAdminState(changes, view.baselineSnapshot);
+    const path = await selectServerPath(owner, view, 'CertificatePath', join(visiblePath, name), 'file');
+    await assert.rejects(owner.saveAdminState({ CertificatePath: visiblePath }, view.baselineSnapshot), /forbidden/);
+    const saved = await owner.saveAdminState({ ...changes, CertificatePath: path, CertificatePassword: password }, view.baselineSnapshot);
     const current = await read();
+    assert.equal(current.CertificatePath, path);
+    assert.equal(saved.values.CertificatePath, path);
+    assert.equal(saved.values.CertificatePassword, '');
+    assert.ok(!JSON.stringify(saved).includes(password));
     for (const [key, expectedValues] of Object.entries(expected)) {
       assert.deepEqual(current[key], expectedValues, key);
       assert.deepEqual(saved.values[key], changes[key], key);
@@ -309,8 +333,17 @@ export async function verifyNetworkSettings(owner, read, restore, kind = 'mediam
     assert.equal(current.ServerName, original.ServerName);
     assert.equal(current.PublicHttpsPort, original.PublicHttpsPort);
     assert.deepEqual(current.RemoteIPFilter, original.RemoteIPFilter);
-  } finally { await restore(original); }
+    const clear = 'clearSecret:CertificatePassword';
+    const cleared = await owner.saveAdminState({ CertificatePath: '', ...saved.editableFields.includes(clear) && { [clear]: true } },
+      saved.baselineSnapshot);
+    assert.equal(cleared.values.CertificatePath, '');
+    assert.ok(!(await read()).CertificatePath);
+  } finally {
+    try { await restore(original); }
+    finally { await rm(join(folder, name), { force: true }); }
+  }
   const restored = await read();
+  assert.equal(restored.CertificatePath ?? '', original.CertificatePath ?? '');
   for (const key of Object.keys(expected)) assert.deepEqual(restored[key], original[key], key);
 }
 
@@ -599,7 +632,7 @@ export async function verifyEmbyEncoding(owner, read, restore, folder) {
   assert.ok(!Object.hasOwn(view.values, 'CodecConfigurations'));
   await assert.rejects(owner.saveAdminState({ CodecConfigurations: [] }, view.baselineSnapshot), /forbidden/);
   await assert.rejects(owner.saveAdminState({ DownMixAudioBoost: 1.05 }, view.baselineSnapshot), /invalid-setting/);
-  const TranscodingTempPath = await selectServerFolder(owner, view, 'TranscodingTempPath', folder);
+  const TranscodingTempPath = await selectServerPath(owner, view, 'TranscodingTempPath', folder);
   try {
     const saved = await owner.saveAdminState({ EnableThrottling: !before.EnableThrottling, TranscodingTempPath }, view.baselineSnapshot);
     assert.equal(saved.values.EnableThrottling, !before.EnableThrottling);

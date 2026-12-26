@@ -452,7 +452,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
         original => admin('System/Configuration', 'POST', original)));
     await child.test('save network rules through the native settings page and restore the original document', () => {
       const path = kind === 'emby' ? 'System/Configuration' : 'System/Configuration/network';
-      return verifyNetworkSettings(account, async () => (await admin(path)).json(), original => admin(path, 'POST', original), kind);
+      return verifyNetworkSettings(account, async () => (await admin(path)).json(), original => admin(path, 'POST', original), kind,
+        media, process.env.SOURCE_SERVER_MEDIA ?? '/media');
     });
     await child.test('edit multiline branding and restore the original settings', () =>
       verifyBranding(account, async () => (await admin('System/Configuration/branding')).json(),

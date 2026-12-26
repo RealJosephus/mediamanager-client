@@ -832,7 +832,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     await t.test('change timeline preview generation settings and restore the server configuration', () =>
       verifyTimelinePreviews(reopenedAdmin, readConfiguration, original => provision('/System/Configuration', original)));
     await t.test('edit ordered network rules through the native configuration and restore the original settings', () =>
-      verifyNetworkSettings(reopenedAdmin, () => readConfiguration('/network'), original => provision('/System/Configuration/network', original)));
+      verifyNetworkSettings(reopenedAdmin, () => readConfiguration('/network'), original => provision('/System/Configuration/network', original),
+        'mediamanager', media));
     await t.test('replace and clear the certificate password without returning it to the settings view', async () => {
       const original = await readConfiguration('/network');
       assert.equal(original.CertificatePassword, '');
@@ -1267,7 +1268,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           const response = await fetch(address + networkPath, { headers });
           assert.equal(response.status, 200);
           return response.json();
-        }, original => provision(networkPath, original), 'emby');
+        }, original => provision(networkPath, original), 'emby', media);
         const directory = join(media, 'transcode-check');
         await mkdir(directory);
         await verifyEmbyEncoding(owner, async () => {
