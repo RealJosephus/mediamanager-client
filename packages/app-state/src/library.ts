@@ -1703,9 +1703,10 @@ export function createLibraryHub(
       });
     },
     async refreshItem(slotId: string, revision: string, itemId: string, options: SourceItemRefreshRequest) {
-      const session = requirePlayable(slotId).session;
-      if (!session.refreshItem) throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.refreshItem!(revision, itemId, options));
+      return withRevocableWrite(slotId, 'presentation', (session, signal) => {
+        if (!session.refreshItem) throw new Error('unsupported');
+        return session.refreshItem(revision, itemId, options, signal);
+      });
     },
     async setPlayed(slotId: string, itemId: string, played: boolean) {
       const session = requirePlayable(slotId).session;

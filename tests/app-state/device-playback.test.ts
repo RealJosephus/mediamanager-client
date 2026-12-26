@@ -11,6 +11,8 @@ const playing = { itemId: 'episode', title: 'The coast', paused: true, position:
 test('playlist sends retain the reviewed occurrence and cannot outlive the picker or fall back to a single item', async () => {
   const calls: unknown[] = [];
   const client: PlaybackController = {
+    async readDeviceQueue() { assert.fail(); },
+    async editDeviceQueue() { assert.fail(); },
     async playbackDevices() { return [screen]; },
     async playOnDevice(...args) { calls.push(args); },
     async controlDevice() { assert.fail(); },
@@ -40,6 +42,8 @@ test('playlist sends retain the reviewed occurrence and cannot outlive the picke
 test('TV and Web route starts with the selected edition and use the receiver revision for active commands', async () => {
   const calls: unknown[] = [];
   const controller: PlaybackController = {
+    async readDeviceQueue() { assert.fail(); },
+    async editDeviceQueue() { assert.fail(); },
     async playbackDevices() { return [screen]; },
     async playOnDevice(...args) { calls.push(['play', ...args]); },
     async enqueueOnDevice(...args) { calls.push(['queue', ...args]); },

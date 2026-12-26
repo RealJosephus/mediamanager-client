@@ -17,6 +17,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   views?: Row[]; groups?: Row[]; prefs?: Row; config?: Row; policy?: Row; version?: string; sections?: Row[];
   languages?: Row[];
   configurationWrite?(headers: Headers): Response | void;
+  refreshWrite?(headers: Headers): Response;
   moveSection?(body: Row): void;
   collectionWrite?(): Promise<Response>;
   membershipWrite?(method: string, query: URLSearchParams): void;
@@ -40,6 +41,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
         if (path === 'Users/AuthenticateByName') return Response.json({ AccessToken: 'test-token', ServerId: 'server',
           User: { Id: user, Name: 'Viewer' } });
         if (method === 'POST' || method === 'DELETE') {
+          if (initial.refreshWrite && path.endsWith('/Refresh')) return initial.refreshWrite(new Headers(init?.headers));
           if (initial.deleteItem && path.startsWith('Items/')) return initial.deleteItem(path, method, new Headers(init?.headers));
           if (path.endsWith('/HomeSections/Move')) initial.moveSection?.(body);
           if (path === 'Playlists') return Response.json({ Id: set });
@@ -75,6 +77,43 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
       } });
   return { session, calls, prefs, config };
 }
+
+test('library cards reauthorize scans against one visible, unchanged view and the current administrator', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const policy = { IsAdministrator: true };
+    const view = { ...defaults[1]! };
+    const { session, calls } = await fixture(connect, {
+      views: [view], policy,
+      pager(path) {
+        assert.equal(connect, mediaManager);
+        assert.equal(path, 'Items/' + a + '/MetadataEditor');
+        return Response.json({}, { headers: { ETag: '"folder-state"' } });
+      },
+      refreshWrite(headers) {
+        assert.equal(headers.get('if-match'), connect === mediaManager ? '"folder-state"' : null);
+        return new Response(null, { status: 204 });
+      },
+    });
+    const { revision } = await session.presentation!({ television: false });
+    const refresh = (id = a, signal?: AbortSignal) => session.refreshItem!(revision, id, { mode: 'scan' }, signal);
+    await assert.rejects(refresh(b), /forbidden/);
+    await assert.rejects(refresh(a, AbortSignal.abort()), /forbidden/);
+    await assert.rejects(session.refreshItem!(revision, a, { mode: 'scan', replaceAllImages: true }), /forbidden/);
+    policy.IsAdministrator = false;
+    await assert.rejects(refresh(), /forbidden/);
+    policy.IsAdministrator = true;
+    view.Name = 'Renamed';
+    await assert.rejects(refresh(), /configuration-changed/);
+    view.Name = 'A';
+    await refresh();
+    await session.refreshItem!(revision, a, { mode: 'all', replaceAllImages: true });
+    await session.presentation!({ television: false });
+    await assert.rejects(refresh(), /configuration-changed/);
+    const writes = calls.filter(row => row.path.endsWith('/Refresh'));
+    assert.deepEqual(writes.map(row => [row.method, row.path, row.query.get('MetadataRefreshMode'), row.query.get('ReplaceAllImages')]),
+      [['POST', 'Items/' + a + '/Refresh', 'Default', 'false'], ['POST', 'Items/' + a + '/Refresh', 'FullRefresh', 'true']]);
+  }
+});
 
 test('on-now home sections keep native channel rank and do not page by the candidate count', async () => {
   for (const connect of [mediaManager, jellyfin]) {

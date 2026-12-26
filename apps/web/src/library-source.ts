@@ -24,7 +24,7 @@ import type {
 } from '@mediamanager/app-state/library';
 
 type Hub = ReturnType<typeof createLibraryHub>;
-type Commands = Omit<Hub, 'readOffline' | 'withPlaybackTurn' | 'openDownload' | 'downloadSource'> & {
+type Commands = Omit<Hub, 'close' | 'readOffline' | 'withPlaybackTurn' | 'openDownload' | 'downloadSource'> & {
   listPlaybackPlugins(): Promise<PlaybackPluginInfo[]>;
   setPlaybackPlugin(id: string, preference: PlaybackPluginPreference): Promise<PlaybackPluginInfo[]>;
   downloadsAvailable(): boolean;
@@ -188,6 +188,8 @@ export function openLibrarySource(host?: LibraryHost) {
     } satisfies Pick<Hub, 'browseFiles' | 'openFileVideo' | 'closeFiles'>,
     devices: {
       playbackDevices: slot => call('playbackDevices', slot),
+      readDeviceQueue: (...args) => call('readDeviceQueue', ...args),
+      editDeviceQueue: (...args) => call('editDeviceQueue', ...args),
       playOnDevice: (...args) => call('playOnDevice', ...args),
       enqueueOnDevice: (...args) => call('enqueueOnDevice', ...args),
       controlDevice: (...args) => call('controlDevice', ...args),

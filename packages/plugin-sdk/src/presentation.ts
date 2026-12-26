@@ -282,7 +282,7 @@ export interface SourcePresentationContract extends SourcePlaylistContract, Sour
   /** Check cancellation after each asynchronous review and before every write, including local preferences. */
   editHome(revision: string, change: SourceHomeEdit, signal?: AbortSignal): Promise<SourcePresentation>;
   updatePresentation(revision: string, patch: SourcePresentationPatch, signal?: AbortSignal): Promise<SourcePresentation>;
-  refreshItem?(revision: string, itemId: string, options: SourceItemRefreshRequest): Promise<void>;
+  refreshItem?(revision: string, itemId: string, options: SourceItemRefreshRequest, signal?: AbortSignal): Promise<void>;
   setPlayed(itemId: string, played: boolean): Promise<void>;
   hideFromResume(itemId: string, hide: boolean): Promise<void>;
 }

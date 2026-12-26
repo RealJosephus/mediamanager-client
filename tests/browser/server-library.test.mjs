@@ -7057,12 +7057,13 @@ test('restores a filtered home, browses the selected library and renews an expir
     item, ...Array.from({ length: 8 }, (_, index) => ({
     Id: String(100 + index).padStart(32, '0'), Name: 'Feature ' + (index + 1), Type: 'Movie', ParentId: library,
   }))];
-  const reads = [], devices = [], imageRequests = [];
+  const reads = [], devices = [], imageRequests = [], scans = [];
   let filterRequests = 0;
   let login = 0, expired = false, logouts = 0, holdDetail, offline = false, holdRecovery;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
-    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, if-match');
+    res.setHeader('Access-Control-Expose-Headers', 'ETag');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     const url = new URL(req.url, 'http://localhost'), path = url.pathname;
@@ -7083,7 +7084,17 @@ test('restores a filtered home, browses the selected library and renews an expir
     if (offline) return json(503, {});
     if (expired || !req.headers.authorization?.includes('Token="login-' + login + '"')) return json(401, {});
     reads.push(url);
-    if (path === '/Users/' + user) return json(200, { Id: user, Configuration: { LatestItemsExcludes: [hidden] } });
+    if (path === '/Users/' + user) return json(200, { Id: user, Policy: { IsAdministrator: true }, Configuration: { LatestItemsExcludes: [hidden] } });
+    if (path === '/Items/' + library + '/MetadataEditor') {
+      res.setHeader('ETag', '"home-folder"');
+      return json(200, { Item: views[0] });
+    }
+    if (path === '/Items/' + library + '/Refresh') {
+      assert.equal(req.method, 'POST');
+      assert.equal(req.headers['if-match'], '"home-folder"');
+      scans.push(Object.fromEntries(url.searchParams));
+      return res.writeHead(204).end();
+    }
     if (path === '/Items/' + '8'.repeat(32) + '/Ancestors') return json(200, [{ Id: '5'.repeat(32) }, { Id: hidden }]);
     if (path === '/Items/' + movie + '/Ancestors') return json(200, [{ Id: library }]);
     if (path === '/UserViews') return json(200, { Items: views });
@@ -7144,6 +7155,21 @@ test('restores a filtered home, browses the selected library and renews an expir
   const capsule = page.locator('.home-bar .mm-brand-capsule-peer');
   await capsule.getByText('Living room', { exact: true }).waitFor();
   await button('Cinema').waitFor();
+  const cinemaMenu = page.locator('.library-tiles').getByRole('button', { name: 'More actions for Cinema', exact: true });
+  await cinemaMenu.click();
+  await button('Scan library files').click();
+  await page.locator('.card-menu[open]').waitFor({ state: 'hidden' });
+  await cinemaMenu.click();
+  await button('Refresh metadata').click();
+  await button('Refresh mode Search for missing metadata').click();
+  await page.getByRole('option', { name: 'Replace all metadata' }).click();
+  await page.getByRole('switch', { name: 'Replace existing images' }).click();
+  await button('Refresh metadata').click();
+  await page.getByRole('dialog', { name: 'Refresh metadata' }).waitFor({ state: 'hidden' });
+  assert.deepEqual(scans, [
+    { Recursive: 'true', MetadataRefreshMode: 'Default', ImageRefreshMode: 'Default', ReplaceAllImages: 'false', ReplaceAllMetadata: 'false' },
+    { Recursive: 'true', MetadataRefreshMode: 'FullRefresh', ImageRefreshMode: 'FullRefresh', ReplaceAllImages: 'true', ReplaceAllMetadata: 'true' },
+  ]);
   assert.equal(await page.locator('.home-spotlight').count(), 0);
   assert.equal(await page.locator('.home-title h1').innerText(), 'My media');
   assert.equal(await button('Customize home').count(), 1);

@@ -138,6 +138,8 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'setPlaybackReceiver': return hub.setPlaybackReceiver(...command.args);
     case 'decodeDeviceCommand': return hub.decodeDeviceCommand(...command.args);
     case 'playbackDevices': return hub.playbackDevices(...command.args);
+    case 'readDeviceQueue': return hub.readDeviceQueue(...command.args);
+    case 'editDeviceQueue': return hub.editDeviceQueue(...command.args);
     case 'playOnDevice': return hub.playOnDevice(...command.args);
     case 'enqueueOnDevice': return hub.enqueueOnDevice(...command.args);
     case 'controlDevice': return hub.controlDevice(...command.args);
@@ -175,6 +177,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'homeCandidates': return hub.homeCandidates(...command.args);
     case 'editHome': return hub.editHome(...command.args);
     case 'updatePresentation': return hub.updatePresentation(...command.args);
+    case 'refreshItem': return hub.refreshItem(...command.args);
     case 'setPlayed': return hub.setPlayed(...command.args);
     case 'setCardFavorite': return hub.setCardFavorite(...command.args);
     case 'hideFromResume': return hub.hideFromResume(...command.args);
@@ -268,6 +271,8 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'resolveMergedEntry': return hub.resolveMergedEntry(...command.args);
     case 'discoveryEpisodes': return hub.discoveryEpisodes(...command.args);
   }
+  command satisfies never;
+  throw new Error('unsupported');
 }
 
 const shaderCatalogs = new Map<string, ReturnType<typeof createVideoShaderCatalog>>();

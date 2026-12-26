@@ -5,8 +5,7 @@ import type { VideoPlaylist } from './home.ts';
 import type { Preselection } from './video.ts';
 
 export type PlaybackController = Pick<ReturnType<typeof createLibraryHub>,
-  'playbackDevices' | 'playOnDevice' | 'enqueueOnDevice' | 'controlDevice'> &
-  Partial<Pick<ReturnType<typeof createLibraryHub>, 'readDeviceQueue' | 'editDeviceQueue'>>;
+  'playbackDevices' | 'playOnDevice' | 'enqueueOnDevice' | 'controlDevice' | 'readDeviceQueue' | 'editDeviceQueue'>;
 type DeviceSelection = DeviceItem & {
   preparePlaylist?(current: () => boolean): Promise<VideoPlaylist | undefined>;
 };
@@ -123,7 +122,7 @@ export function usePlaybackDevices(client: PlaybackController, movie: DeviceMedi
         const device = values.find(row => row.id === selected.current && row.canReviewQueue);
         let review: ReviewedDeviceQueue | undefined;
         let unavailable = false;
-        if (device && client.readDeviceQueue) {
+        if (device) {
           try { review = await client.readDeviceQueue(device); }
           catch { unavailable = true; }
         }
@@ -172,7 +171,7 @@ export function usePlaybackDevices(client: PlaybackController, movie: DeviceMedi
     try {
       if (typeof command === 'object' && command.type === 'queue-edit') {
         const { review, edit } = command;
-        if (!client.editDeviceQueue || review !== queue || selected.current !== device.id || review.slotId !== slot ||
+        if (review !== queue || selected.current !== device.id || review.slotId !== slot ||
             review.deviceId !== device.id || review.deviceRevision !== device.playing?.revision) throw Error('configuration-changed');
         await client.editDeviceQueue(review, edit);
       } else await sendPlaybackRequest(client, movie, tracks, device, command, () => request === generation.current);

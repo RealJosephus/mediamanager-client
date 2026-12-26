@@ -76,11 +76,11 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const get = async (path, signal) => (await request(path, { signal: bounded(signal) })).json();
   /** @param {string} path @param {unknown} value @param {AbortSignal} [signal] */
   const post = (path, value, signal) => request(path, { method: 'POST', body: JSON.stringify(value), signal: bounded(signal) });
-  /** @param {boolean} hidden */
-  async function getViews(hidden) {
+  /** @param {boolean} hidden @param {AbortSignal} [signal] */
+  async function getViews(hidden, signal) {
     const params = new URLSearchParams({ UserId: userId, EnableImages: 'true', EnableImageTypes: 'Primary,Thumb,Backdrop', ImageTypeLimit: '1' });
     if (hidden) params.set('IncludeHidden', 'true');
-    const page = await get((variant ? accountPath + '/Views' : 'UserViews') + '?' + params);
+    const page = await get((variant ? accountPath + '/Views' : 'UserViews') + '?' + params, signal);
     return list(record(page).Items);
   }
   /** @param {AbortSignal} [signal] */
@@ -405,12 +405,27 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   };
 
   /** @type {NonNullable<Contract['refreshItem']>} */
-  const refreshItem = async (revision, itemId, options) => {
-    const state = check(revision);
-    if (state.policy.IsAdministrator !== true) throw new Error('forbidden');
-    const mode = options?.mode === 'scan' ? 'Default' : 'FullRefresh';
-    const replaceMetadata = options?.mode === 'all';
-    const replaceImages = mode === 'FullRefresh' && options?.replaceAllImages === true;
+  const refreshItem = async (revision, itemId, options, signal) => {
+    const state = check(revision, signal);
+    if (state.policy.IsAdministrator !== true || !['scan', 'missing', 'all'].includes(options?.mode) ||
+        options.replaceAllImages !== undefined && typeof options.replaceAllImages !== 'boolean' ||
+        options.mode === 'scan' && options.replaceAllImages) throw new Error('forbidden');
+    const action = options.mode === 'scan' ? 'canScan' : 'canRefresh';
+    const offered = state.views.filter(view => view.id === itemId);
+    const target = offered[0];
+    if (offered.length !== 1 || !target?.[action]) throw new Error('forbidden');
+    const { policy, config } = await readAccount(bounded(signal));
+    if (policy.IsAdministrator !== true) throw new Error('forbidden');
+    const views = mapViews(await getViews(false, signal), config, state.prefs, false, true).filter(view => view.id === itemId);
+    if (views.length !== 1 || !views[0]?.[action] || views[0].kind !== target.kind || views[0].name !== target.name) {
+      throw new Error('configuration-changed');
+    }
+    const path = 'Items/' + encodeURIComponent(checkedId(itemId));
+    const review = await reviewConfiguration?.(path + '/MetadataEditor', bounded(signal));
+    check(revision, signal);
+    const mode = options.mode === 'scan' ? 'Default' : 'FullRefresh';
+    const replaceMetadata = options.mode === 'all';
+    const replaceImages = mode === 'FullRefresh' && options.replaceAllImages === true;
     const params = new URLSearchParams({
       Recursive: 'true',
       ImageRefreshMode: mode,
@@ -418,7 +433,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       ReplaceAllImages: String(replaceImages),
       ReplaceAllMetadata: String(replaceMetadata),
     });
-    await request('Items/' + encodeURIComponent(checkedId(itemId)) + '/Refresh?' + params, { method: 'POST' });
+    await (review?.write ?? request)(path + '/Refresh?' + params, { method: 'POST', signal: bounded(signal) });
   };
   /** @type {Contract['setPlayed']} */
   const setPlayed = async (itemId, played) => {
