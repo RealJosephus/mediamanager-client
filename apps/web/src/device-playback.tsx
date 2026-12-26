@@ -120,6 +120,7 @@ function ReceiverTransport({ current, pending, send }: {
   const order = deviceQueue(current);
   return <><InlineTransport state={{ time, duration, paused, ended: false, seekable }} pending={pending}
     toggle={() => send({ type: paused ? 'resume' : 'pause' })} skip={seconds => {
+      if (current.relativeSeek) return send({ type: 'seek-relative', offset: seconds });
       const next = step.current = skipTarget(step.current, time, duration, seconds, performance.now());
       if (next.target !== next.base) send({ type: 'seek', position: next.target });
     }}>

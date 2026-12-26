@@ -671,6 +671,10 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
     if (!state || group || !network?.bindTransport) return;
     return network.bindTransport(async request => {
       if (request.type === 'seek') seekTo(Math.max(0, Math.min(duration, request.position)));
+      else if (request.type === 'seek-relative') {
+        if (!canSeek || !Number.isFinite(request.offset)) throw Error('position');
+        seekBy(request.offset);
+      }
       else if (request.type === 'rewind' || request.type === 'fast-forward') {
         if (canSeek) seekBy(request.type === 'rewind' ? -back : forward);
       }

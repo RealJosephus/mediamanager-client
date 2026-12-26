@@ -966,15 +966,16 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
             if (paused) await player.pause();
             else await player.play();
           }
-        } else if (command.type === 'seek' || command.type === 'rewind' || command.type === 'fast-forward') {
+        } else if (command.type === 'seek' || command.type === 'seek-relative' || command.type === 'rewind' || command.type === 'fast-forward') {
           if (!canSeekMedia(clock)) throw Error('unavailable');
-          const time = command.type === 'seek' ? command.position
-            : command.type === 'rewind' ? Math.max(0, clock.time - back) : Math.min(clock.duration, clock.time + forward);
+          const delta = command.type === 'seek-relative' ? command.offset : command.type === 'rewind' ? -back : forward;
+          if (!Number.isFinite(delta)) throw Error('position');
+          const time = command.type === 'seek' ? command.position : Math.max(0, Math.min(clock.duration, clock.time + delta));
           if (!Number.isFinite(time) || time < 0 || time > clock.duration) throw Error('position');
           const done = active.recovery.beginSeek();
           try {
             await player.seek(time);
-            if (current() && command.type === 'rewind' && time < clock.time) void active.rewind?.skip(clock.time - time);
+            if (current() && command.type !== 'seek' && time < clock.time) void active.rewind?.skip(clock.time - time);
           } finally { done(); }
         } else if (command.type === 'audio-track') {
           const id = sounds.get(command.index);

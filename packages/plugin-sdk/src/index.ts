@@ -968,6 +968,8 @@ export interface SourcePlaybackDevice {
   name: string;
   client: string;
   playing?: { itemId: string; title: string; paused: boolean; position: number; duration?: number; canSeek: boolean;
+    /** The source can forward a signed skip interval to the receiver. */
+    relativeSeek?: boolean;
     /** A source-local revision, invalidated on a different playback or device. */
     revision?: string; sound?: SourceDeviceSound;
     /** The receiver accepts insertion and relative navigation even when it omits queue details. */
@@ -1009,6 +1011,8 @@ export type SourceDeviceCommand =
   | { type: 'previous' }
   | { type: 'rewind' }
   | { type: 'fast-forward' }
+  /** Signed offset in seconds against the receiver's current playback clock. */
+  | { type: 'seek-relative'; offset: number }
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'toggle' }

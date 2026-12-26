@@ -380,6 +380,15 @@ export async function connectEmby({ address, username, password, deviceId, versi
     : serverId && !isManagementIdentity(userId) && deletionGrant(policy)
       ? itemOperations(authorized, root, userId, false, { linked: true }) : undefined;
   const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
+  /** @type {boolean | undefined} */
+  let canSeekRelative;
+  async function relativeSeek() {
+    if (canSeekRelative !== undefined) return canSeekRelative;
+    const info = await (await authorized('System/Info/Public', { cache: 'no-store' })).json();
+    if (info.Id && info.Id !== serverId) throw Error('unauthorized');
+    canSeekRelative = !!info.Id && atLeast(info.Version, '4.8.0.35');
+    return canSeekRelative;
+  }
   /** @type {Pick<import('../../plugin-sdk/src/index.ts').SourceSession, 'profileLockEnabled' | 'setProfileLock' | 'verifyProfilePin'> | undefined} */
   const profileLock = proxyStorage && !isManagementIdentity(userId) ? {
     profileLockEnabled: async () => (await proxyStorage.get('profile-lock')) === '1',
@@ -761,7 +770,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     realtime,
     profileLock,
     devicePlayback: login.User.Policy?.EnableMediaPlayback === false ? undefined :
-      devicePlayback(request, serverId, userId, deviceId, 'Shuffle'),
+      devicePlayback(request, serverId, userId, deviceId, { orderField: 'Shuffle', relativeSeek }),
     serverId,
     userId,
     bookReader,

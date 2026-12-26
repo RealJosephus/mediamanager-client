@@ -44,6 +44,12 @@ export function seconds(value) {
   return typeof ticks === 'number' && Number.isSafeInteger(ticks) && ticks >= 0 ? ticks / 10000000 : undefined;
 }
 
+/** @param {unknown} value */
+function signedSeconds(value) {
+  const delta = typeof value === 'string' && /^-?\d+$/.test(value) ? Number(value) : value;
+  return typeof delta === 'number' && Number.isSafeInteger(delta) ? delta / 10000000 : undefined;
+}
+
 /** @param {number} position */
 function ticks(position) {
   const value = Math.round(position * 10000000);
@@ -299,9 +305,9 @@ export function playstatePath(id, command) {
  * @param {string} serverId
  * @param {string} userId
  * @param {string} deviceId
- * @param {OrderField} [orderField] Queue order representation of the selected source.
+ * @param {{ orderField?: OrderField; relativeSeek?(): Promise<boolean> }} [options]
  */
-export function devicePlayback(request, serverId, userId, deviceId, orderField = 'PlaybackOrder') {
+export function devicePlayback(request, serverId, userId, deviceId, { orderField = 'PlaybackOrder', relativeSeek } = {}) {
   if (!identifier(serverId) || !identifier(userId) || !deviceId || /^0{32}$/.test(identity(userId))) return;
   /** @type {Map<string, string>} */
   let revisions = new Map();
@@ -311,6 +317,8 @@ export function devicePlayback(request, serverId, userId, deviceId, orderField =
   async function listPlaybackDevices() {
     const reading = ++generation;
     const rows = await controllableSessions(request, userId);
+    const relative = relativeSeek && rows.some(row => matches(row.UserId, userId) && row.DeviceId !== deviceId &&
+      row.PlayState?.CanSeek === true && seconds(row.NowPlayingItem?.RunTimeTicks)) && await relativeSeek();
     if (reading !== generation) throw Error('configuration-changed');
     const seen = new Set(), duplicate = new Set(), next = new Map();
     for (const { Id } of rows) {
@@ -330,7 +338,8 @@ export function devicePlayback(request, serverId, userId, deviceId, orderField =
       const sound = controls.setVolume || controls.up || controls.down || controls.mute ? { sound: controls } : {};
       const tracks = trackControls(session);
       const queue = queueState(session, orderField);
-      const key = JSON.stringify([playbackIdentity(session), tracks?.tracks, queue]);
+      const canSeek = state?.CanSeek === true && !!duration;
+      const key = JSON.stringify([playbackIdentity(session), tracks?.tracks, queue, !!relative && canSeek]);
       const revision = revisions.get(key) ?? connection + '/' + ++nextRevision;
       if (item && identifier(item.Id) && state) next.set(key, revision);
       devices.push({
@@ -339,7 +348,7 @@ export function devicePlayback(request, serverId, userId, deviceId, orderField =
         playing: item && identifier(item.Id) && state ? {
           itemId: item.Id, title: typeof item.Name === 'string' ? item.Name.slice(0, 300) : '',
           paused: state.IsPaused === true, position: seconds(state.PositionTicks) ?? 0, duration,
-          canSeek: state.CanSeek === true && !!duration, revision, ...sound, ...tracks, ...queue.controls,
+          canSeek, ...relative && canSeek && { relativeSeek: true }, revision, ...sound, ...tracks, ...queue.controls,
         } : undefined,
       });
     }
@@ -384,6 +393,11 @@ export function devicePlayback(request, serverId, userId, deviceId, orderField =
     } else if (command.type === 'seek') {
       if (!target.playing?.canSeek || command.position > (target.playing.duration ?? 0)) throw Error('position');
       path = seekPath(id, command.position, target.playing.duration ?? 0);
+    } else if (command.type === 'seek-relative') {
+      if (!revision || !target.playing?.relativeSeek) throw Error('configuration-changed');
+      const delta = Math.round(command.offset * 10000000);
+      if (!Number.isFinite(command.offset) || !Number.isSafeInteger(delta)) throw Error('position');
+      path += '/SeekRelative?seekPositionTicks=' + delta;
     } else if (command.type === 'audio-track' || command.type === 'subtitle-track') {
       if (!revision) throw Error('configuration-changed');
       const payload = trackPayload(target.playing?.tracks, command);
@@ -445,6 +459,11 @@ export function devicePlayback(request, serverId, userId, deviceId, orderField =
         case 'PreviousTrack': return { type: 'previous' };
         case 'Rewind': return { type: 'rewind' };
         case 'FastForward': return { type: 'fast-forward' };
+        case 'SeekRelative': {
+          if (!relativeSeek) return;
+          const offset = signedSeconds(data.SeekPositionTicks);
+          return offset === undefined ? undefined : { type: 'seek-relative', offset };
+        }
         case 'Seek': {
           const position = seconds(data.SeekPositionTicks);
           return position === undefined ? undefined : { type: 'seek', position };

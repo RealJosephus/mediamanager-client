@@ -116,6 +116,11 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
       ControllingUserId: user, Name: 'SetShuffleQueue', Arguments: { ShuffleMode: 'Sorted' },
     } });
     assert.deepEqual(shuffle, name === 'Emby' ? undefined : { type: 'shuffle', enabled: false });
+    const relative = (SeekPositionTicks: unknown) => session.decodeDeviceCommand!({ MessageType: 'Playstate',
+      Data: { ControllingUserId: user, Command: 'SeekRelative', SeekPositionTicks } });
+    assert.deepEqual(await relative('-12500000'), name === 'Emby' ? { type: 'seek-relative', offset: -1.25 } : undefined);
+    assert.deepEqual(await relative(12500000), name === 'Emby' ? { type: 'seek-relative', offset: 1.25 } : undefined);
+    for (const invalid of ['-2e5', '-0.125', ' -2', 0.1, null, {}, 2 ** 53]) assert.equal(await relative(invalid), undefined);
     for (const value of [true, false, 'True', 'false', 1, 'Shuffle', null]) {
       const received = await session.decodeDeviceCommand!({ MessageType: 'GeneralCommand', Data: {
         ControllingUserId: user, Name: 'SetShuffle', Arguments: { Shuffle: value },
@@ -150,6 +155,51 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     assert.equal(calls.length, 8);
   });
 }
+
+test('Emby negotiates signed seeks once per server and refreshes the target before each skip', async () => {
+  for (const [Version, supported] of [['4.8.0.34', false], ['4.8.0.35', true], ['4.9.1.0', true]] as const) {
+    let queries = 0, canSeek = true;
+    const sent: URL[] = [];
+    const session: SourceSession = await emby({ address: 'https://movie.test/mount', username: 'Alice', password: 'pass' }, {
+      appVersion: '1', deviceId: 'phone', locale: 'en-US', storage: createScopedStorage(createMemoryBackend(), 'source', 'slot'),
+      async fetch(input, init) {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith('/Users/AuthenticateByName'))
+          return Response.json({ AccessToken: 'private-token', ServerId: 'server', User: { Id: user, Name: 'Alice' } });
+        if (url.pathname.endsWith('/System/Info/Public')) {
+          ++queries;
+          return Response.json({ Id: 'server', Version });
+        }
+        if (url.pathname.endsWith('/Sessions')) return Response.json([{ ...target, PlayState: { ...target.PlayState, CanSeek: canSeek } }]);
+        if (url.pathname.includes('/Sessions/')) {
+          assert.equal(init?.method, 'POST');
+          sent.push(url);
+          return new Response(null, { status: 204 });
+        }
+        return Response.json({});
+      },
+    });
+    const playing = (await session.listPlaybackDevices!())[0]!.playing!;
+    assert.equal(!!playing.relativeSeek, supported);
+    const skip = (offset: number) => session.sendDeviceCommand!('receiver', { type: 'seek-relative', offset }, playing.revision);
+    if (supported) {
+      await skip(-7.25);
+      await skip(1.5);
+      assert.deepEqual(sent.map(url => [url.pathname.split('/').at(-1), url.searchParams.get('seekPositionTicks')]),
+        [['SeekRelative', '-72500000'], ['SeekRelative', '15000000']]);
+      await assert.rejects(skip(Number.POSITIVE_INFINITY), /position/);
+      await assert.rejects(skip(1e12), /position/);
+    } else {
+      await assert.rejects(skip(-7), /configuration-changed/);
+      await session.sendDeviceCommand!('receiver', { type: 'seek', position: 7 }, playing.revision);
+      assert.equal(sent[0]!.searchParams.get('seekPositionTicks'), '70000000');
+    }
+    canSeek = false;
+    await assert.rejects(skip(4), /configuration-changed/);
+    assert.equal(sent.length, supported ? 2 : 1);
+    assert.equal(queries, 1);
+  }
+});
 
 test('receiver track commands use the live source indices and reject withdrawn or ambiguous choices', async () => {
   const receiver = { ...target, SupportedCommands: ['SetAudioStreamIndex', 'SetSubtitleStreamIndex'],
@@ -239,7 +289,7 @@ test('Emby queue reports and commands use the advertised boolean shuffle field a
     if (init?.method !== 'POST') return Response.json([row]);
     writes.push([path, JSON.parse(String(init.body))]);
     return new Response(null, { status: 204 });
-  }, 'server', user, 'controller', 'Shuffle')!;
+  }, 'server', user, 'controller', { orderField: 'Shuffle' })!;
   const read = async () => (await api.listPlaybackDevices())[0]!.playing!;
   const first = await read();
   assert.equal(first.shuffled, true);

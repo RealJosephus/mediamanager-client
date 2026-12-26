@@ -2187,7 +2187,7 @@ export function createLibraryHub(
       });
     },
     controlDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'> & { revision?: string }, command: DeviceTransport) {
-      if (!['pause', 'resume', 'toggle', 'stop', 'seek', 'volume', 'volume-up', 'volume-down', 'mute', 'unmute', 'toggle-mute',
+      if (!['pause', 'resume', 'toggle', 'stop', 'seek', 'seek-relative', 'volume', 'volume-up', 'volume-down', 'mute', 'unmute', 'toggle-mute',
         'audio-track', 'subtitle-track', 'previous', 'next', 'repeat', 'shuffle', 'rewind', 'fast-forward'].includes(command.type)) throw Error('forbidden');
       return deviceSession(target.slotId).sendDeviceCommand(target.id, command, target.revision);
     },

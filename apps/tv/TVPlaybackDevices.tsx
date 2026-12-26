@@ -73,6 +73,7 @@ function Transport({ current, pending, send }: Controls & { current: Playing }) 
   const { back, forward } = skipSteps();
   const skip = (seconds: number) => {
     if (!current.canSeek || !duration) return;
+    if (current.relativeSeek) return send({ type: 'seek-relative', offset: seconds });
     const target = step.current = skipTarget(step.current, position, duration, seconds, Date.now());
     if (target.target !== target.base) send({ type: 'seek', position: target.target });
   };

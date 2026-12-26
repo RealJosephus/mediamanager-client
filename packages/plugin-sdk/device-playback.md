@@ -31,6 +31,10 @@ all media commands, even on servers that send notices without a user ID.
 - `previous` selects the preceding occurrence when available. `next` and
   natural completion follow the same repeat rule. `rewind` and
   `fast-forward` use the receiving player's configured seek intervals.
+- `seek-relative` uses a signed offset in seconds. Advertise `relativeSeek`
+  only for a seekable item whose source supports this command. A receiver
+  applies the offset to its own clock and clamps the result to the media.
+  An absolute `seek` continues to use the supplied position in seconds.
 - When the host advertises `queueModes`, enable the modes the source supports.
   `repeat` selects `none` (stop at the end), `one` (replay the current
   occurrence from zero) or `all` (wrap to the first occurrence). Replaying
