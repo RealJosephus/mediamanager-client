@@ -198,8 +198,10 @@ const server = createServer(async (req, res) => {
       triggers = body.toString('utf8');
       return res.writeHead(204).end();
     }
+    const execution = url.searchParams.get('includeExecutionRevision') === 'true'
+      ? '"ExecutionRevision":' + JSON.stringify('"' + 'b'.repeat(64) + '"') + ',' : '';
     return res.writeHead(200, { 'Content-Type': 'application/json', ETag: scheduleTag })
-      .end('{"Id":"' + schedule + '","Name":"Refresh","State":"Idle","Triggers":' + triggers + '}');
+      .end('{' + execution + '"Id":"' + schedule + '","Name":"Refresh","State":"Idle","Triggers":' + triggers + '}');
   }
   if (route === 'Connect/Exchange') return json({ LocalUserId: user, AccessToken: 'local-token' });
   if (route === 'Users/' + user || route === 'Users/Me') return json({ ...login.User,

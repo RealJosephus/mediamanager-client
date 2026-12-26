@@ -405,7 +405,7 @@ export function adminOperations(request, root, options = {}) {
     if (!key) return state;
     const grant = sessionId + '/' + ++revision;
     const form = { revision: grant, snapshot };
-    if (key === 'users' || key === 'account' || key === 'system' || key === 'devices' || key === 'keys') {
+    if (key === 'users' || key === 'account' || key === 'system' || key === 'devices' || key === 'keys' || key === 'task') {
       /** @type {Map<string, Set<string>>} */
       const actions = new Map();
       for (const { fields } of state.schema.sections) {
@@ -658,8 +658,7 @@ export function adminOperations(request, root, options = {}) {
       sections.push({ ...settingsSection('Account settings', record.Configuration, 'preferences.', values, undefined, tr, languages), titleKey: 'server:account' },
         { ...permissions, titleKey: 'server:permissions' });
     } else if (page.startsWith('task:') && adminGuid.test(page.slice(5))) {
-      record = await get('ScheduledTasks/' + page.slice(5));
-      if (!Array.isArray(record?.Triggers)) throw new Error('response');
+      record = await schedule.read(page.slice(5));
       /** @type {AdminField[]} */
       const taskFields = [];
       const section = { id: 'schedule', title: 'Schedule', titleKey: 'server:schedule', fields: taskFields };
@@ -950,7 +949,10 @@ export function adminOperations(request, root, options = {}) {
         const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);
         return system.act(action, snapshot, consume);
       }
-      if (typeof baseline?.page === 'string' && baseline.page.startsWith('task:')) return schedule.act(action, values, resolveForm(baseline));
+      if (typeof baseline?.page === 'string' && baseline.page.startsWith('task:')) {
+        const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);
+        return schedule.act(action, { ...values }, snapshot, consume);
+      }
       if (extension?.act && baseline?.storage && baseline.page === undefined) {
         const result = await extension.act(action, baseline.storage, tr);
         if (result) return result;

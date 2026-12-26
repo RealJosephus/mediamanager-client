@@ -5,6 +5,8 @@ import { readConfiguration, validInt64, writeTaskTriggers } from './media-browse
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
+/** @typedef {{path(resource: string): string, revision(row: Snapshot): string,
+ *   write(tag: string): import('./media-browser-admin.mjs').AdminRequest}} ExecutionReview */
 /** @typedef {{ Type: string, DayOfWeek?: string, IntervalTicks?: string, TimeOfDayTicks?: string,
  *   MaxRuntimeTicks?: string, SystemEvent?: string }} Trigger */
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -39,8 +41,9 @@ function parseClock(value, kind) {
 
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{ postDeletes?: boolean, wakeTrigger?: boolean, reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration }} options */
-export function taskSchedule(tr, request, { postDeletes = false, wakeTrigger = false, reviewConfiguration }) {
+ * @param {{ postDeletes?: boolean, wakeTrigger?: boolean, reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration,
+ *   executionReview?: ExecutionReview }} options */
+export function taskSchedule(tr, request, { postDeletes = false, wakeTrigger = false, reviewConfiguration, executionReview }) {
   const choices = Array.from(frequency, ([value, label]) => ({ value, label }))
     .filter(option => wakeTrigger || option.value !== 'SystemEventTrigger');
 
@@ -125,22 +128,41 @@ export function taskSchedule(tr, request, { postDeletes = false, wakeTrigger = f
     return next;
   }
 
-  /** @param {string} actionId @param {Snapshot} inputs @param {Snapshot} baseline
+  /** @param {string} id */
+  async function read(id) {
+    if (!adminGuid.test(id)) throw Error('forbidden');
+    const resource = 'ScheduledTasks/' + id;
+    const path = executionReview?.path(resource) ?? resource;
+    const task = await readConfiguration(path, await request(path, { cache: 'no-store' }));
+    if (!Array.isArray(task?.Triggers) || task.Id && task.Id !== id) throw Error('response');
+    executionReview?.revision(task);
+    return task;
+  }
+
+  /** @param {string} actionId @param {Snapshot} inputs @param {Snapshot} baseline @param {() => void} consume
    * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
-  async function act(actionId, inputs, baseline) {
+  async function act(actionId, inputs, baseline, consume) {
     const id = typeof baseline.page === 'string' && baseline.page.startsWith('task:') && baseline.page.slice(5);
-    const record = /** @type {{ Key?: string, Name?: string, Triggers?: Trigger[], State?: string }} */ (baseline.record);
+    const record = /** @type {{ Key?: string, Name?: string, Triggers?: Trigger[], State?: string, LastExecutionResult?: unknown }} */ (baseline.record);
     if (!id || !adminGuid.test(id) || !Array.isArray(record?.Triggers)) throw Error('forbidden');
     const path = 'ScheduledTasks/' + id;
     const match = /^(setTrigger|removeTrigger):(new|\d+)$/.exec(actionId);
     const review = match ? await reviewConfiguration?.(path) : undefined;
-    const latest = review ? review.document : await readConfiguration(path, await request(path));
+    const latest = review ? review.document : await read(id);
     if (!latest || latest.Id && latest.Id !== id || latest.Key !== record.Key || latest.Name !== record.Name) throw Error('configuration-changed');
     if (actionId === 'startTask:' + id || actionId === 'stopTask:' + id) {
       const start = record.State === 'Idle';
       if (start ? actionId !== 'startTask:' + id : record.State !== 'Running' || actionId !== 'stopTask:' + id) throw Error('forbidden');
-      if (latest.State !== record.State) throw Error('configuration-changed');
-      await request('ScheduledTasks/Running/' + id + (!start && postDeletes ? '/Delete' : ''), { method: start || postDeletes ? 'POST' : 'DELETE' });
+      if (latest.State !== record.State || JSON.stringify(latest.LastExecutionResult) !== JSON.stringify(record.LastExecutionResult))
+        throw Error('configuration-changed');
+      let write = request;
+      if (executionReview) {
+        const tag = executionReview.revision(record);
+        if (tag !== executionReview.revision(latest)) throw Error('configuration-changed');
+        write = executionReview.write(tag);
+      }
+      consume();
+      await write('ScheduledTasks/Running/' + id + (!start && postDeletes ? '/Delete' : ''), { method: start || postDeletes ? 'POST' : 'DELETE' });
       return { outcome: 'completed', messageCode: start ? 'task.start' : 'task.stop',
         message: start ? 'Task start requested.' : 'Task cancellation requested.' };
     }
@@ -159,9 +181,11 @@ export function taskSchedule(tr, request, { postDeletes = false, wakeTrigger = f
       else rows[position] = trigger(inputs, index, rows[position]);
     }
     if (reviewConfiguration && !review?.write) throw Error('response');
-    await (review?.write ?? request)(path + '/Triggers', { method: 'POST', body: writeTaskTriggers(rows) });
+    const body = writeTaskTriggers(rows);
+    consume();
+    await (review?.write ?? request)(path + '/Triggers', { method: 'POST', body });
     return { outcome: 'completed', message: remove ? tr('Trigger removed.') : tr('Trigger saved.') };
   }
 
-  return { controls, act };
+  return { controls, act, read };
 }

@@ -11,7 +11,7 @@ import labels from './admin-labels.mjs';
 import { nodePackages, packageGuard } from './node-admin.mjs';
 import { accountEditor } from './account-admin.mjs';
 import { libraryEditor } from './library-admin.mjs';
-import { configurationEditor, deviceReview, metadataLockIds } from './configuration-admin.mjs';
+import { configurationEditor, deviceReview, executionReview, metadataLockIds } from './configuration-admin.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback, playbackOutput } from '../device-playback.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackOutput} PlaybackOutput */
@@ -30,7 +30,8 @@ function adminCapabilities(request) {
   return /** @type {const} */ ({
     backups: 'required', linePages: true, listingCatalog: true, tunerDefaults: true, labels, extension: storageAdmin(request),
     accountEditor: accountEditor(request), libraryEditor: libraryEditor(request), copyAccounts: true, history: accountHistory,
-    reviewConfiguration: configurationEditor(request), deviceReview: deviceReview(request), metadataLockIds, splashscreen: true, allowPublishedEquals: true,
+    reviewConfiguration: configurationEditor(request), deviceReview: deviceReview(request), executionReview: executionReview(request),
+    metadataLockIds, splashscreen: true, allowPublishedEquals: true,
     accountTemplate: { path: 'emby/Users/New', password: true },
     packages: { localRepositories: true, bundledRepository: 'mediamanager://plugins/bundled', pinRepository: true,
       local: nodePackages(request), guard: packageGuard(request) },

@@ -1247,6 +1247,46 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       }
     });
     const tasks = await reopenedAdmin.loadAdminState('tasks');
+    await t.test('bind a dashboard task command to the execution seen before confirmation', async () => {
+      const page = tasks.pages.find(entry => entry.labelKey === 'server:TaskRefreshChannels');
+      const id = page.value.slice(5);
+      const results = [];
+      const complete = Promise.withResolvers();
+      const onTask = ({ Result }) => {
+        if (Result.Id !== id) return;
+        results.push(Result.Status);
+        if (results.length === 2) complete.resolve();
+      };
+      runtime.tasks.on('completed', onTask);
+      let writes = 0;
+      const editor = await restoreSource({ ...adminContext, async fetch(input, init) {
+        if (new URL(String(input)).pathname === '/ScheduledTasks/Running/' + id && init?.method === 'POST') {
+          assert.match(new Headers(init.headers).get('if-match'), /^"[a-f0-9]{64}"$/);
+          // A separate administrator finishes one full run between the second
+          // read and submission. Both dashboards now see Idle.
+          if (++writes === 1) assert.equal((await runtime.tasks.execute(id)).Status, 'Completed');
+        }
+        return fetch(input, init);
+      } });
+      const start = view => editor.performAdminAction('startTask:' + id, {}, view.baselineSnapshot);
+      try {
+        const view = await editor.loadAdminState(page.value);
+        assert.doesNotMatch(JSON.stringify(view), /ExecutionRevision/);
+        await assert.rejects(start(view), /configuration-changed/);
+        await assert.rejects(start(view), /configuration-changed/);
+        assert.equal(writes, 1);
+        assert.deepEqual(results, ['Completed']);
+        assert.equal((await start(await editor.loadAdminState(page.value))).messageCode, 'task.start');
+        const signal = AbortSignal.timeout(15000);
+        await Promise.race([complete.promise, once(signal, 'abort').then(() => signal.throwIfAborted())]);
+        assert.equal(writes, 2);
+        assert.deepEqual(results, ['Completed', 'Completed']);
+        assert.equal((await runtime.tasks.get(id)).LastExecutionResult.Status, 'Completed');
+      } finally {
+        runtime.tasks.off('completed', onTask);
+        editor.dispose?.();
+      }
+    });
     for (const key of ['TaskExtractMediaSegments', 'TaskRefreshChannels']) {
       const page = tasks.pages.find(entry => entry.labelKey === 'server:' + key);
       assert.ok(page, key);

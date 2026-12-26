@@ -88,6 +88,7 @@ test('server vocabulary is opt-in and survives task detail, account selection an
   const id = 'a'.repeat(32), name = 'Clean Log Directory';
   const channels = { Id: 'b'.repeat(32), Key: 'RefreshInternetChannels', Name: 'Remote feed' };
   const external = { Id: 'c'.repeat(32), Key: 'custom-task', Name: name };
+  const ExecutionRevision = '"' + 'e'.repeat(64) + '"';
   const permissions = { EnableLyricManagement: true, EnabledFolders: [], BlockedMediaFolders: [], EnabledChannels: [], BlockedChannels: [] };
   const user = { Configuration: { SubtitleMode: 'OnlyForced' }, Policy: { IsAdministrator: false, ...permissions } };
   let tag = '"viewer,1"';
@@ -99,11 +100,11 @@ test('server vocabulary is opt-in and survives task detail, account selection an
         case '/System/Info/Public': return Response.json({ Id: 'server' });
         case '/Users': return Response.json([{ Id: id, Name: name }]);
         case '/ScheduledTasks': return Response.json([{ Id: id, Name: name }, channels, external]);
-        case '/ScheduledTasks/' + channels.Id: return Response.json({ ...channels, Category: 'Remote category',
+        case '/ScheduledTasks/' + channels.Id: return Response.json({ ...channels, ExecutionRevision, Category: 'Remote category',
           Description: 'Remote wording', State: 'Running', Triggers: [] });
-        case '/ScheduledTasks/' + external.Id: return Response.json({ ...external, Category: 'Maintenance',
+        case '/ScheduledTasks/' + external.Id: return Response.json({ ...external, ExecutionRevision, Category: 'Maintenance',
           Description: 'Running', State: 'Idle', Triggers: [] });
-        case '/ScheduledTasks/' + id: return Response.json({ Name: name, Category: 'Maintenance', State: 'Idle',
+        case '/ScheduledTasks/' + id: return Response.json({ Id: id, Name: name, ExecutionRevision, Category: 'Maintenance', State: 'Idle',
           Description: 'Deletes log files that are more than 23 days old.', Triggers: [] });
         case '/Channels': return Response.json({ Items: [] });
         case '/Library/SelectableMediaFolders': return Response.json([]);

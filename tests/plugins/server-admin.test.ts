@@ -9,7 +9,7 @@ import { nodePackages, packageGuard } from '../../packages/plugins/source-mediam
 import { accountEditor } from '../../packages/plugins/source-mediamanager/account-admin.mjs';
 import { libraryEditor } from '../../packages/plugins/source-mediamanager/library-admin.mjs';
 import managerLabels from '../../packages/plugins/source-mediamanager/admin-labels.mjs';
-import { configurationEditor, deviceReview } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
+import { configurationEditor, deviceReview, executionReview } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
 import { checkedActionDraftKeys, refreshDraft } from '../../packages/app-state/src/admin-draft.ts';
 
 const address = 'https://library.example/subpath';
@@ -2394,6 +2394,63 @@ test('log pages select advertised files, mask credentials, handle split UTF-8 an
   assert.deepEqual(reads, Array(2).fill('System/Logs/Log?name=Example+%26+log.txt'));
 });
 
+test('task commands bind a single reviewed run without binding progress or disclosing the execution tag', async () => {
+  const task = { Id: id, Name: 'Refresh', State: 'Running', Triggers: [], CurrentProgressPercentage: 10,
+    ExecutionRevision: '"' + 'e'.repeat(64) + '"' };
+  const writes: string[] = [];
+  let conflicting = false;
+  const request = async (target: string, init?: RequestInit) => {
+    if (target === 'ScheduledTasks/' + id + '?includeExecutionRevision=true') return Response.json(task);
+    assert.equal(target, 'ScheduledTasks/Running/' + id);
+    assert.equal(new Headers(init?.headers).get('if-match'), task.ExecutionRevision);
+    writes.push(String(init?.method));
+    if (conflicting) throw Object.assign(Error('stale'), { status: 412 });
+    return new Response(null, { status: 204 });
+  };
+  const session = adminOperations(request, address, { executionReview: executionReview(request) });
+  const read = () => session.loadAdminState('task:' + id);
+  const first = await read();
+  assert.doesNotMatch(JSON.stringify(first), /ExecutionRevision|eeeeeeeeeeeeeeee/);
+  const stop = (view = first) => session.performAdminAction('stopTask:' + id, {}, view.baselineSnapshot);
+  await assert.rejects(session.performAdminAction('stopTask:' + id, { 'trigger:new:type': 'DailyTrigger' },
+    first.baselineSnapshot), /forbidden/);
+  task.ExecutionRevision = '"' + 'a'.repeat(64) + '"';
+  await assert.rejects(stop(), /configuration-changed/);
+  assert.deepEqual(writes, []);
+  const second = await read();
+  task.CurrentProgressPercentage = 50;
+  const simultaneous = await Promise.allSettled([stop(second), stop(second)]);
+  assert.deepEqual(simultaneous.map(row => row.status).sort(), ['fulfilled', 'rejected']);
+  assert.deepEqual(writes, ['DELETE']);
+  const conflict = await read();
+  conflicting = true;
+  await assert.rejects(stop(conflict), /configuration-changed/);
+  await assert.rejects(stop(conflict), /configuration-changed/);
+  assert.deepEqual(writes, ['DELETE', 'DELETE']);
+  task.ExecutionRevision = 'unquoted';
+  await assert.rejects(read(), /response/);
+});
+
+test('a replaced task page cannot submit an action after its last asynchronous read', async () => {
+  const record = { Id: id, Name: 'Refresh', State: 'Idle', Triggers: [] };
+  const pending = Promise.withResolvers<Response>();
+  let reads = 0, writes = 0;
+  const session = adminOperations(async (path, init) => {
+    if (init?.method === 'POST') { writes++; return new Response(null, { status: 204 }); }
+    assert.equal(path, 'ScheduledTasks/' + id);
+    return ++reads === 2 ? pending.promise : Response.json(record);
+  }, address);
+  const view = await session.loadAdminState('task:' + id);
+  const starting = session.performAdminAction('startTask:' + id, {}, view.baselineSnapshot);
+  const current = await session.loadAdminState('task:' + id);
+  pending.resolve(Response.json(record));
+  await assert.rejects(starting, /configuration-changed/);
+  assert.equal(writes, 0);
+  await session.performAdminAction('startTask:' + id, {}, current.baselineSnapshot);
+  await assert.rejects(session.performAdminAction('startTask:' + id, {}, current.baselineSnapshot), /configuration-changed/);
+  assert.equal(writes, 1);
+});
+
 test('task forms preserve existing trigger fields and subsecond times and reject stale edits or redirects', async () => {
   const task = { Id: id, Name: 'Refresh', State: 'Idle', Triggers: [
     { Type: 'DailyTrigger', TimeOfDayTicks: 1, Extension: 'retain' },
@@ -2457,9 +2514,9 @@ test('scheduled tasks preserve exact signed limits, compare adjacent long values
   assert.equal(view.values['trigger:0:interval'], '256204778:48:05.4775807');
   assert.equal(view.values['trigger:0:limit'], '-256204778:48:05.4775808');
   assert.equal(view.values['trigger:1:limit'], '256204778:48:05.4775807');
-  const edit = (value: string) => session.performAdminAction('setTrigger:1', {
+  const edit = (value: string, form = view) => session.performAdminAction('setTrigger:1', {
     'trigger:1:type': 'StartupTrigger', 'trigger:1:limit': value,
-  }, view.baselineSnapshot);
+  }, form.baselineSnapshot);
   await assert.rejects(edit('256204778:48:05.4775808'), /invalid-setting/);
   await assert.rejects(edit('-256204778:48:05.4775809'), /invalid-setting/);
   limit = '9223372036854775806';
@@ -2471,6 +2528,8 @@ test('scheduled tasks preserve exact signed limits, compare adjacent long values
   assert.match(writes[0]!, /"MaxRuntimeTicks":9223372036854775806/);
   assert.deepEqual(JSON.parse(writes[0]!)[0].Extension, { MaxRuntimeTicks: 'external', literal: '"IntervalTicks":1' });
   await assert.rejects(edit('00:00:00.0000001'), /configuration-changed/);
+  assert.equal(writes.length, 1);
+  await assert.rejects(edit('00:00:00.0000001', await session.loadAdminState('task:' + id)), /configuration-changed/);
   assert.equal(writes.length, 2);
   assert.match(writes[1]!, /"MaxRuntimeTicks":1\}/);
 });

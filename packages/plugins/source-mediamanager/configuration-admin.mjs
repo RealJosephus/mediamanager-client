@@ -22,15 +22,26 @@ function checkedWrite(request, tag) {
   };
 }
 
+/** @param {unknown} tag */
+function revisionTag(tag) {
+  if (typeof tag !== 'string' || !/^"[0-9a-f]{64}"$/.test(tag)) throw new Error('response');
+  return tag;
+}
+
+/** @param {AdminRequest} request @returns {import('../media-browser-schedules.mjs').ExecutionReview} */
+export function executionReview(request) {
+  return {
+    path: resource => resource + '?includeExecutionRevision=true',
+    revision: row => revisionTag(row.ExecutionRevision),
+    write: tag => checkedWrite(request, tag),
+  };
+}
+
 /** @param {AdminRequest} request @returns {import('../media-browser-clients.mjs').DeviceReview} */
 export function deviceReview(request) {
   return {
     path: 'Devices?includeDeviceRevisions=true',
-    revision(row) {
-      const tag = row.Revision;
-      if (typeof tag !== 'string' || !/^"[0-9a-f]{64}"$/.test(tag)) throw new Error('response');
-      return tag;
-    },
+    revision: row => revisionTag(row.Revision),
     write: tag => checkedWrite(request, tag),
   };
 }
