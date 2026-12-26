@@ -2,7 +2,7 @@
 import { checkedId, included, key, libraryView, mediaCard, record, validId } from './presentation-cards.mjs';
 import { fetchSection, fixedBlocks, homeChoices, homePlan } from './home-layout.mjs';
 import { actionChanges, readActions, saveActions } from './segment-preferences.mjs';
-import { changes, completeSlots, readSettings } from './presentation-settings.mjs';
+import { changes, completeSlots, nextUpChanges, readNextUp, readSettings, saveNextUp } from './presentation-settings.mjs';
 import { trackLanguages } from './media-browser-locales.mjs';
 import { searchable, searchItems } from './search-query.mjs';
 import { collectionCandidate, managesCollections, playlistMethods } from './playlists.mjs';
@@ -130,15 +130,17 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const playlistEntryIds = rules?.entryIds ?? variant, playlistMove = rules?.move;
     /** @type {import('./playlist-settings.mjs').SettingsMode | undefined} */
     const playlistSettingsMode = native ? 'conditional' : rules?.settings;
-    const [{ prefs }, dynamicRows] = await Promise.all([
+    const [{ prefs }, dynamicRows, nextUp] = await Promise.all([
       readDisplay(dictionary),
       server ? get(homePath + '?' + new URLSearchParams({ displayMode: options.television ? 'tv' : 'mobile,desktop' })).then(list) : [],
+      supportsNextUpOptions && deviceStorage ? readNextUp(deviceStorage).catch(() => undefined) : undefined,
     ]);
     const admin = policy.IsAdministrator === true;
     const views = mapViews(sources, config, prefs, false, admin);
     const live = policy.EnableLiveTvAccess !== false || admin;
     const plan = homePlan({ server, sources, views, variant, options, dynamicRows, prefs, live, excludes: config.LatestItemsExcludes });
     const settings = readSettings(config, prefs, variant, options.locale);
+    if (nextUp) Object.assign(settings, nextUp);
     if (variant || deviceStorage) {
       Object.assign(settings, await readActions(config, variant, deviceStorage));
       settings.segmentStorage = variant ? 'account' : 'device';
@@ -347,6 +349,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     /** @type {Row} */
     const modes = {};
     const device = actionChanges(state.settings, settings, modes);
+    const nextUp = nextUpChanges(state.settings, settings);
     const { account, display } = changes({ config: state.config, variant, settings: state.settings, patch: { ...patch, settings },
       sources: editor?.sources ?? state.sources, views: editor?.views ?? state.views });
     Object.assign(account, modes);
@@ -388,6 +391,11 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       check(revision, signal);
       if (!deviceStorage) throw Error('unsupported');
       await saveActions(state.settings, device, deviceStorage, signal);
+    }
+    if (Object.keys(nextUp).length) {
+      check(revision, signal);
+      if (!deviceStorage) throw Error('unsupported');
+      await saveNextUp(state.settings, nextUp, deviceStorage, () => check(revision, signal));
     }
     check(revision, signal);
     const refreshed = await presentation(state.options);

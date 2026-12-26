@@ -156,11 +156,21 @@ export function useHomeDraft(panel: HomeSettingsPanel, editor: SourceHomeEditor,
   const [blocks, replace] = useState(editor.blocks), [block, configure] = useState<SourceHomeBlock>();
   const [views, update] = useState(editor.views), [settings, patch] = useState<Partial<SourceDisplaySettings>>({});
   const [groups, setGroups] = useState(editor.groupingOptions ?? []);
+  const [days, setDays] = useState(() => account.model.settings.maxDaysForNextUp?.toString());
+  const invalidDays = (value: string | undefined) => value !== undefined && (!/^\d+$/.test(value) || Number(value) > 1000);
+  const canSubmit = controller.canSubmit && !invalidDays(days);
   const { changed, save } = controller;
-  function display(next: Partial<SourceDisplaySettings>) {
+  function display(next: Partial<SourceDisplaySettings>, input = days) {
     const diff = displayChanges(account.model.settings, { ...settings, ...next });
-    patch(diff); changed(Object.keys(diff).length > 0);
+    patch(diff); changed(invalidDays(input) || Object.keys(diff).length > 0);
   }
+  const nextUpDays = days === undefined ? undefined : {
+    value: days, invalid: invalidDays(days),
+    change(value: string) {
+      setDays(value);
+      display(invalidDays(value) ? {} : { maxDaysForNextUp: Number(value) }, value);
+    },
+  };
   function changeViews(next: readonly SourceLibraryView[]) {
     update(next); changed(Object.keys(viewChanges(editor.views, next, editor.groupingOptions, groups)).length > 0);
   }
@@ -177,11 +187,11 @@ export function useHomeDraft(panel: HomeSettingsPanel, editor: SourceHomeEditor,
     else void save({ action: 'move', id: blocks[from]!.id, index: to });
   }
   function submit() {
-    if (!controller.canSubmit) return;
+    if (!canSubmit) return;
     void save(panel === 'sections' ? { action: 'replace', values: blocks.map(row => row.value) }
       : panel === 'display' ? { settings } : viewChanges(editor.views, views, editor.groupingOptions, groups));
   }
-  return { fixed, blocks, block, views, groups, changeGroup, values: { ...account.model.settings, ...settings }, display, configure, reorder, submit,
+  return { fixed, blocks, block, views, groups, changeGroup, values: { ...account.model.settings, ...settings }, display, nextUpDays, canSubmit, configure, reorder, submit,
     canMoveSection(index: number, to: number) { return !fixed || canMoveFixed(blocks, index, to); },
     changeView(next: SourceLibraryView) { changeViews(views.map(view => view.id === next.id ? next : view)); },
     chooseSection(id: string, value: SourceHomeBlock['value']) {
@@ -196,6 +206,7 @@ export function useHomeDraft(panel: HomeSettingsPanel, editor: SourceHomeEditor,
 }
 
 export const displayToggles = ['autoplayNext', 'hidePlayedInLatest', 'useEpisodeImages', 'hideSpoilers', 'logoAsTitle', 'enableFocusPreviews',
+  'showMissingEpisodes', 'showSpecialsWithinSeasons',
   'showSubtitlesOnSkipBack', 'playDefaultAudio', 'rememberAudio', 'rememberSubtitles', 'showGuideChannelNumber'] as const;
 export const segmentFields = ['introSkip', 'outroSkip', 'recapSkip', 'previewSkip', 'commercialSkip'] as const;
 export const segmentActions = ['never', 'ask', 'automatic'] as const;

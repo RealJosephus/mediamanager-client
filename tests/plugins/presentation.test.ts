@@ -15,7 +15,7 @@ const defaults = [{ Id: b, Name: 'B', CollectionType: 'movies' }, { Id: a, Name:
 
 async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof emby, initial: {
   views?: Row[]; groups?: Row[]; prefs?: Row; config?: Row; policy?: Row; version?: string; sections?: Row[];
-  languages?: Row[];
+  languages?: Row[]; storage?: ReturnType<typeof createScopedStorage>;
   configurationWrite?(headers: Headers): Response | void;
   refreshWrite?(headers: Headers): Response;
   moveSection?(body: Row): void;
@@ -32,7 +32,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   const prefix = connect === emby ? '/base/emby/' : '/base/';
   const session: SourceSession = await connect({ address: 'https://home.invalid/base', username: 'viewer', password: 'pass' },
     { deviceId: 'home-test', appVersion: '1', locale: 'en-US',
-      storage: createScopedStorage(createMemoryBackend(), 'source-test', 'one'),
+      storage: initial.storage ?? createScopedStorage(createMemoryBackend(), 'source-test', 'one'),
       async fetch(input, init) {
         const url = new URL(String(input)), path = url.pathname.substring(prefix.length);
         assert.ok(url.pathname.startsWith(prefix));
@@ -389,9 +389,50 @@ test('folder navigation uses the account preference and requests only direct chi
 });
 
 for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin]] as const) {
+  test(name + ' scopes Next Up to the device account and keeps older shows in the full list', async () => {
+    const backend = createMemoryBackend(), storage = createScopedStorage(backend, 'source-test', 'one');
+    const { session, calls } = await fixture(connect, { storage, config: { DisplayMissingEpisodes: false } });
+    const before = await session.presentation!({ television: false });
+    assert.equal(before.settings.maxDaysForNextUp, 365);
+    assert.equal(before.settings.enableRewatching, false);
+    assert.equal(before.settings.showMissingEpisodes, false);
+    assert.equal(before.settings.showSpecialsWithinSeasons, undefined);
+    assert.equal(before.library.hideMissingEpisodes, true);
+    for (const days of [-1, 0.1, 1001, NaN, Infinity]) {
+      await assert.rejects(session.updatePresentation!(before.revision, { settings: { maxDaysForNextUp: days, showMissingEpisodes: true } }), /request/);
+    }
+    const stale = (await fixture(connect, { storage })).session;
+    const original = await stale.presentation!({ television: false });
+    const updated = await session.updatePresentation!(before.revision, { settings: { enableRewatching: true, maxDaysForNextUp: 0 } });
+    assert.deepEqual(calls.filter(call => call.method === 'POST').map(call => call.path), ['Users/AuthenticateByName']);
+    const shelf = updated.home.sections.find(section => section.kind === 'next-up')!;
+    const earliest = new Date().toISOString().slice(0, 10);
+    await session.fetchPage!(updated.revision, shelf.id, 0);
+    const { query } = calls.at(-1)!;
+    assert.equal(query.get('EnableRewatching'), 'true');
+    const cutoff = query.get('NextUpDateCutoff');
+    assert.ok(cutoff === earliest || cutoff === new Date().toISOString().slice(0, 10));
+    await session.nextUp!(0);
+    assert.equal(calls.at(-1)?.query.get('EnableRewatching'), 'true');
+    assert.equal(calls.at(-1)?.query.has('NextUpDateCutoff'), false);
+    await assert.rejects(stale.updatePresentation!(original.revision, { settings: { maxDaysForNextUp: 22 } }), /configuration-changed/);
+    const restored = await (await fixture(connect, { storage })).session.presentation!({ television: true });
+    assert.equal(restored.settings.maxDaysForNextUp, 0);
+    assert.equal(restored.settings.enableRewatching, true);
+    const other = await (await fixture(connect, { storage: createScopedStorage(backend, 'source-test', 'two') })).session.presentation!({ television: false });
+    assert.equal(other.settings.maxDaysForNextUp, 365);
+    assert.equal(other.settings.enableRewatching, false);
+    const saved = await session.updatePresentation!(updated.revision, { settings: { showMissingEpisodes: true, maxDaysForNextUp: 1000 } });
+    assert.equal(saved.library.hideMissingEpisodes, false);
+    assert.equal(saved.settings.maxDaysForNextUp, 1000);
+    const writes = calls.filter(call => call.path.endsWith('/Configuration') && call.method === 'POST');
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0]!.body, { DisplayMissingEpisodes: true, LatestItemsExcludes: [b], HidePlayedInLatest: true, ProfilePin: 'private-value' });
+  });
+
   test(name + ' separates ordered navigation, incomplete items, next up and explicit latest parents', async () => {
     const { session, calls } = await fixture(connect);
-    const model = await session.presentation!({ television: false, maxDaysForNextUp: 0 });
+    const model = await session.presentation!({ television: false });
     assert.deepEqual(model.library.views.map(v => v.id), [b, a, song, set]);
     assert.deepEqual(model.home.sections.filter(s => s.kind === 'latest').map(s => s.libraryId), [a, song]);
     assert.equal(calls.some(req => req.path.endsWith('/Items')), false);
@@ -408,7 +449,9 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
       } else if (section.kind === 'next-up') {
         assert.equal(query.get('EnableResumable'), 'false');
         assert.equal(query.get('EnableRewatching'), 'false');
-        assert.ok(Math.abs(Date.parse(query.get('NextUpDateCutoff')!) - Date.now()) < 10000);
+        const cutoff = new Date();
+        cutoff.setDate(cutoff.getDate() - 365);
+        assert.equal(query.get('NextUpDateCutoff'), cutoff.toISOString().slice(0, 10));
       } else if (section.kind === 'latest') {
         assert.equal(page.entries[0]?.title, 'Feature');
         assert.equal(query.get('ParentId'), section.libraryId);
@@ -968,6 +1011,35 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
     await assert.rejects(session.details!(a, episode), /version-unavailable/);
   });
 }
+
+test('unsupported sources omit device options and only account-owned episodes settings can be edited', async () => {
+  for (const connect of [jellyfin, emby]) {
+    const { session, calls } = await fixture(connect, {
+      version: connect === jellyfin ? '10.8.13' : '4.9.5.0', config: { DisplaySpecialsWithinSeasons: false },
+    });
+    const initial = await session.presentation!({ television: false });
+    assert.equal(initial.settings.maxDaysForNextUp, undefined);
+    assert.equal(initial.settings.enableRewatching, undefined);
+    assert.equal(initial.settings.showMissingEpisodes, undefined);
+    for (const settings of [{ maxDaysForNextUp: 0 }, { enableRewatching: true }, { showMissingEpisodes: true }]) {
+      await assert.rejects(session.updatePresentation!(initial.revision, { settings }), /unsupported/);
+    }
+    const settings = { showSpecialsWithinSeasons: true };
+    if (connect === jellyfin) {
+      await assert.rejects(session.updatePresentation!(initial.revision, { settings }), /unsupported/);
+      assert.equal(calls.some(row => row.path.endsWith('/Configuration')), false);
+    } else {
+      const saved = await session.updatePresentation!(initial.revision, { settings });
+      assert.equal(saved.library.inlineSpecials, true);
+      assert.equal(calls.find(row => row.path.endsWith('/Configuration'))?.body.DisplaySpecialsWithinSeasons, true);
+    }
+    await session.nextUp!(0);
+    const query = calls.at(-1)!.query;
+    assert.equal(query.has('EnableRewatching'), false);
+    assert.equal(query.has('NextUpDateCutoff'), false);
+    assert.equal(query.get('LegacyNextUp'), connect === emby ? 'true' : null);
+  }
+});
 
 test('specials and multi-episode files retain their order and spoilers require explicit per-request consent', async () => {
   const special = { ...showCard, Id: song, ParentIndexNumber: 0, IndexNumber: 4, AirsBeforeSeasonNumber: 1, AirsBeforeEpisodeNumber: 1 };

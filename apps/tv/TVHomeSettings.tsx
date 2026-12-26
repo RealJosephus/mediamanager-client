@@ -79,7 +79,7 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
   editor: SourceHomeEditor; controller: Editor; panel: HomeSettingsPanel; ask(value: Confirmation): void;
 }) {
   const t = useMessages();
-  const { fixed, blocks, block, views, groups, changeGroup, values, display, configure, reorder, submit, canMoveSection, changeView, chooseSection, editBlock, cancelBlock }
+  const { fixed, blocks, block, views, groups, changeGroup, values, display, nextUpDays, canSubmit, configure, reorder, submit, canMoveSection, changeView, chooseSection, editBlock, cancelBlock }
     = useHomeDraft(panel, editor, account, controller);
   const { saving, save } = controller;
   const menus = useLanguageMenus(panel === 'display' ? editor.trackLanguages : undefined, t('contracts:choice_AnyLanguage'));
@@ -132,6 +132,16 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
             choices={displayMenus[name].map(value => ({ value, label: t(value === 'image' ? 'catalog:logo' :
               value === 'name' ? 'catalog:channelName' : `catalog:${value}` as const) }))}
             choose={value => display({ [name]: value })} />)}
+        {(nextUpDays || values.enableRewatching !== undefined) && <Text className="text-ink text-xl">{t('catalog:deviceNextUp')}</Text>}
+        {values.enableRewatching !== undefined && <Action label={t('catalog:enableRewatching')} toggle checked={values.enableRewatching}
+          disabled={saving} press={() => display({ enableRewatching: !values.enableRewatching })} />}
+        {nextUpDays && <View>
+          <Text className="text-ink text-lg">{t('catalog:maxDaysForNextUp')}</Text>
+          <TextInput className="text-ink bg-stage rounded-lg p-3 text-xl border-2 border-transparent focus:border-white"
+            accessibilityLabel={t('catalog:maxDaysForNextUp')} value={nextUpDays.value} keyboardType="number-pad"
+            editable={!saving} onChangeText={nextUpDays.change} />
+          {nextUpDays.invalid && <Text accessibilityRole="alert" className="text-ink text-lg">{t('catalog:nextUpDaysRange')}</Text>}
+        </View>}
         {values.segmentStorage && segmentFields.some(name => values[name]) &&
           <Text className="text-ink text-xl">{t(values.segmentStorage === 'account' ? 'catalog:accountSegments' : 'catalog:deviceSegments')}</Text>}
         {segmentFields.map(name => values[name] && <TVChoices key={name} label={t(`catalog:${name}` as const)}
@@ -163,7 +173,7 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
     <TVControlsActive.Provider value={!saving}>{content}</TVControlsActive.Provider>
     {controller.showSave && (controller.saved ? <SavedStatus /> : controller.saveFailed
       ? <RetryNotice preferred error={t('home:saveFailed')} loading={saving} retry={submit} />
-      : <Action primary label={t('home:save')} disabled={!controller.canSubmit} pending={saving} press={submit} />)}
+      : <Action primary label={t('home:save')} disabled={!canSubmit} pending={saving} press={submit} />)}
   </>;
 }
 

@@ -189,6 +189,11 @@ export interface SourceDisplaySettings extends SourcePlaybackSettings {
   autoplayNext: boolean;
   hidePlayedInLatest: boolean;
   useEpisodeImages?: boolean;
+  showMissingEpisodes?: boolean;
+  showSpecialsWithinSeasons?: boolean;
+  /** Device preferences scoped to the current source account. The age limit applies only to the home shelf. */
+  enableRewatching?: boolean;
+  maxDaysForNextUp?: number;
   hideSpoilers?: boolean;
   logoAsTitle?: boolean;
   segmentStorage?: 'account' | 'device';
@@ -228,8 +233,6 @@ export interface SourcePresentationRequest {
   television: boolean;
   /** Size of the candidate page when merging video libraries across servers. */
   videoShelfLimit?: number;
-  maxDaysForNextUp?: number;
-  enableRewatching?: boolean;
   overflow?: boolean;
   locale?: string;
 }

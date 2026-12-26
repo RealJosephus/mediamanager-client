@@ -5278,6 +5278,37 @@ test('home settings only warn when leaving real changes behind', async t => {
   await button('Customize home').and(page.locator(':focus')).waitFor();
 });
 
+test('Next Up validates the home history window and saves device preferences without an account write', async t => {
+  const writes = [];
+  const { page, button } = await openSearchCatalog(t, { saveConfiguration(value) { writes.push(value); return 204; } });
+  const dialog = page.locator('.home-settings');
+  const edit = async () => {
+    await button('Customize home').click();
+    await dialog.getByRole('button', { name: 'Display and playback' }).click();
+  };
+  await edit();
+  const days = dialog.getByRole('spinbutton', { name: 'Days of watch history to use on Home' });
+  const rewatch = dialog.getByRole('switch', { name: 'Include series you are watching again' });
+  const save = dialog.locator('footer button');
+  assert.equal(await days.inputValue(), '365');
+  await rewatch.click();
+  for (const value of ['', '1.5', '-1', '1001']) {
+    await days.fill(value);
+    await dialog.getByRole('alert').getByText('Enter a whole number from 0 to 1000.').waitFor();
+    assert.ok(await save.isDisabled());
+  }
+  await days.fill('0');
+  assert.ok(await save.isEnabled());
+  await save.click();
+  await dialog.locator('footer').getByText('Saved', { exact: true }).waitFor();
+  await page.reload();
+  await edit();
+  assert.equal(await days.inputValue(), '0');
+  assert.equal(await rewatch.getAttribute('aria-checked'), 'true');
+  assert.ok(await save.isDisabled());
+  assert.deepEqual(writes, []);
+});
+
 test('home settings and app settings share live device switches without a server draft', async t => {
   const { page, button } = await openSearchCatalog(t);
   await page.setViewportSize({ width: 1100, height: 780 });

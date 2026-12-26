@@ -24,7 +24,7 @@ import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../.
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { verifyCollections, verifyListDeletion, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { filmClassification, verifyLibraryFilters } from './library-filters.mjs';
-import { verifyFixedLayout } from './home-layout.mjs';
+import { verifyEpisodePreferences, verifyFixedLayout } from './home-layout.mjs';
 import { verifyFallbackFonts } from './library-fonts.mjs';
 import { verifyFolderClassification, verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyVersions } from './video-versions.mjs';
@@ -360,6 +360,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       const restored = await restoreSource(pairing);
       assert.equal(restored.userId, catalog.userId);
       assert.equal((await restored.browseMovies(title, 0)).entries[0].title, title);
+      await t.test('reopen Next Up and missing episode preferences on a paired device', () =>
+        verifyEpisodePreferences(restored, () => restoreSource(pairing)));
       await t.test('measure an authenticated transfer after restoring the paired viewer', async () => {
         assert.equal(restored.accountKind, 'user');
         assert.equal((await restored.sampleTransfer(131072, AbortSignal.timeout(15000))).bytes, 131072);

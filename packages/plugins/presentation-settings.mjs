@@ -20,6 +20,53 @@ export const orders = { default: 'DefaultChannelOrder', number: 'ChannelNumber,S
 const seriesModes = { episodes: 'episodes', 'single-season': 'episodessingleseason', seasons: 'seasons' };
 const subtitleModes = ['Default', 'Always', 'OnlyForced', 'None', 'Smart'];
 const rewind = [0, 5, 10, 15, 20];
+
+/** @typedef {import('../plugin-sdk/src/index.ts').ScopedStorage} Storage */
+/** @typedef {Pick<Settings, 'maxDaysForNextUp' | 'enableRewatching'>} NextUp */
+const nextUpKey = 'next-up';
+/** @param {unknown} days */
+function validDays(days) {
+  return typeof days === 'number' && Number.isInteger(days) && days >= 0 && days <= 1000;
+}
+
+/** @param {Storage} storage @returns {Promise<Required<NextUp>>} */
+export async function readNextUp(storage) {
+  const raw = await storage.get(nextUpKey);
+  let saved;
+  try { saved = raw && JSON.parse(raw); } catch { /* An explicit edit can repair a malformed preference. */ }
+  return { maxDaysForNextUp: validDays(saved?.maxDaysForNextUp) ? saved.maxDaysForNextUp : 365,
+    enableRewatching: saved?.enableRewatching === true };
+}
+
+/** @param {Settings} before @param {Partial<Settings>} delta */
+export function nextUpChanges(before, delta) {
+  /** @type {NextUp} */
+  const patch = {};
+  if (Object.hasOwn(delta, 'maxDaysForNextUp')) {
+    if (before.maxDaysForNextUp === undefined) throw Error('unsupported');
+    if (!validDays(delta.maxDaysForNextUp)) throw Error('request');
+    if (before.maxDaysForNextUp !== delta.maxDaysForNextUp) patch.maxDaysForNextUp = delta.maxDaysForNextUp;
+    delete delta.maxDaysForNextUp;
+  }
+  if (Object.hasOwn(delta, 'enableRewatching')) {
+    if (before.enableRewatching === undefined) throw Error('unsupported');
+    if (typeof delta.enableRewatching !== 'boolean') throw Error('request');
+    if (before.enableRewatching !== delta.enableRewatching) patch.enableRewatching = delta.enableRewatching;
+    delete delta.enableRewatching;
+  }
+  return patch;
+}
+
+/** @param {NextUp} before @param {NextUp} delta @param {Storage} storage @param {() => void} check */
+export async function saveNextUp(before, delta, storage, check) {
+  const current = await readNextUp(storage);
+  check();
+  for (const key of /** @type {(keyof NextUp)[]} */ (Object.keys(delta))) {
+    if (before[key] !== current[key]) throw Error('configuration-changed');
+  }
+  await storage.set(nextUpKey, JSON.stringify({ ...current, ...delta }));
+}
+
 /** @param {Row} config @param {Row} prefs @param {boolean} variant @param {string} [locale] @returns {Settings} */
 export function readSettings(config, prefs, variant, locale = 'en-US') {
   /** @type {Settings} */
@@ -32,6 +79,8 @@ export function readSettings(config, prefs, variant, locale = 'en-US') {
     playDefaultAudio: flag(config.PlayDefaultAudioTrack, true), rememberAudio: flag(config.RememberAudioSelections, true),
     rememberSubtitles: flag(config.RememberSubtitleSelections, true),
   };
+  if (typeof config.DisplayMissingEpisodes === 'boolean') result.showMissingEpisodes = config.DisplayMissingEpisodes;
+  if (variant && typeof config.DisplaySpecialsWithinSeasons === 'boolean') result.showSpecialsWithinSeasons = config.DisplaySpecialsWithinSeasons;
   if (variant) {
     result.seriesDisplay = prefs.seriesDisplay === 'seasons' ? 'seasons' : prefs.seriesDisplay === 'episodessingleseason' ? 'single-season' : 'episodes';
     result.logoAsTitle = flag(prefs.enableLogoAsTitle, locale.toLowerCase().startsWith('en'));
@@ -47,6 +96,7 @@ export function readSettings(config, prefs, variant, locale = 'en-US') {
 }
 
 const accountKeys = { autoplayNext: 'EnableNextEpisodeAutoPlay', hidePlayedInLatest: 'HidePlayedInLatest',
+  showMissingEpisodes: 'DisplayMissingEpisodes', showSpecialsWithinSeasons: 'DisplaySpecialsWithinSeasons',
   audioLanguage: 'AudioLanguagePreference', subtitleLanguage: 'SubtitleLanguagePreference', subtitleMode: 'SubtitleMode',
   playDefaultAudio: 'PlayDefaultAudioTrack', rememberAudio: 'RememberAudioSelections', rememberSubtitles: 'RememberSubtitleSelections',
   showSubtitlesOnSkipBack: 'ShowSubtitlesOnSkipBack', resumeRewindSeconds: 'ResumeRewindSeconds' };

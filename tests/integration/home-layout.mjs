@@ -1,5 +1,31 @@
 import assert from 'node:assert/strict';
 
+export async function verifyEpisodePreferences(account, reopen) {
+  const initial = await account.presentation({ television: false });
+  const { maxDaysForNextUp, enableRewatching, showMissingEpisodes } = initial.settings;
+  assert.equal(typeof showMissingEpisodes, 'boolean');
+  assert.equal(enableRewatching, false);
+  assert.equal(maxDaysForNextUp, 365);
+  try {
+    const changed = await account.updatePresentation(initial.revision, { settings: {
+      showMissingEpisodes: !showMissingEpisodes, enableRewatching: true, maxDaysForNextUp: 0,
+    } });
+    assert.equal(changed.library.hideMissingEpisodes, showMissingEpisodes);
+    const next = changed.home.sections.find(section => section.kind === 'next-up');
+    assert.ok(next);
+    await account.fetchPage(changed.revision, next.id, 0);
+    const restored = await reopen();
+    const television = await restored.presentation({ television: true });
+    assert.equal(television.settings.maxDaysForNextUp, 0);
+    assert.equal(television.settings.enableRewatching, true);
+    assert.equal(television.settings.showMissingEpisodes, !showMissingEpisodes);
+    await restored.nextUp(0);
+  } finally {
+    const current = await account.presentation({ television: false });
+    await account.updatePresentation(current.revision, { settings: { maxDaysForNextUp, enableRewatching, showMissingEpisodes } });
+  }
+}
+
 export async function verifyFixedLayout(account, count) {
   const initial = await account.presentation({ television: false });
   assert.equal(initial.home.format, 'fixed');

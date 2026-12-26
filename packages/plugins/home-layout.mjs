@@ -284,12 +284,11 @@ export async function fetchSection({ plan, sectionId, offset, order, descending 
       path = 'Shows/NextUp';
       if (variant) query.set('LegacyNextUp', 'true');
       else if (supportsNextUpOptions) {
-        query.set('EnableResumable', String(!plan.sections.some(item => item.kind === 'resume-video')));
-        query.set('EnableRewatching', String(options.enableRewatching === true));
-        const days = options.maxDaysForNextUp ?? 365, cutoff = new Date();
-        if (!Number.isSafeInteger(days) || days < 0 || days > 365000) throw new Error('request');
+        query.set('EnableResumable', 'false');
+        query.set('EnableRewatching', String(settings.enableRewatching === true));
+        const days = settings.maxDaysForNextUp ?? 365, cutoff = new Date();
         cutoff.setDate(cutoff.getDate() - days);
-        query.set('NextUpDateCutoff', cutoff.toISOString());
+        query.set('NextUpDateCutoff', cutoff.toISOString().slice(0, 10));
       }
       break;
     }

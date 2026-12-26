@@ -134,7 +134,7 @@ function EditorPanel({ editor, panel, controller, account, children }: {
   editor: SourceHomeEditor; panel: Panel; controller: Editor; account: AccountHome; children: ReactNode;
 }) {
   const t = useMessages();
-  const { fixed, blocks, block, views, groups, changeGroup, values, display, configure, reorder, submit, canMoveSection, changeView, chooseSection, editBlock, cancelBlock }
+  const { fixed, blocks, block, views, groups, changeGroup, values, display, nextUpDays, canSubmit, configure, reorder, submit, canMoveSection, changeView, chooseSection, editBlock, cancelBlock }
     = useHomeDraft(panel, editor, account, controller);
   const { save, saveFailed, saving } = controller;
   const failureId = useId();
@@ -191,7 +191,7 @@ function EditorPanel({ editor, panel, controller, account, children }: {
           onChange={value => changeGroup(group.id, value)} />)}
       </fieldset>}
     </> : panel === 'display' ?
-      <DisplaySettings values={values} languages={editor.trackLanguages} change={display} />
+      <DisplaySettings values={values} languages={editor.trackLanguages} change={display} nextUpDays={nextUpDays} />
     : <>
       {editor.readOnly && <p role="status">{t('catalog:readonly')}</p>}
       <fieldset disabled={editor.readOnly || !!block}>
@@ -224,7 +224,7 @@ function EditorPanel({ editor, panel, controller, account, children }: {
     <div className="home-settings-body">{children}{fields}</div>
     {controller.showSave && <footer>
       {saveFailed && <InlineError id={failureId}>{t('home:saveFailed')}</InlineError>}
-      {controller.saved ? <SavedStatus /> : <LoadButton primary pending={saving} disabled={!controller.canSubmit}
+      {controller.saved ? <SavedStatus /> : <LoadButton primary pending={saving} disabled={!canSubmit}
         compactIcon={saveFailed ? 'reload' : undefined} describedBy={saveFailed ? failureId : undefined}
         label={t(saveFailed ? 'common:retry' : 'home:save')} load={submit} />}
     </footer>}
@@ -316,10 +316,12 @@ function BlockSettings({ editor, block, change, cancel, submit, candidates }: { 
   </div>;
 }
 
-export function DisplaySettings({ values, change, languages }: { values: SourceDisplaySettings; languages?: SourceHomeEditor['trackLanguages'];
+export function DisplaySettings({ values, change, languages, nextUpDays }: { values: SourceDisplaySettings; languages?: SourceHomeEditor['trackLanguages'];
+  nextUpDays: ReturnType<typeof useHomeDraft>['nextUpDays'];
   change(value: Partial<SourceDisplaySettings>): void }) {
   const t = useMessages();
   const menus = useLanguageMenus(languages, t('contracts:choice_AnyLanguage'));
+  const daysError = useId();
   return <>
     <section className="mm-settings-card">
       <h3>{t('home:profile')}</h3>
@@ -341,6 +343,17 @@ export function DisplaySettings({ values, change, languages }: { values: SourceD
             value === 'name' ? 'catalog:channelName' : `catalog:${value}` as const) }))} onChange={value => change({ [name]: value })} />;
       })}
     </section>
+    {(nextUpDays || values.enableRewatching !== undefined) && <section className="mm-settings-card">
+      <h3>{t('catalog:deviceNextUp')}</h3>
+      {values.enableRewatching !== undefined && <SettingSwitch label={t('catalog:enableRewatching')} checked={values.enableRewatching}
+        onChange={enableRewatching => change({ enableRewatching })} />}
+      {nextUpDays && <label>{t('catalog:maxDaysForNextUp')}
+        <input type="number" inputMode="numeric" min={0} max={1000} step={1} required value={nextUpDays.value}
+          aria-invalid={nextUpDays.invalid} aria-describedby={nextUpDays.invalid ? daysError : undefined}
+          onChange={event => nextUpDays.change(event.target.value)} />
+      </label>}
+      {nextUpDays?.invalid && <InlineError id={daysError}>{t('catalog:nextUpDaysRange')}</InlineError>}
+    </section>}
     {segmentFields.some(name => values[name]) && <section className="mm-settings-card">
       {values.segmentStorage && <h3>{t(values.segmentStorage === 'account' ? 'catalog:accountSegments' : 'catalog:deviceSegments')}</h3>}
       {segmentFields.map(name => values[name] && <ChoiceMenu<string> key={name} label={t(`catalog:${name}` as const)} value={values[name]}
