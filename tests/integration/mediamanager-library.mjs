@@ -1335,8 +1335,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     });
     const originalSettings = await readConfiguration();
     const settings = await reopenedAdmin.loadAdminState();
-    assert.ok(!Object.hasOwn(settings.baselineSnapshot.configuration, 'PluginRepositories'));
-    assert.ok(!Object.hasOwn(settings.baselineSnapshot.storage, 'instances'));
+    assert.deepEqual(Object.keys(settings.baselineSnapshot), ['page', 'revision']);
+    assert.equal(settings.baselineSnapshot.page, 'overview');
+    assert.ok(!Object.hasOwn(settings.values, 'PluginRepositories'));
+    assert.ok(!Object.hasOwn(settings.values, 'instances'));
     const edited = await reopenedAdmin.saveAdminState({ ServerName: 'Validated library' }, settings.baselineSnapshot);
     assert.equal(edited.values.ServerName, 'Validated library');
     const storedSettings = await readConfiguration();
@@ -1344,8 +1346,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.deepEqual(storedSettings.PluginRepositories, originalSettings.PluginRepositories);
     const deliveryField = 'streamDelivery./media-alist';
     const deliveryRules = [...edited.values[deliveryField], { path: '/test-fixture', value: 'server' }];
-    const mountIndex = edited.baselineSnapshot.storage.mounts.findIndex(entry => entry.path === '/music-fixture');
-    assert.ok(mountIndex >= 0);
+    const mountField = edited.schema.sections.flatMap(section => section.fields)
+      .find(field => field.label === '/music-fixture' && field.id.startsWith('mountStatus.'));
+    assert.ok(mountField);
+    const mountIndex = mountField.id.slice('mountStatus.'.length);
     assert.match(edited.values['mountStatus.' + mountIndex], /Read only/);
     assert.deepEqual(await reopenedAdmin.performAdminAction('checkMount.' + mountIndex, {}, edited.baselineSnapshot),
       { outcome: 'completed', message: '/music-fixture · Directory reached.', refresh: false });
@@ -1382,8 +1386,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     await verifyDelivery(proxy);
     assert.deepEqual(restored.values[deliveryField], edited.values[deliveryField]);
     assert.deepEqual(runtime.storage.configuration(), beforeDelivery);
-    assert.deepEqual(await reopenedAdmin.performAdminAction('createBackup', { Database: false }),
+    assert.deepEqual(await reopenedAdmin.performAdminAction('createBackup', { Database: false }, restored.baselineSnapshot),
       { outcome: 'completed', message: 'Backup created.', messageCode: 'backup.created' });
+    await assert.rejects(reopenedAdmin.performAdminAction('createBackup', { Database: false }, restored.baselineSnapshot), /configuration-changed/);
     const afterBackup = await reopenedAdmin.loadAdminState();
     assert.match(afterBackup.values.archive, /^jellyfin-backup-.*\.zip$/);
     assert.ok(validateUiSchema(afterBackup.schema).valid);
@@ -1396,6 +1401,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal(staleRestore.outcome, 'blocked');
     assert.equal(staleRestore.messageCode, 'backup.conflict');
     assert.equal(staleRestore.refresh, true);
+    await assert.rejects(reopenedAdmin.performAdminAction('restoreBackup', { archive: afterBackup.values.archive },
+      afterBackup.baselineSnapshot), /configuration-changed/);
     await assert.rejects(readFile(join(runtime.backups.pending, 'request.json')), { code: 'ENOENT' });
     await writeFile(join(runtime.backups.directory, 'broken.zip'), 'truncated');
     const invalid = await reopenedAdmin.performAdminAction('restoreBackup', { archive: 'broken.zip' });

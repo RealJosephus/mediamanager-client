@@ -1716,10 +1716,16 @@ test('upstream restore submits only the selected filename after checking the lat
   }, address);
   const state = await admin.loadAdminState();
   assert.ok(validateUiSchema(state.schema).valid);
+  assert.deepEqual(Object.keys(state.baselineSnapshot), ['page', 'revision']);
+  assert.equal(state.baselineSnapshot.page, 'overview');
   assert.doesNotMatch(JSON.stringify(state), /private/);
   assert.match(String(state.values['manifest.0']), /Database, Subtitles/);
   const restore = () => admin.performAdminAction('restoreBackup', { archive }, state.baselineSnapshot);
   await assert.rejects(admin.performAdminAction('restoreBackup', { archive: 'other.zip' }, state.baselineSnapshot), /forbidden/);
+  await assert.rejects(admin.performAdminAction('restoreBackup', { archive, Database: true }, state.baselineSnapshot), /forbidden/);
+  await assert.rejects(admin.performAdminAction('restoreBackup', { archive: 'other.zip' }, {
+    ...state.baselineSnapshot, archives: [{ name: 'other.zip' }],
+  }), /forbidden/);
   latest = { ...entry, Options: { ...entry.Options, Metadata: true } };
   await assert.rejects(restore(), /configuration-changed/);
   latest = undefined;
@@ -1727,7 +1733,74 @@ test('upstream restore submits only the selected filename after checking the lat
   assert.equal(writes.length, 0);
   latest = entry;
   assert.equal((await restore()).refresh, false);
+  await assert.rejects(restore(), /configuration-changed/);
   assert.deepEqual(writes, [{ ArchiveFileName: archive }]);
+});
+
+test('overview grants bind backup contents and restore confirmation to the issuing connection', async () => {
+  const archive = 'verified.zip';
+  const manifest = { Path: '/private/' + archive, ServerVersion: '13.0.0', BackupEngineVersion: '1.0',
+    DateCreated: '2026-03-01T10:00:00Z', Options: { Database: true, Metadata: true, Subtitles: false, Trickplay: false } };
+  const writes: unknown[] = [];
+  const tag = '"internal-list-tag"';
+  const open = () => adminOperations(async (path, init) => {
+    if (path === 'System/Configuration') return Response.json({ ServerName: 'Home', Password: 'private' });
+    if (path === 'Backup') return Response.json([manifest], { headers: { ETag: tag } });
+    assert.equal(init?.method, 'POST');
+    writes.push({ path, value: JSON.parse(String(init?.body)), tag: new Headers(init?.headers).get('if-match') });
+    if (path === 'Backup/Restore') throw Object.assign(new Error('request'), { status: 422, reason: 'invalid_archive' });
+    return new Response(null, { status: 204 });
+  }, address, { backups: 'required' });
+  const a = open(), b = open();
+  const first = await a.loadAdminState();
+  assert.doesNotMatch(JSON.stringify(first), /internal-list-tag|private/);
+  const other = await b.loadAdminState();
+  await assert.rejects(a.performAdminAction('restoreBackup', { archive }, other.baselineSnapshot), /configuration-changed/);
+  await assert.rejects(a.performAdminAction('createBackup', { archive }, first.baselineSnapshot), /forbidden/);
+  await assert.rejects(a.performAdminAction('createBackup', { Metadata: 'false' }, first.baselineSnapshot), /invalid-setting/);
+  assert.deepEqual(writes, []);
+  const restore = () => a.performAdminAction('restoreBackup', { archive }, { ...first.baselineSnapshot, backupTag: '"untrusted"' });
+  const attempts = await Promise.allSettled([restore(), restore()]);
+  assert.equal(attempts.filter(result => result.status === 'fulfilled' && result.value.outcome === 'blocked'
+    && result.value.messageCode === 'backup.invalid_archive' && result.value.refresh).length, 1);
+  assert.equal(attempts.filter(result => result.status === 'rejected' && /configuration-changed/.test(result.reason.message)).length, 1);
+  await assert.rejects(restore(), /configuration-changed/);
+  assert.deepEqual(writes, [{ path: 'Backup/Restore', tag, value: { ArchiveFileName: archive } }]);
+  const create = () => b.performAdminAction('createBackup', { Database: true, Metadata: true }, other.baselineSnapshot);
+  assert.equal((await create()).outcome, 'completed');
+  await assert.rejects(create(), /configuration-changed/);
+  assert.deepEqual(writes[1], { path: 'Backup/Create', tag: null, value: manifest.Options });
+});
+
+test('reopening the overview revokes an in-flight Jellyfin manifest review and configuration save', async () => {
+  const archive = 'first.zip';
+  const manifest = { Path: archive, ServerVersion: '10.11.11', BackupEngineVersion: '1.0',
+    DateCreated: '2026-03-01T10:00:00Z', Options: { Database: true, Metadata: true, Subtitles: false, Trickplay: false } };
+  for (const restore of [true, false]) {
+    const reading = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    let pause = false;
+    const admin = adminOperations(async (path, init) => {
+      assert.notEqual(init?.method, 'POST');
+      if (pause && path === (restore ? 'Backup/Manifest?path=first.zip' : 'System/Configuration')) {
+        pause = false;
+        reading.resolve();
+        await finish.promise;
+      }
+      if (path === 'System/Configuration') return Response.json({ ServerName: 'Home' });
+      if (path === 'Backup') return Response.json([manifest]);
+      assert.equal(path, 'Backup/Manifest?path=first.zip');
+      return Response.json(manifest);
+    }, address);
+    const state = await admin.loadAdminState();
+    pause = true;
+    const pending = restore ? admin.performAdminAction('restoreBackup', { archive }, state.baselineSnapshot)
+      : admin.saveAdminState({ ServerName: 'Changed' }, state.baselineSnapshot);
+    await Promise.race([reading.promise, pending.then(() => assert.fail('Unexpected write'))]);
+    const next = await admin.loadAdminState();
+    finish.resolve();
+    await assert.rejects(pending, /configuration-changed/);
+    assert.notEqual(next.baselineSnapshot.revision, state.baselineSnapshot.revision);
+  }
 });
 
 test('overview checks a declared root and edits only its rules without requesting storage credentials', async () => {

@@ -94,8 +94,11 @@ export async function verifyStorageConnections(t, freshInstance, begin, connect,
     const ui = editor(session, secrets);
     return { ...ui, async checkMount(instanceId) {
       const overview = await ui.load();
-      const index = overview.baselineSnapshot.storage.mounts.findIndex(row => row.instanceId === instanceId);
-      assert.ok(index >= 0);
+      assert.deepEqual(Object.keys(overview.baselineSnapshot), ['page', 'revision']);
+      const status = Object.keys(overview.values).find(id => id.startsWith('mountStatus.') &&
+        overview.values[id].split(' · ')[0] === instanceId);
+      assert.ok(status, 'Missing status for the mounted instance');
+      const index = status.slice('mountStatus.'.length);
       const result = await session.performAdminAction('checkMount.' + index, {}, overview.baselineSnapshot);
       assert.equal(result.outcome, 'completed', result.message);
       assert.match(result.message, /Directory reached\./);

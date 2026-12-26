@@ -392,7 +392,7 @@ export function adminOperations(request, root, options = {}) {
   const slot = page => configurationPages.has(page) || page === 'trickplay' || page === 'repositories' || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
     : extension?.pages?.owns(page) ? 'extension'
     : defaults.owns(page) ? 'defaults'
-    : ['libraries', 'sessions', 'devices', 'keys', 'users', 'system'].includes(page) ? page : page.startsWith('library:') ? 'library'
+    : ['overview', 'libraries', 'sessions', 'devices', 'keys', 'users', 'system'].includes(page) ? page : page.startsWith('library:') ? 'library'
     : page.startsWith('task:') ? 'task'
     : metadata.owns(page) ? 'metadata'
     : page.startsWith('package:') ? 'catalog'
@@ -405,7 +405,7 @@ export function adminOperations(request, root, options = {}) {
     if (!key) return state;
     const grant = sessionId + '/' + ++revision;
     const form = { revision: grant, snapshot };
-    if (key === 'users' || key === 'account' || key === 'system' || key === 'devices' || key === 'keys' || key === 'task') {
+    if (['overview', 'users', 'account', 'system', 'devices', 'keys', 'task'].includes(key)) {
       /** @type {Map<string, Set<string>>} */
       const actions = new Map();
       for (const { fields } of state.schema.sections) {
@@ -736,8 +736,9 @@ export function adminOperations(request, root, options = {}) {
     /** @type {import('../plugin-sdk/src/index.ts').UiSchemaOption[]} */
     const pages = settingsPages(locale);
     if (extension?.pages) pages.push(extension.pages.link(tr));
-    return { schema: { version: 1, sections }, values, editableFields, pages,
-      baselineSnapshot: { configuration: selected, ...(extra && { storage: extra.baseline }), ...(backups && { archives: backups.archives, backupTag: backups.tag }) } };
+    return publish({ schema: { version: 1, sections }, values, editableFields, pages,
+      baselineSnapshot: { page: 'overview', configuration: selected, ...(extra && { storage: extra.baseline }),
+        ...(backups && { archives: backups.archives, backupTag: backups.tag }) } });
   }
 
   /** @param {string} page @param {Readonly<Record<string, unknown>>} baseline @param {Readonly<Record<string, unknown>>} changes @param {'form'} [presentation] */
@@ -889,27 +890,33 @@ export function adminOperations(request, root, options = {}) {
     },
     /** @param {Readonly<Record<string, unknown>>} changes @param {Readonly<Record<string, unknown>>} baseline */
     async saveAdminState(changes, baseline) {
-      if (typeof baseline.page === 'string') {
+      if (typeof baseline.page !== 'string') throw new Error('forbidden');
+      if (baseline.page !== 'overview') {
         const form = resolveForm(baseline);
         return publish(await savePage(baseline.page, form, changes, form.presentation === 'form' ? 'form' : undefined));
       }
+      const grant = { ...baseline };
+      const form = resolveForm(grant);
       const keys = Object.keys(changes);
       if (!keys.length) return loadAdminState();
       if (extension && keys.some(extension.accepts)) {
         if (!keys.every(extension.accepts)) throw new Error('forbidden');
-        await extension.save(changes, baseline.storage);
+        await extension.save(changes, form.storage);
       } else {
+        const proposal = { ...changes };
         const review = await options.reviewConfiguration?.('System/Configuration');
         const latest = settingsRecord(review ? review.document : await get('System/Configuration'));
-        const original = /** @type {Readonly<Record<string, unknown>>} */ (baseline.configuration);
+        const original = /** @type {Readonly<Record<string, unknown>>} */ (form.configuration);
         for (const key of keys) {
           const field = serverFields.find(field => field.id === key);
           if (!field || !Object.prototype.hasOwnProperty.call(original, key) || !Object.prototype.hasOwnProperty.call(latest, key)) throw new Error('forbidden');
           if (JSON.stringify(original[key]) !== JSON.stringify(latest[key])) throw new Error('configuration-changed');
-          const value = changes[key];
+          const value = proposal[key];
           if (field.kind === 'switch' ? typeof value !== 'boolean' : typeof value !== 'string' || !value.trim()) throw new Error('response');
           latest[key] = value;
         }
+        resolveForm(grant);
+        forms.delete('overview');
         if (review) await review.commit(latest);
         else await post('System/Configuration', latest);
       }
@@ -953,11 +960,18 @@ export function adminOperations(request, root, options = {}) {
         const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);
         return schedule.act(action, { ...values }, snapshot, consume);
       }
-      if (extension?.act && baseline?.storage && baseline.page === undefined) {
-        const result = await extension.act(action, baseline.storage, tr);
-        if (result) return result;
+      if (baseline?.page === 'overview') {
+        const grant = { ...baseline }, inputs = { ...values };
+        const { snapshot, consume } = reviewedAction(grant, action, inputs);
+        if (action === 'createBackup' || action === 'restoreBackup') return backup.act(action, inputs, snapshot, consume);
+        if (extension?.act && snapshot.storage) {
+          const result = await extension.act(action, snapshot.storage, tr);
+          resolveForm(grant);
+          if (result) return result;
+        }
       }
-      return backup.act(action, values, baseline);
+      if (baseline !== undefined) throw new Error('forbidden');
+      return backup.act(action, { ...values });
     },
   };
 }

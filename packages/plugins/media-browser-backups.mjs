@@ -87,25 +87,31 @@ export function backupAdmin(tr, request, { backups = 'optional' }) {
   }
 
   /** @param {string} id @param {Snapshot} values @param {Snapshot} [baseline]
+   * @param {() => void} [consume]
    * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
-  async function act(id, values, baseline) {
+  async function act(id, values, baseline, consume) {
     if (backups === 'none' || baseline && !Array.isArray(baseline.archives)) throw new Error('forbidden');
     const create = id === 'createBackup';
     try {
       let payload, headers;
-      if (create) payload = Object.fromEntries(contents.map(item => [item.id, values[item.id] === true]));
+      if (create) {
+        if (Object.entries(values).some(([key, value]) => typeof value !== 'boolean' || !contents.some(item => item.id === key)))
+          throw new Error('invalid-setting');
+        payload = Object.fromEntries(contents.map(item => [item.id, values[item.id] === true]));
+      }
       else if (id === 'restoreBackup' && typeof values.archive === 'string') {
         headers = await restoreHeaders(values.archive, baseline);
         payload = { ArchiveFileName: values.archive };
       }
       else throw new Error('forbidden');
+      consume?.();
       const response = await request(create ? 'Backup/Create' : 'Backup/Restore',
         { method: 'POST', headers, body: JSON.stringify(payload), timeoutMs: 15 * 60_000 });
       await response.body?.cancel();
     } catch (error) {
       const { status, reason } = /** @type {{ status?: number, reason?: string }} */ (error);
       if (!create && status === 404) throw new Error('configuration-changed');
-      if (status === 422) return { outcome: 'blocked', messageCode: 'backup.' + (reason || 'invalid_backup'),
+      if (status === 422) return { outcome: 'blocked', messageCode: 'backup.' + (reason || 'invalid_backup'), ...(consume && { refresh: true }),
         message: 'The server rejected the backup archive or its storage volume (HTTP 422).' };
       if (status === 409 || status === 412) return { outcome: 'blocked', messageCode: 'backup.conflict', refresh: true,
         message: 'The backup conflicts with another operation or a changed source file.' };

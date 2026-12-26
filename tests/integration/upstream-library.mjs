@@ -474,9 +474,12 @@ test('upstream source plays real media and persists per-account sessions', { tim
     if (kind === 'jellyfin') {
       if (index.schema.sections.some(section => section.id === 'create')) {
         await child.test('create a backup and compare the selected archive with its native manifest', async () => {
-          const result = await account.performAdminAction('createBackup',
-            { Database: true, Metadata: false, Subtitles: false, Trickplay: false }, index.baselineSnapshot);
+          const reviewed = await account.loadAdminState();
+          const create = () => account.performAdminAction('createBackup',
+            { Database: true, Metadata: false, Subtitles: false, Trickplay: false }, reviewed.baselineSnapshot);
+          const result = await create();
           assert.equal(result.outcome, 'completed');
+          await assert.rejects(create(), /configuration-changed/);
           const state = await account.loadAdminState();
           assert.ok(validateUiSchema(state.schema).valid);
           const name = state.values.archive;
@@ -487,8 +490,12 @@ test('upstream source plays real media and persists per-account sessions', { tim
           assert.ok(state.values['manifest.0'].includes('Server ' + manifest.ServerVersion));
           assert.ok(state.values['manifest.0'].includes('Backup engine ' + manifest.BackupEngineVersion));
           assert.ok(state.values['manifest.0'].includes('Database'));
-          assert.deepEqual(state.baselineSnapshot.archives[0], { name, created: manifest.DateCreated,
-            server: manifest.ServerVersion, engine: manifest.BackupEngineVersion, includes: ['Database'] });
+          assert.deepEqual(Object.keys(state.baselineSnapshot), ['page', 'revision']);
+          assert.equal(state.baselineSnapshot.page, 'overview');
+          const choices = state.schema.sections.find(section => section.id === 'restore').fields.find(field => field.id === 'archive');
+          assert.deepEqual(choices.options[0], { value: name, label: name });
+          assert.ok(Number.isFinite(Date.parse(manifest.DateCreated)));
+          assert.equal(state.values['manifest.0'].split('\n').at(-1), 'Database');
         });
       } else assert.match(version, /^10\.(9|10)\./);
       const installed = await account.loadAdminState('installed');
