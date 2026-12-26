@@ -28,7 +28,7 @@ test('shared administrator translations preserve placeholders, user data and ser
     const code = await readFile(new URL('../../packages/plugins/media-browser-' + module + '.mjs', import.meta.url), 'utf8');
     for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(accessLabels[match[1]!] ?? dictionary[match[1]!], match[1]);
   }
-  for (const module of ['accounts', 'admin', 'backups', 'clients', 'keys', 'libraries', 'library-options', 'library-providers',
+  for (const module of ['accounts', 'profile', 'admin', 'backups', 'clients', 'keys', 'libraries', 'library-options', 'library-providers',
     'lineups', 'live', 'logs', 'mappings', 'network', 'packages', 'policy', 'provider-defaults', 'schedules', 'server-lists', 'system', 'user-choice']) {
     const code = await readFile(new URL('../../packages/plugins/media-browser-' + module + '.mjs', import.meta.url), 'utf8');
     for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(dictionary[match[1]!], module + ' ' + match[1]);

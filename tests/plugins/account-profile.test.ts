@@ -110,3 +110,63 @@ for (const conditional of [true, false]) test('personal images guard both sides 
   assert.equal(await image(latest.baselineSnapshot, 'previewProfileImage'), uploadProfileImage);
   assert.equal(writes.length, 2);
 });
+
+for (const conditional of [true, false]) test('personal history actions are bound to the reviewed owner and ' +
+  (conditional ? 'a fresh account precondition' : 'the available server version'), async () => {
+  let user = original, tracks = true, search = !conditional, failure = 0;
+  const writes: string[] = [];
+  const request: Parameters<typeof accountProfile>[0] = async (target, init) => {
+    if (target === path) return Response.json(user, { headers: { ETag: '"current-owner"' } });
+    assert.equal(init?.method, 'POST');
+    assert.equal(init.body, undefined);
+    assert.equal(new Headers(init.headers).get('If-Match'), conditional ? '"current-owner"' : null);
+    writes.push(target);
+    if (failure) throw Object.assign(new Error('lost-reply'), { status: failure });
+    return new Response(null, { status: 204 });
+  };
+  const profile = accountProfile(request, id, server, {
+    async history() { return { tracks, search }; },
+    ...conditional && { reviewConfiguration: configurationEditor(request) },
+  })!;
+  const load = profile.loadAccountState!, act = profile.performAccountAction!;
+  const audio = 'clearAudioSelections', subtitles = 'clearSubtitleSelections', recent = 'clearRecentSearches';
+  const page = await load();
+  assert.ok(validateUiSchema(page.schema).valid);
+  const buttons = page.schema.sections.find(section => section.id === 'history')!.fields;
+  assert.deepEqual(buttons.map(field => field.id), conditional ? [audio, subtitles] : [audio, subtitles, recent]);
+  for (const field of buttons) {
+    assert.equal(field.kind, 'danger-action');
+    assert.match(field.confirmMessage ?? '', /Alex/);
+  }
+  const stamp = page.baselineSnapshot;
+  for (const inputs of [{ userId: '2'.repeat(32) }, { type: 'video' }, { currentPassword: 'before' }]) {
+    await assert.rejects(act(audio, inputs, stamp), /forbidden/);
+  }
+  if (conditional) await assert.rejects(act(recent, {}, stamp), /forbidden/);
+  tracks = false;
+  await assert.rejects(act(subtitles, {}, stamp), /configuration-changed/);
+  tracks = true;
+  for (const change of [{ Id: '2'.repeat(32) }, { ServerId: 'different' }, { Name: 'Alex 2' },
+    { Policy: { ...original.Policy, EnableUserPreferenceAccess: false } }]) {
+    user = { ...original, ...change };
+    await assert.rejects(act(audio, {}, stamp), /forbidden|configuration-changed/);
+  }
+  user = original;
+  assert.deepEqual(writes, []);
+  const first = act(audio, {}, stamp);
+  await assert.rejects(act(subtitles, {}, stamp), /forbidden|configuration-changed/);
+  assert.equal((await first).outcome, 'completed');
+  await assert.rejects(act(audio, {}, stamp), /configuration-changed/);
+  const next = await load();
+  failure = conditional ? 412 : 503;
+  await assert.rejects(act(subtitles, {}, next.baselineSnapshot), conditional ? /configuration-changed/ : /lost-reply/);
+  await assert.rejects(act(subtitles, {}, next.baselineSnapshot), /configuration-changed/);
+  failure = 0;
+  if (search) await act(recent, {}, (await load()).baselineSnapshot);
+  assert.deepEqual(writes, [path + '/TrackSelections/audio/Delete', path + '/TrackSelections/subtitles/Delete',
+    ...search ? [path + '/RecentlySearched/Delete'] : []]);
+  tracks = search = false;
+  const unavailable = await load();
+  assert.ok(!unavailable.schema.sections.some(section => section.id === 'history'));
+  await assert.rejects(act(audio, {}, unavailable.baselineSnapshot), /forbidden/);
+});

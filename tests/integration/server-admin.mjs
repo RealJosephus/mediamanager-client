@@ -596,7 +596,7 @@ export async function verifyEmbyEncoding(owner, read, restore, folder) {
   }
 }
 
-export async function verifyAccountOperations(session, address, connect, kind) {
+export async function verifyAccountOperations(session, address, connect, kind, version) {
   const initialPassword = kind !== 'emby';
   const name = 'Test reader ' + randomUUID().slice(0, 8);
   const renamed = name + ' renamed';
@@ -809,6 +809,27 @@ export async function verifyAccountOperations(session, address, connect, kind) {
     const preview = await personal.readAccountImage(picture.baselineSnapshot, 'previewProfileImage');
     await assertArtwork(await fetch(preview), 'red');
     await change(picture, 'deleteProfileImage', {});
+    const history = (await profile()).schema.sections.find(section => section.id === 'history');
+    const actions = kind === 'jellyfin' ? [] : ['clearAudioSelections', 'clearSubtitleSelections'];
+    const [major, minor, patch, build] = (version ?? '').split('.').map(Number);
+    const recent = kind === 'emby' && (major > 4 || major === 4 && (minor > 10 || minor === 10 && (patch > 0 || build >= 5)));
+    if (recent) actions.push('clearRecentSearches');
+    assert.deepEqual(history?.fields.map(field => field.id) ?? [], actions);
+    for (const action of actions) {
+      if (action !== 'clearRecentSearches') {
+        await change(await profile(), action, {});
+        continue;
+      }
+      const { revision, search } = await personal.presentation({ television: false });
+      assert.equal(search.empty, 'recent');
+      const [movie] = (await personal.browseMovies('', 0)).entries;
+      const query = text => personal.searchCatalog(revision, { text, offset: 0, limit: 20 });
+      assert.ok((await query(movie.title)).entries.some(row => row.id === movie.id));
+      await personal.recordSearch(revision, [movie.id], true);
+      assert.ok((await query('')).entries.some(row => row.id === movie.id));
+      await change(await profile(), action, {});
+      assert.deepEqual((await query('')).entries, []);
+    }
     const cleared = await profile();
     assert.deepEqual(pictureFields(cleared).map(field => field.id), ['uploadProfileImage']);
     await change(cleared, 'changePassword', { currentPassword: replacement, newPassword: next, repeatPassword: next });

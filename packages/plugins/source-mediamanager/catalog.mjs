@@ -653,7 +653,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
     personal: accountProfile(request, login.User.Id, typeof login.ServerId === 'string' ? login.ServerId : '',
-      { reviewConfiguration: configurationEditor(request) }),
+      { reviewConfiguration: configurationEditor(request), history: async () => ({ tracks: true, search: false }) }),
     admin: policy?.IsAdministrator === true
       ? adminOperations(request, root, { ...adminCapabilities(request), currentUser: login.User.Id, deviceId, metadataFormat: 'item' })
       : selfPolicy || policy?.EnableSubtitleManagement === true ? sidecarOperations(request, root, login.User.Id, selfPolicy) : undefined,

@@ -757,7 +757,14 @@ export async function connectEmby({ address, username, password, deviceId, versi
     serverId,
     userId,
     bookReader,
-    personal: accountProfile(authorized, userId, serverId, { postDeletes: true }),
+    personal: accountProfile(authorized, userId, serverId, {
+      postDeletes: true,
+      async history() {
+        const info = await (await authorized('System/Info/Public', { cache: 'no-store' })).json();
+        if (info.Id !== serverId) throw new Error('unauthorized');
+        return { tracks: atLeast(info.Version, '4.7.0.33'), search: atLeast(info.Version, '4.10.0.5') };
+      },
+    }),
     admin,
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
     /** @param {string} itemId @param {boolean} favorite */

@@ -651,14 +651,15 @@ for (const engine of [chromium, firefox, webkit]) {
     t => editAdminSchema(t, engine));
 }
 
-test('a restored viewer changes their own password without opening server administration', async t => {
+test('a restored viewer changes their own password and clears track choices without opening server administration', async t => {
   const player = await listen(t, await createPlayerServer());
   const user = '3'.repeat(32), id = '7'.repeat(32), token = 'viewer-session', writes = [];
   const owner = { Id: user, ServerId: id, Name: 'Alex', HasConfiguredPassword: true, HasPassword: true,
     Policy: { IsAdministrator: false, EnableUserPreferenceAccess: true }, Configuration: {} };
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
-    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, if-match');
+    res.setHeader('Access-Control-Expose-Headers', 'ETag');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
@@ -666,7 +667,16 @@ test('a restored viewer changes their own password without opening server admini
     if (path === '/System/Info/Public') return json(200, { ProductName: 'MediaManager', Id: id, ServerName: 'Personal' });
     if (path === '/Users/AuthenticateByName') return json(200, { User: owner, AccessToken: token, ServerId: id });
     if (!req.headers.authorization?.includes('Token="' + token + '"')) return json(401, {});
-    if (path === '/Users/' + user && req.method === 'GET') return json(200, owner);
+    if (path === '/Users/' + user && req.method === 'GET') {
+      res.setHeader('ETag', '"profile"');
+      return json(200, owner);
+    }
+    if (req.method === 'POST' && path.startsWith('/Users/' + user + '/TrackSelections/')) {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      writes.push([path, req.headers['if-match'], Buffer.concat(chunks).length]);
+      return res.writeHead(204).end();
+    }
     if (path === '/Users/' + user + '/Items' || path === '/UserViews') return json(200, { Items: [], TotalRecordCount: 0 });
     if (path === '/Users/' + user + '/Password' && req.method === 'POST') {
       const chunks = [];
@@ -716,6 +726,23 @@ test('a restored viewer changes their own password without opening server admini
   await passwords.nth(2).waitFor();
   assert.deepEqual(writes, [{ CurrentPw: 'login-password', NewPw: 'replacement-password' }]);
   assert.deepEqual(await passwords.evaluateAll(rows => rows.map(row => row.value)), ['', '', '']);
+  await menu.getByRole('button', { name: 'Account history' }).click();
+  assert.equal(await fields.getByRole('button', { name: 'Clear recent searches' }).count(), 0);
+  for (const [label, type, message] of [
+    ['Clear audio track choices', 'audio', 'Saved audio choices cleared.'],
+    ['Clear subtitle choices', 'subtitles', 'Saved subtitle choices cleared.'],
+  ]) {
+    const before = writes.length;
+    const clear = fields.getByRole('button', { name: label });
+    await clear.click();
+    assert.match(await dialog.textContent(), /Alex/);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    assert.equal(writes.length, before);
+    await clear.click();
+    await dialog.getByRole('button', { name: label }).click();
+    await page.getByText(message, { exact: true }).waitFor();
+    assert.deepEqual(writes.slice(before), [['/Users/' + user + '/TrackSelections/' + type + '/Delete', '"profile"', 0]]);
+  }
   await button('Back to library').click();
   await button('My account').waitFor();
 });
