@@ -827,7 +827,7 @@ async function editAdminSchema(t, engine) {
     { type: 'http', label: 'HTTP', scope: ['allowedPrivateHosts'], required: [], defaults: { allowedPrivateHosts: [] }, permissions: [],
       fields: [{ id: 'allowedPrivateHosts', kind: 'json', shape: 'array', editor: 'http-hosts', label: 'Allowed private hosts' }] }],
   };
-  const browsed = [], validated = [];
+  const browsed = [], validated = [], libraryRefreshes = [];
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, if-match');
@@ -856,6 +856,16 @@ async function editAdminSchema(t, engine) {
       case '/Library/VirtualFolders':
         res.setHeader('ETag', '"cinema"');
         return json(200, [library]);
+      case '/Items/' + library.ItemId + '/MetadataEditor':
+        assert.equal(req.method, 'GET');
+        res.setHeader('ETag', '"cinema-metadata"');
+        return json(200, { Item: { Id: library.ItemId, Name: library.Name, Type: 'CollectionFolder' } });
+      case '/Items/' + library.ItemId + '/Refresh':
+        assert.equal(req.method, 'POST');
+        assert.equal(req.headers['if-match'], '"cinema-metadata"');
+        assert.equal(body, undefined);
+        libraryRefreshes.push(Object.fromEntries(url.searchParams));
+        return res.writeHead(204).end();
       case '/Libraries/AvailableOptions':
         assert.equal(url.searchParams.get('LibraryContentType'), 'movies');
         return json(200, { TypeOptions: [{ Type: 'Movie', MetadataFetchers: [{ Name: 'Atlas' }, { Name: 'Local' }],
@@ -993,6 +1003,28 @@ async function editAdminSchema(t, engine) {
   assert.deepEqual(movie.MetadataFetcherOrder, ['Local', 'Atlas']);
   assert.deepEqual(movie.MetadataFetchers, ['Local', 'Atlas']);
   assert.deepEqual(movie.ImageOptions, [{ Type: 'Backdrop', Limit: 5, MinWidth: 1920 }]);
+  await button('Back to Cinema').click();
+  await navigation.getByRole('button', { name: 'Refresh metadata', exact: true }).click();
+  await page.getByText('/media', { exact: true }).waitFor();
+  const defaultScan = button('Refresh mode Scan for new and changed files');
+  await defaultScan.waitFor();
+  const replace = page.getByRole('switch', { name: 'Replace existing images' });
+  assert.equal(await replace.count(), 0);
+  const review = page.getByRole('alertdialog');
+  await button('Queue refresh').click();
+  await review.getByText(/Refresh Cinema\?/).waitFor();
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  assert.deepEqual(libraryRefreshes, []);
+  await defaultScan.click();
+  await option('Replace all metadata').click();
+  await replace.click();
+  await page.getByRole('switch', { name: 'Rebuild timeline previews' }).click();
+  await button('Queue refresh').click();
+  await review.getByRole('button', { name: 'Queue refresh' }).click();
+  await page.getByText('Library scan requested.', { exact: true }).waitFor();
+  assert.deepEqual(libraryRefreshes, [{ Recursive: 'true', MetadataRefreshMode: 'FullRefresh', ImageRefreshMode: 'FullRefresh',
+    ReplaceAllMetadata: 'true', ReplaceAllImages: 'true', RegenerateTrickplay: 'true' }]);
+  await defaultScan.waitFor();
   await button('Back to Cinema').click();
   await button('Back to Media libraries').click();
   await button('Back to server administration').click();

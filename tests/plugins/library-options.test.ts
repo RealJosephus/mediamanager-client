@@ -83,6 +83,10 @@ for (const kind of ['MediaManager', 'Jellyfin', 'Emby']) {
       const view = await admin.loadAdminState(scan);
       assert.ok(validateUiSchema(view.schema).valid);
       assert.equal(view.values.refreshMode, 'scan');
+      const section = view.schema.sections.find(group => group.fields.some(field => field.id === 'queueRefresh'));
+      assert.equal(section?.title, folder.Name);
+      assert.equal(section?.fields[0]?.id, 'locations');
+      assert.deepEqual(view.values.locations, folder.Locations.join('\n'));
       assert.deepEqual(Object.keys(view.baselineSnapshot).sort(), ['page', 'revision']);
       assert.ok(!JSON.stringify(view).includes('PathInfos'));
       return view.baselineSnapshot;

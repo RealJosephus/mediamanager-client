@@ -135,10 +135,10 @@ export function libraryAdmin(tr, request, fields, postDeletes, validateDirectory
     const locations = paths(folder);
     /** @type {State} */
     const state = {
-      schema: { version: 1, sections: [
-        { id: 'target', title: folder.Name, fields: [{ id: 'locations', label: tr('Media folders'), kind: 'status-card' }] },
-        refresh.section,
-      ] },
+      schema: { version: 1, sections: [{ ...refresh.section, title: folder.Name, fields: [
+        { id: 'locations', label: tr('Media folders'), kind: 'status-card' },
+        ...refresh.section.fields,
+      ] }] },
       values: { locations: locations.join('\n'), ...refresh.values }, actionDraftKeys: refresh.actionDraftKeys,
       baselineSnapshot: { page, id, target: identity(folder), locations, profile,
         record: folder.LibraryOptions, tag: checked?.revisionTag },
