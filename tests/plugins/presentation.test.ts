@@ -650,6 +650,50 @@ test('server sections keep stable paging seeds, omit unknown queries and edit on
   assert.deepEqual(calls.find(req => req.path.endsWith('/Move'))?.body, { Ids: ['0'], NewIndex: 3 });
 });
 
+test('editing one dynamic home property preserves provider-owned metadata and exact representations', async () => {
+  const saved = { Id: '42', Name: 'My picks', SectionType: 'items', DisplayMode: 'desktop', ViewType: 'banner',
+    ImageType: 'Backdrop', ScrollDirection: 'Horizontal', SortBy: 'Random', ItemTypes: ['Audio', 'Movie'],
+    CustomName: 'My picks', Query: { TagIds: ['18'], IsFavorite: false, FutureFlag: 'opaque' },
+    Monitor: ['markplayed'], ExcludedFolders: [a, 'unlisted'], CardSizeOffset: -1 };
+  const primary = { Id: '1', Name: 'My media', SectionType: 'userviews', CardSizeOffset: -1 };
+  const { session, calls } = await fixture(emby, { version: '4.10.1.0', sections: [saved, primary] });
+  const model = await session.presentation!({ television: false });
+  const edit = await session.homeEditor!(model.revision);
+  const first = edit.blocks[0]!;
+  const writes = () => calls.filter(row => row.method === 'POST' && row.path.endsWith('/HomeSections'));
+  const renamed = await session.editHome!(model.revision, { action: 'save', block: { ...first, title: 'Weekend' } });
+  assert.deepEqual(writes()[0]?.body, { ...saved, CustomName: 'Weekend' });
+  const reopened = await session.homeEditor!(renamed.revision);
+  assert.equal(reopened.blocks[1]?.title, undefined);
+  await assert.rejects(session.editHome!(reopened.revision, { action: 'save',
+    block: { ...reopened.blocks[1]!, excludedLibraries: ['unlisted'] } }), /forbidden/);
+  const changed = await session.editHome!(reopened.revision, { action: 'save',
+    block: { ...reopened.blocks[1]!, direction: 'vertical' } });
+  assert.deepEqual(writes()[1]?.body, { ...primary, ScrollDirection: 'Vertical' });
+  const last = await session.homeEditor!(changed.revision);
+  await session.editHome!(changed.revision, { action: 'save', block: { ...last.blocks[0]!, excludedLibraries: [b] } });
+  assert.deepEqual(writes()[2]?.body, { ...saved, ExcludedFolders: [b, 'unlisted'] });
+});
+
+test('server latest sections page past a full first page even when the reported total is the page length', async () => {
+  const { session, calls } = await fixture(emby, { version: '4.10.1.0', config: { LatestItemsExcludes: [] },
+    sections: [{ Id: 'latestmedia_10', SectionType: 'latestmedia', ParentId: a }], pager(path, query) {
+      assert.match(path, /Sections\/latestmedia_10\/Items$/);
+      const start = Number(query.get('StartIndex')), count = start === 0 ? 12 : 1;
+      return Response.json({ Items: Array.from({ length: count }, (_, i) =>
+        ({ Name: 'Film ' + (start + i), Id: String(start + i + 100), Type: 'Movie' })), TotalRecordCount: count });
+    } });
+  const model = await session.presentation!({ television: false }), row = model.home.sections[0]!;
+  const first = await session.fetchPage!(model.revision, row.id, 0);
+  assert.equal(first.next, 12);
+  assert.equal(first.total, undefined);
+  const final = await session.fetchPage!(model.revision, row.id, first.next);
+  assert.equal(final.entries[0]!.title, 'Film 12');
+  assert.equal(final.next, null);
+  const pages = calls.filter(r => r.path.includes('/Sections/'));
+  assert.equal(pages[0]?.query.get('RandomSeed'), pages[1]?.query.get('RandomSeed'));
+});
+
 test('late row responses cannot cross a layout revision even when the row ID is reused', async () => {
   const delayed = Promise.withResolvers<Response>();
   const { session } = await fixture(mediaManager, { pager: () => delayed.promise });

@@ -25,24 +25,21 @@ const types = {
 const base = ['smalllibrarytiles', 'resume', 'resumeaudio', 'resumebook', 'livetv', 'nextup', 'latestmedia', 'none', 'none', 'none'];
 const legacy = ['smalllibrarytiles', 'resume', 'resumeaudio', 'livetv', 'none', 'latestmedia', 'none'];
 const fixed = ['smalllibrarytiles', 'librarybuttons', 'activerecordings', 'resume', 'resumeaudio', 'latestmedia', 'nextup', 'livetv', 'resumebook', 'none'];
-const dynamic = ['userviews', 'resume', 'resumeaudio', 'latestmediablock', 'collections', 'playlists', 'boxset', 'playlist', 'items',
-  'latestmoviereleases', 'latestepisodereleases', 'onnow', 'activerecordings'];
-
-/** @param {boolean} variant @param {boolean} server @returns {Choice[]} */
-export function homeChoices(variant, server) {
-  const values = server ? dynamic : fixed.filter(value => !variant || value !== 'resumebook');
-  return [...server ? [] : [/** @type {const} */ ('default')], ...values.map(value => /** @type {Choice} */ (types[value]))];
+/** @param {boolean} variant @returns {Choice[]} */
+export function homeChoices(variant) {
+  const values = fixed.filter(value => !variant || value !== 'resumebook');
+  return ['default', ...values.map(value => /** @type {Choice} */ (types[value]))];
 }
 
-/** @param {Block['value']} choice @param {boolean} server */
-export function storedType(choice, server) {
-  const result = (server ? dynamic : fixed).find(id => types[id] === choice);
+/** @param {Block['value']} choice */
+export function storedType(choice) {
+  const result = fixed.find(id => types[id] === choice);
   if (!result) throw new Error('unsupported');
   return result;
 }
 
 /** @param {unknown} name @returns {Block['value']} */
-function kindOf(name) {
+export function kindOf(name) {
   if (typeof name !== 'string' || !Object.hasOwn(types, name.toLowerCase())) return 'unknown';
   return types[name.toLowerCase()] ?? 'unknown';
 }
@@ -64,7 +61,7 @@ export function fixedBlocks(prefs, variant) {
 }
 
 /** @param {Row} row @param {Kind} kind @param {View | undefined} library @returns {Section['viewType']} */
-function viewType(row, kind, library) {
+export function viewType(row, kind, library) {
   const mode = String(row.ViewType || '').toLowerCase();
   if (mode === 'premiereinfo') return 'notice';
   if (mode === 'text' || mode === 'content' || mode === 'spotlight' || mode === 'buttons' || mode === 'list') return mode;
@@ -82,19 +79,6 @@ export function sectionStyle(row) {
   const imagePreference = row.ImageType === 'Primary' ? 'primary' : row.ImageType === 'Thumb' ? 'thumb' : 'auto';
   const direction = row.ScrollDirection === 'Vertical' ? 'vertical' : row.ScrollDirection === 'Horizontal' ? 'horizontal' : 'auto';
   return /** @type {const} */ ({ imagePreference, direction });
-}
-
-/** @param {Row} row @param {Row[]} sources @returns {Block} */
-export function serverBlock(row, sources) {
-  const value = kindOf(row.SectionType);
-  const known = value !== 'unknown' && value !== 'default' && value !== 'none' && value !== 'library-buttons';
-  return {
-    id: checkedId(row.Id), value, title: typeof row.CustomName === 'string' ? row.CustomName : row.Name,
-    viewType: viewType(row, known ? value : 'information', undefined), ...sectionStyle(row),
-    display: row.DisplayMode === 'tv' ? 'television' : row.DisplayMode === 'mobile,desktop' ? 'standard' : 'always',
-    excludedLibraries: sources.filter(item => included(item, row.ExcludedFolders)).map(item => item.Id),
-    parentId: row.ParentId, includeNextUp: row.IncludeNextUpInResume !== false,
-  };
 }
 
 /** Include identifiers of libraries absent from the navigation response. An
@@ -270,6 +254,11 @@ export async function fetchSection({ plan, sectionId, offset, order, descending 
   if (server && kind !== 'episode-releases') {
     query.set('RandomSeed', String(seed));
     const page = await get(user + '/Sections/' + encodeURIComponent(section.originId) + '/Items?' + query);
+    // Latest sections report the current page size as their total. A full
+    // first page must still offer the next cursor.
+    if (kind === 'latest' && Array.isArray(page.Items) && page.Items.length === page.TotalRecordCount) {
+      return recommendations({ ...page, TotalRecordCount: undefined });
+    }
     if (kind !== 'libraries') return recommendations(page);
     return cardPage(page, offset, size, row => {
       const view = views.find(view => view.id === row.Id);

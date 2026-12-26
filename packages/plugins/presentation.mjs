@@ -1,6 +1,6 @@
 // @ts-check
 import { checkedId, included, key, libraryView, mediaCard, record, validId } from './presentation-cards.mjs';
-import { fetchSection, fixedBlocks, homeChoices, homePlan, serverBlock, storedType } from './home-layout.mjs';
+import { fetchSection, fixedBlocks, homeChoices, homePlan } from './home-layout.mjs';
 import { actionChanges, readActions, saveActions } from './segment-preferences.mjs';
 import { changes, completeSlots, readSettings } from './presentation-settings.mjs';
 import { trackLanguages } from './media-browser-locales.mjs';
@@ -16,6 +16,9 @@ import { itemEditor } from './metadata-page.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryView} View */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceHomeBlock} Block */
 /** @typedef {Record<string, any>} Row */
+/** @typedef {{ choices: readonly import('../plugin-sdk/src/index.ts').SourceHomeChoice[];
+ * block(row: Row, sources: Row[]): Block;
+ * write(block: Block, prior: Row | undefined, sources: Row[], views: View[]): Row }} SectionEditor */
 
 /** @param {unknown} version @param {string} minimum */
 export function atLeast(version, minimum) {
@@ -41,13 +44,14 @@ function list(input) {
  *   deviceStorage?: import('../plugin-sdk/src/index.ts').ScopedStorage; selfPolicy?: boolean;
  *   collectionWrites?: import('./playlists.mjs').CollectionWrites;
  *   reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration;
+ *   sectionEditor?: SectionEditor;
  *   playlistRules?: import('./playlists.mjs').PlaylistRules;
  *   chapters?(entries: unknown, duration: number): import('../plugin-sdk/src/index.ts').SourceChapter[];
  *   onModel?(model: Presentation, config: Row, policy: Row, locale?: string): void; userId: string; variant: boolean; native: boolean; providerIds(raw: Row | undefined): Card['providerIds']}} input
  * @returns {Omit<Contract, 'hideFromResume'> & Partial<Pick<Contract, 'hideFromResume'>>}
  */
 export function presentationMethods({ request, userId, root, variant, native, providerIds, chapters, onModel, deviceStorage,
-  collectionWrites, playlistRules, selfPolicy, reviewConfiguration }) {
+  collectionWrites, playlistRules, selfPolicy, reviewConfiguration, sectionEditor }) {
   const accountPath = 'Users/' + encodeURIComponent(checkedId(userId));
   const homePath = accountPath + '/HomeSections';
   const displayPath = 'DisplayPreferences/usersettings?' + new URLSearchParams({ UserId: userId, Client: 'emby' });
@@ -108,7 +112,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     ]);
     if (epoch !== generation) throw new Error('configuration-changed');
     const dictionary = variant && atLeast(version, '4.9.0.23');
-    const server = variant && atLeast(version, '4.10.0.4');
+    const server = !!sectionEditor && atLeast(version, '4.10.0.4');
     const supportsNextUpOptions = native || !variant && atLeast(version, '10.9');
     const modernFilters = native || !variant && atLeast(version, '10.12');
     const rules = playlistRules?.(version);
@@ -230,13 +234,13 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const views = mapViews(sources, state.config, state.prefs, true, state.policy.IsAdministrator === true);
     const fixed = fixedBlocks(state.prefs, variant);
     const unsafe = raw.some(row => !validId(row.Id)) || new Set(raw.map(row => row.Id)).size !== raw.length;
-    const blocks = state.server ? raw.map((row, i) => serverBlock(validId(row.Id) ? row : { ...row, Id: 'invalid-' + i }, sources))
+    const blocks = state.server && sectionEditor ? raw.map((row, i) => sectionEditor.block(validId(row.Id) ? row : { ...row, Id: 'invalid-' + i }, sources))
       : fixed.rows.map(({ id, value, defaultValue }) => ({ id, value, defaultValue, implicitDefault: true }));
     const readOnly = state.server ? unsafe : fixed.unsafe;
     check(revision);
     const languages = trackLanguages(cultures, variant);
     editor = { revision, sources, views, groups, blocks: raw, readOnly, languages: languages.labels };
-    return { revision, views, blocks, readOnly, resetsWhenEmpty: state.server, choices: homeChoices(variant, state.server),
+    return { revision, views, blocks, readOnly, resetsWhenEmpty: state.server, choices: state.server && sectionEditor ? sectionEditor.choices : homeChoices(variant),
       trackLanguages: { audioLanguage: languages.choices(state.settings.audioLanguage),
         subtitleLanguage: languages.choices(state.settings.subtitleLanguage) },
       groupingOptions: groups?.map(row => ({ id: row.Id, name: row.Name, grouped: included(row, state.config.GroupedFolders) })) };
@@ -277,24 +281,8 @@ export function presentationMethods({ request, userId, root, variant, native, pr
         await post(homePath + '/Move', { Ids: [id], NewIndex: change.index > index ? change.index + 1 : change.index });
       } else if (change.action === 'delete') await post(homePath + '/Delete', { Ids: [id] });
       else {
-        const block = change.block, prior = raw[index] ?? {};
-        if (block.value === 'unknown' || !homeChoices(true, true).includes(block.value)) throw new Error('unsupported');
-        const excluded = block.excludedLibraries?.map(value => {
-          const view = current.views.find(item => item.id === value);
-          if (!view) throw new Error('forbidden');
-          return view.id;
-        });
-        const retained = Array.isArray(prior.ExcludedFolders) ? prior.ExcludedFolders.filter((/** @type {string} */ value) =>
-          !current.sources.some(item => included(item, [value]))) : [];
-        const mode = block.viewType === 'spotlight' || block.viewType === 'list' || block.viewType === 'buttons' ? block.viewType : 'cards';
-        await post(homePath, { ...prior, Id: id || null, SectionType: storedType(block.value, true),
-          CustomName: block.title ?? null, ViewType: mode,
-          ImageType: block.imagePreference === 'primary' ? 'Primary' : block.imagePreference === 'thumb' ? 'Thumb' : null,
-          ScrollDirection: block.direction === 'vertical' ? 'Vertical' : block.direction === 'horizontal' ? 'Horizontal' : null,
-          DisplayMode: block.display === 'television' ? 'tv' : block.display === 'standard' ? 'mobile,desktop' : null,
-          IncludeNextUpInResume: block.includeNextUp ?? prior.IncludeNextUpInResume ?? true,
-          ParentId: block.parentId ? checkedId(block.parentId) : null,
-          ExcludedFolders: excluded ? [...excluded, ...retained] : prior.ExcludedFolders ?? [] });
+        if (!sectionEditor || change.action !== 'save') throw new Error('unsupported');
+        await post(homePath, sectionEditor.write(change.block, raw[index], current.sources, current.views));
       }
     }
     check(revision);

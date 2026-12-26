@@ -119,7 +119,7 @@ export function changes({ variant, config, settings, patch, sources, views }) {
 export function completeSlots(prefs, variant, values) {
   const { rows, unsafe } = fixedBlocks(prefs, variant);
   if (unsafe || (values && values.length !== rows.length)) throw new Error('configuration-changed');
-  const choices = homeChoices(variant, false);
+  const choices = homeChoices(variant);
   return Object.fromEntries(rows.map((row, i) => {
     const next = values?.[i];
     let stored = row.stored;
@@ -128,7 +128,7 @@ export function completeSlots(prefs, variant, values) {
       if (next === 'default' || next === row.defaultValue) stored = '';
       else if (next !== row.value) {
         if (next === 'unknown' || !choices.includes(next)) throw new Error('request');
-        stored = storedType(next, false);
+        stored = storedType(next);
       }
     }
     return ['homesection' + i, stored];

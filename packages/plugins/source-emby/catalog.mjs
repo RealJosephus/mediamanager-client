@@ -16,6 +16,7 @@ import { instantMix as readInstantMix, musicGenres, musicTrack } from '../librar
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, authorizationHeader, authenticatePlayback, playbackAddress, clientName } from '../media-browser-auth.mjs';
 import { accountHistory, currentAdmin, embyAdmin } from './admin.mjs';
+import { sectionEditor } from './home-sections.mjs';
 
 const androidClient = { name: 'Emby for Android', version: '3.5.82', device: 'Android' };
 const pageSize = 40;
@@ -614,7 +615,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
   }
 
   const videos = videoLibrary({ request, userId: String(login.User.Id), root, providerIds: extractProviderIds,
-      variant: true, native: false, token: () => token, loginPolicy: policy,
+    variant: true, native: false, token: () => token, loginPolicy: policy, sectionEditor,
     isId: isSafePathSegment, chapters: (entries, duration) => extractChapters(entries, duration, true), spatial: videoMetadata,
     segments: readMarkers, preview: readThumbnails });
   return {
