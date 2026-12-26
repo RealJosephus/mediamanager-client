@@ -168,7 +168,8 @@ jobs:
             echo 'SOURCE_EMBY_TEST_PLUGIN=1' >> "$GITHUB_ENV"
           fi
           mkdir "$RUNNER_TEMP/media" "$RUNNER_TEMP/books" "$RUNNER_TEMP/music" "$RUNNER_TEMP/photos" "$RUNNER_TEMP/series"
-          # Emby removes a scanned sidecar beside this movie. Keep every other library path read-only.
+          # Only the disposable removal tree and Emby's subtitle fixture are writable.
+          mkdir "$RUNNER_TEMP/media/Removal"
           caption_mount=()
           if [[ "${{ matrix.kind }}" == emby ]]; then
             film="The Observatory (2026)"
@@ -181,6 +182,7 @@ jobs:
           # Keep the same loopback origin when testing a stored session after restart.
           docker run -d --name upstream -p 127.0.0.1:18096:8096 "${plugin_mount[@]}" \
             -v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/books:/books:ro" \
+            --mount "type=bind,source=$RUNNER_TEMP/media/Removal,target=/media/Removal" \
             -v "$RUNNER_TEMP/music:/music:ro" -v "$RUNNER_TEMP/photos:/photos:ro" -v "$RUNNER_TEMP/series:/series:ro" \
             "${caption_mount[@]}" "$IMAGE"
           echo "SOURCE_ADDRESS=http://$(docker port upstream 8096/tcp)" >> "$GITHUB_ENV"

@@ -47,7 +47,8 @@ export function useAdminTarget(slots: readonly ConnectionSlot[], unavailable?: r
   };
 }
 
-export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 'form', revision = 0, entry?: UiSchemaOption & { account?: true }) {
+export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 'form', revision = 0, entry?: UiSchemaOption & { account?: true },
+  removed?: (message: string) => void) {
   const [view, setView] = useState<AdminView>();
   const [selection, setSelection] = useState<{ id: string; key?: string }>();
   const [draft, setDraft] = useState<Readonly<Record<string, unknown>>>({});
@@ -230,6 +231,10 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
         attachment === undefined ? values : { ...values, [actionId]: attachment })
         .finally(() => { if (token === lifetime.current) setCancellation(undefined); });
       if (token !== lifetime.current) return;
+      if (outcome.outcome === 'completed' && outcome.itemRemoved && !outcome.secret && entry && !entry.account && removed) {
+        removed(outcome.message);
+        return;
+      }
       setResult(outcome);
       if (outcome.outcome === 'blocked' && outcome.refresh) await reconcile(snapshot, retained);
       else if (outcome.outcome === 'completed' && outcome.refresh !== false) {

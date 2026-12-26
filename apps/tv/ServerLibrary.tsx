@@ -997,9 +997,18 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     </View>
   </View>);
   const editor = adminSlot && hub && <LibraryAdmin key={adminKey} slot={adminSlot} entry={adminEntry} hub={hub} insets={insets}
-    close={() => {
+    close={removed => {
       setAdminSlotId(undefined);
       if (!adminEntry) return;
+      if (removed !== undefined) {
+        setTargetCard(undefined); setPhotosOpen(false); setBooksOpen(false); setMusicOpen(false);
+        setDiscovery(undefined); selectWork(undefined); setMovie(undefined); setSeries(undefined);
+        setAlternatives(undefined); selectEpisode(undefined); setTrail([]);
+        setIssue(undefined); setError(''); setNotice(removed);
+        changed.current = false;
+        home.refresh();
+        return;
+      }
       const id = adminSlot.slotId;
       if (movie?.slotId === id) {
         changed.current = true;

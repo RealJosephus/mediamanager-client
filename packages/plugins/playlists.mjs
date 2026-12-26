@@ -2,6 +2,7 @@
 import { cardPage, checkedId, image, key, record, validId } from './presentation-cards.mjs';
 import { readSettings, settingsUpdate } from './playlist-settings.mjs';
 import { strongETag } from './media-browser-configuration.mjs';
+import { deletionPaths, verifyRemoval, waitForServerUpdate } from './media-browser-deletion.mjs';
 import { validMetadataId } from './metadata-page.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaylistContract & import('../plugin-sdk/src/index.ts').SourceCollectionContract} Contract */
@@ -245,11 +246,8 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     if (conditional || variant) {
       const response = await send(path + '/DeleteInfo', { cache: 'no-store' }, signal);
       if (conditional) tag = strongETag(response);
-      const preview = record(await response.json());
-      if (!Array.isArray(preview.Paths) || preview.Paths.some((/** @type {unknown} */ value) =>
-        typeof value !== 'string' || !value.trim() || /[\x00-\x1f]|:\/\//.test(value))) throw new Error('response');
-      if (conditional && preview.Paths.length) throw new Error('configuration-changed');
-      paths = preview.Paths.slice();
+      paths = deletionPaths(await response.json());
+      if (conditional && paths.length) throw new Error('configuration-changed');
     }
     check(revision);
     const signature = JSON.stringify([userId, target.id, item.Type, item.Name, item.Etag, item.Path,
@@ -285,42 +283,16 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       check(revision);
       await send(path + (variant ? '/Delete' : ''), { method: variant ? 'POST' : 'DELETE',
         headers: tag ? { 'If-Match': tag } : undefined }, signal);
-      // Only retry reads. A connection loss is never a reason to repeat a delete.
-      for (const delay of [0, 100, 300, 900, 1800]) {
-        if (delay) await waitForOrder(delay, signal);
+      await verifyRemoval(() => {
         check(revision);
-        try {
-          const response = await send(accountItems + '/' + review.display.id, { cache: 'no-store' }, signal);
-          if (response.status === 204) return;
-          await response.arrayBuffer();
-        } catch (error) {
-          if (/** @type {{status?: number}} */ (error)?.status === 404) return;
-          throw error;
-        }
-      }
-      throw new Error('configuration-changed');
+        return send(accountItems + '/' + review.display.id, { cache: 'no-store' }, signal);
+      }, signal);
     } catch (error) {
       const status = /** @type {{status?: number}} */ (error)?.status;
       if (status === 412 || status === 409) throw new Error('configuration-changed');
       throw error;
     } finally { writing = false; }
   };
-
-  /** @param {number} delay @param {AbortSignal} [signal] @returns {Promise<void>} */
-  function waitForOrder(delay, signal) {
-    return new Promise((resolve, reject) => {
-      if (signal?.aborted) { reject(new Error('forbidden')); return; }
-      const timer = setTimeout(() => {
-        signal?.removeEventListener('abort', abort);
-        resolve();
-      }, delay);
-      function abort() {
-        clearTimeout(timer);
-        reject(new Error('forbidden'));
-      }
-      signal?.addEventListener('abort', abort, { once: true });
-    });
-  }
 
   // Emby acknowledges writes before ListItemOrder is always visible. Only
   // repeat reads, keeping the write lock until the occurrence is observable.
@@ -333,7 +305,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     let prior;
     for (let attempt = 0; attempt < delays.length || attempt === delays.length && prior !== undefined; attempt++) {
       const delay = prior === undefined ? delays[attempt] : 80;
-      if (delay) await waitForOrder(delay, signal);
+      if (delay) await waitForServerUpdate(delay, signal);
       check(revision);
       const { list, rows } = await readMediaList(revision, listId, offset, signal);
       if (signal?.aborted) throw new Error('forbidden');

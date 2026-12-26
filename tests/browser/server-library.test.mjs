@@ -3968,6 +3968,7 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
   const [user, library, series, episode, season] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
   const viewId = emby ? '7' : library;
   const film = { Id: '7'.repeat(32), Type: 'Movie', Name: 'Harbor', RunTimeTicks: 900000000 };
+  if (editor?.removal) film.CanDelete = true;
   if (editor) Object.assign(film, { Path: '/private/movie.mkv', Overview: 'A seaside journey',
     ProviderIds: { Imdb: 'tt0011223' }, Genres: ['Travel'], People: [{ Name: 'Avery Day', Type: 'Actor', Role: 'Host' }] });
   if (editor?.subtitles) film.MediaSources = [{ Id: film.Id, MediaStreams: editor.subtitles.tracks }];
@@ -4094,6 +4095,24 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
       } else return res.writeHead(404).end();
       version++;
       return res.writeHead(204).end();
+    }
+    if (editor?.removal) {
+      const item = '/Items/' + film.Id, removal = editor.removal;
+      if (path === item + '/DeleteInfo') {
+        removal.reads++;
+        res.setHeader('ETag', '"delete-' + version + '"');
+        return json({ Paths: [film.Path] });
+      }
+      if (path === item && req.method === 'DELETE') {
+        if (!editor.allowed || !req.headers.authorization?.includes('Token="login"')) return res.writeHead(403).end();
+        if (req.headers['if-match'] !== '"delete-' + version + '"') return res.writeHead(412).end();
+        removal.writes++;
+        return res.writeHead(204).end();
+      }
+      if (removal.writes && path === '/Users/' + user + item) {
+        removal.checked++;
+        return res.writeHead(404).end();
+      }
     }
     if (editor && path === '/Items/' + film.Id + '/MetadataEditor') {
       if (!editor.allowed) return res.writeHead(403).end();
@@ -4413,6 +4432,32 @@ test('a narrow image editor only sends the file after the decoded preview is con
   assert.deepEqual(artwork.writes, [{ method: 'POST', tag: '"art-0"' }, { method: 'DELETE', tag: '"art-1"' }]);
   assert.equal(await panel.locator('.schema-picture').count(), 0);
   assert.ok(!(await panel.innerHTML()).includes(bytes.toString('base64')));
+});
+
+test('a narrow item editor confirms the path before removing media and retires the deleted view', { timeout: 90000 }, async t => {
+  const removal = { reads: 0, writes: 0, checked: 0 };
+  const { page, button } = await openSearchCatalog(t, { editor: { allowed: true, removal } });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
+  const search = page.getByRole('searchbox');
+  await search.fill('Avery');
+  await search.press('Enter');
+  await page.locator('.catalog-grid:visible article[data-kind=movie] .card-actions').click();
+  await button('Edit metadata').click();
+  const panel = page.locator('.admin-panel'), dialog = page.getByRole('alertdialog');
+  const remove = panel.getByRole('button', { name: 'Delete media', exact: true });
+  await remove.click();
+  await panel.getByText('/private/movie.mkv', { exact: true }).waitFor();
+  await checkAdminWidth(panel);
+  await remove.click();
+  await dialog.getByText(/Permanently delete Harbor/).waitFor();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(removal.writes, 0);
+  await remove.click();
+  await dialog.getByRole('button', { name: 'Delete media', exact: true }).click();
+  await panel.waitFor({ state: 'hidden' });
+  await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).waitFor();
+  assert.deepEqual(removal, { reads: 2, writes: 1, checked: 1 });
 });
 
 test('a narrow subtitle editor confirms file bytes and deletes only the reviewed external track', { timeout: 90000 }, async t => {

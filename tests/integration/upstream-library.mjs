@@ -4,7 +4,7 @@ import { verifyFixedLayout, verifyServerLayout } from './home-layout.mjs';
 import { verifyFallbackFonts } from './library-fonts.mjs';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -72,6 +72,11 @@ test('upstream source plays real media and persists per-account sessions', { tim
     '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-t', '600', '-c:v', 'libx264', '-profile:v', 'baseline',
     '-c:a', 'aac', '-b:a', '16k', '-movflags', '+faststart', file]);
   await writeFile(join(folder, 'movie.nfo'), '<movie><title>' + title + '</title><year>2026</year><lockdata>true</lockdata></movie>');
+  const discard = 'Coastline Study', leaf = discard + ' (2026)';
+  const disposable = join(media, 'Removal', leaf), disposableFile = join(disposable, leaf + '.mp4');
+  await mkdir(disposable, { recursive: true });
+  await copyFile(file, disposableFile);
+  await writeFile(join(disposable, 'movie.nfo'), '<movie><title>' + discard + '</title><year>2026</year><lockdata>true</lockdata></movie>');
   assert.ok(process.env.SOURCE_SERIES, 'Expected a separate directory for the series library');
   await makeSeriesFixture(process.env.SOURCE_SERIES, file);
   const mkvFolder = join(media, mkvTitle + ' (2026)');
@@ -829,6 +834,24 @@ test('upstream source plays real media and persists per-account sessions', { tim
     await child.test('group two library records, select each edition and restore both records', scenario =>
       verifyVersions(scenario, account, indexed.Id, mkvTitle, async id =>
         (await admin('Users/' + account.userId + '/Items/' + id)).json()));
+    await child.test('review and delete a disposable movie with the native media action', async () => {
+      const target = (await account.browseMovies(discard, 0)).entries.find(item => item.title === discard);
+      assert.ok(target);
+      const wire = await (await admin('Users/' + account.userId + '/Items/' + target.id)).json();
+      const base = (process.env.SOURCE_SERVER_MEDIA ?? '/media').replaceAll('\\', '/');
+      assert.equal(wire.Path.replaceAll('\\', '/'), base + '/Removal/' + leaf + '/' + leaf + '.mp4');
+      assert.equal(wire.CanDelete, true);
+      const details = await account.loadAdminState('metadata:' + target.id);
+      const page = details.pages.find(link => link.value === 'metadata:delete:' + target.id);
+      assert.ok(page);
+      const reviewed = await account.loadAdminState(page.value);
+      const action = reviewed.schema.sections.flatMap(section => section.fields).find(field => field.id === 'deleteMedia');
+      assert.ok(action.confirmMessage.includes(discard));
+      const result = await account.performAdminAction(action.id, {}, reviewed.baselineSnapshot);
+      assert.equal(result.itemRemoved, true);
+      await assert.rejects(readFile(disposableFile), { code: 'ENOENT' });
+      assert.ok((await readFile(file)).length && (await readFile(mkv)).length);
+    });
   });
   if (kind === 'emby') await t.test('declarative administration on the official server', child =>
     verifyEmbyAdmin(child, { root, admin, eventually, username, password, guest }));

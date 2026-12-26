@@ -1303,9 +1303,16 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   function secondary() {
     const editor = adminSlot && source.current && (<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
       <LibraryAdmin revision={adminRevisions.get(adminSlot.slotId)} key={adminKey} slot={adminSlot} entry={adminEntry}
-        source={source.current} locale={locale} close={() => {
+        source={source.current} locale={locale} close={removed => {
           setAdminSlotId(undefined);
           if (!adminEntry || adminEntry.account) return;
+          if (removed !== undefined) {
+            returnHome();
+            setStandaloneSearch(false);
+            setNotice(removed);
+            home.refresh();
+            return;
+          }
           // A discarded draft can still have a newer server value after a conflict.
           const id = adminSlot.slotId;
           setInvalidated(previous => new Map(previous).set(id, { cardsOnly: false }));

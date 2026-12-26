@@ -19,7 +19,7 @@ import type { openLibrary } from './library';
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 
 export function LibraryAdmin({ hub, slot, entry, close, insets }: {
-  hub: Hub; slot: ConnectionSlot; entry?: UiSchemaOption & { account?: true }; close(): void; insets: { paddingHorizontal: number; paddingVertical: number };
+  hub: Hub; slot: ConnectionSlot; entry?: UiSchemaOption & { account?: true }; close(removed?: string): void; insets: { paddingHorizontal: number; paddingVertical: number };
 }) {
   const systemTheme = useColorScheme();
   const t = useMessages();
@@ -35,7 +35,7 @@ export function LibraryAdmin({ hub, slot, entry, close, insets }: {
     resume();
     return () => { subscription.remove(); sockets.replace([]); };
   }, [hub, slot.slotId]);
-  const admin = useLibraryAdmin(hub, slot.slotId, 'form', revision, entry);
+  const admin = useLibraryAdmin(hub, slot.slotId, 'form', revision, entry, close);
   useEffect(() => {
     if (AppState.currentState === 'background') admin.suspend();
     else if (AppState.currentState !== 'active') admin.dismiss();

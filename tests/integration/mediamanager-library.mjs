@@ -1684,6 +1684,55 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.equal(writes.length, 3);
       assert.equal((await read()).Overview, 'Another editor saved first');
     });
+    await t.test('a restored content manager can remove exactly one reviewed file without accessing server settings', async child => {
+      const username = 'Content manager', password = randomUUID();
+      const user = await (await provision('/Users/New', { Name: username, Password: password })).json();
+      const grant = enabled => provision('/Users/' + user.Id + '/Policy', { ...user.Policy, IsAdministrator: false,
+        EnableAllFolders: true, EnableContentDeletion: enabled, EnableContentDeletionFromFolders: [] });
+      await grant(true);
+      const [item] = (await catalog.browse(stereo[0].title, 0)).entries;
+      assert.equal(item.title, stereo[0].title);
+      const writes = [], privileged = [];
+      const context = { deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
+        storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'content'),
+        async fetch(input, init) {
+          const path = new URL(input).pathname;
+          if (path.endsWith('/MetadataEditor') || path.startsWith('/System/Configuration')) privileged.push(path);
+          if (init?.method === 'DELETE' && path.startsWith('/Items/')) {
+            assert.equal(path, '/Items/' + item.id);
+            writes.push(new Headers(init.headers).get('if-match'));
+          }
+          return fetch(input, init);
+        },
+      };
+      await connectSource({ address, username, password }, context);
+      const manager = await restoreSource(context);
+      child.after(() => manager.signOut());
+      assert.equal(manager.loadAdminState, undefined);
+      await manager.presentation({ television: false });
+      const card = await manager.details(item.id);
+      assert.equal(card.metadataPage, 'metadata:manage:' + item.id);
+      const entry = await manager.loadItemAdminState(card.metadataPage);
+      const page = entry.pages.find(link => link.value === 'metadata:delete:' + item.id);
+      assert.ok(page);
+      const open = () => manager.loadItemAdminState(page.value);
+      const commit = snapshot => manager.performAdminAction('deleteMedia', {}, snapshot.baselineSnapshot);
+      const first = await open();
+      assert.equal(first.schema.sections[0].fields.find(field => field.id === 'mediaPath0').description, stereoPaths[0]);
+      await grant(false);
+      await assert.rejects(commit(first), /forbidden/);
+      assert.deepEqual(writes, []);
+      assert.ok((await readFile(stereoPaths[0])).length);
+      await grant(true);
+      const result = await commit(await open());
+      assert.equal(result.itemRemoved, true);
+      assert.equal(writes.length, 1);
+      assert.match(writes[0], /^"[0-9a-f]{64}"$/);
+      assert.deepEqual(privileged, []);
+      await assert.rejects(readFile(stereoPaths[0]), { code: 'ENOENT' });
+      for (const path of [stereoPaths[1], filename, mkvFile]) assert.ok((await readFile(path)).length);
+      assert.equal((await catalog.browse(stereo[0].title, 0)).entries.length, 0);
+    });
     await reopenedAdmin.signOut();
     assert.equal((await fetch(address + '/Backup', {
       headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },

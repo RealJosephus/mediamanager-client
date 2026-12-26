@@ -16,6 +16,8 @@ import { instantMix as readInstantMix, musicGenres, musicTrack } from '../librar
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, authorizationHeader, authenticatePlayback, playbackAddress, clientName } from '../media-browser-auth.mjs';
 import { accountHistory, currentAdmin, embyAdmin } from './admin.mjs';
+import { itemOperations } from '../media-browser-admin.mjs';
+import { deletionGrant } from '../metadata-page.mjs';
 import { sectionEditor } from './home-sections.mjs';
 
 const androidClient = { name: 'Emby for Android', version: '3.5.82', device: 'Android' };
@@ -373,7 +375,9 @@ export async function connectEmby({ address, username, password, deviceId, versi
   }
   const admin = serverId && policy?.IsAdministrator === true &&
     (!restored || await currentAdmin(authorized, userId, serverId).catch(() => false))
-    ? embyAdmin(authorized, userId, serverId, locale, root, deviceId) : undefined;
+    ? embyAdmin(authorized, userId, serverId, locale, root, deviceId)
+    : serverId && !isManagementIdentity(userId) && deletionGrant(policy)
+      ? itemOperations(authorized, root, userId, false, { linked: true }) : undefined;
   const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
   /** @type {Pick<import('../../plugin-sdk/src/index.ts').SourceSession, 'profileLockEnabled' | 'setProfileLock' | 'verifyProfilePin'> | undefined} */
   const profileLock = proxyStorage && !isManagementIdentity(userId) ? {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
-import { adminOperations, sidecarOperations } from '../../packages/plugins/media-browser-admin.mjs';
+import { adminOperations, itemOperations } from '../../packages/plugins/media-browser-admin.mjs';
 import { itemEditor } from '../../packages/plugins/metadata-page.mjs';
 import lyricLabels from '../../packages/plugins/lyric-labels.mjs';
 import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
@@ -15,7 +15,7 @@ test('a lyric grant is specific to the signed-in user and audio sidecars', async
     const track = { Id: id, Type: 'Audio', Name: 'Arrival' };
     const writes: string[] = [];
     let active = user;
-    const session = sidecarOperations(async (path, init) => {
+    const session = itemOperations(async (path, init) => {
       if (path === (self ? 'Users/Me' : 'Users/' + user)) return Response.json({ Id: active, Policy: policy });
       if (path === 'Users/' + user + '/Items/' + id) return Response.json(track);
       if (path === local && !init?.method) return Response.json({ Lyrics: [{ Text: 'Above the hills' }] });

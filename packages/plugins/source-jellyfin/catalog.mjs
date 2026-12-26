@@ -5,7 +5,8 @@ import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
 import { accountApprovals, approveQuickConnect, beginQuickConnect } from '../quick-connect.mjs';
 import { accountProfile } from '../media-browser-profile.mjs';
-import { adminOperations, connectAdminKey, sidecarOperations } from '../media-browser-admin.mjs';
+import { adminOperations, connectAdminKey, itemOperations } from '../media-browser-admin.mjs';
+import { deletionGrant } from '../metadata-page.mjs';
 import { devicePlayback, playbackOutput } from '../device-playback.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackOutput} PlaybackOutput */
 import { atLeast } from '../presentation.mjs';
@@ -308,7 +309,8 @@ export async function connectJellyfin({ address, username, password, deviceId, v
   const admin = policy?.IsAdministrator === true
     ? adminOperations(authorized, root, { currentUser: userId, deviceId, metadataFormat: 'item', splashscreen,
       approvals: accountApprovals(authorized, serverId, version => atLeast(version, '10.9')) })
-    : policy?.EnableSubtitleManagement === true || policy?.EnableLyricManagement === true ? sidecarOperations(authorized, root, userId) : undefined;
+    : policy?.EnableSubtitleManagement === true || policy?.EnableLyricManagement === true || deletionGrant(policy)
+      ? itemOperations(authorized, root, userId) : undefined;
   const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
   const liveTv = liveTelevision({ request, userId: login.User.Id, token: () => token,
     resolveUrl: path => resolveServerUrl(path, root),

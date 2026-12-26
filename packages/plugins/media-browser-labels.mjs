@@ -3,6 +3,7 @@ import subtitleLabels from './subtitle-labels.mjs';
 import lyricLabels from './lyric-labels.mjs';
 import identificationLabels from './identification-labels.mjs';
 import versionLabels from './version-labels.mjs';
+import deletionLabels from './deletion-labels.mjs';
 import accountCopyLabels from './account-copy-labels.mjs';
 import guideLabels from './guide-labels.mjs';
 import libraryLabels from './media-browser-library-labels.mjs';
@@ -10,6 +11,7 @@ import libraryLabels from './media-browser-library-labels.mjs';
 // Columns follow the language order in localize.mjs. Only plugin-owned literals are keys.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  ...deletionLabels,
   ...libraryLabels,
   "Approve a sign-in code": ["Approve a sign-in code", "批准设备码登录", "核准裝置碼登入", "批准裝置碼登入", "ログインコードを承認", "로그인 코드 승인", "Anmeldecode bestätigen", "Approuver un code de connexion", "Aprobar un código de inicio de sesión", "الموافقة على رمز تسجيل الدخول", "אישור קוד כניסה"],
   "Six-digit code on the other device": ["Six-digit code on the other device", "另一台设备上的六位数字码", "另一台裝置上的六位數代碼", "另一部裝置上的六位數字代碼", "別のデバイスに表示された6桁のコード", "다른 기기에 표시된 6자리 코드", "Sechsstelliger Code auf dem anderen Gerät", "Code à six chiffres sur l’autre appareil", "Código de seis dígitos del otro dispositivo", "الرمز المكوّن من ستة أرقام على الجهاز الآخر", "הקוד בן שש הספרות שבמכשיר האחר"],

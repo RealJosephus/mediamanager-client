@@ -2058,8 +2058,12 @@ export function createLibraryHub(
       return adminOperation(slotId, session, 'write', async () => {
         current.running = { actionId, controller };
         try {
-          return await perform(actionId, values, snapshot.baselineSnapshot,
+          const result = await perform(actionId, values, snapshot.baselineSnapshot,
             controller && { id: createId(), signal: controller.signal });
+          if (result.outcome === 'completed' && result.itemRemoved && !current.account && adminSnapshots.get(slotId) === current) {
+            adminSnapshots.delete(slotId);
+          }
+          return result;
         } finally { delete current.running; }
       });
     },

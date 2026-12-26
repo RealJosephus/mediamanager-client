@@ -17,7 +17,7 @@ import './library-admin.css';
 type Source = ReturnType<typeof openLibrarySource>;
 
 export default function LibraryAdmin({ source, slot, locale, revision, entry, close }: {
-  source: Source; slot: ConnectionSlot; locale: string; revision?: number; entry?: UiSchemaOption & { account?: true }; close(): void;
+  source: Source; slot: ConnectionSlot; locale: string; revision?: number; entry?: UiSchemaOption & { account?: true }; close(removed?: string): void;
 }) {
   const host = useMemo(() => ({
     loadAdminView: (id: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats, scope?: 'account') =>
@@ -31,7 +31,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
       source.call('performAdminAction', id, revision, action, values),
     cancelAdminAction: (id: string, revision: string, action: string) => source.call('cancelAdminAction', id, revision, action),
   }), [source]);
-  const admin = useLibraryAdmin(host, slot.slotId, undefined, revision, entry);
+  const admin = useLibraryAdmin(host, slot.slotId, undefined, revision, entry, close);
   const t = useMessages();
   useWindowAppearance('canvas');
   const { selectedSection, selectSection: setSelectedSection } = admin;

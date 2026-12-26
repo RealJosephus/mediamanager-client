@@ -30,6 +30,7 @@
     "catalog",
     "declarativeAccount",
     "declarativeAdmin",
+    "declarativeItemAdmin",
     "metadata",
     "search",
     "playback",

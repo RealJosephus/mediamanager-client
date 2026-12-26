@@ -871,6 +871,8 @@ export interface SourceAdminActionResult {
   readonly refresh?: boolean;
   /** After creating or removing a record, reload its parent list if no other draft would be lost. */
   readonly returnToParent?: boolean;
+  /** After verifying removal of the item, close its editor and discard obsolete detail views for this slot. */
+  readonly itemRemoved?: boolean;
 }
 
 export interface CrossSourceWatchEvent {

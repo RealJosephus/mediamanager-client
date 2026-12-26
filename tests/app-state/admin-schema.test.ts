@@ -365,7 +365,7 @@ test('a standard item editor can confirm a scoped action without exposing server
       },
       async performAdminAction(action, values, baseline) {
         calls.push([action, values, baseline]);
-        return { outcome: 'completed', message: 'Applied' };
+        return { outcome: 'completed', message: 'Applied', itemRemoved: true, refresh: false };
       },
     };
   } };
@@ -375,7 +375,9 @@ test('a standard item editor can confirm a scoped action without exposing server
   await assert.rejects(hub.loadAdminView(slot.slotId), /forbidden/);
   await assert.rejects(hub.loadAdminView(slot.slotId, 'settings'), /forbidden/);
   const view = await hub.loadAdminView(slot.slotId, 'local:42', 'form');
-  await hub.performAdminAction(slot.slotId, view.revision, 'apply', {});
+  const applied = await hub.performAdminAction(slot.slotId, view.revision, 'apply', {});
+  assert.equal(applied.itemRemoved, true);
+  await assert.rejects(hub.performAdminAction(slot.slotId, view.revision, 'apply', {}), /configuration-changed/);
   assert.deepEqual(calls, [['local:42', 'form', 'zh-CN'], ['apply', {}, { page: 'local:42', revision: 42 }]]);
 });
 

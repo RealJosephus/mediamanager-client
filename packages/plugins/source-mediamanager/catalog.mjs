@@ -5,7 +5,8 @@ import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
 import { accountApprovals, approveQuickConnect, beginQuickConnect } from '../quick-connect.mjs';
 import { accountProfile } from '../media-browser-profile.mjs';
-import { adminOperations, connectAdminKey, sidecarOperations } from '../media-browser-admin.mjs';
+import { adminOperations, connectAdminKey, itemOperations } from '../media-browser-admin.mjs';
+import { deletionGrant } from '../metadata-page.mjs';
 import { storageAdmin } from './storage-admin.mjs';
 import labels from './admin-labels.mjs';
 import { nodePackages, packageGuard } from './node-admin.mjs';
@@ -663,7 +664,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       { reviewConfiguration: configurationEditor(request), history: accountHistory }),
     admin: policy?.IsAdministrator === true
       ? adminOperations(request, root, { ...adminCapabilities(request, login.ServerId ?? ''), currentUser: login.User.Id, deviceId, metadataFormat: 'item' })
-      : selfPolicy || policy?.EnableSubtitleManagement === true ? sidecarOperations(request, root, login.User.Id, selfPolicy) : undefined,
+      : selfPolicy || policy?.EnableSubtitleManagement === true || deletionGrant(policy)
+        ? itemOperations(request, root, login.User.Id, selfPolicy, { reviewDeletion: configurationEditor(request) }) : undefined,
     browse: videos.browseMovies,
     ...libraryBooks({ request, serialized, root, storage: deviceStorage, userId: login.User.Id, pageSize,
       serverId: typeof login.ServerId === 'string' ? login.ServerId : '', key: 'ApiKey', token: () => token,

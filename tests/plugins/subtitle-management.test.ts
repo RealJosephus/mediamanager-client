@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
-import { adminOperations, sidecarOperations } from '../../packages/plugins/media-browser-admin.mjs';
+import { adminOperations, itemOperations } from '../../packages/plugins/media-browser-admin.mjs';
 import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
 
 const user = '1'.repeat(32), id = '2'.repeat(32), other = '9'.repeat(32);
@@ -71,7 +71,7 @@ test('uploads are scoped to one reviewed video and one confirmed file', async ()
 test('a subtitle-only grant permits downloads while isolating the settings root, unrelated items and removal', async () => {
   const account = { Id: user, Policy: { EnableSubtitleManagement: true, IsAdministrator: false, IsDisabled: false } };
   const writes: string[] = [];
-  const editor = sidecarOperations(async (path, init) => {
+  const editor = itemOperations(async (path, init) => {
     if (path === 'Users/' + user) return Response.json(account);
     if (path === item) return Response.json({ Name: 'Film', Type: 'Movie', Id: id,
       MediaStreams: [{ Type: 'Subtitle', Index: 3, IsExternal: true }] });

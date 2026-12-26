@@ -11,6 +11,7 @@ import { subtitleEditor } from './metadata-subtitles.mjs';
 import { lyricEditor } from './metadata-lyrics.mjs';
 import { identificationEditor } from './metadata-identification.mjs';
 import { versionEditor } from './metadata-versions.mjs';
+import { deletionEditor } from './metadata-deletion.mjs';
 
 /** @typedef {import('./media-browser-admin.mjs').AdminState} AdminState */
 /** @typedef {import('./media-browser-admin.mjs').AdminRequest} Request */
@@ -19,8 +20,8 @@ import { versionEditor } from './metadata-versions.mjs';
 /** @typedef {Record<string, any>} Row */
 
 /** @param {Translate} tr @param {Request} request
- * @param {{ currentUser?: string, metadataFormat?: 'item' | 'linked', reviewConfiguration?: Review, sidecarsOnly?: boolean, selfPolicy?: boolean,
- *   metadataLockIds?: Readonly<Record<string, number>> }} options */
+ * @param {{ currentUser?: string, metadataFormat?: 'item' | 'linked', reviewConfiguration?: Review, itemOnly?: boolean, selfPolicy?: boolean,
+ *   metadataLockIds?: Readonly<Record<string, number>>, reviewDeletion?: Review }} options */
 export function metadataEditor(tr, request, options) {
   const { currentUser, metadataFormat, reviewConfiguration } = options;
   const linked = metadataFormat === 'linked';
@@ -35,17 +36,21 @@ export function metadataEditor(tr, request, options) {
     if (!validMetadataId(currentUser)) throw new Error('forbidden');
     const account = await read(options.selfPolicy ? 'Users/Me' : 'Users/' + currentUser);
     if (key(account.Id) !== key(currentUser) || account.Policy?.IsDisabled ||
-        !(account.Policy?.IsAdministrator === true || options.sidecarsOnly && permission && account.Policy?.[permission] === true)) {
+        !(account.Policy?.IsAdministrator === true || options.itemOnly && permission && account.Policy?.[permission] === true)) {
       throw new Error('forbidden');
     }
     return currentUser;
   }
 
   const images = imageEditor(tr, request, authorize, linked, reviewConfiguration);
-  const subtitles = subtitleEditor(tr, request, () => authorize('EnableSubtitleManagement'), linked, reviewConfiguration, options.sidecarsOnly);
+  const subtitles = subtitleEditor(tr, request, () => authorize('EnableSubtitleManagement'), linked, reviewConfiguration, options.itemOnly);
   const lyrics = linked ? undefined : lyricEditor(tr, request, () => authorize('EnableLyricManagement'), reviewConfiguration, options.selfPolicy);
-  const identify = options.sidecarsOnly ? undefined : identificationEditor(tr, request, authorize, linked, reviewConfiguration);
-  const versions = options.sidecarsOnly ? undefined : versionEditor(tr, request, authorize, linked, reviewConfiguration);
+  const identify = options.itemOnly ? undefined : identificationEditor(tr, request, authorize, linked, reviewConfiguration);
+  const versions = options.itemOnly ? undefined : versionEditor(tr, request, authorize, linked, reviewConfiguration);
+  const removal = deletionEditor(tr, request, options, (item, policy) => linked ? [] : [
+    ...(policy.EnableSubtitleManagement === true ? subtitles.links(item) : []),
+    ...(policy.EnableLyricManagement === true ? lyrics?.links(item) ?? [] : []),
+  ]);
   const editors = [images, subtitles, lyrics, identify, versions];
 
   /** @param {string} id @param {boolean} initial */
@@ -92,7 +97,7 @@ export function metadataEditor(tr, request, options) {
     /** @type {AdminState} */
     const state = { schema: form.schema, values: { ...form.values, ...folder?.values, ...refresh.values }, editableFields: form.editableFields,
       pages: [images.link(id), ...subtitles.links(item), ...(lyrics?.links(item) ?? []), ...(identify?.links(item) ?? []),
-        ...(versions?.links(item) ?? [])],
+        ...(versions?.links(item) ?? []), ...removal.links(item)],
       actionDraftKeys: { ...refresh.actionDraftKeys, ...folder?.actionDraftKeys },
       baselineSnapshot: { page, type: item.Type, profile, fields: form.baseline,
         folder: folder?.signature, tag: review?.revisionTag ?? item.Etag ?? item.ETag } };
@@ -101,7 +106,7 @@ export function metadataEditor(tr, request, options) {
 
   /** @param {string} page */
   async function load(page) {
-    const active = editors.find(editor => editor?.owns(page));
+    const active = removal.owns(page) ? removal : editors.find(editor => editor?.owns(page));
     for (const editor of editors) if (editor !== active) editor?.reset();
     return active ? active.load(page) : (await open(page, true)).state;
   }
@@ -123,7 +128,7 @@ export function metadataEditor(tr, request, options) {
   /** @param {string} page @param {string} id @param {Readonly<Record<string, unknown>>} values
    * @param {AdminState['baselineSnapshot']} baseline @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
   async function act(page, id, values, baseline) {
-    const active = editors.find(editor => editor?.owns(page));
+    const active = removal.owns(page) ? removal : editors.find(editor => editor?.owns(page));
     if (active) return active.act(id, values, baseline);
     if (submitted.has(baseline)) throw new Error('configuration-changed');
     const { state, target, review, refresh, folder } = await open(page);
