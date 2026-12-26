@@ -602,6 +602,36 @@ test('the latest path listing revokes missing descendants and distinguishes file
   await assert.rejects(grants.list({ ...field, kind: 'directory-picker' }, undefined, async () => [file]), /response/);
 });
 
+test('a nested mount is navigable from either listing without permitting cycles or moving a file grant', async () => {
+  const grants = new AdminPathGrants();
+  const field = { id: 'key', kind: 'file-picker' } as const;
+  const home = { value: 'home', label: 'Home' }, other = { value: 'other', label: 'Other' };
+  const sub = { value: 'sub', label: 'Subdirectory' }, mount = { value: 'mount', label: 'Keys' };
+  const file = { kind: 'file', value: 'key', label: 'Certificate' } as const;
+  const roots = [mount, home, other];
+  await grants.list(field, undefined, async () => roots);
+  await grants.list(field, home.value, async () => [sub]);
+  assert.deepEqual(await grants.list(field, sub.value, async () => [mount]), [mount]);
+  await grants.list(field, mount.value, async () => [file]);
+  await grants.list(field, undefined, async () => roots);
+  await assert.rejects(grants.list(field, mount.value, async () => [home]), /response/);
+  await assert.rejects(grants.list(field, other.value, async () => [mount]), /response/);
+  await assert.rejects(grants.list(field, sub.value, async () => [{ ...mount, kind: 'file' }]), /response/);
+  await assert.rejects(grants.list(field, home.value, async () => [file]), /response/);
+  assert.equal(grants.parent(field, file.value), mount.value);
+  await grants.list(field, home.value, async () => []);
+  await assert.rejects(grants.list(field, sub.value, async () => []), /forbidden/);
+  assert.equal(grants.parent(field, file.value), mount.value);
+  await grants.list(field, other.value, async () => [mount]);
+  await grants.list(field, undefined, async () => [home, other]);
+  assert.ok(!grants.allows(field, file.value));
+  await assert.rejects(grants.list(field, mount.value, async () => []), /forbidden/);
+  await grants.list(field, other.value, async () => [mount]);
+  assert.ok(!grants.allows(field, file.value));
+  await grants.list(field, mount.value, async () => [file]);
+  assert.ok(grants.allows(field, file.value));
+});
+
 test('directory grants and confirmed action inputs belong to one field, slot and revision', async () => {
   const state: SourceAdminState = { schema: { version: 1, sections: [
     { id: 'edit', title: 'Settings', fields: [

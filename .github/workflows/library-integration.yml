@@ -67,6 +67,7 @@ on:
       - 'packages/plugins/source-emby/**'
       - 'packages/plugins/source-mediamanager/**'
       - 'packages/plugins/media-browser-*.mjs'
+      - 'packages/plugin-sdk/src/admin-paths.ts'
       - 'packages/libmedia-custom/src/cluster-window.ts'
       - 'packages/libmedia-custom/src/matroska-cues.ts'
   workflow_dispatch:

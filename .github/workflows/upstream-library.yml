@@ -65,6 +65,7 @@ on:
       - 'packages/plugins/source-jellyfin/**'
       - 'packages/plugins/matroska-proxy.mjs'
       - 'packages/plugins/media-browser-*.mjs'
+      - 'packages/plugin-sdk/src/admin-paths.ts'
       - 'packages/libmedia-custom/src/cluster-window.ts'
       - 'packages/libmedia-custom/src/matroska-cues.ts'
   workflow_dispatch:

@@ -7,7 +7,7 @@ export function adminPathKind(field: Field): PathKind | undefined {
   return field.kind === 'directory-picker' ? 'directory' : field.kind === 'file-picker' ? 'file' : undefined;
 }
 
-type Grant = { kind: PathKind; parent?: string };
+type Grant = { kind: PathKind; root: boolean; parent?: string };
 
 /** Instantiate once per authorized form revision. Paths are provider-owned opaque identifiers. */
 export class AdminPathGrants {
@@ -35,21 +35,41 @@ export class AdminPathGrants {
     this.#pending.delete(field.id);
     const next = new Map<string, Grant>();
     if (!Array.isArray(entries)) throw Error('response');
+    // A mounted directory can occur both in the root list and under one other
+    // directory. Keep that edge for cycle checks, even when both are roots.
+    const ancestors = new Set<string>();
+    for (let path = parent; path !== undefined; path = tree.get(path)?.parent) ancestors.add(path);
     for (const entry of entries) {
       if (!entry || typeof entry.value !== 'string' || !entry.value || typeof entry.label !== 'string' || !entry.label ||
           entry.kind !== undefined && entry.kind !== 'directory' && !(entry.kind === 'file' && kind === 'file') ||
           entry.disabled !== undefined && typeof entry.disabled !== 'boolean' || next.has(entry.value) ||
-          tree.has(entry.value) && tree.get(entry.value)?.parent !== parent) throw Error('response');
-      next.set(entry.value, { kind: entry.kind ?? 'directory', parent });
+          ancestors.has(entry.value)) throw Error('response');
+      const previous = tree.get(entry.value);
+      const type = entry.kind ?? 'directory';
+      if (previous?.parent !== undefined && parent !== undefined && previous.parent !== parent) throw Error('response');
+      const overlap = parent === undefined ? previous?.parent !== undefined : previous?.root;
+      if (overlap && (type !== 'directory' || previous?.kind !== 'directory')) throw Error('response');
+      next.set(entry.value, { kind: type, root: parent === undefined || previous?.root === true, parent: parent ?? previous?.parent });
     }
     for (const entry of entries) if (entry.disabled) next.delete(entry.value);
-    // Re-listing a directory withdraws the entire subtree of a missing or retyped entry.
-    // Parents are always granted before their children in the insertion order.
+    // Only the root listing can revoke an independent mount. Losing its
+    // secondary entry must not reassign the grant to the enclosing directory.
     for (const [path, grant] of tree) {
-      if (grant.parent === parent ? next.get(path)?.kind !== grant.kind
-        : grant.parent !== undefined && tree.get(grant.parent)?.kind !== 'directory') tree.delete(path);
+      if (parent === undefined ? grant.root : grant.parent === parent) {
+        if (next.get(path)?.kind === grant.kind) continue;
+        if (parent !== undefined && grant.root) delete grant.parent;
+        else tree.delete(path);
+      }
+    }
+    // Non-root parents always precede their children. Roots may have been
+    // discovered before their enclosing directory, so unlink them last.
+    for (const [path, grant] of tree) {
+      if (!grant.root && tree.get(grant.parent!)?.kind !== 'directory') tree.delete(path);
     }
     for (const [path, grant] of next) tree.set(path, grant);
+    for (const grant of tree.values()) {
+      if (grant.root && grant.parent !== undefined && tree.get(grant.parent)?.kind !== 'directory') delete grant.parent;
+    }
     this.#grants.set(field.id, tree);
     return entries;
   }
