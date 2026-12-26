@@ -175,7 +175,9 @@ for (const scenario of ['album', 'quality', 'playlist', 'playlist-casting', 'pla
     await button('Evening concert').click();
     const sheet = page.getByRole('dialog', { name: playlist.Name, exact: true });
     if (scenario === 'playlist-casting') {
-      await sheet.locator('[data-member="39"]').getByRole('button', { name: 'Play on another device', exact: true }).click();
+      const member = sheet.locator('[data-member="39"]');
+      assert.equal(await member.getByRole('button', { name: /Remove|Move up|Move down/ }).count(), 0);
+      await member.getByRole('button', { name: 'Play on another device', exact: true }).click();
       const sending = page.getByRole('dialog', { name: 'Play on another device' });
       await sending.getByRole('heading', { name: /Audio room/ }).waitFor();
       assert.equal(await sending.getByText('Video room').count(), 0);
@@ -682,7 +684,8 @@ for (const scenario of ['album', 'quality', 'playlist', 'playlist-casting', 'pla
     });
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.locator('.music-row').getByRole('button', { name: /Add to queue/ }).first().click();
+    await page.locator('.music-row').first().getByRole('button', { name: /More actions for/ }).click();
+    await page.locator('.more-actions').getByRole('button', { name: 'Add to queue', exact: true }).click();
     await button('Queue (2)').click();
     const [closed] = await Promise.all([stopped(), page.locator('audio').evaluate(audio => {
       audio.currentTime = audio.duration - 0.3;
