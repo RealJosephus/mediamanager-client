@@ -510,6 +510,8 @@ async function verifyRecorder(recorder, first) {
   const rule = timers.find(row => row.series);
   assert.equal(rule?.title, pilot.title);
   const repeat = await recorder.programDetails(episodes[1].id);
+  assert.equal(repeat.timerId, undefined);
+  assert.equal(repeat.recording, false);
   assert.equal(repeat.seriesTimerId, rule.id);
   assert.equal((await recorder.recordingTimer(repeat.seriesTimerId, true)).title, rule.title);
   assert.equal(rule.recordAnyChannel, false);

@@ -117,6 +117,18 @@ for (const profile of profiles) {
     show.ChannelId = 'other';
     await assert.rejects(hub.programTimer(slotId, entry, false), /broadcast-changed/);
     assert.deepEqual(requests.slice(reads).map(row => row.path), Array(2).fill('LiveTv/Programs/' + programId));
+    show.ChannelId = channelId;
+    show.Status = 'Cancelled';
+    show.TimerId = '0'.repeat(32);
+    const repeat = await session.programDetails!(programId);
+    assert.equal(repeat.timerId, undefined);
+    assert.equal(repeat.recording, false);
+    assert.equal(repeat.seriesTimerId, 'new-rule');
+    show.TimerId = '../timer';
+    await assert.rejects(session.programDetails!(programId), /response/);
+    show.TimerId = '';
+    show.SeriesTimerId = 'invalid?rule';
+    await assert.rejects(session.programDetails!(programId), /response/);
   });
 
   test(profile.name + ' revokes concurrent recorder preflights across the isolated source bridge', async t => {
