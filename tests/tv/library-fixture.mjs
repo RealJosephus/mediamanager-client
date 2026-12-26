@@ -174,13 +174,13 @@ const server = createServer(async (req, res) => {
     return res.writeHead(200, { 'Content-Type': 'video/mp2t' }).end(data);
   }
   if (path === 'live/live.m3u8' || /^live\/part\d\d\.ts$/.test(path)) {
-    if (query.get('api_key') !== token || query.get('LiveStreamId') !== lease || tunedAt === undefined) return json(403, {});
+    if (query.get('ApiKey') !== token || query.get('LiveStreamId') !== lease || tunedAt === undefined) return json(403, {});
     if (req.method !== 'GET') return json(405, {});
     record();
     if (path.endsWith('.m3u8')) {
       const available = 3 + Math.floor((Date.now() - tunedAt) / 2000);
       const body = playlistHeader + segments.slice(0, available).map(segment => '#EXTINF:' +
-        segment.replace(/part\d\d\.ts/, name => name + '?api_key=' + token + '&LiveStreamId=' + lease)).join('');
+        segment.replace(/part\d\d\.ts/, name => name + '?ApiKey=' + token + '&LiveStreamId=' + lease)).join('');
       return res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' }).end(body);
     }
     return res.writeHead(200, { 'Content-Type': 'video/mp2t' }).end(await readFile(join(media, path.slice(5))));

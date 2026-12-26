@@ -49,7 +49,7 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     const sockets = new WebSocketServer({ noServer: true });
     server.on('upgrade', (request, socket, head) => {
       const { pathname, searchParams } = new URL(request.url, 'http://localhost');
-      if (pathname !== '/media/socket' || searchParams.get('api_key') !== token || searchParams.get('deviceId') !== deviceId) {
+      if (pathname !== '/media/socket' || searchParams.get('ApiKey') !== token || searchParams.get('deviceId') !== deviceId) {
         socket.destroy();
         return;
       }

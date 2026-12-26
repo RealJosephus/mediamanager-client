@@ -83,6 +83,9 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
         return Response.json({});
       },
     });
+    const socket = new URL(session.realtime!.url);
+    assert.equal(socket.searchParams.get(name === 'Emby' ? 'api_key' : 'ApiKey'), 'private-token');
+    assert.equal(socket.searchParams.has(name === 'Emby' ? 'ApiKey' : 'api_key'), false);
     const [device] = await session.listPlaybackDevices!();
     assert.equal((await session.listPlaybackDevices!()).length, 1);
     assert.ok(device?.playing?.revision);

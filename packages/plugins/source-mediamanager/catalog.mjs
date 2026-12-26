@@ -299,7 +299,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
   const syncPlay = groupPlayback(request, login.User);
   const socketUrl = new URL('socket', root);
   socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:';
-  socketUrl.searchParams.set('api_key', token);
+  socketUrl.searchParams.set('ApiKey', token);
   socketUrl.searchParams.set('deviceId', deviceId);
   /** @type {import('../../plugin-sdk/src/index.ts').SourceRealtimeConnection} */
   const realtime = {
@@ -1368,7 +1368,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
       const extension = isHls ? 'm3u8' : isDash ? 'mpd' : (transcode ? source.TranscodingContainer : source.Container)?.toLowerCase();
       if (!isHls && (!useDecoder || !extension)) throw new Error('unsupported');
       if (transcode || source.DirectStreamUrl) {
-        if (![...url.searchParams.keys()].some(key => /^(api_?key|x-emby-token)$/i.test(key))) url.searchParams.set('api_key', token());
+        if (![...url.searchParams.keys()].some(key => /^(api_?key|x-emby-token)$/i.test(key))) url.searchParams.set('ApiKey', token());
         if (source.LiveStreamId && ![...url.searchParams.keys()].some(key => /^livestreamid$/i.test(key))) {
           url.searchParams.set('LiveStreamId', source.LiveStreamId);
         }

@@ -176,7 +176,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
         vite.middlewares.use('/native-transport-test', (_req, res) => res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><title>Transport test</title>'));
         vite.httpServer.on('upgrade', (req, socket, head) => {
           const url = new URL(req.url, 'http://localhost');
-          if (url.pathname !== '/films/socket' || url.searchParams.get('api_key') !== token) return;
+          if (url.pathname !== '/films/socket' || url.searchParams.get('ApiKey') !== token) return;
           sockets.handleUpgrade(req, socket, head, client => {
             connections++; peak = Math.max(peak, sockets.clients.size);
             client.send(JSON.stringify({ MessageType: 'ForceKeepAlive', Data: 60 }));
@@ -619,7 +619,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       secondRelease(); second.close();
       const third = await mount('remounted');
       third.close();
-    }, origin.replace('http:', 'ws:') + '/films/socket?api_key=' + token);
+    }, origin.replace('http:', 'ws:') + '/films/socket?ApiKey=' + token);
     await until(() => sockets.clients.size === 0);
     assert.equal(connections - before, 2);
     await surface.close();

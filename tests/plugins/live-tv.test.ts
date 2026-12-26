@@ -515,7 +515,8 @@ for (const profile of profiles) {
     const stream = await prepare(), url = new URL(stream.url);
     assert.equal(url.pathname, prefix + 'Videos/channel/master.m3u8');
     assert.equal(url.searchParams.get('LiveStreamId'), liveId);
-    assert.equal(url.searchParams.get(profile.name === 'Jellyfin' ? 'ApiKey' : 'api_key'), 'test-token');
+    assert.equal(url.searchParams.get(profile.name === 'Emby' ? 'api_key' : 'ApiKey'), 'test-token');
+    assert.equal(url.searchParams.has(profile.name === 'Emby' ? 'ApiKey' : 'api_key'), false);
     assert.equal(stream.isLive, true);
     for (const event of ['start', 'progress', 'stop', 'stop'] as const) await session.update!(stream.id, event, 0, false);
     assert.equal(requests.filter(row => row.path === 'Sessions/Playing/Stopped').length, 1);
