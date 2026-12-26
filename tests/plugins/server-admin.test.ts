@@ -10,6 +10,7 @@ import { accountEditor } from '../../packages/plugins/source-mediamanager/accoun
 import { libraryEditor } from '../../packages/plugins/source-mediamanager/library-admin.mjs';
 import managerLabels from '../../packages/plugins/source-mediamanager/admin-labels.mjs';
 import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
+import { checkedActionDraftKeys, refreshDraft } from '../../packages/app-state/src/admin-draft.ts';
 
 const address = 'https://library.example/subpath';
 const id = 'a'.repeat(32);
@@ -1285,20 +1286,131 @@ test('session commands follow current server grants and cannot affect a replacem
     writes.push([path, init?.body ? JSON.parse(String(init.body)) : null]);
     return new Response(null, { status: 204 });
   }, address, { currentUser: id, deviceId: 'this' });
-  const view = await session.loadAdminState('sessions');
+  let view = await session.loadAdminState('sessions');
   assert.ok(validateUiSchema(view.schema).valid);
+  assert.deepEqual(Object.keys(view.baselineSnapshot).sort(), ['page', 'revision']);
   assert.doesNotMatch(JSON.stringify(view), /hidden-token|private\/audio/);
   const act = (id: string, values = {}) => session.performAdminAction(id, values, view.baselineSnapshot);
   allowed = false;
   await assert.rejects(act('stop:0'), /forbidden/);
   assert.ok(!(await session.loadAdminState('sessions')).schema.sections.some(section => section.fields.some(field => field.kind === 'danger-action')));
   allowed = true;
+  await assert.rejects(act('pause:0'), /configuration-changed/);
+  view = await session.loadAdminState('sessions');
   await assert.rejects(act('resume:0'), /forbidden/);
   await act('pause:0');
   await act('notify:0', { 'message:0': 'Ready' });
   receiver.PlayState.PlaySessionId = 'next';
   await assert.rejects(act('stop:0'), /configuration-changed/);
   assert.deepEqual(writes, [['Sessions/receiver/Playing/Pause', null], ['Sessions/receiver/Message', { Text: 'Ready' }]]);
+});
+
+test('session seek and audio commands bind to the reviewed transport, state and advertised capabilities', async () => {
+  const receiver = { DeviceId: 'desk', Id: 'receiver', UserId: id, DeviceName: 'Office', SupportsRemoteControl: true,
+    SupportedCommands: ['SetVolume', 'VolumeUp', 'VolumeDown', 'Mute', 'Unmute', 'ToggleMute'],
+    PlayState: { IsPaused: false, PlaySessionId: 'play-first', MediaSourceId: 'version-private', CanSeek: true,
+      PositionTicks: '12345678', IsMuted: false, VolumeLevel: 63 },
+    NowPlayingItem: { Id: 'track', Name: 'Piano', RunTimeTicks: '30500000' } };
+  const writes: [string, unknown][] = [];
+  let grant = receiver;
+  const session = adminOperations(async (path, init) => {
+    if (path === 'Sessions') return Response.json([receiver]);
+    if (path === 'Sessions?controllableByUserId=' + id) return Response.json([grant]);
+    assert.equal(init?.method, 'POST');
+    writes.push([path, init?.body ? JSON.parse(String(init.body)) : null]);
+    return new Response(null, { status: 204 });
+  }, address, { currentUser: id, deviceId: 'this' });
+  let view = await session.loadAdminState('sessions');
+  const act = (key: string, values = {}) => session.performAdminAction(key + ':0', values, view.baselineSnapshot);
+  const seek = (value: unknown) => act('seek', { 'position:0': value });
+  const volume = (value: unknown) => act('setVolume', { 'volume:0': value });
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.deepEqual(checkedActionDraftKeys(view, true), view.actionDraftKeys);
+  assert.doesNotMatch(JSON.stringify(view), /version-private|play-first|receiver/);
+  const fields = () => view.schema.sections.flatMap(section => section.fields);
+  assert.equal(fields().find(field => field.id === 'position:0')?.max, 3.05);
+  assert.equal(view.values['volume:0'], 63);
+  assert.equal(fields().find(field => field.id === 'mute:0')?.label, 'Mute');
+  assert.ok(!fields().some(field => field.id === 'volumeUp:0'));
+  for (const invalid of [-1, 3.051, '2', null, NaN, Infinity]) await assert.rejects(seek(invalid), /invalid-setting/);
+  for (const invalid of [-1, 101, 2.5, '2', null, NaN, Infinity]) await assert.rejects(volume(invalid), /invalid-setting/);
+  await assert.rejects(act('volumeUp'), /forbidden/);
+  await seek(2.75);
+  await volume(0);
+  await volume(100);
+  await act('mute');
+  receiver.PlayState.IsMuted = true;
+  await assert.rejects(act('mute'), /configuration-changed/);
+  view = await session.loadAdminState('sessions');
+  assert.equal(fields().find(field => field.id === 'mute:0')?.label, 'Unmute');
+  await act('mute');
+  receiver.PlayState.VolumeLevel = 42;
+  await assert.rejects(volume(12), /configuration-changed/);
+  receiver.PlayState.CanSeek = false;
+  await assert.rejects(seek(1), /forbidden/);
+  receiver.SupportedCommands = ['VolumeUp', 'VolumeDown', 'ToggleMute'];
+  await assert.rejects(volume(12), /forbidden/);
+  await assert.rejects(act('mute'), /configuration-changed/);
+  view = await session.loadAdminState('sessions');
+  assert.ok(!fields().some(field => field.id.startsWith('position') || field.id.startsWith('volume:')));
+  await act('volumeUp');
+  await act('volumeDown');
+  await act('mute');
+  grant = { ...receiver, UserId: 'different' };
+  await assert.rejects(act('volumeUp'), /forbidden/);
+  grant = receiver;
+  receiver.PlayState.MediaSourceId = 'another';
+  await assert.rejects(act('volumeUp'), /configuration-changed/);
+  assert.deepEqual(writes, [
+    ['Sessions/receiver/Playing/Seek?seekPositionTicks=27500000', null],
+    ['Sessions/receiver/Command', { Name: 'SetVolume', Arguments: { Volume: '0' } }],
+    ['Sessions/receiver/Command', { Name: 'SetVolume', Arguments: { Volume: '100' } }],
+    ...['Mute', 'Unmute', 'VolumeUp', 'VolumeDown', 'ToggleMute'].map(Name => ['Sessions/receiver/Command', { Name }]),
+  ]);
+});
+
+test('session inputs follow one reviewed playback across reordering and expire while a command is being checked', async () => {
+  const remote = (Id: string) => ({ Id, DeviceId: Id, UserId: id, DeviceName: Id, SupportsRemoteControl: true,
+    SupportedCommands: ['SetVolume', 'DisplayMessage'], PlayState: { MediaSourceId: 'one', CanSeek: true, VolumeLevel: 60 },
+    NowPlayingItem: { Id: 'track', RunTimeTicks: 900000000 } });
+  const first = remote('first'), second = remote('second');
+  let rows = [first, second];
+  const checking = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  let block = false;
+  const session = adminOperations(async path => {
+    if (path === 'Sessions') return Response.json(rows);
+    assert.equal(path, 'Sessions?controllableByUserId=' + id);
+    if (block) {
+      block = false;
+      checking.resolve();
+      await finish.promise;
+    }
+    return Response.json(rows);
+  }, address, { currentUser: id, deviceId: 'local' });
+  const before = await session.loadAdminState('sessions');
+  const inputs = { ...before.values, 'position:0': 72, 'volume:1': 40, 'message:1': 'hello' };
+  rows = [second, first];
+  const reordered = await session.loadAdminState('sessions');
+  const draft = refreshDraft(before, inputs, reordered);
+  assert.equal(draft.values['position:1'], 72);
+  assert.equal(draft.values['volume:0'], 40);
+  assert.equal(draft.values['message:0'], 'hello');
+  assert.equal(draft.values['position:0'], 0);
+  first.PlayState.MediaSourceId = 'two';
+  second.PlayState.VolumeLevel = 70;
+  const changed = await session.loadAdminState('sessions');
+  assert.deepEqual(refreshDraft(reordered, draft.values, changed).locked.sort(), ['position:1', 'volume:0']);
+  block = true;
+  const sending = session.performAdminAction('notify:0', { 'message:0': 'hello' }, changed.baselineSnapshot);
+  await checking.promise;
+  await session.loadAdminState('sessions');
+  finish.resolve();
+  await assert.rejects(sending, /configuration-changed/);
+  rows = [first, first, remote('local'), remote('../directory')];
+  const ambiguous = await session.loadAdminState('sessions');
+  assert.ok(ambiguous.schema.sections.every(section => section.fields.every(field => field.kind === 'status-card')));
+  rows = [first];
+  await assert.rejects(session.performAdminAction('pause:0', {}, ambiguous.baselineSnapshot), /forbidden/);
 });
 
 test('key administration keeps bearer tokens inside the session until confirmed and checks the exact key again', async () => {

@@ -19,6 +19,7 @@ import { makeMusicFixture, verifyMusicQuality } from './music-quality.mjs';
 import { makePhotoFixture, verifyPhotoEditing, verifyPhotos } from './photos.mjs';
 import { makeSeriesFixture, observeNextUp, seriesOptions, verifySeries } from './series.mjs';
 import { verifyUpstreamAudio } from './upstream-audio.mjs';
+import { verifyRemoteSession } from './remote-session.mjs';
 import { verifyUpstreamBooks } from './upstream-books.mjs';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
@@ -340,6 +341,10 @@ test('upstream source plays real media and persists per-account sessions', { tim
     const account = await plugin.restoreSource(transport);
     child.after(() => account.signOut());
     assert.equal(account.userId, opened.userId);
+    await child.test('session controls reach an authenticated playback device through the server', t =>
+      verifyRemoteSession(t, { root, kind, username, password, itemId: indexed.Id, sourceId: indexed.MediaSources[0].Id,
+        load: () => account.loadAdminState('sessions'),
+        perform: (view, key, values) => account.performAdminAction(key, values, view.baselineSnapshot) }));
     await child.test('measure an authenticated transfer after restoring the session', async () => {
       assert.equal((await account.sampleTransfer(131072, AbortSignal.timeout(15000))).bytes, 131072);
     });

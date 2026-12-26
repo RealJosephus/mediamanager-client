@@ -10,6 +10,7 @@ import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { createRealtimeSockets } from '../../packages/app-state/src/realtime-sockets.ts';
 import { openPlaybackReceiver } from '../../packages/app-state/src/playback-receiver.ts';
 import { SyncPlayRoom } from '../../packages/app-state/src/sync-play.ts';
+import { verifyRemoteSession } from './remote-session.mjs';
 import { connectSource as mediaManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { connectSource as jellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import managerManifest from '../../packages/plugins/source-mediamanager/manifest.json' with { type: 'json' };
@@ -124,6 +125,14 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
         await until('receiver visible again', async () => (await devices()).length === 1);
       } finally { await receiver.close(); }
       await until('closed receiver withdrawn', async () => !(await devices()).length);
+    });
+    await t.test('the administration workspace seeks, adjusts volume and toggles mute on a live session', async t => {
+      const username = 'CoreFlowAdmin', password = 'isolated-core-flow-password';
+      const { hub, slotId } = await participant(t, address, username, password, managerManifest, mediaManager);
+      const itemId = '2'.repeat(32);
+      await verifyRemoteSession(t, { root: new URL(address), kind: 'mediamanager', username, password, itemId, sourceId: itemId,
+        load: () => hub.loadAdminView(slotId, 'sessions'),
+        perform: (view, key, values) => hub.performAdminAction(slotId, view.revision, key, values) });
     });
     await t.test('server session lifecycle', async t => {
       const a = await participant(t, address, 'CoreFlowAdmin', 'isolated-core-flow-password', managerManifest, mediaManager);

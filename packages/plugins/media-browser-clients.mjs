@@ -1,6 +1,6 @@
 // @ts-check
 import { action } from './media-browser-controls.mjs';
-import { controllableSessions, playstatePath } from './device-playback.mjs';
+import { controllableSessions, playstatePath, seconds, seekPath } from './device-playback.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
@@ -8,8 +8,9 @@ import { controllableSessions, playstatePath } from './device-playback.mjs';
 /** @typedef {{ Id: string, Name?: string, CustomName?: string, LastUserId?: string, LastUserName?: string, AppName?: string,
  *   AppVersion?: string, DateLastActivity?: string }} Device */
 /** @typedef {{ Id: string, DeviceId?: string, DeviceName?: string, UserId?: string, UserName?: string, Client?: string, ApplicationVersion?: string,
- *   LastActivityDate?: string, NowPlayingItem?: {Id?: string, Name?: string}, IsActive?: boolean, SupportsRemoteControl?: boolean,
- *   SupportedCommands?: string[], PlayState?: {PlaySessionId?: string, IsPaused?: boolean, PlayMethod?: string, PositionTicks?: number} }} Session */
+ *   LastActivityDate?: string, NowPlayingItem?: {Id?: string, Name?: string, RunTimeTicks?: string | number}, IsActive?: boolean, SupportsRemoteControl?: boolean,
+ *   SupportedCommands?: string[], PlayState?: {PlaySessionId?: string, MediaSourceId?: string, IsPaused?: boolean, PlayMethod?: string,
+ *     PositionTicks?: string | number, CanSeek?: boolean, IsMuted?: boolean, VolumeLevel?: number} }} Session */
 
 /** @param {unknown[]} values */
 function line(values) { return values.filter(value => typeof value === 'string' && value.trim()).join(' · '); }
@@ -30,7 +31,27 @@ function deviceIdentity(row) {
 /** @param {Session} row */
 function sessionIdentity(row) {
   return { id: row.Id, device: row.DeviceId ?? '', user: row.UserId ?? '', play: row.PlayState?.PlaySessionId ?? '',
-    item: row.NowPlayingItem?.Id ?? '', paused: row.PlayState?.IsPaused === true };
+    version: row.PlayState?.MediaSourceId ?? '', item: row.NowPlayingItem?.Id ?? '', paused: row.PlayState?.IsPaused === true };
+}
+
+/** @param {Session} row */
+function sessionControls(row) {
+  const state = row.PlayState;
+  const duration = state?.CanSeek === true && row.NowPlayingItem?.Id ? seconds(row.NowPlayingItem.RunTimeTicks) : undefined;
+  /** @param {string} command */
+  const supports = command => Array.isArray(row.SupportedCommands) && row.SupportedCommands.includes(command);
+  const volume = state?.VolumeLevel;
+  const muted = state?.IsMuted;
+  const mute = typeof muted === 'boolean' ? muted ? 'Unmute' : 'Mute' : undefined;
+  return {
+    duration: duration && duration > 0 ? duration : undefined,
+    setVolume: supports('SetVolume'),
+    volume: typeof volume === 'number' && Number.isInteger(volume) && volume >= 0 && volume <= 100 ? volume : undefined,
+    up: supports('VolumeUp'), down: supports('VolumeDown'),
+    muted: typeof muted === 'boolean' ? muted : undefined,
+    mute: mute && supports(mute) ? mute : supports('ToggleMute') ? 'ToggleMute' : undefined,
+    notify: supports('DisplayMessage'),
+  };
 }
 
 /**
@@ -39,6 +60,11 @@ function sessionIdentity(row) {
  * @param {{ currentUser?: string, deviceId?: string, postDeletes?: boolean, deviceNames?: boolean }} options
  */
 export function connectedClients(tr, request, { currentUser, deviceId, postDeletes = false, deviceNames = true }) {
+  /** @type {Map<string, string>} */
+  let identities = new Map();
+  /** @type {Map<string, string>} */
+  let deviceKeys = new Map();
+  let serial = 0;
   /** @returns {Promise<Device[]>} */
   async function devices() {
     const data = await (await request('Devices')).json();
@@ -55,6 +81,14 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
 
   async function devicePage() {
     const rows = await devices();
+    const seen = new Set(), duplicate = new Set();
+    for (const { Id } of rows) {
+      if (seen.has(Id)) duplicate.add(Id);
+      seen.add(Id);
+    }
+    const next = new Map();
+    /** @type {Record<string, string>} */
+    const actionDraftKeys = {};
     /** @type {Record<string, unknown>} */
     const values = {};
     /** @type {Section[]} */
@@ -64,15 +98,21 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
       values[id] = [row.Id, line([row.AppName, row.AppVersion]), line([row.LastUserName, tr.timestamp(row.DateLastActivity)])].filter(Boolean).join('\n');
       /** @type {Field[]} */
       const fields = [{ id, kind: 'status-card', label: tr('Device details') }];
-      if (deviceNames) {
+      if (deviceNames && !duplicate.has(row.Id)) {
+        const key = JSON.stringify(deviceIdentity(row));
+        const identity = deviceKeys.get(key) ?? 'device-' + ++serial;
+        next.set(key, identity);
+        actionDraftKeys['name:' + i] = identity;
         values['name:' + i] = row.CustomName ?? '';
         fields.push({ id: 'name:' + i, kind: 'text', label: tr('Custom name (leave blank for the original name)') },
           action('renameDevice:' + i, tr('Save name'), tr('Change the display name for {name}?', { name: title })));
       }
-      if (removable(row)) fields.push(action('removeDevice:' + i, tr('Remove device'), tr('Revoke the sign-ins for {name}?', { name: title + ' (' + row.Id + ')' })));
+      if (!duplicate.has(row.Id) && removable(row)) fields.push(action('removeDevice:' + i, tr('Remove device'), tr('Revoke the sign-ins for {name}?', { name: title + ' (' + row.Id + ')' })));
       return { id: 'device:' + i, title, fields };
     });
-    return state('devices', tr('Registered devices'), sections, values, rows.map(deviceIdentity));
+    deviceKeys = next;
+    return { ...state('devices', tr('Registered devices'), sections, values,
+      rows.map(row => duplicate.has(row.Id) ? null : deviceIdentity(row))), actionDraftKeys };
   }
 
   /** @returns {Promise<{ rows: Session[], permitted: Set<string> }>} */
@@ -81,17 +121,29 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
     if (!Array.isArray(rows) || rows.some(row => typeof row?.Id !== 'string' || !row.Id)) throw Error('response');
     const remote = rows.filter(row => row.SupportsRemoteControl === true && row.IsActive !== false
       && row.DeviceId && row.DeviceId !== deviceId && /^[a-zA-Z0-9_-]{1,256}$/.test(row.Id));
-    const permitted = new Set(remote.map(row => String(row.Id)));
+    const seen = new Set(), duplicate = new Set();
+    for (const { Id } of rows) {
+      if (seen.has(Id)) duplicate.add(Id);
+      seen.add(Id);
+    }
+    const permitted = new Set(remote.map(row => String(row.Id)).filter(id => !duplicate.has(id)));
     if (permitted.size && currentUser) {
       // Being an administrator does not grant remote control of another user's session.
       const granted = await controllableSessions(request, currentUser);
-      for (const id of permitted) if (!granted.some(row => row.Id === id)) permitted.delete(id);
+      for (const row of remote) {
+        const matches = granted.filter(entry => entry.Id === row.Id);
+        const [match] = matches;
+        if (matches.length !== 1 || !match || match.DeviceId !== row.DeviceId || match.UserId !== row.UserId) permitted.delete(row.Id);
+      }
     }
     return { rows, permitted };
   }
 
   async function sessionPage() {
     const { rows, permitted } = await sessions();
+    /** @type {Record<string, string>} */
+    const actionDraftKeys = {};
+    const next = new Map();
     /** @type {Record<string, unknown>} */
     const values = {};
     /** @type {Section[]} */
@@ -99,8 +151,10 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
     for (const [i, row] of rows.entries()) {
       const target = sessionIdentity(row);
       const title = line([row.DeviceName, row.UserName]) || row.Client || row.Id;
-      const ticks = row.PlayState?.PositionTicks;
-      const position = typeof ticks === 'number' && Number.isFinite(ticks) ? tr.number(Math.floor(ticks / 10_000_000)) + ' s' : '';
+      const current = seconds(row.PlayState?.PositionTicks);
+      const controls = sessionControls(row);
+      const position = current === undefined ? '' : tr.number(Math.floor(current)) +
+        (controls.duration ? ' / ' + tr.number(Math.floor(controls.duration)) : '') + ' s';
       const id = 'session:' + i;
       const method = row.PlayState?.PlayMethod;
       const stream = method === 'DirectPlay' ? tr('Direct play') : method === 'DirectStream' ? tr('Direct stream')
@@ -116,7 +170,40 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
           action('stop:' + i, tr('Stop'), tr('Stop playback on {name}?', { name: title })));
       }
       sections.push({ id: 'client:' + i, title, fields });
-      if (permitted.has(row.Id) && row.SupportedCommands?.includes('DisplayMessage')) {
+      if (!permitted.has(row.Id)) continue;
+      // Session directories reorder after every activity. Never restore drafts
+      // by the numeric row or reuse a seek destination for another edition.
+      const key = JSON.stringify([target.id, target.device, target.user, target.play, target.item, target.version]);
+      const identity = identities.get(key) ?? 'client-' + ++serial;
+      next.set(key, identity);
+      if (controls.duration !== undefined) {
+        const max = controls.duration;
+        const field = 'position:' + i;
+        actionDraftKeys[field] = identity + ':position:' + max;
+        values[field] = Math.min(max, Math.floor(current ?? 0));
+        sections.push({ id: 'seekTo:' + i, title: tr('Playback position') + ' · ' + title, fields: [
+          { id: field, kind: 'number', label: tr('Position in seconds'), min: 0, max, required: true },
+          action('seek:' + i, tr('Seek'), tr('Change playback position on {name}?', { name: title })),
+        ] });
+      }
+      if (controls.setVolume) {
+        const field = 'volume:' + i;
+        actionDraftKeys[field] = identity + ':volume:' + (controls.volume ?? 'unknown');
+        values[field] = controls.volume ?? null;
+        sections.push({ id: 'level:' + i, title: tr('Volume') + ' · ' + title, fields: [
+          { id: field, kind: 'number', label: tr('Volume') + ' (%)', min: 0, max: 100, step: 1, required: true },
+          action('setVolume:' + i, tr('Set volume'), tr('Change the volume on {name}?', { name: title })),
+        ] });
+      } else {
+        if (controls.down) fields.push(action('volumeDown:' + i, tr('Volume down'), tr('Change the volume on {name}?', { name: title })));
+        if (controls.up) fields.push(action('volumeUp:' + i, tr('Volume up'), tr('Change the volume on {name}?', { name: title })));
+      }
+      if (controls.mute) {
+        const label = controls.muted === undefined ? 'Toggle mute' : controls.muted ? 'Unmute' : 'Mute';
+        fields.push(action('mute:' + i, tr(label), tr('Change the mute setting on {name}?', { name: title })));
+      }
+      if (controls.notify) {
+        actionDraftKeys['message:' + i] = identity + ':message';
         values['message:' + i] = '';
         sections.push({ id: 'send:' + i, title: tr('Message') + ' · ' + title, fields: [
           { id: 'message:' + i, kind: 'text', label: tr('Message'), required: true },
@@ -124,18 +211,21 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
         ] });
       }
     }
-    return state('sessions', tr('Sessions'), sections, values, rows.map(sessionIdentity));
+    identities = next;
+    return { ...state('sessions', tr('Sessions'), sections, values, rows.map(row => ({ identity: sessionIdentity(row),
+      permitted: permitted.has(row.Id), controls: sessionControls(row) }))), actionDraftKeys };
   }
 
-  /** @param {string} id @param {Snapshot} inputs @param {Snapshot} baseline
+  /** @param {string} id @param {Snapshot} inputs @param {Snapshot} baseline @param {() => unknown} check
    * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
-  async function act(id, inputs, baseline) {
-    if (!/^[A-Za-z]+:\d+$/.test(id) || !Array.isArray(baseline.targets)) throw Error('forbidden');
+  async function act(id, inputs, baseline, check) {
+    if (!/^[A-Za-z]+:(?:0|[1-9]\d*)$/.test(id) || !Array.isArray(baseline.targets)) throw Error('forbidden');
     const [command, index] = id.split(':');
     const prior = baseline.targets[Number(index)];
     if (!prior) throw Error('forbidden');
     if (baseline.page === 'devices' && (command === 'removeDevice' || command === 'renameDevice')) {
       const matches = (await devices()).filter(row => row.Id === prior.id);
+      check();
       const [row] = matches;
       if (matches.length !== 1 || !row || JSON.stringify(deviceIdentity(row)) !== JSON.stringify(prior)) throw Error('configuration-changed');
       const query = new URLSearchParams({ id: row.Id });
@@ -149,20 +239,48 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
       await request('Devices/Options?' + query, { method: 'POST', body: JSON.stringify({ CustomName: custom.trim() || null }) });
       return { outcome: 'completed', message: tr('Device name saved.') };
     }
-    if (baseline.page !== 'sessions') throw Error('forbidden');
+    if (baseline.page !== 'sessions' || !prior.permitted) throw Error('forbidden');
     const { rows, permitted } = await sessions();
-    const matches = rows.filter(row => row.Id === prior.id);
+    check();
+    const { controls: before, identity: reviewed } = prior;
+    const matches = rows.filter(row => row.Id === reviewed.id);
     const [row] = matches;
-    if (matches.length !== 1 || !row || JSON.stringify(sessionIdentity(row)) !== JSON.stringify(prior)) throw Error('configuration-changed');
+    if (matches.length !== 1 || !row || JSON.stringify(sessionIdentity(row)) !== JSON.stringify(reviewed)) throw Error('configuration-changed');
     if (!permitted.has(row.Id)) throw Error('forbidden');
-    if (command === 'notify' && row.SupportedCommands?.includes('DisplayMessage')) {
+    const controls = sessionControls(row);
+    if (command === 'notify' && before.notify && controls.notify) {
       const message = inputs['message:' + index];
       if (typeof message !== 'string' || !message.trim()) throw Error('invalid-setting');
       await request('Sessions/' + encodeURIComponent(row.Id) + '/Message', { method: 'POST', body: JSON.stringify({ Text: message.trim() }) });
       return { outcome: 'completed', message: tr('Message sent.') };
     }
-    if (!prior.item || (command !== 'stop' && command !== 'resume' && command !== 'pause')
-      || (command === 'pause' && prior.paused) || (command === 'resume' && !prior.paused)) throw Error('forbidden');
+    if (command === 'seek' && before.duration && controls.duration) {
+      const position = inputs['position:' + index];
+      if (before.duration !== controls.duration) throw Error('configuration-changed');
+      if (typeof position !== 'number' || !Number.isFinite(position) || position < 0 || position > controls.duration) throw Error('invalid-setting');
+      await request(seekPath(row.Id, position, controls.duration), { method: 'POST' });
+      return { outcome: 'completed', message: tr('Playback command sent.') };
+    }
+    if (command === 'setVolume' || command === 'volumeUp' || command === 'volumeDown' || command === 'mute') {
+      let payload;
+      if (command === 'mute' && before.mute && controls.mute) {
+        if (before.mute !== controls.mute || before.muted !== controls.muted) throw Error('configuration-changed');
+        payload = { Name: controls.mute };
+      } else if (command === 'setVolume' && before.setVolume && controls.setVolume) {
+        const volume = inputs['volume:' + index];
+        if (before.volume !== controls.volume) throw Error('configuration-changed');
+        if (typeof volume !== 'number' || !Number.isInteger(volume) || volume < 0 || volume > 100) throw Error('invalid-setting');
+        payload = { Name: 'SetVolume', Arguments: { Volume: String(volume) } };
+      } else if (command === 'volumeUp' && !before.setVolume && !controls.setVolume && before.up && controls.up) {
+        payload = { Name: 'VolumeUp' };
+      } else if (command === 'volumeDown' && !before.setVolume && !controls.setVolume && before.down && controls.down) {
+        payload = { Name: 'VolumeDown' };
+      } else throw Error('forbidden');
+      await request('Sessions/' + encodeURIComponent(row.Id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
+      return { outcome: 'completed', message: tr('Playback command sent.') };
+    }
+    if (!reviewed.item || (command !== 'stop' && command !== 'resume' && command !== 'pause')
+      || (command === 'pause' && reviewed.paused) || (command === 'resume' && !reviewed.paused)) throw Error('forbidden');
     await request(playstatePath(row.Id, command), { method: 'POST' });
     return { outcome: 'completed', message: tr('Playback command sent.') };
   }

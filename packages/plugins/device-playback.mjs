@@ -19,7 +19,7 @@ function matches(value, expected) {
 }
 
 /** @param {unknown} value */
-function seconds(value) {
+export function seconds(value) {
   const ticks = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
   return typeof ticks === 'number' && Number.isSafeInteger(ticks) && ticks >= 0 ? ticks / 10000000 : undefined;
 }
@@ -29,6 +29,12 @@ function ticks(position) {
   const value = Math.round(position * 10000000);
   if (!Number.isFinite(position) || position < 0 || !Number.isSafeInteger(value)) throw Error('position');
   return String(value);
+}
+
+/** @param {string} id @param {number} position @param {number} duration */
+export function seekPath(id, position, duration) {
+  if (!identifier(id) || !Number.isFinite(duration) || duration <= 0 || position > duration) throw Error('position');
+  return 'Sessions/' + encodeURIComponent(id) + '/Playing/Seek?seekPositionTicks=' + ticks(position);
 }
 
 /** @param {number} index @param {number} minimum */
@@ -109,7 +115,7 @@ export function devicePlayback(request, serverId, userId, deviceId) {
       path += '?' + query;
     } else if (command.type === 'seek') {
       if (!target.playing?.canSeek || command.position > (target.playing.duration ?? 0)) throw Error('position');
-      path += '/Seek?seekPositionTicks=' + ticks(command.position);
+      path = seekPath(id, command.position, target.playing.duration ?? 0);
     } else {
       path = playstatePath(id, command.type);
     }

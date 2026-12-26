@@ -392,7 +392,7 @@ export function adminOperations(request, root, options = {}) {
   const slot = page => configurationPages.has(page) || page === 'trickplay' || page === 'repositories' || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
     : extension?.pages?.owns(page) ? 'extension'
     : defaults.owns(page) ? 'defaults'
-    : page === 'libraries' ? page : page.startsWith('library:') ? 'library'
+    : page === 'libraries' || page === 'sessions' || page === 'devices' ? page : page.startsWith('library:') ? 'library'
     : page.startsWith('task:') ? 'task'
     : metadata.owns(page) ? 'metadata'
     : page.startsWith('package:') ? 'catalog'
@@ -906,7 +906,9 @@ export function adminOperations(request, root, options = {}) {
         return accounts.act(action, values, resolveForm(baseline), () => resolveForm(baseline));
       }
       if (baseline?.page === 'Branding' && branding) return branding.act(action, values, resolveForm(baseline), () => resolveForm(baseline));
-      if (baseline?.page === 'sessions' || baseline?.page === 'devices') return clients.act(action, values, baseline);
+      if (baseline?.page === 'sessions' || baseline?.page === 'devices') {
+        return clients.act(action, values, resolveForm(baseline), () => resolveForm(baseline));
+      }
       if (baseline?.page === 'keys') return keys.act(action, values, baseline);
       if (baseline?.page === 'live-sources' || baseline?.page === 'live-discover') return live.act(action, values, baseline);
       if (typeof baseline?.page === 'string' && baseline.page.startsWith('live-lineup:')) return live.lineups.act(action, values, baseline);
