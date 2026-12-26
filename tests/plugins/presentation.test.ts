@@ -1327,14 +1327,18 @@ test('Emby checks every appended occurrence across pages, including album and se
 });
 
 test('Emby 4.9 reassigns positional playlist handles after moving a film between duplicates', async () => {
-  let writes = 0, reads = 0;
+  let writes = 0, reads = 0, grants = 0;
   const { session } = await fixture(emby, {
     playlistWrite(path) {
       writes++;
       assert.equal(path, 'Playlists/' + set + '/Items/502/Move/0');
     },
-    pager(path) {
+    pager(path, params) {
       if (path.endsWith('/' + set)) return Response.json({ Id: set, Name: 'Encore', Type: 'Playlist', CanEditItems: true });
+      if (params.get('Fields') === 'CanDelete') {
+        grants++;
+        return Response.json({ Items: [{ Id: set, Name: 'Encore', Type: 'Playlist', CanDelete: false }] });
+      }
       if (writes) reads++;
       const items = (writes ? [b, a, a] : [a, b, a]).map((Id, index) => ({
         Type: 'Movie', Id, Name: 'Film', PlaylistItemId: String(reads === 1 ? [502, 501, 503][index] : 501 + index),
@@ -1346,9 +1350,13 @@ test('Emby 4.9 reassigns positional playlist handles after moving a film between
   const move = { type: 'move' as const, id: set, index: 1, entryId: '502', itemId: b, to: 0 };
   assert.deepEqual(await session.editPlaylist!(revision, move), { id: set });
   assert.equal(reads, 3);
+  assert.equal(grants, 0);
   const list = await session.mediaList!(revision, set, 0);
+  assert.equal(grants, 1);
+  assert.equal(list.canDelete, undefined);
   assert.deepEqual(list.entries.map(row => [row.card.id, row.entryId]), [[b, '501'], [a, '502'], [a, '503']]);
   await assert.rejects(session.editPlaylist!(revision, move), /configuration-changed/);
+  assert.equal(grants, 1);
   assert.equal(writes, 1);
 });
 

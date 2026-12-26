@@ -147,8 +147,9 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     return { base, item, collection, editable: !!grant && key(grant.UserId) === key(userId) && grant.CanEdit === true };
   }
 
-  /** @type {(revision: string, listId: string, offset: number, signal?: AbortSignal, playback?: boolean) => Promise<ListPage>} */
-  const readMediaList = async (revision, listId, offset, signal, playback) => {
+  /** @type {(revision: string, listId: string, offset: number, signal?: AbortSignal, mode?: 'display' | 'playback' | 'edit') => Promise<ListPage>} */
+  const readMediaList = async (revision, listId, offset, signal, mode = 'edit') => {
+    const playback = mode === 'playback';
     const params = pagination(offset);
     const { playlistEntryIds } = check(revision);
     const { base, item, collection, editable: playlistGrant } = await access(listId, signal, playback);
@@ -163,7 +164,8 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       get((collection || variant ? accountItems : base + '/Items') + '?' + params, signal),
       playlistGrant && !playlistEntryIds ? restricted(base, signal) : undefined,
       collection ? !playback && (!variant || item.CanEditItems !== false) && collectionGrant(revision, signal) : playlistGrant,
-      playback ? false : deletionPermission(item, signal),
+      // Repeated order checks must only observe the membership being edited.
+      mode === 'display' ? deletionPermission(item, signal) : false,
     ]);
     const state = check(revision);
     if (!Array.isArray(page.Items) || (page.StartIndex != null && page.StartIndex !== offset)) throw new Error('response');
@@ -216,7 +218,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   };
   /** @type {Contract['mediaList']} */
   const mediaList = async (revision, listId, offset, options) =>
-    (await readMediaList(revision, listId, offset, undefined, options?.playback === true)).list;
+    (await readMediaList(revision, listId, offset, undefined, options?.playback ? 'playback' : 'display')).list;
 
   // Jellyfin directory rows can grant deletion to an editor who does not
   // own the playlist. Only Emby also uses the explicit CanDelete projection
@@ -478,7 +480,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
         const { base, editable, collection } = await access(change.id, signal);
         check(revision);
         if (!editable || collection) throw new Error('forbidden');
-        const before = variant ? (await readMediaList(revision, change.id, 0, signal, true)).list : undefined;
+        const before = variant ? (await readMediaList(revision, change.id, 0, signal, 'playback')).list : undefined;
         if (before && before.total === undefined) throw new Error('configuration-changed');
         await send(base + '/Items' + (variant ? '' : '?' + params), { method: 'POST',
           body: variant ? JSON.stringify({ Ids: ids.join(','), userId, SkipDuplicates: false }) : undefined }, signal);
