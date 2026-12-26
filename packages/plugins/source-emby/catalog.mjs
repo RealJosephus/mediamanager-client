@@ -272,8 +272,8 @@ function createRequest(root, authHeader, transport, currentToken = () => '') {
     if (ifMatch) headers.set('If-Match', ifMatch);
     if (options?.body) {
       const form = 'application/x-www-form-urlencoded; charset=UTF-8';
-      const recovery = path === 'Users/ForgotPassword' || path === 'Users/ForgotPassword/Pin';
-      headers.set('Content-Type', recovery && new Headers(options.headers).get('Content-Type') === form ? form : bodyType(options.headers));
+      const acceptsForm = path === 'Users/ForgotPassword' || path === 'Users/ForgotPassword/Pin' || path === 'LiveTv/ChannelMappings';
+      headers.set('Content-Type', acceptsForm && new Headers(options.headers).get('Content-Type') === form ? form : bodyType(options.headers));
     }
     let response;
     try {

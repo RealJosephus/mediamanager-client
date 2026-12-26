@@ -783,6 +783,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
         storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'dvr-operator'),
       });
+      const channelLogin = { username: 'Channel manager', password: randomUUID() };
+      const channelUser = await (await provision('/Users/New', { Name: channelLogin.username, Password: channelLogin.password })).json();
+      await provision('/Users/' + channelUser.Id + '/Policy', { ...channelUser.Policy, IsAdministrator: true });
+      const embyChannels = await connectEmby({ address, ...channelLogin, deviceId: randomUUID(), version: '1' });
       const editor = await restoreSource({ ...adminContext, async fetch(input, init) {
         const path = new URL(String(input)).pathname;
         if (path.startsWith('/LiveTv/') && ['POST', 'DELETE'].includes(init?.method)) {
@@ -795,10 +799,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         return fetch(input, init);
       } });
       try {
-        await verifyLiveSources(editor, () => readConfiguration('/LiveTv'), directory, directory, 'mediamanager', true, recorder);
+        await verifyLiveSources(editor, () => readConfiguration('/LiveTv'), directory, directory, 'mediamanager', true, recorder, embyChannels.admin);
         assert.deepEqual(writes, ['TunerHosts', 'TunerHosts', 'ListingProviders', 'ListingProviders',
           'ChannelMappings', 'ChannelMappings', 'ListingProviders', 'TunerHosts'].map(name => '/LiveTv/' + name));
-      } finally { editor.dispose?.(); await recorder.signOut(); }
+      } finally { editor.dispose?.(); await recorder.signOut(); await embyChannels.signOut(); }
     });
     await t.test('verify and configure a subscription guide without exposing its credentials to the host', async () => {
       const operations = [];

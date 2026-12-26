@@ -12,6 +12,7 @@ import { serverPaths } from '../media-browser-paths.mjs';
 import sharedLabels from '../media-browser-labels.mjs';
 import adminLabels from './admin-labels.mjs';
 import { readTranscoding, saveTranscoding, videoOptions } from './transcoding.mjs';
+import { channelAdministration, channelDirectory } from './channels.mjs';
 import { inlineNetwork } from './network-admin.mjs';
 import { applyEdits, display, needsPremiere, record, rows, translateEditor } from './generic-edit.mjs';
 /** @typedef {import('./generic-edit.mjs').EditForm} EditForm */
@@ -168,6 +169,9 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   const readVideo = () => readTranscoding(request, json, serverId, localize({ ...sharedLabels, ...adminLabels }, clientLocale));
   let clientLocale = /^[a-z\d-]{1,48}$/i.test(locale) ? locale : 'en-US';
   let tr = localize(adminLabels, clientLocale);
+  const stations = channelAdministration(request, json, userId, serverId, () => localize({ ...sharedLabels, ...adminLabels }, clientLocale));
+  /** @type {Awaited<ReturnType<typeof stations.editor>> | undefined} */
+  let station;
   const pages = /** @type {Map<string, Page>} */ (new Map());
   const sessionId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
   let revision = 0, /** @type {Editor | undefined} */ current;
@@ -295,9 +299,11 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     return { page, form, type: String(container.TypeName ?? ''), save, stage, etag, state };
   }
   /** @param {SourceAdminState} state @param {Editor} [editor] @param {boolean} [sharedPage]
-   * @param {Awaited<ReturnType<typeof readTranscoding>>} [transcoding] @returns {SourceAdminState} */
-  function publish(state, editor, sharedPage = false, transcoding) {
+   * @param {Awaited<ReturnType<typeof readTranscoding>>} [transcoding]
+   * @param {Awaited<ReturnType<typeof stations.editor>>} [channel] @returns {SourceAdminState} */
+  function publish(state, editor, sharedPage = false, transcoding, channel) {
     current = editor;
+    station = channel;
     video = transcoding;
     settings = sharedPage ? state : undefined;
     paths.clear();
@@ -337,12 +343,17 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   return {
     loadAdminState: (page, _presentation, uiLocale, formats, query) => serialized(async () => {
       await authorize();
-      if (query !== undefined && page !== 'activity' && !page?.startsWith('activity:')) throw Error('forbidden');
+      if (query !== undefined && page !== 'activity' && !page?.startsWith('activity:') && !channelDirectory(page)) throw Error('forbidden');
       if (uiLocale && clientLocale !== uiLocale && /^[a-z\d-]{1,48}$/i.test(uiLocale)) {
         clientLocale = uiLocale;
         tr = localize(adminLabels, clientLocale);
       }
       if (page === undefined) return publish(await index());
+      if (channelDirectory(page)) return publish(await stations.directory(page, query));
+      if (page.startsWith(stations.details)) {
+        const view = await stations.editor(page);
+        return publish(view.state, undefined, false, undefined, view);
+      }
       if (page === videoOptions) {
         try {
           const view = await readVideo();
@@ -357,7 +368,8 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         || page.startsWith('user-copy:') || page.startsWith('user-template:') || page.startsWith('device:')
         || page === 'provider-defaults' || page.startsWith('provider-defaults:')
         || page.startsWith('task:') || page.startsWith('library:') || page.startsWith('metadata:')) {
-        return publish(await shared.loadAdminState(page, undefined, clientLocale, formats, query), undefined, true);
+        const state = await shared.loadAdminState(page, undefined, clientLocale, formats, query);
+        return publish(page === 'live-sources' ? await stations.attach(state) : state, undefined, true);
       }
       const target = pages.get(page);
       if (!target) throw new Error('forbidden');
@@ -424,6 +436,13 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       return image;
     },
     performAdminAction: (id, values, snapshot) => serialized(async () => {
+      if (station) {
+        if (snapshot?.revision !== sessionId + '/' + revision) throw new Error('configuration-changed');
+        await authorize();
+        const prior = station;
+        station = undefined;
+        return prior.act(id, values);
+      }
       if (settings) {
         const state = await settingsBaseline(snapshot);
         const section = state.schema.sections.find(group => group.fields.some(field => field.id === id && field.kind === 'danger-action'));

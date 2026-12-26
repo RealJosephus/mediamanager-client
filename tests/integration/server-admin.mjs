@@ -544,7 +544,7 @@ async function verifyRecordingSettings(owner, read, initial) {
 }
 
 export async function verifyLiveSources(owner, read, directory, serverDirectory, kind = 'mediamanager', competingMapping = false,
-  recorder = owner) {
+  recorder = owner, embyChannels) {
   const playlist = 'controlled-source.m3u', guide = 'controlled-guide.xml';
   const file = name => serverDirectory.replace(/\/$/, '') + '/' + name;
   const initial = await read();
@@ -617,6 +617,42 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
     await select(await open(), 'auto');
     assert.deepEqual((await read()).ListingProviders[0].ChannelMappings, []);
     assert.equal((await open()).values.guideChannel, 'auto');
+  }
+  if (embyChannels) {
+    const sources = await embyChannels.loadAdminState('live-sources');
+    assert.ok(sources.pages.some(entry => entry.value === 'live-channels'));
+    const inventory = await embyChannels.loadAdminState('live-channels');
+    assert.ok(validateUiSchema(inventory.schema).valid);
+    assert.equal(inventory.pages.length, 1);
+    const key = inventory.pages[0].value;
+    const station = async () => {
+      const row = await embyChannels.loadAdminState(key);
+      assert.ok(validateUiSchema(row.schema).valid);
+      assert.doesNotMatch(JSON.stringify(row), /controlled-source|controlled-guide|127\.0\.0\.1|ManagementId/);
+      return row;
+    };
+    const action = async (item, command, values = {}) => {
+      const answer = await embyChannels.performAdminAction(command, values, item.baselineSnapshot);
+      assert.equal(answer.outcome, 'completed');
+    };
+    await action(await station(), 'disable');
+    assert.deepEqual(await recorder.listChannels(), []);
+    const disabled = await station();
+    assert.equal(disabled.pages.length, 0);
+    await action(disabled, 'enable');
+    assert.equal((await recorder.listChannels()).length, 1);
+    const map = async label => {
+      const choices = await embyChannels.loadAdminState((await station()).pages[0].value);
+      const field = choices.schema.sections[0].fields.find(item => item.id === 'guideChannel');
+      const option = field.options.find(choice => choice.label === label);
+      await action(choices, 'mapChannel', { guideChannel: option.value });
+      assert.equal((await station()).values.current, label);
+    };
+    await map('Alternative guide');
+    assert.deepEqual((await read()).ListingProviders[0].ChannelMappings.map(pair => pair.Value), ['c2']);
+    await action(await station(), 'unmap');
+    assert.deepEqual((await read()).ListingProviders[0].ChannelMappings, []);
+    await map('Local channel');
   }
   await act('ListingProviders:0', 'remove');
   assert.deepEqual((await read()).ListingProviders, []);
