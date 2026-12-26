@@ -164,6 +164,92 @@ test('a preview follows only an observed movie redirect and verifies the returne
   }
 });
 
+test('a stalled seekability probe releases its input and a late open cannot revive it', { timeout: 5000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { Input, live } = network();
+  const finish = Promise.withResolvers<void>();
+  class Delayed extends Input {
+    override async open(info: Parameters<Input['open']>[0]) {
+      await finish.promise;
+      return super.open(info);
+    }
+  }
+  const opening = openDirectMatroska(url, Delayed, t.signal);
+  t.mock.timers.tick(15000);
+  await assert.rejects(opening, { name: 'TimeoutError' });
+  finish.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(live.size, 0);
+});
+
+test('a stalled origin resumes the exact suffix while a paused decoder keeps its current route', { timeout: 5000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const phase of ['headers', 'body']) {
+    const { Input } = network();
+    const backup = url + '?server';
+    const calls: [string, number][] = [];
+    const ready = Promise.withResolvers<void>(), delayed = Promise.withResolvers<Response>();
+    let switched = 0, releases = 0;
+    const source = await openDirectMatroska(url, Input, t.signal, async (entry, options) => {
+      const start = Number(/^bytes=(\d+)-/u.exec(new Headers(options?.headers).get('Range')!)![1]);
+      calls.push([String(entry), start]);
+      const headers = { 'Content-Range': 'bytes ' + start + '-' + (start + 15) + '/' + length, ETag: '"cut"' };
+      if (entry === backup) return new Response(new Uint8Array(16).fill(42), { status: 206, headers });
+      if (phase === 'headers') { ready.resolve(); return delayed.promise; }
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new Uint8Array(8).fill(17)); },
+        pull() { ready.resolve(); },
+        cancel() { releases++; return new Promise(() => {}); },
+      }, { highWaterMark: 0 }), { status: 206, headers });
+    }, { url: backup, selected: () => { switched++; } });
+    assert.ok(source);
+    const decoder = source.createLoader(class {}), sample = new Uint8Array(8);
+    if (phase === 'body') {
+      assert.equal(await decoder.read(sample), 8);
+      assert.deepEqual(sample, new Uint8Array(8).fill(17));
+      t.mock.timers.tick(120000);
+      assert.equal(releases, 0);
+      assert.equal(switched, 0);
+    }
+    const read = decoder.read(sample);
+    await ready.promise;
+    t.mock.timers.tick(15000);
+    assert.equal(await read, 8);
+    assert.deepEqual(sample, new Uint8Array(8).fill(42));
+    assert.equal(switched, 1);
+    if (phase === 'headers') {
+      delayed.resolve(new Response(new ReadableStream({ cancel() { releases++; } })));
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(releases, 1);
+    assert.deepEqual(calls, [[url, 0], [backup, phase === 'body' ? 8 : 0]]);
+    source.close();
+  }
+});
+
+test('capped reads reject a disappearing version even through the same URL', async t => {
+  for (const [key, value] of [['ETag', '"cut"'], ['Last-Modified', 'Wed, 21 Oct 2015 07:28:00 GMT']] as const) {
+    const { Input } = network();
+    let releases = 0;
+    const source = await openDirectMatroska(url, Input, t.signal, async (_, options) => {
+      const start = Number(/^bytes=(\d+)-/u.exec(new Headers(options?.headers).get('Range')!)![1]);
+      const headers = new Headers({ 'Content-Range': 'bytes ' + start + '-' + (start + 7) + '/' + length });
+      if (start === 0) {
+        headers.set(key, value);
+        return new Response(new Uint8Array(8).fill(19), { status: 206, headers });
+      }
+      return new Response(new ReadableStream({ cancel() { releases++; } }), { status: 206, headers });
+    });
+    assert.ok(source);
+    const decoder = source.createLoader(class {}), sample = new Uint8Array(8);
+    assert.equal(await decoder.read(sample), 8);
+    assert.ok(await decoder.read(sample) < 0);
+    assert.equal(releases, 1);
+    assert.deepEqual(sample, new Uint8Array(8).fill(19));
+    source.close();
+  }
+});
+
 test('a rotated redirect resumes the missing suffix and shares the validated route with audio and previews', async t => {
   const { Input } = network();
   const backup = url + '?server';

@@ -1,5 +1,5 @@
 import { byteWindow, createMatroskaLoader } from './cluster-window.ts';
-import type { MediaHttpError } from './media-range.ts';
+import { awaitMedia, type MediaHttpError } from './media-range.ts';
 import { directRanges, type DirectRangeFallback } from './direct-ranges.ts';
 export type { DirectRangeFallback };
 
@@ -34,12 +34,18 @@ export async function openDirectMatroska(url: string, FetchInput: FetchInputCons
     segments.clear();
   }, { once: true });
   let size: number;
+  const probe = new AbortController();
+  const probing = AbortSignal.any([signal, probe.signal]);
+  const timer = setTimeout(() => probe.abort(new DOMException('Matroska probe stalled', 'TimeoutError')), 15000);
   try {
-    size = await first.open(info) < 0 ? 0 : Number(await first.size());
-    signal.throwIfAborted();
-    if (!Number.isSafeInteger(size) || size <= 0 || await first.seek(0n) < 0) { close(); return; }
-    signal.throwIfAborted();
+    const result = await awaitMedia(first.open(info), probing, () => stop(first));
+    probing.throwIfAborted();
+    size = result < 0 ? 0 : Number(await awaitMedia(first.size(), probing));
+    probing.throwIfAborted();
+    if (!Number.isSafeInteger(size) || size <= 0 || await awaitMedia(first.seek(0n), probing) < 0) { close(); return; }
+    probing.throwIfAborted();
   } catch (reason) { close(); throw reason; }
+  finally { clearTimeout(timer); }
 
   // The generic demuxer input does not expose response headers. For indexed
   // previews, observe the same GETs that fill the shared playback windows.

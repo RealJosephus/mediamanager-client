@@ -1,4 +1,4 @@
-import { checkMediaStatus, discardMedia, fetchMediaResponse, MediaHttpError, originalMediaBytes, parseContentRange, readMediaRange } from './media-range.ts';
+import { awaitMedia, checkMediaStatus, discardMedia, fetchMediaResponse, MediaHttpError, originalMediaBytes, parseContentRange, readMediaRange } from './media-range.ts';
 
 function identity(headers: Headers) {
   if (!originalMediaBytes(headers)) return;
@@ -43,8 +43,9 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     else origins.set(entry, origin);
     if (version && (version.etag !== current.etag || version.modified !== current.modified)) {
       blocked = true;
-      if ((version.etag && current.etag && version.etag !== current.etag) ||
-          (version.modified && current.modified && version.modified !== current.modified)) {
+      // A retry can reach a different storage host through the very same
+      // signed entry point. Never lose a validator already used by a cursor.
+      if ((version.etag && version.etag !== current.etag) || (version.modified && version.modified !== current.modified)) {
         throw new InvalidRange('Matroska source changed during playback');
       }
     }
@@ -76,9 +77,9 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
       rest = undefined;
     }
     function stop() { lifetime.abort(); discard(); }
-    async function open() {
+    async function open(opening: AbortSignal) {
       entry = preferFallback && fallback ? fallback.url : active;
-      const response = await request(entry, offset, end, signal);
+      const response = await request(entry, offset, end, opening);
       checkMediaStatus(response);
       const switching = entry === fallback?.url || entry !== active;
       const raw = response.headers.get('Content-Range');
@@ -90,11 +91,11 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
       const expected = whole ? size : range ? range.end + 1 - offset : undefined;
       const invalidLength = length !== null && (!/^\d+$/u.test(length) || !Number.isSafeInteger(count) || count === 0
         || (expected === undefined ? count > end + 1 - offset : count !== expected));
-      if (signal.aborted || !response.body || !originalMediaBytes(response.headers) || invalidLength || whole && raw !== null
+      if (opening.aborted || !response.body || !originalMediaBytes(response.headers) || invalidLength || whole && raw !== null
         || switching && (whole || !range || unknownSize) || !whole && (response.status !== 206 ||
           raw !== null && (!range || range.start !== offset || range.end > end || range.size !== size))) {
         discardMedia(response);
-        signal.throwIfAborted();
+        opening.throwIfAborted();
         throw new InvalidRange('Unexpected Matroska stream range (HTTP ' + response.status + ')');
       }
       // Playback can still consume an origin which hides Content-Range from
@@ -105,13 +106,26 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
       signal.addEventListener('abort', discard, { once: true });
       observe(entry, response, switching);
     }
+    // A user can pause for hours. Limit only the time spent waiting for the
+    // next non-empty chunk, including a redirect that never returns headers.
+    async function receive() {
+      const timeout = new AbortController();
+      const timer = setTimeout(() => timeout.abort(new DOMException('Media read stalled', 'TimeoutError')), 15000);
+      try {
+        if (!reader) await open(AbortSignal.any([signal, timeout.signal]));
+        for (;;) {
+          signal.throwIfAborted();
+          const next = await awaitMedia(reader!.read(), timeout.signal);
+          signal.throwIfAborted();
+          if (next.done || next.value.byteLength) return next;
+        }
+      } finally { clearTimeout(timer); }
+    }
     async function read(output: Uint8Array) {
       signal.throwIfAborted();
       while (!rest?.byteLength) {
         try {
-          if (!reader) await open();
-          signal.throwIfAborted();
-          const chunk = await reader!.read();
+          const chunk = await receive();
           signal.throwIfAborted();
           if (chunk.done) {
             if (offset !== responseEnd + 1) throw Error('Incomplete Matroska range');
