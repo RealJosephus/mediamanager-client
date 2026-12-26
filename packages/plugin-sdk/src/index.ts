@@ -1800,23 +1800,11 @@ export interface QualityOption {
 
 export type StreamDeliveryMode = 'server' | 'proxy-via-server' | 'redirect-302' | 'redirect-proxy';
 
-export type UiFieldKind =
-  | 'text'
-  | 'secret'
-  | 'number'
-  | 'switch'
-  | 'select'
-  | 'multiselect'
-  | 'key-value-table'
-  | 'record-list'
-  | 'path-rules'
-  | 'directory-picker'
-  | 'file-picker'
-  | 'status-card'
-  | 'image-preview'
-  | 'danger-action'
-  | 'rule-io'
-  | 'sandbox-html-link';
+const uiFieldKinds = [
+  'text', 'secret', 'number', 'switch', 'select', 'multiselect', 'key-value-table', 'record-list',
+  'path-rules', 'directory-picker', 'file-picker', 'status-card', 'image-preview', 'danger-action', 'rule-io', 'sandbox-html-link',
+] as const;
+export type UiFieldKind = (typeof uiFieldKinds)[number];
 
 export interface UiSchemaOption {
   value: string;
@@ -1979,10 +1967,7 @@ const VALID_SOURCE_CAPS = new Set<string>([
   'qualitySelection', 'transferTest', 'externalMatroskaProxy', 'deviceSignIn', 'connectionFlow', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music', 'instantMix', 'musicGenres', 'audiobooks',
   'syncPlay', 'devicePlayback', 'audioCasting', 'profileLock', 'userState', 'crossSourceSyncHub', 'declarativeAdmin', 'declarativeItemAdmin', 'declarativeAccount',
 ]);
-const VALID_UI_KINDS = new Set<string>([
-  'text', 'secret', 'number', 'switch', 'select', 'multiselect', 'key-value-table', 'record-list',
-  'path-rules', 'directory-picker', 'status-card', 'image-preview', 'danger-action', 'rule-io', 'sandbox-html-link',
-]);
+const VALID_UI_KINDS = new Set<string>(uiFieldKinds);
 const PORTABLE_ENTRY_EXT = /\.(?:mjs|js)$/i;
 const PORTABLE_ASSET_EXT = /\.(?:js|mjs|json|css|tflite|onnx|ncnn|param|bin|glsl|wgsl|vert|frag|comp)$/i;
 const CSS_ASSET_EXT = /\.css$/i;
