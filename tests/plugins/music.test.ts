@@ -188,6 +188,8 @@ for (const { name, connect } of sources) {
     let expectedEncoderStart = 33125678;
     let expectedRate = 128000;
     let requireSavedEdition = false;
+    let wrongEdition = false;
+    const cueRequests: string[] = [];
     const client = await connect({ address: 'https://music.example/base', username: 'Listener', password: '' }, {
       locale: 'en-US', deviceId: 'music-device', appVersion: '1', storage: createScopedStorage(createMemoryBackend(), 'music', 'slot'),
       fetch: async (input, init) => {
@@ -226,6 +228,10 @@ for (const { name, connect } of sources) {
             : [{ ...track, Type: 'MusicVideo' }, track] });
         }
         const body = init?.body ? JSON.parse(String(init.body)) : {};
+        if (path === 'MediaSegments/' + alternate && name !== 'Emby') {
+          cueRequests.push(path);
+          return Response.json({ Items: [{ Type: 'Intro', StartTicks: 1e7, EndTicks: 4e7, ItemId: wrongEdition ? song : alternate }] });
+        }
         if (path === 'Items/' + song + '/PlaybackInfo') {
           const profile = body.DeviceProfile;
           if (name === 'Emby') {
@@ -248,7 +254,10 @@ for (const { name, connect } of sources) {
           }
           assert.ok(profile.DirectPlayProfiles.length && profile.DirectPlayProfiles.every((p: { Type: string }) => p.Type === 'Audio'));
           assert.equal(profile.TranscodingProfiles[0].Container, 'mp3');
-          const source = { Id: alternate, Container: 'flac', MediaStreams: [{ Type: 'Audio', Codec: 'flac', Index: 1 },
+          const source = { Id: alternate, Container: 'flac', HasSegments: true,
+            ...(name === 'Emby' && { Chapters: [{ MarkerType: 'IntroStart', StartPositionTicks: 1e7 },
+              { MarkerType: 'IntroEnd', StartPositionTicks: 4e7 }] }),
+            MediaStreams: [{ Type: 'Audio', Codec: 'flac', Index: 1 },
             { Type: 'Video', Codec: 'mjpeg', Index: 0, IsAttachedPic: true }] };
           return Response.json({ PlaySessionId: playbackId, MediaSources: [{ ...source, SupportsDirectPlay: response === 'direct',
             SupportsTranscoding: true, TranscodingContainer: 'mp3', TranscodingUrl: response === 'foreign'
@@ -289,6 +298,9 @@ for (const { name, connect } of sources) {
     const url = new URL(stream.url);
     assert.equal(stream.playMethod, 'DirectPlay');
     assert.equal(stream.contentType, 'audio/flac');
+    assert.deepEqual(stream.segments, [{ kind: 'intro', start: 1, end: 4 }]);
+    assert.equal(stream.segmentSettings?.introSkip, 'ask');
+    assert.equal(cueRequests.length, name === 'Emby' ? 0 : 1);
     assert.deepEqual(stream.qualities.map(option => option.id),
       ['original', 'auto', 'mp3:320000', 'mp3:256000', 'mp3:192000', 'mp3:128000', 'mp3:96000', 'mp3:64000']);
     assert.deepEqual(stream.audioIndices, [1]);
@@ -311,6 +323,8 @@ for (const { name, connect } of sources) {
     requireSavedEdition = false;
     assert.equal(queued.id, second);
     assert.equal(queued.mediaSourceId, alternate);
+    assert.deepEqual(queued.segments, stream.segments);
+    assert.equal(cueRequests.length, name === 'Emby' ? 0 : 2);
     assert.deepEqual(new URL(queued.url).searchParams.getAll(key), [token]);
     await assert.rejects(client.prepareNextTrack!(song, musicProfiles), /request/);
     await client.update!(stream.id, 'progress', 2, true);
@@ -325,7 +339,10 @@ for (const { name, connect } of sources) {
     // Cancelling a queued transcode must leave the current song playing.
     playbackId = sessionId;
     response = 'transcode';
+    wrongEdition = true;
     const abandoned = await client.prepareNextTrack!(song, musicProfiles);
+    if (name !== 'Emby') assert.equal(abandoned.segments, undefined);
+    wrongEdition = false;
     await client.update!(abandoned.id, 'stop', 0, true);
     assert.equal(reports.at(-1)?.path, 'Videos/ActiveEncodings');
     await client.update!(queued.id, 'progress', 3.125, true);
@@ -346,6 +363,7 @@ for (const { name, connect } of sources) {
     assert.equal(locked.selectedQualityId, 'mp3:128000');
     assert.deepEqual(locked.recovery, { alternatives: [] });
     assert.equal(locked.timelineStartMs, 3312.5678);
+    assert.deepEqual(locked.segments, stream.segments, 'The trimmed stream uses the full track clock');
     assert.equal(locked.qualities[0]?.id, 'original');
     await client.update!(locked.id, 'stop', 3.3125678, true);
     for (const [duration, rate, start] of [

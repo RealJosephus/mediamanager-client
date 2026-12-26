@@ -204,7 +204,9 @@ test('audiobook capabilities require the music session and a duplicate reservati
         browseArtists: empty, browseAlbums: empty, browseTracks: empty, browseAudiobooks: empty, browseMusicGenres: empty,
         ...(account === 'partial' ? {} : { async albumTracks() { return []; } }),
         async prepareTrack() { return prepared; },
-        async prepareNextTrack() { return { ...prepared, id: reservation }; },
+        async prepareNextTrack() { return { ...prepared, id: reservation,
+          segments: [{ kind: 'intro', start: 4, end: reservation === 'invalid' ? NaN : 16 }],
+          segmentSettings: { introSkip: 'ask' } }; },
         async update(id, event) { events.push([id, event]); }, async signOut() {} };
     },
   };
@@ -228,12 +230,16 @@ test('audiobook capabilities require the music session and a duplicate reservati
   await assert.rejects(reserve(), /response/);
   reservation = ' ';
   await assert.rejects(reserve(), /response/);
+  reservation = 'invalid';
+  await assert.rejects(reserve(), /request/);
   reservation = 'distinct';
   const next = await reserve();
+  assert.deepEqual(next.segments, [{ kind: 'intro', start: 4, end: 16 }]);
+  assert.deepEqual(next.segmentSettings, { introSkip: 'ask' });
   await hub.update(next.id, 'stop', 0, true);
   await hub.update(playing.id, 'progress', 2, false);
   await hub.release();
-  assert.deepEqual(events, [[prepared.id, 'start'], ['distinct', 'stop'], [prepared.id, 'progress'], [prepared.id, 'stop']]);
+  assert.deepEqual(events, [[prepared.id, 'start'], ['invalid', 'stop'], ['distinct', 'stop'], [prepared.id, 'progress'], [prepared.id, 'stop']]);
 });
 
 test('a provider owns its time range and a lost decoder clock cannot reset the last position on stop', async () => {

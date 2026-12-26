@@ -361,6 +361,10 @@ const server = createServer(async (req, res) => {
     }] });
   }
   const track = [...tracks, spoken].find(track => path === `Items/${track.Id}/PlaybackInfo`);
+  if (req.method === 'GET' && path === 'MediaSegments/' + spoken.Id) {
+    record({ item: spoken.Name });
+    return list([{ ItemId: spoken.Id, Type: 'Intro', StartTicks: 10_000_000, EndTicks: 540_000_000 }]);
+  }
   if (req.method === 'GET' && path === 'Audio/' + tracks[1].Id + '/Lyrics') {
     record({ item: tracks[1].Name });
     return json(200, { Metadata: {}, Lyrics: [{ Text: 'Opening verse', Start: 0 }, { Text: 'Quiet room', Start: 250_000_000 }] });
@@ -369,6 +373,7 @@ const server = createServer(async (req, res) => {
     if (!body?.DeviceProfile?.DirectPlayProfiles?.some(p => p.Type === 'Audio' && p.Container.split(',').includes('wav'))) return json(400, {});
     record({ item: track.Name, cue: body.StartTimeTicks });
     return json(200, { PlaySessionId: sessions.get(track.Id).id, MediaSources: [{ Id: track.Id, Container: 'wav',
+      HasSegments: track === spoken, RunTimeTicks: track.RunTimeTicks,
       SupportsDirectPlay: true, MediaStreams: [{ Type: 'Audio', Index: 0, Codec: 'pcm_s16le' }] }] });
   }
   if (path === 'LiveTv/Channels' && req.method === 'GET') { record(); return list([channel]); }

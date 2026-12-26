@@ -1,7 +1,7 @@
 // @ts-check
 import { cardPage, checkedId, episodeOrder, image, key, mediaCard, record, validId } from './presentation-cards.mjs';
 import { photoLibrary } from './photos.mjs';
-import { playbackSettings } from './segment-preferences.mjs';
+import { playbackSettings, readActions } from './segment-preferences.mjs';
 import { presentationMethods } from './presentation.mjs';
 import { itemEditor } from './metadata-page.mjs';
 import { label, trackSummaries, videoTerms } from './video-metadata.mjs';
@@ -136,6 +136,37 @@ export function videoLibrary(options) {
   function pathId(id) {
     if (!isId(checkedId(id))) throw new Error('response');
     return encodeURIComponent(id);
+  }
+
+  /** @param {string} id @param {Row} source @param {Row | undefined} row @param {number} duration */
+  async function selectedSegments(id, source, row, duration) {
+    if (variant) return options.segments(source.Chapters ?? row?.Chapters, duration);
+    if (!isId(id) || !(source.HasSegments === true || source.HasSegments === undefined && row?.HasSegments === true)) return;
+    try {
+      const response = await get('MediaSegments/' + pathId(id));
+      // Some old providers omit ItemId. Explicit ids must match the selected edition.
+      if (Array.isArray(response?.Items) && response.Items.some((/** @type {Row} */ item) =>
+        item?.ItemId != null && (typeof item.ItemId !== 'string' || key(item.ItemId) !== key(id)))) return;
+      return options.segments(response, duration);
+    } catch (reason) { optional(reason); }
+  }
+
+  /** @param {Row} source @param {number} [trackDurationMs] */
+  async function audioTimeline(source, trackDurationMs) {
+    if (!isId(source.Id)) return;
+    const duration = (ticks(source.RunTimeTicks) || (trackDurationMs ?? 0) * 10000) / 10000000;
+    let row;
+    if (variant && source.HasSegments === true && !source.Chapters) {
+      try {
+        row = await get(items + '/' + pathId(source.Id));
+        if (typeof row?.Id !== 'string' || key(row.Id) !== key(source.Id)) return;
+      } catch (reason) { optional(reason); return; }
+    }
+    const segments = await selectedSegments(source.Id, source, row, duration);
+    if (!segments?.length) return;
+    const { introSkip, outroSkip, recapSkip, previewSkip, commercialSkip } =
+      model?.settings ?? await readActions(config, variant, options.deviceStorage);
+    return { segments, segmentSettings: { introSkip, outroSkip, recapSkip, previewSkip, commercialSkip } };
   }
   /** @param {Row} row @param {boolean} [reveal] @param {boolean} [inResume] */
   function card(row, reveal = false, inResume = false) {
@@ -304,14 +335,8 @@ export function videoLibrary(options) {
       if (row) Object.assign(value, itemEditor(row, policy, variant, editorLocale));
     }
     const { id, position, positionKnown, duration, chapters } = version;
-    /** @type {Segment[] | undefined} */
-    let segments;
+    const segments = await selectedSegments(id, source, row, duration);
     let timelinePreview;
-    if (variant) segments = options.segments(source.Chapters ?? row?.Chapters, duration);
-    else if (isId(id) && (source.HasSegments === true || source.HasSegments === undefined && row?.HasSegments === true)) {
-      try { segments = options.segments(await get('MediaSegments/' + pathId(id)), duration); }
-      catch (reason) { optional(reason); }
-    }
     if (!value.spoilerHidden && variant && (source.HasThumbnailSet || row?.HasThumbnailSet)) {
       try {
         const query = new URLSearchParams({ MediaSourceId: id, Width: '320' });
@@ -410,7 +435,7 @@ export function videoLibrary(options) {
   /** @param {Row} row */
   const editEntry = row => itemEditor(row, model ? policy : options.loginPolicy ?? {}, variant, editorLocale);
   const photos = photoLibrary({ ...options, get, items, editor: editEntry });
-  return { ...photos, editEntry, presentation, browse, browseMovies, browseSeries, searchSyncItems, seriesSeasons, seasonEpisodes, nextUp, details, videoExtras };
+  return { ...photos, editEntry, presentation, browse, browseMovies, browseSeries, searchSyncItems, seriesSeasons, seasonEpisodes, nextUp, details, videoExtras, audioTimeline };
 }
 
 /** @param {unknown} reason */

@@ -152,6 +152,13 @@
   border: 1px solid var(--mm-hairline);
 }
 .mm-listening-header { display: flex; align-items: center; gap: var(--mm-space-sm); min-width: 0; }
+.music-player > .skip-media-segment {
+  position: relative; inset: auto; width: fit-content; max-width: 100%; margin-inline: auto; flex: none;
+}
+.music-player.compact > .skip-media-segment {
+  position: absolute; inset-block-end: calc(100% + var(--mm-space-xs)); inset-inline-end: 0;
+  filter: drop-shadow(0 2px 6px rgb(0 0 0 / 20%));
+}
 .mm-listening-header .mm-icon-button { margin-inline-end: calc(-1 * var(--mm-space-sm)); }
 .mm-listening-cover {
   position: relative;

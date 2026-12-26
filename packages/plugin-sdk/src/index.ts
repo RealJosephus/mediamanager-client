@@ -428,6 +428,11 @@ export interface SourcePreparedStream {
   separateVideo?: readonly SourceVideoRepresentation[];
   /** Track position represented by decoder time zero in a server-trimmed audio stream. */
   timelineStartMs?: number;
+  /** Optional cues on the full audio track clock, in seconds. Return only cues
+   * for this authorized edition, including when preparing the next track. */
+  segments?: readonly SourceMediaSegment[];
+  /** Playback choices for these cues. Inferred ends always require confirmation. */
+  segmentSettings?: import('./presentation.ts').SegmentSettings;
   spatialVideo?: SourceSpatialVideo;
   /** Absolute deadline of this source-issued playback authorization, when limited. */
   expiresAtMs?: number;

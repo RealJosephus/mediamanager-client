@@ -7,7 +7,8 @@ export function SkipSegment({ prompt }: { prompt: NonNullable<ReturnType<typeof 
   const t = useMessages();
   function activate(event: MouseEvent, run: () => void) {
     if (!event.detail) {
-      event.currentTarget.closest('.stage, .native-stage')?.querySelector<HTMLInputElement>('.timeline-scrubber input')
+      event.currentTarget.closest('.stage, .native-stage, .music-player')?.querySelector<HTMLInputElement>(
+        '.timeline-scrubber input, .mm-music-seek-row input, .mm-mini-player-scrub-hit')
         ?.focus({ preventScroll: true });
     }
     run();

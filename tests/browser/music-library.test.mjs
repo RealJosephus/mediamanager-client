@@ -571,6 +571,10 @@ for (const scenario of ['album', 'quality', 'playlist', 'playlist-mix', 'mix', '
     assert.equal(fixture.plans.at(-1).StartTimeTicks, 70_000_000);
     assert.equal(await button('Lyrics').count(), 0);
     await page.locator('.mm-listening-sub').filter({ hasText: 'Arrival' }).waitFor();
+    await button('Skip intro').press('Enter');
+    await page.waitForFunction(() => document.querySelector('audio')?.paused && Math.abs(document.querySelector('audio').currentTime - 18) < 0.02);
+    assert.ok(await seek.evaluate(input => input === document.activeElement));
+    await button('Skip intro').waitFor({ state: 'detached' });
     assert.deepEqual(await page.locator('.music-transport .transport-skip text').allTextContents(), ['15', '30']);
     await page.setViewportSize({ width: 274, height: 488 });
     const bookTitle = page.locator('.mm-listening-meta strong');

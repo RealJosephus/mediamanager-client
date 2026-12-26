@@ -202,7 +202,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
   const device = useMemo(() => network ? undefined : deviceVideoInput(item), [network, item.uri, item.name]);
   const [surfaceAttached, setSurfaceAttached] = useState(false);
   const onSurfaceAttached = useCallback(() => setSurfaceAttached(true), []);
-  const [state, setState] = useState<PlaybackState>();
+  const [state, setState] = useState<PlaybackState & { musicStreamId?: string }>();
   const [adaptiveRenditions, setRenditions] = useState<Renditions>();
   const playbackClock = useRef<PlaybackState | undefined>(undefined);
   const refreshClock = useRef<(() => void) | undefined>(undefined);
@@ -450,9 +450,11 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
             playbackClock.current = value;
             // Reopening the decoder temporarily clears the duration of the same cached file.
             // Keep its seek controls mounted so the remote retains its focused button.
+            const musicStreamId = network?.audioOnly ? network.stream.id : undefined;
             setState(previous => value.duration === 0 && !value.error && previous && previous.duration > 0
-              ? { ...value, duration: previous.duration, seekable: previous.seekable }
-              : value);
+              && previous.musicStreamId === musicStreamId
+              ? { ...value, musicStreamId, duration: previous.duration, seekable: previous.seekable }
+              : { ...value, musicStreamId });
             if (value.error) throw new Error(value.error);
             groupPlayer?.observe(handle, value);
             if (network?.stream.isLive && !value.trackRevision && Date.now() >= liveDeadline.current) throw new Error('playback');
@@ -600,9 +602,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
   const returnToPlay = useCallback(() => {
     wake();
     if (playFocused.current && !inactive) return;
-    setPreferTransport(true);
+    if (!network?.audioOnly) setPreferTransport(true);
     requestAnimationFrame(() => playButton.current?.requestTVFocus?.());
-  }, [wake, inactive]);
+  }, [wake, inactive, network?.audioOnly]);
 
   // React can remove the idle focus target while the two focus guides are
   // reattaching. Request focus after the transport is focusable again.
@@ -715,8 +717,11 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
   useTVEventHandler(useCallback<Parameters<typeof useTVEventHandler>[0]>(event => onRemote.current(event), []));
 
   const output = typeof surface.current?.setVideoOutputMode === 'function' ? state?.outputMode : undefined;
-  const prompt = useSegmentSkip(network?.segments, canSeek && (!group || group.active) ? network?.segments : undefined,
-    state && { ...state, seekable: canSeek }, network?.playbackSettings, seekTo);
+  const audio = !!network?.audioOnly;
+  const segments = audio ? (state?.musicStreamId === network.stream.id ? network.stream.segments : undefined) : network?.segments;
+  const prompt = useSegmentSkip(audio ? network.stream.id : network?.segments,
+    canSeek && (!group || group.active) ? segments : undefined,
+    state && { ...state, seekable: canSeek }, audio ? network.stream.segmentSettings : network?.playbackSettings, seekTo);
   function peek(delta: number) {
     keepOsd();
     setPreviewTime(step(delta).target);
@@ -741,7 +746,11 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
     <PlaybackFilters key={pluginKey('playback-filter') + state.trackRevision} revision={state.trackRevision} kinds={state.playbackFilters}
       dispatch={dispatchFilter} interact={keepOsd} onOpen={setMenuOpen} />;
 
-  const audio = !!network?.audioOnly;
+  const skipButtons = prompt && !menuOpen && <>
+    <Action primary onFocus={keepOsd} label={prompt.segment.label || t(skipSegmentLabel[prompt.segment.kind])}
+      press={() => { returnToPlay(); prompt.skip(); }} />
+    <NavigationAction overlay icon="close" onFocus={keepOsd} label={t('player:dismissSkip')} press={() => { returnToPlay(); prompt.dismiss(); }} />
+  </>;
   const transport = {
     t, back, forward,
     next: nextInPlaylist, nextLabel: nextInPlaylist ? t('library:nextPlaylistVideo') : undefined,
@@ -754,7 +763,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
     const props = { iconOnly: true, overlay: true, label: button.label, press: button.press, nextFocusUp: timeline };
     if (button.kind === 'skip') return <Action {...props} icon={{ skip: button.seconds }} focusable={!leavingTimeline}
       onFocus={audio ? undefined : () => peek(button.seconds)} onBlur={() => setPreviewTime(undefined)} />;
-    if (audio || button.kind !== 'toggle') return <Action {...props} icon={button.icon} />;
+    if (button.kind !== 'toggle') return <Action {...props} icon={button.icon} />;
+    if (audio) return <Action {...props} icon={button.icon} ref={playButton} />;
     return <Action {...props} icon={button.icon} ref={attachPlay}
       preferred={preferTransport} onFocus={() => { playFocused.current = true; setPreferTransport(false); keepOsd(); }}
       onBlur={() => { playFocused.current = false; }} />;
@@ -765,6 +775,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
     {!compactAudio && <PlaybackMenus audioOnly chapterTime={canSeek ? rawTime : undefined} bookChapters={network.chapters} sleep={sleep} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
       seek={seekTo} onOpenChange={setMenuOpen} onInteract={keepOsd} quality={quality} />}
     {audioContent?.(rawTime, canSeek ? seconds => seekTo(Math.max(0, Math.min(duration, seconds))) : undefined)}
+    {skipButtons && <View className="flex-row items-center gap-2">{skipButtons}</View>}
     <View className="flex-row items-center gap-3">
       <TransportButtons {...transport}>{renderButton}</TransportButtons>
       {!compactAudio && <Text style={styles.tabularTime} className="text-osd text-lg px-2 py-1">{formatPlaybackTime(displayTime)} / {formatPlaybackTime(duration || NaN)}</Text>}
@@ -783,10 +794,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
       && Math.abs(state.time - pendingSeek.current.target) > 1))
       ? <DanmakuOverlay display={comments} state={state} failed={commentFailed} mask={maskTarget} controls={commentInsets} /> : null}
     <TVControlsActive.Provider value={!inactive}>
-    {prompt && !menuOpen && <View className="absolute z-10 flex-row items-center gap-3" style={{ bottom: 116 + insets.paddingVertical, end: insets.paddingHorizontal }}>
-      <Action primary onFocus={keepOsd} label={prompt.segment.label || t(skipSegmentLabel[prompt.segment.kind])}
-        press={() => { returnToPlay(); prompt.skip(); }} />
-      <NavigationAction overlay icon="close" onFocus={keepOsd} label={t('player:dismissSkip')} press={() => { returnToPlay(); prompt.dismiss(); }} />
+    {skipButtons && <View className="absolute z-10 flex-row items-center gap-3" style={{ bottom: 116 + insets.paddingVertical, end: insets.paddingHorizontal }}>
+      {skipButtons}
     </View>}
     {/* Keep the native parent of the dialog and its trigger stable. Fabric can
         otherwise flatten this wrapper when opacity returns to one. */}

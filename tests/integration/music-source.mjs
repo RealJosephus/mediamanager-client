@@ -50,8 +50,10 @@ export function createMusicFixture(user, token, introDuration = 0.7) {
     const prepare = /^Items\/(\d+)\/PlaybackInfo$/.exec(path)?.[1];
     const lyrics = /^Audio\/(\d+)\/Lyrics$/.exec(path)?.[1];
     const report = path.startsWith('Sessions/Playing') && files.has(body?.ItemId);
-    if (path !== 'Artists' && type !== 'MusicAlbum' && type !== 'Audio' && type !== 'AudioBook' && !files.has(prepare) && !files.has(lyrics) && !report) return;
+    const bookCues = path === 'MediaSegments/' + spoken;
+    if (path !== 'Artists' && type !== 'MusicAlbum' && type !== 'Audio' && type !== 'AudioBook' && !files.has(prepare) && !files.has(lyrics) && !report && !bookCues) return;
     if (!req.headers.authorization?.includes('Token="' + token + '"')) return json({}, 401);
+    if (bookCues) return json({ Items: [{ ItemId: spoken, Type: 'Intro', StartTicks: 50_000_000, EndTicks: 180_000_000 }] });
     if (path === 'Artists') return json({ Items: [{ Id: artist, Type: 'MusicArtist', Name: 'The Quartet' }], TotalRecordCount: 1 });
     if (type === 'MusicAlbum' && params.get('ArtistIds') === artist) {
       return json({ Items: [{ Id: album, Type: 'MusicAlbum', Name: 'Two Sides', AlbumArtist: 'The Quartet' }], TotalRecordCount: 1 });
@@ -85,6 +87,7 @@ export function createMusicFixture(user, token, introDuration = 0.7) {
       const transcode = rate ? { TranscodingContainer: 'mp3', TranscodingUrl: '/Audio/' + prepare + '/stream.mp3?'
         + new URLSearchParams({ AudioBitrate: String(rate), StartTimeTicks: String(body.StartTimeTicks), PlaySessionId }) } : {};
       return json({ PlaySessionId, MediaSources: [{ Id: prepare, Container: 'wav', ...transcode,
+        HasSegments: prepare === spoken, ...(prepare === spoken && { RunTimeTicks: 420_000_000 }),
         SupportsDirectPlay: !rate, SupportsTranscoding: !!fixture.transcode, MediaStreams: [{ Type: 'Audio', Index: 0, Codec: 'pcm_s16le' }] }] });
     }
     if (report) {

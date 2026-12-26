@@ -486,6 +486,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         const qualities = musicQualities(Boolean(direct || (rate && compatible)),
           canTranscodeAudio && source.SupportsTranscoding === true, audio.Codec, audio.BitRate, ceiling);
         if (info.PlaySessionId === (queued ? playback : queuedMusic)?.id) throw new Error('response');
+        const timeline = await videos.audioTimeline(source, options.trackDurationMs);
         /** @type {NonNullable<typeof playback>} */
         const music = { id: info.PlaySessionId, itemId, sourceId: source.Id, playMethod: direct ? 'DirectPlay' : 'Transcode',
           activeEncoding: !direct, started: false, position, paused: true };
@@ -496,7 +497,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         return { id: music.id, mediaSourceId: music.sourceId, url: url.href, playMethod: music.playMethod,
           contentType: direct ? direct.contentType : 'audio/mpeg', isHls: false, hasAudio: true,
           audioIndex, audioIndices, audioTracks: audioIndices.map(index => ({ index })),
-          externalSubtitles: [], subtitleIndices: [], selectedQualityId: quality, qualities, timelineStartMs,
+          externalSubtitles: [], subtitleIndices: [], selectedQualityId: quality, qualities, timelineStartMs, ...timeline,
           ...(!direct ? { recovery: { alternatives: [] } } : {}) };
       }
       throw new Error('unsupported');

@@ -1164,6 +1164,14 @@ export function createLibraryHub(
 
   function currentStream(stream: SourcePreparedStream) {
     if (stream.timelineStartMs !== undefined && !playbackMilliseconds(stream.timelineStartMs)) return false;
+    if (stream.segments !== undefined && (!Array.isArray(stream.segments) || !stream.segments.every(segment =>
+      segment && ['intro', 'outro', 'preview', 'commercial', 'recap'].includes(segment.kind)
+      && Number.isFinite(segment.start) && segment.start >= 0 && Number.isFinite(segment.end) && segment.end > segment.start
+      && (segment.label === undefined || typeof segment.label === 'string')
+      && (segment.inferredEnd === undefined || typeof segment.inferredEnd === 'boolean')))) return false;
+    const choices = stream.segmentSettings;
+    if (choices !== undefined && (!choices || typeof choices !== 'object' || Array.isArray(choices)
+      || !Object.values(choices).every(value => value === undefined || ['ask', 'never', 'automatic'].includes(value)))) return false;
     if (!sidecarsBelongToStream(stream) || !validVideoRepresentations(stream) || !validDecoderTracks(stream)) return false;
     if (stream.expiresAtMs === undefined) return true;
     if (!stream.id || !Number.isSafeInteger(stream.expiresAtMs) || stream.expiresAtMs <= Date.now()) return false;

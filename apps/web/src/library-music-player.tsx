@@ -1,7 +1,7 @@
 import { sleepLabel, sleepPresets, type SleepPreset, type QueuedTrack, type useMusicLibrary } from '@mediamanager/app-state/music';
 import { musicGainDb, musicTrackClock, type MusicClock, type useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatWallClockTime } from '@mediamanager/i18n';
-import { chapterIndexAt, chapterName, chapterOption } from '@mediamanager/app-state/timeline';
+import { chapterIndexAt, chapterName, chapterOption, useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useMessages } from '@mediamanager/i18n/react';
 import { boundedBody, discardMedia, fetchMediaResponse } from '@mediamanager/libmedia-custom/media-range';
 import { inspectBookChapters } from '@mediamanager/libmedia-custom/local-media';
@@ -21,6 +21,7 @@ import { IconButton } from './library-heading';
 import { MediaImage } from './media-image';
 import { useMusicSeek } from './music-seek';
 import { MiniPlayer } from './music-mini-player';
+import { SkipSegment } from './skip-segment';
 import { Icon } from './transport';
 import { InlineTransport } from './playback-buttons';
 import { audioPanels } from '@mediamanager/app-state/player-controls';
@@ -84,7 +85,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
   }, [entry, output, playback]);
   const [streaming, setStreaming] = useState<string>();
   const [filterTarget, setFilterTarget] = useState<FilterTarget>();
-  const [clock, setClock] = useState(idle), [ready, setReady] = useState(false);
+  const [clock, setClock] = useState<MusicClock & { streamId?: string }>(idle), [ready, setReady] = useState(false);
   useEffect(() => {
     setClock(idle); setReady(false); setFilterTarget(undefined);
     if (!output) return;
@@ -96,7 +97,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
       const current = audible.current;
       if (!current.output || current.output.decoderId !== output?.decoderId) return;
       const trackClock = musicTrackClock(state, current.output.stream, current.entry.track.duration);
-      setClock(trackClock);
+      setClock({ ...trackClock, streamId: current.output.stream.id });
       current.output.observe(trackClock, seeked);
     }
 
@@ -351,6 +352,12 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
     else if (output?.reposition) output.reposition(target);
     else command(player => player.seek(target));
   }
+  // Gapless transitions retain the decoder. A final sample from the
+  // predecessor must never trigger the successor's automatic skip.
+  const prompts = library.attached && ready && canSeek && output && output.stream.id === clock.streamId
+    ? output.stream.segments : undefined;
+  const prompt = useSegmentSkip(entry.key, prompts, { ...clock, duration, seekable: !!canSeek },
+    output?.stream.segmentSettings, seek);
   const chapters = entry.track.chapters?.length ? entry.track.chapters : book && book.stream === output?.stream.id ? book.chapters : [];
   const chapter = chapterIndexAt(chapters, time);
   const skips = entry.track.isAudiobook && canSeek && duration > 0;
@@ -385,6 +392,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
     : reportError ? t('library:reportError') : undefined;
   return <section className={'music-player' + (compact ? ' compact' : '')} aria-label={t('player:mediaPlayer')} ref={frame}>
     {playback ? <div ref={surface} /> : <audio key={output?.decoderId} ref={audio} preload="metadata" />}
+    {prompt && !settingsOpen && !error && <SkipSegment prompt={prompt} />}
     {compact && <MiniPlayer key={entry.key} track={entry.track} time={time} duration={duration} chapters={chapters} seek={canSeek ? seek : undefined}
       restoreButton={restoreButton} restore={restore} toggle={toggle} previous={previous} next={next} paused={playPaused}
       queue={{ icon: 'menu', label: queueLabel, run: listening.openQueue }} lyrics={entry.track.isAudiobook ? undefined : listening.openLyrics}

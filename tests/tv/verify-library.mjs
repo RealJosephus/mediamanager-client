@@ -144,6 +144,8 @@ assert.equal(coda.at(-1).paused, true);
 
 const spoken = session('Tidal Reading');
 assert.equal(requests.find(r => r.item === 'Tidal Reading' && r.path.endsWith('/PlaybackInfo'))?.cue, 170_000_000);
+assert.ok(requests.some(r => r.item === 'Tidal Reading' && r.path === 'MediaSegments/' + 'b'.repeat(32)));
+assert.ok(spoken.some(r => r.path === progress && r.paused && r.position === 540_000_000), 'Skip the introduction while paused');
 assert.ok(spoken.some(r => r.path === progress && r.paused && r.position === 700_000_000), 'Seek to the chosen book chapter');
 assert.equal(spoken.at(-1).position, 700_000_000);
 assert.equal(spoken.at(-1).paused, true);
