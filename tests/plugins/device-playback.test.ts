@@ -231,7 +231,8 @@ test('receiver queues preserve item order, start index and separate identities f
   const decode = (PlayCommand: string) => api.decodeDeviceCommand({ MessageType: 'Play', Data: {
     ControllingUserId: user, PlayCommand, StartIndex: 2, ItemIds: ids, StartPositionTicks: 15000000, AudioStreamIndex: 3,
   } });
-  const play = decode('PlayNow')!;
+  const play = decode('PlayNow');
+  assert.ok(play?.type === 'play');
   assert.deepEqual(play, { type: 'play', itemId: movie, position: 1.5, audio: 3, subtitle: undefined, versionId: undefined,
     queue: { itemIds: ids, index: 2 } });
   await api.sendDeviceCommand(target.Id, play);
@@ -242,7 +243,8 @@ test('receiver queues preserve item order, start index and separate identities f
   assert.deepEqual(last.queue, { index: 2, length: 3 });
   assert.doesNotMatch(JSON.stringify(last), /private/);
   for (const [command, placement] of [['PlayNext', 'next'], ['PlayLast', 'last']]) {
-    const insert = decode(command!)!;
+    const insert = decode(command!);
+    assert.ok(insert?.type === 'enqueue');
     assert.deepEqual(insert, { type: 'enqueue', placement, itemIds: ids });
     await assert.rejects(api.sendDeviceCommand(target.Id, insert), /configuration-changed/);
     await api.sendDeviceCommand(target.Id, insert, last.revision);
