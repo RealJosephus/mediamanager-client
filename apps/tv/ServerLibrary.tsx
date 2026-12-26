@@ -4,8 +4,9 @@ import { message as localText } from '@mediamanager/i18n';
 import { backStack } from '@mediamanager/app-state/back-stack';
 import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { openTvGroup } from './group-connection';
+import { useLibraryEvents } from './library-realtime';
 import { openPlaybackReceiver, updateReceiverQueue, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
-import type { DeviceTransport, MergedBrowseCursor } from '@mediamanager/app-state/library';
+import type { DeviceTransport, MergedBrowseCursor, MergedBrowseResult } from '@mediamanager/app-state/library';
 import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
 import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@mediamanager/app-state/playlists';
 import { useAdminTarget } from '@mediamanager/app-state/admin';
@@ -14,7 +15,7 @@ import { discoveryWork, firstSeasonId, followingEpisode, watchHistoryTarget, pla
   editionFor, episodeHeading, mediaHeading, refreshEditedVideo, subtitleTrackLabels, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, WorkPanel, type TVWork, type VideoIssue } from './TVVideoDetail';
 import { catalogWork } from '@mediamanager/app-state/catalog';
-import { appendEntries, cardKey, useLibraryHome, type CatalogCard, type ConnectionOverview, type VideoPlaylist } from '@mediamanager/app-state/home';
+import { appendEntries, cardKey, refreshVisiblePages, useLibraryHome, type CatalogCard, type ConnectionOverview, type VideoPlaylist } from '@mediamanager/app-state/home';
 import { useProfileLock, type ProfileRenewal } from '@mediamanager/app-state/profile-lock';
 import { playbackSlotLabels } from '@mediamanager/app-state/playback-plugins';
 import { usePlaybackPlugins } from './playback-plugins';
@@ -62,6 +63,7 @@ type Shelf = 'movie' | 'series' | 'resume' | 'next' | 'trending';
 type Card = { key: string; id: string; title: string; kind: 'movie' | 'series' | 'episode'; slotId?: string; poster?: string; merged?: MergedCatalogEntry };
 type Catalog = {
   entries: Card[]; next: number | null; cursor?: MergedBrowseCursor; retryCursor?: MergedBrowseCursor; warnings?: string[];
+  pageCount?: number; loaded?: MergedBrowseResult['loaded'];
 };
 type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[]; seasonId?: string; alternatives?: MergedCatalogEntry };
 type Sequence = { main: LibraryMovie; steps: VideoStep[]; index: number; tracks: Preselection; playlist?: VideoPlaylist; receiver?: ReceiverQueue };
@@ -206,6 +208,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     [installedSources, locales.resolvedLanguage]);
   const [removal, setRemoval] = useState<SourceRemoval>();
   const [slots, setSlots] = useState<ConnectionSlot[]>([]);
+  const events = useLibraryEvents(hub, slots);
   const [overview, setOverview] = useState<ConnectionOverview>();
   const [revision, setRevision] = useState(0);
   const [renewing, setRenewing] = useState<ProfileRenewal>();
@@ -340,7 +343,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     return () => cancelAnimationFrame(frame);
   }, [expanded, occupied, sync.visible]);
 
-  async function load(target: Hub, kind: Shelf, slotId: string, term: string, offset: number, cursor?: MergedBrowseCursor): Promise<Catalog> {
+  async function load(target: Hub, kind: Shelf, slotId: string, term: string, offset: number, cursor?: MergedBrowseCursor,
+    refresh?: MergedBrowseResult['loaded'], cancelled?: () => boolean): Promise<Catalog> {
     if (!slotId && (kind === 'next' || kind === 'resume')) return { entries: [], next: null };
     if (kind === 'next') {
       const { entries, next } = await target.nextUp(offset, slotId);
@@ -348,9 +352,13 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         title: episodeHeading(entry).text, slotId: slotId || undefined })) };
     }
     if ((!slotId || overview?.landing === 'discovery') && kind !== 'resume') {
-      const result = await target.browseMerged(kind, term, { cursor, discoverySlotId: slotId || undefined,
-        discoveryOrder: kind === 'trending' ? period.value : overview?.landing === 'discovery' ? discoveryOrder.value : undefined });
-      return { next: result.nextOffset, cursor: result.cursor, retryCursor: result.retryCursor,
+      const options = { discoverySlotId: slotId || undefined, refresh,
+        discoveryOrder: kind === 'trending' ? period.value : overview?.landing === 'discovery' ? discoveryOrder.value : undefined };
+      let result = await target.browseMerged(kind, term, { ...options, cursor });
+      while (result.refreshing && result.cursor && !cancelled?.()) {
+        result = await target.browseMerged(kind, term, { ...options, cursor: result.cursor });
+      }
+      return { next: result.nextOffset, cursor: result.cursor, retryCursor: result.retryCursor, loaded: result.loaded,
         warnings: result.warnings, entries: result.entries.map(mergedCard) };
     }
     const result = kind === 'series' ? await target.browseSeries(term, offset, slotId)
@@ -412,6 +420,26 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   }, [legacy, hub, slots, shelf, catalogSlot, query, sources, movie, series, discovery, folders.slot, photosOpen, liveOpen, booksOpen, overview?.landing, discoveryOrder.loaded, discoveryOrder.value, period.loaded, period.value, t]);
 
   const warning = catalog?.warnings?.length ? t('library:sourceUnavailable', { names: catalog.warnings.join(', ') }) : undefined;
+  const canReconcile = events.foreground && !busy && !occupied && !sources && !adminSlot && !sync.visible &&
+    !movie && !series && !discovery && !folders.slot && !photosOpen && !liveOpen && !booksOpen && !musicOpen && !lists.route;
+  useEffect(() => {
+    if (!hub || !canReconcile || !events.changes.size || (legacy && catalog === undefined)) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      const relevant = [...events.changes].filter(([id]) => !catalogSlot || overview?.merged || catalogSlot === id);
+      if (!relevant.length) { events.acknowledge(); return; }
+      if (relevant.some(([, change]) => !change.cardsOnly)) home.refresh();
+      else home.refreshCards();
+      if (!legacy) { events.acknowledge(); return; }
+      const read = (offset: number) => load(hub, shelf, catalogSlot, query, offset, undefined, catalog?.loaded, () => !active);
+      const refreshed = catalog?.loaded || !catalog ? read(0) :
+        refreshVisiblePages(read, entry => entry.key, catalog.pageCount ?? 1, () => !active);
+      void refreshed.then(page => { if (active) setCatalog(page); }, () => {
+        if (active) setError(t('library:requestError'));
+      }).finally(() => { if (active) events.acknowledge(); });
+    }, 350);
+    return () => { active = false; clearTimeout(timer); };
+  }, [hub, canReconcile, events.changes, slots, legacy, catalog, shelf, catalogSlot, query, discoveryOrder.value, period.value, t]);
   function readCatalog(mode: 'more' | 'retry') {
     if (!hub || busy || operation.current) return;
     const cursor = mode === 'retry' ? catalog?.retryCursor : catalog?.cursor;
@@ -423,7 +451,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       setCatalog(current => {
         if (current !== catalog) return current;
         if (cursor || !catalog || !offset) return page;
-        return { ...page, entries: appendEntries(catalog.entries, page.entries, item => item.key) };
+        return { ...page, pageCount: (catalog.pageCount ?? 1) + 1,
+          entries: appendEntries(catalog.entries, page.entries, item => item.key) };
       });
     }).finally(() => setPaging(undefined));
   }

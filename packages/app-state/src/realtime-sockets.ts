@@ -206,9 +206,96 @@ export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) =>
       replace(slots);
     },
     isConnected: (slotId: string) => connected.has(slotId),
+    settled: () => Promise.all(retiring.values()),
     close() {
       replace([]);
       return Promise.all(retiring.values());
     },
   };
+}
+
+type SlotAuthority = { realtimeSlots(): readonly RealtimeSlot[] };
+type Subscriber = {
+  slots: Map<string, RealtimeSlot>;
+  connected: Set<string>;
+  notify(notice: LibraryRealtimeNotice): void;
+  receive?: DeviceListener;
+};
+
+// Native library surfaces can overlap while a previous screen is closing.
+// Keep the socket and its retirement barrier attached to the authenticated
+// library, even when the last subscriber is replaced in the same frame.
+function sharedSockets(source: SlotAuthority) {
+  const subscribers = new Set<Subscriber>();
+  const sockets = createRealtimeSockets(notice => {
+    const id = notice.slotId;
+    for (const owner of [...subscribers]) {
+      const slot = owner.slots.get(id);
+      if (!slot) continue;
+      if (notice.type === 'connected') {
+        if (owner.connected.has(id)) continue;
+        owner.connected.add(id);
+      } else if (notice.type === 'disconnected') {
+        if (!owner.connected.delete(id)) continue;
+      } else if (!owner.connected.has(id)) continue;
+      if (notice.type === 'admin-update' && !slot.adminTopics?.includes(notice.topic)) continue;
+      if (notice.type === 'group-frame' && !slot.syncMessageTypes?.length) continue;
+      owner.notify(notice);
+    }
+  }, undefined, (id, message) => {
+    // Exactly one foreground receiver may consume device commands.
+    for (const owner of subscribers) if (owner.receive && owner.connected.has(id) && owner.slots.get(id)?.deviceMessageTypes?.length) {
+      owner.receive(id, message);
+      return;
+    }
+  });
+
+  function reconcile() {
+    const current = new Map(source.realtimeSlots().map(slot => [slot.slotId, slot]));
+    const wanted: RealtimeSlot[] = [];
+    for (const owner of subscribers) {
+      for (const [id, request] of owner.slots) {
+        const slot = current.get(id);
+        if (!slot || slot.url !== request.url || (owner.receive && !slot.deviceMessageTypes?.length)) {
+          owner.slots.delete(id);
+          continue;
+        }
+        wanted.push({ ...slot, adminTopics: request.adminTopics });
+      }
+    }
+    sockets.replace(wanted);
+    for (const owner of [...subscribers]) {
+      for (const id of owner.connected) if (!owner.slots.has(id) || !sockets.isConnected(id)) {
+        owner.connected.delete(id);
+        owner.notify({ type: 'disconnected', slotId: id, detaching: true });
+      }
+      for (const id of owner.slots.keys()) if (sockets.isConnected(id) && !owner.connected.has(id)) {
+        owner.connected.add(id);
+        owner.notify({ type: 'connected', slotId: id });
+      }
+    }
+  }
+
+  return (notify: Subscriber['notify'], receive?: DeviceListener) => {
+    const owner: Subscriber = { slots: new Map(), connected: new Set(), notify, receive };
+    function replace(slots: readonly RealtimeSlot[]) {
+      owner.slots = mergeRealtimeSlots(slots);
+      if (owner.slots.size) subscribers.add(owner);
+      else { subscribers.delete(owner); owner.connected.clear(); }
+      reconcile();
+    }
+    return {
+      replace,
+      isConnected: (id: string) => owner.connected.has(id),
+      close() { replace([]); return sockets.settled(); },
+    };
+  };
+}
+
+const pools = new WeakMap<SlotAuthority, ReturnType<typeof sharedSockets>>();
+
+export function openSharedSockets(source: SlotAuthority, notify: Subscriber['notify'], receive?: DeviceListener) {
+  let open = pools.get(source);
+  if (!open) { open = sharedSockets(source); pools.set(source, open); }
+  return open(notify, receive);
 }

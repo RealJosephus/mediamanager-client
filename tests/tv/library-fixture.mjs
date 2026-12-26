@@ -317,7 +317,7 @@ const server = createServer(async (req, res) => {
     Array.from({ length: 10 }, (_, i) => ['homesection' + i, ['resume', 'smalllibrarytiles'][i] ?? 'none'])) });
   if (path === 'Users/' + userId + '/Items/Resume') {
     record({ type: query.get('MediaTypes') });
-    return list([movie]);
+    return list([receiver.resume(movie)]);
   }
   if (path === 'Items/' + movieId + '/ThemeMedia') return json(200, {});
   if (path === 'Items/' + movieId + '/Similar') return list([]);

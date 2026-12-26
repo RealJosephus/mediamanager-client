@@ -1046,6 +1046,18 @@ def test_books():
 
 def test_receiver():
     open_saved_library()
+    realtime = sys.argv[2].replace("10.0.2.2", "127.0.0.1") + "/test-realtime"
+
+    def update(action):
+        request = urllib.request.Request(realtime, json.dumps({"action": action}).encode(), {"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            assert response.status == 204
+
+    update("change")
+    wait_text("New episode available")
+    update("lose")
+    wait_focus("Network television")
+    update("inspect")
     select_button("Sources")
     select_button("Receive on this TV", scroll=True)
     instructions = r"Choose Play on another device from a video on the same account\."

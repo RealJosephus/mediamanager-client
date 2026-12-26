@@ -1,7 +1,7 @@
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { adminErrorKey, useLibraryAdmin, useAdminExit } from '@mediamanager/app-state/admin';
 import type { ConnectionSlot } from '@mediamanager/host-core';
-import { createRealtimeSockets } from '@mediamanager/app-state/realtime-sockets';
+import { openSharedSockets } from '@mediamanager/app-state/realtime-sockets';
 import { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage, i18n } from '@mediamanager/i18n';
@@ -27,7 +27,7 @@ export function LibraryAdmin({ hub, slot, entry, close, insets }: {
   const light = appearance.value === 'light';
   const [revision, setRevision] = useState(0);
   const admin = useLibraryAdmin(hub, slot.slotId, 'form', revision, entry, close);
-  const sockets = useMemo(() => createRealtimeSockets(notice => {
+  const sockets = useMemo(() => openSharedSockets(hub, notice => {
     if (notice.slotId !== slot.slotId) return;
     if (notice.type === 'configuration-changed') setRevision(current => current + 1);
     if (notice.type === 'admin-update' || notice.type === 'connected') admin.invalidateLive();

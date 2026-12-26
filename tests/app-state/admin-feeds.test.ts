@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { RealtimeSlot } from '../../packages/app-state/src/library.ts';
-import { createRealtimeSockets, mergeRealtimeSlots, type LibraryRealtimeNotice } from '../../packages/app-state/src/realtime-sockets.ts';
+import { createRealtimeSockets, mergeRealtimeSlots, openSharedSockets, type LibraryRealtimeNotice } from '../../packages/app-state/src/realtime-sockets.ts';
 
 const feeds = {
   devices: { start: 'listen', stop: 'unlisten', event: 'changed' },
@@ -14,6 +14,12 @@ const feeds = {
 function slot(url: string, ...adminTopics: string[]): RealtimeSlot {
   return { slotId: 'owner', url, messageTypeField: 'type', invalidationTypes: { update: 'catalog' },
     adminTopics, adminFeeds: feeds };
+}
+
+async function until(predicate: () => boolean) {
+  const deadline = Date.now() + 4000;
+  while (!predicate() && Date.now() < deadline) await delay(10);
+  assert.ok(predicate());
 }
 
 test('only windows with the same account and endpoint share feed interests', () => {
@@ -43,11 +49,6 @@ test('administration feeds subscribe once, restore after reconnect and stop on r
     ++connections;
     ws.addEventListener('message', ({ data }) => received.push(String(data)));
   });
-  async function until(predicate: () => boolean) {
-    const deadline = Date.now() + 4000;
-    while (!predicate() && Date.now() < deadline) await delay(10);
-    assert.ok(predicate(), JSON.stringify({ received, notices }));
-  }
   const connected = once(server, 'connection');
   sockets.replace([first, second]);
   const [peer] = await connected;
@@ -73,4 +74,55 @@ test('administration feeds subscribe once, restore after reconnect and stop on r
   await until(() => notices.some(event => event.type === 'catalog'));
   assert.equal(notices.filter(event => event.type === 'admin-update').length, 1);
   assert.equal(connections, 2);
+});
+
+test('native catalog, admin and remote playback reuse one authorized connection through screen changes', { timeout: 15000 }, async t => {
+  const { WebSocketServer } = createRequire(import.meta.url)('ws');
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(server, 'listening');
+  const initial = { ...slot('ws://127.0.0.1:' + server.address().port), deviceMessageTypes: ['command'] };
+  let allowed: RealtimeSlot[] = [initial];
+  const authority = { realtimeSlots: () => allowed };
+  const catalog: LibraryRealtimeNotice[] = [], updates: LibraryRealtimeNotice[] = [], transport: LibraryRealtimeNotice[] = [];
+  const messages: unknown[] = [];
+  const home = openSharedSockets(authority, event => catalog.push(event));
+  const admin = openSharedSockets(authority, event => updates.push(event));
+  const receiver = openSharedSockets(authority, event => transport.push(event), (_, value) => messages.push(value));
+  t.after(async () => { await Promise.all([home.close(), admin.close(), receiver.close()]); server.close(); });
+  let count = 0;
+  server.on('connection', () => ++count);
+  const connected = once(server, 'connection');
+  home.replace(allowed);
+  const [peer] = await connected;
+  await until(() => home.isConnected('owner'));
+  const starts = once(peer, 'message');
+  admin.replace([{ ...initial, adminTopics: ['devices'] }]);
+  assert.equal(String((await starts)[0]), 'listen');
+  receiver.replace(allowed);
+  receiver.replace(allowed);
+  assert.equal(admin.isConnected('owner'), true);
+  assert.deepEqual(transport, [{ type: 'connected', slotId: 'owner' }]);
+  peer.send(JSON.stringify({ type: 'changed', data: 'private' }));
+  peer.send(JSON.stringify({ type: 'command', data: 1 }));
+  await until(() => messages.length === 1);
+  assert.deepEqual(updates.at(-1), { type: 'admin-update', slotId: 'owner', topic: 'devices' });
+  assert.equal(catalog.length, 1);
+  const stopped = once(peer, 'message');
+  await admin.close();
+  assert.equal(String((await stopped)[0]), 'unlisten');
+  allowed = [{ ...initial, deviceMessageTypes: undefined }];
+  home.replace(allowed);
+  assert.equal(receiver.isConnected('owner'), false);
+  assert.deepEqual(transport.at(-1), { type: 'disconnected', slotId: 'owner', detaching: true });
+  peer.send(JSON.stringify({ type: 'command', data: 2 }));
+  peer.send(JSON.stringify({ type: 'update' }));
+  await until(() => catalog.at(-1)?.type === 'catalog');
+  assert.deepEqual(messages, [{ type: 'command', data: 1 }]);
+  const ended = once(peer, 'close');
+  allowed = [];
+  home.replace([]);
+  admin.replace([{ ...initial, adminTopics: ['devices'] }]);
+  await ended;
+  assert.equal(count, 1);
+  assert.equal(admin.isConnected('owner'), false);
 });

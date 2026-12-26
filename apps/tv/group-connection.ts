@@ -1,5 +1,5 @@
 import { AppState } from 'react-native';
-import { createRealtimeSockets } from '@mediamanager/app-state/realtime-sockets';
+import { openSharedSockets } from '@mediamanager/app-state/realtime-sockets';
 import { SyncPlayRoom } from '@mediamanager/app-state/sync-play';
 import type { openLibrary } from './library';
 
@@ -9,7 +9,7 @@ const pools = new WeakMap<Hub, ReturnType<typeof socketPool>>();
 function socketPool(hub: Hub) {
   const rooms = new Set<SyncPlayRoom>();
   const claimed = new Set<string>();
-  const sockets = createRealtimeSockets(notice => { for (const room of rooms) room.notice(notice); });
+  const sockets = openSharedSockets(hub, notice => { for (const room of rooms) room.notice(notice); });
   let subscription: ReturnType<typeof AppState.addEventListener> | undefined;
   const reconcile = () => {
     const active = !AppState.currentState || AppState.currentState === 'active';
@@ -22,13 +22,14 @@ function socketPool(hub: Hub) {
       claimed.add(slotId);
       return () => { claimed.delete(slotId); };
     });
+    const connected = sockets.isConnected(slotId);
     rooms.add(room);
     subscription ??= AppState.addEventListener('change', state => {
       if (state !== 'active') for (const room of rooms) void room.disconnect(true);
       reconcile();
     });
     reconcile();
-    if (sockets.isConnected(slotId)) room.notice({ type: 'connected', slotId });
+    if (connected && sockets.isConnected(slotId)) room.notice({ type: 'connected', slotId });
     return { room, close() {
       void room.close().finally(() => {
         rooms.delete(room);

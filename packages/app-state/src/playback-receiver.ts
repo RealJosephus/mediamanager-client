@@ -1,6 +1,6 @@
 import type { SourceDeviceCommand, SourcePlaybackOutput, SourcePlaybackQueue, SourceReceiverControls } from '@mediamanager/plugin-sdk';
 import { newLibraryId, type createLibraryHub } from './library.ts';
-import { createRealtimeSockets } from './realtime-sockets.ts';
+import { openSharedSockets } from './realtime-sockets.ts';
 
 type ReceiverSource = Pick<ReturnType<typeof createLibraryHub>, 'realtimeSlots' | 'setPlaybackReceiver' | 'decodeDeviceCommand'>;
 export type ReceiverState = 'connecting' | 'listening' | 'disconnected' | 'registration-failed' | 'command-failed';
@@ -85,7 +85,7 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
       sockets.replace([]);
     });
   }
-  const sockets = createRealtimeSockets(notice => {
+  const sockets = openSharedSockets(source, notice => {
     if (!active || notice.slotId !== slot || closed) return;
     if (notice.type === 'disconnected') {
       reset();
@@ -94,7 +94,7 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
       generation++;
       publish();
     }
-  }, undefined, (id, message) => {
+  }, (id, message) => {
     if (!ready || slot !== id || queued >= 32) return;
     const session = generation;
     const decoder = tracks;

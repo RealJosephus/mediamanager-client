@@ -217,6 +217,14 @@ if (!sqlite) {
   assert.ok(requests.indexOf(requests.find(r => r.action === 'external')) < requests.indexOf(caption));
   const capabilities = requests.filter(r => r.path === 'Sessions/Capabilities/Full');
   assert.ok(capabilities.every(r => !r.status));
+  const [changed, lost, restored] = requests.filter(r => r.path === 'test-realtime');
+  assert.deepEqual([changed.action, lost.action, restored.action], ['change', 'lose', 'inspect']);
+  assert.equal(changed.connection, lost.connection);
+  assert.notEqual(restored.connection, lost.connection);
+  const receiving = capabilities.filter(r => r.enabled);
+  assert.ok(receiving.length);
+  assert.ok(receiving.every(r => r.connections.length === 1 && r.connections[0] === restored.connection),
+    'Opening the receiver must reuse the connection that refreshed the catalog');
   assert.deepEqual(capabilities[0].commands, []);
   assert.deepEqual(capabilities.at(-1).playable, []);
   assert.deepEqual(capabilities.at(-1).commands, []);

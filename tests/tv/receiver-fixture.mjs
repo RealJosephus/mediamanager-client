@@ -4,7 +4,8 @@ import { WebSocket, WebSocketServer } from 'ws';
 // access to the app's bridges, local state, player or decoder identifiers.
 export function receiverFixture(userId, token, movie) {
   const sockets = new WebSocketServer({ noServer: true });
-  let receiver;
+  let receiver, resumeName;
+  let connection = 0;
   const play = { PlayCommand: 'PlayNow', ItemIds: [movie.Id], MediaSourceId: movie.Id,
     StartPositionTicks: 320000000, AudioStreamIndex: 1, SubtitleStreamIndex: -1 };
   const commands = {
@@ -32,28 +33,45 @@ export function receiverFixture(userId, token, movie) {
     }
     sockets.handleUpgrade(req, socket, head, client => {
       client.device = device;
+      client.connection = ++connection;
       client.on('error', () => client.terminate());
     });
   }
   function handle(req, res, path, body, record, json) {
+    if (path === 'test-realtime' && req.method === 'POST') {
+      const peers = [...sockets.clients].filter(client => client.readyState === WebSocket.OPEN);
+      if (peers.length !== 1) return json(409, { count: peers.length });
+      const [peer] = peers;
+      record({ action: body.action, connection: peer.connection });
+      if (body.action === 'change') {
+        resumeName = 'New episode available';
+        peer.send(JSON.stringify({ MessageType: 'UserDataChanged' }));
+      } else if (body.action === 'lose') {
+        resumeName = undefined;
+        peer.terminate();
+      } else if (body.action !== 'inspect') return json(400, {});
+      return res.writeHead(204).end();
+    }
     if (path === 'Sessions/Capabilities/Full' && req.method === 'POST') {
       const auth = req.headers.authorization ?? '';
       const device = /DeviceId="([^"]+)"/.exec(auth)?.[1];
       if (!device || !auth.includes('Token="' + token + '"')) return json(401, {});
       const enabled = body.SupportsMediaControl;
       receiver = enabled ? decodeURIComponent(device) : undefined;
-      record({ enabled, playable: body.PlayableMediaTypes, commands: body.SupportedCommands });
+      const peers = [...sockets.clients].filter(client => client.device === decodeURIComponent(device) && client.readyState === WebSocket.OPEN);
+      record({ enabled, playable: body.PlayableMediaTypes, commands: body.SupportedCommands,
+        connections: peers.map(peer => peer.connection) });
       return res.writeHead(204).end();
     }
     if (path !== 'test-receiver' || req.method !== 'POST') return;
     if (!receiver || !Object.hasOwn(commands, body.action)) return json(400, {});
     const [MessageType, data] = commands[body.action];
     const targets = [...sockets.clients].filter(client => client.device === receiver && client.readyState === WebSocket.OPEN);
-    if (!targets.length) return json(409, {});
-    record({ action: body.action });
+    if (targets.length !== 1) return json(409, { count: targets.length });
+    record({ action: body.action, connection: targets[0].connection });
     for (const client of targets) client.send(JSON.stringify({ MessageType, ServerId: 'native-tv-library',
       Data: { ...data, ControllingUserId: userId } }));
     return res.writeHead(204).end();
   }
-  return { upgrade, handle };
+  return { upgrade, handle, resume: movie => resumeName ? { ...movie, Name: resumeName } : movie };
 }
