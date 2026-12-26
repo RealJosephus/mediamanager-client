@@ -14,7 +14,8 @@ import { nativePreviews } from '@mediamanager/app-state/native-previews';
 import { nativeRenditions, qualityMenu, retainVideoQuality, separateVideoRenditions, type Renditions } from '@mediamanager/app-state/renditions';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
-import { sourceTracks } from './source-tracks';
+import { receiverTrackOptions, sourceTracks, switchReceiverTrack } from './source-tracks';
+import type { ReceiverTracks } from '@mediamanager/app-state/playback-receiver';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, videoOutputNotice } from '@mediamanager/i18n';
 import { diagnosticId, episodeHeading, initialVideoTracks, playbackFailureText, playbackLogo, serverStreamFallback, streamMetrics, type TrackLabel } from '@mediamanager/app-state/video';
 import { applyDecoderTracks, deviceTrackPreferences } from '@mediamanager/i18n/react';
@@ -65,6 +66,7 @@ interface PlaybackHandle extends TrackControls, NetworkSurface {
   setVideoOutputMode(mode: OutputMode): Promise<void>;
 }
 export interface PlaybackState extends TransportState, StreamClock {
+  receiverTracks?: ReceiverTracks;
   videoMaskProviders?: string[];
   playbackFilters?: PlaybackFilterKind[];
   videoShaderAvailable?: boolean;
@@ -280,6 +282,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
   useEffect(() => () => split?.life.abort(), [split]);
   const renditions = split?.controls ?? adaptiveRenditions;
   const desiredAudio = useRef(network?.restoreAudio ?? network?.stream.audioIndex);
+  const receiverTracks = useRef<ReceiverTracks | undefined>(undefined);
   const delays = useRef<TrackDelays>({ audio: network?.delays?.audio ?? 0, subtitle: network?.delays?.subtitle ?? 0 }).current;
   const levelState = useRef<{ revision: number; controller: LevelController } | undefined>(undefined);
   const nativeAudio = useMemo(() => {
@@ -463,13 +466,14 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
                   await handle.selectLibraryVideo(value.trackRevision, video.url);
                   if (!active) return;
                 }
-                if (nativeAudio || first && restoring) {
+                if (nativeAudio || first && restoring || network.bindTransport) {
                   const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
                   if (list.revision !== value.trackRevision) throw new Error(t('player:stateUnavailable'));
                   const mapped = sourceTracks(list, network.stream, externalIds.current);
+                  if (network.bindTransport) receiverTracks.current = receiverTrackOptions(list, network.stream, externalIds.current, audioControls);
                   if (nativeAudio && desiredAudio.current !== undefined) {
                     await handle.selectPlaybackTrack(list.revision, false, await nativeAudio.resolve(desiredAudio.current, list));
-                  } else if (network.stream.playMethod === 'DirectPlay' && initial?.audio !== undefined && mapped.audio.selected !== initial.audio) {
+                  } else if (first && network.stream.playMethod === 'DirectPlay' && initial?.audio !== undefined && mapped.audio.selected !== initial.audio) {
                     const id = mapped.audio.id(initial.audio);
                     if (id !== undefined) await handle.selectPlaybackTrack(list.revision, false, id);
                   }
@@ -497,12 +501,13 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
               }
               const readTracks = async () => {
                 const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
+                if (list.revision !== observed.trackRevision) throw new Error(t('player:stateUnavailable'));
                 const mapped = sourceTracks(list, network.stream, externalIds.current);
                 return { audio: nativeAudio ? nativeAudio.selected(list) : network.stream.playMethod === 'DirectPlay' ? mapped.audio.selected : network.stream.audioIndex,
                   subtitle: rewindRef.current ? rewindRef.current.persistent(mapped.subtitle.selected) : mapped.subtitle.selected };
               };
               if (snapshot) snapshot.current = { state: observed, tracks: readTracks, delays, levels: levelState.current?.controller, qualityId: split?.controls?.selected() };
-              network.observe({ ...observed, levels: levelState.current?.revision === observed.trackRevision
+              network.observe({ ...observed, receiverTracks: receiverTracks.current, levels: levelState.current?.revision === observed.trackRevision
                 ? levelState.current?.controller.saved() : undefined }, readTracks);
             }
           }
@@ -527,7 +532,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
     refreshClock.current = refresh;
     void read();
     return () => { active = false; clearTimeout(timer); refreshClock.current = undefined; };
-  }, [surfaceAttached, item.uri, item.name, network, device, statistics, t, group, groupPlayer, nativeAudio, loadExternal, split, delays]);
+  }, [surfaceAttached, item.uri, item.name, network, device, statistics, t, group, groupPlayer, nativeAudio, audioControls, loadExternal, split, delays]);
 
   // Direct streams can have extensionless URLs. Inspect the active decoder's
   // manifest instead of opening a second network request to guess its type.
@@ -663,13 +668,25 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
     return network.bindTransport(async request => {
       if (request.type === 'seek') seekTo(Math.max(0, Math.min(duration, request.position)));
       else if (request.type === 'toggle' || request.type === 'pause' || request.type === 'resume') setPaused(request.type === 'toggle' ? null : request.type === 'pause');
+      else if (request.type === 'audio-track' || request.type === 'subtitle-track') {
+        const handle = surface.current, revision = state.trackRevision;
+        if (!handle || !revision || trackRevision.current !== revision) throw Error('unavailable');
+        await switchReceiverTrack(request, {
+          stream: network.stream, external: externalIds.current, revision, audio: audioControls,
+          active: () => handle === surface.current && trackRevision.current === revision,
+          read: async () => JSON.parse(await handle.playbackTracks()) as PlaybackTracks,
+          replacesStream: !!audioControls && !nativeAudio,
+          attach: track => loadExternal(revision, track), manualSubtitle: () => rewindRef.current?.cancel(),
+          select: (subtitle, id) => handle.selectPlaybackTrack(revision, subtitle, id),
+        });
+      }
       else if (request.type !== 'stop') {
         const current = levelState.current;
         if (!current || current.revision !== state.trackRevision) throw Error('unavailable');
         await applySoundCommand(current.controller, request);
       }
     });
-  }, [network, group, !!state, state?.trackRevision, duration, setPaused, seekTo]);
+  }, [network, group, !!state, state?.trackRevision, duration, setPaused, seekTo, audioControls, nativeAudio, loadExternal]);
 
   // Keep the native subscription in place across clock updates and key-down/key-up pairs.
   const onRemote = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});

@@ -2063,7 +2063,8 @@ export function createLibraryHub(
       });
     },
     controlDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'> & { revision?: string }, command: DeviceTransport) {
-      if (!['pause', 'resume', 'toggle', 'stop', 'seek', 'volume', 'volume-up', 'volume-down', 'mute', 'unmute', 'toggle-mute'].includes(command.type)) throw Error('forbidden');
+      if (!['pause', 'resume', 'toggle', 'stop', 'seek', 'volume', 'volume-up', 'volume-down', 'mute', 'unmute', 'toggle-mute',
+        'audio-track', 'subtitle-track'].includes(command.type)) throw Error('forbidden');
       return deviceSession(target.slotId).sendDeviceCommand(target.id, command, target.revision);
     },
     setPlaybackReceiver(slotId: string, enabled: boolean, controls?: import('@mediamanager/plugin-sdk').SourceReceiverControls) {

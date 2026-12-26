@@ -96,7 +96,11 @@ const server = createServer(async (req, res) => {
   if (route === 'Sessions') {
     assert.equal(url.searchParams.get('controllableByUserId'), user);
     return json([{ Id: 'monitor', UserId: user, DeviceId: 'other', DeviceName: 'Living room',
-      SupportsRemoteControl: true, PlayableMediaTypes: ['Video'] }]);
+      SupportsRemoteControl: true, PlayableMediaTypes: ['Video'],
+      SupportedCommands: ['SetAudioStreamIndex', 'SetSubtitleStreamIndex'],
+      NowPlayingItem: { Id: movie, Name: 'Film', MediaStreams: [
+        { Type: 'Audio', Index: 1 }, { Type: 'Audio', Index: 8, Title: 'Narration' }, { Type: 'Subtitle', Index: 11 },
+      ] }, PlayState: { MediaSourceId: movie, AudioStreamIndex: 1, SubtitleStreamIndex: 11 } }]);
   }
   if (route === 'Users/AuthenticateByName' || route === 'Users/AuthenticateWithQuickConnect') return json(login);
   if (route === 'QuickConnect/Initiate') return json({ Code: '123456', Secret: 'private' });
@@ -319,9 +323,19 @@ try {
     Data: { GroupId: group, Type: 'GroupDoesNotExist', Data: '' } }), { type: 'error', reason: 'missing' });
   assert.equal(await hub.decodeSyncEvent(jelly.slotId, {}), undefined);
   for (const { slotId } of [manager, jelly]) {
-    await hub.setPlaybackReceiver(slotId, true);
+    await hub.setPlaybackReceiver(slotId, true, { volume: false, mute: false, audioTracks: true, subtitleTracks: true });
+    assert.deepEqual(JSON.parse(calls.at(-1).body).SupportedCommands, ['SetAudioStreamIndex', 'SetSubtitleStreamIndex']);
     const [target] = await hub.playbackDevices(slotId);
     assert.equal(target.name, 'Living room');
+    assert.equal(target.playing.tracks[1].title, 'Narration');
+    for (const [type, index, Name] of [['audio-track', 8, 'SetAudioStreamIndex'], ['subtitle-track', -1, 'SetSubtitleStreamIndex']]) {
+      await hub.controlDevice({ ...target, revision: target.playing.revision }, { type, index });
+      assert.equal(calls.at(-1).path, '/base/Sessions/monitor/Command');
+      const body = JSON.parse(calls.at(-1).body);
+      assert.deepEqual(body, { Name, Arguments: { Index: String(index) } });
+      assert.deepEqual(await hub.decodeDeviceCommand(slotId, { MessageType: 'GeneralCommand',
+        Data: { ControllingUserId: user, ...body } }), { type, index });
+    }
     await hub.playOnDevice(target, { slotId, id: movie, versionId: movie }, 2.5);
     assert.equal(calls.at(-1).path, '/base/Sessions/monitor/Playing');
     assert.deepEqual(await hub.decodeDeviceCommand(slotId, { MessageType: 'Playstate',

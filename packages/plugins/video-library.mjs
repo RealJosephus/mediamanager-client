@@ -4,7 +4,7 @@ import { photoLibrary } from './photos.mjs';
 import { playbackSettings } from './segment-preferences.mjs';
 import { presentationMethods } from './presentation.mjs';
 import { itemEditor } from './metadata-page.mjs';
-import { label, trackName, videoTerms } from './video-metadata.mjs';
+import { label, trackSummaries, videoTerms } from './video-metadata.mjs';
 
 /** @typedef {Record<string, any>} Row */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceMediaCard} Card */
@@ -50,19 +50,7 @@ export function subtitlePlan(source, streams, indices, requested) {
 function summary(row) {
   if (!Array.isArray(row.MediaStreams)) return {};
   const streams = list(row.MediaStreams), video = streams.find(stream => stream.Type === 'Video');
-  /** @type {import('../plugin-sdk/src/index.ts').SourceTrackSummary[]} */
-  const tracks = [];
-  for (const stream of streams) {
-    const index = count(stream.Index);
-    if (index === undefined || !['Audio', 'Subtitle'].includes(stream.Type)) continue;
-    const kind = /** @type {'audio' | 'subtitle'} */ (stream.Type === 'Audio' ? 'audio' : 'subtitle');
-    if (tracks.some(track => track.kind === kind && track.index === index)) continue;
-    const preferred = kind === 'audio' ? row.DefaultAudioStreamIndex : row.DefaultSubtitleStreamIndex;
-    tracks.push({ index, kind, ...trackName(stream), hearingImpaired: stream.IsHearingImpaired === true,
-      channelLayout: label(stream.ChannelLayout),
-      codec: label(stream.Codec), channels: count(stream.Channels), default: preferred == null ? stream.IsDefault === true : index === preferred,
-      forced: stream.IsForced === true, external: stream.IsExternal === true });
-  }
+  const tracks = trackSummaries(row, streams);
   return { tracks, videoCodec: label(video?.Codec), width: count(video?.Width), height: count(video?.Height),
     dynamicRange: label(video?.VideoRangeType) ?? label(video?.VideoRange) };
 }

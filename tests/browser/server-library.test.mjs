@@ -1667,9 +1667,12 @@ test('switches between movie versions with independent resume positions and chap
   const sheet = PNG.sync.write(grid);
   const saved = new Map([[primaryId, 0], [extendedId, 150000000]]);
   const livingRoom = { Id: 'receiver', DeviceId: 'tv', DeviceName: 'Living room', UserId: user, ServerId: 'film-server',
-    SupportsRemoteControl: true, PlayableMediaTypes: ['Video'], NowPlayingItem: { Id: primaryId, Name: 'Dual Cut', RunTimeTicks: 350000000 },
-    SupportedCommands: ['SetVolume', 'Mute', 'Unmute'],
-    PlayState: { IsPaused: false, CanSeek: true, PositionTicks: 200000000, VolumeLevel: 63, IsMuted: false } };
+    SupportsRemoteControl: true, PlayableMediaTypes: ['Video'], NowPlayingItem: { Id: primaryId, Name: 'Dual Cut', RunTimeTicks: 350000000,
+      MediaStreams: [{ Type: 'Audio', Index: 1, Title: 'Original mix' }, { Type: 'Audio', Index: 7, Title: 'Commentary' },
+        { Type: 'Subtitle', Index: 11, Title: 'Captions', IsExternal: true }] },
+    SupportedCommands: ['SetVolume', 'Mute', 'Unmute', 'SetAudioStreamIndex', 'SetSubtitleStreamIndex'],
+    PlayState: { IsPaused: false, CanSeek: true, PositionTicks: 200000000, VolumeLevel: 63, IsMuted: false,
+      AudioStreamIndex: 1, SubtitleStreamIndex: -1 } };
   let receivers = [], scan;
   const requests = [];
   let unavailableCut;
@@ -1753,6 +1756,8 @@ test('switches between movie versions with independent resume positions and chap
       assert.equal(req.method, 'POST');
       if (body.Name === 'SetVolume') livingRoom.PlayState.VolumeLevel = Number(body.Arguments.Volume);
       else if (body.Name === 'Mute' || body.Name === 'Unmute') livingRoom.PlayState.IsMuted = body.Name === 'Mute';
+      else if (body.Name === 'SetAudioStreamIndex') livingRoom.PlayState.AudioStreamIndex = Number(body.Arguments.Index);
+      else if (body.Name === 'SetSubtitleStreamIndex') livingRoom.PlayState.SubtitleStreamIndex = Number(body.Arguments.Index);
       else assert.fail('Unexpected receiver command');
       res.writeHead(204).end();
     } else if (url.pathname.startsWith('/media/Sessions/receiver/Playing')) {
@@ -1849,9 +1854,23 @@ test('switches between movie versions with independent resume positions and chap
   await sound.getByRole('button', { name: 'Mute', exact: true }).waitFor();
   await sound.getByRole('button', { name: 'Increase Player volume' }).click();
   await page.waitForFunction(() => document.querySelector('.receiver-sound input')?.value === '34');
+  const tracks = receiver.locator('.receiver-tracks');
+  assert.ok(await tracks.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await tracks.getByRole('button', { name: /Audio track.*Original mix/ }).click();
+  assert.equal(await receiver.getByRole('option', { name: /Automatic/ }).count(), 0);
+  await receiver.getByRole('option', { name: /Commentary/ }).click();
+  await tracks.getByRole('button', { name: /Audio track.*Commentary/ }).waitFor();
+  await tracks.getByRole('button', { name: /Subtitles.*Off/ }).click();
+  await receiver.getByRole('option', { name: /Captions/ }).click();
+  await tracks.getByRole('button', { name: /Subtitles.*Captions/ }).click();
+  await receiver.getByRole('option', { name: 'Off', exact: true }).click();
+  await tracks.getByRole('button', { name: /Subtitles.*Off/ }).waitFor();
   assert.deepEqual(requests.filter(r => r.url.pathname === '/media/Sessions/receiver/Command').map(r => r.body), [
     { Name: 'SetVolume', Arguments: { Volume: '29' } }, { Name: 'Mute' }, { Name: 'Unmute' },
     { Name: 'SetVolume', Arguments: { Volume: '34' } },
+    { Name: 'SetAudioStreamIndex', Arguments: { Index: '7' } },
+    { Name: 'SetSubtitleStreamIndex', Arguments: { Index: '11' } },
+    { Name: 'SetSubtitleStreamIndex', Arguments: { Index: '-1' } },
   ]);
   await page.setViewportSize(viewport);
   await receiver.getByRole('heading', { name: 'Living room' }).waitFor();

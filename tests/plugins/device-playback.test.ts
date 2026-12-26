@@ -137,6 +137,64 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
   });
 }
 
+test('receiver track commands use the live source indices and reject withdrawn or ambiguous choices', async () => {
+  const receiver = { ...target, SupportedCommands: ['SetAudioStreamIndex', 'SetSubtitleStreamIndex'],
+    PlayState: { ...target.PlayState, AudioStreamIndex: 2, SubtitleStreamIndex: -1 },
+    NowPlayingItem: { ...target.NowPlayingItem, MediaStreams: [
+      { Type: 'Video', Index: 0 }, { Type: 'Audio', Index: 2, Language: 'eng', Codec: 'aac', IsDefault: true },
+      { Type: 'Audio', Index: 9, Language: 'ita', Title: 'Original', Path: 'private-audio' },
+      { Type: 'Subtitle', Index: 12, Language: 'ita', Title: 'Italian', IsExternal: true, DeliveryUrl: 'private-url' },
+    ] } };
+  const sent: unknown[] = [];
+  const api = devicePlayback(async (path, init) => {
+    if (path.startsWith('Sessions?')) return Response.json([receiver]);
+    assert.equal(init?.method, 'POST');
+    assert.ok(['Sessions/receiver/Command', 'Sessions/Capabilities/Full'].includes(path));
+    sent.push(JSON.parse(String(init.body)));
+    return new Response(null, { status: 204 });
+  }, 'server', user, 'controller')!;
+  await api.setPlaybackReceiver(true, { mute: false, volume: false, audioTracks: true, subtitleTracks: true });
+  assert.deepEqual((sent.pop() as { SupportedCommands: string[] }).SupportedCommands, receiver.SupportedCommands);
+  const review = async () => (await api.listPlaybackDevices())[0]!.playing!;
+  const first = await review();
+  assert.doesNotMatch(JSON.stringify(first), /private/);
+  assert.deepEqual(first.tracks?.map(track => [track.kind, track.index, track.language]),
+    [['audio', 2, 'eng'], ['audio', 9, 'ita'], ['subtitle', 12, 'ita']]);
+  assert.equal(first.audio, 2);
+  assert.equal(first.subtitle, -1);
+  const send = (index: number, type: 'audio-track' | 'subtitle-track' = 'audio-track') =>
+    api.sendDeviceCommand(target.Id, { type, index }, first.revision);
+  for (const index of [-1, 0, 3, 9.5, 12]) await assert.rejects(send(index), /forbidden/);
+  for (const index of [-2, 0, 9, 12.5]) await assert.rejects(send(index, 'subtitle-track'), /forbidden/);
+  await assert.rejects(api.sendDeviceCommand(target.Id, { type: 'audio-track', index: 9 }), /configuration-changed/);
+  await send(9);
+  await send(12, 'subtitle-track');
+  await send(-1, 'subtitle-track');
+  const decode = (Name: string, Index: unknown, ControllingUserId = user) => api.decodeDeviceCommand({
+    MessageType: 'GeneralCommand', Data: { Name, Arguments: { Index }, ControllingUserId },
+  });
+  assert.deepEqual(sent, [{ Name: 'SetAudioStreamIndex', Arguments: { Index: '9' } },
+    { Name: 'SetSubtitleStreamIndex', Arguments: { Index: '12' } }, { Name: 'SetSubtitleStreamIndex', Arguments: { Index: '-1' } }]);
+  assert.deepEqual(decode('SetAudioStreamIndex', '9'), { type: 'audio-track', index: 9 });
+  assert.deepEqual(decode('SetSubtitleStreamIndex', 12), { type: 'subtitle-track', index: 12 });
+  assert.deepEqual(decode('SetSubtitleStreamIndex', '-1'), { type: 'subtitle-track', index: -1 });
+  for (const value of ['2e0', '00', ' 1', '1.0', '2147483648', -2, false, [], {}, null, undefined]) {
+    assert.equal(decode('SetSubtitleStreamIndex', value), undefined);
+  }
+  assert.equal(decode('SetAudioStreamIndex', -1), undefined);
+  assert.equal(decode('SetAudioStreamIndex', 0, 'foreign'), undefined);
+  receiver.NowPlayingItem.MediaStreams[2]!.Title = 'Replacement';
+  await assert.rejects(send(9), /configuration-changed/);
+  receiver.NowPlayingItem.MediaStreams.push({ Type: 'Audio', Index: 9 });
+  assert.deepEqual((await review()).tracks?.map(track => track.index), [12]);
+  receiver.PlayState.SubtitleStreamIndex = 99;
+  assert.equal((await review()).tracks, undefined);
+  receiver.PlayState.SubtitleStreamIndex = 12;
+  receiver.SupportedCommands = [];
+  assert.equal((await review()).tracks, undefined);
+  assert.equal(sent.length, 3);
+});
+
 test('device messages reject foreign identities, raw locations, invalid stream indices and unsafe time values', () => {
   const api = devicePlayback(async () => { throw Error('Unexpected request'); }, 'server', user, 'tv')!;
   const play = { ControllingUserId: user, PlayCommand: 'PlayNow', ItemIds: [movie], MediaSourceId: version,

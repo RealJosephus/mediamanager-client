@@ -4,6 +4,8 @@ import { createRealtimeSockets } from './realtime-sockets.ts';
 
 type ReceiverSource = Pick<ReturnType<typeof createLibraryHub>, 'realtimeSlots' | 'setPlaybackReceiver' | 'decodeDeviceCommand'>;
 export type ReceiverState = 'connecting' | 'listening' | 'disconnected' | 'registration-failed' | 'command-failed';
+/** One immutable set per attached decoder. Only source indices can cross the socket. */
+export interface ReceiverTracks { audio: readonly number[]; subtitle: readonly number[] }
 
 const transitions = new WeakMap<ReceiverSource, Map<string, Promise<void>>>();
 
@@ -23,7 +25,8 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
   deliver: (command: SourceDeviceCommand, active: () => boolean) => Promise<void>) {
   let active = false, closed = false, ready = false, announced = false;
   let generation = 0, publication = 0, queued = 0;
-  let controls = { volume: false, mute: false };
+  let controls: SourceReceiverControls = { volume: false, mute: false };
+  let tracks: ReceiverTracks | undefined;
   let pending = Promise.resolve();
   let retire = Promise.resolve();
   function reset() {
@@ -58,6 +61,7 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
   }, undefined, (id, message) => {
     if (!ready || slot !== id || queued >= 32) return;
     const session = generation;
+    const decoder = tracks;
     const current = () => ready && session === generation && active && !closed;
     queued++;
     pending = pending.then(async () => {
@@ -66,6 +70,9 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
       if (command && current()) {
         if (['volume', 'volume-up', 'volume-down'].includes(command.type) && !controls.volume) return;
         if (['mute', 'unmute', 'toggle-mute'].includes(command.type) && !controls.mute) return;
+        if (command.type === 'audio-track' && (tracks !== decoder || !controls.audioTracks || !tracks?.audio.includes(command.index))) return;
+        if (command.type === 'subtitle-track' && (tracks !== decoder || !controls.subtitleTracks
+          || command.index !== -1 && !tracks?.subtitle.includes(command.index))) return;
         await deliver(command, current);
         if (current()) state('listening');
       }
@@ -88,12 +95,15 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
   }
   return {
     enable,
-    output(output?: SourcePlaybackOutput) {
+    output(output?: SourcePlaybackOutput, available?: ReceiverTracks) {
       if (closed) return;
       const volume = typeof output?.volume === 'number' && Number.isFinite(output.volume) && output.volume >= 0 && output.volume <= 100;
       const mute = typeof output?.muted === 'boolean';
-      if (volume === controls.volume && mute === controls.mute) return;
-      controls = { volume, mute };
+      tracks = available;
+      const audioTracks = (tracks?.audio.length ?? 0) > 1, subtitleTracks = !!tracks?.subtitle.length;
+      if (volume === controls.volume && mute === controls.mute &&
+          audioTracks === !!controls.audioTracks && subtitleTracks === !!controls.subtitleTracks) return;
+      controls = { volume, mute, audioTracks, subtitleTracks };
       if (active && announced) publish();
     },
     async close() {

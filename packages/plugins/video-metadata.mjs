@@ -3,6 +3,28 @@
 /** @param {unknown} value */
 export function label(value) { return typeof value === 'string' && value.trim() ? value.trim() : undefined; }
 
+/** @param {Record<string, any>} row @param {Record<string, any>[]} streams */
+export function trackSummaries(row, streams) {
+  /** @type {import('../plugin-sdk/src/index.ts').SourceTrackSummary[]} */
+  const tracks = [];
+  const seen = new Set();
+  for (const stream of streams) {
+    const index = stream.Index;
+    if (!Number.isSafeInteger(index) || index < 0 || !['Audio', 'Subtitle'].includes(stream.Type)) continue;
+    const kind = /** @type {'audio' | 'subtitle'} */ (stream.Type === 'Audio' ? 'audio' : 'subtitle');
+    const key = kind + ':' + index;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const preferred = kind === 'audio' ? row.DefaultAudioStreamIndex : row.DefaultSubtitleStreamIndex;
+    tracks.push({ index, kind, ...trackName(stream), hearingImpaired: stream.IsHearingImpaired === true,
+      channelLayout: label(stream.ChannelLayout), codec: label(stream.Codec),
+      channels: Number.isSafeInteger(stream.Channels) && stream.Channels >= 0 ? stream.Channels : undefined,
+      default: preferred == null ? stream.IsDefault === true : index === preferred,
+      forced: stream.IsForced === true, external: stream.IsExternal === true });
+  }
+  return tracks;
+}
+
 /** Keep language variants in external track names such as zh-Hant.Traditional. @param {Record<string, unknown>} stream */
 export function trackName(stream) {
   let language = label(stream.Language);

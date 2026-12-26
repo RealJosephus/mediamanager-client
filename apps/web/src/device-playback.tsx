@@ -1,7 +1,9 @@
 import { formatPlaybackTime, message as localText } from '@mediamanager/i18n';
+import { deviceTrackPreferences } from '@mediamanager/i18n/react';
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import type { DeviceTransport, LibraryMovie, PlaybackDevice } from '@mediamanager/app-state/library';
-import type { Preselection } from '@mediamanager/app-state/video';
+import { mediaTrackGroups, type Preselection } from '@mediamanager/app-state/video';
+import { trackMenuOptions } from '@mediamanager/app-state/choice-search';
 import type { openLibrarySource } from './library-source';
 import { skipTarget } from '@mediamanager/host-core/player-osd';
 import { InlineTransport, PlaybackStart } from './playback-buttons';
@@ -10,6 +12,7 @@ import { focusAndReveal } from './gamepad-navigation';
 import { IconButton } from './library-heading';
 import { Icon } from './icon';
 import { Modal } from './modal';
+import { ChoiceMenu } from './selection-controls';
 import './device-playback.css';
 
 type Props = {
@@ -157,7 +160,16 @@ function ReceiverTransport({ current, pending, send }: {
     }}>
     <IconButton icon="stop" label={localText('library:stopCast')} aria-disabled={pending} onClick={() => send({ type: 'stop' })} />
   </InlineTransport>
-  {current.sound && <ReceiverSound sound={current.sound} pending={pending} send={send} />}</>;
+  {current.sound && <ReceiverSound sound={current.sound} pending={pending} send={send} />}
+  {!!current.tracks?.length && <div className="receiver-tracks">
+    {mediaTrackGroups(current.tracks, deviceTrackPreferences()).map(({ kind, rows, choices }) => {
+      const audio = kind === 'audio';
+      return <ChoiceMenu<number> key={kind} label={localText(audio ? 'player:audioTrack' : 'player:subtitles')}
+        className="track-menu" triggerIcon={audio ? 'volume' : 'subtitles'} disabled={pending}
+        {...trackMenuOptions(choices.filter(row => row.value !== -2), rows)} value={current[kind]}
+        onChange={index => send({ type: audio ? 'audio-track' : 'subtitle-track', index })} />;
+    })}
+  </div>}</>;
 }
 
 function ReceiverSound({ sound, pending, send }: {

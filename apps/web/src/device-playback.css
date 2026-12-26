@@ -46,6 +46,11 @@ dialog.playback-devices {
   appearance: textfield; width: 3.25rem; min-height: var(--tap-target); padding-inline: 3px; text-align: center;
 }
 .receiver-sound input::-webkit-inner-spin-button { appearance: none; }
+.playback-devices .receiver-tracks {
+  display: flex; flex-wrap: wrap; gap: var(--mm-space-sm); margin-block-start: var(--mm-space-sm);
+}
+.receiver-tracks .choice-menu { flex: 1 1 12rem; min-width: 0; max-width: 100%; }
+.receiver-tracks .choice-trigger { width: 100%; }
 .playback-devices .detail-start button[aria-disabled=true] { opacity: .5; cursor: default; }
 .playback-devices button { min-height: var(--tap-target); white-space: normal; }
 @media (max-height: 399px) {

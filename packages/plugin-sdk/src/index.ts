@@ -898,6 +898,8 @@ export interface SourcePlaybackOutput {
 export interface SourceReceiverControls {
   volume: boolean;
   mute: boolean;
+  audioTracks?: boolean;
+  subtitleTracks?: boolean;
 }
 
 export interface SourceDeviceSound extends SourcePlaybackOutput {
@@ -913,8 +915,14 @@ export interface SourcePlaybackDevice {
   client: string;
   playing?: { itemId: string; title: string; paused: boolean; position: number; duration?: number; canSeek: boolean;
     /** A source-local revision, invalidated on a different playback or device. */
-    revision?: string; sound?: SourceDeviceSound };
+    revision?: string; sound?: SourceDeviceSound;
+    /** Selectable tracks for this playback. The receiver resolves their source indices locally. */
+    tracks?: readonly SourceTrackSummary[]; audio?: number; subtitle?: number };
 }
+
+export type SourceTrackCommand =
+  | { type: 'audio-track'; index: number }
+  | { type: 'subtitle-track'; index: number };
 
 export type SourceSoundCommand =
   | { type: 'volume'; level: number }
@@ -926,6 +934,7 @@ export type SourceSoundCommand =
 
 export type SourceDeviceCommand =
   | SourceSoundCommand
+  | SourceTrackCommand
   | { type: 'play'; itemId: string; versionId?: string; position: number; audio?: number; subtitle?: number }
   | { type: 'pause' }
   | { type: 'resume' }

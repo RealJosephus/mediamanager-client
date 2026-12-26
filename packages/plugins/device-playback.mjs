@@ -1,9 +1,12 @@
 // @ts-check
+import { trackSummaries } from './video-metadata.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceDeviceCommand} Command */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaybackDevice} Device */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceDeviceSound} Sound */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceSoundCommand} SoundCommand */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceTrackCommand} TrackCommand */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceTrackSummary} Track */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaybackOutput} Output */
 /** @typedef {Record<string, any>} Row */
 /** @typedef {Row & { Id: string, SupportedCommands?: string[] }} SessionRow */
@@ -102,6 +105,53 @@ function validTrack(index, minimum) {
   return Number.isSafeInteger(index) && index >= minimum && index <= 2147483647;
 }
 
+/** @param {Row} session @returns {{ tracks: Track[], audio?: number, subtitle?: number } | undefined} */
+export function trackControls(session) {
+  const item = session.NowPlayingItem, state = session.PlayState;
+  const streams = item?.MediaStreams, commands = session.SupportedCommands;
+  if (!state || !Array.isArray(streams) || !Array.isArray(commands)) return;
+  const selectAudio = commands.includes('SetAudioStreamIndex');
+  const selectSubtitle = commands.includes('SetSubtitleStreamIndex');
+  if (!selectAudio && !selectSubtitle) return;
+  const candidates = streams.filter(stream => stream && (stream.Type === 'Audio' && selectAudio || stream.Type === 'Subtitle' && selectSubtitle));
+  const seen = new Set(), ambiguous = new Set();
+  for (const stream of candidates) {
+    const key = stream.Type + ':' + stream.Index;
+    if (!validTrack(stream.Index, 0) || seen.has(key)) ambiguous.add(stream.Type);
+    seen.add(key);
+  }
+  const available = trackSummaries(item, candidates.filter(stream => !ambiguous.has(stream.Type)));
+  const audio = available.filter(track => track.kind === 'audio');
+  const subtitle = available.filter(track => track.kind === 'subtitle');
+  const audioIndex = state.AudioStreamIndex, subtitleIndex = state.SubtitleStreamIndex;
+  const canAudio = audio.length > 1 && (audioIndex == null || audio.some(track => track.index === audioIndex));
+  const canSubtitle = subtitle.length > 0 && (subtitleIndex == null || subtitleIndex === -1 || subtitle.some(track => track.index === subtitleIndex));
+  if (!canAudio && !canSubtitle) return;
+  return { tracks: [...canAudio ? audio : [], ...canSubtitle ? subtitle : []],
+    ...(canAudio && audioIndex != null && { audio: audioIndex }),
+    ...(canSubtitle && subtitleIndex != null && { subtitle: subtitleIndex }) };
+}
+
+/** @param {readonly Track[] | undefined} tracks @param {TrackCommand} command */
+export function trackPayload(tracks, command) {
+  const audio = command.type === 'audio-track';
+  if (!validTrack(command.index, audio ? 0 : -1)
+      || !tracks?.some(track => track.kind === (audio ? 'audio' : 'subtitle') && (command.index === -1 || track.index === command.index))) {
+    throw Error('forbidden');
+  }
+  return { Name: audio ? 'SetAudioStreamIndex' : 'SetSubtitleStreamIndex', Arguments: { Index: String(command.index) } };
+}
+
+/** @param {Row} data @returns {TrackCommand | undefined} */
+function decodeTrack(data) {
+  const audio = data.Name === 'SetAudioStreamIndex';
+  if (!audio && data.Name !== 'SetSubtitleStreamIndex') return;
+  const raw = data.Arguments?.Index;
+  const index = typeof raw === 'string' && /^(?:-1|0|[1-9]\d{0,9})$/.test(raw) ? Number(raw) : raw;
+  if (typeof index !== 'number' || !validTrack(index, audio ? 0 : -1)) return;
+  return { type: audio ? 'audio-track' : 'subtitle-track', index };
+}
+
 /** @param {Row} row */
 export function playbackIdentity(row) {
   // Jellyfin Web can report an empty PlaySessionId for direct play. A queue
@@ -162,7 +212,8 @@ export function devicePlayback(request, serverId, userId, deviceId) {
       const duration = seconds(item?.RunTimeTicks);
       const controls = soundControls(session);
       const sound = controls.setVolume || controls.up || controls.down || controls.mute ? { sound: controls } : {};
-      const key = JSON.stringify(playbackIdentity(session));
+      const tracks = trackControls(session);
+      const key = JSON.stringify([playbackIdentity(session), tracks?.tracks]);
       const revision = revisions.get(key) ?? connection + '/' + ++nextRevision;
       if (item && identifier(item.Id) && state) next.set(key, revision);
       devices.push({
@@ -171,7 +222,7 @@ export function devicePlayback(request, serverId, userId, deviceId) {
         playing: item && identifier(item.Id) && state ? {
           itemId: item.Id, title: typeof item.Name === 'string' ? item.Name.slice(0, 300) : '',
           paused: state.IsPaused === true, position: seconds(state.PositionTicks) ?? 0, duration,
-          canSeek: state.CanSeek === true && !!duration, revision, ...sound,
+          canSeek: state.CanSeek === true && !!duration, revision, ...sound, ...tracks,
         } : undefined,
       });
     }
@@ -202,6 +253,11 @@ export function devicePlayback(request, serverId, userId, deviceId) {
     } else if (command.type === 'seek') {
       if (!target.playing?.canSeek || command.position > (target.playing.duration ?? 0)) throw Error('position');
       path = seekPath(id, command.position, target.playing.duration ?? 0);
+    } else if (command.type === 'audio-track' || command.type === 'subtitle-track') {
+      if (!revision) throw Error('configuration-changed');
+      const payload = trackPayload(target.playing?.tracks, command);
+      await request('Sessions/' + encodeURIComponent(id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
+      return;
     } else if (command.type === 'volume' || command.type === 'volume-up' || command.type === 'volume-down'
         || command.type === 'mute' || command.type === 'unmute' || command.type === 'toggle-mute') {
       if (!target.playing?.sound) throw Error('forbidden');
@@ -219,6 +275,8 @@ export function devicePlayback(request, serverId, userId, deviceId) {
     const commands = [];
     if (enabled && controls?.volume) commands.push('SetVolume', 'VolumeUp', 'VolumeDown');
     if (enabled && controls?.mute) commands.push('Mute', 'Unmute', 'ToggleMute');
+    if (enabled && controls?.audioTracks) commands.push('SetAudioStreamIndex');
+    if (enabled && controls?.subtitleTracks) commands.push('SetSubtitleStreamIndex');
     await request('Sessions/Capabilities/Full', { method: 'POST', body: JSON.stringify({
       PlayableMediaTypes: enabled ? ['Video'] : [], SupportedCommands: commands, SupportsMediaControl: enabled,
       SupportsPersistentIdentifier: true,
@@ -231,7 +289,7 @@ export function devicePlayback(request, serverId, userId, deviceId) {
     const { MessageType, Data: data, ServerId } = /** @type {Row} */ (message);
     if (!data || !matches(data.ControllingUserId, userId) ||
         ServerId && !matches(ServerId, serverId) || data.ServerId && !matches(data.ServerId, serverId)) return;
-    if (MessageType === 'GeneralCommand') return decodeSound(data);
+    if (MessageType === 'GeneralCommand') return decodeSound(data) ?? decodeTrack(data);
     if (MessageType === 'Playstate') {
       switch (data.Command) {
         case 'Stop': return { type: 'stop' };

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sourceTracks } from '../../apps/tv/source-tracks.ts';
+import { receiverTrackOptions, sourceTracks, switchReceiverTrack } from '../../apps/tv/source-tracks.ts';
 import { nativeCompanionAudio, nativeLibraryAudio } from '../../apps/tauri/playback/library-audio.ts';
 import { audioFileIndex, companionSubtitleBase, decoderAudioRows, sameDecoderFiles, validDecoderTracks } from '../../packages/host-core/src/decoder-tracks.ts';
 import type { SourcePreparedStream } from '../../packages/plugin-sdk/src/index.ts';
@@ -13,6 +13,67 @@ const edition = {
   playMethod: 'DirectPlay' as const, audioIndices: [1, 2], subtitleIndices: [3, 5, 6],
   externalSubtitles: [{ index: 5, url: 'https://example.test/5.srt', format: 'srt' as const, isDefault: false, isForced: false }],
 };
+
+test('TV receiver maps source choices to the live decoder, reads back attachments and rejects a replaced load', async () => {
+  const external = new Map<number, number>();
+  const list = { revision: 3, tracks: [track('audio', 8, true, 2), track('audio', 9, false, 1),
+    track('subtitle', 3, false, 3), track('subtitle', 4, true, 6)] };
+  const selected: [boolean, number][] = [];
+  let manual = 0, mounted = true;
+  const select = async (subtitle: boolean, id: number) => {
+    selected.push([subtitle, id]);
+    for (const row of list.tracks) if ((row.kind === 'subtitle') === subtitle) row.selected = row.id === id;
+  };
+  const options: Parameters<typeof switchReceiverTrack>[1] = {
+    stream: edition, revision: 3, external, active: () => mounted, read: async () => structuredClone(list),
+    select, manualSubtitle() { manual++; }, replacesStream: false,
+    async attach(entry) {
+      assert.equal(entry.url, edition.externalSubtitles[0]!.url);
+      external.set(entry.index, 11);
+      list.tracks.push(track('subtitle', 11, false));
+      await select(true, 11);
+      return 11;
+    },
+  };
+  assert.deepEqual(receiverTrackOptions(list, edition, external), { audio: [1, 2], subtitle: [3, 5, 6] });
+  const audio = (index: number) => switchReceiverTrack({ type: 'audio-track', index }, options);
+  const subtitle = (index: number) => switchReceiverTrack({ type: 'subtitle-track', index }, options);
+  await assert.rejects(audio(8), /forbidden/);
+  await assert.rejects(subtitle(4), /forbidden/);
+  await audio(1);
+  await subtitle(3);
+  await subtitle(5);
+  await subtitle(-1);
+  assert.equal(manual, 3);
+  assert.deepEqual(selected, [[false, 9], [true, 3], [true, 11], [true, 0]]);
+  mounted = false;
+  await assert.rejects(audio(2), /configuration-changed/);
+  mounted = true;
+  list.revision++;
+  await assert.rejects(subtitle(6), /configuration-changed/);
+  assert.equal(selected.length, 4);
+  list.revision--;
+  options.select = async () => {};
+  await assert.rejects(audio(2), /track/);
+});
+
+test('a remote audio change on a reduced stream reopens the requested source track through the library', async () => {
+  const list = { revision: 4, tracks: [track('audio', 1, true, 1)] };
+  const stream = { ...edition, playMethod: 'Transcode' as const };
+  const external = new Map<number, number>();
+  assert.deepEqual(receiverTrackOptions(list, stream, external), { audio: [], subtitle: [] });
+  assert.deepEqual(receiverTrackOptions(list, { ...stream, subtitleIndices: [5] }, external), { audio: [], subtitle: [5] });
+  assert.deepEqual(receiverTrackOptions({ ...list, tracks: [...list.tracks, track('audio', 4, false, 2)] },
+    { ...edition, audioIndices: [1, 2, 8] }, external), { audio: [], subtitle: [] });
+  const changed: number[] = [];
+  await switchReceiverTrack({ type: 'audio-track', index: 2 }, {
+    stream, external, revision: 4, active: () => true, read: async () => list,
+    select: async () => assert.fail('Unexpected local selection'), manualSubtitle: () => assert.fail('Subtitle state must be retained'),
+    attach: async () => assert.fail('Unexpected attachment'), replacesStream: true,
+    audio: { rows: () => [{ index: 1 }, { index: 2 }], selected: () => 1, select: async index => { changed.push(index); } },
+  });
+  assert.deepEqual(changed, [2]);
+});
 
 test('TV restores the edition indices against the current decoder and distinguishes attached subtitles', () => {
   const first = sourceTracks({ revision: 1, tracks: [

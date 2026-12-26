@@ -687,7 +687,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           session.seen = state; session.readTracks = tracks;
           const now = Date.now();
           recovery.observe(state.time, state.paused || !!state.buffering, performance.now(), state.levels?.rate);
-          if (receiver && playerRef.current === session) remote.current?.output(state.levels);
+          if (receiver && playerRef.current === session) remote.current?.output(state.levels, state.receiverTracks);
           const outputChanged = state.levels?.volume !== previous?.levels?.volume || state.levels?.muted !== previous?.levels?.muted;
           if (!session.started || outputChanged || state.paused !== previous?.paused || now - session.reportedAt >= (receiver ? 3000 : 10000)) {
             void report(hub, session, session.started ? 'progress' : 'start', state);
@@ -709,7 +709,13 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if (command.type !== 'play') {
       if (!previous || previous.stopped || previous.movie.slotId !== receiver.slotId) return;
       if (command.type === 'stop') { stopPlayback(); await previous.running; }
-      else if (previous.transport) await previous.transport(command);
+      else if (previous.transport) {
+        await previous.transport(command);
+        if ((command.type === 'audio-track' || command.type === 'subtitle-track') && active() &&
+            playerRef.current === previous && !previous.stopped && previous.seen) {
+          await report(hub, previous, 'progress', previous.seen);
+        }
+      }
       else if ((previous.deferred?.length ?? 0) < 16) (previous.deferred ??= []).push(command);
       return;
     }
@@ -750,7 +756,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   }, [hub, receiver]);
 
   useEffect(() => {
-    if (receiver) remote.current?.output(player?.seen?.levels);
+    if (receiver) remote.current?.output(player?.seen?.levels, player?.seen?.receiverTracks);
   }, [player, receiver]);
 
   function leaveReceiver() {
