@@ -264,8 +264,8 @@ test('Emby queue reports and commands use the advertised boolean shuffle field a
 test('queue modes require a reviewed receiver and translate between command and state values', async () => {
   const queue = { index: 0, entries: [{ queueId: 'current', itemId: movie }], repeat: 'all', shuffled: true } as const;
   const report = playbackOutput({ queue });
-  assert.equal(report.RepeatMode, 'RepeatAll');
   assert.ok('PlaybackOrder' in report);
+  assert.equal(report.RepeatMode, 'RepeatAll');
   assert.equal(report.PlaybackOrder, 'Shuffle');
   assert.equal('Shuffle' in report, false);
   const state = { ...target.PlayState, RepeatMode: 'RepeatNone', PlaybackOrder: 'Default' };
@@ -312,6 +312,7 @@ test('receiver queues preserve item order, start index and separate identities f
   const ids = [movie, version, movie];
   const entries = ids.map((itemId, index) => ({ itemId, queueId: 'private-' + index }));
   const report = playbackOutput({ queue: { entries, index: 2 } });
+  assert.ok('NowPlayingQueue' in report);
   assert.equal(report.PlaylistItemId, 'private-2');
   assert.deepEqual(report.NowPlayingQueue, ids.map((Id, index) => ({ Id, PlaylistItemId: 'private-' + index })));
   assert.throws(() => playbackOutput({ queue: { entries, index: -1 } }), /queue/);
