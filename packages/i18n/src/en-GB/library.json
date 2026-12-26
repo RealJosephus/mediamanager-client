@@ -31,6 +31,7 @@
   "formError": "Check the form values.",
   "receive": "Receive on this TV",
   "receiveHere": "Receive video on this device",
+  "receiverMessage": "Server message",
   "receiverUnavailable": "Could not register this device for playback. Check the connection and close any other receiving tab.",
   "castInstructions": "Choose Play on another device from a video on the same account.",
   "connecting": "Connecting…",

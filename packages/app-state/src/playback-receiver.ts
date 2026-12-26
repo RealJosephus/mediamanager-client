@@ -1,4 +1,4 @@
-import type { SourceDeviceCommand, SourcePlaybackOutput, SourcePlaybackQueue, SourceReceiverControls } from '@mediamanager/plugin-sdk';
+import type { SourceDeviceCommand, SourcePlaybackOutput, SourcePlaybackQueue, SourceReceiverControls, SourceReceiverMessage } from '@mediamanager/plugin-sdk';
 import { newLibraryId, type createLibraryHub } from './library.ts';
 import { openSharedSockets, type LibraryRealtimeNotice } from './realtime-sockets.ts';
 
@@ -6,6 +6,44 @@ type ReceiverSource = Pick<ReturnType<typeof createLibraryHub>, 'realtimeSlots' 
 export type ReceiverState = 'connecting' | 'listening' | 'disconnected' | 'registration-failed' | 'command-failed';
 /** One immutable set per attached decoder. Only source indices can cross the socket. */
 export interface ReceiverTracks { audio: readonly number[]; subtitle: readonly number[] }
+export interface ReceiverMessage {
+  readonly title?: string;
+  readonly text: string;
+  readonly timed: boolean;
+  dismiss(): void;
+}
+export type DisplayReceiverMessage = (message?: ReceiverMessage) => void;
+
+// Messages never block decoder commands. Expire timed notices even while
+// queued, and discard everything on disconnect, account change or suspension.
+function receiverMessages(display: DisplayReceiverMessage) {
+  type Entry = ReceiverMessage & { expires?: ReturnType<typeof setTimeout> };
+  const entries: Entry[] = [];
+  function remove(entry: Entry) {
+    const index = entries.indexOf(entry);
+    if (index < 0) return;
+    clearTimeout(entry.expires);
+    entries.splice(index, 1);
+    if (index === 0) display(entries[0]);
+  }
+  return {
+    push({ title, text, timeoutMs }: SourceReceiverMessage) {
+      if (entries.length >= 8 || typeof text !== 'string' || !text.trim() || text.length > 4096 ||
+          title !== undefined && (typeof title !== 'string' || title.length > 256) ||
+          timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647)) return;
+      const message: Entry = { title, text, timed: timeoutMs !== undefined, dismiss: () => remove(message) };
+      if (timeoutMs !== undefined) message.expires = setTimeout(message.dismiss, timeoutMs);
+      entries.push(message);
+      if (entries.length === 1) display(message);
+    },
+    clear() {
+      if (!entries.length) return;
+      for (const entry of entries) clearTimeout(entry.expires);
+      entries.length = 0;
+      display();
+    },
+  };
+}
 /** A platform that already owns the slot's socket must route commands from
  * that connection. Revocation retires the device until the user retries. */
 export type ReceiverTransport = (notify: (notice: LibraryRealtimeNotice) => void,
@@ -67,16 +105,19 @@ function announce(source: ReceiverSource, slot: string, enabled: boolean, contro
 
 export function openPlaybackReceiver(source: ReceiverSource, slot: string, state: (value: ReceiverState) => void,
   deliver: (command: SourceDeviceCommand, active: () => boolean) => Promise<void>,
-  connect: ReceiverTransport = (notify, receive) => openSharedSockets(source, notify, receive)) {
+  connect: ReceiverTransport = (notify, receive) => openSharedSockets(source, notify, receive),
+  display?: DisplayReceiverMessage) {
   let active = false, closed = false, ready = false, announced = false;
   let generation = 0, publication = 0, queued = 0, playback = 0;
-  let controls: SourceReceiverControls = { volume: false, mute: false };
+  const messages = display && receiverMessages(display);
+  let controls: SourceReceiverControls = { volume: false, mute: false, ...messages && { messages: true } };
   let tracks: ReceiverTracks | undefined;
   let decoding = Promise.resolve(), pending = Promise.resolve();
   let retire = Promise.resolve();
   function reset() {
     generation++;
     ready = false;
+    messages?.clear();
     if (announced) retire = announce(source, slot, false).catch(() => {});
     announced = false;
   }
@@ -115,6 +156,7 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
       if (!connected()) return;
       const command = await source.decodeDeviceCommand(id, message);
       if (!command || !connected()) return;
+      if (command.type === 'message') { messages?.push(command); return; }
       if (command.type === 'play' || command.type === 'stop') playback++;
       return { command, sequence: playback };
     });
@@ -180,7 +222,7 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
       const audioTracks = (tracks?.audio.length ?? 0) > 1, subtitleTracks = !!tracks?.subtitle.length;
       if (volume === controls.volume && mute === controls.mute &&
           audioTracks === !!controls.audioTracks && subtitleTracks === !!controls.subtitleTracks) return;
-      controls = { volume, mute, audioTracks, subtitleTracks };
+      controls = { ...controls, volume, mute, audioTracks, subtitleTracks };
       if (active && announced) publish();
     },
     async close() {

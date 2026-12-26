@@ -17,5 +17,14 @@
 .receiver-page > .receiver-status { align-items: center; padding-block: 1rem; text-wrap: balance; text-align: center; }
 .receiver-page:not(:has(> .stage)) > .receiver-status { margin-block: auto; }
 .receiver-page > .receiver-status p { color: var(--mm-ink); margin: 0; }
+.modal.receiver-message, .receiver-toast { max-width: min(90vw, 32rem); overflow-wrap: anywhere; }
+.receiver-message p, .receiver-toast p { white-space: pre-wrap; margin-block: .5rem; }
+.receiver-toast {
+  position: fixed; inset: max(1rem, env(safe-area-inset-top)) 0 auto; margin: 0 auto; width: fit-content;
+  pointer-events: none; max-height: 36vh; overflow: hidden; z-index: 20;
+  padding: .8rem 1.2rem; background: rgb(18 18 20 / 95%); color: white; border: 0; border-radius: .9rem;
+  box-shadow: 0 .4rem 1.3rem rgb(0 0 0 / 25%);
+}
+.receiver-toast small { display: block; opacity: .8; margin-block-end: .25rem; }
 .offline-playback .detail-start { justify-content: center; margin-block-start: var(--mm-space-sm); }
 .offline-playback .detail-start button { min-width: 0; max-width: 100%; }

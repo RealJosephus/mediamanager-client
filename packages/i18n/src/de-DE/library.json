@@ -31,6 +31,7 @@
   "formError": "Prüfe die Eingaben.",
   "receive": "Auf diesem Fernseher empfangen",
   "receiveHere": "Videos auf diesem Gerät empfangen",
+  "receiverMessage": "Servernachricht",
   "receiverUnavailable": "Dieses Gerät konnte nicht für die Wiedergabe registriert werden. Prüfe die Verbindung und schließe andere Tabs, die Videos empfangen.",
   "castInstructions": "Öffne mit demselben Konto ein Video und wähle „Auf anderem Gerät abspielen“.",
   "connecting": "Verbindung wird hergestellt…",

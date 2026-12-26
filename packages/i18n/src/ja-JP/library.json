@@ -31,6 +31,7 @@
   "formError": "入力内容を確認してください。",
   "receive": "このテレビで受信",
   "receiveHere": "この端末で動画を受信",
+  "receiverMessage": "サーバーからのメッセージ",
   "receiverUnavailable": "この端末を再生先に登録できませんでした。接続を確認し、動画を受信している他のタブを閉じてください。",
   "castInstructions": "同じアカウントで動画を開き、「別の端末で再生」を選んでください。",
   "connecting": "接続中…",

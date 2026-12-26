@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { updateReceiverQueue, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
+import { updateReceiverQueue, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
 import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
 import { preparePlaybackAudio } from './browser-levels';
 import { LibraryHeading } from './library-heading';
+import { Modal } from './modal';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
 import type { LibraryMovie, openLibrarySource } from './library-source';
 
@@ -74,11 +75,38 @@ export class ReceivedVideo {
   }
 }
 
+function ServerMessage({ message, server }: { message: ReceiverMessage; server: string }) {
+  const t = useMessages();
+  const toast = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = toast.current;
+    if (!node?.showPopover) return;
+    // Keep timed notices above a fullscreen player without taking focus.
+    node.popover = 'manual';
+    node.showPopover();
+    return () => { if (node.matches(':popover-open')) node.hidePopover(); };
+  }, [message]);
+  const content = <>
+    {message.title && <strong dir="auto">{message.title}</strong>}
+    <p dir="auto">{message.text}</p>
+  </>;
+  if (message.timed) return <div ref={toast} role="status" className="receiver-toast">
+    <small>{t('library:receiverMessage')} · <bdi>{server}</bdi></small>
+    {content}
+  </div>;
+  return <Modal title={t('library:receiverMessage')} navigation={{ icon: 'close', subtitle: server }}
+    alert className="receiver-message" onCancel={message.dismiss}>
+    {content}
+    <button className="primary" onClick={message.dismiss}>{t('common:close')}</button>
+  </Modal>;
+}
+
 export function LibraryReceiver({ slotId, name, source, playback, close }: {
   slotId: string; name: string; source: Source; playback?: LibraryPlaybackBackend; close(): void;
 }) {
   const t = useMessages();
   const [state, setState] = useState<ReceiverState>('connecting');
+  const [message, showMessage] = useState<ReceiverMessage>();
   const [clip, setClip] = useState<ReceivedVideo>();
   const [, update] = useState(0);
   const receiver = useRef<Receiver | undefined>(undefined);
@@ -120,7 +148,7 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
         finally { if (playing.current === previous) show(); }
       }
       if (valid() && active) show(new ReceivedVideo({ ...detail, position }, queue, remote, failed));
-    });
+    }, showMessage);
     receiver.current = remote;
     const visibility = () => remote.enable(document.visibilityState === 'visible');
     visibility();
@@ -164,5 +192,6 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
           void clip.receiver.advance(() => playing.current === clip).finally(clear);
         } else clear();
       }} />}
+    {message && <ServerMessage message={message} server={name} />}
   </section>;
 }

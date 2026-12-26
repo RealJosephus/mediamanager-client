@@ -570,20 +570,38 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       const last = () => reports('/Progress').at(-1);
       const play = (PlayCommand, extra = {}) => publish('Play', { PlayCommand, ControllingUserId: user, ItemIds: [item], ...extra });
       const send = (Command, extra = {}) => publish('Playstate', { Command, ControllingUserId: user, ...extra });
+      assert.deepEqual(requests.filter(row => row.route === '/Sessions/Capabilities/Full').at(-1).body.SupportedCommands, ['DisplayMessage']);
+      const notice = (Text, extra = {}) => publish('GeneralCommand', {
+        Name: 'DisplayMessage', Arguments: { Text, Header: 'Screening room', ...extra },
+      });
+      const button = surface.getByRole('alertdialog', { name: 'Server message', exact: true });
+      notice('<img src="local"> & no markup');
+      await button.getByText('<img src="local"> & no markup', { exact: true }).waitFor();
+      assert.equal(await button.locator('img').count(), 0);
+      await button.getByRole('button', { name: 'Close' }).last().click();
+      await button.waitFor({ state: 'detached' });
       play('PlayNow', { ItemIds: [item, item], StartIndex: 1, StartPositionTicks: 30000000 });
       await until(() => started().length === 1);
       await surface.waitForFunction(() => {
         const video = document.querySelector('.receiver-page .surface video');
         return video?.readyState >= 2 && video.videoWidth === 128 && video.currentTime > 3.2;
       });
+      notice('Five minutes remaining', { TimeoutMs: '1800' });
+      const temporary = surface.getByRole('status').filter({ hasText: 'Five minutes remaining' });
+      await temporary.waitFor();
       send('Pause');
       await until(() => last()?.IsPaused === true);
+      await temporary.waitFor({ state: 'detached' });
       const first = started()[0];
       assert.equal(first.PlaylistItemId, first.NowPlayingQueue[1].PlaylistItemId);
       assert.equal(first.NowPlayingQueue.length, 2);
+      notice('Check the playlist');
+      await button.getByText('Check the playlist').waitFor();
       play('PlayNext');
       play('PlayLast');
       await until(() => last()?.NowPlayingQueue?.length === 4);
+      await surface.keyboard.press('Escape');
+      await button.waitFor({ state: 'detached' });
       const queue = last().NowPlayingQueue;
       assert.deepEqual(queue.slice(0, 2), first.NowPlayingQueue);
       assert.equal(new Set(queue.map(row => row.PlaylistItemId)).size, 4);

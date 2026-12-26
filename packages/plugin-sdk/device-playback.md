@@ -7,6 +7,17 @@ host binds each receiver to one connection slot. A source must check the
 account, server and session on every read, command and incoming frame.
 Never forward playback URLs, credentials or local paths between devices.
 
+## Receiver notices
+
+Only advertise the server's display capability while the host requests
+`messages` and the receiver is active. For notices authorized by the source
+on this session, return a `SourceReceiverMessage` from `decodeDeviceCommand`.
+The host displays plain text (up to 4096 characters) and an optional title
+(up to 256). A positive integer `timeoutMs` expires from arrival. Omit it
+to ask the viewer to dismiss the message. Notices cannot open links, launch
+actions or authorize playback. Keep checking the controller's identity for
+all media commands, even on servers that send notices without a user ID.
+
 ## Playback and queue edits
 
 - `play` replaces the queue. With no queue, play the single item. Otherwise

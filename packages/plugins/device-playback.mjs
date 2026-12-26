@@ -2,6 +2,7 @@
 import { trackSummaries } from './video-metadata.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceDeviceCommand} Command */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceReceiverMessage} Notice */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaybackDevice} Device */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceDeviceSound} Sound */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceSoundCommand} SoundCommand */
@@ -23,6 +24,16 @@ function identity(value) {
 /** @param {unknown} value @param {string} expected */
 function matches(value, expected) {
   return identifier(value) && identity(value) === identity(expected);
+}
+
+/** @param {Row} data @returns {Notice | undefined} */
+function displayMessage(data) {
+  const { Header, Text, TimeoutMs } = data.Arguments ?? {};
+  if (typeof Text !== 'string' || !Text.trim() || Header != null && typeof Header !== 'string') return;
+  const timeout = typeof TimeoutMs === 'string' && /^\d+$/.test(TimeoutMs) ? Number(TimeoutMs) : TimeoutMs ?? 0;
+  if (!Number.isSafeInteger(timeout) || timeout < 0 || timeout > 2147483647) return;
+  return { type: 'message', text: Text.trim(), ...Header?.trim() && { title: Header.trim() },
+    ...timeout > 0 && { timeoutMs: timeout } };
 }
 
 /** @param {unknown} value */
@@ -327,6 +338,7 @@ export function devicePlayback(request, serverId, userId, deviceId) {
   /** @param {boolean} enabled @param {import('../plugin-sdk/src/index.ts').SourceReceiverControls} [controls] */
   async function setPlaybackReceiver(enabled, controls) {
     const commands = [];
+    if (enabled && controls?.messages) commands.push('DisplayMessage');
     if (enabled && controls?.volume) commands.push('SetVolume', 'VolumeUp', 'VolumeDown');
     if (enabled && controls?.mute) commands.push('Mute', 'Unmute', 'ToggleMute');
     if (enabled && controls?.audioTracks) commands.push('SetAudioStreamIndex');
@@ -337,12 +349,16 @@ export function devicePlayback(request, serverId, userId, deviceId) {
     }) });
   }
 
-  /** @param {unknown} message @returns {Command | undefined} */
+  /** @param {unknown} message @returns {Command | Notice | undefined} */
   function decodeDeviceCommand(message) {
     if (!message || typeof message !== 'object') return;
     const { MessageType, Data: data, ServerId } = /** @type {Row} */ (message);
-    if (!data || !matches(data.ControllingUserId, userId) ||
-        ServerId && !matches(ServerId, serverId) || data.ServerId && !matches(data.ServerId, serverId)) return;
+    if (!data || ServerId && !matches(ServerId, serverId) || data.ServerId && !matches(data.ServerId, serverId)) return;
+    // The dedicated message route sends a GeneralCommand with no controlling
+    // user. Only inert text may come from that route. Media still requires the
+    // signed-in account on every command, including volume and track changes.
+    if (MessageType === 'GeneralCommand' && data.Name === 'DisplayMessage') return displayMessage(data);
+    if (!matches(data.ControllingUserId, userId)) return;
     if (MessageType === 'GeneralCommand') return decodeSound(data) ?? decodeTrack(data);
     if (MessageType === 'Playstate') {
       switch (data.Command) {

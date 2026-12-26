@@ -279,6 +279,24 @@ test('receiver queues preserve item order, start index and separate identities f
   assert.equal(sent.at(-1)!.pathname, '/Sessions/receiver/Playing/PreviousTrack');
 });
 
+test('server notices are inert data and never supply a missing controller to playback commands', () => {
+  const api = devicePlayback(async () => { throw Error('Unexpected request'); }, 'server', user, 'tv')!;
+  const decode = (args: object, ServerId = 'server', changes: object = {}) => api.decodeDeviceCommand({
+    MessageType: 'GeneralCommand', ServerId, Data: { Name: 'DisplayMessage', Arguments: args, ...changes },
+  });
+  const args = { Text: '  A <b>name</b>  ', Header: 'Cinema' };
+  const notice = { type: 'message', title: 'Cinema', text: 'A <b>name</b>' };
+  assert.deepEqual(decode(args), notice);
+  assert.deepEqual(decode({ ...args, TimeoutMs: '3456' }, 'server', { ControllingUserId: 'other' }), { ...notice, timeoutMs: 3456 });
+  assert.deepEqual(decode({ Text: 'Announcement', Header: null, TimeoutMs: 0 }), { type: 'message', text: 'Announcement' });
+  assert.equal(decode(args, 'different'), undefined);
+  assert.equal(decode(args, 'server', { ServerId: 'different' }), undefined);
+  assert.equal(decode(args, 'server', { Name: 'Mute' }), undefined);
+  assert.equal(decode(args, 'server', { Name: 'Mute', ControllingUserId: 'other' }), undefined);
+  for (const TimeoutMs of ['-1', '1e2', '1.0', '99999999999', false, {}]) assert.equal(decode({ ...args, TimeoutMs }), undefined);
+  for (const Text of [undefined, '   ', true, {}]) assert.equal(decode({ Text }), undefined);
+});
+
 test('sound commands accept only the active user and bounded discrete gain values', () => {
   const api = devicePlayback(async () => { throw Error('Unexpected request'); }, 'server', user, 'tv')!;
   const decode = (Name: string, Volume?: unknown, ControllingUserId = user) => api.decodeDeviceCommand({

@@ -31,6 +31,7 @@
   "formError": "Comprueba los valores del formulario.",
   "receive": "Recibir en este televisor",
   "receiveHere": "Recibir vídeo en este dispositivo",
+  "receiverMessage": "Mensaje del servidor",
   "receiverUnavailable": "No se ha podido registrar este dispositivo para la reproducción. Comprueba la conexión y cierra las demás pestañas que estén recibiendo vídeo.",
   "castInstructions": "Abre un vídeo con la misma cuenta y elige «Reproducir en otro dispositivo».",
   "connecting": "Conectando…",

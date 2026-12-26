@@ -5,7 +5,8 @@ import { backStack } from '@mediamanager/app-state/back-stack';
 import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { openTvGroup } from './group-connection';
 import { useLibraryEvents } from './library-realtime';
-import { openPlaybackReceiver, updateReceiverQueue, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
+import { openPlaybackReceiver, updateReceiverQueue, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
+import { TVReceiverMessage } from './TVReceiverMessage';
 import type { DeviceTransport, MergedBrowseCursor, MergedBrowseResult } from '@mediamanager/app-state/library';
 import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
 import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@mediamanager/app-state/playlists';
@@ -245,6 +246,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const playerGeneration = useRef(0);
   const [receiver, listen] = useState<ConnectionSlot>();
   const [receiverState, showReceiver] = useState<ReceiverState>('connecting');
+  const [receiverMessage, showReceiverMessage] = useState<ReceiverMessage>();
   const remote = useRef<ReturnType<typeof openPlaybackReceiver> | undefined>(undefined);
   const [, refreshReceiverQueue] = useState(0);
   const [photosOpen, setPhotosOpen] = useState(false);
@@ -837,7 +839,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   useEffect(() => {
     if (!receiver || !hub) return;
     const subscription = openPlaybackReceiver(hub, receiver.slotId, showReceiver,
-      (command, active) => receive.current(command, active));
+      (command, active) => receive.current(command, active), undefined, showReceiverMessage);
     remote.current = subscription;
     const changes = AppState.addEventListener('change', state => subscription.enable(state === 'active'));
     subscription.enable(!AppState.currentState || AppState.currentState === 'active');
@@ -1045,6 +1047,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         <TVPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.collection, lists.route.itemIds, lists.account.model.revision])}
           account={lists.account} client={hub} navigation={lists} route={lists.route}
           busy={busy} videoPlayback={!group && !receiver} problem={error} open={entry => openCard(entry, 'open')} />}
+      {receiver && receiverMessage && <TVReceiverMessage message={receiverMessage} server={receiver.serverName} />}
     </View>;
   }
   const review = removal && sourceRemovalReview(removal, slots, locales.formatLocale);

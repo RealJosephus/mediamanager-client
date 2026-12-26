@@ -31,6 +31,7 @@
   "formError": "Vérifiez les valeurs du formulaire.",
   "receive": "Recevoir sur ce téléviseur",
   "receiveHere": "Recevoir des vidéos sur cet appareil",
+  "receiverMessage": "Message du serveur",
   "receiverUnavailable": "Impossible d’enregistrer cet appareil pour la lecture. Vérifiez la connexion et fermez les autres onglets qui reçoivent des vidéos.",
   "castInstructions": "Ouvrez une vidéo avec le même compte et choisissez « Lire sur un autre appareil ».",
   "connecting": "Connexion en cours…",

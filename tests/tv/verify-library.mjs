@@ -225,7 +225,8 @@ if (!sqlite) {
   assert.ok(receiving.length);
   assert.ok(receiving.every(r => r.connections.length === 1 && r.connections[0] === restored.connection),
     'Opening the receiver must reuse the connection that refreshed the catalog');
-  assert.deepEqual(capabilities[0].commands, []);
+  assert.deepEqual(capabilities[0].commands, ['DisplayMessage']);
+  assert.ok(receiving.every(row => row.commands.includes('DisplayMessage')));
   assert.deepEqual(capabilities.at(-1).playable, []);
   assert.deepEqual(capabilities.at(-1).commands, []);
   assert.equal(capabilities.at(-1).enabled, false);

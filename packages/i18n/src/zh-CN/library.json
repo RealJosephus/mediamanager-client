@@ -31,6 +31,7 @@
   "formError": "请检查表单中的值。",
   "receive": "在此电视上接收",
   "receiveHere": "在此设备上接收视频",
+  "receiverMessage": "服务器消息",
   "receiverUnavailable": "无法将此设备注册为播放端。请检查连接，并关闭正在接收视频的其他标签页。",
   "castInstructions": "使用同一账号打开视频，选择“在其他设备上播放”。",
   "connecting": "正在连接…",

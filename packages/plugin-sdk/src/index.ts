@@ -930,7 +930,20 @@ export interface SourceReceiverControls {
   mute: boolean;
   audioTracks?: boolean;
   subtitleTracks?: boolean;
+  /** The foreground receiver can present plain, non-interactive notices. */
+  messages?: boolean;
 }
+
+/** Only for the receiving surface. Never a media control or an outgoing command. */
+export interface SourceReceiverMessage {
+  type: 'message';
+  title?: string;
+  text: string;
+  /** If absent the viewer dismisses the notice explicitly. */
+  timeoutMs?: number;
+}
+
+export type SourceReceiverEvent = SourceDeviceCommand | SourceReceiverMessage;
 
 export interface SourceDeviceSound extends SourcePlaybackOutput {
   setVolume: boolean;
@@ -1027,7 +1040,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   verifyProfilePin?(pin: string): Promise<'accepted' | 'rejected' | 'unconfigured' | 'unsupported'>;
   sendDeviceCommand?(device: string, command: SourceDeviceCommand, revision?: string): Promise<void>;
   setPlaybackReceiver?(enabled: boolean, controls?: SourceReceiverControls): Promise<void>;
-  decodeDeviceCommand?(message: unknown): SourceDeviceCommand | undefined | Promise<SourceDeviceCommand | undefined>;
+  decodeDeviceCommand?(message: unknown): SourceReceiverEvent | undefined | Promise<SourceReceiverEvent | undefined>;
   approveDeviceSignIn?(code: string, signal?: AbortSignal): Promise<void>;
   /** Resolve one explicitly chosen URL under this connection. The result uses
    * an opaque ID and can be reopened through details without publishing URLs. */

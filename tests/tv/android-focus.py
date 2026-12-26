@@ -1110,12 +1110,18 @@ def test_receiver():
                           and event["path"] == "Sessions/Playing/Progress"
                           and all(event.get(key) == value for key, value in expected.items()))
 
+    send("notice")
+    wait_text(".*Screening room ready.*")
+    select_button("Close")
+    wait_text(instructions)
     opened = send("play")
     wait_event(opened, lambda event: event["path"] == "Sessions/Playing" and event.get("item") == "Receiver movie", 40)
     wait_pixel("receiver-resume", (255, 0, 254))
     wait_event(opened, lambda event: {"SetAudioStreamIndex", "SetSubtitleStreamIndex", "Mute", "SetVolume"}
                .issubset(event.get("commands", [])))
     change("pause", paused=True)
+    send("toast")
+    wait_text(".*Check the speakers.*")
     change("audio", audio=2, paused=True)
     change("subtitle", audio=2, subtitle=4)
     change("external", audio=2, subtitle=5)

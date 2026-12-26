@@ -48,7 +48,7 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
       socket.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
       socket.addEventListener('error', () => { clearTimeout(timer); reject(Error('Receiver connection failed')); }, { once: true });
     });
-    await receiver.setPlaybackReceiver(true, { volume: true, mute: true, audioTracks: true, subtitleTracks: true });
+    await receiver.setPlaybackReceiver(true, { volume: true, mute: true, audioTracks: true, subtitleTracks: true, messages: true });
     if (kind !== 'mediamanager') {
       stream = await receiver.prepare(itemId, 0, plugin.playbackTypes, true, { mediaSourceId: sourceId });
       assert.deepEqual(stream.audioIndices, [1, 2]);
@@ -85,6 +85,15 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
       assert.equal(commands.length, offset + 1, 'socket delivery of ' + action);
       return commands[offset];
     }
+    const text = 'Screening room <2> & lobby';
+    const notice = await send('notify', ['message', text]);
+    assert.equal(notice.MessageType, 'GeneralCommand');
+    assert.equal(notice.Data.Name, 'DisplayMessage');
+    assert.equal(notice.Data.Arguments.Text, text);
+    const decoded = await receiver.decodeDeviceCommand(notice);
+    assert.equal(decoded?.type, 'message');
+    assert.equal(decoded.text, text);
+    if (kind !== 'emby') assert.equal(decoded.title, 'Message from Server');
     const seek = await send('seek', ['position', 2.75]);
     assert.equal(seek.MessageType, 'Playstate');
     assert.equal(seek.Data.Command, 'Seek');
