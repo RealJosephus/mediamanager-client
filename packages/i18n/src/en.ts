@@ -100,7 +100,7 @@ export const messageFields = {
   'library:timerRange': ["min"],
   'library:restoreTimerValue': ['name', 'value'],
   'library:versionResume': ["name", "position"],
-  'library:transferResult': ["speed", "size"],
+  'library:transferResult': ["size", "speed"],
   'library:transferSuggestion': ["tier"],
   'library:watchSyncOrigin': ["name"],
   'player:rewoundSubtitle': ["track"],

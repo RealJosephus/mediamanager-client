@@ -205,6 +205,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   assert.equal(adminSession.accountKind, 'admin-api-key');
   assert.equal(adminSession.playable, false);
   assert.equal(adminSession.realtime, undefined);
+  assert.equal(adminSession.sampleTransfer, undefined);
   await t.test('a source plugin registers and selects independent signed proxy endpoints', async () => {
     await provisionProxies(adminSession, [
       { name: 'PRIMARY', url: proxy, signingSecret: secret, sealingSecret: sealing },
@@ -343,6 +344,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       const restored = await restoreSource(pairing);
       assert.equal(restored.userId, catalog.userId);
       assert.equal((await restored.browseMovies(title, 0)).entries[0].title, title);
+      await t.test('measure an authenticated transfer after restoring the paired viewer', async () => {
+        assert.equal(restored.accountKind, 'user');
+        assert.equal((await restored.sampleTransfer(131072, AbortSignal.timeout(15000))).bytes, 131072);
+      });
     } finally { await paired.signOut(); }
 
     const [mkv] = (await catalog.browse(mkvTitle, 0)).entries;
@@ -704,9 +709,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
 
     const reopenedAdmin = await restoreSource(adminContext);
     assert.equal(reopenedAdmin.serverId, adminSession.serverId);
-    await t.test('measure an authenticated transfer after restoring the session', async () => {
-      assert.equal((await reopenedAdmin.sampleTransfer(131072, AbortSignal.timeout(15000))).bytes, 131072);
-    });
+    assert.equal(reopenedAdmin.sampleTransfer, undefined);
     await t.test('publish branding and reject an edit overtaken after the conditional read', async () => {
       const path = '/System/Configuration/branding';
       const publicOptions = async () => (await fetch(address + '/Branding/Configuration')).json();

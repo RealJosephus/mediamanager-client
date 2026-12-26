@@ -1451,6 +1451,8 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await disclosure.waitFor({ state: 'detached' });
   assert.equal(await page.getByText('receiver-private-key', { exact: true }).count(), 0);
   await page.getByRole('button', { name: 'Back to server administration' }).click();
+  const mediaRequests = () => requests.filter(url => /\/Items|\/Playback(?:Info|\/)|\/Sessions/i.test(new URL(url, player).pathname));
+  assert.deepEqual(mediaRequests(), []);
   await page.getByRole('button', { name: 'Library statistics', exact: true }).click();
   await page.locator('.admin-panel').getByText('12,345', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Library viewer', exact: true }).click();
@@ -1458,6 +1460,11 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await page.getByRole('button', { name: 'Library viewer · Favorites', exact: true }).click();
   await page.locator('.admin-panel').getByText('42', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Back to Library statistics' }).click();
+  await page.locator('.admin-panel').getByText('12,345', { exact: true }).waitFor();
+  const statisticsRequests = mediaRequests();
+  assert.deepEqual(new Set(statisticsRequests), new Set([
+    '/Items/Counts', '/Items/Counts?UserId=' + accountId, '/Items/Counts?UserId=' + accountId + '&IsFavorite=true',
+  ]));
   await page.getByRole('button', { name: 'Back to server administration' }).click();
   await page.getByRole('button', { name: 'User accounts', exact: true }).click();
   await page.getByRole('button', { name: 'Library viewer' }).click();
@@ -1606,7 +1613,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await pending.getByRole('button', { name: 'Apply changes' }).click();
   await page.getByText('Changes saved.', { exact: true }).waitFor();
   assert.deepEqual(pluginConfiguration, { title: 'Conflicting title', preserve: 2 });
-  assert.equal(requests.some(url => /\/Items|\/PlaybackInfo|\/Sessions/i.test(url)), false);
+  assert.deepEqual(mediaRequests(), statisticsRequests);
 });
 
 test('switches between movie versions with independent resume positions and chapters', { timeout: 90000 }, async t => {
