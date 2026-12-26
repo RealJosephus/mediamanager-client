@@ -28,7 +28,7 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
     const message = JSON.parse(event.data);
     if (message.MessageType === 'Playstate' || message.MessageType === 'GeneralCommand') commands.push(message);
   });
-  const playback = { ItemId: itemId, MediaSourceId: sourceId, PlaySessionId: randomUUID().replaceAll('-', ''),
+  const playback = { ItemId: itemId, MediaSourceId: sourceId, PlaySessionId: randomUUID().replaceAll('-', ''), PlaylistItemId: randomUUID(),
     PositionTicks: 10000000, CanSeek: true, VolumeLevel: 63, IsMuted: false, IsPaused: true, PlayMethod: 'DirectPlay' };
   let playing = false, stream;
   async function report(event) {
@@ -87,6 +87,17 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
     playback.IsMuted = true;
     await report('progress');
     assert.equal((await send('mute')).Data.Name, 'Unmute');
+    if (kind === 'mediamanager') {
+      const state = await load();
+      const row = state.schema.sections.find(section => section.id.startsWith('client:') && section.title.includes(device));
+      assert.ok(row);
+      const offset = commands.length;
+      playback.PlaylistItemId = randomUUID();
+      await report('progress');
+      await assert.rejects(perform(state, 'stop:' + row.id.split(':')[1], {}), /configuration-changed/);
+      assert.equal(commands.length, offset);
+      assert.equal(Number((await send('seek', ['position', 1])).Data.SeekPositionTicks), 10000000);
+    }
   } finally {
     socket.close();
     try { if (playing) await report('stop'); }

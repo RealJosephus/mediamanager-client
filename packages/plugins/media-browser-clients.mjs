@@ -1,6 +1,6 @@
 // @ts-check
 import { action } from './media-browser-controls.mjs';
-import { controllableSessions, playstatePath, seconds, seekPath, soundControls, soundPayload } from './device-playback.mjs';
+import { controllableSessions, playbackIdentity, playstatePath, seconds, seekPath, soundControls, soundPayload } from './device-playback.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
@@ -9,7 +9,8 @@ import { controllableSessions, playstatePath, seconds, seekPath, soundControls, 
  *   AppVersion?: string, DateLastActivity?: string }} Device */
 /** @typedef {{ Id: string, DeviceId?: string, DeviceName?: string, UserId?: string, UserName?: string, Client?: string, ApplicationVersion?: string,
  *   LastActivityDate?: string, NowPlayingItem?: {Id?: string, Name?: string, RunTimeTicks?: string | number}, IsActive?: boolean, SupportsRemoteControl?: boolean,
- *   SupportedCommands?: string[], PlayState?: {PlaySessionId?: string, MediaSourceId?: string, IsPaused?: boolean, PlayMethod?: string,
+ *   ServerId?: string, PlaylistItemId?: string, SupportedCommands?: string[],
+ *   PlayState?: {PlaySessionId?: string, MediaSourceId?: string, LiveStreamId?: string, IsPaused?: boolean, PlayMethod?: string,
  *     PositionTicks?: string | number, CanSeek?: boolean, IsMuted?: boolean, VolumeLevel?: number} }} Session */
 
 /** @param {unknown[]} values */
@@ -29,10 +30,7 @@ function deviceIdentity(row) {
 }
 
 /** @param {Session} row */
-function sessionIdentity(row) {
-  return { id: row.Id, device: row.DeviceId ?? '', user: row.UserId ?? '', play: row.PlayState?.PlaySessionId ?? '',
-    version: row.PlayState?.MediaSourceId ?? '', item: row.NowPlayingItem?.Id ?? '', paused: row.PlayState?.IsPaused === true };
-}
+function sessionIdentity(row) { return { ...playbackIdentity(row), paused: row.PlayState?.IsPaused === true }; }
 
 /** @param {Session} row */
 function sessionControls(row) {
@@ -108,7 +106,7 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
 
   /** @returns {Promise<{ rows: Session[], permitted: Set<string> }>} */
   async function sessions() {
-    const rows = await (await request('Sessions')).json();
+    const rows = await (await request('Sessions', { cache: 'no-store' })).json();
     if (!Array.isArray(rows) || rows.some(row => typeof row?.Id !== 'string' || !row.Id)) throw Error('response');
     const remote = rows.filter(row => row.SupportsRemoteControl === true && row.IsActive !== false
       && row.DeviceId && row.DeviceId !== deviceId && /^[a-zA-Z0-9_-]{1,256}$/.test(row.Id));
@@ -124,7 +122,8 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
       for (const row of remote) {
         const matches = granted.filter(entry => entry.Id === row.Id);
         const [match] = matches;
-        if (matches.length !== 1 || !match || match.DeviceId !== row.DeviceId || match.UserId !== row.UserId) permitted.delete(row.Id);
+        if (matches.length !== 1 || !match || JSON.stringify(sessionIdentity(match)) !== JSON.stringify(sessionIdentity(row))
+            || JSON.stringify(sessionControls(match)) !== JSON.stringify(sessionControls(row))) permitted.delete(row.Id);
       }
     }
     return { rows, permitted };
@@ -164,7 +163,7 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
       if (!permitted.has(row.Id)) continue;
       // Session directories reorder after every activity. Never restore drafts
       // by the numeric row or reuse a seek destination for another edition.
-      const key = JSON.stringify([target.id, target.device, target.user, target.play, target.item, target.version]);
+      const key = JSON.stringify(playbackIdentity(row));
       const identity = identities.get(key) ?? 'client-' + ++serial;
       next.set(key, identity);
       if (controls.duration !== undefined) {

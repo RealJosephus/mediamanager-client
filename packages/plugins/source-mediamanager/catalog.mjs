@@ -364,7 +364,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
   async function report(session, event) {
     const suffix = { start: '', progress: '/Progress', stop: '/Stopped' }[event];
     await request('Sessions/Playing' + suffix, { method: 'POST', keepalive: event === 'stop', body: JSON.stringify({
-      ItemId: session.itemId, MediaSourceId: session.sourceId, PlaySessionId: session.id,
+      // The public session list carries the queue occurrence, not PlaySessionId.
+      ItemId: session.itemId, MediaSourceId: session.sourceId, PlaySessionId: session.id, PlaylistItemId: session.id,
       PositionTicks: playbackTicks(session.position), IsPaused: session.paused, PlayMethod: session.playMethod,
       CanSeek: !session.isLive, LiveStreamId: session.liveStreamId, ...playbackOutput(session.output),
       AudioStreamIndex: session.tracks?.audio, SubtitleStreamIndex: session.tracks?.subtitle,

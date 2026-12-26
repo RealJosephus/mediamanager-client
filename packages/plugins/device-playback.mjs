@@ -101,9 +101,19 @@ function validTrack(index, minimum) {
   return Number.isSafeInteger(index) && index >= minimum && index <= 2147483647;
 }
 
-/** @param {(path: string) => Promise<Response>} request @param {string} userId @returns {Promise<Row[]>} */
+/** @param {Row} row */
+export function playbackIdentity(row) {
+  // Jellyfin Web can report an empty PlaySessionId for direct play. A queue
+  // occurrence or a newly opened live stream still identifies a new playback.
+  return { id: row.Id, device: row.DeviceId ?? '', user: row.UserId ?? '', server: row.ServerId ?? '',
+    item: row.NowPlayingItem?.Id ?? '', version: row.PlayState?.MediaSourceId ?? '',
+    play: row.PlayState?.PlaySessionId ?? '', occurrence: row.PlaylistItemId ?? '',
+    live: row.PlayState?.LiveStreamId ?? '' };
+}
+
+/** @param {(path: string, init?: RequestInit) => Promise<Response>} request @param {string} userId @returns {Promise<Array<Row & { Id: string }>>} */
 export async function controllableSessions(request, userId) {
-  const response = await request('Sessions?' + new URLSearchParams({ controllableByUserId: userId }));
+  const response = await request('Sessions?' + new URLSearchParams({ controllableByUserId: userId }), { cache: 'no-store' });
   const rows = await response.json();
   if (!Array.isArray(rows)) throw Error('response');
   return rows.filter(row => row?.SupportsRemoteControl === true && row.IsActive !== false && identifier(row.Id));
@@ -128,10 +138,13 @@ export function devicePlayback(request, serverId, userId, deviceId) {
   if (!identifier(serverId) || !identifier(userId) || !deviceId || /^0{32}$/.test(identity(userId))) return;
   /** @type {Map<string, string>} */
   let revisions = new Map();
-  let nextRevision = 0;
+  const connection = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
+  let nextRevision = 0, generation = 0;
   /** @returns {Promise<Device[]>} */
   async function listPlaybackDevices() {
+    const reading = ++generation;
     const rows = await controllableSessions(request, userId);
+    if (reading !== generation) throw Error('configuration-changed');
     const seen = new Set(), duplicate = new Set(), next = new Map();
     for (const { Id } of rows) {
       if (seen.has(Id)) duplicate.add(Id);
@@ -148,8 +161,8 @@ export function devicePlayback(request, serverId, userId, deviceId) {
       const duration = seconds(item?.RunTimeTicks);
       const controls = soundControls(session);
       const sound = controls.setVolume || controls.up || controls.down || controls.mute ? { sound: controls } : {};
-      const key = JSON.stringify([session.Id, session.DeviceId, item?.Id, state?.MediaSourceId, state?.PlaySessionId]);
-      const revision = revisions.get(key) ?? 'playing-' + ++nextRevision;
+      const key = JSON.stringify(playbackIdentity(session));
+      const revision = revisions.get(key) ?? connection + '/' + ++nextRevision;
       if (item && identifier(item.Id) && state) next.set(key, revision);
       devices.push({
         id: session.Id, name: session.DeviceName.trim().slice(0, 160),

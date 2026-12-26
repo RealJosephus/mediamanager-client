@@ -505,6 +505,7 @@ for (const profile of profiles) {
       if (path === 'Videos/ActiveEncodings') { assert.equal(method, 'DELETE'); return empty(); }
       if (path.startsWith('Sessions/Playing')) {
         assert.deepEqual([body.ItemId, body.MediaSourceId, body.PlaySessionId, body.LiveStreamId, body.CanSeek], [channelId, sourceId, playId, liveId, false]);
+        if (profile.name === 'MediaManager') assert.equal(body.PlaylistItemId, playId);
         return empty();
       }
       if (path === 'Sessions/Logout') return empty();

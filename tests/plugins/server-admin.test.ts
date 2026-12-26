@@ -1413,6 +1413,33 @@ test('session seek and audio commands bind to the reviewed transport, state and 
   ]);
 });
 
+test('session commands and drafts follow a queue occurrence and live stream across both directory reads', async () => {
+  const receiver = { DeviceId: 'tv', UserId: id, Id: 'receiver', DeviceName: 'Television', SupportsRemoteControl: true,
+    PlaylistItemId: 'private-occurrence', PlayState: { PlaySessionId: '', LiveStreamId: '', CanSeek: true },
+    NowPlayingItem: { Id: 'movie', RunTimeTicks: 900000000 } };
+  let permitted = receiver;
+  const session = adminOperations(async path => {
+    if (path === 'Sessions') return Response.json([receiver]);
+    assert.equal(path, 'Sessions?controllableByUserId=' + id);
+    return Response.json([permitted]);
+  }, address, { currentUser: id, deviceId: 'local' });
+  const before = await session.loadAdminState('sessions');
+  const seek = (snapshot: typeof before) => session.performAdminAction('seek:0', { 'position:0': 72 }, snapshot.baselineSnapshot);
+  permitted = { ...receiver, PlaylistItemId: 'next-private' };
+  await assert.rejects(seek(before), /forbidden/);
+  receiver.PlaylistItemId = permitted.PlaylistItemId;
+  permitted = receiver;
+  await assert.rejects(seek(before), /configuration-changed/);
+  const next = await session.loadAdminState('sessions');
+  const draft = refreshDraft(before, { ...before.values, 'position:0': 72 }, next);
+  assert.equal(draft.values['position:0'], 0);
+  receiver.PlayState.LiveStreamId = 'private-lease';
+  await assert.rejects(seek(next), /configuration-changed/);
+  const live = await session.loadAdminState('sessions');
+  assert.doesNotMatch(JSON.stringify([before, next, live]), /private/);
+  assert.notEqual(live.actionDraftKeys?.['position:0'], next.actionDraftKeys?.['position:0']);
+});
+
 test('session inputs follow one reviewed playback across reordering and expire while a command is being checked', async () => {
   const remote = (Id: string) => ({ Id, DeviceId: Id, UserId: id, DeviceName: Id, SupportsRemoteControl: true,
     SupportedCommands: ['SetVolume', 'DisplayMessage'], PlayState: { MediaSourceId: 'one', CanSeek: true, VolumeLevel: 60 },

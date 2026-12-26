@@ -12,6 +12,50 @@ const target = { Id: 'receiver', DeviceName: 'Living room', Client: 'TV', Device
   NowPlayingItem: { Id: movie, Name: 'Film', RunTimeTicks: 900000000, Path: 'private' },
   PlayState: { IsPaused: true, CanSeek: true, PositionTicks: 10000000 } };
 
+test('receiver reviews expire across repeated queue entries, live leases, reordered reads and reconnects', async () => {
+  const receiver = { ...target, PlaylistItemId: 'first-private',
+    PlayState: { ...target.PlayState, MediaSourceId: movie, PlaySessionId: '', LiveStreamId: '' } };
+  const delayed = Promise.withResolvers<Response>();
+  const writes: string[] = [];
+  let blocked = false;
+  const open = () => devicePlayback(async (path, init) => {
+    if (init?.method === 'POST') {
+      writes.push(path);
+      return new Response(null, { status: 204 });
+    }
+    assert.equal(init?.cache, 'no-store');
+    return blocked ? delayed.promise : Response.json([receiver]);
+  }, 'server', user, 'controller')!;
+  const controller = open();
+  const review = async () => {
+    const [row] = await controller.listPlaybackDevices();
+    assert.doesNotMatch(JSON.stringify(row), /private/);
+    return row!.playing!.revision!;
+  };
+  const stop = (revision: string) => controller.sendDeviceCommand(target.Id, { type: 'stop' }, revision);
+  const first = await review();
+  receiver.PlayState.PositionTicks += 1000000;
+  assert.equal(await review(), first);
+  await assert.rejects(open().sendDeviceCommand(target.Id, { type: 'stop' }, first), /configuration-changed/);
+  receiver.PlaylistItemId = 'second-private';
+  await assert.rejects(stop(first), /configuration-changed/);
+  const second = await review();
+  receiver.PlayState.LiveStreamId = 'live-private';
+  await assert.rejects(stop(second), /configuration-changed/);
+  const live = await review();
+  const old = Response.json([receiver]);
+  blocked = true;
+  const sending = stop(live);
+  blocked = false;
+  receiver.PlayState.LiveStreamId = 'next-private';
+  const next = await review();
+  delayed.resolve(old);
+  await assert.rejects(sending, /configuration-changed/);
+  assert.deepEqual(writes, []);
+  await stop(next);
+  assert.deepEqual(writes, ['Sessions/receiver/Playing/Stop']);
+});
+
 for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
   test(name + ' announces and drives only same-account receivers under the original mount', async () => {
     const calls: { url: URL; body?: string }[] = [];
