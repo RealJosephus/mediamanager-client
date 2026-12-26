@@ -131,6 +131,15 @@ test('live TV edits never echo subscriptions and merge unrelated settings withou
   assert.equal(parent.pages?.[0]?.value, 'live-sources');
   const first = await load();
   assert.ok(!first.schema.sections.some(section => section.id === 'TunerHosts:hdhomerun'));
+  assert.ok(!JSON.stringify(first).includes(id));
+  assert.equal(first.schema.sections.find(section => section.id === 'TunerHosts:0')?.title, 'M3U · #1');
+  const tunerChoices = first.schema.sections.find(section => section.id === 'ListingProviders:0')?.fields
+    .find(field => field.id.endsWith(':EnabledTuners'))?.options;
+  assert.equal(tunerChoices?.[0]?.label, 'M3U · #1');
+  assert.deepEqual(first.values['ListingProviders:0:EnabledTuners'], [tunerChoices?.[0]?.value]);
+  await assert.rejects(session.performAdminAction('save:ListingProviders:0', {
+    'ListingProviders:0:EnableAllTuners': false, 'ListingProviders:0:EnabledTuners': [id],
+  }, first.baselineSnapshot), /invalid-setting/);
   await assert.rejects(session.performAdminAction('save:TunerHosts:0', { 'TunerHosts:0:TunerCount': 1.5 }, first.baselineSnapshot), /invalid-setting/);
   await assert.rejects(session.performAdminAction('save:ListingProviders:0', {
     'ListingProviders:0:EnableAllTuners': false, 'ListingProviders:0:EnabledTuners': ['other'],
@@ -139,6 +148,7 @@ test('live TV edits never echo subscriptions and merge unrelated settings withou
   await assert.rejects(session.performAdminAction('remove:TunerHosts:0', {}, first.baselineSnapshot), /configuration-changed/);
   assert.deepEqual(writes, []);
   const second = await load();
+  assert.deepEqual(second.values['ListingProviders:0:EnabledTuners'], first.values['ListingProviders:0:EnabledTuners']);
   await session.performAdminAction('save:TunerHosts:0', {
     'TunerHosts:0:TunerCount': 4, 'TunerHosts:0:Url': '', 'TunerHosts:0:UserAgent': '', 'TunerHosts:0:FriendlyName': '',
   }, second.baselineSnapshot);

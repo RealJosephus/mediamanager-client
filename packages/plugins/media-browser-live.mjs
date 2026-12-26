@@ -12,7 +12,7 @@ import { configuredDevice, deviceIdentity, discoverTuners, tunerTemplate } from 
 /** @typedef {{ TunerHosts: Entry[], ListingProviders: Entry[] }} Sources */
 /** @typedef {keyof Sources} Group */
 /** @typedef {import('./media-browser-tuners.mjs').Device} Device */
-/** @typedef {{ group: Group, section: Section, prefix: string, type: string, row?: Entry, device?: Device }} Editor */
+/** @typedef {{ group: Group, section: Section, prefix: string, type: string, row?: Entry, device?: Device, tunerKeys: Map<string, string> }} Editor */
 
 const tuner = 'TunerHosts', guide = 'ListingProviders';
 const tunerSettings = {
@@ -36,12 +36,8 @@ function strings(value) {
 /** @param {Entry | Device} row */
 function displayName(row) {
   const name = row.FriendlyName;
-  return name && name !== row.Url && name !== row.Path && !/[?&=/:\\]/.test(name) ? name : '';
-}
-
-/** @param {Entry} row */
-function title(row) {
-  return row.Type.toUpperCase() + ' · ' + (displayName(row) || row.Id);
+  return name && name !== row.Url && name !== row.Path && name !== row.Id && name !== row.DeviceId &&
+    !/[?&=/:\\]/.test(name) ? name : '';
 }
 
 /** @param {unknown} value */
@@ -58,6 +54,8 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
   tunerDefaults = false, legacyDiscovery = false, reviewConfiguration }) {
   let revision = 0;
   let nextDraft = 0;
+  /** @type {Map<string, string>} */
+  let tunerTokens = new Map();
   /** @type {Map<string, string>} */
   let identities = new Map();
   /** @type {Map<string, Editor>} */
@@ -122,9 +120,20 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
     /** @type {Section[]} */
     const sections = [];
     const accounts = record.ListingProviders.filter(row => row.Type.toLowerCase() === 'schedulesdirect');
+    /** @type {Map<string, string>} */
+    const currentTokens = new Map();
+    /** @param {string} id */
+    function tunerToken(id) {
+      const token = currentTokens.get(id) ?? tunerTokens.get(id) ?? 'tuner.' + ++nextDraft;
+      currentTokens.set(id, token);
+      return token;
+    }
+    const ordinals = new Map([...record.TunerHosts.map((row, i) => /** @type {const} */ ([row, i + 1])),
+      ...record.ListingProviders.map((row, i) => /** @type {const} */ ([row, i + 1]))]);
     /** @param {Entry} row */
     const sourceTitle = row => row.Type.toLowerCase() === 'schedulesdirect'
-      ? 'Schedules Direct · ' + (displayName(row) || '#' + tr.number(accounts.indexOf(row) + 1)) : title(row);
+      ? 'Schedules Direct · ' + (displayName(row) || '#' + tr.number(accounts.indexOf(row) + 1))
+      : row.Type.toUpperCase() + ' · ' + (displayName(row) || '#' + tr.number(ordinals.get(row) ?? 1));
     /** @param {Group} group @param {string} type @param {string} index @param {Entry} [row] @param {Device} [device] */
     function editor(group, type, index, row, device) {
       const key = group + ':' + index;
@@ -136,7 +145,9 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
       /** @type {Field[]} */
       const fields = [];
       const section = { id: key, title: name, fields };
-      const entry = { group, type, prefix, section, row, device };
+      /** @type {Map<string, string>} */
+      const tunerKeys = new Map();
+      const entry = { group, type, prefix, section, row, device, tunerKeys };
       /** @param {Field} field @param {unknown} value */
       function add(field, value) {
         const id = prefix + field.id;
@@ -182,15 +193,24 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
             if (row?.Referrer) add({ id: 'clearReferrer', label: tr('Remove referrer'), kind: 'switch' }, false);
           }
         } else {
-          const selected = row?.EnabledTuners;
-          const choices = record.TunerHosts.map(host => ({ value: host.Id, label: title(host) }));
-          for (const value of strings(selected) ? selected : []) {
-            if (!choices.some(option => option.value === value)) choices.push({ value, label: value });
+          const selected = row?.EnabledTuners ?? [];
+          if (!strings(selected)) throw Error('response');
+          const choices = record.TunerHosts.map(host => {
+            const value = tunerToken(host.Id);
+            tunerKeys.set(value, host.Id);
+            return { value, label: sourceTitle(host) };
+          });
+          let missing = 0;
+          for (const id of selected) {
+            const value = tunerToken(id);
+            if (tunerKeys.has(value)) continue;
+            tunerKeys.set(value, id);
+            choices.push({ value, label: tr('Unavailable') + ' · #' + tr.number(++missing) });
           }
           if (choices.length) {
             add({ id: 'EnableAllTuners', label: tr('Use for all tuners'), kind: 'switch' }, row?.EnableAllTuners ?? true);
             add({ id: 'EnabledTuners', label: tr('Selected tuners'), kind: 'multiselect', options: choices,
-              visibleWhen: { fieldId: prefix + 'EnableAllTuners', equals: false }, required: true }, selected ?? []);
+              visibleWhen: { fieldId: prefix + 'EnableAllTuners', equals: false }, required: true }, selected.map(tunerToken));
           }
           for (const [id, label] of Object.entries(categories)) {
             const items = row?.[id];
@@ -235,6 +255,7 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
       { id: 'empty', kind: 'status-card', label: heading, statusKey: 'server:noEntries' },
     ] });
     editors = next;
+    tunerTokens = currentTokens;
     identities = currentIdentities;
     tuners = record.TunerHosts;
     return { schema: { version: 1, sections }, values, editableFields: [], actionDraftKeys, pages,
@@ -242,7 +263,7 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
   }
 
   /** @param {Editor} entry @param {Snapshot} inputs */
-  function payload({ section, prefix, row, device, type, group }, inputs) {
+  function payload({ section, prefix, row, device, type, group, tunerKeys }, inputs) {
     /** @type {Record<string, unknown>} */
     const body = row ? { ...row } : device ? { Type: device.Type, Url: device.Url, DeviceId: device.DeviceId,
       TunerCount: device.TunerCount, Source: device.Source } : { Type: type };
@@ -259,6 +280,9 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
       } else if (field.kind === 'secret') {
         const path = text(value);
         if (path) body[key] = path;
+      } else if (key === 'EnabledTuners') {
+        if (!strings(value) || new Set(value).size !== value.length || value.some(token => !tunerKeys.has(token))) throw Error('invalid-setting');
+        body.EnabledTuners = value.map(token => tunerKeys.get(token));
       } else if (Object.hasOwn(categories, key)) {
         const items = text(value);
         body[key] = items ? items.split('|').map(item => item.trim()).filter(Boolean) : [];

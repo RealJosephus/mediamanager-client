@@ -561,6 +561,13 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
     assert.doesNotMatch(JSON.stringify(state), /controlled-source|controlled-guide/);
     const section = state.schema.sections.find(group => group.id === key);
     assert.ok(section?.fields.some(field => field.id === action + ':' + key), key);
+    if (changes.EnabledTuners) {
+      const options = section.fields.find(field => field.id === key + ':EnabledTuners').options;
+      assert.equal(options.length, 1);
+      assert.notEqual(options[0].value, changes.EnabledTuners[0]);
+      assert.ok(!JSON.stringify(state).includes(changes.EnabledTuners[0]));
+      changes = { ...changes, EnabledTuners: [options[0].value] };
+    }
     if (changes.useServerFile) {
       const field = key + ':serverFile';
       assert.equal(section.fields.find(entry => entry.id === field)?.kind, 'file-picker');
