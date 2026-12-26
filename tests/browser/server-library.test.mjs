@@ -2693,6 +2693,8 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   const user = 'a'.repeat(32), token = 'b'.repeat(32);
   const seriesId = '1'.repeat(32), s1Id = '2'.repeat(32), s2Id = '3'.repeat(32), ep1Id = '4'.repeat(32), ep2Id = '5'.repeat(32), ep3Id = '6'.repeat(32);
   const playlist = { Id: 'c'.repeat(32), Type: 'Playlist', Name: 'Screening order', IsFolder: true, Etag: 'festival-2026' };
+  const screeningOrder = [ep2Id, ep1Id, ep1Id, ep3Id, ep2Id];
+  let playlistChanged = false;
   const personId = '7'.repeat(32), filmId = '8'.repeat(32);
   const genreId = '9'.repeat(32), studioId = 'b'.repeat(32);
   let creditKinds = ['Movie', 'Series', 'Episode'];
@@ -2746,6 +2748,11 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
     }
     if (!req.headers.authorization?.includes('Token="' + token + '"')) { json(401, {}); return; }
     if (fromPlaylist) {
+      if (url.pathname === '/media/Sessions' && url.searchParams.get('controllableByUserId') === user) {
+        return json(200, [{ Id: 'lounge', DeviceName: 'Lounge screen', DeviceId: 'lounge-player', Client: 'Projector',
+          ServerId: 'film-server', UserId: user, SupportsRemoteControl: true, IsActive: true, PlayableMediaTypes: ['Video'] }]);
+      }
+      if (url.pathname === '/media/Sessions/lounge/Playing' && req.method === 'POST') return res.writeHead(204).end();
       if (url.pathname === '/media/Users/' + user) return json(200, { Id: user, Configuration: { EnableNextEpisodeAutoPlay: true } });
       if (url.pathname === '/media/UserViews') return json(200, { Items: [{ Id: 'd'.repeat(32), Name: 'Drama', CollectionType: 'tvshows' }] });
       if (url.pathname === '/media/DisplayPreferences/usersettings') return json(200, { CustomPrefs: Object.fromEntries(
@@ -2756,7 +2763,7 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
       if (url.pathname === '/media/Users/' + user + '/Items/' + playlist.Id) return json(200, playlist);
       if (url.pathname === '/media/Playlists/' + playlist.Id + '/Users/' + user) return json(200, { UserId: user, CanEdit: false });
       if (url.pathname === '/media/Playlists/' + playlist.Id + '/Items') {
-        const Items = [ep2Id, ep1Id, ep1Id, ep3Id, ep2Id].map(Id => ({
+        const Items = (playlistChanged ? screeningOrder.toReversed() : screeningOrder).map(Id => ({
           Id, PlaylistItemId: Id, SeriesId: seriesId, SeriesName: 'Starlight', Type: 'Episode', RunTimeTicks: 100000000,
           Name: Id === ep2Id ? 'Drift' : Id === ep1Id ? 'Launch' : 'Orbit',
         }));
@@ -2870,6 +2877,28 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
     const next = page.locator('.transport-row').getByRole('button', { name: 'Next video in playlist' });
     await button('Your playlists').click();
     await button(playlist.Name).click();
+    const occurrence = page.locator('.media-list [data-member="2"]');
+    await occurrence.getByRole('button', { name: 'Play on another device' }).click();
+    const picker = page.locator('.playback-devices');
+    const cast = picker.getByRole('button', { name: 'Play from here' });
+    await cast.waitFor();
+    const sent = () => requests.filter(row => row.url.pathname === '/media/Sessions/lounge/Playing');
+    playlistChanged = true;
+    await cast.click();
+    await picker.getByText(/The playlist has changed/).waitFor();
+    assert.equal(sent().length, 0);
+    playlistChanged = false;
+    await cast.click();
+    await picker.getByText('Request sent to Lounge screen.').waitFor();
+    assert.equal(sent().length, 1);
+    const query = sent()[0].url.searchParams;
+    assert.equal(query.get('playCommand'), 'PlayNow');
+    assert.equal(query.get('itemIds'), screeningOrder.join(','));
+    assert.equal(query.get('startIndex'), '2');
+    assert.equal(query.get('startPositionTicks'), '0');
+    assert.equal(requests.filter(row => row.url.pathname.endsWith('/PlaybackInfo')).length, 0);
+    await page.keyboard.press('Escape');
+    await picker.waitFor({ state: 'hidden' });
     const selected = page.locator('.media-list [data-member="1"]');
     await Promise.all([event(ep1Id), selected.getByRole('button', { name: 'Play from here' }).click()]);
     await button('Pause').waitFor();

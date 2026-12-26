@@ -154,13 +154,14 @@ export function useListReorder(disabled: boolean) {
   return { row, handle, moves, rememberFocus };
 }
 
-export function ListItemTools({ title, move, play, edit, add, remove, disabled, children }: {
+export function ListItemTools({ title, move, play, cast, edit, add, remove, disabled, children }: {
   title: string; move?: { up?: () => void; down?: () => void; labels?: [string, string] };
-  play?(): void; edit?: MenuAction; add?: MenuAction; remove?: { label: string; run(): void }; disabled?: boolean; children?: ReactNode;
+  play?(): void; cast?(): void; edit?: MenuAction; add?: MenuAction; remove?: { label: string; run(): void }; disabled?: boolean; children?: ReactNode;
 }) {
   const t = useMessages();
   const actions: MenuAction[] = [];
   if (play) actions.push({ icon: 'play', label: t('library:playFromHere'), run: play });
+  if (cast) actions.push({ icon: 'tv', label: t('library:cast'), run: cast });
   if (edit) actions.push(edit);
   const movable = move?.up || move?.down ? move : undefined;
   if (movable) actions.push(

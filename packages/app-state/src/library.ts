@@ -2171,10 +2171,17 @@ export function createLibraryHub(
       }, target.revision);
     },
     playOnDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'>, movie: Pick<LibraryMovie, 'id' | 'slotId' | 'versionId'>,
-      position: number, tracks: { audio?: number; subtitle?: number } = {}) {
+      position: number, tracks: { audio?: number; subtitle?: number } = {}, playlist?: import('./home.ts').VideoPlaylist) {
       if (!movie.slotId || movie.slotId !== target.slotId) throw Error('forbidden');
+      if (playlist) {
+        if (playlist.slotId !== target.slotId) throw Error('forbidden');
+        const selected = playlist.entries[playlist.index];
+        if (!Number.isSafeInteger(playlist.index) || !selected || selected.id !== movie.id || selected.versionId !== movie.versionId ||
+            playlist.entries.some(entry => !entry.id)) throw Error('configuration-changed');
+      }
       return deviceSession(target.slotId).sendDeviceCommand(target.id, {
         type: 'play', itemId: movie.id, versionId: movie.versionId, position, audio: tracks.audio, subtitle: tracks.subtitle,
+        ...playlist && { queue: { itemIds: playlist.entries.map(entry => entry.id), index: playlist.index } },
       });
     },
     controlDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'> & { revision?: string }, command: DeviceTransport) {

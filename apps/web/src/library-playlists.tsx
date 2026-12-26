@@ -19,6 +19,7 @@ import { CatalogEmptyState } from './catalog-card';
 import { ListItemTools, useListReorder } from './list-reorder';
 import { IconButton } from './library-heading';
 import { PlaylistSettings } from './playlist-settings';
+import { DevicePanel } from './device-playback';
 
 export function LibraryPlaylists(props: ListProps) {
   const { route, account, problem } = props, t = useMessages();
@@ -59,7 +60,8 @@ export function LibraryPlaylists(props: ListProps) {
     const play = state.canPlayVideo(member.card) ? () => state.playVideo(member) : undefined;
     if (!play && !member.canMove && !member.canRemove) return null;
     const before = list?.entries[position - 1], after = list?.entries[position + 1];
-    return <ListItemTools title={label} disabled={disabled} play={play} move={member.canMove ? {
+    return <ListItemTools title={label} disabled={disabled} play={play}
+      cast={state.canCastVideo(member.card) ? () => state.castVideo(member) : undefined} move={member.canMove ? {
       up: before && (() => state.move(member, before.index)), down: after && (() => state.move(member, after.index)),
     } : undefined} remove={member.canRemove ? { label: state.removeLabel, run: () => state.confirm(member) } : undefined}>
       {member.canMove && reorder.handle(member.index, to => state.move(member, to), t('catalog:moveItem'))}
@@ -75,6 +77,10 @@ export function LibraryPlaylists(props: ListProps) {
     className={route.id ? 'media-list media-list-detail' : 'media-list'} onCancel={state.back}
     dismissOnBackdrop={!state.saving && (!!saved || !state.showForm || !state.name.trim())}>
     <div ref={root}>
+      {state.casting && <Modal title={t('library:cast')} navigation={{ icon: 'back' }} dismissOnBackdrop
+        onCancel={state.back} className="playback-devices">
+        <DevicePanel controller={props.devices} movie={state.casting} server={subtitle} tracks={{}} resume={0} />
+      </Modal>}
       {state.feed && state.photo && <PhotoLightbox feed={state.feed} first={state.photo} close={(key, index) => {
         state.closePhoto(key); restoreThumbnail(root.current, key, index);
       }} />}

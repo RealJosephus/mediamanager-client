@@ -8,6 +8,30 @@ const screen: PlaybackDevice = { id: 'receiver', slotId, name: 'Lounge', client:
 const playing = { itemId: 'episode', title: 'The coast', paused: true, position: 15, canSeek: false,
   revision: 'active-edition', queueControls: true, queue: { index: 1, length: 2 } };
 
+test('playlist sends retain the reviewed occurrence and cannot outlive the picker or fall back to a single item', async () => {
+  const calls: unknown[] = [];
+  const client: PlaybackController = {
+    async playbackDevices() { return [screen]; },
+    async playOnDevice(...args) { calls.push(args); },
+    async controlDevice() { assert.fail(); },
+    async enqueueOnDevice() { assert.fail(); },
+  };
+  const order = { slotId, index: 2, entries: [{ id: movie.id }, { id: 'short' }, { id: movie.id, versionId: movie.versionId }] };
+  let active = true;
+  const entry = { ...movie, async preparePlaylist(current: () => boolean) {
+    assert.ok(current());
+    return order;
+  } };
+  await sendPlaybackRequest(client, entry, {}, screen, 'playlist');
+  const request = sendPlaybackRequest(client, entry, {}, screen, 'playlist', () => active);
+  active = false;
+  await request;
+  await assert.rejects(sendPlaybackRequest(client, movie, {}, screen, 'playlist'), /configuration-changed/);
+  await assert.rejects(sendPlaybackRequest(client, entry, {}, screen, 0), /configuration-changed/);
+  await assert.rejects(sendPlaybackRequest(client, entry, {}, { ...screen, slotId: 'private' }, 'playlist'), /forbidden/);
+  assert.deepEqual(calls, [[{ slotId, id: screen.id }, movie, 0, {}, order]]);
+});
+
 test('TV and Web route starts with the selected edition and use the receiver revision for active commands', async () => {
   const calls: unknown[] = [];
   const controller: PlaybackController = {

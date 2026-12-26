@@ -1,11 +1,10 @@
 import { formatPlaybackTime, message as localText } from '@mediamanager/i18n';
 import { deviceTrackPreferences } from '@mediamanager/i18n/react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { deviceQueue, usePlaybackDevices, volumeStep, type PlaybackController } from '@mediamanager/app-state/device-playback';
-import type { DeviceTransport, LibraryMovie, PlaybackDevice } from '@mediamanager/app-state/library';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { deviceQueue, usePlaybackDevices, volumeStep, type DeviceMedia, type PlaybackController } from '@mediamanager/app-state/device-playback';
+import type { DeviceTransport, PlaybackDevice } from '@mediamanager/app-state/library';
 import { mediaTrackGroups, type Preselection } from '@mediamanager/app-state/video';
 import { trackMenuOptions } from '@mediamanager/app-state/choice-search';
-import type { openLibrarySource } from './library-source';
 import { skipTarget } from '@mediamanager/host-core/player-osd';
 import { InlineTransport, PlaybackStart } from './playback-buttons';
 import { EmptyState, LoadButton } from './empty-state';
@@ -17,7 +16,7 @@ import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import './device-playback.css';
 
 type Props = {
-  source: ReturnType<typeof openLibrarySource>; movie: LibraryMovie; server: string;
+  controller: PlaybackController; movie: DeviceMedia; server: string;
   tracks: Preselection; resume: number; disabled: boolean;
 };
 
@@ -39,19 +38,13 @@ export function DevicePlayback({ showLabel, ...props }: Props & { showLabel?: bo
   </>;
 }
 
-export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
+export function DevicePanel({ controller, movie, server, resume, tracks }: Omit<Props, 'disabled'>) {
   const [visible, setVisible] = useState(!document.hidden);
   useEffect(() => {
     const change = () => setVisible(!document.hidden);
     document.addEventListener('visibilitychange', change);
     return () => document.removeEventListener('visibilitychange', change);
   }, []);
-  const controller = useMemo<PlaybackController>(() => ({
-    playbackDevices: slot => source.call('playbackDevices', slot),
-    playOnDevice: (...args) => source.call('playOnDevice', ...args),
-    enqueueOnDevice: (...args) => source.call('enqueueOnDevice', ...args),
-    controlDevice: (...args) => source.call('controlDevice', ...args),
-  }), [source]);
   const reload = useRef<HTMLButtonElement>(null);
   const restore = useRef<HTMLElement | null>(null);
   const { devices, refreshing, busy, pending, failed, error, status, send, refresh } =
@@ -86,9 +79,13 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
       const order = current && deviceQueue(current);
       return <section key={device.id} aria-label={device.name}>
         <h3><bdi>{device.name}</bdi>{device.client && <small dir="auto">{device.client}</small>}</h3>
-        <PlaybackStart resume={resume} pending={pending} start={restart => void send(device, restart ? 0 : resume)} />
+        {movie.preparePlaylist ? <>
+          <div className="detail-start"><button className="start primary" type="button" aria-disabled={pending}
+            onClick={() => void send(device, 'playlist')}><Icon name="play" /><span>{localText('library:playFromHere')}</span></button></div>
+          <div className="receiver-insert"><small>{localText('library:castDefaults')}</small></div>
+        </> : <PlaybackStart resume={resume} pending={pending} start={restart => void send(device, restart ? 0 : resume)} />}
         {current && <>
-          {current.revision && current.queueControls && <div className="receiver-insert">
+          {!movie.preparePlaylist && current.revision && current.queueControls && <div className="receiver-insert">
             <button type="button" className="secondary" aria-disabled={pending}
               onClick={() => void send(device, 'next')}>{localText('library:castNext')}</button>
             <button type="button" className="secondary" aria-disabled={pending}

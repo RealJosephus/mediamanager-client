@@ -228,6 +228,17 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
           if (replace) assert.equal(commands.at(-1).position, 20);
         }
         const queue = [0, 1, 2].map(() => ({ Id: id, PlaylistItemId: randomUUID() }));
+        const selected = { slotId: sender.slotId, id, versionId: id };
+        const order = { slotId: sender.slotId, index: 1, entries: [{ id }, { id, versionId: id }, { id }] };
+        const startQueue = value => sender.hub.playOnDevice(target, selected, 0, { audio: 1, subtitle: -1 }, value);
+        assert.throws(() => startQueue({ ...order, slotId: tv.slotId }), /forbidden/);
+        assert.throws(() => startQueue({ ...order, index: 0 }), /configuration-changed/);
+        assert.throws(() => startQueue({ ...order, index: 3 }), /configuration-changed/);
+        const beforeQueue = commands.length;
+        await startQueue(order);
+        await until('the reviewed playlist starts on the second occurrence', () => commands.length === beforeQueue + 1);
+        assert.deepEqual(commands.at(-1), { type: 'play', itemId: id, versionId: id, position: 0, audio: 1, subtitle: -1,
+          queue: { itemIds: [id, id, id], index: 1 } });
         const playing = { ItemId: id, MediaSourceId: id, PlaySessionId: randomUUID().replaceAll('-', ''),
           PositionTicks: 15000000, CanSeek: true, PlayMethod: 'DirectPlay', NowPlayingQueue: queue,
           PlaylistItemId: queue[1].PlaylistItemId };

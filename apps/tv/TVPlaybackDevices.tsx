@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppState, TextInput, View } from 'react-native';
-import { deviceQueue, usePlaybackDevices, volumeStep, type PlaybackController } from '@mediamanager/app-state/device-playback';
-import type { DeviceTransport, LibraryMovie, PlaybackDevice } from '@mediamanager/app-state/library';
+import { deviceQueue, usePlaybackDevices, volumeStep, type DeviceMedia, type PlaybackController } from '@mediamanager/app-state/device-playback';
+import type { DeviceTransport, PlaybackDevice } from '@mediamanager/app-state/library';
 import { displayTrack, mediaTrackGroups, type Preselection } from '@mediamanager/app-state/video';
 import { trackMenuOptions } from '@mediamanager/app-state/choice-search';
 import { skipSteps, skipTarget } from '@mediamanager/host-core/player-osd';
@@ -15,7 +15,7 @@ type Playing = NonNullable<PlaybackDevice['playing']>;
 type Controls = { pending: boolean; send(command: DeviceTransport): void };
 
 export function TVPlaybackDevices({ hub, movie, tracks, server, resume }: {
-  hub: PlaybackController; movie: LibraryMovie; tracks: Preselection; server?: string; resume: number;
+  hub: PlaybackController; movie: DeviceMedia; tracks: Preselection; server?: string; resume: number;
 }) {
   const t = useMessages();
   const [visible, setVisible] = useState(AppState.currentState !== 'background');
@@ -44,15 +44,18 @@ export function TVPlaybackDevices({ hub, movie, tracks, server, resume }: {
           {[device.name, device.client].filter(Boolean).join(' · ')}
         </Text>
         <View className="flex-row items-center flex-wrap gap-3">
-          <Action primary icon="play" label={resume > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(resume) }) : t('common:play')}
-            pending={pending} press={() => void send(device, resume)} />
-          {resume > 0 && <Action icon="restart" label={t('library:startOver')} pending={pending} press={() => void send(device, 0)} />}
-          {queue && <>
+          {movie.preparePlaylist ? <Action primary icon="play" label={t('library:playFromHere')}
+            pending={pending} press={() => void send(device, 'playlist')} /> : <>
+            <Action primary icon="play" label={resume > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(resume) }) : t('common:play')}
+              pending={pending} press={() => void send(device, resume)} />
+            {resume > 0 && <Action icon="restart" label={t('library:startOver')} pending={pending} press={() => void send(device, 0)} />}
+          </>}
+          {!movie.preparePlaylist && queue && <>
             <Action label={t('library:castNext')} pending={pending} press={() => void send(device, 'next')} />
             <Action label={t('library:castLast')} pending={pending} press={() => void send(device, 'last')} />
           </>}
         </View>
-        {queue && (movie.versionId || tracks.audio !== undefined || tracks.subtitle !== undefined) &&
+        {(movie.preparePlaylist || queue && (movie.versionId || tracks.audio !== undefined || tracks.subtitle !== undefined)) &&
           <Text className="text-secondary text-lg">{t('library:castDefaults')}</Text>}
         {current && <Transport current={current} pending={pending}
           send={command => void send(device, command)} />}

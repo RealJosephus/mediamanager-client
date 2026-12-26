@@ -1301,7 +1301,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       {foreground && lists.route && lists.account && source.current && !sourcesOpen &&
         (lists.route.itemIds || !expanded && !book && !movie && !series && !photosOpen && !liveOpen && !downloadSlotId && !adminSlot && !sync.visible) &&
         <LibraryPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.collection, lists.route.itemIds, lists.account.model.revision])}
-          account={lists.account} client={source.current.playlists} navigation={lists} route={lists.route}
+          account={lists.account} client={source.current.playlists} devices={source.current.devices} navigation={lists} route={lists.route}
           busy={busy} videoPlayback={!group} problem={error ? t(error) : undefined} open={entry => openCard(entry, 'open', null)} />}
     </BackScope>
     {shell.workspaceMenu && createPortal(<ScopeMenu {...capsuleProps} {...shell.workspaceMenu}
@@ -1823,7 +1823,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
                     disabled={busy || !!group && !!(syncState?.pending || syncState?.awaiting)}
                     onClick={group ? () => void run(async () => { await release.current?.(); }, () => sync.enqueue(movie)) : openSyncPlay} />}
                   {!playing && !group && !movie.missing && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') &&
-                    <DevicePlayback key={'device:' + editionKey} source={activeSource} movie={movie} tracks={tracks}
+                    <DevicePlayback key={'device:' + editionKey} controller={activeSource.devices} movie={movie} tracks={tracks}
                       resume={resumeAt(movie, display)} server={home.sourceName(detailSlot)} disabled={busy} />}
                   {download && <DownloadAction source={activeSource} active={detailVisible} target={download}
                     disabled={busy} save={() => fromDetail(() => saveOffline(download))}

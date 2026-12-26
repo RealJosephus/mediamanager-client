@@ -5,6 +5,7 @@ import { mediaHeading } from '@mediamanager/app-state/video';
 import { FlashList } from '@shopify/flash-list';
 import { useRef } from 'react';
 import { TVPlaylistSettings } from './TVPlaylistSettings';
+import { TVPlaybackDevices } from './TVPlaybackDevices';
 import { Text } from './LocalizedText';
 import { Pressable, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
@@ -32,7 +33,16 @@ export function TVPlaylists(props: ListProps) {
     <View className="flex-1 items-center justify-center bg-black/70">
       <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
         style={[styles.modal, { width: '90%', height: '90%' }]}>
-        {state.editor ? <TVPlaylistSettings {...state.editor} back={editorBack} /> : state.deletion ? <View className="gap-6 flex-1">
+        {state.casting ? <View className="gap-4 flex-1">
+          <View className="flex-row gap-4 items-center">
+            <NavigationAction preferred press={state.back} />
+            <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{t('library:cast')}</Text>
+          </View>
+          <ScrollView contentContainerStyle={{ gap: 16 }}>
+            <TVPlaybackDevices hub={props.devices} movie={state.casting} tracks={{}} resume={0}
+              server={[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')} />
+          </ScrollView>
+        </View> : state.editor ? <TVPlaylistSettings {...state.editor} back={editorBack} /> : state.deletion ? <View className="gap-6 flex-1">
           <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{state.deleteLabel}</Text>
           <ScrollView contentContainerStyle={{ gap: 16 }}>
             <Text className="text-ink text-2xl">{state.deletion.title}</Text>
@@ -95,6 +105,8 @@ export function TVPlaylists(props: ListProps) {
                   </Pressable>
                   {state.canPlayVideo(card) && <Action iconOnly icon="play" label={[t('library:playFromHere'), member.index + 1, text].join(' · ')}
                     disabled={disabled} focusable={target === 'Cell'} press={() => state.playVideo(member)} />}
+                  {state.canCastVideo(card) && <Action iconOnly icon="tv" label={[t('library:cast'), member.index + 1, text].join(' · ')}
+                    disabled={disabled} focusable={target === 'Cell'} press={() => state.castVideo(member)} />}
                   {member.canMove && <>
                     <Action label={t('library:moveUp')} disabled={disabled || !before} focusable={target === 'Cell'}
                       press={() => before && state.move(member, before.index)} />

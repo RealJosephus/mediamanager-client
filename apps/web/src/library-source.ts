@@ -1,5 +1,6 @@
 import type { VideoClient } from '@mediamanager/app-state/video';
 import type { HomeClient } from '@mediamanager/app-state/home';
+import type { PlaybackController } from '@mediamanager/app-state/device-playback';
 import type { PlaybackPluginInfo, PlaybackPluginPreference } from '@mediamanager/app-state/playback-plugins';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { SyncPlayRoom } from '@mediamanager/app-state/sync-play';
@@ -185,6 +186,12 @@ export function openLibrarySource(host?: LibraryHost) {
       openFileVideo: (...args) => call('openFileVideo', ...args),
       closeFiles: (...args) => call('closeFiles', ...args),
     } satisfies Pick<Hub, 'browseFiles' | 'openFileVideo' | 'closeFiles'>,
+    devices: {
+      playbackDevices: slot => call('playbackDevices', slot),
+      playOnDevice: (...args) => call('playOnDevice', ...args),
+      enqueueOnDevice: (...args) => call('enqueueOnDevice', ...args),
+      controlDevice: (...args) => call('controlDevice', ...args),
+    } satisfies PlaybackController,
     playlists: {
       photo: (...args) => call('photo', ...args),
       playlistDirectory: (...args) => call('playlistDirectory', ...args),

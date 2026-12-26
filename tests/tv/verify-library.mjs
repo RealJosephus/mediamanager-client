@@ -109,14 +109,21 @@ assert.ok(sharing[grant].sharing && sharing.slice(grant + 1).filter(r => r.metho
   'Confirm the change and load the saved list after leaving the settings screen');
 const opening = session('Hillside'), closing = session('Sunset');
 const programme = requests.filter(r => r.path === 'Playlists/' + 'af'.repeat(16) + '/Items');
-assert.deepEqual(programme.map(r => r.offset), [0, 0], 'Recheck the read-only playlist when starting playback');
+assert.deepEqual(programme.map(r => r.offset), [0, 0, 0], 'Recheck the read-only playlist separately for remote and local playback');
+const remote = requests.filter(r => r.cast && r.index !== null);
+assert.equal(remote.length, 1);
+assert.equal(remote[0].ids, ['d1'.repeat(16), 'd2'.repeat(16)].join(','));
+assert.equal(remote[0].index, '1');
+assert.equal(remote[0].position, 0);
+assert.equal(remote[0].edition, 'e2'.repeat(16));
+assert.ok(requests.indexOf(programme[1]) < requests.indexOf(remote[0]) && requests.indexOf(remote[0]) < requests.indexOf(programme[2]));
 const prepared = requests.filter(r => r.path.endsWith('/PlaybackInfo') && ['Hillside', 'Sunset'].includes(r.item));
 assert.deepEqual(prepared.map(r => [r.item, r.source, r.position]), [
   ['Hillside', 'e1'.repeat(16), 0], ['Sunset', 'e2'.repeat(16), 320_000_000],
 ]);
 for (const [index, play] of prepared.entries()) {
   const history = requests.findIndex(r => r.method === 'GET' && r.edition === play.source && r.position === play.position);
-  assert.ok(history > requests.indexOf(index ? opening.at(-1) : programme[1]) && history < requests.indexOf(play),
+  assert.ok(history > requests.indexOf(index ? opening.at(-1) : programme[2]) && history < requests.indexOf(play),
     'Read the selected edition history before negotiating ' + play.item);
 }
 assert.deepEqual([opening[0].session, closing[0].session], ['a1'.repeat(16), 'a2'.repeat(16)]);
@@ -181,7 +188,8 @@ assert.deepEqual(failures, [], 'The server rejected a playback or DVR request');
 
 if (!sqlite) {
   const cast = requests.filter(row => row.cast);
-  assert.deepEqual(cast.map(row => row.cast), ['PlayNow', 'PlayNext', 'Playing/Pause', 'SetRepeatMode', 'Playing/Stop']);
+  assert.deepEqual(cast.map(row => row.cast), ['PlayNow', 'PlayNext', 'Playing/Pause', 'SetRepeatMode', 'Playing/Stop',
+    'PlayNow', 'Playing/Stop']);
   assert.equal(cast[0].position, 320000000);
   assert.equal(cast[3].repeat, 'RepeatAll');
   for (const command of cast) {

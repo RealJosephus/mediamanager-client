@@ -1048,7 +1048,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       {hub && lists.route && lists.account && !sources &&
         (lists.route.itemIds || !expanded && !movie && !series && !booksOpen && !photosOpen && !liveOpen && !sync.visible && !adminSlot) &&
         <TVPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.collection, lists.route.itemIds, lists.account.model.revision])}
-          account={lists.account} client={hub} navigation={lists} route={lists.route}
+          account={lists.account} client={hub} devices={hub} navigation={lists} route={lists.route}
           busy={busy} videoPlayback={!group && !receiver} problem={error} open={entry => openCard(entry, 'open')} />}
       {receiver && receiverMessage && <TVReceiverMessage message={receiverMessage} server={receiver.serverName} />}
     </View>;

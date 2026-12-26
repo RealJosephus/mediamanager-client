@@ -239,13 +239,16 @@ const server = createServer(async (req, res) => {
   }
   if (path.startsWith('Sessions/lounge/') && req.method === 'POST') {
     const operation = path.slice('Sessions/lounge/'.length);
-    if (operation === 'Playing' && query.get('itemIds') === movieId && query.get('playCommand') === 'PlayNow') {
-      screen.NowPlayingItem = movie;
+    if (operation === 'Playing' && query.get('playCommand') === 'PlayNow') {
+      const items = query.get('itemIds') === movieId ? [movie] : shorts;
+      const index = Number(query.get('startIndex'));
+      if (query.get('itemIds') !== items.map(item => item.Id).join(',') || !items[index]) return json(400, {});
+      screen.NowPlayingItem = items[index];
       screen.PlayState = { PlaySessionId: 'lounge-session', IsPaused: false, CanSeek: true,
         PositionTicks: Number(query.get('startPositionTicks')), IsMuted: false, VolumeLevel: 35,
         RepeatMode: 'RepeatNone', PlaybackOrder: 'Default' };
-      screen.NowPlayingQueue = [{ Id: movieId, PlaylistItemId: 'opening' }];
-      screen.PlaylistItemId = 'opening';
+      screen.NowPlayingQueue = items.map(({ Id }, i) => ({ Id, PlaylistItemId: 'opening-' + i }));
+      screen.PlaylistItemId = screen.NowPlayingQueue[index].PlaylistItemId;
     } else if (operation === 'Playing' && query.get('itemIds') === movieId && query.get('playCommand') === 'PlayNext') {
       screen.NowPlayingQueue.splice(1, 0, { Id: movieId, PlaylistItemId: 'encore' });
     } else if (operation === 'Playing/Pause') screen.PlayState.IsPaused = true;
@@ -255,6 +258,7 @@ const server = createServer(async (req, res) => {
       delete screen.PlayState;
     } else return json(400, {});
     record({ cast: query.get('playCommand') || body?.Name || operation,
+      ids: query.get('itemIds'), index: query.get('startIndex'), edition: query.get('mediaSourceId'),
       position: screen.PlayState?.PositionTicks, repeat: screen.PlayState?.RepeatMode });
     return res.writeHead(204).end();
   }

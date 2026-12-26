@@ -6,6 +6,7 @@ import { formatPlaybackTime, message } from '@mediamanager/i18n';
 import { mediaHeading } from './video.ts';
 import { musicQueueTrack } from './music-queue.ts';
 import type { createLibraryHub, LibraryMovie } from './library.ts';
+import type { DeviceMedia, PlaybackController } from './device-playback.ts';
 import type { PlaylistEditorClient, PlaylistEditorProps } from './playlist-settings.ts';
 export { usePlaylistEditor, type PlaylistEditorProps } from './playlist-settings.ts';
 
@@ -62,6 +63,7 @@ export function useListNavigation(home: LibraryHome) {
 export interface ListProps {
   account: AccountHome;
   client: Client;
+  devices: PlaybackController;
   route: ListRoute;
   navigation: ReturnType<typeof useListNavigation>;
   open(entry: CatalogCard): void;
@@ -147,6 +149,10 @@ export function playlistSequence(list: SourceMediaList, chosen: SourceListMember
   return reviewPlaylist(list, chosen, read, current, media);
 }
 
+function videoOrder(slotId: string, sequence: { cards: SourceMediaCard[]; start: number }): VideoPlaylist {
+  return { slotId, index: sequence.start, entries: sequence.cards.map(({ id, versionId }) => ({ id, versionId })) };
+}
+
 export async function playlistMix(list: SourceMediaList, read: (offset: number) => Promise<SourceMediaList>,
   mix: (id: string) => ReturnType<Client['instantMix']>, current: () => boolean) {
   if (!list.canMix || list.kind !== 'playlist') throw new Error('unsupported');
@@ -175,6 +181,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   const [failed, fail] = useState(''), [reading, pending] = useState<number | undefined>(0), [saving, save] = useState(false);
   const [saved, success] = useState<{ title?: string }>();
   const [photo, view] = useState<string>();
+  const [castMember, cast] = useState<SourceListMember>();
   const [mixNotice, setMixNotice] = useState<'library:loading' | 'library:mixEmpty' | 'library:mixFailed'>();
   const [focus, restore] = useState(selected);
   const retryAt = useRef<{ index?: number; playlist?: string }>({});
@@ -246,6 +253,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   }
   useEffect(() => {
     editSettings(undefined); savedSettings(undefined); review(undefined);
+    cast(undefined);
     void load(0, selected, route.selectedId);
     return () => { ++generation.current; };
   }, [client, slot, revision, id, route.collection]);
@@ -334,7 +342,8 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   }
   function back() {
     if (saving) return;
-    if (deletion) review(undefined);
+    if (castMember) { restore(castMember.index); cast(undefined); }
+    else if (deletion) review(undefined);
     else if (removing) confirm(undefined);
     else if (creating && !saved) { setCreating(false); fail(''); }
     else { ++generation.current; navigation.back(); }
@@ -342,6 +351,26 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   function canPlayVideo(card: SourceMediaCard) {
     return videoPlayback && list?.kind === 'playlist' && account.slot.playable && videoMember(card);
   }
+  function canCastVideo(card: SourceMediaCard) {
+    return canPlayVideo(card) && !account.slot.isApiKeyAdmin && account.slot.capabilities.includes('devicePlayback');
+  }
+  function castVideo(member: SourceListMember) {
+    if (disabled || !canCastVideo(member.card) || !list?.entries.includes(member)) return;
+    navigation.select(member.index);
+    cast(member);
+  }
+  const casting: DeviceMedia | undefined = castMember && list && canCastVideo(castMember.card) &&
+    list.entries.includes(castMember) ? {
+      slotId: slot, id: castMember.card.id, versionId: castMember.card.versionId,
+      title: [list.title, castMember.index + 1, mediaHeading(castMember.card).text].join(' · '),
+      async preparePlaylist(active) {
+        const serial = generation.current;
+        const current = () => active() && serial === generation.current;
+        const sequence = await playlistSequence(list, castMember,
+          offset => client.mediaList(slot, revision, list.id, offset, { playback: true }), current, 'video');
+        if (sequence && current()) return videoOrder(slot, sequence);
+      },
+    } : undefined;
   function playVideo(member: SourceListMember) {
     if (selectDisabled || !list || !canPlayVideo(member.card)) return;
     navigation.select(member.index);
@@ -393,8 +422,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
       if (!sequence || serial !== generation.current) return;
       const card = sequence.cards[sequence.start]!;
       if (media === 'audio') open({ slot: account.slot, card, musicSequence: { tracks: sequence.cards.map(musicQueueTrack), start: sequence.start } });
-      else open({ slot: account.slot, card, videoSequence: { slotId: slot, index: sequence.start,
-        entries: sequence.cards.map(({ id, versionId }) => ({ id, versionId })) } });
+      else open({ slot: account.slot, card, videoSequence: videoOrder(slot, sequence) });
     } catch (reason) {
       if (serial !== generation.current) return;
       const error = reason instanceof Error ? reason.message : '';
@@ -462,6 +490,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
     collection, metadataToggle, createLabel, nameLabel, savedLabel, removeLabel, confirmRemoval, emptyLabel,
     title, creating, showForm, beginCreate: () => { fail(''); setCreating(true); }, next: creating || error ? undefined : next,
     error, focus, back, removing, confirm, create, choose, unavailable, selectDisabled, retryPage, retry, canPlayVideo, playVideo,
+    canCastVideo, castVideo, casting,
     activate, move, remove, more: () => { if (!disabled && next != null) void load(next, id ? next : directory?.entries.length); },
   } as const;
 }

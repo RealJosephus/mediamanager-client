@@ -1072,7 +1072,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     if (resume && player.state().paused) control(Promise.resolve(player.play()));
   }) : undefined, [player, renderEpisodes]);
   const receiver = receiverServer && movie.slotId && (movie.type === 'movie' || movie.type === 'episode')
-    ? { movie, source, server: receiverServer, disabled } : undefined;
+    ? { movie, controller: source.devices, server: receiverServer, disabled } : undefined;
   const panels = phase === 'playing' && player && !inHeadset && <PlayerPanels stage={stage} wake={wake}
     exitImmersive={immersive && !sharedScreen ? full : undefined}
     exitPlayback={sharedScreen && !group && !windowSurface && !immersive ? undefined : stopFromControls}

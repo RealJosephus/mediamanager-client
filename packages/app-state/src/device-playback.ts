@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { createLibraryHub, DeviceTransport, LibraryMovie, PlaybackDevice } from './library.ts';
+import type { VideoPlaylist } from './home.ts';
 import type { Preselection } from './video.ts';
 
 export type PlaybackController = Pick<ReturnType<typeof createLibraryHub>,
   'playbackDevices' | 'playOnDevice' | 'enqueueOnDevice' | 'controlDevice'>;
-type Request = DeviceTransport | number | 'next' | 'last';
+type DeviceSelection = Pick<LibraryMovie, 'id' | 'versionId' | 'slotId'> & {
+  preparePlaylist?(current: () => boolean): Promise<VideoPlaylist | undefined>;
+};
+export type DeviceMedia = DeviceSelection & Pick<LibraryMovie, 'title'>;
+type Request = DeviceTransport | number | 'next' | 'last' | 'playlist';
 type Playing = NonNullable<PlaybackDevice['playing']>;
 const nextRepeat = { none: 'all', all: 'one', one: 'none' } as const;
 
@@ -27,11 +32,19 @@ export function deviceQueue(current: Playing) {
   };
 }
 
-export async function sendPlaybackRequest(client: PlaybackController, movie: Pick<LibraryMovie, 'id' | 'versionId' | 'slotId'>, tracks: Preselection,
-  device: PlaybackDevice, command: Request) {
+export async function sendPlaybackRequest(client: PlaybackController, movie: DeviceSelection, tracks: Preselection,
+  device: PlaybackDevice, command: Request, active: () => boolean = () => true) {
   const slotId = movie.slotId;
   if (!slotId || device.slotId !== slotId) throw Error('forbidden');
   const target = { slotId, id: device.id };
+  if (command === 'playlist') {
+    const playlist = await movie.preparePlaylist?.(active);
+    if (!active()) return;
+    if (!playlist) throw Error('configuration-changed');
+    await client.playOnDevice(target, { id: movie.id, versionId: movie.versionId, slotId }, 0, tracks, playlist);
+    return;
+  }
+  if (movie.preparePlaylist && typeof command !== 'object') throw Error('configuration-changed');
   if (typeof command === 'number') {
     await client.playOnDevice(target, { id: movie.id, versionId: movie.versionId, slotId }, command, tracks);
     return;
@@ -48,14 +61,14 @@ export async function sendPlaybackRequest(client: PlaybackController, movie: Pic
 
 /** Poll only while the panel is visible. A send supersedes any older read,
  * and its receipt never substitutes for the receiver's reported state. */
-export function usePlaybackDevices(client: PlaybackController, movie: LibraryMovie, tracks: Preselection,
+export function usePlaybackDevices(client: PlaybackController, movie: DeviceMedia, tracks: Preselection,
   visible: boolean, beforeUpdate?: () => void) {
   const t = useMessages(), slot = movie.slotId;
   const [devices, update] = useState<PlaybackDevice[]>();
   const [refreshing, setRefreshing] = useState(true);
   const [busy, setBusy] = useState(false);
   const [failed, fail] = useState(false);
-  const [notice, setNotice] = useState<{ sent: string } | 'error'>();
+  const [notice, setNotice] = useState<{ sent: string } | 'error' | 'changed'>();
   const generation = useRef(0);
   const sending = useRef(false);
   const readNow = useRef<((manual: boolean) => void) | null>(null);
@@ -63,7 +76,7 @@ export function usePlaybackDevices(client: PlaybackController, movie: LibraryMov
   prepare.current = beforeUpdate;
 
   useEffect(() => {
-    if (!notice || notice === 'error') return;
+    if (!notice || typeof notice === 'string') return;
     const timer = setTimeout(() => setNotice(undefined), 3500);
     return () => clearTimeout(timer);
   }, [notice]);
@@ -124,10 +137,11 @@ export function usePlaybackDevices(client: PlaybackController, movie: LibraryMov
     setBusy(true);
     setNotice(undefined);
     try {
-      await sendPlaybackRequest(client, movie, tracks, device, command);
+      await sendPlaybackRequest(client, movie, tracks, device, command, () => request === generation.current);
       if (request === generation.current) setNotice({ sent: device.name });
-    } catch {
-      if (request === generation.current) setNotice('error');
+    } catch (reason) {
+      if (request === generation.current) setNotice(command === 'playlist' && reason instanceof Error &&
+        reason.message === 'configuration-changed' ? 'changed' : 'error');
     } finally {
       if (request === generation.current) {
         sending.current = false;
@@ -136,8 +150,9 @@ export function usePlaybackDevices(client: PlaybackController, movie: LibraryMov
       }
     }
   }
-  const error = !refreshing && (failed || notice === 'error');
+  const error = !refreshing && (failed || typeof notice === 'string');
   const status = refreshing ? t('library:searchingDevices') : failed ? t('library:deviceRefresh') :
+    notice === 'changed' ? t('catalog:listChanged') :
     notice === 'error' ? t('library:castError') : notice && t('library:requestSent', { name: notice.sent });
   return { devices, refreshing, busy, pending, failed, error, status, send, refresh: () => readNow.current?.(true) };
 }
