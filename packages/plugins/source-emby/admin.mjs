@@ -126,6 +126,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   }
   const validateDirectory = directoryValidator(request, 'ValidateWriteable');
   const paths = serverPaths(request, true);
+  let legacyVideo = true;
   // Counts report zero for ItemCount even in a populated library and ignore IsFavorite.
   const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: 'options', activityMode: 'user', orderField: 'Shuffle',
     storageInfo: false, categoryCountsOnly: true, inlineNetwork, labels: adminLabels, minimumPadding: -900,
@@ -151,8 +152,16 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         return options;
       },
     },
-    encodingPages: (settings, translate) => Object.hasOwn(settings, 'HardwareAccelerationMode')
-      ? [{ value: videoOptions, label: translate('Video transcoding') }] : undefined,
+    encodingPages: (settings, translate) => {
+      // 4.11 keeps the named encoding document but replaces the legacy
+      // hardware endpoints with pages advertised by the server.
+      const editors = options(Array.from(pages.values()).filter(page => page.kind === 'plugin' && page.parent === page.id &&
+        /(?:^|:)(?:transcoding|videoprocessing|encoding|hardwareacceleration|subtitleprocessing|tonemapping)/i.test(page.id)));
+      if (legacyVideo && Object.hasOwn(settings, 'HardwareAccelerationMode')) {
+        editors.unshift({ value: videoOptions, label: translate('Video transcoding') });
+      }
+      return editors;
+    },
     encodingFields: [
       { id: 'TranscodingTempPath', label: 'Transcoding temp path', kind: 'directory-picker' },
       { id: 'EnableThrottling', label: 'Enable throttling', kind: 'switch' },
@@ -204,6 +213,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     const tone = /** @type {Page} */ ({ key: 'tone-mapping', kind: 'tone', label: tr('Tone mapping') });
     const available = /** @type {Map<string, Page>} */ (new Map());
     const messages = /** @type {string[]} */ ([]);
+    let codecEndpoint = true;
     for (const kind of /** @type {const} */ (['plugin', 'codec'])) {
       try {
         const list = await advertised(kind);
@@ -211,6 +221,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         if (!list.size) messages.push(kind === 'plugin' ? tr('No declarative plugin pages advertised.') : tr('No configurable video codecs advertised.'));
       } catch (e) {
         if (!unavailable(e)) throw e;
+        if (kind === 'codec' && (status(e) === 404 || status(e) === 405 || status(e) === 501)) codecEndpoint = false;
         messages.push(kind === 'plugin' ? tr('Plugin page discovery is unavailable.') : tr('Codec discovery is unavailable.'));
       }
     }
@@ -223,6 +234,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       messages.push(tr('Tone mapping is unavailable on this server at present.'));
     }
     pages.clear();
+    legacyVideo = codecEndpoint || available.has(tone.key);
     for (const [key, page] of available) pages.set(key, page);
     return notice(tr('Server settings'), messages.join(' ') || tr('Choose a settings page.'),
       [...options(available.values()), ...sharedPages()]);
@@ -355,6 +367,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         return publish(view.state, undefined, false, undefined, view);
       }
       if (page === videoOptions) {
+        if (!legacyVideo) throw Error('forbidden');
         try {
           const view = await readVideo();
           return publish(view.state, undefined, false, view);

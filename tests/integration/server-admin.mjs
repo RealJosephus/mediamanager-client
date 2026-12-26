@@ -663,7 +663,7 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
 export async function verifyEmbyEncoding(owner, read, restore, folder, backend) {
   const before = await read();
   const view = await owner.loadAdminState('encoding');
-  assert.ok(view.pages.some(page => page.value === 'encoding-video'));
+  assert.equal(view.pages.some(page => page.value === 'encoding-video'), backend !== 'generic');
   assert.ok(validateUiSchema(view.schema).valid);
   assert.deepEqual(Object.keys(view.baselineSnapshot), ['revision']);
   const fields = view.schema.sections.flatMap(section => section.fields);
@@ -689,6 +689,13 @@ export async function verifyEmbyEncoding(owner, read, restore, folder, backend) 
     const cleared = await read();
     assert.equal(cleared.EnableThrottling, before.EnableThrottling);
     assert.equal(cleared.TranscodingTempPath ?? '', '');
+    if (backend === 'generic') {
+      assert.ok(view.pages.length > 0 && view.pages.every(page => page.value.startsWith('ui:')));
+      await assert.rejects(owner.loadAdminState('encoding-video'), /forbidden/);
+      assert.deepEqual(cleared.CodecConfigurations, before.CodecConfigurations);
+      assert.equal(cleared.HardwareAccelerationMode, before.HardwareAccelerationMode);
+      return;
+    }
     const video = await owner.loadAdminState('encoding-video');
     assert.ok(validateUiSchema(video.schema).valid);
     assert.deepEqual(Object.keys(video.baselineSnapshot), ['revision']);

@@ -50,8 +50,9 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
   const index = await owner.loadAdminState();
   assert.ok(validateUiSchema(index.schema).valid);
   assert.ok(index.pages.some(page => page.value === 'encoding'));
+  const legacyVideo = index.pages.some(page => page.value === 'tone-mapping');
   await verifyEmbyEncoding(owner, async () => (await admin('System/Configuration/encoding')).json(),
-    original => admin('System/Configuration/encoding', 'POST', original), '/transcode-check/temporary', 'emby');
+    original => admin('System/Configuration/encoding', 'POST', original), '/transcode-check/temporary', legacyVideo ? 'emby' : 'generic');
   const rawPages = await (await admin('web/ConfigurationPages?' + new URLSearchParams({
     PageType: 'PluginConfiguration', UserId: owner.userId, EnableInUserMenu: 'false',
   }))).json();
@@ -66,9 +67,13 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
     assert.deepEqual(Object.keys(state.baselineSnapshot), ['revision']);
     return state;
   };
-  if (!index.pages.some(p => p.value === 'tone-mapping')) {
+  if (!legacyVideo) {
     const page = pluginPages.find(p => p.Name === 'SubtitleProcessing');
     assert.ok(page, 'Expected the built-in subtitle editor on this release');
+    const encoding = await owner.loadAdminState('encoding');
+    assert.ok(encoding.pages.some(option => option.value === pluginKey(page)));
+    assert.ok(encoding.pages.every(option => index.pages.some(entry => entry.value === option.value)));
+    t.diagnostic('Encoder pages ' + JSON.stringify(encoding.pages.map(option => option.value.split(':').at(-1))));
     const state = await form(pluginKey(page));
     const pageId = new URLSearchParams(page.Href.split('?')[1]).get('PageId');
     const path = 'UI/View?' + new URLSearchParams({ PageId: pageId, ClientLocale: 'en-US' });

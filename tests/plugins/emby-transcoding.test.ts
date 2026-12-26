@@ -53,6 +53,22 @@ function fixture() {
   return { page, control };
 }
 
+test('Emby encoding navigation follows advertised GenericUI pages after the codec API is retired', async () => {
+  const owner = 'a'.repeat(32);
+  const page = embyAdmin(async path => {
+    if (path === 'Users/user') return Response.json({ Id: 'user', ServerId: 'server', Policy: { IsAdministrator: true } });
+    if (path.startsWith('web/ConfigurationPages?')) return Response.json(['SubtitleProcessing', 'Transcoding', 'Other'].map(name =>
+      ({ PluginId: owner, Name: name, Href: 'genericui?PageId=abc%3A' + name })));
+    if (path === 'Encoding/FullToneMapOptions' || path === 'Encoding/CodecInformation/Video') throw Object.assign(Error('retired'), { status: 404 });
+    if (path === 'System/Configuration/encoding') return Response.json({ HardwareAccelerationMode: 1, EnableThrottling: true, DownMixAudioBoost: 2 });
+    throw Error('Unexpected request ' + path);
+  }, 'user', 'server', 'en-US', 'https://server.example/emby/');
+  await page.loadAdminState();
+  const view = await page.loadAdminState('encoding');
+  assert.deepEqual(view.pages?.map(option => option.value), ['ui:' + owner + ':abc:SubtitleProcessing', 'ui:' + owner + ':abc:Transcoding']);
+  await assert.rejects(page.loadAdminState('encoding-video'), /forbidden/);
+});
+
 test('Emby waits for encoder initialization without granting access on a failed license check', async () => {
   const { control, page } = fixture();
   control.initializing = 1;
