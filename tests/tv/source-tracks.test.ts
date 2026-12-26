@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { receiverTrackOptions, sourceTracks, switchReceiverTrack } from '../../apps/tv/source-tracks.ts';
 import { nativeCompanionAudio, nativeLibraryAudio } from '../../apps/tauri/playback/library-audio.ts';
-import { audioFileIndex, companionSubtitleBase, decoderAudioRows, sameDecoderFiles, validDecoderTracks } from '../../packages/host-core/src/decoder-tracks.ts';
+import { audioFileIndex, companionSubtitleBase, decoderAudioRows, mapSourceTracks, sameDecoderFiles, validDecoderTracks } from '../../packages/host-core/src/decoder-tracks.ts';
 import type { SourcePreparedStream } from '../../packages/plugin-sdk/src/index.ts';
 import { subtitleSource, type PlaybackTrack } from '../../apps/tauri/playback/tracks.ts';
 
@@ -13,6 +13,33 @@ const edition = {
   playMethod: 'DirectPlay' as const, audioIndices: [1, 2], subtitleIndices: [3, 5, 6],
   externalSubtitles: [{ index: 5, url: 'https://example.test/5.srt', format: 'srt' as const, isDefault: false, isForced: false }],
 };
+
+test('only consistent ordinals can fill missing decoder indices, including sparse and reordered editions', () => {
+  const resolve = (rows: [number, number?][], indices?: number[]) => [...mapSourceTracks(
+    rows.map(([id, index]) => ({ id, index })), indices, track => track.index)];
+  assert.deepEqual(resolve([[0], [1]], [3, 5]), [[3, 0], [5, 1]]);
+  assert.deepEqual(resolve([[3, 7], [4], [6, 12]], [7, 9, 12]), [[7, 3], [9, 4], [12, 6]]);
+  assert.deepEqual(resolve([[3, 7], [4], [6, 12]], [9, 7, 12]), [[7, 3], [12, 6]]);
+  assert.deepEqual(resolve([[3, 12], [4, 7]], [7, 12]), [[12, 3], [7, 4]]);
+  assert.deepEqual(resolve([[3, 1], [4]], [2, 9]), []);
+  assert.deepEqual(resolve([[4], [5, 9]], [3, 7, 9]), [[9, 5]]);
+  assert.deepEqual(resolve([[1, 1], [1, 8], [2, 9]], [1, 8, 9]), [[9, 2]]);
+  assert.deepEqual(resolve([[1, 8], [2, 8], [3, 9]], [1, 8, 9]), [[9, 3]]);
+  assert.deepEqual(resolve([[1, 8], [2, 9]], [8, 8]), []);
+  assert.deepEqual(resolve([[1], [2, -1], [3, 2.5], [4, 8]]), [[8, 4]]);
+});
+
+test('direct-play HLS indices belong to segments, while conflicting file indices prevent remote selection', () => {
+  const list = { revision: 1, tracks: [track('audio', 8, true, 2), track('audio', 9, false, 0),
+    track('subtitle', 2, false, 6), track('subtitle', 7, true, 5)] };
+  const attached = new Map<number, number>();
+  const hls = sourceTracks(list, { ...edition, isHls: true }, attached);
+  assert.equal(hls.audio.selected, 1);
+  assert.equal(hls.subtitle.selected, 6);
+  assert.deepEqual(receiverTrackOptions(list, edition, attached), { audio: [], subtitle: [] });
+  assert.equal(sourceTracks(list, edition, attached).audio.selected, 2);
+  assert.equal(sourceTracks(list, edition, attached).subtitle.selected, undefined);
+});
 
 test('TV receiver maps source choices to the live decoder, reads back attachments and rejects a replaced load', async () => {
   const external = new Map<number, number>();
@@ -104,6 +131,38 @@ const audioFiles = [
   { title: 'Spanish', format: 'mka', url: 'https://media.test/video.es.mka' },
   { title: 'Commentary', format: 'flac', url: 'https://media.test/video.flac' },
 ] as const;
+
+test('indexed native audio rebinds by stream, shares pending files and drops obsolete decoder IDs', async () => {
+  const files = [{ ...audioFiles[0], tracks: [{ index: 10 }, { index: 11 }] },
+    { ...audioFiles[1], tracks: [{ index: 12 }] }];
+  const list = { revision: 3, tracks: [track('audio', 4, true, 7), track('audio', 3, false, 2)] };
+  const tracks = [2, 7, 10, 11, 12].map(index => ({ index }));
+  const calls: string[] = [];
+  const pending = Promise.withResolvers<string>();
+  const audio = nativeLibraryAudio(files, [2, 7], tracks, async ({ revision, url }) => {
+    calls.push(url);
+    if (revision === 4) return pending.promise;
+    return url === files[0]!.url ? '[8,9]' : '[9]';
+  });
+  assert.equal(await audio.resolve(7, list), 4);
+  assert.equal(audio.selected(list), 7);
+  const reduced = { ...list, tracks: list.tracks.slice(1) };
+  assert.deepEqual(audio.rows(reduced).map(track => track.index), [2, 10, 11, 12]);
+  await assert.rejects(audio.resolve(7, reduced), /unavailable/);
+  assert.deepEqual(await Promise.all([audio.resolve(11, list), audio.resolve(10, list)]), [9, 8]);
+  assert.deepEqual(calls, [files[0]!.url]);
+  const attached = { ...list, tracks: [...list.tracks.map(row => ({ ...row, selected: false })),
+    track('audio', 8, false), track('audio', 9, true)] };
+  assert.equal(audio.selected(attached), 11);
+  await assert.rejects(audio.resolve(12, attached), /list changed/);
+  const reused = { ...list, tracks: [track('audio', 9, true, 2)] };
+  assert.equal(audio.selected(reused), 2);
+  await assert.rejects(audio.resolve(11, reused), /list changed/);
+  const changing = audio.resolve(10, { ...list, revision: 4 });
+  audio.rows({ ...list, revision: 5 });
+  pending.resolve('[13,14]');
+  await assert.rejects(changing, /list changed/);
+});
 const raw: SourcePreparedStream = {
   id: 'one', url: 'https://media.test/video.mkv', hasAudio: false, playMethod: 'DirectPlay',
   decoderTracks: { audioFiles }, audioIndices: [], audioTracks: [], subtitleIndices: [companionSubtitleBase],

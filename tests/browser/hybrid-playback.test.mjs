@@ -220,6 +220,44 @@ test('keeps native video aligned to independently decoded audio across pause, se
     assert.equal(properties.get('kIsPlatformVideoDecoder'), 'true');
   }
   assert.ok(decoders.some(([path, status]) => path.includes(`/${codec}-`) && status === 200));
+  if (!physical && codec === 'flac') await t.test('binds reordered embedded streams by index and a separate soundtrack by file order', async () => {
+    const mixed = join(dir, 'mixed.mkv');
+    ffmpeg(['-i', videoPath, '-i', audioPath, '-f', 'lavfi', '-i', 'sine=frequency=375:sample_rate=48000:duration=12',
+      '-map', '0:v', '-map', '1:a', '-map', '2:a', '-c:v', 'copy', '-c:a', 'flac', '-t', '12', mixed]);
+    const selections = await page.evaluate(async ({ video, mixed, audio }) => {
+      const { openHybridPlayback } = await import('/modules/hybrid-playback.ts');
+      const file = (encoded, name) => new File([Uint8Array.from(atob(encoded), c => c.charCodeAt(0))], name);
+      const main = { directoryKey: 'fixture', pathKey: 'video', input: file(mixed, 'mixed.mkv') };
+      const sidecar = { directoryKey: 'fixture', pathKey: 'audio', input: file(audio, 'commentary.mka') };
+      const players = [];
+      const session = await openHybridPlayback({
+        container: document.querySelector('#player'), video: file(video, 'video.mp4'), audio: main,
+        libraryAudio: [
+          { file: main, ext: 'mkv', containerIndices: true, tracks: [{ index: 2 }, { index: 1 }] },
+          { file: sidecar, ext: 'mka', tracks: [{ index: 9 }] },
+        ],
+        createPlayer(options) {
+          const player = new AVPlayer({ ...options, wasmBaseUrl: location.origin });
+          players.push(player);
+          return player;
+        },
+      });
+      const selected = player => player.getStreams().find(stream =>
+        stream.mediaType === 'Audio' && stream.id === player.getSelectedAudioStreamId())?.index;
+      try {
+        await session.play(2);
+        const results = [selected(players[1])];
+        await session.selectAudio(1);
+        results.push(selected(players[1]));
+        await session.selectAudio(9);
+        results.push(selected(players[2]));
+        await session.selectAudio(2);
+        results.push(selected(players[1]));
+        return results;
+      } finally { await session.destroy(); }
+    }, { video: video.toString('base64'), mixed: (await readFile(mixed)).toString('base64'), audio: audio.toString('base64') });
+    assert.deepEqual(selections, [2, 1, 0, 2]);
+  });
   await t.test('a stalled video open never starts the independent soundtrack and can be cancelled', async () => {
     const result = await page.evaluate(async () => {
       const { openHybridPlayback } = await import('/modules/hybrid-playback.ts');

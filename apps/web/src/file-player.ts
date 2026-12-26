@@ -118,7 +118,7 @@ export interface FilePlayback {
   originalTracks?: readonly AudioTrack[];
   loadSubtitleFonts?(signal: AbortSignal): Promise<Uint8Array[]>;
   captions?: {
-    tracks: { id: number; index?: number; label: string; language?: string; styled?: boolean; bitmap?: boolean; forced?: boolean }[];
+    tracks: { id: number; index?: number; external?: boolean; label: string; language?: string; styled?: boolean; bitmap?: boolean; forced?: boolean }[];
     selected(): number;
     select(id: number): Promise<void>;
     delay(milliseconds: number): void | Promise<void>;
@@ -334,7 +334,8 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
     movie = { ...movie, extension: 'm3u8', contentType: 'application/vnd.apple.mpegurl', isHls: true, matroskaWindows: undefined };
   }
   const split = movie.separateVideo?.find(entry => entry.qualityId === movie.selectedQualityId);
-  if (movie.separateVideo && (!split || !movie.audioTracks?.length || movie.protectedContent)) throw Error('unsupported');
+  const splitAudio = split && movie.audioIndices.map(index => movie.audioTracks?.find(track => track.index === index) ?? { index });
+  if (movie.separateVideo && (!split || !splitAudio?.length || movie.protectedContent)) throw Error('unsupported');
   const ordinal = movie.audioIndex === undefined ? -1 : movie.audioIndices.indexOf(movie.audioIndex);
   const preferredAudio = !movie.isHls && ordinal >= 0 && movie.audioIndices.length > 1
     ? { ordinal, count: movie.audioIndices.length, decoderAvailable: !!movie.extension && browserDecoderAvailable() } : undefined;
@@ -368,9 +369,9 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
         ? { url: movie.fallbackUrl, selected() {
             streamStripStats = { deliveryMode: 'server', fallbackReason: 'Preferred stream route unavailable during a range read' };
           } } : undefined,
-      libraryAudio: split ? [{ file: { directoryKey: '.', pathKey: 'audio', input }, ext: movie.extension,
-        tracks: movie.audioTracks! }] : files?.length ? [
-        ...(movie.audioIndices.length ? [{ file: { directoryKey: '.', pathKey: 'video', input }, ext: movie.extension,
+      libraryAudio: splitAudio ? [{ file: { directoryKey: '.', pathKey: 'audio', input }, ext: movie.extension,
+        tracks: splitAudio }] : files?.length ? [
+        ...(movie.audioIndices.length ? [{ file: { directoryKey: '.', pathKey: 'video', input }, ext: movie.extension, containerIndices: true,
           tracks: movie.audioIndices.map(index => movie.audioTracks?.find(track => track.index === index) ?? { index }) }] : []),
         ...files.map(({ format, tracks, url }) => ({ file: { directoryKey: '.', pathKey: String(tracks[0]!.index), input: url },
           ext: format, tracks })),

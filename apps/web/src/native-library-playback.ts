@@ -5,6 +5,7 @@ import { mediaFailureCode, serverStreamFallback } from '@mediamanager/app-state/
 import { invoke } from '@tauri-apps/api/core';
 import { nativeRenditions, separateVideoRenditions } from '@mediamanager/app-state/renditions';
 import { nativeMovieStage, runNative } from './native-stage';
+import { mapSourceTracks } from '@mediamanager/host-core/decoder-tracks';
 import { nativeFilterTarget, type FilterTarget } from '@mediamanager/host-core/playback-filters';
 import type { PlaybackFilterKind } from '@mediamanager/plugin-sdk';
 import { shaderHardwareTier, supportsShaderTier, type ShaderTier } from '@mediamanager/host-core/video-shaders';
@@ -293,11 +294,11 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       if (firstVideo && !site) {
         await invoke('select_library_video', { revision: tracks.revision, url: firstVideo.url });
       }
-      if (!libraryAudio && movie.playMethod === 'DirectPlay' && movie.audioIndex !== undefined) {
+      if (!libraryAudio && movie.playMethod === 'DirectPlay' && !movie.separateVideo && movie.audioIndex !== undefined) {
         const audio = tracks.tracks.filter(track => track.kind === 'audio');
-        const track = audio.find(track => track.sourceIndex === movie.audioIndex)
-          ?? (audio.length === movie.audioIndices.length ? audio[movie.audioIndices.indexOf(movie.audioIndex)] : undefined);
-        if (track && !track.selected) await setTrack('audio', track.id);
+        const id = mapSourceTracks(audio, movie.decoderTracks ? undefined : movie.audioIndices,
+          track => movie.isHls ? undefined : track.sourceIndex).get(movie.audioIndex);
+        if (id !== undefined && id !== selected('audio')) await setTrack('audio', id);
       }
       signal.throwIfAborted();
       if (movie.musicGainDb && !movie.protectedContent) {
@@ -405,7 +406,8 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
         if (!embedded.length && !external.length) return undefined;
         return {
           tracks: [...embedded.map((track, ordinal) => ({ id: track.id, index: track.sourceIndex, label: mediaTrackLabel(track, ordinal + 1) })),
-            ...external.map((track, ordinal) => ({ id: -2 - ordinal, index: track.index, label: mediaTrackLabel(track, embedded.length + ordinal + 1) }))],
+            ...external.map((track, ordinal) => ({ id: -2 - ordinal, index: track.index, external: true,
+              label: mediaTrackLabel(track, embedded.length + ordinal + 1) }))],
           selected() {
             const id = selected('subtitle');
             const index = externalByNativeId.get(id);

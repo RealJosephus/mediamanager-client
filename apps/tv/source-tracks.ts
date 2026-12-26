@@ -1,24 +1,24 @@
 import type { SourceExternalSubtitle, SourcePreparedStream, SourceTrackCommand } from '@mediamanager/plugin-sdk';
 import type { ReceiverTracks } from '@mediamanager/app-state/playback-receiver';
 import type { PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
+import { mapSourceTracks } from '../../packages/host-core/src/decoder-tracks.ts';
 
 /** Source indices survive a stream change. Decoder IDs belong only to the current load. */
 export function sourceTracks(list: PlaybackTracks,
-  stream: Pick<SourcePreparedStream, 'audioIndices' | 'subtitleIndices' | 'externalSubtitles' | 'playMethod' | 'decoderTracks'>,
+  stream: Pick<SourcePreparedStream, 'audioIndices' | 'subtitleIndices' | 'externalSubtitles' | 'playMethod' | 'decoderTracks'>
+    & Partial<Pick<SourcePreparedStream, 'isHls'>>,
   external: ReadonlyMap<number, number>) {
   const attached = new Set(external.values());
   const sidecars = new Set(stream.externalSubtitles.map(entry => entry.index));
   function map(kind: TrackKind, indices: readonly number[]) {
     const available = list.tracks.filter(track => track.kind === kind && (kind === 'audio' || !attached.has(track.id)
       && (!stream.decoderTracks || track.sourceIndex !== undefined)));
-    const byIndex = new Map<number, number>();
-    for (const [ordinal, track] of available.entries()) {
-      // HLS demuxer indices refer to its own segments, not to the edition.
-      const index = stream.playMethod === 'DirectPlay' && track.sourceIndex !== undefined && (stream.decoderTracks || indices.includes(track.sourceIndex))
-        ? track.sourceIndex : available.length === indices.length ? indices[ordinal] : undefined;
-      if (index !== undefined) byIndex.set(index, track.id);
+    // Segment indices belong to the outgoing stream.
+    const byIndex = mapSourceTracks(available, stream.decoderTracks ? undefined : indices,
+      track => stream.playMethod === 'DirectPlay' && !stream.isHls ? track.sourceIndex : undefined);
+    if (kind === 'subtitle') for (const [index, id] of external) {
+      if (sidecars.has(index) && list.tracks.some(track => track.kind === kind && track.id === id)) byIndex.set(index, id);
     }
-    if (kind === 'subtitle') for (const [index, id] of external) byIndex.set(index, id);
     const current = list.tracks.find(track => track.kind === kind && track.selected);
     const selected = current ? [...byIndex].find(([, id]) => id === current.id)?.[0] : kind === 'subtitle' ? -1 : undefined;
     return { selected, id: (index: number) => index === -1 && kind === 'subtitle' ? 0 : byIndex.get(index) };

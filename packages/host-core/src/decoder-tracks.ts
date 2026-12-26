@@ -6,6 +6,32 @@ const embeddedLimit = 0x1000000, stride = 0x10000;
 export const companionSubtitleBase = 0x40000000;
 const fileLimit = (companionSubtitleBase - embeddedLimit) / stride;
 
+/** Bind edition indices to a single decoder load. An ordered list without
+ * container indices is usable only when the entire order is consistent.
+ * With no edition list the decoder itself supplies the stable indices. */
+export function mapSourceTracks<T extends { id: number }>(tracks: readonly T[], indices: readonly number[] | undefined,
+  indexOf: (track: T) => number | undefined): Map<number, number> {
+  const known = tracks.map(track => indexOf(track));
+  const ordered = indices?.length === tracks.length && known.every((index, i) => index === undefined || index === indices[i]);
+  function counts(values: readonly number[]) {
+    const result = new Map<number, number>();
+    for (const value of values) result.set(value, (result.get(value) ?? 0) + 1);
+    return result;
+  }
+  const source = indices && counts(indices);
+  const decoder = counts(tracks.map(track => track.id));
+  const resolved = known.map((index, i) => index === undefined && ordered ? indices?.[i] : index);
+  const matches = counts(resolved.filter((index): index is number => index !== undefined));
+  const mapping = new Map<number, number>();
+  for (const [ordinal, { id }] of tracks.entries()) {
+    const index = resolved[ordinal];
+    if (index === undefined || !Number.isSafeInteger(index) || index < 0 || !Number.isSafeInteger(id)
+      || source && source.get(index) !== 1 || decoder.get(id) !== 1 || matches.get(index) !== 1) continue;
+    mapping.set(index, id);
+  }
+  return mapping;
+}
+
 export function validDecoderTracks(stream: SourcePreparedStream) {
   if (stream.decoderTracks === undefined) return !stream.externalSubtitles?.some(item => item.format === 'idx' || item.vobSub !== undefined);
   if (stream.playMethod !== 'DirectPlay' || stream.isHls || stream.isLive || stream.protectedContent || stream.matroskaWindows

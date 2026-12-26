@@ -473,7 +473,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
                   if (network.bindTransport) receiverTracks.current = receiverTrackOptions(list, network.stream, externalIds.current, audioControls);
                   if (nativeAudio && desiredAudio.current !== undefined) {
                     await handle.selectPlaybackTrack(list.revision, false, await nativeAudio.resolve(desiredAudio.current, list));
-                  } else if (first && network.stream.playMethod === 'DirectPlay' && initial?.audio !== undefined && mapped.audio.selected !== initial.audio) {
+                  } else if (first && network.stream.playMethod === 'DirectPlay' && !network.stream.separateVideo
+                    && initial?.audio !== undefined && mapped.audio.selected !== initial.audio) {
                     const id = mapped.audio.id(initial.audio);
                     if (id !== undefined) await handle.selectPlaybackTrack(list.revision, false, id);
                   }
@@ -503,7 +504,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
                 const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
                 if (list.revision !== observed.trackRevision) throw new Error(t('player:stateUnavailable'));
                 const mapped = sourceTracks(list, network.stream, externalIds.current);
-                return { audio: nativeAudio ? nativeAudio.selected(list) : network.stream.playMethod === 'DirectPlay' ? mapped.audio.selected : network.stream.audioIndex,
+                return { audio: nativeAudio ? nativeAudio.selected(list) : network.stream.playMethod === 'DirectPlay' && !network.stream.separateVideo
+                  ? mapped.audio.selected : network.stream.audioIndex,
                   subtitle: rewindRef.current ? rewindRef.current.persistent(mapped.subtitle.selected) : mapped.subtitle.selected };
               };
               if (snapshot) snapshot.current = { state: observed, tracks: readTracks, delays, levels: levelState.current?.controller, qualityId: split?.controls?.selected() };

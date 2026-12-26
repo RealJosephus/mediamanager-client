@@ -1,4 +1,5 @@
 import { message as localText } from '@mediamanager/i18n';
+import { mapSourceTracks } from '@mediamanager/host-core/decoder-tracks';
 import { PlayerPanels } from './player-panels';
 import { rewindSubtitles, useRewindTrack, type RewindSubtitles } from '@mediamanager/app-state/rewind-subtitles';
 import type { PlaybackLevels } from '@mediamanager/app-state/playback-levels';
@@ -348,25 +349,19 @@ function alignInlinePlayer(frame: HTMLElement, present?: LibraryPlaybackBackend[
   };
 }
 
-function audioIndices(stream: LibraryStream) {
-  return stream.externalAudio?.length ? stream.audioTracks.map(track => track.index) : stream.audioIndices;
-}
-
-function audioIndex(list: readonly { index?: number }[], indices: readonly number[], ordinal: number) {
-  const track = list[ordinal];
-  if (!track) return;
-  // The decoder knows container indices. Browser track lists expose only their presentation order.
-  if (track.index !== undefined) return indices.includes(track.index) ? track.index : undefined;
-  return indices.length === list.length ? indices[ordinal] : undefined;
+function audioIds(audio: NonNullable<LibraryPlayer['audio']>, stream: LibraryStream) {
+  const indices = stream.externalAudio?.length ? stream.audioTracks.map(track => track.index) : stream.audioIndices;
+  return mapSourceTracks(audio.tracks, stream.decoderTracks ? undefined : indices,
+    track => stream.isHls ? undefined : track.index);
 }
 
 function captionIds(menu: NonNullable<LibraryPlayer['captions']>, stream: LibraryStream) {
-  const byIndex = new Map<number, number>();
-  const embedded = stream.subtitleIndices.filter(index => !stream.externalSubtitles.some(entry => entry.index === index));
-  const embeddedTracks = menu.tracks.filter(track => !stream.externalSubtitles.some(entry => entry.index === track.index));
+  const sidecars = new Set(stream.externalSubtitles.map(entry => entry.index));
+  const embedded = stream.subtitleIndices.filter(index => !sidecars.has(index));
+  const byIndex = mapSourceTracks(menu.tracks.filter(track => !track.external), stream.decoderTracks ? undefined : embedded,
+    track => stream.playMethod === 'DirectPlay' && !stream.isHls ? track.index : undefined);
   for (const track of menu.tracks) {
-    const index = track.index ?? (embeddedTracks.length === embedded.length ? embedded[embeddedTracks.indexOf(track)] : undefined);
-    if (index !== undefined && (stream.decoderTracks || stream.subtitleIndices.includes(index))) byIndex.set(index, track.id);
+    if (track.external && track.index !== undefined && sidecars.has(track.index)) byIndex.set(track.index, track.id);
   }
   return byIndex;
 }
@@ -384,26 +379,23 @@ function trackSelection(player: LibraryPlayer, stream: LibraryStream, rewind?: R
   const audio = player.audio;
   const selected = audio?.selected();
   return {
-    audio: stream.playMethod !== 'DirectPlay' || player.switchAudioRequiresNewSession
+    audio: stream.playMethod !== 'DirectPlay' || stream.separateVideo || player.switchAudioRequiresNewSession
       ? stream.audioIndex
-      : stream.decoderTracks ? audio?.tracks.find(track => track.id === selected)?.index
-      : (audio ? audioIndex(audio.tracks, audioIndices(stream), audio.tracks.findIndex(track => track.id === selected))
-        : stream.audioIndices.length === 1 ? stream.audioIndices[0] : undefined),
+      : stream.decoderTracks && selected === -1 ? -1
+      : audio ? [...audioIds(audio, stream)].find(([, id]) => id === selected)?.[0]
+      : stream.audioIndices.length === 1 ? stream.audioIndices[0] : undefined,
     subtitle: rewind ? rewind.persistent(subtitle) : subtitle,
   };
 }
 
 async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, tracks: ReturnType<typeof trackSelection>,
   delays: { audio: number; subtitle: number }, signal: AbortSignal) {
-  async function restore(menu: LibraryPlayer['audio'] | LibraryPlayer['captions'], index: number | undefined, indices: readonly number[]) {
-    if (!menu || index === undefined || signal.aborted) return;
-    const match = menu.tracks.find(track => track.index === index)
-      ?? (indices.length === menu.tracks.length ? menu.tracks[indices.indexOf(index)] : undefined);
-    const id = index === -1 ? -1 : match?.id;
-    if (id !== undefined && menu.selected() !== id) await menu.select(id);
+  const audio = player.audio;
+  if (!signal.aborted && stream.playMethod === 'DirectPlay' && !stream.separateVideo && !player.switchAudioRequiresNewSession
+    && audio && tracks.audio !== undefined) {
+    const id = tracks.audio === -1 ? -1 : audioIds(audio, stream).get(tracks.audio);
+    if (id !== undefined && audio.selected() !== id) await audio.select(id);
   }
-  if (stream.playMethod === 'DirectPlay' && !player.switchAudioRequiresNewSession)
-    await restore(player.audio, tracks.audio, audioIndices(stream));
   const captions = captionMenu(player, stream);
   if (!signal.aborted && captions && tracks.subtitle !== undefined && captions.selected !== tracks.subtitle) {
     const id = tracks.subtitle === -1 ? -1 : captions.byIndex.get(tracks.subtitle);
@@ -951,11 +943,10 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     matchingVersion ? editionFor(movie) : undefined), [stream, movie, matchingVersion, t]);
   const audioLabels = new Map<number, TrackLabel>();
   if (stream && audio && sourceLabels?.size) {
-    const indices = audioIndices(stream);
-    for (const [ordinal, track] of audio.tracks.entries()) {
-      const index = serverAudio ? track.id : audioIndex(audio.tracks, indices, ordinal);
-      const row = index !== undefined && sourceLabels.get(index);
-      if (row) audioLabels.set(track.id, row);
+    const ids = serverAudio ? serverAudio.tracks.map(track => [track.index, track.id] as const) : audioIds(audio, stream);
+    for (const [index, id] of ids) {
+      const row = sourceLabels.get(index);
+      if (row) audioLabels.set(id, row);
     }
   }
   const headset = player?.headset;

@@ -123,9 +123,9 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
   const embedded = original?.tracks.filter(track => track.styled || track.bitmap) ?? [];
   if (!files.length && !embedded.length && !remote.length) return session;
   const first = Math.max(-1, ...(original?.tracks.map(track => track.id) ?? [])) + 1;
-  const fileTracks = files.map((file, i) => ({ id: first + i, label: file.label, language: file.language }));
+  const fileTracks = files.map((file, i) => ({ id: first + i, external: true, label: file.label, language: file.language }));
   const remoteFirst = first + files.length;
-  const remoteTracks = remote.map((entry, i) => ({ id: remoteFirst + i, index: entry.index, label: entry.label, language: entry.language }));
+  const remoteTracks = remote.map((entry, i) => ({ id: remoteFirst + i, index: entry.index, external: true, label: entry.label, language: entry.language }));
   const cachedRemote = new Map<number | string, File>();
   let cachedBytes = 0;
   // A playback may expose multiple renditions of one source stream. Cache

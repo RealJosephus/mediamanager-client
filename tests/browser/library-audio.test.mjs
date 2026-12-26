@@ -81,7 +81,8 @@ for (const split of [false, true]) test(split
               id, label: id, original: false, deliveryKind: 'preencoded',
             }));
             return { ...stream, url: resource('audio'), extension: 'flac', externalAudio: undefined,
-              audioTracks: [{ index: 21, title: 'Recital' }], audioIndex: 21, audioIndices: [21],
+              audioTracks: [{ index: 17, title: 'Alternate' }, { index: 21, title: 'Recital' }],
+              serverAudioSelection: true, audioIndex: 21, audioIndices: [21],
               qualities, selectedQualityId: 'high', separateVideo: qualities.map(({ id }) =>
                 ({ qualityId: id, url: resource(id), extension: 'mp4' })) };
           } };

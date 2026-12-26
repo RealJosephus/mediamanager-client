@@ -280,6 +280,8 @@ interface HybridOptions<T> {
   /** Negotiated physical inputs and their server indices in audio demux order. */
   libraryAudio?: readonly {
     file: AssociatedAudioFile<T>; ext?: string; tracks: readonly { index: number; title?: string; language?: string }[];
+    /** Only the original container shares the edition's stream indices. */
+    containerIndices?: boolean;
   }[];
   loadOptions?: MediaLoadOptions;
   /** Position both loaded demuxers before the first frame of a replacement stream. */
@@ -387,6 +389,13 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       if (!group) throw new RangeError('Unknown library audio track');
       const entry = await loadAudio(group.file, group.ext);
       if (entry.session.tracks.length !== group.tracks.length) throw new Error('Library audio track list changed');
+      // A single soundtrack can have an opaque source ID. With multiple
+      // embedded streams, always resolve the original container index.
+      if (group.containerIndices && group.tracks.length > 1) {
+        const matches = entry.session.tracks.filter(track => track.index === id);
+        if (matches.length !== 1) throw new Error('Library audio track list changed');
+        return { entry, streamId: matches[0]!.id };
+      }
       const ordinal = group.tracks.findIndex(track => track.index === id);
       return { entry, streamId: entry.session.tracks[ordinal]!.id };
     }
