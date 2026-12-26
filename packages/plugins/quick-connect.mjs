@@ -3,7 +3,8 @@
 /** @typedef {import('./media-browser-admin.mjs').AdminRequest} Request */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceDeviceSignIn} Challenge */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceSession} Session */
-/** @typedef {{ AccessToken: string, User: { Id: string }, SessionInfo?: { DeviceId?: string } }} Login */
+/** @typedef {{ AccessToken: string, User: { Id: string, ServerId?: string }, ServerId?: string,
+ * SessionInfo?: { DeviceId?: string, ServerId?: string } }} Login */
 
 /** @param {unknown} reason */
 const statusOf = reason => /** @type {{status?: number}} */ (reason)?.status;
