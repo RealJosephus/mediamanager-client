@@ -918,20 +918,21 @@ def test_cached_media():
     wait_transport("Pause", "Audio and subtitles")
     remote("MEDIA_PLAY")
     wait_transport("Pause", "Audio and subtitles")
-    focused_control = next(node for node in window() if node.get("focused") == "true" and control_label(node) == "Audio and subtitles")
-    x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", focused_control.get("bounds")))
-    # Observe the picture under the focused icon, then confirm it stays clear until remote input.
-    time.sleep(3.9)
-    for check in range(2):
-        data = adb("exec-out", "screencap", "-p")
-        (out / f"idle-video-{check}.png").write_bytes(data)
-        with Image.open(io.BytesIO(data)).convert("RGB") as image:
-            pixel = image.getpixel(((x1 + x2) // 2, (y1 + y2) // 2))
-            assert max(abs(a - b) for a, b in zip(pixel, (0, 255, 0))) <= 8, pixel
-        time.sleep(0.35)
-    assert not any(control_label(node) in ("Audio and subtitles", "Pause") for node in window())
-    remote("DPAD_CENTER")
-    wait_transport("Pause", "Pause")
+    # Moving native focus out of either group must not restart the idle timer.
+    for cycle, label in enumerate(("Audio and subtitles", "Pause")):
+        focused_control = next(node for node in window() if node.get("focused") == "true" and control_label(node) == label)
+        x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", focused_control.get("bounds")))
+        time.sleep(3.9)
+        for check in range(2):
+            data = adb("exec-out", "screencap", "-p")
+            (out / f"idle-video-{cycle}-{check}.png").write_bytes(data)
+            with Image.open(io.BytesIO(data)).convert("RGB") as image:
+                pixel = image.getpixel(((x1 + x2) // 2, (y1 + y2) // 2))
+                assert max(abs(a - b) for a, b in zip(pixel, (0, 255, 0))) <= 8, pixel
+            time.sleep(0.35)
+        assert not any(control_label(node) in ("Audio and subtitles", "Pause", "Back to videos") for node in window())
+        remote("DPAD_CENTER")
+        wait_transport("Pause", "Pause")
     remote("MEDIA_PAUSE")
     wait_transport("Play", "Play")
     focus_tracks_from_play()

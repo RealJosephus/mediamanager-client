@@ -574,7 +574,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
   }, []);
 
   const error = commandError || pollError;
-  const { opacity, wake: wakeOsd, inactive } = useTvOverlay(!network?.audioOnly && state && !state.paused && !state.ended &&
+  const { opacity, wake, keepVisible: keepOsd, inactive } = useTvOverlay(!network?.audioOnly && state && !state.paused && !state.ended &&
     !state.buffering && !error && !statistics && !scrubbing && !menuOpen ? item.uri : undefined);
   const [headerHeight, setHeaderHeight] = useState(0);
   const [transportHeight, setTransportHeight] = useState(0);
@@ -582,11 +582,11 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
     top: insets.paddingVertical + headerHeight, bottom: insets.paddingVertical + transportHeight,
   }, [inactive, insets.paddingVertical, headerHeight, transportHeight]);
   const returnToPlay = useCallback(() => {
-    wakeOsd();
+    wake();
     if (playFocused.current && !inactive) return;
     setPreferTransport(true);
     requestAnimationFrame(() => playButton.current?.requestTVFocus?.());
-  }, [wakeOsd, inactive]);
+  }, [wake, inactive]);
 
   // React can remove the idle focus target while the two focus guides are
   // reattaching. Request focus after the transport is focusable again.
@@ -597,7 +597,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
   }, [inactive, preferTransport, network?.audioOnly, transportAnchor]);
 
   const command = useCallback((run: (handle: PlaybackHandle) => Promise<void>) => {
-    wakeOsd();
+    wake();
     const handle = surface.current;
     if (!handle) return;
     void run(handle)
@@ -609,7 +609,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
       .catch(reason => {
         if (handle === surface.current) setCommandError(playbackFailureText(reason, !!network));
       });
-  }, [t, wakeOsd]);
+  }, [t, wake]);
 
   const canSeek = !!state && !network?.stream.isLive && canSeekMedia(network?.reposition ? { ...state, seekable: true } : state);
   const openPreview = useCallback((revision: number) => nativePreviews({
@@ -665,7 +665,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
     if (/^(?:(?:swipe|long)?(?:up|down|left|right|select))$/i.test(key)) {
       // Keep the focus sink mounted until key-up so the waking press cannot activate the player.
       if (inactive && Number(event.eventKeyAction) !== 0) returnToPlay();
-      if (!inactive) wakeOsd();
+      if (!inactive) wake();
       return;
     }
     if (Number(event.eventKeyAction) !== 1) return;
@@ -685,7 +685,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
   const prompt = useSegmentSkip(network?.segments, canSeek && (!group || group.active) ? network?.segments : undefined,
     state && { ...state, seekable: canSeek }, network?.playbackSettings, seekTo);
   function peek(delta: number) {
-    wakeOsd();
+    keepOsd();
     setPreviewTime(step(delta).target);
   }
   const displayTime = state?.ended && duration > 0 ? duration : Math.floor(rawTime);
@@ -706,7 +706,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
   const filterControls = !!state?.trackRevision && !!state.playbackFilters?.length && !network?.stream.protectedContent &&
     plugins.some(p => p.slot === 'playback-filter' && allowed.has(p.id)) &&
     <PlaybackFilters key={pluginKey('playback-filter') + state.trackRevision} revision={state.trackRevision} kinds={state.playbackFilters}
-      dispatch={dispatchFilter} interact={wakeOsd} onOpen={setMenuOpen} />;
+      dispatch={dispatchFilter} interact={keepOsd} onOpen={setMenuOpen} />;
 
   const audio = !!network?.audioOnly;
   const transport = {
@@ -723,14 +723,14 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
       onFocus={audio ? undefined : () => peek(button.seconds)} onBlur={() => setPreviewTime(undefined)} />;
     if (audio || button.kind !== 'toggle') return <Action {...props} icon={button.icon} />;
     return <Action {...props} icon={button.icon} ref={attachPlay}
-      preferred={preferTransport} onFocus={() => { playFocused.current = true; setPreferTransport(false); wakeOsd(); }}
+      preferred={preferTransport} onFocus={() => { playFocused.current = true; setPreferTransport(false); keepOsd(); }}
       onBlur={() => { playFocused.current = false; }} />;
   };
   if (network?.audioOnly) return <View className={compactAudio ? 'flex-row items-center gap-2' : audioContent ? 'flex-1 gap-2' : 'gap-2'}>
     {Surface && <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} style={styles.audioSurface} />}
     {filterControls}
     {!compactAudio && <PlaybackMenus audioOnly chapterTime={canSeek ? rawTime : undefined} bookChapters={network.chapters} sleep={sleep} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
-      seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd} quality={quality} />}
+      seek={seekTo} onOpenChange={setMenuOpen} onInteract={keepOsd} quality={quality} />}
     {audioContent?.(rawTime, canSeek ? seconds => seekTo(Math.max(0, Math.min(duration, seconds))) : undefined)}
     <View className="flex-row items-center gap-3">
       <TransportButtons {...transport}>{renderButton}</TransportButtons>
@@ -751,9 +751,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
       ? <DanmakuOverlay display={comments} state={state} failed={commentFailed} mask={maskTarget} controls={commentInsets} /> : null}
     <TVControlsActive.Provider value={!inactive}>
     {prompt && !menuOpen && <View className="absolute z-10 flex-row items-center gap-3" style={{ bottom: 116 + insets.paddingVertical, end: insets.paddingHorizontal }}>
-      <Action primary onFocus={wakeOsd} label={prompt.segment.label || t(skipSegmentLabel[prompt.segment.kind])}
+      <Action primary onFocus={keepOsd} label={prompt.segment.label || t(skipSegmentLabel[prompt.segment.kind])}
         press={() => { returnToPlay(); prompt.skip(); }} />
-      <NavigationAction overlay icon="close" onFocus={wakeOsd} label={t('player:dismissSkip')} press={() => { returnToPlay(); prompt.dismiss(); }} />
+      <NavigationAction overlay icon="close" onFocus={keepOsd} label={t('player:dismissSkip')} press={() => { returnToPlay(); prompt.dismiss(); }} />
     </View>}
     {/* Keep the native parent of the dialog and its trigger stable. Fabric can
         otherwise flatten this wrapper when opacity returns to one. */}
@@ -761,7 +761,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
     <Animated.View pointerEvents={inactive ? 'none' : 'box-none'} importantForAccessibility={inactive ? 'no-hide-descendants' : 'auto'}
       accessibilityElementsHidden={inactive} style={[insets, { flex: 1, justifyContent: "space-between", opacity }]}>
       <PlaybackMenus key={'menu/' + item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
-        chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={wakeOsd}
+        chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={keepOsd}
         levels={levelState.current?.revision === state?.trackRevision ? levelState.current?.controller : undefined}
         temporary={temporary !== undefined} manualSubtitle={rewind?.cancel}
         expectTracks={network?.stream.playMethod === 'DirectPlay' && (network.stream.audioIndices.length > 1 || network.stream.subtitleIndices.length > network.stream.externalSubtitles.length)}
@@ -775,7 +775,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
           header={{
             bar: content => <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.headerRow}
               onLayout={event => setHeaderHeight(event.nativeEvent.layout.height)}>{content}</TVFocusGuideView>,
-            navigation: !group && <NavigationAction overlay onFocus={wakeOsd} label={t('player:backToVideos')} press={close} />,
+            navigation: !group && <NavigationAction overlay onFocus={keepOsd} label={t('player:backToVideos')} press={close} />,
             artwork: logo ? {
               src: logo,
               render: (uri, onError) => <View style={styles.artwork}><Image source={{ uri }} accessible={false}
@@ -792,14 +792,14 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
             mask: comments && !!maskRevision && !!eligibleMasks?.length && <ForegroundMask key={pluginKey('video-mask') + maskRevision} comments={comments}
                 available={eligibleMasks} scope={commentMedia?.scope ?? 'local'} selected={activePlan} preparing={!!activePlan && activePlan !== readyMask} failed={maskError}
                 change={plan => { setReadyMask(undefined); setMaskError(false); setMask(plan ? { revision: maskRevision, plan } : undefined); }}
-                interact={wakeOsd} onOpen={setMenuOpen} />,
+                interact={keepOsd} onOpen={setMenuOpen} />,
             comments: commentMedia && !network?.stream.isLive && <DanmakuControls allowed={allowed} maskUnavailable={!eligibleMasks?.length || maskError} key={pluginKey('danmaku') + commentMedia.scope + '/' + item.uri}
-                media={commentMedia} duration={duration} interact={wakeOsd} onOpen={setMenuOpen} show={showComments} rendererError={commentError} />,
-            stop: group && <Action overlay iconOnly icon="stop" onFocus={wakeOsd} label={t('player:stop')} press={close} />,
+                media={commentMedia} duration={duration} interact={keepOsd} onOpen={setMenuOpen} show={showComments} rendererError={commentError} />,
+            stop: group && <Action overlay iconOnly icon="stop" onFocus={keepOsd} label={t('player:stop')} press={close} />,
             filters: filterControls,
             effects: !!state?.trackRevision && state.videoShaderAvailable && !network?.stream.protectedContent &&
               <VideoShaders key={pluginKey('video-shader') + state.trackRevision} allowed={allowed} revision={state.trackRevision} tier={state.videoShaderTier ?? 'fast'} scope={network?.stream.slotId}
-                interact={wakeOsd} onOpen={setMenuOpen} apply={applyShader} />,
+                interact={keepOsd} onOpen={setMenuOpen} apply={applyShader} />,
           }}
           controls={content => <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.transportGroup}
             onLayout={event => setTransportHeight(event.nativeEvent.layout.height)}>
@@ -822,7 +822,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
             </Text>}
             {statistics && formattedNotice ? <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">{formattedNotice}</Text> : null}
             {content}
-            {statistics && output ? <Action overlay nextFocusUp={statsAnchor} onFocus={wakeOsd} label={t('player:outputMode', { mode: t(outputs[output]) })} press={() =>
+            {statistics && output ? <Action overlay nextFocusUp={statsAnchor} onFocus={keepOsd} label={t('player:outputMode', { mode: t(outputs[output]) })} press={() =>
               command(handle => handle.setVideoOutputMode(output === "auto" ? "gpu" : output === "gpu" ? "direct" : "auto"))} /> : null}
           </TVFocusGuideView>}
           row={(kind, content) => <View style={styles[kind]}>{content}</View>}
@@ -835,8 +835,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
             chapters={network?.hideChapters ? undefined : network?.chapters?.length ? network.chapters : localChapters}
             down={transportAnchor} onFocusChange={setScrubbing} seek={seekTo} returnFocus={returnToPlay} />}
           levels={<Action overlay iconOnly icon="info" ref={attachStats} nextFocusUp={timeline} primary={statistics}
-            focusable={!leavingTimeline} onFocus={wakeOsd} label={t('common:statistics')}
-            press={() => { wakeOsd(); setStatistics(value => !value); }} />}
+            focusable={!leavingTimeline} onFocus={keepOsd} label={t('common:statistics')}
+            press={() => { keepOsd(); setStatistics(value => !value); }} />}
           spacer={<View style={styles.flexible} />}
           menus={content => <TVControlsActive.Provider value={!inactive && !leavingTimeline}>
             {content}

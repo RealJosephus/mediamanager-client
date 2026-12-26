@@ -5,7 +5,7 @@ import { AccessibilityInfo, Animated, Easing } from 'react-native';
 export function useTvOverlay(owner?: string) {
   const [reader, setReader] = useState(false), [reduce, setReduce] = useState(false);
   const [opacity] = useState(() => new Animated.Value(1));
-  const { inactive, wake } = useIdleOverlay(reader ? undefined : owner);
+  const { inactive, wake, keepVisible } = useIdleOverlay(reader ? undefined : owner);
   useEffect(() => {
     let read = true, motion = true;
     const screen = AccessibilityInfo.addEventListener('screenReaderChanged', value => { read = false; setReader(value); });
@@ -23,5 +23,5 @@ export function useTvOverlay(owner?: string) {
     fade.start();
     return () => fade.stop();
   }, [inactive, reduce, opacity]);
-  return { opacity, wake, inactive };
+  return { opacity, wake, keepVisible, inactive };
 }
