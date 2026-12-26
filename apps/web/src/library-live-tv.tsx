@@ -21,9 +21,11 @@ type Props = { source: ReturnType<typeof openLibrarySource>; slots: readonly Con
 
 export default function LibraryLiveTv(props: Props) {
   const [chosen, choose] = useState(props.currentSlot);
-  const slot = props.slots.find(row => row.slotId === chosen) ?? props.slots[0];
+  const slot = props.target ? props.slots.find(row => row.slotId === props.currentSlot)
+    : props.slots.find(row => row.slotId === chosen) ?? props.slots[0];
+  useLayoutEffect(() => { if (!slot) props.close(); }, [slot, props.close]);
   if (!slot) return null;
-  return <Guide key={slot.slotId} {...props} slot={slot} choose={choose} />;
+  return <Guide key={JSON.stringify([slot.slotId, props.target?.kind, props.target?.id])} {...props} slot={slot} choose={choose} />;
 }
 
 function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'auto', guideSettings, choose, close }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
@@ -32,6 +34,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
     liveChannels: (...args) => source.call('liveChannels', ...args),
     setChannelFavorite: (...args) => source.call('setChannelFavorite', ...args),
     livePrograms: (...args) => source.call('livePrograms', ...args),
+    liveProgram: (...args) => source.call('liveProgram', ...args),
     liveGuideRange: (...args) => source.call('liveGuideRange', ...args),
     suggestedPrograms: (...args) => source.call('suggestedPrograms', ...args),
     recordings: (...args) => source.call('recordings', ...args),
@@ -41,10 +44,10 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
     editRecordingTimer: (...args) => source.call('editRecordingTimer', ...args),
     cancelRecordingTimer: (...args) => source.call('cancelRecordingTimer', ...args),
   }), [source]);
-  const guide = useLiveGuide(api, slot.slotId, locale, hourCycle, guideSettings(slot.slotId));
+  const guide = useLiveGuide(api, slot.slotId, locale, hourCycle, guideSettings(slot.slotId), target);
   const grid = useRef<HTMLDivElement>(null);
-  const [watching, watch] = useState<SourceChannelEntry | undefined>(() => target?.kind === 'channel' || target?.kind === 'program' && target.channelId ?
-    { id: target.channelId ?? target.id, name: target.title } : undefined);
+  const [watching, watch] = useState<SourceChannelEntry | undefined>(() => target?.kind === 'channel' ?
+    { id: target.id, name: target.title } : undefined);
   const [recording, play] = useState<SourceRecordingEntry | undefined>(() => target?.kind === 'recording' ?
     { ...target, inProgress: true, canPlay: target.playable } : undefined);
   const release = useRef<(() => Promise<boolean>) | null>(null);
@@ -52,14 +55,14 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
   const { program, timer, channel, setup, settings } = guide;
   const detail = program ?? timer;
   const back = () => {
-    if (target && (recording || watching)) { close(); return; }
+    if (target && target.kind !== 'program' && (recording || watching)) { close(); return; }
     if (recording) { play(undefined); guide.refresh(); }
     else if (watching) watch(undefined);
     else if (!guide.back()) close();
   };
   useBackAction('page', () => { if (!guide.saving) back(); }, 1 + Number(!!setup)
-    + Number(!!(program || timer || channel)) + Number(guide.timersOpen || guide.isRecordings || guide.isSuggestions));
-  const title = detail?.title ?? (channel ? channelLabel(channel) : t('library:liveTv'));
+    + Number(!!(program && !target || timer || channel)) + Number(guide.timersOpen || guide.isRecordings || guide.isSuggestions));
+  const title = detail?.title ?? target?.title ?? (channel ? channelLabel(channel) : t('library:liveTv'));
   const movie = recording ? { ...recording, type: 'recording' as const, slotId: slot.slotId,
     versionId: recording.id, versionIdIsPlaceholder: true, versions: [], chapters: [] } : watching ?
     { type: 'channel' as const, id: watching.id, title: channelLabel(watching), slotId: slot.slotId } : undefined;
@@ -118,7 +121,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
     </> : <>
       <div className="library-navigation">
         <LibraryHeading heading={heading} title={title} action={{ label: t('library:guideBack'), disabled: guide.saving, run: back }}>
-          {!detail && <>
+          {!detail && !target && <>
             {!channel && slots.length > 1 && <ChoiceMenu hideLabel label={t('library:activeSource')}
               value={slot.slotId} choices={accountChoices(slots, locale)} onChange={choose} />}
             {!channel && guide.toggleFavorites && !guide.isSuggestions && !guide.isRecordings && !guide.timersOpen &&
@@ -131,7 +134,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
             <IconButton icon="reload" label={t('library:guideRefresh')} aria-disabled={guide.loading || guide.saving} onClick={guide.refresh} />
           </>}
         </LibraryHeading>
-        {!detail && !channel && <CatalogTabs label={t('library:liveTv')} selected={guide.section}>
+        {!detail && !target && !channel && <CatalogTabs label={t('library:liveTv')} selected={guide.section}>
           {guide.sections.map(name => <button key={name} aria-current={guide.section === name ? 'page' : undefined}
             onClick={() => guide.setSection(name)}>{t(guideSections[name])}</button>)}
         </CatalogTabs>}
@@ -184,7 +187,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
             </Confirmation>}
           </>}
         </fieldset>
-      </div> : guide.isSuggestions ? <>
+      </div> : target ? null : guide.isSuggestions ? <>
         <div className="live-filters">
           {programFilters(guide, t).map(filter => <ChoiceMenu key={filter.label} label={filter.label} value={filter.value}
             choices={filter.choices} onChange={filter.choose} />)}

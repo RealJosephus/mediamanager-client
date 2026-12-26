@@ -131,6 +131,28 @@ export function guidePrograms(read, request, userId, identifier, instant, explic
     return [...programs.values()].sort((a, b) => a.startIso.localeCompare(b.startIso) || a.endIso.localeCompare(b.endIso) || a.id.localeCompare(b.id));
   };
 
+  /** @param {Row} row @returns {import('../plugin-sdk/src/index.ts').SourceSuggestedProgram} */
+  function withChannel(row) {
+    const item = program(row);
+    if (item.endIso <= item.startIso) throw new Error('response');
+    const number = row.ChannelNumber == null ? undefined : String(row.ChannelNumber);
+    const name = typeof row.ChannelName === 'string' && row.ChannelName.trim() ? row.ChannelName : number;
+    if (!name) throw new Error('response');
+    return { ...item, channel: { id: item.channelId, name, number: number === name ? undefined : number } };
+  }
+
+  /** @type {NonNullable<Session['programDetails']>} */
+  const programDetails = async id => {
+    const query = new URLSearchParams({ UserId: userId });
+    const row = await (await request('LiveTv/Programs/' + encodeURIComponent(identifier(id)) + '?' + query)).json();
+    if (row?.Id !== id) throw new Error('broadcast-changed');
+    if (typeof row.ChannelName === 'string' && row.ChannelName.trim()) return withChannel(row);
+    const channelId = identifier(row.ChannelId);
+    const channel = await (await request('LiveTv/Channels/' + encodeURIComponent(channelId) + '?' + query)).json();
+    if (channel?.Id !== channelId) throw new Error('broadcast-changed');
+    return withChannel({ ...row, ChannelName: channel.Name, ChannelNumber: channel.ChannelNumber ?? channel.Number ?? row.ChannelNumber });
+  };
+
   /** @type {NonNullable<Session['listSuggestedPrograms']>} */
   const listSuggestedPrograms = async (filter, offset, limit) => {
     const query = new URLSearchParams({ UserId: userId, Fields: 'Overview', EnableImages: 'false' });
@@ -142,15 +164,8 @@ export function guidePrograms(read, request, userId, identifier, instant, explic
       query.set('MinStartDate', new Date(Date.parse(startIso) + 1).toISOString());
     }
     const page = await suggestedPage(read, query, filter, offset, limit);
-    const entries = page.Items.map(row => {
-      const item = program(row);
-      if (item.endIso <= item.startIso) throw new Error('response');
-      const number = row.ChannelNumber == null ? undefined : String(row.ChannelNumber);
-      const name = typeof row.ChannelName === 'string' && row.ChannelName.trim() ? row.ChannelName : number;
-      if (!name) throw new Error('response');
-      return { ...item, channel: { id: item.channelId, name, number: number === name ? undefined : number } };
-    });
+    const entries = page.Items.map(withChannel);
     return { entries, next: page.next };
   };
-  return { guideRange, epgGrid, listSuggestedPrograms };
+  return { guideRange, epgGrid, listSuggestedPrograms, programDetails };
 }

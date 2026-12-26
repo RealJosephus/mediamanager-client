@@ -450,6 +450,16 @@ async function verifyRecorder(recorder, first) {
   assert.deepEqual(episodes.map(row => [Date.parse(row.startIso), row.isSeries, row.indicators.repeat]),
     [[first, true, false], [first + 86400000, true, true]]);
   const [pilot] = episodes;
+  const details = await recorder.programDetails(pilot.id);
+  assert.deepEqual([details.id, details.title, details.startIso, details.endIso, details.channel.id, details.channel.name],
+    [pilot.id, pilot.title, pilot.startIso, pilot.endIso, pilot.channelId, 'Local channel']);
+  const presentation = await recorder.presentation({ television: false });
+  assert.ok(presentation.search?.groups.includes('programs'));
+  const search = text => recorder.searchCatalog(presentation.revision, { text, group: 'programs', offset: 0, limit: 10 });
+  const reports = await search('reports');
+  assert.deepEqual(reports.entries.map(item => item.id).sort(), episodes.map(item => item.id).sort());
+  assert.ok(reports.entries.every(item => item.kind === 'program' && item.channelId === pilot.channelId && item.broadcast));
+  assert.deepEqual((await search('No scheduled title')).entries, []);
   const savedChannels = async () => (await recorder.listFavoriteChannels(0, 13)).map(entry => entry.id);
   assert.ok(!(await savedChannels()).includes(pilot.channelId));
   await recorder.setFavorite(pilot.channelId, true);

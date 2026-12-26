@@ -1287,7 +1287,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
   };
 
   const { listChannels, listFavoriteChannels } = guideChannels(read, userId, identifier, resolveUrl, false);
-  const { guideRange, epgGrid, listSuggestedPrograms } = guidePrograms(read, request, userId, identifier, instant, false);
+  const { guideRange, epgGrid, programDetails, listSuggestedPrograms } = guidePrograms(read, request, userId, identifier, instant, false);
 
   const { recordingDefaults, scheduleRecording, listRecordingTimers, editRecordingTimer, cancelRecordingTimer } = recorderTimers({
     request, timerPath, identifier, instant, minimumPaddingSeconds: 0, weekdayFilter: true, channelList: false,
@@ -1353,7 +1353,8 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
     await request('LiveStreams/Close?' + new URLSearchParams({ LiveStreamId: liveStreamId }), { method: 'POST', keepalive: true });
   }
   return { tune, closeTuner, guide: {
-    seriesTimeBasis: /** @type {const} */ ('utc'), listChannels, listFavoriteChannels, guideRange, epgGrid, listSuggestedPrograms, listRecordingTimers, listRecordings: recordingList(read, userId, identifier),
+    seriesTimeBasis: /** @type {const} */ ('utc'), listChannels, listFavoriteChannels, guideRange, epgGrid, programDetails, listSuggestedPrograms,
+    listRecordingTimers, listRecordings: recordingList(read, userId, identifier),
     ...(canRecord ? { recordingDefaults, scheduleRecording, editRecordingTimer, cancelRecordingTimer } : {}),
   } };
 }

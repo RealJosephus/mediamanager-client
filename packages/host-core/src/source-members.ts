@@ -26,6 +26,7 @@ export const sourceMembers = {
   prepareTrack: 'method', prepareNextTrack: 'method', lyrics: 'method', browseBooks: 'method', bookManifest: 'method', downloadSource: 'method', openDownload: 'method',
   reportBookProgress: 'method', photo: 'method', browsePhotos: 'method', readDanmakuSidecar: 'method',
   listChannels: 'method', listFavoriteChannels: 'method', epgGrid: 'method', guideRange: 'method', listSuggestedPrograms: 'method',
+  programDetails: 'method',
   prepareLiveChannel: 'method', beginLiveStreamRead: 'method',
   recordingDefaults: 'method', scheduleRecording: 'method', listRecordings: 'method', listRecordingTimers: 'method',
   editRecordingTimer: 'method', cancelRecordingTimer: 'method',

@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { message } from '@mediamanager/i18n';
-import type { SourceChannelEntry, SourceEpgProgram, SourceGuideRange, SourceGuideSettings, SourceProgramFilter, SourceSuggestedProgram, SourceRecordingDefaults,
+import type { SourceChannelEntry, SourceEpgProgram, SourceGuideRange, SourceGuideSettings, SourceMediaCard, SourceProgramFilter, SourceSuggestedProgram, SourceRecordingDefaults,
   SourceRecordingEntry, SourceRecordingScheduleRequest, SourceRecordingTimer, SourceSeriesRecordingOptions } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 
 export type LiveTvLibrary = Pick<ReturnType<typeof createLibraryHub>, 'liveChannels' | 'setChannelFavorite' | 'livePrograms' | 'recordings' | 'recordingTimers'
-  | 'liveGuideRange' | 'suggestedPrograms' | 'recordingDefaults' | 'scheduleRecording' | 'cancelRecordingTimer' | 'editRecordingTimer'>;
+  | 'liveGuideRange' | 'liveProgram' | 'suggestedPrograms' | 'recordingDefaults' | 'scheduleRecording' | 'cancelRecordingTimer' | 'editRecordingTimer'>;
 
 export const guideSections = {
   onNow: 'library:onNow', grid: 'library:programGuide', channels: 'library:guideChannels', suggestions: 'library:guideSuggestions',
@@ -81,7 +81,10 @@ export function guideDates(range: SourceGuideRange, anchor: number, format: Intl
 }
 
 export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string, hourCycle: 'auto' | 'h23' | 'h12' = 'auto',
-  { guideOrder, guideChannelStyle, showGuideChannelNumber }: SourceGuideSettings = {}) {
+  { guideOrder, guideChannelStyle, showGuideChannelNumber }: SourceGuideSettings = {}, target?: SourceMediaCard) {
+  const linked = target?.kind === 'program' ? target : undefined;
+  const linkedId = linked?.id, linkedChannel = linked?.channelId;
+  const linkedStart = linked?.broadcast?.startIso, linkedEnd = linked?.broadcast?.endIso;
   const [section, changeSection] = useState<GuideSection>('onNow');
   const [features, setFeatures] = useState({ recordings: false, timers: false, options: false, suggestions: false,
     favorites: false, favoriteAction: false });
@@ -161,7 +164,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   const validSettings = (!editableDays || days.length > 0) && fields.every(field => field.valid);
   const canSave = changed && validSettings && !saving;
   const canSchedule = !saving && (!setup || !!setup.defaults && validSettings);
-  const [error, setError] = useState<'library:forbidden' | 'library:requestError'>();
+  const [error, setError] = useState<'library:forbidden' | 'library:requestError' | 'library:broadcastChanged'>();
   const [notice, setNotice] = useState<'library:recordingScheduled' | 'library:recordingUpdated' | 'library:recordingCancelled'>();
   const [revision, setRevision] = useState(0);
   const retryChannels = useRef<readonly SourceChannelEntry[] | undefined>(undefined);
@@ -197,7 +200,43 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     return () => { mounted.current = false; clearInterval(interval); };
   }, []);
 
+  // Keep the action list current when the selected airing starts or ends
+  // between the guide's regular one-minute ticks.
   useEffect(() => {
+    if (!program) return;
+    const now = Date.now(), start = Date.parse(program.startIso), end = Date.parse(program.endIso);
+    const delay = (now < start ? start : end) - now;
+    if (!(delay > 0 && delay < 60000)) return;
+    const handle = setTimeout(() => setClock(Date.now()), delay + 1);
+    return () => clearTimeout(handle);
+  }, [program, clock]);
+
+  // A card can refer to any point in the schedule, including an off-page
+  // channel. Reload that exact airing after a write without fetching a grid.
+  useEffect(() => {
+    if (linkedId === undefined) return;
+    let active = true;
+    setLoading(true); setProgram(undefined); setChannels([]); setPrograms([]);
+    const broadcast = linkedStart && linkedEnd ? { startIso: linkedStart, endIso: linkedEnd } : undefined;
+    void api.liveProgram(slotId, { id: linkedId, channelId: linkedChannel, broadcast }).then(page => {
+      if (!active) return;
+      const { entry } = page;
+      setFeatures(previous => ({ ...previous, options: page.recordingOptionsAvailable }));
+      setBasis(page.seriesTimeBasis);
+      setChannels([showGuideChannelNumber === false ? { ...entry.channel, number: undefined } : entry.channel]);
+      setPrograms([entry]); setProgram(entry); setError(undefined);
+      staleTimer.current = false;
+    }, reason => {
+      if (!active) return;
+      const code = reason instanceof Error ? reason.message : undefined;
+      setError(code === 'forbidden' ? 'library:forbidden'
+        : code === 'broadcast-changed' ? 'library:broadcastChanged' : 'library:requestError');
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [api, slotId, linkedId, linkedChannel, linkedStart, linkedEnd, showGuideChannelNumber, revision]);
+
+  useEffect(() => {
+    if (linkedId !== undefined) return;
     let active = true;
     const retry = retryChannels.current;
     retryChannels.current = undefined;
@@ -246,7 +285,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [api, slotId, offset, channel, startIso, endIso, timersOpen, isRecordings, isSuggestions, filter, section, revision,
-    favorites, guideOrder, guideChannelStyle, showGuideChannelNumber]);
+    favorites, guideOrder, guideChannelStyle, showGuideChannelNumber, linkedId]);
 
   function toggleFavorites() {
     if (!features.favorites || channel || pendingWrite.current || isSuggestions || isRecordings || timersOpen) return;
@@ -364,6 +403,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     if (setup && !staleTimer.current) {
       setAnyTime(setup.request.recordAnyTime); clearSetup();
     } else if (program) {
+      if (linked && !setup) return false;
       clearSetup(); setProgram(undefined);
       if (staleTimer.current) { setPrograms([]); setLoading(true); setRevision(value => value + 1); }
     } else if (timer) {

@@ -186,6 +186,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'liveChannels': return hub.liveChannels(...command.args);
     case 'setChannelFavorite': return hub.setChannelFavorite(...command.args);
     case 'livePrograms': return hub.livePrograms(...command.args);
+    case 'liveProgram': return hub.liveProgram(...command.args);
     case 'liveGuideRange': return hub.liveGuideRange(...command.args);
     case 'suggestedPrograms': return hub.suggestedPrograms(...command.args);
     case 'prepareLiveChannel': return hub.withPlaybackTurn(previousPlayback, command.args[0],

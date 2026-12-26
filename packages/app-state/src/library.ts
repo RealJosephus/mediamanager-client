@@ -1789,6 +1789,18 @@ export function createLibraryHub(
       if (!session.epgGrid) throw new Error('unsupported');
       return channelIds.length ? withPersonalAccess(slotId, 'online', () => session.epgGrid!(startIso, endIso, channelIds)) : [];
     },
+    async liveProgram(slotId: string, target: Pick<SourceMediaCard, 'id' | 'channelId' | 'broadcast'>) {
+      const session = liveSession(slotId);
+      if (!session.programDetails) throw new Error('unsupported');
+      const entry = await withPersonalAccess(slotId, 'online', () => session.programDetails!(target.id));
+      const start = Date.parse(entry.startIso), end = Date.parse(entry.endIso);
+      if (!(start < end) || !entry.channelId || entry.channel.id !== entry.channelId) throw new Error('response');
+      if (entry.id !== target.id || target.channelId && entry.channelId !== target.channelId ||
+          target.broadcast && (start !== Date.parse(target.broadcast.startIso) || end !== Date.parse(target.broadcast.endIso))) {
+        throw new Error('broadcast-changed');
+      }
+      return { entry, recordingOptionsAvailable: !!session.recordingDefaults, seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
+    },
     async liveGuideRange(slotId: string) {
       const session = liveSession(slotId);
       if (!session.guideRange) return;

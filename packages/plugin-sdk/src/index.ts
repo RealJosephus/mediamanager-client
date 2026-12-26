@@ -1184,6 +1184,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Page the account's favorites at the source, before applying the page limit. */
   listFavoriteChannels?: SourceSession['listChannels'];
   epgGrid?(startIso: string, endIso: string, channelIds?: readonly string[]): Promise<readonly SourceEpgProgram[]>;
+  /** Resolve one airing and its channel in this account without opening a stream. */
+  programDetails?(programId: string): Promise<SourceSuggestedProgram>;
   guideRange?(): Promise<SourceGuideRange>;
   listSuggestedPrograms?(filter: SourceProgramFilter, offset: number, limit: number):
     Promise<{ entries: readonly SourceSuggestedProgram[]; next: number | null }>;

@@ -145,7 +145,7 @@ export const cardKinds = {
   Movie: 'movie', Series: 'series', Episode: 'episode', Season: 'season', Video: 'video', Trailer: 'trailer', MusicVideo: 'video',
   BoxSet: 'collection', Playlist: 'playlist', MusicArtist: 'artist', MusicAlbum: 'album', Audio: 'track', AudioBook: 'audiobook',
   Book: 'book', Photo: 'photo', PhotoAlbum: 'photo-album', Folder: 'folder', CollectionFolder: 'library', UserView: 'library',
-  TvChannel: 'channel', LiveTvChannel: 'channel', Program: 'program', LiveTvProgram: 'program', Recording: 'recording',
+  TvChannel: 'channel', LiveTvChannel: 'channel', Program: 'program', LiveTvProgram: 'program', TvProgram: 'program', Recording: 'recording',
   Genre: 'genre', MusicGenre: 'genre', Tag: 'tag', Studio: 'studio', Person: 'person', Author: 'author',
 };
 /** @param {unknown} ticks */
@@ -214,6 +214,10 @@ export function mediaCard(row, options) {
     endYear: kind === 'series' && typeof row.EndDate === 'string' && /^\d{4}-/.test(row.EndDate) ? Number(row.EndDate.slice(0, 4)) : undefined,
     versionId: optionalId(row.UserData?.MediaSourceId ?? row.MediaSourceId ?? (!video ? row.MediaSources?.[0]?.Id : undefined)),
     parentId: optionalId(row.ParentId), seriesId, seasonId: optionalId(row.SeasonId), channelId: optionalId(row.ChannelId),
+    ...(kind === 'program' && typeof row.StartDate === 'string' && typeof row.EndDate === 'string'
+      && [row.StartDate, row.EndDate].every(value => /(?:Z|[+-]\d\d:\d\d)$/i.test(value))
+      && Date.parse(row.StartDate) < Date.parse(row.EndDate)
+      && { broadcast: { startIso: new Date(row.StartDate).toISOString(), endIso: new Date(row.EndDate).toISOString() } }),
     seriesName: typeof row.SeriesName === 'string' ? row.SeriesName : undefined,
     seasonNumber, episodeNumber, episodeNumberEnd: integer(row.IndexNumberEnd),
     unplayedCount: integer(row.UserData?.UnplayedItemCount), played: typeof played === 'boolean' ? played : undefined,

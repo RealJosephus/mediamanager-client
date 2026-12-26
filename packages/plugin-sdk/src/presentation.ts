@@ -1,4 +1,4 @@
-import type { SourceCatalogEntry, SourceChapter, SourceMediaSegment, UiSchemaOption } from './index.ts';
+import type { SourceCatalogEntry, SourceChapter, SourceGuideRange, SourceMediaSegment, UiSchemaOption } from './index.ts';
 
 export type SourceCardKind = 'movie' | 'series' | 'episode' | 'season' | 'video' | 'trailer' | 'collection' | 'playlist'
   | 'artist' | 'album' | 'track' | 'audiobook' | 'book' | 'photo' | 'photo-album' | 'folder' | 'library' | 'channel' | 'program'
@@ -25,6 +25,8 @@ export interface SourceMediaCard extends SourceCatalogEntry {
   episodeNumber?: number;
   episodeNumberEnd?: number;
   channelId?: string;
+  /** Original time slot when a suggestion or search result refers to one airing. */
+  broadcast?: SourceGuideRange;
   thumbUrl?: string;
   backdropUrl?: string;
   logoUrl?: string;

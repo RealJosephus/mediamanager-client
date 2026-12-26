@@ -4251,7 +4251,7 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('button', { name: 'Choose files' }).waitFor();
 }
 
-async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibraries = false, emby = false, editor, dynamic } = {}) {
+async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibraries = false, emby = false, editor, dynamic, guide } = {}) {
   const player = await listen(t, await createPlayerServer());
   const [user, library, series, episode, season] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
   const viewId = emby ? '7' : library;
@@ -4316,7 +4316,23 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
       }
     }
     if (path === '/System/Info/Public') return res.end(JSON.stringify({ ProductName: 'MediaManager' }));
-    const Policy = editor ? { IsAdministrator: editor.allowed } : undefined;
+    const Policy = guide ? { EnableLiveTvAccess: true, EnableLiveTvManagement: true }
+      : editor ? { IsAdministrator: editor.allowed } : undefined;
+    if (guide && (path.startsWith('/LiveTv/') || path.endsWith('/PlaybackInfo'))) {
+      guide.paths.push(path);
+      if (path === '/LiveTv/Programs/' + guide.row.Id && url.searchParams.get('UserId') === user) return json(guide.row);
+      if (path === '/LiveTv/Timers/Defaults' && url.searchParams.get('ProgramId') === guide.row.Id) {
+        return json({ ...guide.row, ProgramId: guide.row.Id, PrePaddingSeconds: 60, PostPaddingSeconds: 90 });
+      }
+      if (path === '/LiveTv/Timers' && req.method === 'POST') {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        guide.saved.push(JSON.parse(body));
+        guide.row.TimerId = 'c'.repeat(32);
+        return res.writeHead(204).end();
+      }
+      return res.writeHead(404).end();
+    }
     if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava', Policy }, ServerId: 'tv', AccessToken: 'login' });
     if (path === '/Users/' + user) {
       res.setHeader('ETag', '"account-' + accountVersion + '"');
@@ -4460,6 +4476,7 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
     }
     if (path === (emby ? '/Users/' + user + '/Views' : '/UserViews')) {
       if (holdViews) await holdViews.promise;
+      if (guide) return json({ Items: [{ Id: viewId, Name: 'Television', CollectionType: 'livetv' }] });
       if (!emby && configuration.GroupedFolders && configuration.GroupedFolders.length < 2) {
         return json({ Items: groups.map(row => ({ ...row, CollectionType: 'tvshows' })) });
       }
@@ -5013,6 +5030,41 @@ test('search distinguishes folders and collections from films with the same titl
         ['.card-art', '.card-caption', '.card-actions'].every(selector => Math.abs(top(card, selector) - top(cards[0], selector)) <= 1));
     }), 'Same-title cards share the same cover and caption baselines at ' + width);
   }
+});
+
+test('a search result opens the exact airing, rejects a changed time and schedules without tuning', async t => {
+  const next = { Id: '3'.repeat(32), Type: 'Program', Name: 'Harbor bulletin', ChannelId: '4'.repeat(32),
+    StartDate: new Date(Date.now() + 7200000).toISOString(), EndDate: new Date(Date.now() + 9000000).toISOString() };
+  const guide = { row: { ...next, ChannelName: 'City station', ChannelNumber: '46', Overview: 'Local sailing conditions.' },
+    saved: [], paths: [] };
+  const { page, button } = await openSearchCatalog(t, { guide,
+    readSearch: () => ({ Items: [next], TotalRecordCount: 1 }) });
+  await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
+  const input = page.getByRole('searchbox');
+  await input.fill('Harbor');
+  await input.press('Enter');
+  const result = page.locator('.catalog-grid:visible article[data-kind=program] .card-link');
+  await result.waitFor();
+  guide.paths.length = 0;
+  guide.row.StartDate = new Date(Date.now() + 3600000).toISOString();
+  await result.click();
+  await page.getByText(/The schedule or recording defaults changed/).waitFor();
+  assert.equal(await button('Watch live').count(), 0);
+  assert.equal(await button('Record this program').count(), 0);
+  guide.row.StartDate = next.StartDate;
+  await button('Retry').click();
+  await page.getByText(guide.row.Overview).waitFor();
+  assert.equal(await button('Watch live').count(), 0);
+  await button('Record this program').click();
+  await page.getByRole('status').filter({ hasText: 'Recording scheduled' }).waitFor();
+  await page.getByText(guide.row.Overview).waitFor();
+  assert.equal(await button('Record this program').count(), 0);
+  assert.deepEqual(guide.saved.map(row => [row.ProgramId, row.ChannelId, row.StartDate]), [[next.Id, next.ChannelId, next.StartDate]]);
+  const detail = '/LiveTv/Programs/' + next.Id;
+  assert.deepEqual(guide.paths, [detail, detail, '/LiveTv/Timers/Defaults', '/LiveTv/Timers', detail]);
+  await button('Back').click();
+  await result.waitFor();
+  assert.equal(await input.inputValue(), 'Harbor');
 });
 
 test('search keeps profile tiles aligned and offers a way out of empty filters', async t => {

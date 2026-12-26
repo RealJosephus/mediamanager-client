@@ -1873,6 +1873,46 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
     ]);
   });
 
+  test(name + ' searches airings by title and binds program details to the original channel', async () => {
+    const row = { Id: a, Name: 'Studio bulletin', Type: 'Program', ChannelId: show, IsNews: true,
+      StartDate: '2027-01-03T08:30:00+01:00', EndDate: '2027-01-03T09:30:00+01:00' };
+    const channel = { Id: show, Name: 'City station', Type: 'LiveTvChannel', Number: '42' };
+    const kind = connect === emby ? 'Program' : 'LiveTvProgram';
+    let replaced = false;
+    const { session } = await fixture(connect, { views: [{ Id: set, Name: 'Stations', CollectionType: 'livetv' }],
+      pager(path, query) {
+        assert.equal(query.get('UserId'), user);
+        if (path === 'LiveTv/Programs/' + a) return Response.json({ ...row, Overview: 'The latest local reports.' });
+        if (path === 'LiveTv/Channels/' + show) return Response.json(replaced ? { ...channel, Id: b } : channel);
+        assert.equal(path, 'Users/' + user + '/Items');
+        assert.equal(query.get('SearchTerm'), 'Studio');
+        assert.equal(query.get('Recursive'), 'true');
+        if (query.has('ExcludeItemTypes')) {
+          assert.equal(query.get('ExcludeItemTypes'), kind + ',TvChannel');
+          return Response.json({ Items: [{ ...row, Type: 'LiveTvProgram' }, channel], TotalRecordCount: 6 });
+        }
+        assert.equal(query.get('IncludeItemTypes'), kind);
+        assert.equal(query.get('GroupProgramsBySeries'), connect === emby ? 'true' : null);
+        return Response.json({ Items: [row, channel], TotalRecordCount: 6 });
+      } });
+    const model = await session.presentation!({ television: false });
+    assert.ok(model.search?.groups.includes('programs'));
+    const query = { text: ' Studio ', offset: 0, limit: 2 };
+    const page = await session.searchCatalog!(model.revision, { ...query, group: 'programs' });
+    assert.deepEqual(page.entries.map(item => [item.kind, item.id, item.channelId]), [['program', a, show]]);
+    assert.equal(page.next, 2);
+    const entry = await session.programDetails!(a);
+    assert.deepEqual(page.entries[0]!.broadcast, { startIso: entry.startIso, endIso: entry.endIso });
+    assert.deepEqual(entry.channel, { id: show, name: 'City station', number: '42' });
+    assert.equal(entry.overview, 'The latest local reports.');
+    assert.equal(entry.category, 'news');
+    const excluded = await session.searchCatalog!(model.revision, { ...query, excludeGroups: ['programs', 'channels'] });
+    assert.deepEqual([excluded.entries, excluded.next], [[], 2]);
+    replaced = true;
+    await assert.rejects(session.programDetails!(a), /broadcast-changed/);
+    await assert.rejects(session.programDetails!('../elsewhere'), /response/);
+  });
+
   test(name + ' searches photo libraries and keeps album navigation separate from live photo clips', async () => {
     const { session } = await fixture(connect, { views: [{ Id: set, Name: 'Pictures', CollectionType: 'photos' }],
       pager(path, query) {

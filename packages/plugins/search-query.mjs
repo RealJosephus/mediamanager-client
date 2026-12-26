@@ -63,14 +63,17 @@ export async function searchItems({ variant, userId, query, search, hideMissing,
       path = 'Persons'; params.set('ExcludePersonTypes', 'Artist,AlbumArtist'); kind = 'person';
     } else if (!variant && group === 'studios') { path = 'Studios'; kind = 'studio'; }
     else if (!variant && group === 'artists') { path = 'Artists'; kind = 'artist'; }
-    else if (!variant && group === 'programs') { path = 'LiveTv/Programs'; kind = 'program'; }
     else {
-      if (group) params.set('IncludeItemTypes', variant && group === 'books' ? 'Book,Audio,MusicAlbum' : types[group]);
+      // The guide's Programs endpoint ignores SearchTerm. Jellyfin Web uses
+      // the repository kind in Items even though the response says Program.
+      if (group) params.set('IncludeItemTypes', !variant && group === 'programs' ? 'LiveTvProgram'
+        : variant && group === 'books' ? 'Book,Audio,MusicAlbum' : types[group]);
       else if (excluded.length) {
         // Spoken titles and music share the same wire types. Keep their common page cursor.
         const omit = excluded.filter(key => Object.hasOwn(types, key) &&
           !(variant && books && !excluded.includes('books') && (key === 'albums' || key === 'songs')));
-        if (omit.length) params.set('ExcludeItemTypes', omit.map(key => variant && key === 'books' ? 'Book' : types[key]).join(','));
+        if (omit.length) params.set('ExcludeItemTypes', omit.map(key => !variant && key === 'programs' ? 'LiveTvProgram'
+          : variant && key === 'books' ? 'Book' : types[key]).join(','));
       }
       if (hideMissing && group === 'episodes') params.set('IsMissing', 'false');
       if (variant) params.set('GroupProgramsBySeries', 'true');
@@ -78,6 +81,8 @@ export async function searchItems({ variant, userId, query, search, hideMissing,
   }
   const page = cardPage(await get(path + '?' + params), offset, limit, value => {
     const card = map(value, kind);
+    if (group === 'programs' && card?.kind !== 'program' || group === 'channels' && card?.kind !== 'channel') return;
+    if (card?.kind === 'program' && excluded.includes('programs') || card?.kind === 'channel' && excluded.includes('channels')) return;
     // Some search providers ignore exclusions. Keep pagination based on the unfiltered server page.
     const spoken = variant && value.SupportsResume === true && (value.Type === 'Audio' || value.Type === 'MusicAlbum');
     if (spoken && books) {
