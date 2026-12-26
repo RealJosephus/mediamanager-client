@@ -1122,6 +1122,8 @@ def test_server_files():
     wait_text(r"/keys/TV & cinema\.pfx")
     select_button("Apply changes", scroll=True)
     wait_text(r"Changes saved\.")
+    select_button("Browse files", activate=False, scroll="up")
+    wait_text(r"/keys/TV & cinema\.pfx")
     wait_button("Clear file selection")
     assert not any("server-private" in control_label(node) for node in window())
 

@@ -115,6 +115,12 @@ export function LibraryAdmin({ hub, slot, entry, close, insets }: {
             {!admin.activeInput(field) && <Text className="text-admin-secondary text-lg">{t('admin:hidden')}</Text>}
             {!admin.conflict && admin.activeInput(field) && ['switch', 'select', 'multiselect'].includes(field.kind) &&
               <Text className="text-admin-secondary text-lg">{selectionSummary(field, admin.draft[field.id], schema, locale)}</Text>}
+            {!admin.conflict && admin.activeInput(field) && !field.options?.length &&
+              (field.kind === 'file-picker' || field.kind === 'directory-picker') &&
+              <Text className="text-admin-secondary text-lg" style={{ writingDirection: 'ltr' }}>
+                {admin.draft[field.id] ? privateValue(field, admin.draft[field.id])
+                  : t(field.kind === 'file-picker' ? 'fields:noFile' : 'fields:noDirectory')}
+              </Text>}
             {admin.conflict && !admin.conflict.unavailable && <View className="flex-row gap-3">
               <Text className="flex-1 text-admin-ink text-xl">{t('admin:server')}{' · '}{privateValue(field, admin.view!.values[field.id])}</Text>
               <Text className="flex-1 text-admin-ink text-xl">{t('admin:draft')}{' · '}{privateValue(field, admin.draft[field.id])}</Text>
