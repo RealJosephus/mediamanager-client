@@ -953,7 +953,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       const editor = (await view(page.value)).pages.find(entry => entry.label === 'Fixture editor');
       assert.ok(editor.requiresHtml);
       assert.match((await view(editor.value)).document.html, /Plugin content/);
-      async function manage(verb, version) {
+      async function manage(verb, version, { resolvesItems = true } = {}) {
         const installed = await view('installed');
         const row = installed.schema.sections.find(section => section.title === 'Dashboard fixture ' + version);
         assert.ok(row, 'Expected version ' + version + ' among ' + installed.schema.sections.map(section => section.title).join(', '));
@@ -964,7 +964,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         if (verb === 'Enable') assert.equal(active, 'No active extensions');
         else {
           assert.match(active, /Configuration page/);
-          assert.match(active, /Library item recognition/);
+          if (resolvesItems) assert.match(active, /Library item recognition/);
+          else assert.equal(active, 'Configuration page');
           assert.ok(control.confirmMessage.includes(active));
         }
         const features = name => {
@@ -1100,11 +1101,12 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.ok(!Object.hasOwn(cleared.values, 'clearSecret:access'));
       assert.equal(runtime.plugins.get(slug).configuration.access, '');
       assert.equal(runtime.plugins.get(slug).effectiveConfiguration.quiet, true);
-      await manage('Disable', '1.1.0');
+      // The local replacement retained its page and dropped the repository build's resolver.
+      await manage('Disable', '1.1.0', { resolvesItems: false });
       assert.equal(Object.hasOwn((await view(page.value)).values, 'quiet'), false);
-      await manage('Enable', '1.1.0');
+      await manage('Enable', '1.1.0', { resolvesItems: false });
       assert.equal((await view(page.value)).values.quiet, true);
-      await manage('Uninstall', '1.1.0');
+      await manage('Uninstall', '1.1.0', { resolvesItems: false });
       const m3u = (await view('plugins')).pages.find(entry => entry.label === 'M3U Tuner');
       const tuner = await view(m3u.value);
       const origins = tuner.schema.sections[0].fields.find(field => field.id === 'allowedPrivateOrigins');
