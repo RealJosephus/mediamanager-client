@@ -40,6 +40,25 @@ function delta(a, b) {
   return sum / left.data.length;
 }
 
+// A paused compositor can present the previous frame for several consecutive
+// screenshots after seeked and requestVideoFrameCallback have both fired.
+// Check the direct picture at each decoded pixel centre before using it as a
+// reference. Shader quality and restoration are still compared at full size.
+function directPictureError(reference, screenshot) {
+  const picture = PNG.sync.read(screenshot);
+  let sum = 0;
+  for (let y = 0; y < reference.height; y++) {
+    const py = Math.floor((y + .5) * picture.height / reference.height);
+    for (let x = 0; x < reference.width; x++) {
+      const px = Math.floor((x + .5) * picture.width / reference.width);
+      const source = (y * reference.width + x) * 4;
+      const display = (py * picture.width + px) * 4;
+      for (let c = 0; c < 3; c++) sum += Math.abs(reference.data[source + c] - picture.data[display + c]);
+    }
+  }
+  return sum / (reference.width * reference.height * 3);
+}
+
 test('packaged player applies selected WebGPU passes to decoded frames and restores direct playback', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'mm-shader-player-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -92,21 +111,29 @@ test('packaged player applies selected WebGPU passes to decoded frames and resto
       const { decoded, ...geometry } = sample;
       t.diagnostic(JSON.stringify({ name, ...geometry }));
       const directory = process.env.SHADER_FRAME_DIRECTORY;
+      const bytes = Buffer.from(decoded.split(',')[1], 'base64');
+      const reference = sample.output ? null : PNG.sync.read(bytes);
       if (directory) {
         await mkdir(directory, { recursive: true });
-        await writeFile(join(directory, name + '-decoded.png'), Buffer.from(decoded.split(',')[1], 'base64'));
+        await writeFile(join(directory, name + '-decoded.png'), bytes);
       }
       let previous = await video.screenshot();
-      for (let i = 0; i < 6; i++) {
+      const deadline = Date.now() + 10000;
+      let pictureError;
+      while (Date.now() < deadline) {
         const current = await video.screenshot();
         if (directory) await writeFile(join(directory, name + '-presented.png'), current);
         if (previous.equals(current)) {
+          if (reference) {
+            pictureError = directPictureError(reference, current);
+            if (pictureError > 14) continue;
+          }
           if (sample.output) assert.deepEqual(sample.output, sample.video, 'The shader must cover the decoded image');
           return { pixels: current, decoded };
         }
         previous = current;
       }
-      assert.fail('Paused video never presented two identical frames');
+      assert.fail('No stable ' + name + ' picture at ' + sample.time + ', last direct RGB error: ' + pictureError);
     } finally { await hide.evaluate(el => el.remove()); }
   }
   async function seekFrame(time) {
