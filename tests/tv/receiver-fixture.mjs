@@ -58,7 +58,7 @@ export function receiverFixture(userId, token, movie) {
       } else if (body.action !== 'inspect') return json(400, {});
       return res.writeHead(204).end();
     }
-    if (path === 'Sessions/Capabilities/Full' && req.method === 'POST') {
+    if (path === (body?.SupportsMediaControl ? 'emby/' : '') + 'Sessions/Capabilities/Full' && req.method === 'POST') {
       const auth = req.headers.authorization ?? '';
       const device = /DeviceId="([^"]+)"/.exec(auth)?.[1];
       if (!device || !auth.includes('Token="' + token + '"')) return json(401, {});

@@ -20,7 +20,7 @@ import {
   createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, schemaInputError,
   fieldValueError, fileAttachment, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
   isMediaAddress, scopedMediaLink, type MediaLinkRule, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
-  type SourceCatalogDetail, type SourceDirectAudioProfile, type SourceTrackEntry,
+  type SourceCatalogDetail, type SourceDirectAudioProfile, type SourceTrackEntry, type SourceDeviceQueue, type SourceQueueEditCommand,
   type SourceDownloadRequest, type SourceListTarget, type SourceListDeletion,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
   type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceMediaCard, type SourceNextUpPage,
@@ -38,7 +38,9 @@ export interface RealtimeSlot extends SourceRealtimeConnection {
   adminTopics?: readonly string[];
 }
 
-export type PlaybackDevice = SourcePlaybackDevice & { slotId: string };
+export type PlaybackDevice = SourcePlaybackDevice & { slotId: string; canReviewQueue?: boolean };
+export type ReviewedDeviceQueue = SourceDeviceQueue & { slotId: string; deviceId: string; deviceRevision: string };
+export type DeviceQueueEdit = SourceQueueEditCommand;
 /** Some playlist entries name a playable item without pinning an edition. */
 export type DeviceItem = Pick<LibraryMovie, 'id' | 'slotId'> & { versionId?: string };
 export type DeviceTransport = Exclude<SourceDeviceCommand, { type: 'play' | 'enqueue' }>;
@@ -2162,7 +2164,38 @@ export function createLibraryHub(
       const owner = deviceSession(slotId);
       const devices = await withPersonalAccess(slotId, 'online', () => owner.listPlaybackDevices());
       if (owner !== deviceSession(slotId)) throw Error('configuration-changed');
-      return devices.map(device => ({ ...device, slotId }));
+      return devices.map(device => ({ ...device, slotId,
+        ...owner.readDeviceQueue && device.playing?.revision && device.playing.queue && { canReviewQueue: true } }));
+    },
+    async readDeviceQueue(device: PlaybackDevice): Promise<ReviewedDeviceQueue> {
+      const { slotId, id, playing } = device;
+      const owner = deviceSession(slotId);
+      const revision = playing?.revision;
+      if (!device.canReviewQueue || !owner.readDeviceQueue || !revision || !playing.queue) throw Error('forbidden');
+      const value = await withPersonalAccess(slotId, 'online', () => owner.readDeviceQueue!(id, revision));
+      if (deviceSession(slotId) !== owner || !value || typeof value.revision !== 'string' || !value.revision ||
+          value.index !== playing.queue.index || !Number.isSafeInteger(value.index) || value.index < 0 ||
+          !Array.isArray(value.entries) || value.entries.length !== playing.queue.length || !value.entries[value.index] ||
+          value.entries.some(row => typeof row?.title !== 'string' || !row.title.trim() || typeof row.queueId !== 'string' || !row.queueId) ||
+          new Set(value.entries.map(row => row.queueId)).size !== value.entries.length) throw Error('configuration-changed');
+      const mode = (value: unknown) => owner.editDeviceQueue && (value === 'direct' || value === 'restart') ? value : undefined;
+      return { slotId, deviceId: id, deviceRevision: revision, revision: value.revision, index: value.index,
+        entries: value.entries.map(row => ({ queueId: row.queueId, title: row.title })),
+        select: mode(value.select), move: mode(value.move), remove: !!owner.editDeviceQueue && value.remove === true };
+    },
+    async editDeviceQueue(queue: ReviewedDeviceQueue, edit: DeviceQueueEdit) {
+      const owner = deviceSession(queue.slotId);
+      if (!queue.deviceRevision || !queue.revision || !owner.editDeviceQueue) throw Error('forbidden');
+      const reviewed = new Set(queue.entries.map(entry => entry.queueId));
+      if (edit.type === 'remove-entries') {
+        if (!queue.remove || !edit.queueIds.length || new Set(edit.queueIds).size !== edit.queueIds.length ||
+            edit.queueIds.some(id => !reviewed.has(id))) throw Error('forbidden');
+      } else if (edit.type === 'move-entry') {
+        if (!queue.move || !reviewed.has(edit.queueId) || !Number.isSafeInteger(edit.index) || edit.index < 0 ||
+            edit.index >= queue.entries.length || edit.queueId === queue.entries[edit.index]?.queueId) throw Error('forbidden');
+      } else if (edit.type !== 'select-entry' || !queue.select || !reviewed.has(edit.queueId)) throw Error('forbidden');
+      await withPersonalAccess(queue.slotId, 'online', () =>
+        owner.editDeviceQueue!(queue.deviceId, queue.deviceRevision, queue.revision, edit));
     },
     enqueueOnDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'> & { revision: string },
       movie: Pick<LibraryMovie, 'id' | 'slotId'>, placement: 'next' | 'last') {

@@ -1178,7 +1178,7 @@ def test_receiver():
     closed = send("stop")
     wait_text(instructions)
     wait_event(closed, lambda event: event.get("enabled") and event.get("commands") ==
-               ["DisplayMessage", "SetRepeatMode", "SetShuffleQueue"])
+               ["DisplayMessage", "SetRepeatMode", "SetShuffleQueue", "SetCurrentPlaylistItem", "MovePlaylistItem", "RemoveFromPlaylist"])
     select_button("Stop receiving")
     wait_event(closed, lambda event: event.get("enabled") is False)
 

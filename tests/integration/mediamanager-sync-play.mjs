@@ -247,6 +247,9 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
           const size = commands.length;
           const [device] = await devices();
           assert.deepEqual(device.playing.queue, { index: 1, length: 3 });
+          const copies = await sender.hub.readDeviceQueue(device);
+          assert.equal(copies.entries.length, 3);
+          assert.deepEqual([copies.select, copies.move, copies.remove], [undefined, undefined, false]);
           assert.deepEqual([device.playing.repeat, device.playing.shuffled], ['none', false]);
           const reviewed = { ...target, revision: device.playing.revision };
           for (const placement of ['next', 'last']) {
@@ -285,6 +288,60 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
         } finally { await tv.report('/Stopped', playing); }
       } finally { opening?.gate.resolve(); await receiver.close(); }
       await until('closed receiver withdrawn', async () => !(await devices()).length);
+    });
+    await t.test('a controller reviews duplicate receiver occurrences and sends private edits only to that playback', async t => {
+      const connect = () => participant(t, address, 'Group viewer', password, managerManifest, mediaManager);
+      const sender = await connect(), tv = await connect();
+      await tv.disconnect();
+      const commands = [];
+      let state;
+      const receiver = openPlaybackReceiver(tv.hub, tv.slotId, value => { state = value; }, async (command, valid) => {
+        assert.ok(valid());
+        commands.push(command);
+      });
+      const id = '2'.repeat(32);
+      const queue = [0, 1, 2].map(() => ({ Id: id, PlaylistItemId: randomUUID() }));
+      const playing = { ItemId: id, MediaSourceId: id, PlaySessionId: randomUUID().replaceAll('-', ''),
+        PositionTicks: 15000000, CanSeek: true, PlayMethod: 'DirectPlay', NowPlayingQueue: queue,
+        PlaylistItemId: queue[1].PlaylistItemId };
+      try {
+        receiver.enable(true);
+        await until('queue receiver connected', () => state === 'listening');
+        assert.ok(tv.requests.includes('/emby/Sessions/Capabilities/Full'));
+        await tv.hub.playbackDevices(tv.slotId);
+        await tv.report('', playing);
+        const review = async () => {
+          const [device] = await sender.hub.playbackDevices(sender.slotId);
+          const result = await sender.hub.readDeviceQueue(device);
+          assert.deepEqual([result.index, result.entries.length, result.select, result.move, result.remove],
+            [1, 3, 'direct', 'direct', true]);
+          assert.equal(new Set(result.entries.map(entry => entry.queueId)).size, 3);
+          for (const entry of queue) assert.ok(!JSON.stringify(result).includes(entry.PlaylistItemId));
+          return result;
+        };
+        const initial = await review();
+        const select = { type: 'select-entry', queueId: initial.entries[2].queueId };
+        await sender.hub.editDeviceQueue(initial, select);
+        await assert.rejects(sender.hub.editDeviceQueue(initial, select), /configuration-changed/);
+        const move = await review();
+        await sender.hub.editDeviceQueue(move, { type: 'move-entry', queueId: move.entries[2].queueId, index: 0 });
+        const remove = await review();
+        await sender.hub.editDeviceQueue(remove, { type: 'remove-entries',
+          queueIds: [remove.entries[0].queueId, remove.entries[2].queueId] });
+        await until('ordered commands on the receiver socket', () => commands.length === 3);
+        assert.deepEqual(commands, [
+          { type: 'select-entry', queueId: queue[2].PlaylistItemId },
+          { type: 'move-entry', queueId: queue[2].PlaylistItemId, index: 0 },
+          { type: 'remove-entries', queueIds: [queue[0].PlaylistItemId, queue[2].PlaylistItemId] },
+        ]);
+        const stale = await review();
+        queue.reverse();
+        await tv.report('/Progress', playing);
+        await assert.rejects(sender.hub.editDeviceQueue(stale, { type: 'select-entry', queueId: stale.entries[0].queueId }),
+          /configuration-changed/);
+        await tv.report('/Stopped', playing);
+        assert.equal(commands.length, 3);
+      } finally { await receiver.close(); }
     });
     await t.test('the administration workspace controls playback, sound and tracks on a live session', async t => {
       const username = 'CoreFlowAdmin', password = 'isolated-core-flow-password';

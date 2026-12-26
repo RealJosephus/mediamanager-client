@@ -963,6 +963,17 @@ export type SourceQueueEditCommand =
 export type SourceReceiverCommand = SourceDeviceCommand | SourceQueueEditCommand;
 export type SourceReceiverEvent = SourceReceiverCommand | SourceReceiverMessage;
 
+/** A reviewed remote queue. Identifiers are opaque and local to this review. */
+export interface SourceDeviceQueue {
+  revision: string;
+  index: number;
+  entries: readonly { queueId: string; title: string }[];
+  /** Replacing a queue may restart the current item. Disclose it before sending. */
+  select?: 'direct' | 'restart';
+  move?: 'direct' | 'restart';
+  remove?: boolean;
+}
+
 export interface SourceDeviceSound extends SourcePlaybackOutput {
   setVolume: boolean;
   up: boolean;
@@ -1064,6 +1075,10 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   readonly websocketUrl?: string;
   readonly realtime?: SourceRealtimeConnection;
   listPlaybackDevices?(): Promise<readonly SourcePlaybackDevice[]>;
+  /** Fetch only when the viewer opens a queue. Recheck the device revision. */
+  readDeviceQueue?(device: string, revision: string): Promise<SourceDeviceQueue>;
+  /** Re-read the ordered entries before accepting any edit of a reviewed queue. */
+  editDeviceQueue?(device: string, revision: string, queueRevision: string, edit: SourceQueueEditCommand): Promise<void>;
   /** Local protection for an authenticated account. Never use the PIN as a sign-in credential. */
   profileLockEnabled?(): Promise<boolean>;
   setProfileLock?(enabled: boolean): Promise<void>;

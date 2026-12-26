@@ -231,7 +231,7 @@ if (!sqlite) {
   assert.ok(Math.abs(last.position - 120000000) < 10000000);
   const caption = requests.find(r => r.path === 'receiver/captions/5.srt' && r.method === 'GET');
   assert.ok(requests.indexOf(requests.find(r => r.action === 'external')) < requests.indexOf(caption));
-  const capabilities = requests.filter(r => r.path === 'Sessions/Capabilities/Full');
+  const capabilities = requests.filter(r => r.path === 'Sessions/Capabilities/Full' || r.path === 'emby/Sessions/Capabilities/Full');
   assert.ok(capabilities.every(r => !r.status));
   const [changed, lost, restored] = requests.filter(r => r.path === 'test-realtime');
   assert.deepEqual([changed.action, lost.action, restored.action], ['change', 'lose', 'inspect']);
@@ -241,7 +241,7 @@ if (!sqlite) {
   assert.ok(receiving.length);
   assert.ok(receiving.every(r => r.connections.length === 1 && r.connections[0] === restored.connection),
     'Opening the receiver must reuse the connection that refreshed the catalog');
-  const idle = ['DisplayMessage', 'SetRepeatMode', 'SetShuffleQueue'];
+  const idle = ['DisplayMessage', 'SetRepeatMode', 'SetShuffleQueue', 'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'];
   assert.deepEqual(capabilities[0].commands, idle);
   assert.ok(receiving.every(row => idle.every(name => row.commands.includes(name))));
   assert.deepEqual(capabilities.at(-1).playable, []);

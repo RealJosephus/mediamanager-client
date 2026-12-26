@@ -67,3 +67,22 @@ change when membership, ordering, repeat mode, current occurrence, source or ava
 tracks change. Recheck the revision before dispatching a queue edit or
 transport command. A stale selection must refresh before it can modify
 playback. Do not retry commands on ambiguous transport failures.
+
+## Reviewing another device's queue
+
+When a device reports a verified queue position and revision, a source may
+implement `readDeviceQueue(device, revision)`. Read the complete ordered
+list on demand under the controller's current account. Return a
+`SourceDeviceQueue` with the same index and length, plain titles, unique
+opaque entry IDs and a separate review revision. Keep media IDs, receiver
+occurrence IDs, account details and file locations inside the source.
+
+An optional `editDeviceQueue(device, revision, queueRevision, edit)` accepts
+only commands advertised in the review. The host uses the opaque IDs from
+that review. Require the exact session, playback, order, selected occurrence
+and command support on a fresh read before dispatch. Consume a review when
+sending, even if the outcome is uncertain. Omit an action when the receiver
+cannot preserve the intended order. Use `direct` for occurrence commands or
+`restart` if selecting or moving requires replacing the playing queue. The
+host warns about that restart before sending. A source may provide read-only
+queues without implementing any edits.

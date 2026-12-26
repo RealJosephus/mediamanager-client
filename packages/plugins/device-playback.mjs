@@ -1,5 +1,6 @@
 // @ts-check
 import { trackSummaries } from './video-metadata.mjs';
+import { identifier, identity, matches, receiverQueue, queueReview, applyQueueEdit } from './device-queue.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceDeviceCommand} Command */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceQueueModeCommand} ModeCommand */
@@ -14,20 +15,6 @@ import { trackSummaries } from './video-metadata.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaybackReport} Output */
 /** @typedef {Record<string, any>} Row */
 /** @typedef {Row & { Id: string, SupportedCommands?: string[] }} SessionRow */
-
-/** @param {unknown} value @returns {value is string} */
-function identifier(value) { return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,256}$/.test(value); }
-
-/** @param {string} value */
-function identity(value) {
-  return /^(?:[a-f0-9]{32}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/i.test(value)
-    ? value.replaceAll('-', '').toLowerCase() : value;
-}
-
-/** @param {unknown} value @param {string} expected */
-function matches(value, expected) {
-  return identifier(value) && identity(value) === identity(expected);
-}
 
 /** @param {Row} data @returns {Notice | undefined} */
 function displayMessage(data) {
@@ -135,9 +122,18 @@ function queuePosition(session) {
  * the current occurrence unambiguously, including after a reorder.
  * @param {Row} session @param {OrderField} orderField */
 export function queueState(session, orderField) {
-  const queue = queuePosition(session);
+  let queue = queuePosition(session);
   const entries = session.NowPlayingQueue;
-  const queueControls = !!queue || entries == null || Array.isArray(entries) && entries.length === 0;
+  const missing = entries == null || Array.isArray(entries) && entries.length === 0;
+  const { PlaylistIndex: index, PlaylistLength: length } = session;
+  const summary = orderField === 'Shuffle' && (index != null || length != null)
+    && !(index === 0 && length === 0 && missing);
+  if (summary) {
+    if (!Number.isSafeInteger(index) || !Number.isSafeInteger(length) || index < 0 || index >= length ||
+        length > 2147483647 || !missing && (queue?.index !== index || queue?.length !== length)) queue = undefined;
+    else if (missing) queue = { index, length };
+  }
+  const queueControls = !!queue || missing && !summary;
   const commands = Array.isArray(session.SupportedCommands) ? session.SupportedCommands : [];
   const state = session.PlayState;
   const repeat = queueControls && commands.includes('SetRepeatMode') ? repeatMode(state?.RepeatMode) : undefined;
@@ -147,7 +143,7 @@ export function queueState(session, orderField) {
       ? state.PlaybackOrder === 'Shuffle' : undefined;
   return {
     controls: { queueControls, ...queue && { queue }, ...repeat && { repeat }, ...shuffled !== undefined && { shuffled } },
-    occurrences: queue && entries.map((/** @type {Row} */ entry) => [entry.Id, entry.PlaylistItemId]),
+    occurrences: queue && !missing ? entries.map((/** @type {Row} */ entry) => [entry.Id, entry.PlaylistItemId]) : undefined,
   };
 }
 
@@ -328,6 +324,11 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
   if (!identifier(serverId) || !identifier(userId) || !deviceId || /^0{32}$/.test(identity(userId))) return;
   /** @type {Map<string, string>} */
   let revisions = new Map();
+  /** @type {Map<string, SessionRow>} */
+  let receivers = new Map();
+  /** @type {Map<string, { key: string; revision: string }>} */
+  const reviews = new Map();
+  const queuePrefix = !acceptQueueEdits ? undefined : orderField === 'Shuffle' ? '' : 'emby/';
   const connection = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
   let nextRevision = 0, generation = 0;
   /** @returns {Promise<Device[]>} */
@@ -337,7 +338,7 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     const relative = relativeSeek && rows.some(row => matches(row.UserId, userId) && row.DeviceId !== deviceId &&
       row.PlayState?.CanSeek === true && seconds(row.NowPlayingItem?.RunTimeTicks)) && await relativeSeek();
     if (reading !== generation) throw Error('configuration-changed');
-    const seen = new Set(), duplicate = new Set(), next = new Map();
+    const seen = new Set(), duplicate = new Set(), next = new Map(), active = new Map();
     for (const { Id } of rows) {
       if (seen.has(Id)) duplicate.add(Id);
       seen.add(Id);
@@ -356,9 +357,14 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
       const tracks = trackControls(session);
       const queue = queueState(session, orderField);
       const canSeek = state?.CanSeek === true && !!duration;
-      const key = JSON.stringify([playbackIdentity(session), tracks?.tracks, queue, !!relative && canSeek]);
+      const edits = queue.controls.queue && Array.isArray(session.SupportedCommands) && session.SupportedCommands.filter(
+        name => ['SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'].includes(name)).sort();
+      const key = JSON.stringify([playbackIdentity(session), tracks?.tracks, queue, edits, !!relative && canSeek]);
       const revision = revisions.get(key) ?? connection + '/' + ++nextRevision;
-      if (item && identifier(item.Id) && state) next.set(key, revision);
+      if (item && identifier(item.Id) && state) {
+        next.set(key, revision);
+        if (queue.controls.queue) active.set(revision, session);
+      }
       devices.push({
         id: session.Id, name: session.DeviceName.trim().slice(0, 160),
         client: typeof session.Client === 'string' ? session.Client.slice(0, 100) : '',
@@ -370,7 +376,41 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
       });
     }
     revisions = next;
+    receivers = active;
+    for (const revision of reviews.keys()) if (!active.has(revision)) reviews.delete(revision);
     return devices;
+  }
+
+  /** @param {string} id @param {string} revision */
+  async function reviewQueue(id, revision) {
+    const session = receivers.get(revision);
+    if (!session || session.Id !== id) throw Error('configuration-changed');
+    const queue = queueState(session, orderField).controls.queue;
+    if (!queue) throw Error('configuration-changed');
+    const reading = generation;
+    const value = await receiverQueue(request, userId, session, queue, queuePrefix);
+    if (reading !== generation) throw Error('configuration-changed');
+    const current = (await listPlaybackDevices()).find(device => device.id === id);
+    if (current?.playing?.revision !== revision) throw Error('configuration-changed');
+    const key = JSON.stringify(value);
+    const last = reviews.get(revision);
+    const stamp = last?.key === key ? last.revision : connection + '/queue/' + ++nextRevision;
+    reviews.set(revision, { key, revision: stamp });
+    return { ...value, revision: stamp };
+  }
+
+  /** @param {string} id @param {string} revision */
+  async function readDeviceQueue(id, revision) {
+    return queueReview(await reviewQueue(id, revision));
+  }
+
+  /** @param {string} id @param {string} revision @param {string} queueRevision @param {QueueEdit} edit */
+  async function editDeviceQueue(id, revision, queueRevision, edit) {
+    if (!queueRevision || reviews.get(revision)?.revision !== queueRevision) throw Error('configuration-changed');
+    const snapshot = await reviewQueue(id, revision);
+    if (snapshot.revision !== queueRevision || reviews.get(revision)?.revision !== queueRevision) throw Error('configuration-changed');
+    reviews.delete(revision);
+    await applyQueueEdit(request, id, snapshot, edit, queuePrefix);
   }
 
   /** @param {string} id @param {Command} command @param {string} [revision] */
@@ -445,16 +485,17 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     if (enabled && controls?.queueModes) {
       commands.push('SetRepeatMode', orderField === 'Shuffle' ? 'SetShuffle' : 'SetShuffleQueue');
     }
-    // The Jellyfin capabilities enum does not include these Emby commands.
-    // MediaManager can relay them from a different controller protocol.
-    if (enabled && controls?.queueEdits && acceptQueueEdits && orderField === 'Shuffle') {
+    // The Jellyfin capabilities enum does not include occurrence commands.
+    // Use the server's string-valued capabilities route when available.
+    const editing = enabled && controls?.queueEdits && queuePrefix !== undefined;
+    if (editing) {
       commands.push('SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist');
     }
     if (enabled && controls?.volume) commands.push('SetVolume', 'VolumeUp', 'VolumeDown');
     if (enabled && controls?.mute) commands.push('Mute', 'Unmute', 'ToggleMute');
     if (enabled && controls?.audioTracks) commands.push('SetAudioStreamIndex');
     if (enabled && controls?.subtitleTracks) commands.push('SetSubtitleStreamIndex');
-    await request('Sessions/Capabilities/Full', { method: 'POST', body: JSON.stringify({
+    await request((editing ? queuePrefix : '') + 'Sessions/Capabilities/Full', { method: 'POST', body: JSON.stringify({
       PlayableMediaTypes: enabled ? ['Video'] : [], SupportedCommands: commands, SupportsMediaControl: enabled,
       SupportsPersistentIdentifier: true,
     }) });
@@ -508,5 +549,5 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
       audio: data.AudioStreamIndex ?? undefined, subtitle: data.SubtitleStreamIndex ?? undefined,
       ...data.ItemIds.length > 1 && { queue: { itemIds: data.ItemIds.slice(), index } } };
   }
-  return { listPlaybackDevices, sendDeviceCommand, setPlaybackReceiver, decodeDeviceCommand };
+  return { listPlaybackDevices, readDeviceQueue, editDeviceQueue, sendDeviceCommand, setPlaybackReceiver, decodeDeviceCommand };
 }

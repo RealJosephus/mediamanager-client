@@ -236,7 +236,8 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
           if (route === '/SyncPlay/SetRepeatMode') { repeat = body.Mode; queue('RepeatMode'); return empty(); }
           if (route === '/SyncPlay/SetShuffleMode') { shuffle = body.Mode; queue('ShuffleMode'); return empty(); }
           if (route === '/SyncPlay/Leave') { update('GroupLeft', groupId); return empty(); }
-          if (route.startsWith('/SyncPlay/') || route.startsWith('/Sessions/Playing') || route === '/Sessions/Capabilities/Full') return empty();
+          if (route.startsWith('/SyncPlay/') || route.startsWith('/Sessions/Playing') ||
+              route === '/Sessions/Capabilities/Full' || route === '/emby/Sessions/Capabilities/Full') return empty();
           return json({}, 404);
         });
       },
@@ -570,8 +571,8 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       const last = () => reports('/Progress').at(-1);
       const play = (PlayCommand, extra = {}) => publish('Play', { PlayCommand, ControllingUserId: user, ItemIds: [item], ...extra });
       const send = (Command, extra = {}) => publish('Playstate', { Command, ControllingUserId: user, ...extra });
-      assert.deepEqual(requests.filter(row => row.route === '/Sessions/Capabilities/Full').at(-1).body.SupportedCommands,
-        ['DisplayMessage', 'SetRepeatMode', 'SetShuffleQueue']);
+      assert.deepEqual(requests.filter(row => row.route === '/emby/Sessions/Capabilities/Full').at(-1).body.SupportedCommands,
+        ['DisplayMessage', 'SetRepeatMode', 'SetShuffleQueue', 'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist']);
       const mode = (Name, args) => publish('GeneralCommand', { Name, Arguments: args, ControllingUserId: user });
       const notice = (Text, extra = {}) => publish('GeneralCommand', {
         Name: 'DisplayMessage', Arguments: { Text, Header: 'Screening room', ...extra },

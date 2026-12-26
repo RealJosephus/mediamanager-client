@@ -114,7 +114,8 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
       ['SetRepeatMode', name === 'Emby' ? 'SetShuffle' : 'SetShuffleQueue']);
     await session.setPlaybackReceiver!(true, { volume: false, mute: false, queueEdits: true });
     assert.deepEqual(JSON.parse(calls.at(-1)!.body!).SupportedCommands,
-      name === 'Emby' ? ['SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'] : []);
+      name !== 'Jellyfin' ? ['SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'] : []);
+    assert.equal(calls.at(-1)!.url.pathname.includes('/emby/Sessions/'), name !== 'Jellyfin');
     const edit = (Name: string, args: object, controller = user, ServerId = 'server') =>
       session.decodeDeviceCommand!({ MessageType: 'GeneralCommand', ServerId, Data: { ControllingUserId: controller, Name, Arguments: args } });
     const queueId = 'entry-2', select = { PlaylistItemId: queueId };
@@ -328,6 +329,112 @@ test('Emby queue reports and commands use the advertised boolean shuffle field a
     ['Sessions/receiver/Command', { Name: 'SetShuffle', Arguments: { Shuffle: false } }],
     ['Sessions/receiver/Command', { Name: 'SetShuffle', Arguments: { Shuffle: true } }],
   ]);
+});
+
+test('Emby scalar queue positions require a fresh authorized occurrence list for each edit', async () => {
+  const receiver = { ...target, PlaylistIndex: 1, PlaylistLength: 3,
+    SupportedCommands: ['SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'] };
+  const rows = ['a', 'b', 'c'].map(key => ({ Id: movie, Name: 'Film', PlaylistItemId: 'private-' + key, Path: 'private-path' }));
+  const writes: unknown[] = [];
+  let release = true, reads = 0;
+  const api = devicePlayback(async (path, init) => {
+    if (path.startsWith('Sessions?')) return Response.json(release ? [receiver] : []);
+    if (path === 'Sessions/PlayQueue?Id=receiver') {
+      assert.equal(init?.cache, 'no-store');
+      reads++;
+      return Response.json({ Items: rows, TotalRecordCount: rows.length });
+    }
+    assert.equal(path, 'Sessions/receiver/Command');
+    assert.equal(init?.method, 'POST');
+    writes.push(JSON.parse(String(init.body)));
+    return new Response(null, { status: 204 });
+  }, 'server', user, 'controller', { orderField: 'Shuffle' })!;
+  const current = async () => (await api.listPlaybackDevices())[0]!.playing!;
+  const first = await current();
+  assert.deepEqual(first.queue, { index: 1, length: 3 });
+  const revision = first.revision!;
+  assert.equal(reads, 0);
+  const read = () => api.readDeviceQueue(target.Id, revision);
+  const a = await read();
+  assert.deepEqual(a, await read());
+  assert.doesNotMatch(JSON.stringify(a), /private/);
+  assert.deepEqual([a.index, a.select, a.move, a.remove], [1, 'direct', 'direct', true]);
+  assert.deepEqual(a.entries.map(row => row.title), ['Film', 'Film', 'Film']);
+  const choose = () => api.editDeviceQueue(target.Id, revision, a.revision,
+    { type: 'select-entry', queueId: a.entries[0]!.queueId });
+  rows.reverse();
+  await assert.rejects(choose(), /configuration-changed/);
+  assert.equal(writes.length, 0);
+  const b = await read();
+  assert.notEqual(a.revision, b.revision);
+  const move = () => api.editDeviceQueue(target.Id, revision, b.revision,
+    { type: 'move-entry', queueId: b.entries[0]!.queueId, index: 2 });
+  await move();
+  await assert.rejects(move(), /configuration-changed/);
+  const c = await read();
+  await api.editDeviceQueue(target.Id, revision, c.revision,
+    { type: 'remove-entries', queueIds: [c.entries[2]!.queueId, c.entries[0]!.queueId] });
+  assert.deepEqual(writes, [{ Name: 'MovePlaylistItem', Arguments: { PlaylistItemId: 'private-c', NewIndex: '2' } },
+    { Name: 'RemoveFromPlaylist', Arguments: { PlaylistItemIds: 'private-a,private-c' } }]);
+  const d = await read();
+  await assert.rejects(api.editDeviceQueue(target.Id, revision, d.revision,
+    { type: 'remove-entries', queueIds: [d.entries[2]!.queueId, a.entries[0]!.queueId] }), /configuration-changed/);
+  rows[0]!.PlaylistItemId = rows[1]!.PlaylistItemId;
+  await assert.rejects(read(), /configuration-changed/);
+  rows[0]!.PlaylistItemId = 'private-c';
+  rows[1]!.Id = 'different';
+  await assert.rejects(read(), /configuration-changed/);
+  rows[1]!.Id = movie;
+  release = false;
+  await assert.rejects(read(), /configuration-changed/);
+  release = true;
+  assert.notEqual((await current()).revision, revision);
+  for (const index of [-1, 0.1, 3]) {
+    receiver.PlaylistIndex = index;
+    const invalid = await current();
+    assert.equal(invalid.queue, undefined);
+    assert.equal(invalid.queueControls, false);
+  }
+  assert.equal(writes.length, 2);
+});
+
+test('Jellyfin queue reviews reconstruct catalog order and preserve the current item across PlayNow moves', async () => {
+  const items = [movie, version, '4'.repeat(32)].map((Id, i) => ({ Id, Name: 'Movie ' + i }));
+  const queue = items.map(({ Id }, i) => ({ Id, PlaylistItemId: 'private-' + i }));
+  const receiver = { ...target, PlaylistItemId: queue[0]!.PlaylistItemId, NowPlayingQueue: queue };
+  const sent: URL[] = [];
+  const api = devicePlayback(async (path, init) => {
+    if (path.startsWith('Sessions?')) return Response.json([receiver]);
+    if (path.startsWith('Items?')) {
+      const query = new URL(path, 'https://server/').searchParams;
+      assert.equal(query.get('UserId'), user);
+      assert.equal(query.get('Ids'), items.map(item => item.Id).join(','));
+      return Response.json({ Items: items.toReversed() });
+    }
+    assert.equal(init?.method, 'POST');
+    sent.push(new URL(path, 'https://server/'));
+    return new Response(null, { status: 204 });
+  }, 'server', user, 'controller')!;
+  const review = async () => {
+    const revision = (await api.listPlaybackDevices())[0]!.playing!.revision!;
+    return { revision, data: await api.readDeviceQueue(target.Id, revision) };
+  };
+  const { revision, data } = await review();
+  assert.deepEqual(data.entries.map(row => row.title), ['Movie 0', 'Movie 1', 'Movie 2']);
+  assert.deepEqual([data.select, data.move, data.remove], ['restart', 'restart', false]);
+  await api.editDeviceQueue(target.Id, revision, data.revision,
+    { type: 'move-entry', queueId: data.entries[2]!.queueId, index: 0 });
+  const { data: next } = await review();
+  await api.editDeviceQueue(target.Id, revision, next.revision,
+    { type: 'select-entry', queueId: next.entries[1]!.queueId });
+  assert.deepEqual(sent.map(url => [url.pathname, Object.fromEntries(url.searchParams)]), [
+    ['/Sessions/receiver/Playing', { playCommand: 'PlayNow', itemIds: [items[2]!.Id, movie, version].join(','), startIndex: '1' }],
+    ['/Sessions/receiver/Playing', { playCommand: 'PlayNow', itemIds: items.map(item => item.Id).join(','), startIndex: '1' }],
+  ]);
+  queue.push({ Id: movie, PlaylistItemId: 'copy' });
+  const { data: repeated } = await review();
+  assert.equal(repeated.entries.length, 4);
+  assert.deepEqual([repeated.select, repeated.move, repeated.remove], [undefined, undefined, false]);
 });
 
 test('queue modes require a reviewed receiver and translate between command and state values', async () => {
