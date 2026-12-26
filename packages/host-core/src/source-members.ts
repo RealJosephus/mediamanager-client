@@ -37,7 +37,7 @@ export const sourceMembers = {
   leaveSyncGroup: 'method', syncClock: 'method', sendSyncAction: 'method', decodeSyncEvent: 'method',
   loadAccountState: 'method', readAccountImage: 'method', saveAccountState: 'method', performAccountAction: 'method',
   loadAdminState: 'method', loadItemAdminState: 'method', browseAdminDirectory: 'method', readAdminResource: 'method',
-  readAdminImage: 'method', saveAdminState: 'method',
+  readAdminImage: 'method', previewAdminState: 'method', saveAdminState: 'method',
   performAdminAction: 'method', ingestCrossSourceWatchEvents: 'method', listCrossSourceWatchStates: 'method',
   setFavorite: 'method', update: 'method', signOut: 'method',
 } as const satisfies SessionContract;

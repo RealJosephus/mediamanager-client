@@ -163,6 +163,18 @@ async function parameters(context, parent, key) {
     return { current, sub: await stage(context, answer, true), selection: key, id: selected };
   }
   let original = await load();
+  /** @type {Stage | undefined} */
+  let preview;
+  /** @param {Stage} form */
+  function canPreview(form) {
+    return form.refresh.has('Tonemap') && enabled(form.form, 'Tonemap') &&
+      form.form.fields.some(item => item.id === 'Tonemap' && item.kind === 'select');
+  }
+  function render() {
+    const form = preview ?? original.sub;
+    return { ...stateFor(context, preview ? { ...form, reset: false } : form),
+      ...(canPreview(form) && { previewFields: ['Tonemap'] }) };
+  }
   /** @param {typeof original} current @param {Wire} values @param {string} [value] */
   async function refresh(current, values, value) {
     const answer = await postback(context, current.current.form.object, 'RefreshCommand', value,
@@ -171,6 +183,21 @@ async function parameters(context, parent, key) {
     const refreshed = await stage(context, answer, true, true);
     if (refreshed.type !== current.sub.type) throw changed();
     return refreshed;
+  }
+  /** Recreate a preview from a fresh parent even at save time. No response
+   * from a previous command is ever written over a newer server document.
+   * @param {typeof original} current @param {string} value */
+  async function simulate(current, value) {
+    if (!canPreview(original.sub)) throw forbidden();
+    if (!canPreview(current.sub) || original.sub.type !== current.sub.type) throw changed();
+    confirm(current.sub.form, disclosedSettings(original.sub));
+    const selected = { Tonemap: value };
+    applyEdits(original.sub.form, current.sub.form, selected);
+    if (original.sub.form.values.Tonemap === value) return;
+    const updated = await refresh(current, current.sub.form.object, value);
+    if (!canPreview(updated)) throw changed();
+    confirm(updated.form, selected);
+    return updated;
   }
   /** @param {typeof original} latest @param {Stage} pending @param {Readonly<Wire>} changes @param {() => void} consume */
   async function commitParameters(latest, pending, changes, consume) {
@@ -185,11 +212,18 @@ async function parameters(context, parent, key) {
     consume();
     await commit(context, acknowledged.form.object, latest.current.tag);
     original = await load();
+    preview = undefined;
     if (latest.sub.type !== original.sub.type) throw changed();
     confirm(original.sub.form, changes);
   }
-  return { state: stateFor(context, original.sub), async act(id, values, consume) {
-    if (id !== '@defaults' || !original.sub.reset || Object.keys(values).length) throw forbidden();
+  return { state: render(), async preview(selection) {
+    if (!record(selection) || Object.keys(selection).length !== 1 || typeof selection.Tonemap !== 'string') throw forbidden();
+    const latest = await load();
+    preview = await simulate(latest, selection.Tonemap);
+    if (!preview) original = latest;
+    return render();
+  }, async act(id, values, consume) {
+    if (preview || id !== '@defaults' || !original.sub.reset || Object.keys(values).length) throw forbidden();
     const latest = await load();
     checkReset(original.sub, latest.sub);
     if (!latest.sub.defaults) throw forbidden();
@@ -203,6 +237,14 @@ async function parameters(context, parent, key) {
     if (!record(changes)) throw forbidden();
     const latest = await load();
     if (original.id !== latest.id || original.selection !== latest.selection || original.sub.type !== latest.sub.type) throw changed();
+    if (preview) {
+      if (typeof changes.Tonemap !== 'string' || preview.form.values.Tonemap !== changes.Tonemap) throw changed();
+      const pending = await simulate(latest, changes.Tonemap);
+      if (!pending) throw changed();
+      applyEdits(preview.form, pending.form, changes);
+      await commitParameters(latest, pending, changes, consume);
+      return render();
+    }
     applyEdits(original.sub.form, latest.sub.form, changes);
     if (Object.keys(changes).length) {
       let pending = latest.sub;
@@ -216,7 +258,7 @@ async function parameters(context, parent, key) {
       }
       await commitParameters(latest, pending, changes, consume);
     } else original = latest;
-    return stateFor(context, original.sub);
+    return render();
   } };
 }
 

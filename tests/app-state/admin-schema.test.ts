@@ -275,6 +275,73 @@ test('native and web administrator views forward independent formatting preferen
   assert.deepEqual(calls, [['activity', undefined, 'zh-CN', formats], ['activity', 'form', 'zh-CN', formats]]);
 });
 
+test('dependent forms expose only approved discrete previews and retain the saved selection until one confirmed write', async () => {
+  const calls: unknown[] = [];
+  const form = (automatic: boolean, version: number): SourceAdminState => ({
+    schema: { version: 1, sections: [
+      { id: 'modes', title: 'Modes', fields: [
+        { id: 'auto', kind: 'switch', label: 'Automatic' },
+        { id: 'password', kind: 'secret', label: 'Password' },
+        ...automatic ? [] : [{ id: 'level', kind: 'number' as const, label: 'Level', min: 1, max: 10 }],
+      ] },
+      { id: 'commands', title: 'Commands', fields: [{ id: 'reset', kind: 'danger-action', label: 'Reset', confirmMessage: 'Reset?' }] },
+    ] }, editableFields: ['auto', 'password', ...automatic ? [] : ['level']], previewFields: ['auto'],
+    values: { auto: automatic, password: '', ...!automatic && { level: 2 } }, baselineSnapshot: { version, internal: 'private' },
+  });
+  const plugin: SourcePlugin = { manifest: { id: 'editor', version: '1.0.0', slot: 'source', name: 'Editor',
+    sourceCapabilities: ['declarativeAdmin'] }, async connect() {
+    return { serverId: 'server', serverName: 'Server', playable: true, signOut: async () => {},
+      async loadAdminState(page) {
+        return page === 'secret' ? { ...form(true, 1), previewFields: ['password'] } : form(true, 1);
+      },
+      async previewAdminState(selection, baseline) {
+        calls.push(['preview', selection, baseline.version]);
+        return form(selection.auto === true, Number(baseline.version) + 1);
+      },
+      async saveAdminState(changes, baseline) {
+        calls.push(['save', changes, baseline.version]);
+        const next = form(false, Number(baseline.version) + 1);
+        return { ...next, values: { ...next.values, ...changes } };
+      },
+      async performAdminAction() { throw Error('unexpected command'); },
+    };
+  } };
+  const hub = createLibraryHub([plugin], '1');
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: {} });
+  await assert.rejects(hub.loadAdminView(slotId, 'secret'), /response/);
+  const original = await hub.loadAdminView(slotId, 'modes', 'form');
+  assert.deepEqual(original.previewFields, ['auto']);
+  await assert.rejects(hub.previewAdminView(slotId, original.revision, { password: 'secret' }), /forbidden/);
+  await assert.rejects(hub.previewAdminView(slotId, original.revision, { auto: false, password: '' }), /forbidden/);
+  await assert.rejects(hub.previewAdminView(slotId, original.revision, { auto: 1 }), /invalid-setting/);
+  await assert.rejects(hub.saveAdminView(slotId, original.revision, { auto: false }), /configuration-changed/);
+  assert.deepEqual(calls, []);
+  const selection = { auto: false };
+  const pending = hub.previewAdminView(slotId, original.revision, selection);
+  selection.auto = true;
+  await assert.rejects(hub.saveAdminView(slotId, original.revision, { password: 'changed' }), /configuration-changed/);
+  const preview = await pending;
+  assert.equal(preview.previewActive, true);
+  assert.equal(preview.values.auto, true);
+  assert.equal(preview.values.level, 2);
+  assert.equal(preview.canPerformActions, false);
+  assert.doesNotMatch(JSON.stringify(preview), /private/);
+  await assert.rejects(hub.performAdminAction(slotId, preview.revision, 'reset', {}), /forbidden/);
+  await assert.rejects(hub.previewAdminView(slotId, original.revision, { auto: true }), /configuration-changed/);
+  await assert.rejects(hub.saveAdminView(slotId, preview.revision, { level: 3 }), /configuration-changed/);
+  await assert.rejects(hub.saveAdminView(slotId, preview.revision, { auto: false, level: 11 }), /invalid-setting/);
+  const restored = await hub.previewAdminView(slotId, preview.revision, { auto: true });
+  assert.equal(restored.previewActive, false);
+  assert.equal(Object.hasOwn(restored.values, 'level'), false);
+  assert.equal(restored.canPerformActions, true);
+  const again = await hub.previewAdminView(slotId, restored.revision, { auto: false });
+  const final = await hub.saveAdminView(slotId, again.revision, { auto: false, level: 3 });
+  assert.equal(final.previewActive, false);
+  assert.deepEqual(final.values, { auto: false, level: 3, password: '' });
+  assert.deepEqual(calls, [['preview', { auto: false }, 1], ['preview', { auto: true }, 2], ['preview', { auto: false }, 3],
+    ['save', { auto: false, level: 3 }, 4]]);
+});
+
 test('read-only admin queries grant no writes, file access or secret input', async () => {
   const state: SourceAdminState = { schema: { version: 1, sections: [
     { id: 'matches', title: 'Matches', fields: [{ kind: 'status-card', id: 'row', label: 'Result' }] },

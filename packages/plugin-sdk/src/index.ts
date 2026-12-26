@@ -860,6 +860,10 @@ export interface SourceAdminState {
   values: Readonly<Record<string, unknown>>;
   baselineSnapshot: Readonly<Record<string, unknown>>;
   editableFields?: readonly string[];
+  /** Editable switches or selects that determine the controls of this section.
+   * Previewing sends only these inputs. Keep their IDs and section stable
+   * across previews and echo the selection in values without saving it. */
+  previewFields?: readonly string[];
   /** Field ID to opaque, session-stable key for non-secret action inputs.
    * Never reuse a key for another record or a different option identity.
    * A browsed path may be retained, but requires fresh grants on each revision. */
@@ -1219,6 +1223,10 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   readAdminResource?(baseline: Readonly<Record<string, unknown>>, reference: string, kind: 'script' | 'style'): Promise<string>;
   /** Resolve one image-preview field of this revision. Return JPEG/PNG data or a public HTTP(S) URL. */
   readAdminImage?(baseline: Readonly<Record<string, unknown>>, fieldId: string): Promise<string>;
+  /** Recalculate a dependent form without committing any change. Return a
+   * fresh private revision. Saving still receives all unsaved edits together. */
+  previewAdminState?(selection: Readonly<Record<string, unknown>>,
+    baselineSnapshot: Readonly<Record<string, unknown>>): Promise<SourceAdminState>;
   saveAdminState?(
     changes: Readonly<Record<string, unknown>>,
     baselineSnapshot: Readonly<Record<string, unknown>>,

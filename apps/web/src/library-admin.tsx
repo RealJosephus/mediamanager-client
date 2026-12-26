@@ -22,6 +22,8 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
   const host = useMemo(() => ({
     loadAdminView: (id: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats, scope?: 'account',
       query?: Readonly<Record<string, unknown>>) => source.call('loadAdminView', id, page, presentation, formats, scope, query),
+    previewAdminView: (id: string, revision: string, selection: Readonly<Record<string, unknown>>) =>
+      source.call('previewAdminView', id, revision, selection),
     saveAdminView: (id: string, revision: string, changes: Readonly<Record<string, unknown>>) =>
       source.call('saveAdminView', id, revision, changes),
     browseAdminDirectory: (id: string, revision: string, field: string, parent?: string) =>

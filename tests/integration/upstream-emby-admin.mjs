@@ -107,11 +107,14 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
     assert.ok(!JSON.stringify(parameters).includes('FilterParameters'));
     try {
       const defaults = parameters.values.Tonemap;
-      const adjusted = await owner.saveAdminState({ Tonemap: 'reinhard' }, parameters.baselineSnapshot);
+      assert.deepEqual(parameters.previewFields, ['Tonemap']);
+      const adjusted = await owner.previewAdminState({ Tonemap: 'reinhard' }, parameters.baselineSnapshot);
       assert.equal(adjusted.values.Tonemap, 'reinhard');
       assert.ok(adjusted.editableFields.includes('Param'));
       assert.ok(byId(adjusted, 'Param').description);
-      const customized = await owner.saveAdminState({ Param: 0.375 }, adjusted.baselineSnapshot);
+      assert.deepEqual((await imageForm()).Object, original.Object);
+      const customized = await owner.saveAdminState({ Tonemap: 'reinhard', Param: 0.375 }, adjusted.baselineSnapshot);
+      assert.equal(customized.values.Tonemap, 'reinhard');
       assert.equal(customized.values.Param, 0.375);
       const fresh = await form(filterPage);
       assert.equal(fresh.values.Param, 0.375);

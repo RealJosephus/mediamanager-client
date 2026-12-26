@@ -14,6 +14,7 @@ import { imageEditor, imagePage } from './image-tonemapping.mjs';
 /** @typedef {{ request: Request; get: (path: string) => Promise<unknown>; tr: Translate; verify: () => Promise<Wire>;
  * child: (open: () => Promise<Editor>) => string }} Context */
 /** @typedef {{ state: State; save?: (changes: Readonly<Wire>, consume: () => void) => Promise<State>;
+ * preview?: (selection: Readonly<Wire>) => Promise<State>;
  * act?: (id: string, values: Readonly<Wire>, consume: () => void) => Promise<ActionResult>;
  * close?: () => Promise<void> }} Editor */
 

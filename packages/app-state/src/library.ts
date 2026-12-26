@@ -1,6 +1,7 @@
 import { bookPreferences, checkBookProgress, type BookState, type ReadingDirection } from './reading.ts';
 import { newLibraryId } from './library-id.ts';
 import { checkedActionDraftKeys, copyAdminData } from './admin-draft.ts';
+import { bindPreview, previewActive, previewSelection, type AdminPreview } from './admin-preview.ts';
 import { connectionAddress } from '@mediamanager/host-core/source-runtime';
 import { sameDecoderFiles, validDecoderTracks } from '@mediamanager/host-core/decoder-tracks';
 import { connectionFlows } from './connection-flows.ts';
@@ -207,8 +208,9 @@ interface SlotRuntime {
   grantEpoch?: number;
 }
 
-export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'actionDraftKeys' | 'asymmetricProtectedFields' | 'pages' | 'document' | 'live' | 'query'> & {
+export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'previewFields' | 'actionDraftKeys' | 'asymmetricProtectedFields' | 'pages' | 'document' | 'live' | 'query'> & {
   revision: string; canBrowseDirectories: boolean; canPerformActions: boolean;
+  previewActive?: boolean;
 };
 
 interface PlaybackBinding {
@@ -274,7 +276,7 @@ export function createLibraryHub(
   const disabling = new Set<string>();
   const negotiating = new Map<Promise<LibraryStream>, string>();
   const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; presentation?: 'form'; account: boolean;
-    directories: AdminPathGrants; running?: { actionId: string; controller?: AbortController } }>();
+    directories: AdminPathGrants; preview?: AdminPreview; running?: { actionId: string; controller?: AbortController } }>();
   const adminAccess = new Map<string, symbol>();
   const adminPending = new WeakMap<SourceSession, Promise<void>>();
   const pendingWrites = new Map<string, Map<AbortController, string>>();
@@ -1057,7 +1059,7 @@ export function createLibraryHub(
   }
 
   function publishAdminView(slotId: string, supplied: SourceAdminState, session: SourceSession, presentation?: 'form', account = false,
-    queried = false): AdminView {
+    queried = false, previous?: AdminPreview): AdminView {
     if (requireAdmin(slotId) !== session) throw new Error('forbidden');
     // The provider owns its opaque baseline. Only the form crosses into the
     // renderer, which must not hold a reference to the validation snapshot.
@@ -1090,14 +1092,19 @@ export function createLibraryHub(
             ? !['text', 'number', 'switch', 'select', 'multiselect', 'record-list'].includes(field.kind)
             : field.kind !== 'status-card')))) throw Error('response');
     }
-    const canPerformActions = !readOnly && !!(account ? session.performAccountAction : session.performAdminAction);
+    const preview = bindPreview({ ...state, values, editableFields }, !readOnly && !live && !account && !state.document &&
+      !state.actionDraftKeys && !!session.previewAdminState && !!session.loadAdminState &&
+      !!runtimes.get(slotId)?.slot.capabilities.includes('declarativeAdmin'), previous);
+    const staged = previewActive(preview);
+    const canPerformActions = !staged && !readOnly && !!(account ? session.performAccountAction : session.performAdminAction);
     const actionDraftKeys = checkedActionDraftKeys(state, canPerformActions);
-    const view = copyAdminData({ schema: state.schema, values, editableFields, actionDraftKeys,
+    const view = copyAdminData({ schema: state.schema, values: { ...values, ...preview?.saved }, editableFields, actionDraftKeys,
+      ...(preview && { previewFields: state.previewFields, previewActive: staged }),
       asymmetricProtectedFields: state.asymmetricProtectedFields, pages: state.pages, document, revision,
       live: live && { topic: live.topic, refreshSeconds: live.refreshSeconds },
       ...(query && { query }), canBrowseDirectories: !readOnly && !account && !!directoryProvider(slotId, session), canPerformActions });
     if (readOnly) adminSnapshots.delete(slotId);
-    else adminSnapshots.set(slotId, { revision, presentation, account, state: { ...state, values, editableFields, document, baselineSnapshot }, directories: new AdminPathGrants() });
+    else adminSnapshots.set(slotId, { revision, presentation, account, preview, state: { ...state, values, editableFields, document, baselineSnapshot }, directories: new AdminPathGrants() });
     return view;
   }
 
@@ -2066,12 +2073,26 @@ export function createLibraryHub(
       return image;
     },
 
+    async previewAdminView(slotId: string, revision: string, selection: Readonly<Record<string, unknown>>): Promise<AdminView> {
+      const session = requireAdmin(slotId);
+      const { state, preview, presentation } = adminSnapshot(slotId, revision);
+      if (!session.previewAdminState || !preview) throw new Error('forbidden');
+      const selected = previewSelection(state, selection);
+      return adminOperation(slotId, session, 'write', async check => {
+        const next = await session.previewAdminState!({ ...selected }, state.baselineSnapshot);
+        check();
+        return publishAdminView(slotId, next, session, presentation, false, false, { ...preview, selected });
+      });
+    },
+
     async saveAdminView(slotId: string, revision: string, changes: Readonly<Record<string, unknown>>): Promise<AdminView> {
       const session = requireAdmin(slotId);
-      const { state: snapshot, directories, presentation, account } = adminSnapshot(slotId, revision);
+      const { state: snapshot, directories, presentation, account, preview } = adminSnapshot(slotId, revision);
       const save = account ? session.saveAccountState : session.saveAdminState;
       if (!save) throw new Error('forbidden');
       changes = copyAdminData(changes);
+      if (preview && Object.keys(preview.selected).some(key =>
+        (Object.hasOwn(changes, key) ? changes[key] : preview.saved[key]) !== preview.selected[key])) throw Error('configuration-changed');
       const fields = snapshot.schema.sections.flatMap(section => section.fields);
       const values = { ...snapshot.values, ...changes };
       for (const [key, value] of Object.entries(changes)) {
@@ -2091,7 +2112,7 @@ export function createLibraryHub(
     async performAdminAction(slotId: string, revision: string, actionId: string, values: Readonly<Record<string, unknown>>) {
       const session = requireAdmin(slotId);
       const current = adminSnapshot(slotId, revision);
-      if (current.running) throw new Error('forbidden');
+      if (current.running || previewActive(current.preview)) throw new Error('forbidden');
       const { state: snapshot, directories } = current;
       values = copyAdminData(values);
       const draft = { ...snapshot.values, ...values };

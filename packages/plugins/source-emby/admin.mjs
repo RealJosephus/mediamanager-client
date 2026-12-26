@@ -87,7 +87,7 @@ export function accountHistory(version) {
   return { tracks: atLeast(version, '4.7.0.33'), search: atLeast(version, '4.10.0.5') };
 }
 
-/** @typedef {Required<Pick<SourceSession, 'loadAdminState' | 'saveAdminState' | 'performAdminAction' | 'browseAdminDirectory' | 'readAdminImage'>> & { dispose(): Promise<void> }} Admin */
+/** @typedef {Required<Pick<SourceSession, 'loadAdminState' | 'previewAdminState' | 'saveAdminState' | 'performAdminAction' | 'browseAdminDirectory' | 'readAdminImage'>> & { dispose(): Promise<void> }} Admin */
 /** @param {Request} request @param {string} userId @param {string} serverId @param {string} locale @param {string} root @param {string} [deviceId] @returns {Admin} */
 export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   async function readVersion() {
@@ -413,6 +413,13 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         if (!unavailable(error) && !(error instanceof Error && error.message === 'unsupported')) throw error;
         return publish(notice(target.label, tr('This editor is unavailable on the current server.')));
       }
+    }),
+    previewAdminState: (selection, snapshot) => serialized(async () => {
+      if (snapshot?.revision !== sessionId + '/' + revision) throw new Error('configuration-changed');
+      if (!encoder?.preview) throw new Error('forbidden');
+      await authorize();
+      const state = await encoder.preview(selection);
+      return publish(state, undefined, false, undefined, { ...encoder, state });
     }),
     saveAdminState: (changes, snapshot) => serialized(async () => {
       if (encoder) {

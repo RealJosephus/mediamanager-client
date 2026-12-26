@@ -175,6 +175,42 @@ test('filter refresh stays bound to its parent, exposes algorithm settings and p
   await assert.rejects(admin.performAdminAction('@defaults', {}, tuned.baselineSnapshot));
 });
 
+test('filter preview never saves and commits a newly revealed parameter with its algorithm in one write', async () => {
+  const { admin, data, load, control } = await fixture();
+  const page = (await load()).pages![0]!.value;
+  const initial = await load(page);
+  assert.deepEqual(initial.previewFields, ['Tonemap']);
+  const selection = { Tonemap: 'reinhard' };
+  await assert.rejects(admin.previewAdminState({ ...selection, Weight: 7 }, initial.baselineSnapshot), /forbidden/);
+  await assert.rejects(admin.previewAdminState({ Tonemap: 'absent' }, initial.baselineSnapshot), /invalid-setting/);
+  control.wrongFilter = true;
+  await assert.rejects(admin.previewAdminState(selection, initial.baselineSnapshot), /configuration-changed/);
+  control.wrongFilter = false;
+  const preview = await admin.previewAdminState(selection, initial.baselineSnapshot);
+  assert.ok(preview.editableFields!.includes('Param'));
+  assert.equal(preview.values.Tonemap, 'reinhard');
+  assert.doesNotMatch(JSON.stringify(preview), /private\.|FilterOptionsCommand|Unknown/);
+  await assert.rejects(admin.saveAdminState(selection, initial.baselineSnapshot), /configuration-changed/);
+  await assert.rejects(admin.saveAdminState({ Param: 0.3 }, preview.baselineSnapshot), /configuration-changed/);
+  await assert.rejects(admin.performAdminAction('@defaults', {}, preview.baselineSnapshot), /forbidden/);
+  const back = await admin.previewAdminState({ Tonemap: 'linear' }, preview.baselineSnapshot);
+  assert.equal(Object.hasOwn(back.values, 'Param'), false);
+  const staged = await admin.previewAdminState(selection, back.baselineSnapshot);
+  assert.equal(control.writes, 0);
+  assert.equal(data.FilterParameters.Tonemap, 'linear');
+  const edits = { ...selection, Param: 0.375, Weight: 7 };
+  data.FilterParameters.Weight = 8;
+  await assert.rejects(admin.saveAdminState(edits, staged.baselineSnapshot), /configuration-changed/);
+  assert.equal(control.writes, 0);
+  data.FilterParameters.Weight = 4;
+  data.Unknown = 'private.latest';
+  const saved = await admin.saveAdminState(edits, staged.baselineSnapshot);
+  assert.equal(control.writes, 1);
+  assert.equal(data.Unknown, 'private.latest');
+  for (const [field, value] of Object.entries(edits)) assert.equal(saved.values[field], value);
+  assert.equal((await load(page)).values.Param, 0.375);
+});
+
 test('parent reset uses the advertised server command and rejects a withdrawn or superseded reset', async () => {
   const { admin, load, id, data, control } = await fixture();
   const initial = await load();

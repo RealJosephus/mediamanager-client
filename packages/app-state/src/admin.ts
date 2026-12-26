@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fieldValueError, isInputField, isUiFieldEnabled, isUiFieldVisible, type SourceAdminActionResult, type UiSchemaOption, type UiSchemaSection } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 
-type AdminHost = Pick<ReturnType<typeof createLibraryHub>, 'loadAdminView' | 'saveAdminView' | 'performAdminAction' | 'cancelAdminAction' | 'browseAdminDirectory' | 'readAdminImage'>;
+type AdminHost = Pick<ReturnType<typeof createLibraryHub>, 'loadAdminView' | 'previewAdminView' | 'saveAdminView' | 'performAdminAction' | 'cancelAdminAction' | 'browseAdminDirectory' | 'readAdminImage'>;
 type AdminView = Awaited<ReturnType<AdminHost['loadAdminView']>>;
 
 export type EditMetadata = (slotId: string, page: string | undefined, title: string, label?: string) => (() => void) | undefined;
@@ -150,7 +150,16 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   async function reconcile(previous: AdminView, values: typeof draft) {
     const token = lifetime.current;
     try {
-      const next = await load();
+      let next = await load();
+      if (token !== lifetime.current) return;
+      // Rebuild a dependent section before rebasing its edited inputs. A
+      // freshly loaded form only knows the currently saved choices.
+      if (next.previewFields?.some(id => previous.previewFields?.includes(id) &&
+          different(previous.values[id], values[id]) && different(next.values[id], values[id]))) {
+        const selected = Object.fromEntries(next.previewFields.map(id => [id, previous.previewFields?.includes(id) &&
+          different(previous.values[id], values[id]) ? values[id] : next.values[id]]));
+        next = await host.previewAdminView(slotId, next.revision, selected);
+      }
       if (token === lifetime.current) refresh(previous, values, next, true);
     } catch {
       if (token !== lifetime.current) return;
@@ -172,6 +181,17 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   }, [viewRevision, view, draft, busy]);
 
   function setValue(id: string, value: unknown) {
+    if (view?.previewFields?.includes(id)) {
+      if (busy || !different(draft[id], value)) return;
+      const proposed = { ...draft, [id]: value };
+      const selected = Object.fromEntries(view.previewFields.map(key => [key, proposed[key]]));
+      const token = lifetime.current;
+      void run(async snapshot => {
+        const next = await host.previewAdminView(slotId, snapshot.revision, selected);
+        if (token === lifetime.current) refresh(snapshot, proposed, next, false);
+      });
+      return;
+    }
     if (view && value === '') directories.current.delete(pathDraftKey(view, id));
     setDraft(current => ({ ...current, [id]: value }));
   }
@@ -385,7 +405,10 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     if (!view || busy) return;
     directories.current.clear();
     setConflict(undefined); setError(undefined);
-    if (conflict?.unavailable) retry(current => current + 1);
+    if (conflict?.unavailable || view.previewActive) {
+      setBusy(true);
+      retry(current => current + 1);
+    }
     else setDraft(view.values);
   }
   function retryLoad() {

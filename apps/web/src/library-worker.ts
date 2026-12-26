@@ -123,6 +123,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'cancelDeviceSignIn': return hub.cancelDeviceSignIn(...command.args);
     case 'approveDeviceSignIn': return hub.approveDeviceSignIn(...command.args);
     case 'loadAdminView': return hub.loadAdminView(...command.args);
+    case 'previewAdminView': return hub.previewAdminView(...command.args);
     case 'saveAdminView': return hub.saveAdminView(...command.args);
     case 'readAdminResource': return hub.readAdminResource(...command.args);
     case 'readAdminImage': return hub.readAdminImage(...command.args);
@@ -324,7 +325,7 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     return;
   }
   if (data.method === 'writePreference' || data.method === 'connectSlot' || data.method === 'openDiscoveryCatalog' || data.method === 'beginDeviceSignIn' || data.method === 'pollDeviceSignIn'
-    || data.method === 'loadAdminView' || data.method === 'saveAdminView' || data.method === 'performAdminAction'
+    || data.method === 'loadAdminView' || data.method === 'previewAdminView' || data.method === 'saveAdminView' || data.method === 'performAdminAction'
     || data.method === 'removeSlot' || data.method === 'signOut' || data.method === 'setPluginEnabled' || data.method === 'setPlaybackPlugin'
     || data.method === 'setProfileLock' || data.method === 'unlockProfile' || data.method === 'lockProfiles'
     || data.method === 'selectSlot' || data.method === 'moveSlot' || data.method === 'setServerAlias' || data.method === 'saveLibraryOrders'
