@@ -91,6 +91,27 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
       }
     }
     assert.equal((await (await admin('Encoding/HwaConfig')).json()).HasUnsavedChanges, graph.HasUnsavedChanges);
+    const imagePath = 'Encoding/ImageExtractionToneMapParameters';
+    const imageForm = async () => (await (await admin(imagePath)).json()).Form;
+    const original = await imageForm();
+    const filters = await form('encoder-images');
+    const key = 'Hdr10ToneMappingFilter';
+    assert.equal(filters.values[key], original.Object[key]);
+    assert.ok(filters.editableFields.includes(key));
+    const other = byId(filters, key).options.find(entry => entry.value && !entry.disabled && entry.value !== original.Object[key]);
+    assert.ok(other);
+    const parameters = await form(filters.pages[0].value);
+    assert.ok(fields(parameters).length);
+    assert.ok(!JSON.stringify(parameters).includes('FilterParameters'));
+    try {
+      const current = await form('encoder-images');
+      const saved = await owner.saveAdminState({ [key]: other.value }, current.baselineSnapshot);
+      assert.equal(saved.values[key], other.value);
+      assert.equal((await imageForm()).Object[key], other.value);
+    } finally {
+      await admin(imagePath, 'POST', original.Object);
+      assert.equal((await imageForm()).Object[key], original.Object[key]);
+    }
     t.diagnostic('Encoder pages ' + JSON.stringify(encoding.pages.map(option => option.value.split(':').at(-1))));
     const state = await form(pluginKey(page));
     const pageId = new URLSearchParams(page.Href.split('?')[1]).get('PageId');
@@ -214,5 +235,6 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
     ['owner', 'Environment/ValidatePath', { Path: '/transcode-check/temporary', ValidateWriteable: true }],
   ]);
   assert.ok(writes.every(([, path]) => ['Users/AuthenticateByName', 'UI/Command', 'Encoding/CodecParameters', 'System/Configuration/encoding',
+    'Encoding/ImageExtractionToneMapParameters', 'Encoding/ImageExtractionToneMapParameters/Command',
     'Environment/DirectoryContents', 'Environment/ValidatePath'].includes(path)));
 }

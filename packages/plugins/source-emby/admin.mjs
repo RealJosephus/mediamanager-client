@@ -421,6 +421,10 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         await authorize();
         const view = encoder;
         const state = await encoder.save(changes, () => { encoder = undefined; });
+        if (state.pages) {
+          const currentKeys = new Set(state.pages.map(link => link.value));
+          for (const key of encoderPages.keys()) if (!currentKeys.has(key)) encoderPages.delete(key);
+        }
         return publish(state, undefined, false, undefined, { ...view, state });
       }
       if (video) {

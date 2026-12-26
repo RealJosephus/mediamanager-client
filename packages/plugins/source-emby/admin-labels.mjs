@@ -1,5 +1,7 @@
 // Columns follow the language order in localize.mjs.
 export default {
+  "Image tone mapping": ["Image tone mapping", "图像色调映射", "影像色調映射", "影像色調映射", "画像のトーンマッピング", "이미지 톤 매핑", "Tone Mapping für Bilder", "Mappage de tons des images", "Mapeo de tonos de imágenes", "تعيين درجات ألوان الصور", "מיפוי גוונים בתמונות"],
+  "{name} settings": ["{name} settings", "{name} 设置", "{name} 設定", "{name} 設定", "{name} の設定", "{name} 설정", "Einstellungen für {name}", "Paramètres de {name}", "Ajustes de {name}", "إعدادات {name}", "הגדרות {name}"],
   "Saved configuration": ["Saved configuration", "已保存的配置", "已儲存的設定", "已儲存的設定", "保存済みの構成", "저장된 구성", "Gespeicherte Konfiguration", "Configuration enregistrée", "Configuración guardada", "الإعدادات المحفوظة", "תצורה שמורה"],
   "Acceleration device": ["Acceleration device", "硬件加速设备", "硬體加速裝置", "硬件加速裝置", "アクセラレーションデバイス", "가속 장치", "Beschleunigungsgerät", "Périphérique d’accélération", "Dispositivo de aceleración", "جهاز التسريع", "התקן האצה"],
   "Update device selection": ["Update device selection", "更新设备选择", "更新裝置選擇", "更新裝置選擇", "デバイスの選択を更新", "장치 선택 변경", "Geräteauswahl ändern", "Modifier le choix du périphérique", "Actualizar selección de dispositivo", "تحديث اختيار الجهاز", "עדכון בחירת התקן"],

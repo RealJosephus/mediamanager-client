@@ -170,8 +170,9 @@ export function needsPremiere(container) {
 
 // The original object never crosses the provider boundary. Render only declared controls;
 // full-object saves must retain unknown siblings, missing optional properties and wire types.
-/** @param {WireObject} container @param {boolean} canSave @param {boolean} premiere @param {boolean} allowCommands @param {Translate} [tr] @returns {EditForm} */
-export function translateEditor(container, canSave, premiere, allowCommands, tr = (key, values) => key.replace('{count}', String(values?.count))) {
+/** @param {WireObject} container @param {boolean} canSave @param {boolean} premiere @param {boolean} allowCommands
+ * @param {Translate} [tr] @param {ReadonlySet<string>} [handledPostbacks] @returns {EditForm} */
+export function translateEditor(container, canSave, premiere, allowCommands, tr = (key, values) => key.replace('{count}', String(values?.count)), handledPostbacks) {
   if (!record(container.Object) || !record(container.EditorRoot) || container.EditorRoot.EditorType !== 'Group') throw new Error('response');
   const object = container.Object;
   const { editors, conditions, postbacks } = collect(container.EditorRoot);
@@ -190,7 +191,7 @@ export function translateEditor(container, canSave, premiere, allowCommands, tr 
     const premium = item.FeatureRequiresPremiere === true || (record(raw) && raw.FeatureRequiresPremiere === true)
       || item === container.EditorRoot && object.FeatureRequiresPremiere === true;
     if (protectedValue || item.IsReadOnly === true || item.IsEnabled === false || premium && !premiere ||
-      postbacks.has(id) || /(?:^|\.)colitem\d+(?:\.|$)/.test(id)) locked.add(id);
+      postbacks.has(id) && !handledPostbacks?.has(id) || /(?:^|\.)colitem\d+(?:\.|$)/.test(id)) locked.add(id);
     if (item.IsVisible === false || (record(raw) && raw.IsVisible === false)) hidden.add(id);
     if (field && !protectedValue && (typeof raw === 'boolean' || typeof raw === 'number' || typeof raw === 'string') &&
       field.kind !== 'multiselect') dynamic.add(id);

@@ -3,6 +3,7 @@ import { fieldValueIssue } from '../../plugin-sdk/src/ui-values.ts';
 import { json, record, rows } from '../media-browser-values.mjs';
 import { resolution } from './transcoding.mjs';
 import { hardwareEditor, hardwarePage } from './hardware.mjs';
+import { imageEditor, imagePage } from './image-tonemapping.mjs';
 
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceAdminActionResult} ActionResult */
@@ -43,7 +44,8 @@ export function encoderOwner(menu) {
 
 /** @param {Translate} tr */
 export function encoderLinks(tr) {
-  return [{ value: videoLimits, label: tr('Video transcoding') }, { value: hardwarePage, label: tr('Hardware acceleration') }];
+  return [{ value: videoLimits, label: tr('Video transcoding') }, { value: hardwarePage, label: tr('Hardware acceleration') },
+    { value: imagePage, label: tr('Image tone mapping') }];
 }
 
 /** @param {Wire} config @param {Translate} tr @returns {State} */
@@ -157,5 +159,6 @@ export async function openEncoder(request, menu, owner, serverId, tr, page, chil
   const context = { request, get, verify, tr, child };
   if (page === videoLimits) return outputEditor(context);
   if (page === hardwarePage) return hardwareEditor(context, graph);
+  if (page === imagePage) return imageEditor(context);
   throw forbidden();
 }
