@@ -1,5 +1,6 @@
 // @ts-check
 import { libraryBooks } from '../library-books.mjs';
+import { embeddedIndices, uniqueMediaSource } from '../video-metadata.mjs';
 import { libraryFonts } from '../library-fonts.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
@@ -772,18 +773,6 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         if (result.ErrorCode || !source || source.RequiresOpening || !Array.isArray(source.MediaStreams)) throw new Error('unsupported');
         /** @typedef {{ Type: string, Index?: number, Path?: string, SupportsDirectPlay?: boolean, Codec?: string, Title?: string, DisplayTitle?: string, Language?: string, IsDefault?: boolean, IsForced?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, IsEncrypted?: boolean, BitDepth?: number, Profile?: string, DeliveryMethod?: string, DeliveryUrl?: string }} Stream */
         const streams = /** @type {Stream[]} */ (source.MediaStreams);
-        /** @param {'Audio' | 'Subtitle'} type */
-        function embeddedIndices(type) {
-          /** @type {number[]} */
-          const indices = [];
-          for (const stream of streams) {
-            if (stream.Type !== type || stream.IsExternal) continue;
-            const index = stream.Index;
-            if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || indices.includes(index)) return [];
-            indices.push(index);
-          }
-          return indices.sort((a, b) => a - b);
-        }
         /**
          * @param {boolean} decoderHandlesEmbedded
          * @returns {{ index: number, url: string, format: ExternalSubtitleFormat, title?: string, language?: string, isDefault: boolean, isForced: boolean }[]}
@@ -844,8 +833,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         const canDirectPlayLocally = Boolean(format || decoder);
         const useDirectPlay = allowDirectPlay && (source.SupportsDirectPlay === true || separateVideo) && canDirectPlayLocally;
         const sourceBitrate = typeof source.Bitrate === 'number' && Number.isFinite(source.Bitrate) && source.Bitrate > 0 ? source.Bitrate : undefined;
-        const audioIndices = embeddedIndices('Audio');
-        const embeddedSubtitleIndices = embeddedIndices('Subtitle');
+        const audioIndices = embeddedIndices(streams, 'Audio');
+        const embeddedSubtitleIndices = embeddedIndices(streams, 'Subtitle');
         const audioTracks = audioStreams.filter(stream => !stream.IsExternal && typeof stream.Index === 'number' && Number.isSafeInteger(stream.Index) && stream.Index >= 0)
           .map(libraryAudioTrack).concat(associatedTracks)
           .sort((a, b) => a.index - b.index);
@@ -882,7 +871,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           url.searchParams.set('ApiKey', token);
           // A HEAD probe or Matroska window against a remux would open an encoder.
           const delivery = remux || externalAudio.length ? { url: url.href } : await resolveDelivery(url);
-          const matroskaWindows = !externalAudio.length && delivery.streamStripStats && containers.some(value => value === 'mkv' || value === 'matroska')
+          const matroskaWindows = !externalAudio.length && delivery.streamStripStats && audioIndices.length > 1
+            && uniqueMediaSource(result.MediaSources, source.Id) && containers.some(value => value === 'mkv' || value === 'matroska')
             ? { endpoint: delivery.url, fallbackEndpoint: delivery.fallbackUrl,
               windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks', layoutParameter: 'mkvLayout' } : undefined;
           // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.

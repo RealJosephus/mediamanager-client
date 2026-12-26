@@ -22,6 +22,7 @@ test('only the consenting slot mints a direct MKV ticket and renewal ends with t
     const backend = createMemoryBackend(), enabled = createScopedStorage(backend, kind, 'one'), off = createScopedStorage(backend, kind, 'two');
     let mints = 0, direct = true, resolvedBase = base;
     let directUrl: string | undefined;
+    let conflict: 'edition' | 'embedded' | 'sidecar' | undefined;
     const context = (storage: typeof enabled) => ({ storage, deviceId: 'device', appVersion: '1', locale: 'en-US',
       fetch: async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
         const url = new URL(String(input));
@@ -31,9 +32,10 @@ test('only the consenting slot mints a direct MKV ticket and renewal ends with t
         if (url.pathname.endsWith('/PlaybackInfo')) return Response.json({ PlaySessionId: playSession, MediaSources: [
           { Id: id, SupportsDirectPlay: direct, SupportsDirectStream: !!directUrl, DirectStreamUrl: directUrl,
             Container: 'mkv', DefaultAudioStreamIndex: 1, MediaStreams: [
-            { Type: 'Video', Codec: 'h264', Index: 0 }, { Type: 'Audio', Codec: 'flac', Index: 1 },
+            { Type: 'Video', Codec: 'h264', Index: conflict === 'embedded' ? 1 : 0 }, { Type: 'Audio', Codec: 'flac', Index: 1 },
             { Type: 'Audio', Codec: 'flac', Index: 2 },
-          ] }] });
+            ...conflict === 'sidecar' ? [{ Type: 'Subtitle', Codec: 'srt', Index: 2, IsExternal: true }] : [],
+          ] }, ...conflict === 'edition' ? [{ Id: id.toUpperCase(), RequiresOpening: true }] : []] });
         if (url.pathname.endsWith('/mediamanager-proxy/tickets')) {
           mints++;
           assert.equal(init?.redirect, 'error');
@@ -72,6 +74,13 @@ test('only the consenting slot mints a direct MKV ticket and renewal ends with t
       }
       directUrl = '/Videos/' + id + '/stream.mkv?static=true&mediaSourceId=' + id + '&api_key=session&Tag=a%2bb';
     }
+    for (conflict of ['edition', 'embedded', 'sidecar'] as const) {
+      const original: SourcePreparedStream = await opted.prepare(id, 0, [], true, options);
+      assert.equal(original.playMethod, 'DirectPlay');
+      assert.equal(original.matroskaWindows, undefined);
+      assert.deepEqual(original.audioIndices, conflict === 'edition' ? [1, 2] : []);
+    }
+    conflict = undefined;
     assert.equal(mints, 0);
     const stream = await opted.prepare(id, 0, [], true, options);
     if (kind === 'emby') assert.equal(stream.url, address + '/emby' + directUrl);

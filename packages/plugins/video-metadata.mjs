@@ -1,4 +1,35 @@
 // @ts-check
+import { key } from './presentation-cards.mjs';
+
+/** @param {{Id?: unknown}[]} sources @param {unknown} id */
+export function uniqueMediaSource(sources, id) {
+  const expected = key(id);
+  return Boolean(expected) && sources.filter(source => key(source?.Id) === expected).length === 1;
+}
+
+/**
+ * The ordinal among streams of a given kind determines which physical track
+ * the decoder opens. Never compress a partial mapping or accept an index
+ * shared with a different stream, including sidecars.
+ * @param {readonly { Type?: string, Index?: number, IsExternal?: boolean }[]} streams
+ * @param {'Audio' | 'Subtitle'} type
+ * @returns {number[]}
+ */
+export function embeddedIndices(streams, type) {
+  /** @type {Set<number | undefined>} */
+  const seen = new Set();
+  /** @type {Set<number>} */
+  const embedded = new Set();
+  for (const stream of streams) {
+    const index = stream.Index;
+    if (stream.Type === type && !stream.IsExternal) {
+      if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || seen.has(index)) return [];
+      embedded.add(index);
+    } else if (index !== undefined && embedded.has(index)) return [];
+    seen.add(index);
+  }
+  return [...embedded].sort((a, b) => a - b);
+}
 
 /** @param {unknown} value */
 export function label(value) { return typeof value === 'string' && value.trim() ? value.trim() : undefined; }

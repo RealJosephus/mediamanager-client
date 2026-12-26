@@ -1,5 +1,6 @@
 // @ts-check
 import { libraryBooks } from '../library-books.mjs';
+import { embeddedIndices, uniqueMediaSource } from '../video-metadata.mjs';
 import { libraryFonts } from '../library-fonts.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
@@ -721,18 +722,6 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         }
         const { streams, videoStream, audioStreams, audio, containers, matchedFormat, matchedDecoder, canDirectPlayLocally } =
           matchVideoProfile(source, requestedAudio, supported, formats, useDecoder ? playbackDecoders : []);
-        /** @param {'Audio' | 'Subtitle'} type */
-        function embeddedIndices(type) {
-          /** @type {number[]} */
-          const indices = [];
-          for (const stream of streams) {
-            if (stream.Type !== type || stream.IsExternal) continue;
-            const index = stream.Index;
-            if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || indices.includes(index)) return [];
-            indices.push(index);
-          }
-          return indices.sort((a, b) => a - b);
-        }
         /** @param {boolean} decoderHandlesEmbedded */
         function collectExternalSubtitles(decoderHandlesEmbedded) {
           /** @type {{ index: number, url: string, format: ExternalSubtitleFormat, title?: string, language?: string, isDefault: boolean, isForced: boolean }[]} */
@@ -761,8 +750,8 @@ export async function connectJellyfin({ address, username, password, deviceId, v
           return external.sort((a, b) => a.index - b.index);
         }
         const metadata = videoMetadata(source);
-        const audioIndices = embeddedIndices('Audio');
-        const embeddedSubtitleIndices = embeddedIndices('Subtitle');
+        const audioIndices = embeddedIndices(streams, 'Audio');
+        const embeddedSubtitleIndices = embeddedIndices(streams, 'Subtitle');
         const { tracks: externalTracks } = metadata.protectedContent || source.IsInfiniteStream
           ? { tracks: [] } : libraryAudio(source.Path, streams);
         const audioTracks = audioStreams.filter(s => !s.IsExternal && typeof s.Index === 'number' && Number.isSafeInteger(s.Index) && s.Index >= 0)
@@ -804,6 +793,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
             ...(direct && !http && options.supportsMatroskaWindows === true && matchedDecoder?.extension === 'mkv' && !matchedFormat
               && containers.some(value => value === 'mkv' || value === 'matroska') && !source.IsInfiniteStream
               && !metadata.protectedContent && audioIndices.length > 1 && audioIndex !== undefined
+              && audioIndices.includes(audioIndex) && uniqueMediaSource(result.MediaSources, source.Id)
               ? await proxy?.prepare({ itemId, mediaSourceId: source.Id, playSessionId: playback.id, audioStreamIndex: audioIndex,
                 audioStreamIndices: audioIndices, directPlayProfile: matchedDecoder }) : undefined),
             contentType: playlist ? (supported.includes(hlsMime) ? hlsMime : undefined)

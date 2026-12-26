@@ -448,6 +448,8 @@ export interface SourcePreparedStream {
   contentType?: string;
   extension?: string;
   hasAudio: boolean;
+  /** Unique source indices in decoder track order. Leave empty when the
+   * embedded track mapping cannot be determined. Exclude sidecars. */
   audioIndices: readonly number[];
   subtitleIndices: readonly number[];
   /** Source-selected subtitle in the current edition. -1 disables subtitles.

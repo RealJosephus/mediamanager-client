@@ -1,5 +1,6 @@
 // @ts-check
 import { libraryBooks } from '../library-books.mjs';
+import { embeddedIndices, uniqueMediaSource } from '../video-metadata.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
 import { accountProfile } from '../media-browser-profile.mjs';
@@ -863,18 +864,6 @@ export async function connectEmby({ address, username, password, deviceId, versi
         if (!selected) throw new Error('unsupported');
         const { source, profile, streamUrl, supplied, playlist, useStream } = selected;
         const { streams, videoStream, audioStreams, audio, containers, matchedFormat, matchedDecoder, canDirectPlayLocally } = profile;
-        /** @param {'Audio' | 'Subtitle'} type */
-        function embeddedIndices(type) {
-          /** @type {number[]} */
-          const indices = [];
-          for (const stream of streams) {
-            if (stream.Type !== type || stream.IsExternal) continue;
-            const index = stream.Index;
-            if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || indices.includes(index)) return [];
-            indices.push(index);
-          }
-          return indices.sort((a, b) => a - b);
-        }
         /** @param {boolean} decoderHandlesEmbedded */
         function collectExternalSubtitles(decoderHandlesEmbedded) {
           /** @type {{ index: number, url: string, format: ExternalSubtitleFormat, title?: string, language?: string, isDefault: boolean, isForced: boolean }[]} */
@@ -924,8 +913,8 @@ export async function connectEmby({ address, username, password, deviceId, versi
           }
           return { alternatives };
         }
-        const audioIndices = embeddedIndices('Audio');
-        const embeddedSubtitleIndices = embeddedIndices('Subtitle');
+        const audioIndices = embeddedIndices(streams, 'Audio');
+        const embeddedSubtitleIndices = embeddedIndices(streams, 'Subtitle');
         /** @param {number[]} indices */
         function rewindSubtitles(indices) {
           const index = source.FullSubtitleStreamIndex;
@@ -968,6 +957,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
             ...(originalFile && options.supportsMatroskaWindows === true && matchedDecoder?.extension === 'mkv' && !matchedFormat
               && containers.some(value => value === 'mkv' || value === 'matroska') && !source.IsInfiniteStream
               && !metadata.protectedContent && audioIndices.length > 1 && audioIndex !== undefined
+              && audioIndices.includes(audioIndex) && uniqueMediaSource(result.MediaSources, source.Id)
               ? await proxy?.prepare({ itemId, mediaSourceId: source.Id, playSessionId: playback.id, audioStreamIndex: audioIndex,
                 audioStreamIndices: audioIndices, directPlayProfile: matchedDecoder }) : undefined),
             contentType: playlist ? (supported.includes(hlsMime) ? hlsMime : undefined)

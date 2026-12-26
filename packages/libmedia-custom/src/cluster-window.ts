@@ -91,7 +91,9 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   originalUrl?: string;
   renew?: () => Promise<MatroskaWindowEndpoint | undefined>;
 }) {
-  if (selectedAudioIndex === undefined || audioIndices.length < 2) return;
+  if (selectedAudioIndex === undefined || audioIndices.length < 2
+    || new Set(audioIndices).size !== audioIndices.length
+    || Array.from(audioIndices).some(index => !Number.isSafeInteger(index) || index < 0)) return;
   const targetAudio = audioIndices.indexOf(selectedAudioIndex);
   if (targetAudio < 0) return;
   const delegated = descriptor.expiresAtMs !== undefined;
@@ -193,8 +195,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   const audio = tracks.filter(track => track.type === 2);
   // The decoder reads a uint32 VINT. Its value has no relation to the
   // number of streams, or to the source API's stream index.
-  if (audio.length !== audioIndices.length || new Set(audioIndices).size !== audioIndices.length
-    || audioIndices.some(index => !Number.isSafeInteger(index) || index < 0)
+  if (audio.length !== audioIndices.length
     || tracks.some(track => track.number > 0xffffffff)
     || new Set(tracks.map(track => track.number)).size !== tracks.length) return;
   const keep = tracks.filter(track => track.type !== 2 || track.number === audio[targetAudio]?.number).map(track => track.number);
