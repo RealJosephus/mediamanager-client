@@ -1,12 +1,9 @@
 import { checkMediaStatus, discardMedia, fetchMediaResponse, MediaHttpError, originalMediaBytes, parseContentRange, readMediaRange } from './media-range.ts';
 
-// A browser combines duplicate response fields into a single string. A comma
-// inside a quoted entity tag is data, but a second tag is not a validator.
 function identity(headers: Headers) {
   if (!originalMediaBytes(headers)) return;
   const etag = headers.get('ETag'), modified = headers.get('Last-Modified');
-  if (etag !== null && (etag.length > 1024 || !/^(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"$/u.test(etag))) return;
-  if (modified !== null && (!Number.isFinite(Date.parse(modified)) || new Date(modified).toUTCString() !== modified)) return;
+  if (etag !== null && etag.length > 1024) return;
   return { etag, modified };
 }
 

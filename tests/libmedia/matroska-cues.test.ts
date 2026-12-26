@@ -504,6 +504,7 @@ test('a failed origin read or mismatched compact edition switches to the validat
   const descriptor = { endpoint: 'https://library.example/media?route=auto', fallbackEndpoint: 'https://library.example/media?route=server',
     windowParameter: 'window', tracksParameter: 'tracks' };
   for (const fault of ['blocked-prefix', 'blocked-probe', 'different-edition', 'missing-tag', 'wrong-size', 'raw-validator',
+    'duplicate-prefix', 'duplicate-date',
     'X-Stream-Retained-Bytes', 'X-Stream-Stripped-Tracks', 'X-Stream-Stripped-Bytes', 'encoded', 'multipart', 'both-replaced']) {
     const calls: string[] = [];
     const stream = await openMatroskaWindows({ descriptor, audioIndices: [3, 7], selectedAudioIndex: 7,
@@ -518,12 +519,20 @@ test('a failed origin read or mismatched compact edition switches to the validat
         calls.push(url.searchParams.get('route') + '-' + op);
         if (preferred && fault === 'blocked-' + op) throw new TypeError('Cross-origin request refused');
         const extent = 'bytes ' + start + '-' + end + '/' + bytes.length;
+        if (preferred && !window && !start && fault === 'duplicate-prefix') {
+          return new Response(bytes.slice(start, end + 1), { status: 206,
+            headers: { ETag: '"v1", "v2"', 'Content-Range': extent } });
+        }
         if (!window) return new Response(bytes.slice(start, end + 1), { status: 206, headers: { ETag: '"v1"', 'Content-Range': extent } });
         const headers = new Headers({ 'X-Stream-Window-Range': extent, 'X-Stream-Keep-Tracks': '1,3',
           'X-Stream-Strip-Mode': preferred ? 'redirect-proxy' : 'server',
           'X-Stream-Raw-Bytes': String(end - start + (preferred && fault === 'wrong-size' ? 0 : 1)),
           'X-Stream-Source-ETag': fault === 'both-replaced' || preferred && fault === 'different-edition' ? '"v2"' : '"v1"' });
         if (preferred && fault === 'raw-validator') headers.set('ETag', '"v1"');
+        if (preferred && fault === 'duplicate-date') {
+          const date = 'Sun, 06 Nov 1994 08:49:37 GMT';
+          headers.set('X-Stream-Source-Last-Modified', date + ', ' + date);
+        }
         if (preferred && fault.startsWith('X-Stream-')) headers.set(fault, '1');
         if (preferred && fault === 'encoded') headers.set('Content-Encoding', 'gzip');
         if (preferred && fault === 'multipart') headers.set('Content-Type', 'Multipart/byteranges; boundary=multi');

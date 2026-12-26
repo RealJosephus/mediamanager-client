@@ -94,6 +94,26 @@ test('cancels ignored, misaddressed and oversized responses but accepts an exact
   assert.deepEqual(fonts, [Uint8Array.of(1, 2, 3)]);
 });
 
+test('ambiguous attachment versions never establish the font source for later ranges', async t => {
+  const date = 'Sun, 06 Nov 1994 08:49:37 GMT';
+  const cancelled: number[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const offset = Number(new Headers(init.headers).get('Range')?.match(/bytes=(\d+)/)?.[1]);
+    const headers = new Headers({ ETag: 'W/"cut,a"', 'Last-Modified': date,
+      'Content-Range': 'bytes ' + offset + '-' + (offset + 2) + '/50000' });
+    if (!offset) headers.append('ETag', '"b"');
+    if (offset === 10000) headers.append('Last-Modified', date);
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(Uint8Array.of(1, 2, offset / 10000)); if (offset === 20000) controller.close(); },
+      cancel() { cancelled.push(offset); },
+    }), { status: 206, headers });
+  });
+  const fonts = await readRemoteSubtitleFonts('https://library.example/movie.mkv',
+    [0, 10000, 20000].map(start => attachment(start, 3)), t.signal);
+  assert.deepEqual(cancelled, [0, 10000]);
+  assert.deepEqual(fonts, [Uint8Array.of(1, 2, 2)]);
+});
+
 test('font reads reject transformed bodies, malformed lengths and cross-edition attachment data', async t => {
   const variants: Record<string, string>[] = [
     { 'Content-Encoding': 'gzip' }, { 'Content-Type': 'multipart/byteranges' }, { 'Content-Length': '3e0' },

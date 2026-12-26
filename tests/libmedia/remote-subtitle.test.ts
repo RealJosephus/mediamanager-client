@@ -82,6 +82,7 @@ test('a late version change, a bad coordinate, a transformed body or a short rea
   const valid = { ETag: '"one"' };
   for (const last of [
     () => part(step, total, { ETag: '"two"' }), () => part(step, total, {}),
+    () => part(step, total, { ...valid, 'Last-Modified': date + ', ' + date }),
     () => part(step, total + 1, valid), () => part(step + 1, total, valid),
     () => part(step, total, { ...valid, 'X-Stream-Stripped-Bytes': '1' }),
     () => part(step, total, { ...valid, 'Content-Encoding': 'gzip' }),

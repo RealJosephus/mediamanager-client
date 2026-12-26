@@ -62,6 +62,13 @@ function strongTag(tag?: string | null) {
   return tag && /^"[\x21\x23-\x7e\x80-\xff]*"$/u.test(tag) ? tag : undefined;
 }
 
+// Fetch combines duplicate fields. A comma inside a single quoted tag is
+// valid, but two tags or dates cannot pin an edition across byte windows.
+function validVersionFields(tag: string | null, date: string | null) {
+  return (tag === null || !!strongTag(tag.startsWith('W/') ? tag.slice(2) : tag))
+    && (date === null || Number.isFinite(Date.parse(date)) && new Date(date).toUTCString() === date);
+}
+
 export function rangeValidator(version?: MediaVersion) {
   return strongTag(version?.etag) ?? version?.modified;
 }
@@ -77,7 +84,7 @@ export function mediaVersion(size: number, headers: Headers): MediaVersion {
 }
 
 export function matchesMediaVersion(expected: MediaVersion, etag: string | null, date: string | null) {
-  return (expected.etag === undefined || expected.etag === etag)
+  return validVersionFields(etag, date) && (expected.etag === undefined || expected.etag === etag)
     && (!('modified' in expected) || expected.modified === modificationDate(etag, date));
 }
 
@@ -91,7 +98,8 @@ const transformHeaders = ['X-Stream-Raw-Bytes', 'X-Stream-Retained-Bytes', 'X-St
   'X-Stream-Source-ETag', 'X-Stream-Source-Last-Modified'];
 
 export function originalMediaBytes(headers: Headers) {
-  return singleMediaBody(headers) && (headers.get('X-Stream-Stripped-Bytes') ?? '0') === '0'
+  return singleMediaBody(headers) && validVersionFields(headers.get('ETag'), headers.get('Last-Modified'))
+    && (headers.get('X-Stream-Stripped-Bytes') ?? '0') === '0'
     && !transformHeaders.some(name => headers.has(name));
 }
 
