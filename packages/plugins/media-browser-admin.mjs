@@ -330,6 +330,7 @@ function configurationPageAdapter(id, name) {
 // Only known built-in tasks opt into standard contract terms.
 /** @type {Map<string, [string, string]>} */
 const taskVocabulary = new Map([
+  ['PluginUpdates', ['TaskUpdatePlugins', 'TasksApplicationCategory']],
   ['RefreshLibrary', ['TaskRefreshLibrary', 'TasksLibraryCategory']],
   ['RefreshPeople', ['TaskRefreshPeople', 'TasksLibraryCategory']],
   ['RefreshChapterImages', ['TaskRefreshChapterImages', 'TasksLibraryCategory']],

@@ -632,6 +632,58 @@ test('plugin actions bind to the installed version, its latest status and the un
   await assert.rejects(admin.loadAdminState('installed'), /response/);
 });
 
+test('scheduled updates are scoped to a reviewed catalog, can be revoked while offline and verify the resulting policy', async () => {
+  const updates: { source: string; enabled: boolean; address: string | null } = {
+    source: 'a'.repeat(64), enabled: false, address: 'https://plugins.example/list.json',
+  };
+  const node = { id: 'reader', version: '1.0.0', enabled: true, digest: 'c'.repeat(64), extensions: [], updates };
+  const writes: unknown[] = [];
+  let ignore = true;
+  const request = async (path: string, init?: RequestInit) => {
+    if (path === 'Plugins?includeNodeDetails=true') return Response.json([{ Id: id, Name: 'Reader', Version: node.version,
+      Status: node.enabled ? 'Active' : 'Disabled', CanUninstall: true, NodePackage: node }]);
+    assert.equal(path, 'Plugins/' + id + '/UpdatePolicy');
+    assert.equal(init?.method, 'POST');
+    const body = JSON.parse(String(init?.body));
+    writes.push(body);
+    if (!ignore) updates.enabled = body.autoUpdate;
+    return new Response(null, { status: 204 });
+  };
+  const admin = adminOperations(request, address, { packages: { guard: packageGuard(request) }, labels: managerLabels });
+  const load = () => admin.loadAdminState('installed', 'form', 'zh-CN');
+  const original = await load();
+  assert.ok(validateUiSchema(original.schema).valid);
+  assert.deepEqual(Object.keys(original.baselineSnapshot).sort(), ['page', 'revision']);
+  const enable = 'plugin:AllowUpdates:0', stop = 'plugin:StopUpdates:0';
+  const fields = original.schema.sections[0]!.fields;
+  const grant = fields.find(field => field.id === enable)!;
+  assert.equal(grant.label, '启用自动更新');
+  assert.ok(grant.confirmMessage?.includes('https://plugins.example/list.json'));
+  assert.ok(grant.confirmMessage?.includes('Reader 1.0.0'));
+  assert.ok(!JSON.stringify(original).includes(updates.source));
+  assert.ok(!JSON.stringify(original).includes(node.digest));
+  const change = () => admin.performAdminAction(enable, {}, original.baselineSnapshot);
+  await assert.rejects(admin.performAdminAction(stop, {}, original.baselineSnapshot), /forbidden/);
+  updates.source = 'b'.repeat(64);
+  await assert.rejects(change(), /configuration-changed/);
+  assert.equal(writes.length, 0);
+  updates.source = 'a'.repeat(64);
+  await assert.rejects(change(), /configuration-changed/);
+  assert.deepEqual(writes, [{ installedDigest: node.digest, enabled: true, source: updates.source, autoUpdate: true }]);
+  ignore = false;
+  assert.equal((await admin.performAdminAction(enable, {}, (await load()).baselineSnapshot)).outcome, 'completed');
+  node.enabled = false;
+  updates.address = null;
+  const paused = await load();
+  assert.match(String(paused.values['updates:0']), /暂停更新/);
+  assert.equal((await admin.performAdminAction(stop, {}, paused.baselineSnapshot)).outcome, 'completed');
+  assert.deepEqual(writes.at(-1), { installedDigest: node.digest, enabled: false, source: updates.source, autoUpdate: false });
+  const unavailable = await load();
+  assert.equal(unavailable.schema.sections[0]!.fields.some(field => field.id === enable || field.id === stop), false);
+  updates.address = 'https://plugins.example/list?token=private';
+  await assert.rejects(load(), /response/);
+});
+
 test('active package features are localized, counted, reviewed again and verified after a change', async () => {
   const node = { id: 'reader', version: '1.0.0', enabled: true, digest: 'c'.repeat(64),
     extensions: ['itemResolver', 'recordingNfo', 'itemResolver', 'newKind'] };

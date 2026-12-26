@@ -9,8 +9,9 @@ import { action, adminGuid } from './media-browser-controls.mjs';
  * act(id: string, inputs: Snapshot, baseline: Snapshot, tr: import('./media-browser-admin.mjs').Translate): Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>
  * }} PackagePage */
 /** @typedef {{ Name: string | null, Url: string, Enabled: boolean }} Repository */
+/** @typedef {{ source: string, address: string | null, enabled: boolean }} UpdatePolicy */
 /** @typedef {{ Id: string, Name: string, Version: string, Status: string, CanUninstall: boolean, selection?: string,
- * features?: readonly string[] }} Installed */
+ * features?: readonly string[], updates?: UpdatePolicy }} Installed */
 /** @typedef {{ value: unknown, parse(input: unknown, priorAccounts?: unknown): unknown }} PackageEditor */
 /** @typedef {{
  * fields: import('./media-browser-admin.mjs').AdminField[],
@@ -28,6 +29,7 @@ import { action, adminGuid } from './media-browser-controls.mjs';
  * describe(features: readonly string[], tr: import('./media-browser-admin.mjs').Translate): { label: string, value: string },
  * install(path: string, guid: string, version: string, previous?: Installed, operation?: import('../plugin-sdk/src/index.ts').SourceAdminOperation): Promise<false | { name: string, version: string, enabled: boolean }>,
  * change(path: string, method: 'DELETE' | 'POST', selection: string, id: string, verb: string): Promise<void>,
+ * changeUpdates(id: string, selection: string, policy: UpdatePolicy): Promise<void>,
  * selection(id: string): Promise<string>,
  * configuration(id: string, locale: string, expected?: unknown): Promise<PackageConfiguration>
  * }} PackageGuard */
@@ -110,7 +112,15 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
   }
 
   /** @param {Installed} plugin */
-  const actions = plugin => channels ? operations(plugin).filter(verb => verb === 'Uninstall') : operations(plugin);
+  const actions = plugin => {
+    const verbs = operations(plugin);
+    if (channels) return verbs.filter(verb => verb === 'Uninstall');
+    if (guard && plugin.updates && plugin.Status !== 'Deleted') {
+      if (plugin.updates.enabled) verbs.push('StopUpdates');
+      else if (plugin.updates.address) verbs.push('AllowUpdates');
+    }
+    return verbs;
+  };
 
   /** @returns {Promise<State>} */
   async function installed() {
@@ -132,10 +142,21 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       const details = guard && row.features && guard.describe(row.features, tr);
       const features = 'features:' + i;
       if (details) values[features] = details.value;
+      const updates = guard && row.updates;
+      const policy = 'updates:' + i;
+      const location = displayAddress(updates?.address);
+      if (updates) values[policy] = [updates.enabled ? tr('Enabled') : tr('Disabled'),
+        location || tr('The update repository is unavailable.'),
+        updates.enabled && row.Status === 'Disabled' && tr('Updates pause while the plugin is disabled.')].filter(Boolean).join('\n');
       return { id: identity, title, fields: [
         { id, kind: 'status-card', label: tr('Status') },
         ...(details ? [{ id: features, kind: /** @type {const} */ ('status-card'), label: details.label }] : []),
+        ...(updates ? [{ id: policy, kind: /** @type {const} */ ('status-card'), label: tr('Automatic updates') }] : []),
         ...actions(row).map(verb => {
+          if (verb === 'AllowUpdates') return action('plugin:' + verb + ':' + i, tr('Enable automatic updates'),
+            tr('Allow {name} to install future releases from {url} without asking again? They will run on your server.', { name: title, url: location }));
+          if (verb === 'StopUpdates') return action('plugin:' + verb + ':' + i, tr('Disable automatic updates'),
+            tr('Stop automatic updates for {name}?', { name: title }));
           const confirm = tr(verb + ' {name}?', { name: title });
           return action('plugin:' + verb + ':' + i, tr(verb), details && row.features?.length
             ? [confirm, details.label + ' · ' + details.value].join('\n') : confirm);
@@ -307,7 +328,12 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     const method = verb === 'Uninstall' ? 'DELETE' : 'POST';
     if (guard) {
       if (!row.selection || row.selection !== original.selection ||
-          JSON.stringify(row.features) !== JSON.stringify(original.features)) throw new Error('configuration-changed');
+          JSON.stringify(row.features) !== JSON.stringify(original.features) ||
+          JSON.stringify(row.updates) !== JSON.stringify(original.updates)) throw new Error('configuration-changed');
+      if (verb === 'AllowUpdates' || verb === 'StopUpdates') {
+        if (!row.updates) throw new Error('forbidden');
+        return guard.changeUpdates(row.Id, row.selection, row.updates);
+      }
       await guard.change(path, method, row.selection, row.Id, verb);
     } else await request(path, { method });
   }
@@ -392,7 +418,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
   async function act(id, inputs, baseline, operation, consume) {
     if (local && baseline.page === local.link.value) return local.act(id, inputs, baseline, tr);
     const [, verb = '', index] = id.split(':');
-    if (/^plugin:(Enable|Disable|Uninstall):\d+$/.test(id)) await manage(verb, Number(index), baseline);
+    if (/^plugin:(Enable|Disable|Uninstall|AllowUpdates|StopUpdates):\d+$/.test(id)) await manage(verb, Number(index), baseline);
     else if (/^install:\d+$/.test(id)) {
       const result = await install(Number(verb), baseline, operation);
       if (!result) return { outcome: 'blocked', message: tr('Installation cancelled.'), refresh: false };

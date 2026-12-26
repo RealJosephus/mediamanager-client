@@ -2,6 +2,7 @@
 import { action, adminGuid } from '../media-browser-controls.mjs';
 import { configurationEditor } from './configuration-admin.mjs';
 import { packageSettings } from './node-settings.mjs';
+import { record } from '../media-browser-values.mjs';
 
 /** @typedef {{id: string, version: string, digest: string}} Package */
 /** @typedef {Package & {name: string, guid: string, enabled: boolean}} Installed */
@@ -52,6 +53,20 @@ function describe(item, tr) {
   return item.name + ' ' + item.version + ' (' + item.id + ') · ' + (item.enabled ? tr('Enabled') : tr('Disabled'));
 }
 
+/** @param {unknown} value @returns {import('../media-browser-packages.mjs').UpdatePolicy | undefined} */
+function updatePolicy(value) {
+  if (value === undefined) return;
+  if (!record(value) || typeof value.source !== 'string' || !/^[a-f0-9]{64}$/.test(value.source)
+    || typeof value.enabled !== 'boolean' || value.address != null && typeof value.address !== 'string') throw Error('response');
+  if (typeof value.address === 'string') {
+    let url;
+    try { url = new URL(value.address); } catch { throw Error('response'); }
+    if (url.username || url.password || url.search || url.hash ||
+      !['https:', 'file:'].includes(url.protocol) && value.address !== 'mediamanager://plugins/bundled') throw Error('response');
+  }
+  return { source: value.source, address: value.address ?? null, enabled: value.enabled };
+}
+
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request */
 async function installedPackages(request) {
   const rows = await (await request('Plugins?includeNodeDetails=true')).json();
@@ -66,7 +81,7 @@ async function installedPackages(request) {
     guids.add(row.Id);
     return { id: pkg.id, version: pkg.version, digest: pkg.digest, enabled: pkg.enabled, name: row.Name, guid: row.Id,
       versionNumber: row.Version, status: row.Status, uninstallable: row.CanUninstall === true, settings: pkg.settings,
-      features: extensions(pkg.extensions) };
+      features: extensions(pkg.extensions), updates: updatePolicy(pkg.updates) };
   });
 }
 
@@ -102,7 +117,7 @@ export function packageGuard(request) {
     async installations() {
       return (await installedPackages(request)).map(row => ({
         Id: row.guid, Name: row.name, Version: row.versionNumber, Status: row.status, CanUninstall: row.uninstallable,
-        selection: selection(row.digest, row.enabled), features: row.features,
+        selection: selection(row.digest, row.enabled), features: row.features, updates: row.updates,
       }));
     },
     describe(features, tr) {
@@ -179,6 +194,15 @@ export function packageGuard(request) {
         !current || current.digest !== new URLSearchParams(selected).get('installedDigest') ||
         current.enabled !== (verb === 'Enable') || current.status !== (verb === 'Enable' ? 'Active' : 'Disabled') ||
         !current.enabled && current.features.length > 0) throw new Error('configuration-changed');
+    },
+    async changeUpdates(id, selected, policy) {
+      const previous = new URLSearchParams(selected);
+      await write('Plugins/' + id + '/UpdatePolicy', 'POST', { installedDigest: previous.get('installedDigest'),
+        enabled: previous.get('enabled') === 'true', source: policy.source, autoUpdate: !policy.enabled });
+      const current = await installed(id);
+      if (selection(current.digest, current.enabled) !== selected || current.updates?.source !== policy.source
+        || current.updates.enabled === policy.enabled || !policy.enabled && current.updates.address !== policy.address)
+        throw Error('configuration-changed');
     },
     async selection(id) {
       const row = await installed(id);

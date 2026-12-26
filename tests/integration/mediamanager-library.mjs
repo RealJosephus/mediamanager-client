@@ -1044,12 +1044,45 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         const release = await owner.loadAdminState(entry.value);
         assert.match(release.schema.sections[1].title, /1\.1\.0 · Release/);
         await action(release, 'install:0');
+        // The retained installation is intentionally disabled. The original
+        // owner's activation grant must not survive removal and reinstallation.
+        assert.equal(runtime.plugins.get('dashboard-fixture').enabled, false);
+        assert.equal(pages(), false);
+        const inactive = await owner.loadAdminState('installed');
+        const disabled = inactive.schema.sections.find(section => section.title === 'Dashboard fixture 1.1.0');
+        assert.ok(disabled);
+        assert.equal(inactive.values[disabled.fields[0].id], 'Disabled');
+        await manage('Enable', '1.1.0');
         assert.ok(pages());
         const prior = await owner.loadAdminState('installed');
-        const removal = state => state.schema.sections.find(section => section.title.startsWith('Dashboard fixture '))
-          .fields.find(field => field.id.startsWith('plugin:Uninstall:')).id;
+        const fixtureRow = state => state.schema.sections.find(section => section.title.startsWith('Dashboard fixture '));
+        const removal = state => fixtureRow(state).fields.find(field => field.id.startsWith('plugin:Uninstall:')).id;
+        const policy = async allow => {
+          const state = await view('installed');
+          const section = fixtureRow(state);
+          const control = section.fields.find(field => field.id.startsWith(allow ? 'plugin:AllowUpdates:' : 'plugin:StopUpdates:'));
+          assert.ok(control);
+          const updates = section.fields.find(field => field.id.startsWith('updates:'));
+          assert.ok(state.values[updates.id].includes(url));
+          assert.ok(state.values[updates.id].startsWith(allow ? 'Disabled' : 'Enabled'));
+          if (allow) assert.ok(control.confirmMessage.includes(url));
+          await act(state, control.id);
+          assert.equal(runtime.plugins.manifest('dashboard-fixture').autoUpdate, allow);
+        };
+        await policy(true);
         await writeFile(join(source, 'package.json'), JSON.stringify({ ...manifest, version: '1.2.0' }));
-        await act(await view(pkg.value), 'install:0');
+        const taskLink = (await view('tasks')).pages.find(entry => entry.labelKey === 'server:TaskUpdatePlugins');
+        const task = await view(taskLink.value), taskId = taskLink.value.slice(5);
+        const finished = Promise.withResolvers();
+        const observe = ({ Result }) => { if (Result.Id === taskId) finished.resolve(Result.Status); };
+        runtime.tasks.on('completed', observe);
+        try {
+          assert.equal((await act(task, 'startTask:' + taskId)).messageCode, 'task.start');
+          const timeout = AbortSignal.timeout(20000);
+          assert.equal(await Promise.race([finished.promise, once(timeout, 'abort').then(() => timeout.throwIfAborted())]), 'Completed');
+        } finally { runtime.tasks.off('completed', observe); }
+        assert.ok(pages());
+        await policy(false);
         await assert.rejects(action(prior, removal(prior)), /configuration-changed/);
         const revised = await owner.loadAdminState('installed');
         assert.ok(revised.schema.sections.some(section => section.title === 'Dashboard fixture 1.2.0'));
@@ -1395,7 +1428,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         editor.dispose?.();
       }
     });
-    for (const key of ['TaskExtractMediaSegments', 'TaskRefreshChannels']) {
+    for (const key of ['TaskExtractMediaSegments', 'TaskRefreshChannels', 'TaskUpdatePlugins']) {
       const page = tasks.pages.find(entry => entry.labelKey === 'server:' + key);
       assert.ok(page, key);
       const task = await reopenedAdmin.loadAdminState(page.value);

@@ -88,6 +88,7 @@ test('server vocabulary is opt-in and survives task detail, account selection an
   const id = 'a'.repeat(32), name = 'Clean Log Directory';
   const channels = { Id: 'b'.repeat(32), Key: 'RefreshInternetChannels', Name: 'Remote feed' };
   const external = { Id: 'c'.repeat(32), Key: 'custom-task', Name: name };
+  const updates = { Id: 'd'.repeat(32), Key: 'PluginUpdates', Name: 'Update Plugins' };
   const ExecutionRevision = '"' + 'e'.repeat(64) + '"';
   const permissions = { EnableLyricManagement: true, EnabledFolders: [], BlockedMediaFolders: [], EnabledChannels: [], BlockedChannels: [] };
   const user = { Configuration: { SubtitleMode: 'OnlyForced' }, Policy: { IsAdministrator: false, ...permissions } };
@@ -99,7 +100,9 @@ test('server vocabulary is opt-in and survives task detail, account selection an
         case '/Auth/Keys': return Response.json([]);
         case '/System/Info/Public': return Response.json({ Id: 'server' });
         case '/Users': return Response.json([{ Id: id, Name: name }]);
-        case '/ScheduledTasks': return Response.json([{ Id: id, Name: name }, channels, external]);
+        case '/ScheduledTasks': return Response.json([{ Id: id, Name: name }, channels, external, updates]);
+        case '/ScheduledTasks/' + updates.Id: return Response.json({ ...updates, ExecutionRevision, Category: 'Application',
+          Description: 'Remote wording', State: 'Idle', Triggers: [] });
         case '/ScheduledTasks/' + channels.Id: return Response.json({ ...channels, ExecutionRevision, Category: 'Remote category',
           Description: 'Remote wording', State: 'Running', Triggers: [] });
         case '/ScheduledTasks/' + external.Id: return Response.json({ ...external, ExecutionRevision, Category: 'Maintenance',
@@ -152,6 +155,11 @@ test('server vocabulary is opt-in and survives task detail, account selection an
     ['Maintenance', chinese.state_Idle, 'Running'].join('\n'));
   assert.equal(serverSchemaText(run.confirmMessageKey!, run.confirmMessage!, run.textParameters),
     chinese.runTask.replace('{name}', name));
+  assert.equal(serverSchemaText(directory[3]!.labelKey!, directory[3]!.label), chinese.TaskUpdatePlugins);
+  const plugins = await session.loadAdminState!(directory[3]!.value);
+  const progress = plugins.schema.sections[0]!.fields[0]!;
+  assert.equal(serverSchemaText(progress.statusKey!, String(plugins.values.taskState), progress.textParameters),
+    [chinese.TasksApplicationCategory, chinese.state_Idle, chinese.TaskUpdatePluginsDescription].join('\n'));
   const form = await session.loadAdminState!(account.value);
   assert.equal(validateUiSchema(form.schema).valid, true);
   const option = form.schema.sections[0]!.fields[0]!.options!.find(entry => entry.value === 'OnlyForced')!;
