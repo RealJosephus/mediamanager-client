@@ -11,6 +11,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { beginConnectionFlow, beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { verifyFirstRun } from './first-run.mjs';
+import { verifyDirectoryAccount } from './directory-account.mjs';
 import { verifyWideTracks } from './wide-track-numbers.mjs';
 import { provisionProxies, verifyStorageConnections } from './storage-connections.mjs';
 import { connectEmby } from '../../packages/plugins/source-emby/catalog.mjs';
@@ -1160,6 +1161,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       verifyLibraryOptions(reopenedAdmin, moviesPage.value, readMovies, original => provision('/Library/VirtualFolders/LibraryOptions', original)));
     await t.test('create, rename, protect and remove a user with the management-only key', () =>
       verifyAccountOperations(reopenedAdmin, address, connectSource, 'mediamanager', undefined, beginDeviceSignIn));
+    await t.test('assign a directory, change credentials and explicitly restore local sign-in after removal', () =>
+      verifyDirectoryAccount({ root, runtime, session: reopenedAdmin, address, provision }));
     const accountRequest = async (resource, method, body) => {
       if (method === 'POST') return provision('/' + resource, body);
       const reply = await fetch(address + '/' + resource, { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
