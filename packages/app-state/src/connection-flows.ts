@@ -37,6 +37,17 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
     || page.description !== undefined && !validText(page.description, 8192)
     || page.submitLabel !== undefined && !validText(page.submitLabel, 128)) throw Error('response');
   let schema: UiSchemaDocument | undefined;
+  let externalUrl: string | undefined;
+  if (page.externalUrl !== undefined) {
+    const raw = page.externalUrl;
+    if (page.schema !== undefined || page.submitLabel !== undefined || typeof raw !== 'string' || raw.length > 4096 ||
+        !/^https:\/\//i.test(raw) || /[\u0000-\u0020\\\u007f]/u.test(raw)) throw Error('response');
+    try {
+      const target = new URL(raw);
+      if (target.protocol !== 'https:' || target.username || target.password || target.href.length > 4096) throw Error();
+      externalUrl = target.href;
+    } catch { throw Error('response'); }
+  }
   if (page.schema !== undefined) {
     if (!page.submitLabel) throw Error('response');
     const json = JSON.stringify(page.schema);
@@ -48,7 +59,7 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
     if (fields.length > 128 || fields.some(field => !inputs.has(field.kind)
       || field.kind === 'secret' && field.defaultValue !== undefined)) throw Error('response');
   }
-  return { revision, title: page.title, description: page.description, submitLabel: page.submitLabel, schema };
+  return { revision, title: page.title, description: page.description, submitLabel: page.submitLabel, schema, externalUrl };
 }
 
 function endpoint(input: string) {

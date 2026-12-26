@@ -105,6 +105,8 @@ export interface SourcePluginConnectContext {
 export interface SourceConnectionPage {
   readonly title: string;
   readonly description?: string;
+  /** Absolute HTTPS address on a terminal page. Opening it always requires user action. */
+  readonly externalUrl?: string;
   readonly schema?: UiSchemaDocument;
   readonly submitLabel?: string;
 }

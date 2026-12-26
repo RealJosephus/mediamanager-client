@@ -489,6 +489,8 @@
   "webMkvProxyAccessError": "无法访问代理设置。",
   "watchSyncOrigin": "从 {name} 同步观看记录",
   "watchSyncTo": "将观看记录同步到",
+  "openExternalPage": "在浏览器中打开",
+  "externalPageQr": "扫码在其他设备上打开 {host}",
   "deviceSignInQrAlt": "登录二维码",
   "deviceSignInQrScan": "用手机扫码登录 {host}",
   "tvStorageWarning": "存储空间不足时，Apple TV 可能会清除媒体库数据库。",

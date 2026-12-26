@@ -489,6 +489,8 @@
   "webMkvProxyAccessError": "無法存取代理伺服器設定。",
   "watchSyncOrigin": "從 {name} 同步觀看記錄",
   "watchSyncTo": "將觀看記錄同步到",
+  "openExternalPage": "在瀏覽器中開啟",
+  "externalPageQr": "掃描 QR 碼，在其他裝置開啟 {host}",
   "deviceSignInQrAlt": "登入QR 碼",
   "deviceSignInQrScan": "用手機掃碼登入 {host}",
   "tvStorageWarning": "儲存空間不足時，Apple TV 可能會清除媒體庫資料庫。",

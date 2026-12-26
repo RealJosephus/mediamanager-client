@@ -489,6 +489,8 @@
   "webMkvProxyAccessError": "プロキシ設定にアクセスできませんでした。",
   "watchSyncOrigin": "{name} から視聴履歴を同期",
   "watchSyncTo": "視聴履歴の同期先",
+  "openExternalPage": "ブラウザーで開く",
+  "externalPageQr": "コードを読み取って別のデバイスで {host} を開く",
   "deviceSignInQrAlt": "ログイン用 QR コード",
   "deviceSignInQrScan": "スマートフォンでスキャンして {host} にログイン",
   "tvStorageWarning": "空き容量が少なくなると Apple TV がライブラリデータベースを消去する場合があります。",

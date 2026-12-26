@@ -489,6 +489,8 @@
   "webMkvProxyAccessError": "Kein Zugriff auf die Proxy-Einstellung.",
   "watchSyncOrigin": "Verlauf von {name} synchronisieren",
   "watchSyncTo": "Verlauf synchronisieren mit",
+  "openExternalPage": "Im Browser öffnen",
+  "externalPageQr": "Scannen, um {host} auf einem anderen Gerät zu öffnen",
   "deviceSignInQrAlt": "QR-Code zur Anmeldung",
   "deviceSignInQrScan": "Mit dem Smartphone scannen, um dich bei {host} anzumelden",
   "tvStorageWarning": "Bei wenig Speicherplatz kann Apple TV die Mediathek-Datenbank löschen.",

@@ -489,6 +489,8 @@
   "webMkvProxyAccessError": "לא ניתן לגשת להגדרת המתווך.",
   "watchSyncOrigin": "סנכרון היסטוריית צפייה מ־{name}",
   "watchSyncTo": "סנכרון היסטוריית צפייה אל",
+  "openExternalPage": "פתיחה בדפדפן",
+  "externalPageQr": "סרקו כדי לפתוח את {host} במכשיר אחר",
   "deviceSignInQrAlt": "קוד QR לכניסה",
   "deviceSignInQrScan": "יש לסרוק בטלפון כדי להיכנס אל {host}",
   "tvStorageWarning": "כששטח האחסון מצטמצם, Apple TV עשוי למחוק את מסד הנתונים של הספרייה.",

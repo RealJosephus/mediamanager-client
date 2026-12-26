@@ -489,6 +489,8 @@
   "webMkvProxyAccessError": "تعذّر الوصول إلى إعداد الوكيل.",
   "watchSyncOrigin": "مزامنة سجل المشاهدة من {name}",
   "watchSyncTo": "مزامنة سجل المشاهدة إلى",
+  "openExternalPage": "فتح في المتصفح",
+  "externalPageQr": "امسح الرمز لفتح {host} على جهاز آخر",
   "deviceSignInQrAlt": "رمز QR لتسجيل الدخول",
   "deviceSignInQrScan": "امسح بهاتفك لتسجيل الدخول إلى {host}",
   "tvStorageWarning": "قد يمسح Apple TV قاعدة بيانات المكتبة عند انخفاض مساحة التخزين.",

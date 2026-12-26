@@ -2,6 +2,7 @@ import type { MessageKey } from '@mediamanager/i18n';
 import { defaultValuesForSchema, pluginInputValues, type SourcePluginFieldValues, type UiFieldValue, type UiSchemaDocument } from '@mediamanager/plugin-sdk';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { schemaFieldError } from './schema-fields.tsx';
+import { externalLinkImage } from './device-qr.ts';
 import type { ConnectionFlowHost, ConnectionFlowRequest, ConnectionStep } from './connection-flows.ts';
 
 export type { ConnectionFlowHost, ConnectionFlowRequest } from './connection-flows.ts';
@@ -14,6 +15,7 @@ interface Operation {
 interface Form {
   busy: boolean;
   page?: ConnectionStep;
+  externalImage?: Uint8Array;
   error?: MessageKey;
   values: SourcePluginFieldValues;
   issue?: { id: string; message: string };
@@ -60,7 +62,8 @@ export function useConnectionForm() {
       owner.busy = false;
       owner.step = page;
       if (!page.submitLabel) operation.current = undefined;
-      show({ busy: false, page, values: defaultValuesForSchema(page.schema) });
+      const externalImage = page.externalUrl ? externalLinkImage(page.externalUrl) : undefined;
+      show({ busy: false, page, externalImage, values: defaultValuesForSchema(page.schema) });
     } catch (reason) {
       if (operation.current !== owner) return;
       retire();

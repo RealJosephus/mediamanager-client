@@ -489,6 +489,8 @@
   "webMkvProxyAccessError": "The proxy setting could not be accessed.",
   "watchSyncOrigin": "Sync watch history from {name}",
   "watchSyncTo": "Sync watch history to",
+  "openExternalPage": "Open in browser",
+  "externalPageQr": "Scan to open {host} on another device",
   "deviceSignInQrAlt": "Sign-in QR code",
   "deviceSignInQrScan": "Scan with your phone to sign in to {host}",
   "tvStorageWarning": "Apple TV may clear the library database when storage runs low.",

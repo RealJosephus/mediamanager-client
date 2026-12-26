@@ -489,6 +489,8 @@
   "webMkvProxyAccessError": "프록시 설정에 접근하지 못했습니다.",
   "watchSyncOrigin": "{name}에서 시청 기록 동기화",
   "watchSyncTo": "시청 기록 동기화 대상",
+  "openExternalPage": "브라우저에서 열기",
+  "externalPageQr": "코드를 스캔하여 다른 기기에서 {host} 열기",
   "deviceSignInQrAlt": "로그인 QR 코드",
   "deviceSignInQrScan": "휴대전화로 스캔하여 {host}에 로그인",
   "tvStorageWarning": "저장 공간이 부족하면 Apple TV에서 라이브러리 데이터베이스를 지울 수 있습니다.",

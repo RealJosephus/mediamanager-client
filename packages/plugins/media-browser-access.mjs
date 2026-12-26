@@ -108,8 +108,9 @@ export async function connectionFlow(send, context, family) {
       if (result?.Action !== 'PinCode' || typeof result.PinFile !== 'string' || !result.PinFile) throw Error('response');
       if (/^https?:\/\//i.test(result.PinFile)) {
         const url = new URL(result.PinFile);
-        if (url.username || url.password) throw Error('response');
-        return notice(tr('The server provided this recovery page. Verify its address before opening it.') + '\n' + url.href);
+        if (url.username || url.password || /[\u0000-\u0020\\\u007f]/u.test(result.PinFile)) throw Error('response');
+        const prompt = tr('The server provided this recovery page. Verify its address before opening it.');
+        return url.protocol === 'https:' ? { ...notice(prompt), externalUrl: url.href } : notice(prompt + '\n' + url.href);
       }
       return enterPin(result.PinFile, result.PinExpirationDate);
     });

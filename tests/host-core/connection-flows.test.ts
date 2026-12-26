@@ -115,6 +115,32 @@ test('connection forms abort on disable, discard late activations and never repl
   assert.equal(disposed, 3);
 });
 
+test('only completed connection steps can present a credential-free HTTPS destination', async () => {
+  let disposed = 0;
+  for (const externalUrl of ['https://Portal.Example.test:443/account#restore', 'http://example.test', '/local',
+    'https://private:password@accounts.example.test/', 'https://example.test/\nroute', 'https://example.test/\\unsafe',
+    'https://example.test/' + 'a'.repeat(4096), 'javascript:alert(1)']) {
+    const source = provider(async () => ({
+      page: { title: 'Review', externalUrl, note: 'hidden' },
+      async submit() { throw Error('Not reachable'); }, dispose() { disposed++; },
+    }));
+    const hub = createLibraryHub([source], '1');
+    const presented = hub.beginConnectionFlow(request);
+    if (externalUrl.includes('Portal')) {
+      assert.deepEqual(await presented, { title: 'Review', externalUrl: 'https://portal.example.test/account#restore', revision: 1 });
+      await assert.rejects(hub.submitConnectionFlow(request.id, 1, {}), /configuration-changed/);
+    } else await assert.rejects(presented, /response/);
+    await hub.close();
+  }
+  const prompt = provider(async () => ({
+    page: { ...page, externalUrl: 'https://example.test/' }, async submit() { throw Error('Not reachable'); }, dispose() { disposed++; },
+  }));
+  const hub = createLibraryHub([prompt], '1');
+  await assert.rejects(hub.beginConnectionFlow(request), /response/);
+  await hub.close();
+  assert.equal(disposed, 9);
+});
+
 test('pre-login forms require a declared capability and reject unsafe schemas and secret defaults', async () => {
   let disposed = 0;
   for (const field of [

@@ -489,6 +489,8 @@
   "webMkvProxyAccessError": "Impossible d’accéder au paramètre du proxy.",
   "watchSyncOrigin": "Synchroniser l’historique depuis {name}",
   "watchSyncTo": "Synchroniser l’historique vers",
+  "openExternalPage": "Ouvrir dans le navigateur",
+  "externalPageQr": "Scannez ce code pour ouvrir {host} sur un autre appareil",
   "deviceSignInQrAlt": "Code QR de connexion",
   "deviceSignInQrScan": "Scannez avec votre téléphone pour vous connecter à {host}",
   "tvStorageWarning": "Apple TV peut effacer la base de la médiathèque si l’espace vient à manquer.",

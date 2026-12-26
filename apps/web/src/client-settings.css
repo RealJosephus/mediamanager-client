@@ -567,6 +567,15 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
   padding: 8px;
 }
 
+.connection-portal { min-width: 0; justify-content: center; }
+.connection-portal img { max-width: 100%; height: auto; box-sizing: border-box; image-rendering: pixelated; }
+.connection-portal > div { flex: 1 1 200px; min-width: 0; }
+.connection-portal a {
+  display: inline-flex; align-items: center; min-height: 44px; margin-block-start: 4px;
+  color: var(--mm-ink); text-decoration: underline; text-underline-offset: .22em; overflow-wrap: anywhere;
+}
+.connection-portal a:is(:focus-visible, [data-gamepad] :focus) { outline: 2px solid currentColor; outline-offset: 3px; }
+
 .mm-settings-card > .mm-source-list:empty { display: none; }
 
 @media (max-width: 759px) {

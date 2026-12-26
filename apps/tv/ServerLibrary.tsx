@@ -39,7 +39,7 @@ import { restoreSchemaValues, isUiFieldVisible, pluginInputValues, type QualityO
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
 import { Text } from './LocalizedText';
-import { AppState, BackHandler, Dimensions, findNodeHandle, Image, Keyboard, Platform, Pressable, ScrollView, TextInput, TVEventControl, View, type PressableInstance } from 'react-native';
+import { AppState, BackHandler, Dimensions, findNodeHandle, Image, Keyboard, Linking, Platform, Pressable, ScrollView, TextInput, TVEventControl, View, type PressableInstance } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action, BrowseSearch, LibraryHeading, NavigationAction, PageFooter, RetryNotice, actionListContent } from './Action';
 import { TVFolioAppIcon } from './Brand';
@@ -79,6 +79,28 @@ function card(entry: SourceCatalogEntry, kind: Card['kind'], slotId?: string): C
 function mergedCard(entry: MergedCatalogEntry): Card {
   return { key: entry.key, id: entry.targetItemId, kind: entry.domain, title: entry.title,
     slotId: entry.targetSlotId, poster: entry.posterUrl, merged: entry };
+}
+
+function ConnectionPortal({ url, image }: { url: string; image?: Uint8Array }) {
+  const t = useMessages(), [failed, fail] = useState(false);
+  const scan = t('library:externalPageQr', { host: new URL(url).hostname });
+  return <View className="gap-3">
+    <View className="flex-row gap-5 items-center">
+      {image && <Image accessibilityLabel={scan} source={{ uri: 'data:image/png;base64,' + toBase64(image) }}
+        style={{ width: 256, height: 256 }} />}
+      <View className="flex-1 gap-2">
+        {image && <Text className="text-ink text-xl">{scan}</Text>}
+        <Text className="text-secondary text-lg" style={{ writingDirection: 'ltr' }}>{url}</Text>
+      </View>
+    </View>
+    <View className="items-start">
+      <Action label={t('library:openExternalPage')} press={() => {
+        fail(false);
+        void Linking.openURL(url).catch(() => fail(true));
+      }} />
+      {failed && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:unavailableExternal')}</Text>}
+    </View>
+  </View>;
 }
 
 // A TV keyboard can cover the bottom of an edge-to-edge activity without
@@ -1208,6 +1230,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     {assistance.form ? <CredentialScroll key={assistancePage?.revision ?? 'pending'}>
       {assistance.form.busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
       {!!assistancePage?.description && <Text className="text-secondary text-xl">{assistancePage.description}</Text>}
+      {assistancePage?.externalUrl && <ConnectionPortal url={assistancePage.externalUrl} image={assistance.form.externalImage} />}
       {assistancePage?.schema && <PluginFields scope={'connection-' + assistancePage.revision}
         schema={assistancePage.schema} locale={locales.uiLocale} busy={assistance.form.busy}
         values={assistance.form.values} change={assistance.change} validation={{ issue: assistance.form.issue }}

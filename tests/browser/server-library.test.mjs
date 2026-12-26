@@ -518,6 +518,7 @@ for (const engine of [chromium, webkit, firefox]) {
     const player = await listen(t, await createPlayerServer());
     const posts = [];
     const file = '/var/lib/server/data/passwordreset-' + 'e'.repeat(32) + '.json';
+    const portal = 'https://directory.example.test/recovery/' + 'a'.repeat(140);
     const api = await listen(t, createServer(async (req, res) => {
       res.setHeader('Access-Control-Allow-Origin', player);
       res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
@@ -532,7 +533,8 @@ for (const engine of [chromium, webkit, firefox]) {
       for await (const chunk of req) chunks.push(chunk);
       const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
       posts.push([req.url, body, !!req.headers.authorization?.includes('Token=')]);
-      if (req.url === '/base/Users/ForgotPassword') return json(200, { Action: 'PinCode', PinFile: file });
+      if (req.url === '/base/Users/ForgotPassword') return json(200,
+        { Action: 'PinCode', PinFile: body.EnteredUsername === 'Directory' ? portal : file });
       if (req.url === '/base/Users/ForgotPassword/Pin') return json(200, body.Pin === 'A8BC-3456'
         ? { Success: true, UsersReset: ['Viewer'] } : { Success: false, UsersReset: [] });
       return json(404, {});
@@ -583,6 +585,35 @@ for (const engine of [chromium, webkit, firefox]) {
       ['/base/Users/ForgotPassword/Pin', { Pin: 'wrong' }, false],
       ['/base/Users/ForgotPassword/Pin', { Pin: 'A8BC-3456' }, false],
     ]);
+    const visits = [];
+    await page.context().route(portal, route => {
+      visits.push(route.request().headers());
+      return route.fulfill({ contentType: 'text/html', body: '<title>Directory</title>' });
+    });
+    await assist.click();
+    await username.fill('Directory');
+    await button('Continue').click();
+    const link = steps.getByRole('link', { name: 'Open in browser' });
+    await link.waitFor();
+    assert.equal(await link.getAttribute('href'), portal);
+    assert.ok((await steps.innerText()).includes(portal));
+    const qr = steps.getByRole('img', { name: /directory\.example\.test/ });
+    await qr.waitFor();
+    assert.match(await qr.getAttribute('src'), /^data:image\/png;base64,/);
+    assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    assert.equal(visits.length, 0);
+    const [opened] = await Promise.all([page.context().waitForEvent('page'), link.click()]);
+    await opened.waitForLoadState('domcontentloaded');
+    assert.equal(await opened.title(), 'Directory');
+    assert.equal(await opened.evaluate(() => window.opener), null);
+    assert.equal(visits.length, 1);
+    assert.equal(visits[0].authorization, undefined);
+    assert.equal(visits[0].referer, undefined);
+    await opened.close();
+    await steps.getByRole('button', { name: 'Done' }).click();
+    assert.equal(await address.inputValue(), api + '/base');
+    assert.equal(await password.inputValue(), '');
+    assert.deepEqual(posts.slice(3), [['/base/Users/ForgotPassword', { EnteredUsername: 'Directory' }, false]]);
   });
 }
 

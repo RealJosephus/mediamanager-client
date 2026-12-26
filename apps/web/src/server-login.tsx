@@ -269,7 +269,7 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
 
 export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale: string }) {
   const t = useMessages(), form = useRef<HTMLFormElement>(null);
-  const { page, busy, error, values, issue } = flow.form!;
+  const { page, busy, error, values, issue, externalImage } = flow.form!;
   useConnectionFeedback(form, busy, issue, error && t(error));
   useLayoutEffect(() => {
     const owner = form.current;
@@ -288,6 +288,16 @@ export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale
     {page && <>
       <h3 dir="auto" tabIndex={-1}>{page.title}</h3>
       {page.description && <p className="connection-instructions" dir="auto">{page.description}</p>}
+      {page.externalUrl && <div className="mm-connect-qr-card connection-portal">
+        {externalImage && <img alt={t('library:externalPageQr', { host: new URL(page.externalUrl).hostname })}
+          width={196} height={196} src={'data:image/png;base64,' + btoa(Array.from(externalImage, b => String.fromCharCode(b)).join(''))} />}
+        <div>
+          <p className="connection-instructions" dir="ltr"><bdi>{page.externalUrl}</bdi></p>
+          <a target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" href={page.externalUrl}>
+            {t('library:openExternalPage')}
+          </a>
+        </div>
+      </div>}
       {page.schema && <PluginFields schema={page.schema} locale={locale} scope={'connection-' + page.revision}
         values={values} busy={busy} change={flow.change} validation={{ issue }} />}
     </>}

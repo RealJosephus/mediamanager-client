@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { pairingImage } from '../../packages/app-state/src/device-qr.ts';
+import { externalLinkImage, pairingImage } from '../../packages/app-state/src/device-qr.ts';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import type { SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
 
@@ -18,6 +18,17 @@ test('offline TV sign-in symbols decode to the exact verification URL at all all
     assert.equal(decodeQR({ width: png.width, height: png.height, data: new Uint8Array(png.data) }), url);
   }
   assert.throws(() => pairingImage('a'.repeat(1025)));
+});
+
+test('external connection QR images decode to the displayed address without network access', () => {
+  for (const size of [42, 1024, 2048]) {
+    const url = 'https://accounts.example.org/reset?return='.padEnd(size, 'z');
+    const data = externalLinkImage(url);
+    assert.ok(data);
+    const png = PNG.sync.read(Buffer.from(data));
+    assert.equal(decodeQR({ width: png.width, height: png.height, data: new Uint8Array(png.data) }), url);
+  }
+  assert.equal(externalLinkImage('a'.repeat(2049)), undefined);
 });
 
 test('scan-only pairing accepts declared HTTPS sites and never forwards challenge internals', async () => {

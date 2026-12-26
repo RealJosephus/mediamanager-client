@@ -151,8 +151,9 @@ const server = createServer(async (req, res) => {
     ProductName: 'MediaManager', ServerName: 'Television', Id: 'native-tv-library', Version: '13.0.0', StartupWizardCompleted: true,
   });
   if (path === 'Users/ForgotPassword' && req.method === 'POST') {
-    if (body?.EnteredUsername !== 'viewer' || req.headers.authorization?.includes('Token=')) return json(403, {});
+    if (!['viewer', 'directory'].includes(body?.EnteredUsername) || req.headers.authorization?.includes('Token=')) return json(403, {});
     record();
+    if (body.EnteredUsername === 'directory') return json(200, { Action: 'PinCode', PinFile: 'https://accounts.example.test/recover' });
     return json(200, { Action: 'PinCode', PinFile: '/data/recovery.json' });
   }
   if (path === 'Users/ForgotPassword/Pin' && req.method === 'POST') {

@@ -13,6 +13,34 @@ function context(transport: SourceFetch, locale = 'en-US') {
     storage: createScopedStorage(createMemoryBackend(), 'source-fixture', 'operation'), fetch: transport };
 }
 
+test('recovery redirects return an explicit terminal link without navigating or persisting its address', async () => {
+  for (const begin of [manager, jellyfin, emby]) {
+    for (const PinFile of ['https://account.example.org/recovery', 'http://local.example.org/recovery',
+      'https://username:never-share@example.org/recovery']) {
+      const ctx = context(async input => {
+        const url = new URL(String(input));
+        assert.equal(url.origin, 'https://test.invalid');
+        if (url.pathname.endsWith('/System/Info/Public')) {
+          return Response.json({ Id: 'one', Version: '12.4', StartupWizardCompleted: true });
+        }
+        assert.ok(url.pathname.endsWith('/Users/ForgotPassword'));
+        return Response.json({ Action: 'PinCode', PinFile });
+      });
+      const flow = driver(await begin(ctx));
+      const done = flow.submit({ username: 'Owner' });
+      if (PinFile.includes('never-share')) await assert.rejects(done, /response/);
+      else {
+        const page = await done;
+        assert.equal(page.submitLabel, undefined);
+        assert.equal(page.schema, undefined);
+        assert.equal(page.externalUrl, PinFile.startsWith('https:') ? PinFile : undefined);
+        if (!page.externalUrl) assert.ok(page.description?.includes(PinFile));
+      }
+      assert.deepEqual(await ctx.storage.listKeys(), []);
+    }
+  }
+});
+
 function driver(flow: SourceConnectionFlow) {
   let page = flow.page;
   function inputs() {

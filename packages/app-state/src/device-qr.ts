@@ -4,9 +4,18 @@ import encodeQR from 'qr';
 // device to be rasterized and no animated image decoder is required.
 export function pairingImage(url: string) {
   if (!url || url.length > 1024 || /[^\x21-\x7e]/.test(url)) throw Error('Invalid pairing URL');
+  return qrImage(url);
+}
+
+export function externalLinkImage(url: string) {
+  if (!url || url.length > 2048 || /[^\x21-\x7e]/.test(url)) return;
+  return qrImage(url);
+}
+
+function qrImage(url: string) {
   const matrix = encodeQR(url, 'raw', { border: 4, ecc: 'medium',
     textEncoder: value => Uint8Array.from(value, char => char.charCodeAt(0)) });
-  const scale = Math.floor(480 / matrix.length);
+  const scale = Math.max(3, Math.floor(480 / matrix.length));
   const width = matrix.length * scale;
   const stride = 1 + Math.ceil(width / 8);
   const pixels = new Uint8Array(width * stride);
@@ -37,7 +46,8 @@ export function pairingImage(url: string) {
     bytes.push(...word(~crc));
   }
   chunk('IHDR', [...word(width), ...word(width), 1, 0, 0, 0, 0]);
-  // One uncompressed DEFLATE block. A 480-square bitmap always fits.
+  // A version 40 QR with four quiet modules and a scale of three is
+  // 555 pixels wide. Its packed rows still fit one DEFLATE block.
   const length = pixels.length;
   chunk('IDAT', [120, 1, 1, length & 255, length >>> 8, ~length & 255, ~length >>> 8 & 255, ...pixels, ...word(b << 16 | a)]);
   chunk('IEND', []);
