@@ -3,7 +3,7 @@ type Keyboard = { screenY: number; height: number };
 /** Edge-to-edge activities sometimes report the display bottom as screenY.
  * A floating TV IME can also be present without reporting insets at all.
  * In that case keep the editor in the upper half while it has focus. */
-export function inputOverlap(screen: number, y: number, height: number, editing: boolean, keyboard?: Keyboard) {
+export function inputOverlap(screen: number, y: number, height: number, editing: boolean, keyboard?: Keyboard | null) {
   if (!keyboard && !editing) return 0;
   const edge = keyboard && keyboard.screenY > 0 && keyboard.screenY < screen ? keyboard.screenY : screen;
   const fromHeight = keyboard && keyboard.height > 0 ? screen - keyboard.height : screen;

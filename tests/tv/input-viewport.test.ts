@@ -3,7 +3,7 @@ import test from 'node:test';
 import { inputOverlap, inputScrollTarget } from '../../apps/tv/input-viewport.ts';
 
 test('TV input stays above a floating or docked keyboard when Next moves focus without a new inset', () => {
-  for (const keyboard of [undefined, { screenY: 720, height: 0 }, { screenY: 720, height: 320 },
+  for (const keyboard of [null, undefined, { screenY: 720, height: 0 }, { screenY: 720, height: 320 },
     { screenY: 400, height: 0 }, { screenY: 400, height: 320 }]) {
     const viewport = 565 - inputOverlap(720, 123, 565, true, keyboard);
     const top = 463 - 123;
