@@ -32,6 +32,79 @@ test('Jellyfin creation fields follow each version of TunerHostInfo', async () =
   }
 });
 
+test('live sources revalidate files by editor, path type and form revision before changing private locations', async () => {
+  const file = '/TV/News & film.m3u';
+  const row = { Id: 'tuner', Type: 'm3u', Url: 'https://private.example/?key=secret', UserAgent: 'private-agent', TunerCount: 1 };
+  let present = true, writes = 0, invalidate = false;
+  const session = adminOperations(async (path, init) => {
+    if (path === 'System/Info/Public') return Response.json({ Version: '10.11.0' });
+    if (path === 'System/Configuration/livetv') return Response.json({ TunerHosts: [row] });
+    if (path === 'LiveTv/TunerHosts/Types') return Response.json([{ Id: 'm3u' }, { Id: 'hdhomerun' }]);
+    if (path === 'Environment/Drives') return Response.json([{ Type: 'Directory', Path: '/TV' }]);
+    if (path.startsWith('Environment/DirectoryContents?')) {
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(path.split('?')[1])), {
+        path: '/TV', includeFiles: 'true', includeDirectories: 'true',
+      });
+      return Response.json([{ Type: 'File', Name: 'News & film.m3u', Path: file }]);
+    }
+    if (path === 'Environment/ValidatePath') {
+      assert.deepEqual(JSON.parse(String(init?.body)), { Path: file, IsFile: true, ValidateWritable: false });
+      if (invalidate) row.TunerCount++;
+      return new Response(null, { status: present ? 204 : 404 });
+    }
+    assert.equal(path, 'LiveTv/TunerHosts');
+    const body = JSON.parse(String(init?.body));
+    assert.deepEqual(body, { ...row, Url: file });
+    writes++;
+    Object.assign(row, body);
+    return Response.json(row);
+  }, 'https://library.example/');
+  const key = 'TunerHosts:0', field = key + ':serverFile';
+  const load = async () => {
+    const view = await session.loadAdminState('live-sources');
+    assert.ok(validateUiSchema(view.schema).valid);
+    assert.doesNotMatch(JSON.stringify(view), /private|secret[=]|News & film/);
+    const keys = checkedActionDraftKeys(view, true);
+    assert.ok(keys?.[key + ':useServerFile']);
+    assert.equal(keys?.[field], undefined);
+    return view;
+  };
+  let view = await load();
+  const browse = (id: string, parent?: string) => session.browseAdminDirectory(view.baselineSnapshot, id, parent);
+  const submit = (value: string, extra = {}) => session.performAdminAction('save:' + key,
+    { ...inputs(view, key, { useServerFile: true, serverFile: value }), ...extra }, view.baselineSnapshot);
+  await assert.rejects(browse('TunerHosts:hdhomerun:serverFile'), /forbidden/);
+  await assert.rejects(browse(key + ':Url'), /forbidden/);
+  await assert.rejects(submit(''), /invalid-setting/);
+  await assert.rejects(submit(file), /forbidden/);
+  await browse('ListingProviders:xmltv:serverFile');
+  await browse('ListingProviders:xmltv:serverFile', '/TV');
+  await assert.rejects(submit(file), /forbidden/);
+  await browse(field);
+  await assert.rejects(submit('/TV'), /forbidden/);
+  await browse(field, '/TV');
+  await assert.rejects(submit(file, { [key + ':Url']: 'https://private.example/' }), /forbidden/);
+  present = false;
+  await assert.rejects(submit(file), /file-unavailable/);
+  present = true;
+  invalidate = true;
+  await assert.rejects(submit(file), /configuration-changed/);
+  invalidate = false;
+  const old = view.baselineSnapshot;
+  view = await load();
+  await assert.rejects(session.browseAdminDirectory(old, field), /configuration-changed/);
+  await assert.rejects(submit(file), /forbidden/);
+  assert.equal(writes, 0);
+  await browse(field);
+  await browse(field, '/TV');
+  assert.equal((await submit(file)).outcome, 'completed');
+  assert.equal(row.Url, file);
+  await assert.rejects(submit(file), /configuration-changed/);
+  await assert.rejects(browse(field), /configuration-changed/);
+  await load();
+  assert.equal(writes, 1);
+});
+
 test('discovery deduplicates responses and checks the physical device again before posting', async () => {
   const device = { Type: 'hdhomerun', DeviceId: 'private-id', Url: 'http://private-host/', FriendlyName: 'North',
     TunerCount: 2, Id: 'untrusted-id', AllowHWTranscoding: true, ImportFavoritesOnly: false, FallbackMaxStreamingBitrate: 35000000 };

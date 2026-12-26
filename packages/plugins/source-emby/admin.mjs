@@ -403,8 +403,11 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       if (settings) {
         const state = await settingsBaseline(snapshot);
         const section = state.schema.sections.find(group => group.fields.some(field => field.id === id && field.kind === 'danger-action'));
+        const draft = { ...state.values, ...values };
         if (!section || section.fields.some(field => adminPathKind(field)
-          && !paths.allows(field, values[field.id]))) throw new Error('forbidden');
+          && (isUiFieldVisible(field, draft) ? !paths.allows(field, values[field.id]) : Object.hasOwn(values, field.id)))) {
+          throw new Error('forbidden');
+        }
         settings = undefined;
         return shared.performAdminAction(id, values, state.baselineSnapshot);
       }

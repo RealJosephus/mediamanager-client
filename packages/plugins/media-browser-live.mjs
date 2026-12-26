@@ -142,7 +142,7 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
         const id = prefix + field.id;
         fields.push({ ...field, id });
         values[id] = value;
-        if (field.kind !== 'secret' && field.id !== 'clearAgent' && field.id !== 'clearReferrer') {
+        if (field.kind !== 'secret' && field.kind !== 'file-picker' && field.id !== 'clearAgent' && field.id !== 'clearReferrer') {
           // Display ordinals are not identities. Keep the actual source and
           // option IDs in the plugin even when several rows share a name.
           const identity = JSON.stringify([group, type, row?.Id ?? (device && deviceIdentity(device)), field.id,
@@ -156,8 +156,16 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
         : supported.has(type) && (device || type === 'm3u' || type === 'hdhomerun');
       if (editable) {
         // Never put stored subscription URLs, passwords or request headers in the form.
-        if (!device) add({ id: group === tuner ? 'Url' : 'Path', kind: 'secret', required: !row,
-          label: row ? tr('New path or URL (blank to keep)') : tr('Server path or URL') }, '');
+        if (!device) {
+          const file = type === 'm3u' || type === 'xmltv';
+          const fieldId = prefix + 'useServerFile';
+          if (file) add({ id: 'useServerFile', kind: 'switch', label: tr('Browse files on the server') }, false);
+          add({ id: group === tuner ? 'Url' : 'Path', kind: 'secret', required: !row,
+            ...(file && { visibleWhen: { fieldId, equals: false } }),
+            label: row ? tr('New path or URL (blank to keep)') : tr('Server path or URL') }, '');
+          if (file) add({ id: 'serverFile', kind: 'file-picker', required: true, label: tr('Server path'),
+            visibleWhen: { fieldId, equals: true } }, '');
+        }
         if (group === tuner) {
           const settings = row ?? device ?? defaults.get(type) ?? {};
           add({ id: 'FriendlyName', kind: 'text', label: tr('Display name') }, row ? displayName(row) : device ? displayName(device) : '');
@@ -238,14 +246,17 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
     /** @type {Record<string, unknown>} */
     const body = row ? { ...row } : device ? { Type: device.Type, Url: device.Url, DeviceId: device.DeviceId,
       TunerCount: device.TunerCount, Source: device.Source } : { Type: type };
-    const fields = section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, inputs));
+    const draft = { [prefix + 'useServerFile']: false, ...inputs };
+    const fields = section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft));
     if (Object.keys(inputs).some(key => !fields.some(field => field.id === key))) throw Error('forbidden');
     for (const field of fields) {
       const key = field.id.slice(prefix.length), value = inputs[field.id];
       if (fieldValueIssue(field, value)) throw Error('invalid-setting');
-      if (value === undefined || key === 'clearAgent' || key === 'clearReferrer'
+      if (value === undefined || key === 'clearAgent' || key === 'clearReferrer' || key === 'useServerFile'
         || (row && key === 'FriendlyName' && value === displayName(row))) continue;
-      if (field.kind === 'secret') {
+      if (field.kind === 'file-picker') {
+        body[group === tuner ? 'Url' : 'Path'] = value;
+      } else if (field.kind === 'secret') {
         const path = text(value);
         if (path) body[key] = path;
       } else if (Object.hasOwn(categories, key)) {
@@ -267,9 +278,19 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
     return body;
   }
 
+  /** @param {Snapshot} baseline @param {string} fieldId */
+  function fileField(baseline, fieldId) {
+    if (!revision || baseline.revision !== revision || baseline.page !== 'live-sources') throw Error('configuration-changed');
+    const editor = editors.get('save:' + fieldId.slice(0, fieldId.lastIndexOf(':')));
+    const field = editor?.section.fields.find(item => item.id === fieldId && item.kind === 'file-picker');
+    if (!field) throw Error('forbidden');
+    return field;
+  }
+
   /** @param {string} id @param {Snapshot} inputs @param {Snapshot} baseline
+   * @param {ReturnType<typeof import('./media-browser-paths.mjs').serverPaths>} paths
    * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
-  async function act(id, inputs, baseline) {
+  async function act(id, inputs, baseline, paths) {
     if (!revision || baseline.revision !== revision) throw Error('configuration-changed');
     const entry = editors.get(id);
     if (!entry) throw Error('forbidden');
@@ -277,6 +298,13 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
     if ((device ? 'live-discover' : 'live-sources') !== baseline.page) throw Error('forbidden');
     const deleting = id.startsWith('remove:');
     const body = deleting ? undefined : payload(entry, inputs);
+    const file = body && inputs[entry.prefix + 'useServerFile'] === true
+      ? fileField(baseline, entry.prefix + 'serverFile') : undefined;
+    const pathValue = file && inputs[file.id];
+    if (file) {
+      if (typeof pathValue !== 'string') throw Error('invalid-setting');
+      await paths.validateFile(file, pathValue);
+    }
     if (device) {
       const found = (await discoverTuners(request, legacyDiscovery)).find(item => deviceIdentity(item) === deviceIdentity(device));
       if (!found || found.TunerCount !== device.TunerCount || found.Source !== device.Source) throw Error('configuration-changed');
@@ -284,7 +312,8 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
     if (!deleting && !(await types(group)).has(type)) throw Error('configuration-changed');
     const { sources: latest, write } = await read();
     const previous = latest[group].find(item => item.Id === row?.Id);
-    if (baseline.revision !== revision || device && configuredDevice(device, latest.TunerHosts) || JSON.stringify(previous) !== JSON.stringify(row)
+    if (baseline.revision !== revision || file && !paths.allows(file, pathValue)
+      || device && configuredDevice(device, latest.TunerHosts) || JSON.stringify(previous) !== JSON.stringify(row)
       || (group === guide && !deleting && JSON.stringify(latest.TunerHosts) !== JSON.stringify(tuners))) {
       throw Error('configuration-changed');
     }
@@ -311,5 +340,5 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
     return { outcome: 'completed', message: tr('Source saved.') };
   }
 
-  return { load, act, mappings, lineups };
+  return { load, act, fileField, mappings, lineups };
 }

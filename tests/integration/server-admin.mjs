@@ -561,13 +561,18 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
     assert.doesNotMatch(JSON.stringify(state), /controlled-source|controlled-guide/);
     const section = state.schema.sections.find(group => group.id === key);
     assert.ok(section?.fields.some(field => field.id === action + ':' + key), key);
+    if (changes.useServerFile) {
+      const field = key + ':serverFile';
+      assert.equal(section.fields.find(entry => entry.id === field)?.kind, 'file-picker');
+      assert.equal(await selectServerPath(owner, state, field, changes.serverFile, 'file'), changes.serverFile);
+    }
     const draft = { ...state.values, ...Object.fromEntries(Object.entries(changes).map(([field, value]) => [key + ':' + field, value])) };
     const inputs = Object.fromEntries(section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft))
       .map(field => [field.id, draft[field.id]]));
     const result = await owner.performAdminAction(action + ':' + key, inputs, state.baselineSnapshot);
     assert.equal(result.outcome, 'completed', key);
   }
-  await act('TunerHosts:m3u', 'save', { Url: file(playlist), FriendlyName: 'Test tuner', TunerCount: 2 });
+  await act('TunerHosts:m3u', 'save', { useServerFile: true, serverFile: file(playlist), FriendlyName: 'Test tuner', TunerCount: 2 });
   const [created] = (await read()).TunerHosts;
   assert.equal(created.TunerCount, 2);
   assert.equal(created.Url, file(playlist));
@@ -576,7 +581,7 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
   assert.equal(edited.Id, created.Id);
   assert.equal(edited.Url, created.Url);
   assert.equal(edited.TunerCount, 3);
-  await act('ListingProviders:xmltv', 'save', { Path: file(guide), EnableAllTuners: false, EnabledTuners: [edited.Id] });
+  await act('ListingProviders:xmltv', 'save', { useServerFile: true, serverFile: file(guide), EnableAllTuners: false, EnabledTuners: [edited.Id] });
   const [listing] = (await read()).ListingProviders;
   assert.deepEqual(listing.EnabledTuners, [edited.Id]);
   assert.equal(listing.Path, file(guide));

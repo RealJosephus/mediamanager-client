@@ -448,6 +448,7 @@ export function adminOperations(request, root, options = {}) {
   /** @param {string} page */
   const slot = page => configurationPages.has(page) || page === 'trickplay' || page === 'repositories' || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
     : extension?.pages?.owns(page) ? 'extension'
+    : page === 'live-sources' || page === 'live-discover' ? 'live-sources'
     : defaults.owns(page) ? 'defaults'
     : ['overview', 'libraries', 'sessions', 'devices', 'keys', 'users', 'system'].includes(page) ? page : page.startsWith('library:') ? 'library'
     : page.startsWith('device:') ? 'devices'
@@ -942,14 +943,17 @@ export function adminOperations(request, root, options = {}) {
       const grant = baseline;
       baseline = resolveForm(grant);
       if (typeof baseline.page !== 'string') throw new Error('forbidden');
-      const file = baseline.page === 'network' && fieldId === 'CertificatePath';
-      if (libraries.owns(baseline.page)) {
+      const liveFile = baseline.page === 'live-sources';
+      const file = liveFile || baseline.page === 'network' && fieldId === 'CertificatePath';
+      if (liveFile) live.fileField(baseline, fieldId);
+      else if (libraries.owns(baseline.page)) {
         if (fieldId !== 'libraryPath' || baseline.page.endsWith(':refresh') || baseline.page.includes(':type:')) throw new Error('forbidden');
       } else if ((!file && !directorySettings.get(baseline.page)?.includes(fieldId))
         || baseline.page === 'encoding' && options.encodingFields && !options.encodingFields.some(field => field.id === fieldId && field.kind === 'directory-picker')
         || !Object.prototype.hasOwnProperty.call(settingsRecord(baseline.record), fieldId)) throw new Error('forbidden');
       const entries = await paths(baseline).list({ id: fieldId, kind: file ? 'file-picker' : 'directory-picker' }, parent);
       resolveForm(grant);
+      if (liveFile) live.fileField(baseline, fieldId);
       return entries;
     },
     /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['readAdminResource']>} */
@@ -1044,7 +1048,10 @@ export function adminOperations(request, root, options = {}) {
         const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);
         return keys.act(action, { ...values }, snapshot, consume);
       }
-      if (baseline?.page === 'live-sources' || baseline?.page === 'live-discover') return live.act(action, values, baseline);
+      if (baseline?.page === 'live-sources' || baseline?.page === 'live-discover') {
+        const snapshot = resolveForm(baseline);
+        return live.act(action, values, snapshot, paths(snapshot));
+      }
       if (typeof baseline?.page === 'string' && baseline.page.startsWith('live-lineup:')) return live.lineups.act(action, values, baseline);
       if (typeof baseline?.page === 'string' && baseline.page.startsWith('live-map:')) return live.mappings.act(action, values, baseline);
       if (baseline?.page === 'system') {
