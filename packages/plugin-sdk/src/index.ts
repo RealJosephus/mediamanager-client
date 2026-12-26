@@ -918,12 +918,19 @@ export interface SourcePlaybackDevice {
 
 export type SourceSoundCommand =
   | { type: 'volume'; level: number }
-  | { type: 'volume-up' | 'volume-down' | 'mute' | 'unmute' | 'toggle-mute' };
+  | { type: 'volume-up' }
+  | { type: 'volume-down' }
+  | { type: 'mute' }
+  | { type: 'unmute' }
+  | { type: 'toggle-mute' };
 
 export type SourceDeviceCommand =
   | SourceSoundCommand
   | { type: 'play'; itemId: string; versionId?: string; position: number; audio?: number; subtitle?: number }
-  | { type: 'pause' | 'resume' | 'toggle' | 'stop' }
+  | { type: 'pause' }
+  | { type: 'resume' }
+  | { type: 'toggle' }
+  | { type: 'stop' }
   | { type: 'seek'; position: number };
 
 export interface SourceRealtimeConnection {
