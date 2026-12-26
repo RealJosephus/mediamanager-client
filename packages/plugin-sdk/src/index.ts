@@ -1197,6 +1197,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   scheduleRecording?(request: SourceRecordingScheduleRequest, signal?: AbortSignal): Promise<{ timerId?: string; utcWindowNotice: boolean }>;
   listRecordings?(offset?: number, limit?: number): Promise<SourceRecordingsPage>;
   listRecordingTimers?(): Promise<readonly SourceRecordingTimer[]>;
+  /** Fetch one existing recording or series rule by its account-local identity. */
+  recordingTimer?(id: string, series: boolean): Promise<SourceRecordingTimer>;
   editRecordingTimer?(id: string, series: boolean, edit: SourceRecordingEdit, signal?: AbortSignal): Promise<void>;
   cancelRecordingTimer?(id: string, series: boolean, expected?: SourceRecordingTimer, signal?: AbortSignal): Promise<void>;
   searchSyncItems?(term: string, offset: number, seriesId?: string): Promise<import('./presentation.ts').SourceCardPage>;

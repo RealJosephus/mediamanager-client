@@ -1289,7 +1289,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
   const { listChannels, listFavoriteChannels } = guideChannels(read, userId, identifier, resolveUrl, false);
   const { guideRange, epgGrid, programDetails, listSuggestedPrograms } = guidePrograms(read, request, userId, identifier, instant, false);
 
-  const { recordingDefaults, scheduleRecording, listRecordingTimers, editRecordingTimer, cancelRecordingTimer } = recorderTimers({
+  const { recordingDefaults, scheduleRecording, listRecordingTimers, recordingTimer, editRecordingTimer, cancelRecordingTimer } = recorderTimers({
     request, timerPath, identifier, instant, minimumPaddingSeconds: 0, weekdayFilter: true, channelList: false,
     conditional: true, remove: (path, headers, signal) => request(path, { method: 'DELETE', headers, signal }),
   });
@@ -1355,6 +1355,6 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
   return { tune, closeTuner, guide: {
     seriesTimeBasis: /** @type {const} */ ('utc'), listChannels, listFavoriteChannels, guideRange, epgGrid, programDetails, listSuggestedPrograms,
     listRecordingTimers, listRecordings: recordingList(read, userId, identifier),
-    ...(canRecord ? { recordingDefaults, scheduleRecording, editRecordingTimer, cancelRecordingTimer } : {}),
+    ...(canRecord ? { recordingDefaults, scheduleRecording, recordingTimer, editRecordingTimer, cancelRecordingTimer } : {}),
   } };
 }

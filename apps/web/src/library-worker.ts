@@ -193,6 +193,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
       () => hub.prepareLiveChannel(...command.args));
     case 'recordings': return hub.recordings(...command.args);
     case 'recordingTimers': return hub.recordingTimers(...command.args);
+    case 'programTimer': return hub.programTimer(...command.args);
     case 'recordingDefaults': return hub.recordingDefaults(...command.args);
     case 'scheduleRecording': return hub.scheduleRecording(...command.args);
     case 'editRecordingTimer': return hub.editRecordingTimer(...command.args);

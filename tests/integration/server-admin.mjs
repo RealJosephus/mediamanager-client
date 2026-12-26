@@ -495,6 +495,9 @@ async function verifyRecorder(recorder, first) {
   const solo = (await recorder.listRecordingTimers()).find(row => !row.series && row.programId === pilot.id);
   assert.equal(solo?.status, 'New');
   assert.deepEqual([solo.prePaddingSeconds, solo.postPaddingSeconds], [22, 72]);
+  const scheduled = await recorder.programDetails(pilot.id);
+  assert.equal(scheduled.timerId, solo.id);
+  assert.equal((await recorder.recordingTimer(scheduled.timerId, false)).postPaddingSeconds, 72);
   await recorder.editRecordingTimer(solo.id, false, { expected: solo, prePaddingSeconds: 37, postPaddingSeconds: 95 });
   const changed = (await recorder.listRecordingTimers()).find(row => !row.series && row.id === solo.id);
   assert.deepEqual([changed?.prePaddingSeconds, changed?.postPaddingSeconds], [37, 95]);
@@ -506,6 +509,9 @@ async function verifyRecorder(recorder, first) {
   const timers = await recorder.listRecordingTimers();
   const rule = timers.find(row => row.series);
   assert.equal(rule?.title, pilot.title);
+  const repeat = await recorder.programDetails(episodes[1].id);
+  assert.equal(repeat.seriesTimerId, rule.id);
+  assert.equal((await recorder.recordingTimer(repeat.seriesTimerId, true)).title, rule.title);
   assert.equal(rule.recordAnyChannel, false);
   assert.equal(rule.recordNewOnly, true);
   const occurrences = rows => rows.filter(row => !row.series).sort((a, b) => a.startIso.localeCompare(b.startIso));

@@ -81,6 +81,8 @@ function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings 
         timer.days && recordingDays(timer.days, guide.locale, t('library:everyDay'))].filter(Boolean).join(' · ')}</Text>}
       {!setup && selectedChannel && program && supportsVideo && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
         <Action label={t('library:watchChannel')} primary disabled={guide.saving} press={() => watch(selectedChannel)} />}
+      {canRecord && guide.programTimers.map(item => <Action key={item.label} label={t(item.label)}
+        disabled={guide.saving} press={() => void item.open()} />)}
       {canRecord && !guide.saving && !setup && program && Date.parse(program.endIso) > Date.now() && <>
         {!program.timerId && !program.recording && <>
           <Action label={t('library:recordProgram')} press={() => void guide.schedule(false)} />
@@ -96,7 +98,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings 
         <Text className="text-ink text-xl">{t(setup.request.series ? 'library:customizeSeries' : 'library:customizeTimer')}</Text>
         {setup.error ? <>
           <Text accessibilityRole="alert" className="text-ink text-lg">{t(setup.error)}</Text>
-          <Action label={t('common:retry')} press={() => void guide.customize?.(setup.request.series)} />
+          <Action label={t('common:retry')} press={() => void guide.retrySetup()} />
         </> : !settings && <Text className="text-secondary text-lg">{t('library:loading')}</Text>}
       </>}
       {canRecord && !guide.saving && settings && <>

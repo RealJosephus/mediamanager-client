@@ -181,6 +181,11 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
     const headers = conditional ? { 'If-Match': strongETag(response) } : undefined;
     return { current, headers, fresh: describe(current, series) };
   }
+  /** @type {NonNullable<Session['recordingTimer']>} */
+  const recordingTimer = async (id, series) => {
+    const path = timerPath(series) + '/' + encodeURIComponent(identifier(id));
+    return (await reread(path, id, series)).fresh;
+  };
   /** @type {NonNullable<Session['editRecordingTimer']>} */
   const editRecordingTimer = async (id, series, edit, signal) => {
     const path = timerPath(series) + '/' + encodeURIComponent(identifier(id));
@@ -202,7 +207,7 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
     }
     await remove(path, state?.headers, bounded(signal)).catch(recorderFailure);
   };
-  return { recordingDefaults, scheduleRecording, listRecordingTimers, editRecordingTimer, cancelRecordingTimer };
+  return { recordingDefaults, scheduleRecording, listRecordingTimers, recordingTimer, editRecordingTimer, cancelRecordingTimer };
 }
 
 /**
@@ -217,7 +222,7 @@ export function programBadges(row, explicitNewFlag) {
       new: explicitNewFlag ? row.IsNew === true : row.IsSeries === true && !row.IsRepeat,
       repeat: row.IsRepeat === true && (explicitNewFlag || row.IsSeries === true),
     },
-    recording: row.TimerStatus === 'InProgress' || row.IsRecording === true,
+    recording: row.TimerStatus === 'InProgress' || row.Status === 'InProgress' || row.IsRecording === true,
   };
 }
 /**

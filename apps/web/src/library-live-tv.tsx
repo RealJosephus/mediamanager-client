@@ -39,6 +39,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
     suggestedPrograms: (...args) => source.call('suggestedPrograms', ...args),
     recordings: (...args) => source.call('recordings', ...args),
     recordingTimers: (...args) => source.call('recordingTimers', ...args),
+    programTimer: (...args) => source.call('programTimer', ...args),
     recordingDefaults: (...args) => source.call('recordingDefaults', ...args),
     scheduleRecording: (...args) => source.call('scheduleRecording', ...args),
     editRecordingTimer: (...args) => source.call('editRecordingTimer', ...args),
@@ -60,8 +61,8 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
     else if (watching) watch(undefined);
     else if (!guide.back()) close();
   };
-  useBackAction('page', () => { if (!guide.saving) back(); }, 1 + Number(!!setup)
-    + Number(!!(program && !target || timer || channel)) + Number(guide.timersOpen || guide.isRecordings || guide.isSuggestions));
+  useBackAction('page', () => { if (!guide.saving) back(); }, 1 + Number(!!setup || guide.timerFromProgram)
+    + Number(!target && !!(program || timer || channel)) + Number(guide.timersOpen || guide.isRecordings || guide.isSuggestions));
   const title = detail?.title ?? target?.title ?? (channel ? channelLabel(channel) : t('library:liveTv'));
   const movie = recording ? { ...recording, type: 'recording' as const, slotId: slot.slotId,
     versionId: recording.id, versionIdIsPlaceholder: true, versions: [], chapters: [] } : watching ?
@@ -70,7 +71,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
   const airing = onAir?.find(row => row.id === program?.id) ?? onAir?.[0];
   const selectedChannel = program && guide.channels.find(row => row.id === program.channelId);
   const station = selectedChannel ? channelLabel(selectedChannel) : timer?.channelName;
-  const screen = movie ? 'player' : setup ? 'setup' : detail ? 'detail' : channel ? 'schedule' : guide.section;
+  const screen = movie ? 'player' : setup || guide.timerFromProgram ? 'setup' : detail ? 'detail' : channel ? 'schedule' : guide.section;
   const root = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const entries = useRef(new Map<string, { key: string; top?: number; left?: number }>());
@@ -148,6 +149,9 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
         <LiveSummary guide={guide} title={station} program={program} timer={timer} />
         {!setup && program?.overview && <p dir="auto">{program.overview}</p>}
         {!setup && program && <div className="dialog-actions live-actions">
+          {canRecord && guide.programTimers.map(item => <button key={item.label} className="secondary"
+            data-live-item={item.series ? 'series-rule' : 'recording-timer'} disabled={guide.saving}
+            onClick={() => void item.open()}>{t(item.label)}</button>)}
           {selectedChannel && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
             <button className="primary" data-live-item="watch" disabled={guide.saving} onClick={() => watch(selectedChannel)}><span><Icon name="play" size={16} />{t('library:watchChannel')}</span></button>}
           {!program.timerId && !program.recording && canRecord && Date.parse(program.endIso) > Date.now() && <>
@@ -165,7 +169,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
           </>}
           {setup && <>
             <h3>{t(setup.request.series ? 'library:customizeSeries' : 'library:customizeTimer')}</h3>
-            {setup.error ? <RetryNotice message={t(setup.error)} retry={() => void guide.customize?.(setup.request.series)} />
+            {setup.error ? <RetryNotice message={t(setup.error)} retry={() => void guide.retrySetup()} />
               : !settings && <p role="status">{t('library:loading')}</p>}
           </>}
           {canRecord && settings && <>

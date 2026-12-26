@@ -88,6 +88,37 @@ for (const profile of profiles) {
     assert.deepEqual(requests.filter(row => row.path === favoritePath).map(row => row.method), ['POST', 'DELETE']);
   });
 
+  test(profile.name + ' verifies the current airing before opening one timer or a series rule', async t => {
+    const show = { ...defaultTimer, Id: programId, ChannelName: 'City station', TimerId: 'solo', Status: 'InProgress',
+      SeriesTimerId: 'rule', IsSeries: true };
+    const solo = { ...defaultTimer, Id: 'solo' };
+    const { session, requests } = await fixture(profile, ({ path, method }) => {
+      assert.equal(method, 'GET');
+      if (path === 'LiveTv/Programs/' + programId) return Response.json(show);
+      if (path === 'LiveTv/Timers/solo') return timerResponse(solo);
+      if (path === 'LiveTv/SeriesTimers/rule') return timerResponse({ ...defaultTimer, Id: 'rule',
+        ProgramId: 'pilot', ChannelId: 'original', RecordAnyChannel: true });
+      throw new Error('Unexpected request ' + path);
+    });
+    const plugin: SourcePlugin = { manifest: { id: 'guide-test', name: 'Guide', version: '1.0.0', slot: 'source',
+      sourceCapabilities: ['liveTvDvr', 'manageRecordings', 'playback'] }, connect: async () => session };
+    const hub = createLibraryHub([plugin], '1');
+    t.after(() => hub.close());
+    const { slotId } = await hub.connectSlot({ pluginId: 'guide-test', values: {}, deviceId: 'A' });
+    const { entry, programTimerAvailable } = await hub.liveProgram(slotId, { id: programId, channelId });
+    assert.ok(programTimerAvailable && entry.recording);
+    assert.equal((await hub.programTimer(slotId, entry, false)).id, 'solo');
+    assert.equal((await hub.programTimer(slotId, entry, true)).programId, 'pilot');
+    solo.ChannelId = 'swapped';
+    await assert.rejects(hub.programTimer(slotId, entry, false), /timer-changed/);
+    const reads = requests.length;
+    show.SeriesTimerId = 'new-rule';
+    await assert.rejects(hub.programTimer(slotId, entry, true), /timer-changed/);
+    show.ChannelId = 'other';
+    await assert.rejects(hub.programTimer(slotId, entry, false), /broadcast-changed/);
+    assert.deepEqual(requests.slice(reads).map(row => row.path), Array(2).fill('LiveTv/Programs/' + programId));
+  });
+
   test(profile.name + ' revokes concurrent recorder preflights across the isolated source bridge', async t => {
     const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
     const signals: AbortSignal[] = [], writes: string[] = [];
@@ -620,6 +651,7 @@ test('live TV policy survives restore and the host rejects writes from a read-on
   assert.ok(restored.listChannels);
   assert.equal(restored.scheduleRecording, undefined);
   assert.equal(restored.recordingDefaults, undefined);
+  assert.equal(restored.recordingTimer, undefined);
   const plugin: SourcePlugin = { manifest: { id: 'guide-test', name: 'Guide', version: '1.0.0', slot: 'source',
     sourceCapabilities: ['liveTvDvr', 'manageRecordings', 'playback'] }, connect: async () => restored };
   const hub = createLibraryHub([plugin], '1');

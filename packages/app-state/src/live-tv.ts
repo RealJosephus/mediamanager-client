@@ -5,7 +5,7 @@ import type { SourceChannelEntry, SourceEpgProgram, SourceGuideRange, SourceGuid
 import type { createLibraryHub } from './library.ts';
 
 export type LiveTvLibrary = Pick<ReturnType<typeof createLibraryHub>, 'liveChannels' | 'setChannelFavorite' | 'livePrograms' | 'recordings' | 'recordingTimers'
-  | 'liveGuideRange' | 'liveProgram' | 'suggestedPrograms' | 'recordingDefaults' | 'scheduleRecording' | 'cancelRecordingTimer' | 'editRecordingTimer'>;
+  | 'liveGuideRange' | 'liveProgram' | 'programTimer' | 'suggestedPrograms' | 'recordingDefaults' | 'scheduleRecording' | 'cancelRecordingTimer' | 'editRecordingTimer'>;
 
 export const guideSections = {
   onNow: 'library:onNow', grid: 'library:programGuide', channels: 'library:guideChannels', suggestions: 'library:guideSuggestions',
@@ -18,8 +18,9 @@ type RecordingSubmission = {
 };
 type RecordingSetup = {
   request: Omit<SourceRecordingScheduleRequest, 'options'>;
+  existing: boolean;
   defaults?: SourceRecordingDefaults;
-  error?: 'library:forbidden' | 'library:requestError' | 'library:broadcastChanged';
+  error?: 'library:forbidden' | 'library:requestError' | 'library:broadcastChanged' | 'library:timerChanged';
 };
 
 const hour = 3600_000;
@@ -86,7 +87,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   const linkedId = linked?.id, linkedChannel = linked?.channelId;
   const linkedStart = linked?.broadcast?.startIso, linkedEnd = linked?.broadcast?.endIso;
   const [section, changeSection] = useState<GuideSection>('onNow');
-  const [features, setFeatures] = useState({ recordings: false, timers: false, options: false, suggestions: false,
+  const [features, setFeatures] = useState({ recordings: false, timers: false, options: false, programTimer: false, suggestions: false,
     favorites: false, favoriteAction: false });
   const [favorites, filterFavorites] = useState(false);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
@@ -221,7 +222,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     void api.liveProgram(slotId, { id: linkedId, channelId: linkedChannel, broadcast }).then(page => {
       if (!active) return;
       const { entry } = page;
-      setFeatures(previous => ({ ...previous, options: page.recordingOptionsAvailable }));
+      setFeatures(previous => ({ ...previous, options: page.recordingOptionsAvailable, programTimer: page.programTimerAvailable }));
       setBasis(page.seriesTimeBasis);
       setChannels([showGuideChannelNumber === false ? { ...entry.channel, number: undefined } : entry.channel]);
       setPrograms([entry]); setProgram(entry); setError(undefined);
@@ -271,6 +272,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
         const page = await api.liveChannels(slotId, offset, favorites, { guideOrder, guideChannelStyle, showGuideChannelNumber });
         if (!active) return;
         setFeatures({ recordings: page.recordingsAvailable, timers: page.timersAvailable,
+          programTimer: page.programTimerAvailable,
           options: page.recordingOptionsAvailable, suggestions: page.suggestionsAvailable,
           favorites: page.favoritesAvailable, favoriteAction: page.favoriteActionAvailable });
         entries = page.entries;
@@ -361,21 +363,28 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   function reservation(item: SourceEpgProgram, series: boolean) {
     return { programId: item.id, channelId: item.channelId, startIso: item.startIso, endIso: item.endIso, series, recordAnyTime: anyTime };
   }
-  async function customize(series: boolean) {
-    if (!program || !features.options || pendingWrite.current) return;
+  async function customize(series: boolean, existing = false) {
+    if (!program || timer || !(existing ? features.programTimer : features.options) || pendingWrite.current) return;
     const request = reservation(program, series), version = ++setupVersion.current;
-    setSubmission(undefined); setSetup({ request });
+    setSubmission(undefined); setSetup({ request, existing });
     try {
+      if (existing) {
+        const { id, channelId, startIso, endIso, timerId, seriesTimerId } = program;
+        const value = await api.programTimer(slotId, { id, channelId, startIso, endIso, timerId, seriesTimerId }, series);
+        if (!mounted.current || version !== setupVersion.current) return;
+        clearSetup(); chooseTimer(value);
+        return;
+      }
       const defaults = await api.recordingDefaults(slotId, request);
       if (!mounted.current || version !== setupVersion.current) return;
       if (defaults.series !== series) throw new Error('response');
-      resetFields(defaults); setSetup({ request, defaults });
+      resetFields(defaults); setSetup({ request, existing, defaults });
     } catch (reason) {
       if (!mounted.current || version !== setupVersion.current) return;
       const code = reason instanceof Error ? reason.message : undefined;
-      if (code === 'broadcast-changed') staleTimer.current = true;
-      setSetup({ request, error: code === 'forbidden' ? 'library:forbidden'
-        : code === 'broadcast-changed' ? 'library:broadcastChanged' : 'library:requestError' });
+      if (code === 'broadcast-changed' || code === 'timer-changed') staleTimer.current = true;
+      setSetup({ request, existing, error: code === 'forbidden' ? 'library:forbidden'
+        : code === 'broadcast-changed' ? 'library:broadcastChanged' : code === 'timer-changed' ? 'library:timerChanged' : 'library:requestError' });
     }
   }
   function changes(value: SourceRecordingDefaults) {
@@ -402,6 +411,9 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     if (changed && !discard) { setTimerPrompt('discard'); return true; }
     if (setup && !staleTimer.current) {
       setAnyTime(setup.request.recordAnyTime); clearSetup();
+    } else if (timer && program) {
+      setTimer(undefined); setAnyTime(true);
+      if (staleTimer.current) { setProgram(undefined); setPrograms([]); setLoading(true); setRevision(value => value + 1); }
     } else if (program) {
       if (linked && !setup) return false;
       clearSetup(); setProgram(undefined);
@@ -447,7 +459,12 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     sections, section, setSection, recordings, isRecordings, suggestions, isSuggestions, filter, setFilter,
     favorites, toggleFavorites: features.favorites ? toggleFavorites : undefined, favoriteError, guideChannelStyle,
     toggleChannelFavorite: features.favoriteAction && typeof channel?.favorite === 'boolean' ? toggleChannelFavorite : undefined,
-    channels, byChannel, channel, setChannel, program, chooseProgram, timers, timersOpen, timer, chooseTimer,
+    channels, byChannel, channel, setChannel, program: timer ? undefined : program, chooseProgram, timers, timersOpen, timer, chooseTimer,
+    timerFromProgram: !!(program && timer),
+    programTimers: !features.programTimer || !program || setup || timer ? [] : [
+      ...program.timerId ? [{ label: 'library:customizeTimer' as const, series: false }] : [],
+      ...program.seriesTimerId ? [{ label: 'library:customizeSeries' as const, series: true }] : [],
+    ].map(item => ({ ...item, open: () => customize(item.series, true) })),
     airing: (id: string) => byChannel.get(id)?.filter(row => Date.parse(row.startIso) <= clock && Date.parse(row.endIso) > clock) ?? [],
     startIso, endIso, basis, formats, locale, next, hasPrevious: offsets.length > 1, anyTime, fields, canSave, submission,
     calendar, dateError, retryDates: () => retryDates(value => value + 1),
@@ -479,6 +496,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     nextPage: () => { if (next !== null) setOffsets(previous => [...previous, next]); },
     previousPage: () => setOffsets(previous => previous.length > 1 ? previous.slice(0, -1) : previous),
     setup, settings, canSchedule, customize: features.options ? customize : undefined, schedule: scheduleRecording,
+    retrySetup: () => setup && customize(setup.request.series, setup.existing),
     save: () => timer && canSave && write('save', () => api.editRecordingTimer(slotId, timer.id, timer.series, {
       expected: timer, ...changes(timer),
     }), 'library:recordingUpdated'),

@@ -33,7 +33,7 @@ import { checkPreference, type LibraryPersistence, type PreferenceName } from '@
 import { searchGroupStore } from './search-scope.ts';
 import type { SourceCollectionEdit, SourceItemRefreshRequest, SourcePlaylistEdit, SourcePlaylistSettingsChange, SourcePresentationRequest, SourceHomeView, SourceSearchRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest, SourceLibrarySort } from '@mediamanager/plugin-sdk';
 import { libraryOrders, type LibraryOrders, type OrderedPresentation } from './library-orders.ts';
-import type { SourceGuideSettings, SourceProgramFilter, SourceRecordingEdit, SourceRecordingScheduleRequest, SourceRecordingTimer } from '@mediamanager/plugin-sdk';
+import type { SourceEpgProgram, SourceGuideSettings, SourceProgramFilter, SourceRecordingEdit, SourceRecordingScheduleRequest, SourceRecordingTimer } from '@mediamanager/plugin-sdk';
 
 export interface RealtimeSlot extends SourceRealtimeConnection {
   slotId: string;
@@ -894,6 +894,22 @@ export function createLibraryHub(
     if (!isPersonalMediaSlot(runtime.slot) || !runtime.slot.capabilities.includes('liveTvDvr')
       || (write && !runtime.slot.capabilities.includes('manageRecordings'))) throw new Error('forbidden');
     return runtime.session;
+  }
+
+  function programTimerAccess(session: SourceSession) {
+    return !!(session.programDetails && session.recordingTimer && session.editRecordingTimer && session.cancelRecordingTimer);
+  }
+
+  async function resolveBroadcast(slotId: string, session: SourceSession, target: Pick<SourceMediaCard, 'id' | 'channelId' | 'broadcast'>) {
+    if (!session.programDetails) throw new Error('unsupported');
+    const entry = await withPersonalAccess(slotId, 'online', () => session.programDetails!(target.id));
+    const start = Date.parse(entry.startIso), end = Date.parse(entry.endIso);
+    if (!(start < end) || !entry.channelId || entry.channel.id !== entry.channelId) throw new Error('response');
+    if (entry.id !== target.id || target.channelId && entry.channelId !== target.channelId ||
+        target.broadcast && (start !== Date.parse(target.broadcast.startIso) || end !== Date.parse(target.broadcast.endIso))) {
+      throw new Error('broadcast-changed');
+    }
+    return entry;
   }
 
   function groupSession(slotId: string): GroupSession {
@@ -1774,6 +1790,7 @@ export function createLibraryHub(
       return { entries, next: rows.length > limit ? offset + limit : null,
         favoritesAvailable: !!session.listFavoriteChannels, favoriteActionAvailable: !!session.setFavorite,
         recordingsAvailable: !!session.listRecordings, timersAvailable: !!session.listRecordingTimers,
+        programTimerAvailable: programTimerAccess(session),
         recordingOptionsAvailable: !!session.recordingDefaults, suggestionsAvailable: !!session.listSuggestedPrograms,
         seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
     },
@@ -1791,15 +1808,30 @@ export function createLibraryHub(
     },
     async liveProgram(slotId: string, target: Pick<SourceMediaCard, 'id' | 'channelId' | 'broadcast'>) {
       const session = liveSession(slotId);
-      if (!session.programDetails) throw new Error('unsupported');
-      const entry = await withPersonalAccess(slotId, 'online', () => session.programDetails!(target.id));
-      const start = Date.parse(entry.startIso), end = Date.parse(entry.endIso);
-      if (!(start < end) || !entry.channelId || entry.channel.id !== entry.channelId) throw new Error('response');
-      if (entry.id !== target.id || target.channelId && entry.channelId !== target.channelId ||
-          target.broadcast && (start !== Date.parse(target.broadcast.startIso) || end !== Date.parse(target.broadcast.endIso))) {
-        throw new Error('broadcast-changed');
+      const entry = await resolveBroadcast(slotId, session, target);
+      return { entry, recordingOptionsAvailable: !!session.recordingDefaults, programTimerAvailable: programTimerAccess(session),
+        seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
+    },
+    async programTimer(slotId: string, expected: Pick<SourceEpgProgram, 'id' | 'channelId' | 'startIso' | 'endIso' | 'timerId' | 'seriesTimerId'>,
+      series: boolean) {
+      const session = liveSession(slotId, true);
+      if (!programTimerAccess(session)) throw new Error('unsupported');
+      const id = series ? expected.seriesTimerId : expected.timerId;
+      if (!id) throw new Error('timer-changed');
+      const entry = await resolveBroadcast(slotId, session, { id: expected.id, channelId: expected.channelId,
+        broadcast: { startIso: expected.startIso, endIso: expected.endIso } });
+      if (id !== (series ? entry.seriesTimerId : entry.timerId)) throw new Error('timer-changed');
+      if (liveSession(slotId, true) !== session) throw new Error('forbidden');
+      const timer = await withPersonalAccess(slotId, 'online', () => session.recordingTimer!(id, series));
+      // A series rule can point to the pilot or a different channel. The
+      // freshly resolved rule link is authoritative for subsequent airings.
+      if (timer.id !== id || timer.series !== series || !series && (
+        timer.channelId && timer.channelId !== entry.channelId || timer.programId && timer.programId !== entry.id ||
+        timer.startIso && Date.parse(timer.startIso) !== Date.parse(entry.startIso) ||
+        timer.endIso && Date.parse(timer.endIso) !== Date.parse(entry.endIso))) {
+        throw new Error('timer-changed');
       }
-      return { entry, recordingOptionsAvailable: !!session.recordingDefaults, seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
+      return timer;
     },
     async liveGuideRange(slotId: string) {
       const session = liveSession(slotId);

@@ -4331,6 +4331,24 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
         guide.row.TimerId = 'c'.repeat(32);
         return res.writeHead(204).end();
       }
+      if (guide.row.TimerId && path === '/LiveTv/Timers/' + guide.row.TimerId) {
+        const tag = '"timer-' + guide.saved.length + '"';
+        if (req.method === 'GET') {
+          res.setHeader('ETag', tag);
+          return json({ ...guide.saved.at(-1), Id: guide.row.TimerId, Status: 'New' });
+        }
+        if (req.headers['if-match'] !== tag) return res.writeHead(412).end();
+        if (req.method === 'DELETE') {
+          delete guide.row.TimerId;
+          return res.writeHead(204).end();
+        }
+        if (req.method === 'POST') {
+          let body = '';
+          for await (const chunk of req) body += chunk;
+          guide.saved.push(JSON.parse(body));
+          return res.writeHead(204).end();
+        }
+      }
       return res.writeHead(404).end();
     }
     if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava', Policy }, ServerId: 'tv', AccessToken: 'login' });
@@ -5062,6 +5080,28 @@ test('a search result opens the exact airing, rejects a changed time and schedul
   assert.deepEqual(guide.saved.map(row => [row.ProgramId, row.ChannelId, row.StartDate]), [[next.Id, next.ChannelId, next.StartDate]]);
   const detail = '/LiveTv/Programs/' + next.Id;
   assert.deepEqual(guide.paths, [detail, detail, '/LiveTv/Timers/Defaults', '/LiveTv/Timers', detail]);
+  const options = button('Program recording options');
+  await options.click();
+  const early = page.getByRole('textbox', { name: 'Start early (seconds)' });
+  assert.equal(await early.inputValue(), '60');
+  await button('Back').click();
+  await options.and(page.locator(':focus')).waitFor();
+  await options.click();
+  await early.fill('42');
+  await button('Save timer').click();
+  await page.getByRole('status').filter({ hasText: 'Recording timer updated' }).waitFor();
+  assert.equal(guide.saved.at(-1).PrePaddingSeconds, 42);
+  await options.click();
+  assert.equal(await early.inputValue(), '42');
+  await button('Cancel recording').click();
+  await button('Keep recording').click();
+  assert.ok(guide.row.TimerId);
+  await button('Cancel recording').click();
+  await button('Confirm cancellation').click();
+  await page.getByRole('status').filter({ hasText: 'Recording timer cancelled' }).waitFor();
+  await button('Record this program').waitFor();
+  assert.ok(!guide.row.TimerId);
+  assert.ok(guide.paths.every(path => path === detail || path.startsWith('/LiveTv/Timers')));
   await button('Back').click();
   await result.waitFor();
   assert.equal(await input.inputValue(), 'Harbor');
