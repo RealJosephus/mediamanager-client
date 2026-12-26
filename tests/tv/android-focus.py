@@ -1192,6 +1192,7 @@ def test_receiver():
     audio = send("listen")
     song = wait_event(audio, lambda event: event["path"] == "Sessions/Playing" and event.get("item") == "Coda", 40)
     assert 135000000 <= song["position"] < 230000000
+    assert song["volume"] == 36 and song["muted"] is False
     order = song["queue"]
     assert len(order) == 3 and order[0]["Id"] == order[1]["Id"] and order[2]["Id"] != order[1]["Id"]
     assert song["occurrence"] == order[1]["PlaylistItemId"] != order[0]["PlaylistItemId"]
@@ -1199,7 +1200,7 @@ def test_receiver():
     wait_event(send("pause"), lambda event: event.get("item") == "Coda" and event.get("paused") is True)
     wait_event(send("seek"), lambda event: event.get("item") == "Coda" and event.get("paused")
                and abs(event["position"] - 120000000) < 10000000)
-    wait_event(send("volume"), lambda event: event.get("volume") == 36 and event.get("item") == "Coda")
+    wait_event(send("listeningVolume"), lambda event: event.get("volume") == 52 and event.get("item") == "Coda")
     wait_event(send("mute"), lambda event: event.get("muted") is True and event.get("item") == "Coda")
     announcements = [event for event in events()[audio:] if event["path"].endswith("Sessions/Capabilities/Full")]
     assert len(announcements) == 1 and {"Mute", "SetVolume"}.issubset(announcements[0]["commands"]), announcements
@@ -1207,7 +1208,7 @@ def test_receiver():
     wait_event(next_item, lambda event: event["path"] == "Sessions/Playing/Stopped" and event.get("occurrence") == song["occurrence"])
     reading = wait_event(next_item, lambda event: event["path"] == "Sessions/Playing" and event.get("item") == "Tidal Reading", 40)
     assert reading["queue"] == order and reading["occurrence"] == order[2]["PlaylistItemId"]
-    assert reading["volume"] == 36 and reading["muted"] is True
+    assert reading["volume"] == 52 and reading["muted"] is True
     wait_event(send("unmute"), lambda event: event.get("muted") is False and event.get("item") == "Tidal Reading")
     wait_text("Play queue · 3 / 3")
     wait_event(send("stop"), lambda event: event["path"] == "Sessions/Playing/Stopped" and event.get("item") == "Tidal Reading")

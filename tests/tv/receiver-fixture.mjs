@@ -29,6 +29,7 @@ export function receiverFixture(userId, token, movie, song, book) {
     external: ['GeneralCommand', { Name: 'SetSubtitleStreamIndex', Arguments: { Index: '5' } }],
     off: ['GeneralCommand', { Name: 'SetSubtitleStreamIndex', Arguments: { Index: '-1' } }],
     volume: ['GeneralCommand', { Name: 'SetVolume', Arguments: { Volume: '36' } }],
+    listeningVolume: ['GeneralCommand', { Name: 'SetVolume', Arguments: { Volume: '52' } }],
     mute: ['GeneralCommand', { Name: 'Mute' }],
     unmute: ['GeneralCommand', { Name: 'Unmute' }],
   };

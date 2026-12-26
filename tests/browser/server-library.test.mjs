@@ -1651,8 +1651,9 @@ test('administrator API keys manage backups, viewer templates and plugin release
   const adminButton = name => page.getByRole('button', { name, exact: true });
   await adminButton('Manage installed versions').click();
   await page.locator('.admin-panel').getByText('Configuration page', { exact: true }).waitFor();
+  await adminButton('Artwork service 1.0.0').click();
   await page.locator('.admin-panel').getByText(/Metadata provider × 2.*Recording metadata/).waitFor();
-  await adminButton('Disable').last().click();
+  await adminButton('Disable').click();
   await page.getByRole('alertdialog').filter({ hasText: /Metadata provider × 2.*Recording metadata/ })
     .getByRole('button', { name: 'Cancel' }).click();
   await adminButton('Back to Server plugins').click();
