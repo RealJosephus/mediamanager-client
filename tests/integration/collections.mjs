@@ -169,7 +169,7 @@ export async function verifyPlaylistSettings(t, { owner, revision, id, member, m
 export async function verifyListDeletion(t, source, revision, id, kind) {
   const list = await source.mediaList(revision, id, 0);
   assert.equal(list.kind, kind);
-  assert.equal(list.canDelete, true, 'the standalone list grants removal to its owner');
+  assert.equal(list.canDelete, true, 'a standalone grant allows removal of this list');
   const read = () => source.reviewListDeletion(revision, list);
   const first = await read(), current = await read();
   assert.equal(current.title, list.title);

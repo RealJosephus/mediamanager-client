@@ -648,16 +648,39 @@ test('upstream source plays real media and persists per-account sessions', { tim
       }
       if (kind === 'jellyfin') await verifyPlaylistSettings(scenario, { owner: account, revision, id,
         member: reader, memberId: reader.userId, memberName: guest, kind, version });
+      let removalGranted = true;
       if (kind === 'emby') {
         const path = 'Users/' + account.userId + '/Items';
         const row = await (await admin(path + '/' + id)).json();
         const { Items } = await (await admin(path + '?' + new URLSearchParams({ Ids: id, Fields: 'CanDelete',
           Recursive: 'true', IncludeItemTypes: 'Playlist', EnableImages: 'false', EnableUserData: 'false', Limit: '1' }))).json();
-        scenario.diagnostic(JSON.stringify({ kind, version, resource: 'playlist', location: row.LocationType, missing: row.IsMissing,
-          placeholder: row.IsPlaceHolder, detailed: row.CanDelete, projected: Items[0]?.CanDelete, count: Items.length,
-          sameName: Items[0]?.Name === row.Name, sameRevision: Items[0]?.Etag === row.Etag }));
+        assert.equal(row.Type, 'Playlist');
+        assert.equal(Items.length, 1);
+        assert.equal(Items[0].Id, row.Id);
+        assert.equal(Items[0].Name, row.Name);
+        assert.equal(typeof row.CanDelete, 'boolean');
+        assert.equal(Items[0].CanDelete, row.CanDelete);
+        removalGranted = row.CanDelete;
+        scenario.diagnostic(JSON.stringify({ kind, version, resource: 'playlist', removalGranted }));
       }
-      await verifyListDeletion(scenario, account, revision, id, 'playlist');
+      if (removalGranted) {
+        await verifyListDeletion(scenario, account, revision, id, 'playlist');
+      } else {
+        // Emby Web uses the item's explicit CanDelete, independent of the
+        // owner's permission to move, append and remove individual entries.
+        const writes = [];
+        observeMembership = (_, method) => { if (method !== 'GET') writes.push(method); };
+        try {
+          const retained = await account.mediaList(revision, id, 0);
+          assert.equal(retained.editable, true);
+          assert.equal(retained.canDelete, undefined);
+          await assert.rejects(account.reviewListDeletion(revision, retained), /forbidden/);
+          await assert.rejects(account.deleteMediaList(revision, { ...retained, review: 'unissued' }), /configuration-changed/);
+          const current = await account.mediaList(revision, id, 0);
+          assert.deepEqual(current.entries.map(row => row.card.id), [second, first]);
+          assert.deepEqual(writes, []);
+        } finally { observeMembership = undefined; }
+      }
       assert.equal((await admin('Users/' + login.User.Id + '/Items/' + second)).status, 200);
     });
     await child.test('create a collection, add a second film and remove only the first', async scenario => {
