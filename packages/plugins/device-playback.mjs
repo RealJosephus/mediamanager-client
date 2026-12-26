@@ -6,6 +6,7 @@
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceSoundCommand} SoundCommand */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaybackOutput} Output */
 /** @typedef {Record<string, any>} Row */
+/** @typedef {Row & { Id: string, SupportedCommands?: string[] }} SessionRow */
 
 /** @param {unknown} value @returns {value is string} */
 function identifier(value) { return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,256}$/.test(value); }
@@ -111,7 +112,7 @@ export function playbackIdentity(row) {
     live: row.PlayState?.LiveStreamId ?? '' };
 }
 
-/** @param {(path: string, init?: RequestInit) => Promise<Response>} request @param {string} userId @returns {Promise<Array<Row & { Id: string }>>} */
+/** @param {(path: string, init?: RequestInit) => Promise<Response>} request @param {string} userId @returns {Promise<SessionRow[]>} */
 export async function controllableSessions(request, userId) {
   const response = await request('Sessions?' + new URLSearchParams({ controllableByUserId: userId }), { cache: 'no-store' });
   const rows = await response.json();
