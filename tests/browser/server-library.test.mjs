@@ -4010,6 +4010,7 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
       if (path === '/Tags') {
         const needle = url.searchParams.get('SearchTerm');
         const selected = url.searchParams.get('Ids');
+        if (selected && url.searchParams.has('IncludeItemTypes')) return json({ Items: [], TotalRecordCount: 0 });
         dynamic.searches.push(needle);
         const Items = [{ Id: '101', Name: 'Alpine' }, { Id: '102', Name: 'Quiet' }]
           .filter(row => !selected || selected.split(',').includes(row.Id))

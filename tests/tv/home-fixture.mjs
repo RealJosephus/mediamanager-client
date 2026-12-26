@@ -47,8 +47,8 @@ export function homeFixture() {
     }
     const lists = route === path + '/Items' && query.get('IncludeItemTypes') === 'Playlist';
     if (route === 'Tags' || lists) {
-      if (query.get('UserId') !== account || !lists && query.get('IncludeItemTypes') !== 'Movie') return json(403, {});
       const ids = query.get('Ids'), search = query.get('SearchTerm')?.toLowerCase(), start = Number(query.get('StartIndex'));
+      if (query.get('UserId') !== account || !lists && query.get('IncludeItemTypes') !== (ids ? null : 'Movie')) return json(403, {});
       record({ group: lists ? 'playlists' : 'tags', ids, search, start });
       const items = (lists ? playlists : tags).filter(row => (!ids || ids.split(',').includes(row.Id)) &&
         (!search || row.Name.toLowerCase().includes(search)));

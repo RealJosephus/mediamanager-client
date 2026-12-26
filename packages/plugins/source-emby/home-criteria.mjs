@@ -114,7 +114,9 @@ export async function candidates({ group, types = [], search, offset, saved }, u
   const path = parent ? 'Users/' + encodeURIComponent(userId) + '/Items' : group === 'studios' ? 'Studios'
     : group === 'tags' ? 'Tags' : music ? 'MusicGenres' : 'Genres';
   if (parent) params.set('IncludeItemTypes', parent);
-  else if (types.length) params.set('IncludeItemTypes', types.map(key => media[key]).join(','));
+  // When resolving a saved ID the result is the label itself. Applying the
+  // media kind again can exclude that label (e.g. Genre versus Movie).
+  else if (!saved && types.length) params.set('IncludeItemTypes', types.map(key => media[key]).join(','));
   const result = await get(path + '?' + params);
   const page = Array.isArray(result) ? { Items: result } : record(result);
   const raw = page.Items, total = page.TotalRecordCount;
