@@ -47,7 +47,7 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
   assert.ok(validateUiSchema(index.schema).valid);
   assert.ok(index.pages.some(page => page.value === 'encoding'));
   await verifyEmbyEncoding(owner, async () => (await admin('System/Configuration/encoding')).json(),
-    original => admin('System/Configuration/encoding', 'POST', original), '/transcode-check/temporary');
+    original => admin('System/Configuration/encoding', 'POST', original), '/transcode-check/temporary', 'emby');
   const rawPages = await (await admin('web/ConfigurationPages?' + new URLSearchParams({
     PageType: 'PluginConfiguration', UserId: owner.userId, EnableInUserMenu: 'false',
   }))).json();

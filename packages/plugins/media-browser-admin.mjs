@@ -379,6 +379,7 @@ function taskStatus(id, record, values, tr) {
  *   allowPublishedEquals?: boolean, inlineNetwork?: InlineNetwork, minimumPadding?: number,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, categoryCountsOnly?: boolean, labels?: Record<string, readonly string[]>,
  *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>,
+ *   encodingPages?: (settings: Readonly<Record<string, unknown>>, tr: Translate) => AdminState['pages'],
  *   itemOnly?: boolean, selfPolicy?: boolean, reviewDeletion?: ReviewConfiguration }
  *   & Parameters<typeof backupAdmin>[2] & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
  *   & Parameters<typeof logAdmin>[2] & Parameters<typeof taskSchedule>[2] & Parameters<typeof liveSourceAdmin>[2]
@@ -688,6 +689,7 @@ export function adminOperations(request, root, options = {}) {
           baselineSnapshot: { page, record: { ...record, UserId }, accounts } };
       }
       if (page === 'encoding' && options.encodingFields) {
+        pages = options.encodingPages?.(record, tr);
         // Keep the entire wire document private for the next optimistic merge.
         // Some servers omit a directory until an administrator selects one.
         const fields = [];

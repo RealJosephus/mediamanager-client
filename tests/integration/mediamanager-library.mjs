@@ -1277,7 +1277,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           const response = await fetch(address + '/emby/System/Configuration/encoding', { headers });
           assert.equal(response.status, 200);
           return response.json();
-        }, original => provision('/emby/System/Configuration/encoding', original), directory);
+        }, original => provision('/emby/System/Configuration/encoding', original), directory, 'mediamanager');
         const tone = await owner.loadAdminState('tone-mapping');
         assert.ok(validateUiSchema(tone.schema).valid);
         assert.ok(!tone.editableFields.includes('EnableSoftwareToneMapping'));

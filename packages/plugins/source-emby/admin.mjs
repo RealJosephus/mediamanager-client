@@ -9,7 +9,9 @@ import { atLeast } from '../presentation.mjs';
 import { adminOperations, settingsPages } from '../media-browser-admin.mjs';
 import { directoryValidator } from '../media-browser-libraries.mjs';
 import { serverPaths } from '../media-browser-paths.mjs';
+import sharedLabels from '../media-browser-labels.mjs';
 import adminLabels from './admin-labels.mjs';
+import { readTranscoding, saveTranscoding, videoOptions } from './transcoding.mjs';
 import { inlineNetwork } from './network-admin.mjs';
 import { applyEdits, display, needsPremiere, record, rows, translateEditor } from './generic-edit.mjs';
 /** @typedef {import('./generic-edit.mjs').EditForm} EditForm */
@@ -148,6 +150,8 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         return options;
       },
     },
+    encodingPages: (settings, translate) => Object.hasOwn(settings, 'HardwareAccelerationMode')
+      ? [{ value: videoOptions, label: translate('Video transcoding') }] : undefined,
     encodingFields: [
       { id: 'TranscodingTempPath', label: 'Transcoding temp path', kind: 'directory-picker' },
       { id: 'EnableThrottling', label: 'Enable throttling', kind: 'switch' },
@@ -159,6 +163,9 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   const sharedPages = () => settingsPages(clientLocale).filter(page => ['system', 'counts', 'activity', 'logs', 'users', 'libraries', 'sessions', 'devices', 'keys', 'tasks', 'server', 'encoding', 'network', 'LiveTv', 'Branding'].includes(page.value));
   /** @type {SourceAdminState | undefined} */
   let settings;
+  /** @type {Awaited<ReturnType<typeof readTranscoding>> | undefined} */
+  let video;
+  const readVideo = () => readTranscoding(request, json, serverId, localize({ ...sharedLabels, ...adminLabels }, clientLocale));
   let clientLocale = /^[a-z\d-]{1,48}$/i.test(locale) ? locale : 'en-US';
   let tr = localize(adminLabels, clientLocale);
   const pages = /** @type {Map<string, Page>} */ (new Map());
@@ -287,9 +294,11 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     ] }, pages: options(children), values: form.values, editableFields: [...form.editable], baselineSnapshot: {} });
     return { page, form, type: String(container.TypeName ?? ''), save, stage, etag, state };
   }
-  /** @param {SourceAdminState} state @param {Editor} [editor] @param {boolean} [sharedPage] @returns {SourceAdminState} */
-  function publish(state, editor, sharedPage = false) {
+  /** @param {SourceAdminState} state @param {Editor} [editor] @param {boolean} [sharedPage]
+   * @param {Awaited<ReturnType<typeof readTranscoding>>} [transcoding] @returns {SourceAdminState} */
+  function publish(state, editor, sharedPage = false, transcoding) {
     current = editor;
+    video = transcoding;
     settings = sharedPage ? state : undefined;
     paths.clear();
     // RPC transports copy their results. Ensure in-process callers also receive a detached view.
@@ -334,6 +343,15 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         tr = localize(adminLabels, clientLocale);
       }
       if (page === undefined) return publish(await index());
+      if (page === videoOptions) {
+        try {
+          const view = await readVideo();
+          return publish(view.state, undefined, false, view);
+        } catch (error) {
+          if (!unavailable(error)) throw error;
+          return publish(notice(tr('Video transcoding'), tr('This editor is unavailable on the current server.')));
+        }
+      }
       if (sharedPages().some(item => item.value === page) || page === 'live-sources' || page.startsWith('log:') || page.startsWith('activity:')
         || page.startsWith('counts:') || page === 'live-discover' || page.startsWith('live-lineup:') || page.startsWith('user:')
         || page.startsWith('user-copy:') || page.startsWith('user-template:') || page.startsWith('device:')
@@ -352,6 +370,12 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       }
     }),
     saveAdminState: (changes, snapshot) => serialized(async () => {
+      if (video) {
+        if (snapshot?.revision !== sessionId + '/' + revision) throw new Error('configuration-changed');
+        await authorize();
+        const view = await saveTranscoding(video, await readVideo(), changes, request, readVideo, () => { video = undefined; });
+        return publish(view.state, undefined, false, view);
+      }
       if (settings) {
         const state = await settingsBaseline(snapshot);
         for (const [id, value] of Object.entries(changes)) {

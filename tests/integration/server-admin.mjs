@@ -624,9 +624,10 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
   assert.deepEqual((await read()).TunerHosts, []);
 }
 
-export async function verifyEmbyEncoding(owner, read, restore, folder) {
+export async function verifyEmbyEncoding(owner, read, restore, folder, backend) {
   const before = await read();
   const view = await owner.loadAdminState('encoding');
+  assert.ok(view.pages.some(page => page.value === 'encoding-video'));
   assert.ok(validateUiSchema(view.schema).valid);
   assert.deepEqual(Object.keys(view.baselineSnapshot), ['revision']);
   const fields = view.schema.sections.flatMap(section => section.fields);
@@ -652,6 +653,32 @@ export async function verifyEmbyEncoding(owner, read, restore, folder) {
     const cleared = await read();
     assert.equal(cleared.EnableThrottling, before.EnableThrottling);
     assert.equal(cleared.TranscodingTempPath ?? '', '');
+    const video = await owner.loadAdminState('encoding-video');
+    assert.ok(validateUiSchema(video.schema).valid);
+    assert.deepEqual(Object.keys(video.baselineSnapshot), ['revision']);
+    assert.equal(video.values.mode, ['off', 'auto', 'manual'][before.HardwareAccelerationMode]);
+    assert.ok(!JSON.stringify(video).includes('CodecConfigurations'));
+    await assert.rejects(owner.saveAdminState({ CodecConfigurations: [] }, video.baselineSnapshot), /forbidden/);
+    if (backend === 'mediamanager') {
+      // The compatibility API cannot configure a backend or impose a server-wide maximum width.
+      assert.deepEqual(video.editableFields, []);
+      await assert.rejects(owner.saveAdminState({ maxWidth: '1920' }, video.baselineSnapshot), /forbidden/);
+    } else {
+      assert.equal(backend, 'emby');
+      assert.equal(video.values.maxWidth, String(cleared.TranscodingMaxWidth));
+      assert.equal(video.values.extractFonts, cleared.EnableOnTheFlyAttachmentExtraction);
+      const maxWidth = cleared.TranscodingMaxWidth === 1920 ? '1280' : '1920';
+      const extractFonts = !cleared.EnableOnTheFlyAttachmentExtraction;
+      const savedVideo = await owner.saveAdminState({ maxWidth, extractFonts }, video.baselineSnapshot);
+      assert.equal(savedVideo.values.maxWidth, maxWidth);
+      assert.equal(savedVideo.values.extractFonts, extractFonts);
+      const applied = await read();
+      assert.equal(applied.TranscodingMaxWidth, Number(maxWidth));
+      assert.equal(applied.EnableOnTheFlyAttachmentExtraction, extractFonts);
+      for (const key of ['CodecConfigurations', 'HardwareAccelerationMode', 'EnableThrottling', 'DownMixAudioBoost']) {
+        assert.deepEqual(applied[key], cleared[key], key);
+      }
+    }
   } finally {
     // Undefined properties disappear from a JSON patch. Explicitly reset a
     // previously unconfigured directory even if the assertions above fail.
@@ -659,6 +686,8 @@ export async function verifyEmbyEncoding(owner, read, restore, folder) {
     const current = await read();
     assert.equal(current.EnableThrottling, before.EnableThrottling);
     assert.equal(current.TranscodingTempPath ?? '', before.TranscodingTempPath ?? '');
+    assert.equal(current.TranscodingMaxWidth, before.TranscodingMaxWidth);
+    assert.equal(current.EnableOnTheFlyAttachmentExtraction, before.EnableOnTheFlyAttachmentExtraction);
   }
 }
 
