@@ -50,12 +50,13 @@ export function actionChanges(settings, delta, account) {
   return device;
 }
 
-/** @param {Settings} before @param {Settings} changes @param {Storage} storage */
-export async function saveActions(before, changes, storage) {
+/** @param {Settings} before @param {Settings} changes @param {Storage} storage @param {AbortSignal} [signal] */
+export async function saveActions(before, changes, storage, signal) {
   const update = await readActions({}, false, storage);
   for (const key of /** @type {(keyof Settings)[]} */ (Object.keys(changes))) {
     if (before[key] !== update[key]) throw Error('configuration-changed');
   }
+  if (signal?.aborted) throw Error('forbidden');
   await storage.set(name, JSON.stringify({ ...update, ...changes }));
 }
 

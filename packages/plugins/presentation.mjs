@@ -67,10 +67,15 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   /** @type {{revision: string; sources: Row[]; views: View[]; groups?: Awaited<ReturnType<typeof getGroups>>;
    * languages: Map<string, string>; blocks: Row[]; readOnly: boolean; offered: Map<string, Set<string>>} | undefined} */
   let editor;
-  /** @param {string} path */
-  const get = async path => (await request(path)).json();
-  /** @param {string} path @param {unknown} value */
-  const post = (path, value) => request(path, { method: 'POST', body: JSON.stringify(value) });
+  /** @param {AbortSignal} [signal] */
+  function bounded(signal) {
+    if (signal?.aborted) throw new Error('forbidden');
+    return signal && AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
+  }
+  /** @param {string} path @param {AbortSignal} [signal] */
+  const get = async (path, signal) => (await request(path, { signal: bounded(signal) })).json();
+  /** @param {string} path @param {unknown} value @param {AbortSignal} [signal] */
+  const post = (path, value, signal) => request(path, { method: 'POST', body: JSON.stringify(value), signal: bounded(signal) });
   /** @param {boolean} hidden */
   async function getViews(hidden) {
     const params = new URLSearchParams({ UserId: userId, EnableImages: 'true', EnableImageTypes: 'Primary,Thumb,Backdrop', ImageTypeLimit: '1' });
@@ -78,9 +83,10 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const page = await get((variant ? accountPath + '/Views' : 'UserViews') + '?' + params);
     return list(record(page).Items);
   }
-  async function getGroups() {
+  /** @param {AbortSignal} [signal] */
+  async function getGroups(signal) {
     const seen = new Set();
-    return list(await get(accountPath + '/GroupingOptions')).map(row => {
+    return list(await get(accountPath + '/GroupingOptions', signal)).map(row => {
       const Id = checkedId(row.Id);
       if (seen.has(key(Id)) || typeof row.Name !== 'string' || !row.Name.trim()) throw new Error('response');
       seen.add(key(Id));
@@ -97,9 +103,9 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   async function readAccount(signal) {
     return accountData(await (await request(selfPolicy ? 'Users/Me' : accountPath, { signal })).json());
   }
-  /** @param {boolean} dictionary */
-  async function readDisplay(dictionary) {
-    const data = record(await get(dictionary ? dictionaryPath : displayPath));
+  /** @param {boolean} dictionary @param {AbortSignal} [signal] */
+  async function readDisplay(dictionary, signal) {
+    const data = record(await get(dictionary ? dictionaryPath : displayPath, signal));
     return { data, prefs: dictionary ? data : record(data.CustomPrefs ?? {}) };
   }
   /** @param {Row[]} sources @param {Row} config @param {Row} prefs @param {boolean} hidden @param {boolean} admin */
@@ -165,8 +171,9 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     return { model, policy, searchableItems: new Set(), dictionary, config, prefs, sources, views, settings, server, options,
       modernFilters, supportsNextUpOptions, playlistEntryIds, playlistMove, playlistSettingsMode, plan, map };
   }
-  /** @param {string} revision */
-  function check(revision) {
+  /** @param {string} revision @param {AbortSignal} [signal] */
+  function check(revision, signal) {
+    if (signal?.aborted) throw new Error('forbidden');
     if (!active || active.model.revision !== revision || revision !== String(generation)) throw new Error('configuration-changed');
     return active;
   }
@@ -280,32 +287,32 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     return result;
   };
 
-  /** @param {string} revision @param {Row} updates @param {boolean} [layout] */
-  async function saveDisplay(revision, updates, layout = false) {
-    const state = check(revision), { data, prefs } = await readDisplay(state.dictionary);
-    check(revision);
+  /** @param {string} revision @param {Row} updates @param {boolean} [layout] @param {AbortSignal} [signal] */
+  async function saveDisplay(revision, updates, layout = false, signal) {
+    const state = check(revision, signal), { data, prefs } = await readDisplay(state.dictionary, signal);
+    check(revision, signal);
     if ((layout && fixedBlocks(prefs, variant).unsafe) || Object.keys(updates).some(id => prefs[id] !== state.prefs[id])) {
       throw new Error('configuration-changed');
     }
-    if (state.dictionary) await post(dictionaryPath + '/Partial', updates);
+    if (state.dictionary) await post(dictionaryPath + '/Partial', updates, signal);
     else {
       const slots = !variant && !layout ? completeSlots(prefs, false) : {};
-      await post(displayPath, { ...data, Client: 'emby', CustomPrefs: { ...prefs, ...slots, ...updates } });
+      await post(displayPath, { ...data, Client: 'emby', CustomPrefs: { ...prefs, ...slots, ...updates } }, signal);
     }
   }
 
   /** @type {Contract['editHome']} */
-  const editHome = async (revision, change) => {
-    const state = check(revision), current = editor;
+  const editHome = async (revision, change, signal) => {
+    const state = check(revision, signal), current = editor;
     if (!current || current.revision !== revision || current.readOnly) throw new Error('configuration-changed');
     if (!state.server) {
       if (change.action !== 'replace') throw new Error('unsupported');
       if (!Array.isArray(change.values)) throw new Error('request');
-      await saveDisplay(revision, completeSlots(state.prefs, variant, change.values), true);
+      await saveDisplay(revision, completeSlots(state.prefs, variant, change.values), true, signal);
     } else {
       if (change.action === 'replace') throw new Error('unsupported');
-      const raw = list(await get(homePath + '?isEditMode=true'));
-      check(revision);
+      const raw = list(await get(homePath + '?isEditMode=true', signal));
+      check(revision, signal);
       if (current !== editor || JSON.stringify(raw) !== JSON.stringify(current.blocks)) throw new Error('configuration-changed');
       const id = change.action === 'save' ? change.block.id : change.id;
       const index = raw.findIndex(row => row.Id === id);
@@ -315,27 +322,27 @@ export function presentationMethods({ request, userId, root, variant, native, pr
         const expected = raw.map(row => row.Id);
         expected.splice(index, 1);
         expected.splice(change.index, 0, id);
-        await post(homePath + '/Move', { Ids: [id], NewIndex: change.index });
-        check(revision);
+        await post(homePath + '/Move', { Ids: [id], NewIndex: change.index }, signal);
+        check(revision, signal);
         // A successful HTTP response can also mean the server ignored the move.
-        const actual = list(await get(homePath + '?isEditMode=true'));
-        check(revision);
+        const actual = list(await get(homePath + '?isEditMode=true', signal));
+        check(revision, signal);
         if (current !== editor || actual.length !== expected.length || actual.some((row, i) => row.Id !== expected[i])) {
           throw new Error('configuration-changed');
         }
-      } else if (change.action === 'delete') await post(homePath + '/Delete', { Ids: [id] });
+      } else if (change.action === 'delete') await post(homePath + '/Delete', { Ids: [id] }, signal);
       else {
         if (!sectionEditor || change.action !== 'save') throw new Error('unsupported');
-        await post(homePath, sectionEditor.write(change.block, raw[index], current.sources, current.views, current.offered));
+        await post(homePath, sectionEditor.write(change.block, raw[index], current.sources, current.views, current.offered), signal);
       }
     }
-    check(revision);
+    check(revision, signal);
     return presentation(state.options);
   };
 
   /** @type {Contract['updatePresentation']} */
-  const updatePresentation = async (revision, patch) => {
-    const state = check(revision);
+  const updatePresentation = async (revision, patch, signal) => {
+    const state = check(revision, signal);
     const settings = { ...patch.settings };
     /** @type {Row} */
     const modes = {};
@@ -347,8 +354,8 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     if (languages.length) {
       const current = editor;
       if (current?.revision !== revision) throw new Error('configuration-changed');
-      const latest = trackLanguages(await get('Localization/Cultures'), variant);
-      check(revision);
+      const latest = trackLanguages(await get('Localization/Cultures', signal), variant);
+      check(revision, signal);
       for (const language of languages) {
         const prior = current.languages.get(language);
         if (!prior) throw new Error('request');
@@ -361,27 +368,30 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       if (!groups || editor?.revision !== revision) throw new Error('configuration-changed');
       if (!Array.isArray(chosen) || new Set(chosen).size !== chosen.length) throw new Error('request');
       if (chosen.some(id => !groups.some(group => group.Id === id))) throw new Error('forbidden');
-      if (JSON.stringify(await getGroups()) !== JSON.stringify(groups)) throw new Error('configuration-changed');
-      check(revision);
+      if (JSON.stringify(await getGroups(signal)) !== JSON.stringify(groups)) throw new Error('configuration-changed');
+      check(revision, signal);
       const previous = state.config.GroupedFolders ?? [];
       if (!Array.isArray(previous) || !previous.every(validId)) throw new Error('response');
       account.GroupedFolders = [...chosen, ...previous.filter(id => !groups.some(group => included(group, [id])))];
     }
     if (Object.keys(account).length) {
-      const review = await reviewConfiguration?.(accountPath);
-      const { config } = review ? accountData(review.document) : await readAccount();
-      check(revision);
+      const review = await reviewConfiguration?.(accountPath, bounded(signal));
+      const { config } = review ? accountData(review.document) : await readAccount(bounded(signal));
+      check(revision, signal);
       if (Object.keys(account).some(id => JSON.stringify(config[id]) !== JSON.stringify(state.config[id]))) throw new Error('configuration-changed');
-      await (review?.write ?? request)(accountPath + '/Configuration', { method: 'POST', body: JSON.stringify({ ...config, ...account }) });
+      await (review?.write ?? request)(accountPath + '/Configuration', {
+        method: 'POST', body: JSON.stringify({ ...config, ...account }), signal: bounded(signal),
+      });
     }
-    if (Object.keys(display).length) await saveDisplay(revision, display);
+    if (Object.keys(display).length) await saveDisplay(revision, display, false, signal);
     if (Object.keys(device).length) {
-      check(revision);
+      check(revision, signal);
       if (!deviceStorage) throw Error('unsupported');
-      await saveActions(state.settings, device, deviceStorage);
+      await saveActions(state.settings, device, deviceStorage, signal);
     }
-    check(revision);
+    check(revision, signal);
     const refreshed = await presentation(state.options);
+    check(refreshed.revision, signal);
     if (account.GroupedFolders) {
       const { config } = check(refreshed.revision);
       const current = config.GroupedFolders ?? [];

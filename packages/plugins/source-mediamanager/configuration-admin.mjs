@@ -10,8 +10,8 @@ export const metadataLockIds = Object.freeze({
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request
  * @returns {import('../media-browser-admin.mjs').ReviewConfiguration} */
 export function configurationEditor(request) {
-  return async path => {
-    const response = await request(path);
+  return async (path, signal) => {
+    const response = await request(path, { signal });
     const document = await readConfiguration(path, response);
     const tag = strongETag(response);
     if (!document || typeof document !== 'object') throw new Error('response');

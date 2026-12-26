@@ -614,6 +614,22 @@ test('home resolves ambiguous parentage before mapping art, without changing pag
   }
 });
 
+test('revocation after one preference write prevents all remaining account, display and device changes', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const controller = new AbortController();
+    const { session, calls } = await fixture(connect, { configurationWrite() { controller.abort(); } });
+    const { revision } = await session.presentation!({ television: false });
+    const patch = { settings: { hidePlayedInLatest: false, skipBackSeconds: 15, introSkip: 'automatic' as const } };
+    await assert.rejects(session.updatePresentation!(revision, patch, controller.signal), /forbidden|aborted/);
+    assert.deepEqual(calls.filter(row => row.method === 'POST' && !row.path.endsWith('/AuthenticateByName')).map(row => row.path),
+      ['Users/' + user + '/Configuration']);
+    const refreshed = await session.presentation!({ television: false });
+    assert.equal(refreshed.settings.hidePlayedInLatest, false);
+    assert.equal(refreshed.settings.skipBackSeconds, 10);
+    if (connect !== emby) assert.notEqual(refreshed.settings.introSkip, 'automatic');
+  }
+});
+
 test('dynamic home sections apply their own exclusions independently of account recommendations', async () => {
   const { session } = await fixture(emby, { version: '4.10.0.4',
     views: [{ Id: '7', Guid: a, Name: 'Allowed', CollectionType: 'movies' },

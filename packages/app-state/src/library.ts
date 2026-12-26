@@ -826,10 +826,10 @@ export function createLibraryHub(
     if (writes) for (const controller of writes.keys()) controller.abort();
   }
 
-  async function withRevocableWrite<T>(slotId: string, kind: 'list' | 'recording',
+  async function withRevocableWrite<T>(slotId: string, kind: 'list' | 'recording' | 'presentation',
     write: (session: SourceSession, signal: AbortSignal) => Promise<T>) {
     const writes = pendingWrites.get(slotId) ?? new Map<AbortController, string>();
-    if (kind === 'list' && [...writes.values()].includes(kind)) throw new Error('configuration-changed');
+    if (kind !== 'recording' && [...writes.values()].includes(kind)) throw new Error('configuration-changed');
     const active = new AbortController();
     writes.set(active, kind);
     pendingWrites.set(slotId, writes);
@@ -1604,14 +1604,16 @@ export function createLibraryHub(
       return withPersonalAccess(slotId, 'online', () => session.homeCandidates!(revision, request));
     },
     async editHome(slotId: string, revision: string, change: SourceHomeEdit) {
-      const session = requirePlayable(slotId).session;
-      if (!session.editHome) throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.editHome!(revision, change));
+      return withRevocableWrite(slotId, 'presentation', (session, signal) => {
+        if (!session.editHome) throw new Error('unsupported');
+        return session.editHome(revision, change, signal);
+      });
     },
     async updatePresentation(slotId: string, revision: string, patch: SourcePresentationPatch) {
-      const session = requirePlayable(slotId).session;
-      if (!session.updatePresentation) throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.updatePresentation!(revision, patch));
+      return withRevocableWrite(slotId, 'presentation', (session, signal) => {
+        if (!session.updatePresentation) throw new Error('unsupported');
+        return session.updatePresentation(revision, patch, signal);
+      });
     },
     async refreshItem(slotId: string, revision: string, itemId: string, options: SourceItemRefreshRequest) {
       const session = requirePlayable(slotId).session;

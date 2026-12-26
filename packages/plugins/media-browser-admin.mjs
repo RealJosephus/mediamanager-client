@@ -48,7 +48,7 @@ import { backupAdmin } from './media-browser-backups.mjs';
  * }} AccountEditor */
 /** @typedef {(path: string, options?: import('../plugin-sdk/src/index.ts').SourceRequestInit) => Promise<Response>} AdminRequest */
 /** @typedef {{document: unknown, revisionTag?: string, commit(value: unknown): Promise<void>, write: AdminRequest}} ConfigurationReview */
-/** @typedef {(path: string) => Promise<ConfigurationReview>} ReviewConfiguration */
+/** @typedef {(path: string, signal?: AbortSignal) => Promise<ConfigurationReview>} ReviewConfiguration */
 /**
  * @typedef {{
  *   load(tr: Translate): Promise<{ section: AdminSection, values: Record<string, unknown>, editableFields: string[], baseline: unknown }>,
