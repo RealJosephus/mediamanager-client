@@ -188,10 +188,16 @@ assert.deepEqual(failures, [], 'The server rejected a playback or DVR request');
 
 if (!sqlite) {
   const cast = requests.filter(row => row.cast);
-  assert.deepEqual(cast.map(row => row.cast), ['PlayNow', 'PlayNext', 'Playing/Pause', 'SetRepeatMode', 'Playing/Stop',
+  assert.deepEqual(cast.map(row => row.cast), ['PlayNow', 'PlayNext', 'Playing/Pause', 'SetRepeatMode',
+    'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist', 'Playing/Stop',
     'PlayNow', 'Playing/Stop']);
   assert.equal(cast[0].position, 320000000);
   assert.equal(cast[3].repeat, 'RepeatAll');
+  assert.deepEqual(cast.slice(4, 7).map(row => [row.slot, row.selected, row.slots]), [
+    ['encore', 'encore', ['opening-0', 'encore']],
+    ['encore', 'encore', ['encore', 'opening-0']],
+    ['opening-0', 'encore', ['encore']],
+  ]);
   for (const command of cast) {
     assert.equal(requests.slice(0, requests.indexOf(command)).findLast(row => row.directory || row.cast)?.directory, true);
   }

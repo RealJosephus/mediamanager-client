@@ -1724,7 +1724,8 @@ test('switches between movie versions with independent resume positions and chap
     SupportsRemoteControl: true, PlayableMediaTypes: ['Video'], NowPlayingItem: { Id: primaryId, Name: 'Dual Cut', RunTimeTicks: 350000000,
       MediaStreams: [{ Type: 'Audio', Index: 1, Title: 'Original mix' }, { Type: 'Audio', Index: 7, Title: 'Commentary' },
         { Type: 'Subtitle', Index: 11, Title: 'Captions', IsExternal: true }] },
-    SupportedCommands: ['SetVolume', 'Mute', 'Unmute', 'SetAudioStreamIndex', 'SetSubtitleStreamIndex', 'SetRepeatMode', 'SetShuffleQueue'],
+    SupportedCommands: ['SetVolume', 'Mute', 'Unmute', 'SetAudioStreamIndex', 'SetSubtitleStreamIndex', 'SetRepeatMode', 'SetShuffleQueue',
+      'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'],
     PlayState: { IsPaused: false, CanSeek: true, PositionTicks: 200000000, VolumeLevel: 63, IsMuted: false,
       AudioStreamIndex: 1, SubtitleStreamIndex: -1, RepeatMode: 'RepeatNone', PlaybackOrder: 'Default' } };
   let receivers = [], scan;
@@ -1806,6 +1807,21 @@ test('switches between movie versions with independent resume positions and chap
         return json(503, {});
       }
       json(200, receivers);
+    } else if (url.pathname === '/media/emby/Sessions/PlayQueue') {
+      assert.equal(req.method, 'GET');
+      assert.equal(url.searchParams.get('Id'), livingRoom.Id);
+      json(200, { TotalRecordCount: livingRoom.NowPlayingQueue.length, Items: livingRoom.NowPlayingQueue.map(entry =>
+        ({ ...entry, Name: 'Dual Cut', Path: 'private-storage-path' })) });
+    } else if (url.pathname === '/media/emby/Sessions/receiver/Command') {
+      assert.equal(req.method, 'POST');
+      const entries = livingRoom.NowPlayingQueue;
+      const index = entries.findIndex(entry => entry.PlaylistItemId === body.Arguments.PlaylistItemId);
+      if (body.Name === 'SetCurrentPlaylistItem') livingRoom.PlaylistItemId = entries[index].PlaylistItemId;
+      else if (body.Name === 'MovePlaylistItem') entries.splice(Number(body.Arguments.NewIndex), 0, ...entries.splice(index, 1));
+      else if (body.Name === 'RemoveFromPlaylist') {
+        livingRoom.NowPlayingQueue = entries.filter(row => !body.Arguments.PlaylistItemIds.split(',').includes(row.PlaylistItemId));
+      } else assert.fail('Unexpected queue command');
+      res.writeHead(204).end();
     } else if (url.pathname === '/media/Sessions/receiver/Command') {
       assert.equal(req.method, 'POST');
       if (body.Name === 'SetVolume') livingRoom.PlayState.VolumeLevel = Number(body.Arguments.Volume);
@@ -1950,6 +1966,36 @@ test('switches between movie versions with independent resume positions and chap
   assert.equal(await nextItem.getAttribute('aria-disabled'), 'true');
   await previousItem.click();
   await queue.getByText('1 / 2').waitFor();
+  const openQueue = receiver.getByRole('button', { name: 'Play queue', exact: true });
+  const list = receiver.getByRole('list', { name: 'Play queue' });
+  const entries = list.getByRole('listitem');
+  const edits = () => requests.filter(row => row.url.pathname === '/media/emby/Sessions/receiver/Command').map(row => row.body);
+  assert.ok(!requests.some(row => row.url.pathname.endsWith('/Sessions/PlayQueue')));
+  await openQueue.press('Enter');
+  await entries.nth(1).getByText('Dual Cut', { exact: true }).waitFor();
+  assert.equal(await entries.count(), 2);
+  assert.ok(await receiver.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  assert.doesNotMatch(await list.textContent(), /private-storage-path/);
+  await entries.nth(1).getByRole('button', { name: 'Play', exact: true }).press('Enter');
+  await entries.nth(1).getByText(/Now playing/).waitFor();
+  await entries.nth(1).getByRole('button', { name: 'Move up' }).click();
+  await entries.first().getByText(/Now playing/).waitFor();
+  await entries.first().getByRole('button', { name: 'Remove from queue' }).click();
+  await list.getByRole('alert').filter({ hasText: /first remaining item/ }).waitFor();
+  await list.getByRole('button', { name: 'Cancel' }).press('Enter');
+  assert.equal(edits().length, 2);
+  await entries.nth(1).getByRole('button', { name: 'Remove from queue' }).click();
+  await entries.nth(1).waitFor({ state: 'detached' });
+  await entries.first().getByRole('button', { name: 'Remove from queue' }).click();
+  await list.getByRole('alert').filter({ hasText: /stop playback/ }).waitFor();
+  await list.getByRole('button', { name: 'Cancel' }).click();
+  await openQueue.click();
+  await list.waitFor({ state: 'detached' });
+  assert.deepEqual(edits(), [
+    { Name: 'SetCurrentPlaylistItem', Arguments: { PlaylistItemId: 'second' } },
+    { Name: 'MovePlaylistItem', Arguments: { PlaylistItemId: 'second', NewIndex: '0' } },
+    { Name: 'RemoveFromPlaylist', Arguments: { PlaylistItemIds: 'first' } },
+  ]);
   assert.deepEqual(requests.filter(r => r.url.pathname === '/media/Sessions/receiver/Command').map(r => r.body), [
     { Name: 'SetVolume', Arguments: { Volume: '29' } }, { Name: 'Mute' }, { Name: 'Unmute' },
     { Name: 'SetVolume', Arguments: { Volume: '34' } },

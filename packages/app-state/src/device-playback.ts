@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { createLibraryHub, DeviceItem, DeviceTransport, LibraryMovie, PlaybackDevice } from './library.ts';
+import type { createLibraryHub, DeviceItem, DeviceQueueEdit, DeviceTransport, LibraryMovie, PlaybackDevice, ReviewedDeviceQueue } from './library.ts';
 import type { VideoPlaylist } from './home.ts';
 import type { Preselection } from './video.ts';
 
 export type PlaybackController = Pick<ReturnType<typeof createLibraryHub>,
-  'playbackDevices' | 'playOnDevice' | 'enqueueOnDevice' | 'controlDevice'>;
+  'playbackDevices' | 'playOnDevice' | 'enqueueOnDevice' | 'controlDevice'> &
+  Partial<Pick<ReturnType<typeof createLibraryHub>, 'readDeviceQueue' | 'editDeviceQueue'>>;
 type DeviceSelection = DeviceItem & {
   preparePlaylist?(current: () => boolean): Promise<VideoPlaylist | undefined>;
 };
 export type DeviceMedia = DeviceSelection & Pick<LibraryMovie, 'title'>;
 type Request = DeviceTransport | number | 'next' | 'last' | 'playlist';
+type QueueRequest = { type: 'queue-edit'; review: ReviewedDeviceQueue; edit: DeviceQueueEdit };
 type Playing = NonNullable<PlaybackDevice['playing']>;
 const nextRepeat = { none: 'all', all: 'one', one: 'none' } as const;
 
@@ -65,6 +67,10 @@ export function usePlaybackDevices(client: PlaybackController, movie: DeviceMedi
   visible: boolean, beforeUpdate?: () => void) {
   const t = useMessages(), slot = movie.slotId;
   const [devices, update] = useState<PlaybackDevice[]>();
+  const [expanded, expand] = useState<string>();
+  const [queue, setQueue] = useState<ReviewedDeviceQueue>();
+  const [queueFailed, queueError] = useState(false);
+  const selected = useRef<string | undefined>(undefined);
   const [refreshing, setRefreshing] = useState(true);
   const [busy, setBusy] = useState(false);
   const [failed, fail] = useState(false);
@@ -83,6 +89,10 @@ export function usePlaybackDevices(client: PlaybackController, movie: DeviceMedi
 
   useEffect(() => {
     update(undefined);
+    selected.current = undefined;
+    expand(undefined);
+    setQueue(undefined);
+    queueError(false);
     setNotice(undefined);
     fail(false);
     setBusy(false);
@@ -109,13 +119,27 @@ export function usePlaybackDevices(client: PlaybackController, movie: DeviceMedi
       reading = request;
       try {
         const values = await client.playbackDevices(slotId);
+        if (!active || generation.current !== request) return;
+        const device = values.find(row => row.id === selected.current && row.canReviewQueue);
+        let review: ReviewedDeviceQueue | undefined;
+        let unavailable = false;
+        if (device && client.readDeviceQueue) {
+          try { review = await client.readDeviceQueue(device); }
+          catch { unavailable = true; }
+        }
         if (active && generation.current === request) {
           prepare.current?.();
+          if (!device) {
+            selected.current = undefined;
+            expand(undefined);
+          }
+          queueError(unavailable);
+          setQueue(review);
           update(values);
           fail(false);
         }
       } catch {
-        if (active && generation.current === request) fail(true);
+        if (active && generation.current === request) { fail(true); setQueue(undefined); }
       } finally {
         if (reading === request) reading = undefined;
         if (active && generation.current === request) {
@@ -130,22 +154,37 @@ export function usePlaybackDevices(client: PlaybackController, movie: DeviceMedi
   }, [client, slot, visible]);
 
   const pending = busy || refreshing || failed || !visible;
-  async function send(device: PlaybackDevice, command: Request) {
+  function toggleQueue(device: PlaybackDevice) {
+    if (pending || sending.current || !device.canReviewQueue || !devices?.includes(device)) return;
+    selected.current = selected.current === device.id ? undefined : device.id;
+    expand(selected.current);
+    queueError(false);
+    setQueue(undefined);
+    ++generation.current;
+    void readNow.current?.(true);
+  }
+  async function send(device: PlaybackDevice, command: Request | QueueRequest) {
     if (pending || sending.current || !devices?.includes(device)) return;
     sending.current = true;
     const request = ++generation.current;
     setBusy(true);
     setNotice(undefined);
     try {
-      await sendPlaybackRequest(client, movie, tracks, device, command, () => request === generation.current);
+      if (typeof command === 'object' && command.type === 'queue-edit') {
+        const { review, edit } = command;
+        if (!client.editDeviceQueue || review !== queue || selected.current !== device.id || review.slotId !== slot ||
+            review.deviceId !== device.id || review.deviceRevision !== device.playing?.revision) throw Error('configuration-changed');
+        await client.editDeviceQueue(review, edit);
+      } else await sendPlaybackRequest(client, movie, tracks, device, command, () => request === generation.current);
       if (request === generation.current) setNotice({ sent: device.name });
     } catch (reason) {
-      if (request === generation.current) setNotice(command === 'playlist' && reason instanceof Error &&
+      if (request === generation.current) setNotice(reason instanceof Error &&
         reason.message === 'configuration-changed' ? 'changed' : 'error');
     } finally {
       if (request === generation.current) {
         sending.current = false;
         setBusy(false);
+        if (selected.current) setRefreshing(true);
         void readNow.current?.(false);
       }
     }
@@ -154,5 +193,60 @@ export function usePlaybackDevices(client: PlaybackController, movie: DeviceMedi
   const status = refreshing ? t('library:searchingDevices') : failed ? t('library:deviceRefresh') :
     notice === 'changed' ? t('catalog:listChanged') :
     notice === 'error' ? t('library:castError') : notice && t('library:requestSent', { name: notice.sent });
-  return { devices, refreshing, busy, pending, failed, error, status, send, refresh: () => readNow.current?.(true) };
+  return { devices, refreshing, busy, pending, failed, error, status, send, refresh: () => readNow.current?.(true),
+    expanded, toggleQueue, queue, queueFailed };
+}
+
+export type DeviceQueueProps = {
+  queue: ReviewedDeviceQueue;
+  pending: boolean;
+  submit(edit: DeviceQueueEdit): void;
+};
+
+/** A confirmation belongs to the reviewed occurrence, not the row at that
+ * index after the next device refresh. Reuse it across clock-only updates. */
+export function useDeviceQueue({ queue, pending, submit }: DeviceQueueProps) {
+  const t = useMessages();
+  const size = 8;
+  const pageOf = (index: number) => Math.floor(index / size);
+  const [page, changePage] = useState(() => pageOf(queue.index));
+  const [prompt, confirm] = useState<{ revision: string; edit: DeviceQueueEdit; index: number;
+    warning: 'library:castRemoveLast' | 'library:castRemoveCurrent' | 'library:castQueueRestart' }>();
+  const count = queue.entries.length;
+  const pages = Math.ceil(count / size);
+  const visible = Math.min(page, pages - 1);
+  const offset = visible * size;
+  const active = prompt?.revision === queue.revision ? prompt : undefined;
+  useEffect(() => { confirm(undefined); }, [queue.deviceRevision, queue.revision]);
+  function show(next: number) {
+    if (pending || next < 0 || next >= pages) return;
+    confirm(undefined);
+    changePage(next);
+  }
+  function act(index: number, edit: DeviceQueueEdit) {
+    if (pending) return;
+    const warning = edit.type === 'remove-entries'
+      ? index === queue.index ? count === 1 ? 'library:castRemoveLast' : 'library:castRemoveCurrent' : undefined
+      : (edit.type === 'select-entry' ? queue.select : queue.move) === 'restart' ? 'library:castQueueRestart' : undefined;
+    if (warning) { confirm({ revision: queue.revision, edit, index, warning }); return; }
+    confirm(undefined);
+    submit(edit);
+  }
+  const rows = queue.entries.slice(offset, offset + size).map(({ queueId, title }, i) => {
+    const index = offset + i;
+    const current = queue.index === index;
+    return {
+      index, current, title, label: t('library:groupQueueItem', { number: index + 1 }),
+      select: queue.select && (() => act(index, { type: 'select-entry', queueId })),
+      up: queue.move && index > 0 && (() => act(index, { type: 'move-entry', queueId, index: index - 1 })),
+      down: queue.move && index < count - 1 && (() => act(index, { type: 'move-entry', queueId, index: index + 1 })),
+      remove: queue.remove && (() => act(index, { type: 'remove-entries', queueIds: [queueId] })),
+      prompt: active?.index === index && {
+        warning: t(active.warning), cancel: () => confirm(undefined),
+        label: t(active.edit.type === 'remove-entries' ? 'library:removeTrack' : 'library:startOver'),
+        accept: () => { if (!pending) { confirm(undefined); submit(active.edit); } },
+      },
+    };
+  });
+  return { rows, page: visible, pages, show, current: pageOf(queue.index) };
 }

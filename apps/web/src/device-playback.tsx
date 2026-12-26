@@ -1,7 +1,8 @@
-import { formatPlaybackTime, message as localText } from '@mediamanager/i18n';
+import { formatNumber, formatPlaybackTime, message as localText } from '@mediamanager/i18n';
 import { deviceTrackPreferences } from '@mediamanager/i18n/react';
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
-import { deviceQueue, usePlaybackDevices, volumeStep, type DeviceMedia, type PlaybackController } from '@mediamanager/app-state/device-playback';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { deviceQueue, useDeviceQueue, usePlaybackDevices, volumeStep, type DeviceMedia, type DeviceQueueProps,
+  type PlaybackController } from '@mediamanager/app-state/device-playback';
 import type { DeviceTransport, PlaybackDevice } from '@mediamanager/app-state/library';
 import { mediaTrackGroups, type Preselection } from '@mediamanager/app-state/video';
 import { trackMenuOptions } from '@mediamanager/app-state/choice-search';
@@ -47,7 +48,7 @@ export function DevicePanel({ controller, movie, server, resume, tracks }: Omit<
   }, []);
   const reload = useRef<HTMLButtonElement>(null);
   const restore = useRef<HTMLElement | null>(null);
-  const { devices, refreshing, busy, pending, failed, error, status, send, refresh } =
+  const { devices, refreshing, busy, pending, failed, error, status, send, refresh, queue, expanded, toggleQueue, queueFailed } =
     usePlaybackDevices(controller, movie, tracks, visible, () => {
       const active = document.activeElement;
       if (active && reload.current?.closest('.playback-devices')?.contains(active)) {
@@ -106,9 +107,73 @@ export function DevicePanel({ controller, movie, server, resume, tracks }: Omit<
               {current.shuffled !== undefined && <SettingSwitch label={localText('library:groupShuffle')}
                 checked={current.shuffled} disabled={pending} onChange={enabled => void send(device, { type: 'shuffle', enabled })} />}
             </div>}
+          {device.canReviewQueue && <div className="receiver-list">
+            <button type="button" className="secondary" aria-expanded={device.id === expanded} aria-disabled={pending}
+              onClick={() => toggleQueue(device)}>{localText('player:queue')}</button>
+            {device.id === expanded && (queue && queue.deviceId === device.id
+              ? <ReceiverQueue queue={queue} pending={pending} submit={edit => void send(device, { type: 'queue-edit', review: queue, edit })} />
+              : <p role="status">{localText(queueFailed || failed ? 'library:musicRestoreError' : 'library:loading')}</p>)}
+          </div>}
         </>}
       </section>;
     })}
+  </>;
+}
+
+function ReceiverQueue(props: DeviceQueueProps) {
+  const { rows, page, pages, current, show } = useDeviceQueue(props);
+  const { pending } = props;
+  const id = useId();
+  const origin = useRef<HTMLElement | null>(null);
+  const prompt = useRef<HTMLDivElement>(null);
+  const selected = rows.find(row => row.prompt)?.index;
+  useLayoutEffect(() => {
+    if (selected !== undefined) {
+      origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const cancel = prompt.current?.querySelector('button');
+      if (cancel) focusAndReveal(cancel);
+    } else if (origin.current) {
+      if (origin.current.isConnected && document.activeElement === document.body) focusAndReveal(origin.current);
+      origin.current = null;
+    }
+  }, [selected]);
+  return <>
+    {pages > 1 && <div className="receiver-pages">
+      <button type="button" className="secondary" aria-disabled={pending || !page} onClick={() => show(page - 1)}>
+        {localText('library:previousPage')}</button>
+      <bdi dir="ltr">{formatNumber(page + 1)} / {formatNumber(pages)}</bdi>
+      <button type="button" className="secondary" aria-disabled={pending || page + 1 >= pages} onClick={() => show(page + 1)}>
+        {localText('library:nextPage')}</button>
+      {current !== page && <button className="secondary" type="button" aria-disabled={pending} onClick={() => show(current)}>
+        {localText('library:nowPlaying')}</button>}
+    </div>}
+    <ol aria-label={localText('player:queue')} start={(rows[0]?.index ?? 0) + 1}>
+      {rows.map(row => {
+        const title = id + '-' + row.index;
+        const ask = row.prompt;
+        return <li key={row.index} aria-current={row.current || undefined}>
+          <div className="receiver-entry" id={title}>
+            <bdi>{row.current ? localText('library:nowPlaying') + ' · ' : ''}{row.label}</bdi>
+            <bdi>{row.title}</bdi>
+          </div>
+          <div className="receiver-actions" role="group" aria-labelledby={title}>
+            {row.select && <IconButton icon="play" label={localText('common:play')} aria-describedby={title}
+              aria-disabled={pending} onClick={row.select} />}
+            {row.up && <IconButton icon="up" label={localText('library:moveUp')} aria-describedby={title}
+              aria-disabled={pending} onClick={row.up} />}
+            {row.down && <IconButton icon="down" label={localText('library:moveDown')} aria-describedby={title}
+              aria-disabled={pending} onClick={row.down} />}
+            {row.remove && <IconButton icon="trash" label={localText('library:removeTrack')} aria-describedby={title}
+              aria-disabled={pending} onClick={row.remove} />}
+          </div>
+          {ask && <div className="receiver-confirm" role="group" aria-label={ask.warning} ref={prompt}>
+            <p role="alert">{ask.warning}</p>
+            <button type="button" className="secondary" onClick={ask.cancel}>{localText('common:cancel')}</button>
+            <button type="button" className="primary" aria-disabled={pending} onClick={ask.accept}>{ask.label}</button>
+          </div>}
+        </li>;
+      })}
+    </ol>
   </>;
 }
 
@@ -130,7 +195,7 @@ function ReceiverTransport({ current, pending, send }: {
     <div className="receiver-queue" role="group" aria-label={localText('player:queue')} dir="ltr">
       <IconButton icon="previous" label={localText('library:castPreviousItem')}
         aria-disabled={pending || !order.previous} onClick={() => send({ type: 'previous' })} />
-      {current.queue ? <bdi dir="ltr">{current.queue.index + 1} / {current.queue.length}</bdi> : <bdi>{localText('player:queue')}</bdi>}
+      {current.queue ? <bdi dir="ltr">{formatNumber(current.queue.index + 1)} / {formatNumber(current.queue.length)}</bdi> : <bdi>{localText('player:queue')}</bdi>}
       <IconButton icon="next" label={localText('library:castNextItem')}
         aria-disabled={pending || !order.next} onClick={() => send({ type: 'next' })} />
     </div>}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppState, TextInput, View } from 'react-native';
-import { deviceQueue, usePlaybackDevices, volumeStep, type DeviceMedia, type PlaybackController } from '@mediamanager/app-state/device-playback';
+import { deviceQueue, useDeviceQueue, usePlaybackDevices, volumeStep, type DeviceMedia, type DeviceQueueProps,
+  type PlaybackController } from '@mediamanager/app-state/device-playback';
 import type { DeviceTransport, PlaybackDevice } from '@mediamanager/app-state/library';
 import { displayTrack, mediaTrackGroups, type Preselection } from '@mediamanager/app-state/video';
 import { trackMenuOptions } from '@mediamanager/app-state/choice-search';
@@ -23,7 +24,8 @@ export function TVPlaybackDevices({ hub, movie, tracks, server, resume }: {
     const subscription = AppState.addEventListener('change', state => setVisible(state === 'active'));
     return () => subscription.remove();
   }, []);
-  const { devices, refreshing, busy, pending, failed, error, status, send, refresh } =
+  const { devices, refreshing, busy, pending, failed, error, status, send, refresh,
+    queue: review, expanded, toggleQueue, queueFailed } =
     usePlaybackDevices(hub, movie, tracks, visible);
   return <>
     <Text className="text-ink text-xl font-semibold">{movie.title}</Text>
@@ -59,9 +61,57 @@ export function TVPlaybackDevices({ hub, movie, tracks, server, resume }: {
           <Text className="text-secondary text-lg">{t('library:castDefaults')}</Text>}
         {current && <Transport current={current} pending={pending}
           send={command => void send(device, command)} />}
+        {device.canReviewQueue && <>
+          <View className="flex-row">
+            <Action label={t('player:queue')} toggle checked={expanded === device.id} pending={pending}
+              press={() => toggleQueue(device)} />
+          </View>
+          {expanded === device.id && (review && review.deviceId === device.id
+            ? <TVReceiverQueue queue={review} pending={pending} submit={edit => void send(device, { type: 'queue-edit', review, edit })} />
+            : <Text className="text-secondary text-lg" accessibilityLiveRegion="polite">
+              {t(queueFailed || failed ? 'library:musicRestoreError' : 'library:loading')}</Text>)}
+        </>}
       </View>;
     })}
   </>;
+}
+
+function TVReceiverQueue(props: DeviceQueueProps) {
+  const t = useMessages();
+  const { pending } = props;
+  const { rows, page, pages, current, show } = useDeviceQueue(props);
+  return <View className="gap-4">
+    {pages > 1 && <View className="flex-row flex-wrap items-center gap-3">
+      <Action label={t('library:previousPage')} disabled={!page} pending={pending} press={() => show(page - 1)} />
+      <Text className="text-secondary text-lg">{formatNumber(page + 1)} / {formatNumber(pages)}</Text>
+      <Action label={t('library:nextPage')} disabled={page + 1 >= pages} pending={pending} press={() => show(page + 1)} />
+      {current !== page && <Action label={t('library:nowPlaying')} pending={pending} press={() => show(current)} />}
+    </View>}
+    {rows.map(row => {
+      const label = [row.current && t('library:nowPlaying'), row.label, row.title].filter(Boolean).join(' · ');
+      const ask = row.prompt;
+      return <View key={row.index} className="gap-2">
+        <Text className={row.current ? 'text-ink text-xl font-bold' : 'text-secondary text-lg'}>{label}</Text>
+        <View className="flex-row items-center flex-wrap gap-3">
+          {row.select && <Action icon="play" label={t('common:play')} accessibilityLabel={t('common:play') + ' · ' + label}
+            pending={pending} press={row.select} />}
+          {row.up && <Action iconOnly icon="up" label={t('library:moveUp')} accessibilityLabel={t('library:moveUp') + ' · ' + label}
+            pending={pending} press={row.up} />}
+          {row.down && <Action iconOnly icon="down" label={t('library:moveDown')} accessibilityLabel={t('library:moveDown') + ' · ' + label}
+            pending={pending} press={row.down} />}
+          {row.remove && <Action label={t('library:removeTrack')} accessibilityLabel={t('library:removeTrack') + ' · ' + label}
+            pending={pending} press={row.remove} />}
+        </View>
+        {ask && <>
+          <Text className="text-ink text-lg" accessibilityRole="alert">{ask.warning}</Text>
+          <View className="flex-row flex-wrap items-center gap-3">
+            <Action preferred label={t('common:cancel')} press={ask.cancel} />
+            <Action label={ask.label} pending={pending} press={ask.accept} />
+          </View>
+        </>}
+      </View>;
+    })}
+  </View>;
 }
 
 function Transport({ current, pending, send }: Controls & { current: Playing }) {

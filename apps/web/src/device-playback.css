@@ -41,6 +41,24 @@ dialog.playback-devices {
 .receiver-insert small { flex: 1 1 100%; color: var(--mm-ink-secondary); line-height: 1.4; }
 .playback-devices :is(.receiver-queue, .receiver-modes) { margin-block-start: var(--mm-space-sm); }
 .receiver-modes > * { flex: 1 1 10rem; min-width: 0; max-width: 100%; }
+.receiver-list { margin-block-start: var(--mm-space-md); }
+.receiver-list > button { width: 100%; }
+.receiver-list ol { margin: 0; padding: 0; list-style: none; }
+.receiver-list li, .receiver-pages, .receiver-confirm {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-sm);
+  margin-block-start: var(--mm-space-sm); padding-block-start: var(--mm-space-sm);
+  border-block-start: 1px solid var(--mm-hairline);
+}
+.receiver-list .receiver-pages { justify-content: center; font-variant-numeric: tabular-nums; }
+.receiver-entry { flex: 1 1 12rem; min-width: 0; line-height: 1.4; }
+.receiver-entry bdi { display: block; }
+.receiver-entry bdi:first-child { font-size: 13px; color: var(--mm-ink-secondary); }
+.receiver-list [aria-current=true] .receiver-entry { font-weight: 650; }
+.receiver-actions { display: flex; flex-wrap: wrap; margin-inline-start: auto; gap: 2px; }
+.receiver-confirm { flex-basis: 100%; justify-content: flex-end; border: 0; padding: 0; }
+.receiver-confirm p { flex: 1 1 100%; margin: 0; line-height: 1.45; }
+.receiver-list [aria-disabled=true] { opacity: .5; cursor: default; }
+.receiver-list button { max-width: 100%; }
 .playback-devices .receiver-playing {
   display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px var(--mm-space-sm);
   color: var(--mm-ink-secondary); font-size: 14px; line-height: 1.5; margin-block: 0 var(--mm-space-sm);

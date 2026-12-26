@@ -89,7 +89,8 @@ let lockMetadata = false;
 let position = 32 * 10_000_000;
 const screen = { Id: 'lounge', DeviceName: 'Lounge screen', DeviceId: 'lounge-player', Client: 'Projector',
   ServerId: 'native-tv-library', UserId: userId, SupportsRemoteControl: true, IsActive: true, PlayableMediaTypes: ['Video'],
-  SupportedCommands: ['SetRepeatMode', 'SetShuffleQueue', 'SetVolume', 'Mute', 'Unmute'] };
+  SupportedCommands: ['SetRepeatMode', 'SetShuffleQueue', 'SetVolume', 'Mute', 'Unmute',
+    'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'] };
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   if (!url.pathname.startsWith('/library/')) return res.writeHead(404).end();
@@ -236,6 +237,25 @@ const server = createServer(async (req, res) => {
     if (query.get('controllableByUserId') !== userId) return json(403, {});
     record({ directory: true });
     return json(200, [screen, { ...screen, Id: 'guest', UserId: guest.Id, DeviceName: 'Private screen' }]);
+  }
+  if (path === 'emby/Sessions/PlayQueue' && req.method === 'GET') {
+    if (query.get('Id') !== screen.Id || !screen.NowPlayingItem) return json(404, {});
+    const Items = screen.NowPlayingQueue.map(entry => ({ ...entry,
+      Name: entry.Id === movie.Id ? movie.Name : shorts.find(row => row.Id === entry.Id).Name }));
+    record({ slots: Items.map(row => row.PlaylistItemId) });
+    return json(200, { Items, TotalRecordCount: Items.length });
+  }
+  if (path === 'emby/Sessions/lounge/Command' && req.method === 'POST') {
+    const entries = screen.NowPlayingQueue;
+    const slot = body.Arguments.PlaylistItemId ?? body.Arguments.PlaylistItemIds;
+    const index = entries.findIndex(entry => entry.PlaylistItemId === slot);
+    if (index < 0 || !screen.NowPlayingItem) return json(409, {});
+    if (body.Name === 'SetCurrentPlaylistItem') screen.PlaylistItemId = slot;
+    else if (body.Name === 'MovePlaylistItem') entries.splice(Number(body.Arguments.NewIndex), 0, ...entries.splice(index, 1));
+    else if (body.Name === 'RemoveFromPlaylist' && slot !== screen.PlaylistItemId) entries.splice(index, 1);
+    else return json(400, {});
+    record({ cast: body.Name, slot, selected: screen.PlaylistItemId, slots: entries.map(entry => entry.PlaylistItemId) });
+    return res.writeHead(204).end();
   }
   if (path.startsWith('Sessions/lounge/') && req.method === 'POST') {
     const operation = path.slice('Sessions/lounge/'.length);

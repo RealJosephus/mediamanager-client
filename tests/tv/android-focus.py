@@ -122,7 +122,7 @@ def select_button(pattern, activate=True, scroll=False):
         closing_keyboard = False
         if target is None:
             if scroll:
-                remote("DPAD_DOWN")
+                remote("DPAD_UP" if scroll == "up" else "DPAD_DOWN")
             continue
         if current is target:
             if activate:
@@ -427,7 +427,15 @@ def test_network_library():
     wait_text("Play queue · 1 / 2")
     remote("DPAD_CENTER")
     wait_button("Repeat all")
-    select_button("Stop", scroll=True)
+    select_button("Play queue", scroll=True)
+    select_button("Play · Queue item 2 · Network television", scroll=True)
+    wait_button("Play · Now playing · Queue item 2 · Network television")
+    select_button("Move up · Now playing · Queue item 2 · Network television")
+    wait_button("Play · Queue item 2 · Network television")
+    select_button("Remove from queue · Queue item 2 · Network television")
+    wait_button("Remove from queue · Queue item 2 · Network television", present=False)
+    select_button("Play queue", scroll="up")
+    select_button("Stop", scroll="up")
     wait_button("Stop", present=False)
     wait_button("Play next", present=False)
     remote("BACK")
