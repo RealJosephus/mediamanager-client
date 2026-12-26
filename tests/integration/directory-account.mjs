@@ -19,7 +19,7 @@ export async function verifyDirectoryAccount({ root, runtime, session, address, 
   await writeFile(join(directory, 'index.js'), `import { scryptSync, timingSafeEqual } from 'node:crypto';
     const hash = password => scryptSync(password, '${salt}', 32);
     let credential = Buffer.from('${digest}', 'hex');
-    const assigned = account => account.Id.replaceAll('-', '') === '${account.Id}';
+    const assigned = account => account.Id.replaceAll('-', '').toLowerCase() === '${account.Id}';
     export async function activate(context) {
       await context.register('authentication', {
         key: 'main', name: 'Reading room',
