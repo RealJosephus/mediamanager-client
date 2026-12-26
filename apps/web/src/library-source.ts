@@ -247,7 +247,7 @@ export function openLibrarySource(host?: LibraryHost) {
     removeSearchGroup: (id: string) => call('removeSearchGroup', id),
     openReceiver(slotId: string, state: Parameters<typeof openPlaybackReceiver>[2],
       deliver: Parameters<typeof openPlaybackReceiver>[3], display?: Parameters<typeof openPlaybackReceiver>[5]) {
-      const receiver = openPlaybackReceiver(deviceSource, slotId, state, deliver, receiverTransport(realtime), display);
+      const receiver = openPlaybackReceiver(deviceSource, slotId, state, deliver, receiverTransport(realtime), display, true);
       let closingReceiver: Promise<void> | undefined;
       function close() {
         return closingReceiver ??= receiver.close().finally(() => { receivers.delete(close); });

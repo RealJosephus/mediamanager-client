@@ -416,7 +416,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
             delay = 100;
             return;
           }
-          if (!network?.audioOnly && clock.trackRevision && clock.levels && typeof handle.playbackLevel === 'function') {
+          if ((!network?.audioOnly || network.bindTransport) && clock.trackRevision && clock.levels && typeof handle.playbackLevel === 'function') {
             const revision = clock.trackRevision;
             const next = { ...clock.levels, rate: group || network?.stream.isLive ? undefined : clock.levels.rate };
             if (levelState.current?.revision === revision) {
@@ -468,7 +468,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
                   await handle.selectLibraryVideo(value.trackRevision, video.url);
                   if (!active) return;
                 }
-                if (nativeAudio || first && restoring || network.bindTransport) {
+                if (!network.audioOnly && (nativeAudio || first && restoring || network.bindTransport)) {
                   const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
                   if (list.revision !== value.trackRevision) throw new Error(t('player:stateUnavailable'));
                   const mapped = sourceTracks(list, network.stream, externalIds.current);
@@ -712,7 +712,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
       return;
     }
     if (Number(event.eventKeyAction) !== 1) return;
-    if (!menuOpen && !network?.audioOnly && ['playPause', 'play', 'pause', 'fastForward', 'rewind'].includes(key)) returnToPlay();
+    if (!menuOpen && (!network?.audioOnly || scrubbing) && ['playPause', 'play', 'pause', 'fastForward', 'rewind'].includes(key)) returnToPlay();
     switch (key) {
       case "playPause": setPaused(null); break;
       case "play": setPaused(false); break;

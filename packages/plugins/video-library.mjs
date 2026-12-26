@@ -1,6 +1,7 @@
 // @ts-check
 import { cardPage, checkedId, episodeOrder, image, key, mediaCard, record, validId } from './presentation-cards.mjs';
 import { photoLibrary } from './photos.mjs';
+import { musicTrack } from './library-music.mjs';
 import { playbackSettings, readActions } from './segment-preferences.mjs';
 import { presentationMethods } from './presentation.mjs';
 import { itemEditor } from './metadata-page.mjs';
@@ -282,6 +283,31 @@ export function videoLibrary(options) {
   /** @type {NonNullable<Session['details']>} */
   async function details(itemId, selectedVersionId, revealSpoilers = false) {
     const item = record(await get(items + '/' + pathId(itemId)));
+    return videoDetail(item, itemId, selectedVersionId, revealSpoilers);
+  }
+
+  /** @type {NonNullable<Session['receiverMedia']>} */
+  async function receiverMedia(itemId, versionId) {
+    const item = record(await get(items + '/' + pathId(itemId)));
+    const value = card(item);
+    if (!value?.playable || item.PlayAccess === 'None' || key(value.id) !== key(itemId)) throw Error('forbidden');
+    if (value.kind !== 'track' && value.kind !== 'audiobook') {
+      return { kind: 'video', movie: await videoDetail(item, itemId, versionId) };
+    }
+    if (versionId !== undefined && (!validId(versionId) || !(options.isSourceId ?? isId)(versionId) ||
+      Array.isArray(item.MediaSources) && item.MediaSources.length && !item.MediaSources.some(
+        (/** @type {Row} */ row) => validId(row?.Id) && key(row.Id) === key(versionId) && !row.IsPlaceHolder && row.Type !== 'Placeholder'))) {
+      throw Error('version-unavailable');
+    }
+    const track = musicTrack({ ...item, Id: itemId, Name: value.title, Type: item.Type });
+    const book = value.kind === 'audiobook' || (variant && item.SupportsResume === true);
+    return { kind: 'audio', versionId, track: { ...track, posterUrl: value.posterUrl,
+      ...book && { isAudiobook: true, chapters: options.chapters(item.Chapters, track.duration) } } };
+  }
+
+  /** @param {Row} item @param {string} itemId @param {string} [selectedVersionId]
+   * @param {boolean} [revealSpoilers] @returns {Promise<Detail>} */
+  async function videoDetail(item, itemId, selectedVersionId, revealSpoilers = false) {
     const value = card(item, revealSpoilers);
     if (!value || key(value.id) !== key(itemId) || !['movie', 'episode', 'recording', 'video', 'trailer'].includes(value.kind))
       throw new Error(item.PlayAccess === 'None' ? 'forbidden' : 'response');
@@ -435,7 +461,8 @@ export function videoLibrary(options) {
   /** @param {Row} row */
   const editEntry = row => itemEditor(row, model ? policy : options.loginPolicy ?? {}, variant, editorLocale);
   const photos = photoLibrary({ ...options, get, items, editor: editEntry });
-  return { ...photos, editEntry, presentation, browse, browseMovies, browseSeries, searchSyncItems, seriesSeasons, seasonEpisodes, nextUp, details, videoExtras, audioTimeline };
+  return { ...photos, editEntry, presentation, browse, browseMovies, browseSeries, searchSyncItems, seriesSeasons, seasonEpisodes, nextUp,
+    details, receiverMedia, videoExtras, audioTimeline };
 }
 
 /** @param {unknown} reason */

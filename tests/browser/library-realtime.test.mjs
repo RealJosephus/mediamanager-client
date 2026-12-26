@@ -216,10 +216,10 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     const receiver = await open(mode === 'locked' || mode === 'lan-fallback');
     await receiver.bringToFront();
     await librarySettings(receiver).click();
-    await receiver.getByRole('button', { name: 'Receive video on this device', exact: true }).click();
-    await receiver.getByText('Choose Play on another device from a video on the same account.').waitFor();
+    await receiver.getByRole('button', { name: 'Receive on this device', exact: true }).click();
+    await receiver.getByText('On the same account, choose Play on another device.').waitFor();
     assert.deepEqual(registrations.map(row => row.SupportsMediaControl), [true]);
-    assert.deepEqual(registrations[0].PlayableMediaTypes, ['Video']);
+    assert.deepEqual(registrations[0].PlayableMediaTypes, ['Video', 'Audio']);
     const privateId = '8'.repeat(32);
     const play = { MessageType: 'Play', ServerId: 'realtime-fixture', Data: {
       PlayCommand: 'PlayNow', ControllingUserId: userId, ItemIds: [privateId],
@@ -234,12 +234,12 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     socket.send(JSON.stringify({ ...play, Data: { ...play.Data, ControllingUserId: '5'.repeat(32) } }));
     socket.send(JSON.stringify({ ...play, ServerId: 'other-server' }));
     socket.send(JSON.stringify(play));
-    await receiver.getByText('Could not play the requested video.').waitFor();
+    await receiver.getByText('Could not play the requested item.').waitFor();
     assert.deepEqual(details, [privateId]);
     assert.equal(await second.evaluate(id => JSON.stringify(window.relayEvents).includes(id), privateId), false);
     socket.terminate();
     await until(() => registrations.filter(row => row.SupportsMediaControl).length === 2, 'The receiver did not recover its session');
-    await receiver.getByText('Choose Play on another device from a video on the same account.').waitFor();
+    await receiver.getByText('On the same account, choose Play on another device.').waitFor();
     await receiver.getByRole('button', { name: 'Stop receiving', exact: true }).click();
     await until(() => !registrations.at(-1)?.SupportsMediaControl, 'The receiver was left registered');
     assert.deepEqual(registrations.at(-1).PlayableMediaTypes, []);

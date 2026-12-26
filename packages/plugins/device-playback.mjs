@@ -507,7 +507,8 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     if (enabled && controls?.audioTracks) commands.push('SetAudioStreamIndex');
     if (enabled && controls?.subtitleTracks) commands.push('SetSubtitleStreamIndex');
     await request((editing ? queuePrefix : '') + 'Sessions/Capabilities/Full', { method: 'POST', body: JSON.stringify({
-      PlayableMediaTypes: enabled ? ['Video'] : [], SupportedCommands: commands, SupportsMediaControl: enabled,
+      PlayableMediaTypes: enabled ? controls?.audioPlayback ? ['Video', 'Audio'] : ['Video'] : [],
+      SupportedCommands: commands, SupportsMediaControl: enabled,
       SupportsPersistentIdentifier: true,
     }) });
   }

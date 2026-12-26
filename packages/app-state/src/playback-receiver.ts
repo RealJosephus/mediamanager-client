@@ -1,5 +1,6 @@
 import type { SourceDeviceCommand, SourcePlaybackOutput, SourcePlaybackQueue, SourceQueueEditCommand, SourceReceiverCommand, SourceReceiverControls, SourceReceiverMessage } from '@mediamanager/plugin-sdk';
-import { newLibraryId, type createLibraryHub } from './library.ts';
+import { newLibraryId, type createLibraryHub, type LibraryReceiverMedia } from './library.ts';
+import type { QueuedTrack } from './music-queue.ts';
 import { openSharedSockets, type LibraryRealtimeNotice } from './realtime-sockets.ts';
 
 type ReceiverSource = Pick<ReturnType<typeof createLibraryHub>, 'realtimeSlots' | 'setPlaybackReceiver' | 'decodeDeviceCommand'>;
@@ -67,6 +68,109 @@ export interface ReceiverQueue extends SourcePlaybackQueue {
   readonly entries: readonly ReceiverEntry[];
   /** Private restoration order. Never pass edition or track choices to the controller. */
   readonly original?: readonly ReceiverEntry[];
+}
+
+export type ReceiverControl = Exclude<SourceDeviceCommand, QueueCommand | { type: 'stop' }>;
+interface ClipTransport {
+  apply(command: ReceiverControl): Promise<void> | void;
+  report?(): void;
+}
+type ReceiverEndpoint = Pick<ReturnType<typeof openPlaybackReceiver>, 'output' | 'advance'>;
+
+/** Transport calls belong to one queue occurrence. Reopening its decoder
+ * retires old controls, while commands received during startup remain ordered. */
+export abstract class ReceiverClip {
+  private control?: ClipTransport;
+  private commands: { command: ReceiverControl; valid(): boolean }[] = [];
+  private running = Promise.resolve();
+  private closing?: Promise<void>;
+  protected retired = false;
+  queue: ReceiverQueue;
+  readonly receiver: ReceiverEndpoint;
+  private failed: () => void;
+  constructor(queue: ReceiverQueue, receiver: ReceiverEndpoint, failed: () => void) {
+    this.queue = queue;
+    this.receiver = receiver;
+    this.failed = failed;
+  }
+  attach(control: ClipTransport) {
+    if (this.retired) return () => {};
+    this.control = control;
+    for (const { command, valid } of this.commands.splice(0)) {
+      void this.send(command, valid).catch(() => { if (!this.retired && valid()) this.failed(); });
+    }
+    return () => {
+      if (this.control !== control) return;
+      this.control = undefined;
+      this.receiver.output();
+    };
+  }
+  async send(command: ReceiverControl, valid: () => boolean) {
+    if (!valid() || this.retired) return;
+    const transport = this.control;
+    if (!transport) {
+      if (this.commands.length >= 16) throw Error('unavailable');
+      this.commands.push({ command, valid });
+      return;
+    }
+    const run = this.running.then(async () => {
+      if (valid() && !this.retired && this.control === transport) await transport.apply(command);
+    });
+    this.running = run.catch(() => {});
+    await run;
+  }
+  protected report() { this.control?.report?.(); }
+  protected abstract finish(): Promise<void>;
+  change(queue: ReceiverQueue) {
+    if (this.retired) return;
+    this.queue = queue;
+    this.report();
+  }
+  stop() {
+    if (this.closing) return this.closing;
+    this.retired = true;
+    this.control = undefined;
+    this.commands.length = 0;
+    this.receiver.output();
+    this.closing = this.finish();
+    return this.closing;
+  }
+}
+
+let audioKey = 0;
+/** A remote listening session never mutates the viewer's saved local queue. */
+export class ReceivedAudio extends ReceiverClip {
+  readonly kind = 'audio';
+  readonly entry: QueuedTrack;
+  readonly position: number;
+  private output?: SourcePlaybackOutput;
+  private session?: { stop(): Promise<void>; progress(): void };
+  constructor(media: Extract<LibraryReceiverMedia, { kind: 'audio' }>, position: number, queue: ReceiverQueue,
+    receiver: ReceiverEndpoint, failed: () => void) {
+    super(queue, receiver, failed);
+    this.position = position;
+    this.entry = { key: ++audioKey, slotId: media.slotId, track: media.track, mediaSourceId: media.versionId };
+  }
+  bindSession(session: { stop(): Promise<void>; progress(): void }) {
+    if (this.retired) void session.stop().catch(() => {});
+    else this.session = session;
+    return () => { if (session === this.session) this.session = undefined; };
+  }
+  protected override report() { this.session?.progress(); }
+  protected async finish() { await this.session?.stop(); }
+  updateLevels(output?: SourcePlaybackOutput) {
+    if (this.retired) return;
+    const changed = this.output?.volume !== output?.volume || this.output?.muted !== output?.muted;
+    this.output = output;
+    this.receiver.output(output);
+    if (changed) this.report();
+  }
+  snapshot() {
+    const { entries, index, repeat, shuffled } = this.queue;
+    return { volume: this.output?.volume, muted: this.output?.muted, queue: {
+      entries: entries.map(({ itemId, queueId }) => ({ itemId, queueId })), index, repeat, shuffled,
+    } };
+  }
 }
 
 export function receiverHasNext(queue?: ReceiverQueue) {
@@ -181,11 +285,12 @@ function announce(source: ReceiverSource, slot: string, enabled: boolean, contro
 export function openPlaybackReceiver(source: ReceiverSource, slot: string, state: (value: ReceiverState) => void,
   deliver: (command: SourceReceiverCommand, active: () => boolean) => Promise<void>,
   connect: ReceiverTransport = (notify, receive) => openSharedSockets(source, notify, receive),
-  display?: DisplayReceiverMessage) {
+  display?: DisplayReceiverMessage, audioPlayback = false) {
   let active = false, closed = false, ready = false, announced = false;
   let generation = 0, publication = 0, queued = 0, playback = 0;
   const messages = display && receiverMessages(display);
-  let controls: SourceReceiverControls = { volume: false, mute: false, queueModes: true, queueEdits: true, ...messages && { messages: true } };
+  let controls: SourceReceiverControls = { volume: false, mute: false, queueModes: true, queueEdits: true,
+    ...audioPlayback && { audioPlayback: true }, ...messages && { messages: true } };
   let tracks: ReceiverTracks | undefined;
   let decoding = Promise.resolve(), pending = Promise.resolve();
   let retire = Promise.resolve();
@@ -277,13 +382,13 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
     enable,
     // EOF and local Next share the same ordered lane as socket commands.
     // A replacement may win while an automatic transition resolves details.
-    advance(stillPlaying: () => boolean) {
+    advance(stillPlaying: () => boolean, direction: 'next' | 'previous' = 'next') {
       const session = generation, sequence = playback;
       const current = () => ready && session === generation && sequence === playback && active && !closed;
       pending = pending.then(async () => {
         if (!current() || !stillPlaying()) return;
         try {
-          await deliver({ type: 'next' }, current);
+          await deliver({ type: direction }, current);
           if (current()) state('listening');
         } catch { if (current()) state('command-failed'); }
       });

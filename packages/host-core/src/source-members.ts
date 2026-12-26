@@ -31,7 +31,7 @@ export const sourceMembers = {
   editRecordingTimer: 'method', cancelRecordingTimer: 'method',
   searchSyncItems: 'method', canCreateSyncGroup: 'method',
   listPlaybackDevices: 'method', sendDeviceCommand: 'method', setPlaybackReceiver: 'method', decodeDeviceCommand: 'method',
-  readDeviceQueue: 'method', editDeviceQueue: 'method',
+  receiverMedia: 'method', readDeviceQueue: 'method', editDeviceQueue: 'method',
   profileLockEnabled: 'method', setProfileLock: 'method', verifyProfilePin: 'method',
   listSyncGroups: 'method', getSyncGroup: 'method', createSyncGroup: 'method', joinSyncGroup: 'method',
   leaveSyncGroup: 'method', syncClock: 'method', sendSyncAction: 'method', decodeSyncEvent: 'method',

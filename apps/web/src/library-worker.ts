@@ -138,6 +138,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'setPlaybackReceiver': return hub.setPlaybackReceiver(...command.args);
     case 'decodeDeviceCommand': return hub.decodeDeviceCommand(...command.args);
     case 'playbackDevices': return hub.playbackDevices(...command.args);
+    case 'receiverMedia': return hub.receiverMedia(...command.args);
     case 'readDeviceQueue': return hub.readDeviceQueue(...command.args);
     case 'editDeviceQueue': return hub.editDeviceQueue(...command.args);
     case 'playOnDevice': return hub.playOnDevice(...command.args);

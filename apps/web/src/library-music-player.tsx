@@ -1,5 +1,6 @@
 import { sleepLabel, sleepPresets, type SleepPreset, type QueuedTrack, type useMusicLibrary } from '@mediamanager/app-state/music';
-import { musicGainDb, musicTrackClock, type MusicClock, type useMusicListening } from '@mediamanager/app-state/music-playback';
+import { musicGainDb, musicTrackClock, type MusicClock, type useMusicListening, type useReceiverListening } from '@mediamanager/app-state/music-playback';
+import { applySoundCommand, type LevelController } from '@mediamanager/app-state/playback-levels';
 import { formatWallClockTime } from '@mediamanager/i18n';
 import { chapterIndexAt, chapterName, chapterOption, useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -10,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import { canSchedule, scheduledMusic } from './scheduled-music';
 import { musicLevels } from './music-levels';
+import { browserLevels } from './browser-levels';
 import { PlaybackQuality } from './playback-quality';
 import { MusicLyrics } from './library-music-lyrics';
 import { PlaybackFilterControls } from './playback-filter-controls';
@@ -27,7 +29,7 @@ import { InlineTransport } from './playback-buttons';
 import { audioPanels } from '@mediamanager/app-state/player-controls';
 
 const idle: MusicClock = { time: 0, duration: 0, paused: true, ended: false, seekable: false };
-type Controls = { beforeStop?(): Promise<void>; play(): Promise<void>; pause(): Promise<void>; seek(time: number): Promise<void> };
+type Controls = { levels?: LevelController; beforeStop?(): Promise<void>; play(): Promise<void>; pause(): Promise<void>; seek(time: number): Promise<void> };
 
 function MusicSeek({ time, duration, seek, chapters }: {
   time: number; duration: number; seek(time: number): void; chapters: NonNullable<QueuedTrack['track']['chapters']>;
@@ -40,16 +42,21 @@ function MusicSeek({ time, duration, seek, chapters }: {
   </label>;
 }
 
-export function LibraryMusicPlayer({ entry, library, listening, playback, host, compact, restore, formatTime }: {
+type LocalListening = ReturnType<typeof useMusicListening>;
+type RemoteListening = ReturnType<typeof useReceiverListening>;
+export function LibraryMusicPlayer({ entry, library, remote, listening, playback, host, compact, restore, formatTime }: {
   host?: import('./library-host-port').LibraryHost;
-  entry: QueuedTrack; library: ReturnType<typeof useMusicLibrary>; listening: ReturnType<typeof useMusicListening>;
-  playback?: LibraryPlaybackBackend; compact: boolean; restore(): void; formatTime?(value: Date | number): string;
-}) {
+  entry: QueuedTrack; playback?: LibraryPlaybackBackend; formatTime?(value: Date | number): string;
+} & ({ library: ReturnType<typeof useMusicLibrary>; listening: LocalListening; compact: boolean; restore(): void; remote?: undefined }
+  | { remote: RemoteListening; listening: RemoteListening; library?: undefined; compact?: false; restore?: undefined })) {
   const t = useMessages();
   const { output, failed, reportError, retry } = listening.player;
-  const { stop, controls: queue } = library;
-  const previous = library.previous ? () => queue.step(entry.key, -1) : undefined;
-  const next = library.next ? () => queue.step(entry.key, 1) : undefined;
+  const queue = library?.controls;
+  const clip = remote?.clip;
+  const attached = library?.attached ?? true;
+  const stop = library ? library.stop : remote.stop;
+  const previous = library?.previous ? () => library.controls.step(entry.key, -1) : remote?.previous;
+  const next = library?.next ? () => library.controls.step(entry.key, 1) : remote?.next;
   const audio = useRef<HTMLAudioElement>(null), surface = useRef<HTMLDivElement>(null), frame = useRef<HTMLElement>(null);
   const restoreButton = useRef<HTMLButtonElement>(null), wasCompact = useRef(compact);
   const settings = useRef<HTMLButtonElement>(null);
@@ -86,7 +93,9 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
   const [streaming, setStreaming] = useState<string>();
   const [filterTarget, setFilterTarget] = useState<FilterTarget>();
   const [clock, setClock] = useState<MusicClock & { streamId?: string }>(idle), [ready, setReady] = useState(false);
+  const lastClock = useRef<MusicClock>(idle);
   useEffect(() => {
+    lastClock.current = idle;
     setClock(idle); setReady(false); setFilterTarget(undefined);
     if (!output) return;
     const { stream, startTime, failed, paused: startPaused } = output;
@@ -97,6 +106,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
       const current = audible.current;
       if (!current.output || current.output.decoderId !== output?.decoderId) return;
       const trackClock = musicTrackClock(state, current.output.stream, current.entry.track.duration);
+      lastClock.current = trackClock;
       setClock({ ...trackClock, streamId: current.output.stream.id });
       current.output.observe(trackClock, seeked);
     }
@@ -123,6 +133,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
           sample(pausedSeek === undefined ? state : { ...state, time: pausedSeek }, seeked);
         };
         controls.current = {
+          levels: player.levels,
           beforeStop: player.sampleMusicClock && (async () => { await player.sampleMusicClock!(); refresh(); }),
           async play() { await player.play(); refresh(); },
           async pause() { await player.pause(); refresh(); },
@@ -145,7 +156,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
       };
     }
     if (!element || !frame.current) return;
-    if (library.next && streaming !== output.decoderId && canSchedule(entry, output)) {
+    if (library?.next && streaming !== output.decoderId && canSchedule(entry, output)) {
       const stage = frame.current;
       let presentation: ReturnType<typeof createPlaybackPresentation> | undefined;
       let route: AbortController | undefined;
@@ -209,7 +220,10 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
       });
     };
     const offset = (stream.timelineStartMs ?? 0) / 1000;
-    const transport: Controls = { play, async pause() {
+    // The ReplayGain graph owns the media element. A second source node
+    // would disconnect its output on browsers without independent volume.
+    const sound = clip && browserLevels({ element, hasAudio: true, canChangeSpeed: false, signal, allowGain: false });
+    const transport: Controls = { play, levels: sound, async pause() {
       resume = false;
       element.pause();
       // The DOM pause event is queued. A quality change or close in the
@@ -328,9 +342,40 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
       element.load();
       if (tail) URL.revokeObjectURL(tail);
     };
-  }, [output?.decoderId, playback, streaming]);
+  }, [output?.decoderId, playback, streaming, clip]);
 
   useEffect(() => {
+    if (!clip || !output || !ready || !controls.current) return;
+    const player = controls.current;
+    const current = () => player === controls.current && output === audible.current.output;
+    const report = () => { if (current()) clip.updateLevels(player.levels?.saved()); };
+    const unsubscribe = player.levels?.subscribe(report);
+    const detach = clip.attach({
+      async apply(command) {
+        if (!current()) return;
+        const state = lastClock.current;
+        if (command.type === 'pause' || command.type === 'resume' || command.type === 'toggle') {
+          if (command.type === 'pause' || command.type === 'toggle' && !state.paused) await player.pause();
+          else await player.play();
+        } else if (command.type === 'seek' || command.type === 'seek-relative' ||
+            command.type === 'rewind' || command.type === 'fast-forward') {
+          const end = state.duration > 0 && Number.isFinite(state.duration) ? state.duration : entry.track.duration;
+          const delta = command.type === 'seek-relative' ? command.offset : command.type === 'rewind' ? -15 : 30;
+          const target = command.type === 'seek' ? command.position : Math.max(0, Math.min(end, state.time + delta));
+          if (!(end > 0) || !Number.isFinite(target) || target < 0 || target > end) throw Error('unavailable');
+          if (output.reposition) output.reposition(target);
+          else await player.seek(target);
+        } else if (command.type === 'audio-track' || command.type === 'subtitle-track' || !player.levels) {
+          throw Error('unavailable');
+        } else await applySoundCommand(player.levels, command);
+      },
+    });
+    report();
+    return () => { unsubscribe?.(); detach(); };
+  }, [clip, output, ready, entry]);
+
+  useEffect(() => {
+    if (!queue) return;
     window.addEventListener('pagehide', queue.suspend);
     const checkpoint = () => { if (document.hidden) queue.flush(); else queue.checkSleep(); };
     document.addEventListener('visibilitychange', checkpoint);
@@ -340,21 +385,21 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
     };
   }, [queue]);
 
-  const time = ready && output ? clock.time : library.position;
+  const time = ready && output ? clock.time : library ? library.position : remote.clip.position;
   const duration = ready && output && Number.isFinite(clock.duration) && clock.duration > 0 ? clock.duration : entry.track.duration;
   function command(run: (player: Controls) => Promise<void>) {
     if (controls.current && output) void run(controls.current).catch(output.failed);
   }
-  const canSeek = !library.attached || (ready && output && (output.reposition || clock.seekable !== false));
+  const canSeek = !attached || (ready && output && (output.reposition || clock.seekable !== false));
   function seek(time: number) {
     const target = Math.max(0, duration > 0 ? Math.min(duration, time) : time);
-    if (!library.attached) queue.seekWhileSuspended(target);
+    if (!attached) queue?.seekWhileSuspended(target);
     else if (output?.reposition) output.reposition(target);
     else command(player => player.seek(target));
   }
   // Gapless transitions retain the decoder. A final sample from the
   // predecessor must never trigger the successor's automatic skip.
-  const prompts = library.attached && ready && canSeek && output && output.stream.id === clock.streamId
+  const prompts = attached && ready && canSeek && output && output.stream.id === clock.streamId
     ? output.stream.segments : undefined;
   const prompt = useSegmentSkip(entry.key, prompts, { ...clock, duration, seekable: !!canSeek },
     output?.stream.segmentSettings, seek);
@@ -362,7 +407,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
   const chapter = chapterIndexAt(chapters, time);
   const skips = entry.track.isAudiobook && canSeek && duration > 0;
   const stopButton = <IconButton icon="stop" label={t('player:stop')} onClick={stopAtClock} />;
-  const hasOptions = library.attached || chapters.length > 0 || !!filterTarget;
+  const hasOptions = attached || chapters.length > 0 || !!filterTarget;
   const optionsLabel = t('player:playbackSettings');
   const expandedTitle = (
     <div className="mm-listening-header">
@@ -382,10 +427,10 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
         aria-haspopup="dialog" onClick={() => setSettingsOpen(true)} />}
     </div>
   );
-  const queueLabel = t('library:musicQueue') + ' (' + library.count + ')';
-  const playPaused = !library.attached || clock.paused;
-  const toggle = library.attached && (!ready || !output) ? undefined : () => {
-    if (!library.attached) queue.select(entry.key);
+  const queueLabel = t('library:musicQueue') + ' (' + (library ? library.count : remote.clip.queue.entries.length) + ')';
+  const playPaused = !attached || clock.paused;
+  const toggle = attached && (!ready || !output) ? undefined : () => {
+    if (!attached) queue?.select(entry.key);
     else command(player => clock.paused ? player.play() : player.pause());
   };
   const error = failed ? t(failed === 'playback-limit' ? 'library:playbackLimit' : 'player:playbackFailed')
@@ -399,7 +444,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
       stop={stopAtClock} error={error} retry={failed ? retry : undefined} />}
     {!compact && <div className="music-playing-title">{expandedTitle}</div>}
     {!compact && (error ? <p role="alert">{error}{failed && <> <button className="secondary" onClick={retry}>{t('common:retry')}</button></>}</p>
-      : library.attached && (!output || !ready) && <p role="status" className="music-opening">{t('library:loading')}</p>)}
+      : attached && (!output || !ready) && <p role="status" className="music-opening">{t('library:loading')}</p>)}
     <AnchoredPopover visible={settingsOpen && hasOptions && !compact} trigger={settings} align="end"
       title={optionsLabel} className="music-listening-options" onClose={() => setSettingsOpen(false)}>
       <div className="mm-settings-card">
@@ -410,7 +455,7 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
             choices={chapters.map((item, index) => ({ value: index, label: chapterOption(item, index, t) }))}
             onChange={index => seek(chapters[index]!.start)} />
         </fieldset>}
-        {library.attached && <fieldset aria-label={t(audioPanels.sleep.label)}>
+        {library?.attached && queue && <fieldset aria-label={t(audioPanels.sleep.label)}>
           <ChoiceMenu<SleepPreset> label={t(audioPanels.sleep.label)} value={library.sleep?.preset ?? 0}
             valueSuffix={library.sleep?.until && <> · <time dateTime={new Date(library.sleep.until).toISOString()}>
               {(formatTime ?? formatWallClockTime)(library.sleep.until)}</time></>}
@@ -426,7 +471,9 @@ export function LibraryMusicPlayer({ entry, library, listening, playback, host, 
       before={<>{!skips && stopButton}
         <IconButton icon="previous" size={21} disabled={!previous} onClick={previous} label={t('library:previousTrack')} /></>}>
       <IconButton icon="next" size={21} disabled={!next} onClick={next} label={t('library:nextTrack')} />
-      {listening.readingLyrics && <IconButton icon="menu" onClick={listening.openQueue} label={queueLabel} />}
+      {listening.readingLyrics && (remote
+        ? <IconButton icon="close" onClick={remote.closeLyrics} label={t('common:close')} />
+        : <IconButton icon="menu" onClick={listening.openQueue} label={queueLabel} />)}
       {!entry.track.isAudiobook && !listening.readingLyrics && <IconButton icon="subtitles" onClick={listening.openLyrics} label={t('library:lyrics')} />}
     </InlineTransport>}
   </section>;

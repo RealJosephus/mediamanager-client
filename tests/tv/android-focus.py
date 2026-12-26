@@ -1117,7 +1117,7 @@ def test_receiver():
     update("inspect")
     select_button("Sources")
     select_button("Receive on this TV", scroll=True)
-    instructions = r"Choose Play on another device from a video on the same account\."
+    instructions = r"On the same account, choose Play on another device\."
     wait_text(instructions)
     address = sys.argv[2].replace("10.0.2.2", "127.0.0.1") + "/test-receiver"
     log = out / "network" / "requests.jsonl"

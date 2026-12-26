@@ -563,8 +563,8 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
     try {
       await surface.setViewportSize({ width: 375, height: 640 });
       await librarySettings(surface).click();
-      await surface.getByRole('button', { name: 'Receive video on this device', exact: true }).click();
-      await surface.getByText('Choose Play on another device from a video on the same account.').waitFor();
+      await surface.getByRole('button', { name: 'Receive on this device', exact: true }).click();
+      await surface.getByText('On the same account, choose Play on another device.').waitFor();
       const offset = requests.length;
       const reports = event => requests.slice(offset).filter(row => row.route === '/Sessions/Playing' + event).map(row => row.body);
       const started = () => reports(''), ended = () => reports('/Stopped');

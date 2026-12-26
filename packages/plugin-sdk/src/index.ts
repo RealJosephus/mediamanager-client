@@ -938,6 +938,8 @@ export interface SourcePlaybackReport extends SourcePlaybackOutput {
 export interface SourceReceiverControls {
   volume: boolean;
   mute: boolean;
+  /** The current foreground surface can open music and spoken audio. */
+  audioPlayback?: boolean;
   audioTracks?: boolean;
   subtitleTracks?: boolean;
   /** The receiver can repeat the active selection or queue and restore the original order after shuffling. */
@@ -963,6 +965,11 @@ export type SourceQueueEditCommand =
   | { type: 'remove-entries'; queueIds: readonly string[] };
 export type SourceReceiverCommand = SourceDeviceCommand | SourceQueueEditCommand;
 export type SourceReceiverEvent = SourceReceiverCommand | SourceReceiverMessage;
+/** Resolve a remote item under the receiving account. No playback grant is
+ * issued until the host chooses the appropriate preparation method. */
+export type SourceReceiverMedia =
+  | { kind: 'audio'; track: SourceTrackEntry; versionId?: string }
+  | { kind: 'video'; movie: SourceVideoDetail };
 
 /** A reviewed remote queue. Identifiers are opaque and local to this review. */
 export interface SourceDeviceQueue {
@@ -1080,6 +1087,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   readonly realtime?: SourceRealtimeConnection;
   /** Omission selects video. Only sources with audioCasting receive audio requests. */
   listPlaybackDevices?(media?: SourceDeviceMedia): Promise<readonly SourcePlaybackDevice[]>;
+  /** Optional for audioCasting. Omission keeps this surface a video-only receiver. */
+  receiverMedia?(itemId: string, versionId?: string): Promise<SourceReceiverMedia>;
   /** Fetch only when the viewer opens a queue. Recheck the device revision. */
   readDeviceQueue?(device: string, revision: string): Promise<SourceDeviceQueue>;
   /** Re-read the ordered entries before accepting any edit of a reviewed queue. */

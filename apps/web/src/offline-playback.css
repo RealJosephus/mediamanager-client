@@ -17,6 +17,8 @@
 .receiver-page > .receiver-status { align-items: center; padding-block: 1rem; text-wrap: balance; text-align: center; }
 .receiver-page:not(:has(> .stage)) > .receiver-status { margin-block: auto; }
 .receiver-page > .receiver-status p { color: var(--mm-ink); margin: 0; }
+.server-library.receiver-page:has(> .music-player) { height: auto; min-height: var(--video-page-height); }
+.receiver-page > .music-player { margin-block: auto; }
 .modal.receiver-message, .receiver-toast { max-width: min(90vw, 32rem); overflow-wrap: anywhere; }
 .receiver-message p, .receiver-toast p { white-space: pre-wrap; margin-block: .5rem; }
 .receiver-toast {

@@ -117,6 +117,9 @@ export type LibrarySeries = SourceSeriesDetail & { slotId?: string };
 export type LibraryEpisode = SourceEpisodeEntry;
 export type LibraryNextUpPage = SourceNextUpPage;
 export type LibraryMovie = SourceVideoDetail & { slotId?: string; canReadDanmakuSidecar?: boolean; canSetPlayed?: boolean };
+export type LibraryReceiverMedia =
+  | { kind: 'video'; movie: LibraryMovie }
+  | { kind: 'audio'; slotId: string; track: SourceTrackEntry; versionId?: string };
 export type LibraryStream = SourcePreparedStream & { slotId?: string; renewable?: boolean; mediaReferrer?: string; sourcePluginId?: string;
   preferredTier?: SourcePrepareOptions['preferredTier'] };
 export type LibraryBook = SourceBookManifest & BookState & { slotId: string; readingId: string; signal: AbortSignal };
@@ -2229,8 +2232,28 @@ export function createLibraryHub(
         'audio-track', 'subtitle-track', 'previous', 'next', 'repeat', 'shuffle', 'rewind', 'fast-forward'].includes(command.type)) throw Error('forbidden');
       return deviceSession(target.slotId).sendDeviceCommand(target.id, command, target.revision);
     },
+    async receiverMedia(slotId: string, id: string, versionId?: string): Promise<LibraryReceiverMedia> {
+      const owner = deviceSession(slotId);
+      if (!owner.receiverMedia || !runtimes.get(slotId)?.slot.capabilities.includes('audioCasting')) {
+        return { kind: 'video', movie: await hub.details(id, versionId, slotId) };
+      }
+      const media = await withPersonalAccess(slotId, 'online', () => owner.receiverMedia!(id, versionId));
+      if (deviceSession(slotId, 'audio') !== owner) throw Error('configuration-changed');
+      if (media.kind === 'audio') {
+        if (media.track.id !== id || versionId !== undefined && media.versionId !== versionId ||
+            media.track.isAudiobook && !runtimes.get(slotId)?.slot.capabilities.includes('audiobooks')) throw Error('forbidden');
+        return { kind: 'audio', slotId, track: media.track, versionId: media.versionId };
+      }
+      if (media.kind !== 'video' || media.movie.id !== id || media.movie.missing ||
+          versionId && versionId !== media.movie.versionId) throw Error('configuration-changed');
+      return { kind: 'video', movie: { ...media.movie, slotId,
+        ...!owner.setPlayed && { canSetPlayed: false },
+        ...owner.readDanmakuSidecar && media.movie.danmakuSidecars?.length !== 0 && { canReadDanmakuSidecar: true } } };
+    },
     setPlaybackReceiver(slotId: string, enabled: boolean, controls?: import('@mediamanager/plugin-sdk').SourceReceiverControls) {
-      return deviceSession(slotId).setPlaybackReceiver(enabled, controls);
+      const owner = deviceSession(slotId);
+      const audio = owner.receiverMedia && runtimes.get(slotId)?.slot.capabilities.includes('audioCasting');
+      return owner.setPlaybackReceiver(enabled, controls?.audioPlayback && !audio ? { ...controls, audioPlayback: false } : controls);
     },
     async decodeDeviceCommand(slotId: string, message: unknown) {
       const owner = deviceSession(slotId);

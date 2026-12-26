@@ -5,7 +5,8 @@ import type { useListNavigation } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
 import { musicShelfLabel, useMusicCasting, useMusicLibrary, useMusicMix, useMusicTarget, type MusicLibraryApi } from '@mediamanager/app-state/music';
 import type { PlaybackController } from '@mediamanager/app-state/device-playback';
-import { musicGainDb, musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
+import { musicGainDb, musicProfiles, useMusicListening, useReceiverListening, type MusicOutput } from '@mediamanager/app-state/music-playback';
+import type { ReceivedAudio } from '@mediamanager/app-state/playback-receiver';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -22,6 +23,63 @@ import { VideoPlayer, type NetworkPlayback } from './VideoPlayer';
 import { MusicLyrics } from './MusicLyrics';
 
 type Insets = { paddingHorizontal: number; paddingVertical: number };
+function useMusicNetwork(output?: MusicOutput, track?: ReceivedAudio['entry']['track'], clip?: ReceivedAudio) {
+  return useMemo<NetworkPlayback | undefined>(() => output && ({
+    stream: output.stream, position: output.startTime, paused: output.paused, audioOnly: true, failed: output.failed,
+    gainDb: track ? musicGainDb(track) : 0, advance: output.advance, chapters: track?.chapters,
+    trackDuration: track?.duration, reposition: output.reposition,
+    async switchStream(change) { if (change.qualityId !== undefined) output.selectQuality(change.qualityId); },
+    bindTransport: clip ? receive => clip.attach({ apply: receive }) : undefined,
+    observe(state) {
+      clip?.updateLevels(state.levels);
+      output.observe(state);
+    },
+  }), [output, track, clip]);
+}
+
+export function TVReceivedMusic({ hub, clip, current, clear, insets, leave, status, retry }: {
+  hub: MusicLibraryApi; clip: ReceivedAudio; current(): boolean; clear(): void; insets: Insets; leave(): void;
+  status?: string; retry?: () => void;
+}) {
+  const t = useMessages();
+  const { player, previous, next, stop, readingLyrics, openLyrics, closeLyrics, lyrics } =
+    useReceiverListening(hub, musicProfiles, clip, current, clear);
+  const { track } = clip.entry;
+  const network = useMusicNetwork(player.output, track, clip);
+  const back = readingLyrics ? closeLyrics : stop;
+  const backRef = useRef(back);
+  backRef.current = back;
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { backRef.current(); return true; });
+    return () => subscription.remove();
+  }, []);
+  return <View style={insets} className="flex-1 bg-canvas justify-center gap-4">
+    <LibraryHeading back={back} title={track.title} />
+    {!!(track.artist || track.albumTitle) && <Text numberOfLines={1} className="text-secondary text-xl">
+      {[track.artist, track.albumTitle].filter(Boolean).join(' · ')}</Text>}
+    {status && <Text accessibilityLiveRegion="polite" className="text-secondary text-xl">{status}</Text>}
+    {retry && <Action label={t('common:retry')} press={retry} />}
+    <View className={readingLyrics ? 'flex-1 rounded-lg bg-stage p-4 gap-3' : 'rounded-lg bg-stage p-4 gap-3'}>
+      <Text className="text-secondary text-lg">{t('player:queue')} · {clip.queue.index + 1} / {clip.queue.entries.length}</Text>
+      {network && <VideoPlayer key={player.output?.decoderId} item={{ uri: network.stream.url, name: track.title }}
+        network={network} insets={insets} close={stop}
+        audioContent={readingLyrics ? (time, seek) => <MusicLyrics lyrics={lyrics} time={time} seek={seek} /> : undefined} />}
+      {!network && !player.failed && <Text className="text-secondary text-xl">{t('library:loading')}</Text>}
+      {player.failed && <RetryNotice error={t(player.failed === 'playback-limit' ? 'library:playbackLimit' : 'player:playbackFailed')}
+        loading={false} retry={player.retry} />}
+      {player.reportError && <Text accessibilityRole="alert" className="text-osd">{t('library:reportError')}</Text>}
+      <View className="flex-row flex-wrap items-center gap-3">
+        {previous && <Action label={t('library:previousTrack')} press={previous} />}
+        {next && <Action label={t('library:nextTrack')} press={next} />}
+        <Action label={t('player:stop')} press={stop} />
+        {!track.isAudiobook && <Action label={readingLyrics ? t('common:close') : t('library:lyrics')}
+          press={readingLyrics ? closeLyrics : openLyrics} />}
+        <Action label={t('library:stopReceiver')} press={leave} />
+      </View>
+    </View>
+  </View>;
+}
+
 export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot, insets, expanded, expand, occupied, compactTitle, editMetadata, editing }: {
   editMetadata: EditMetadata; editing: boolean;
   lists: ReturnType<typeof useListNavigation>; target?: CatalogCard; consumed(): void;
@@ -36,12 +94,7 @@ export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot,
   const listening = useMusicListening(hub, musicProfiles, library, expanded, expand, occupied);
   const { player, readingLyrics } = listening;
   const { output } = player;
-  const network = useMemo<NetworkPlayback | undefined>(() => output && ({
-    stream: output.stream, position: output.startTime, paused: output.paused, audioOnly: true, failed: output.failed,
-    gainDb: current ? musicGainDb(current.track) : 0, advance: output.advance, chapters: current?.track.chapters, trackDuration: current?.track.duration, reposition: output.reposition,
-    async switchStream(change) { if (change.qualityId !== undefined) output.selectQuality(change.qualityId); },
-    observe: state => output.observe(state),
-  }), [output, current?.track]);
+  const network = useMusicNetwork(output, current?.track);
   const back = readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize;
   const backRef = useRef(back);
   backRef.current = back;

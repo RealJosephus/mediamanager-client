@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { watchStreamLease } from './stream-lease.ts';
 import { mediaFailureCode, PlaybackRecovery } from './playback-recovery.ts';
 import type { LibraryStream } from './library.ts';
+import { receiverHasNext, type ReceivedAudio } from './playback-receiver.ts';
 import type { MusicLibraryApi, QueuedTrack, useMusicLibrary } from './music.ts';
 import { useTrackLyrics } from './music-lyrics.ts';
 
@@ -73,7 +74,8 @@ export interface MusicOutput {
 }
 
 /** Serialize preparing, reporting and closing sessions, including skips while negotiation is in flight. */
-export function createMusicSessions(api: Pick<MusicLibraryApi, 'prepareTrack' | 'update'>, profiles: readonly SourceDirectAudioProfile[]) {
+export function createMusicSessions(api: Pick<MusicLibraryApi, 'prepareTrack' | 'update'>, profiles: readonly SourceDirectAudioProfile[],
+  receiver?: ReceivedAudio) {
   let lane = Promise.resolve();
   function run<T>(work: () => Promise<T>) {
     const operation = lane.then(work);
@@ -85,6 +87,7 @@ export function createMusicSessions(api: Pick<MusicLibraryApi, 'prepareTrack' | 
     let closed = false, started = false, position = startTime, paused = true, lastReport = 0;
     let reportsInFlight = 0;
     let stopping: Promise<void> | undefined;
+    let detach: (() => void) | undefined;
     const ready = run(async () => {
       if (closed) return;
       const duration = entry.track.duration;
@@ -97,10 +100,21 @@ export function createMusicSessions(api: Pick<MusicLibraryApi, 'prepareTrack' | 
     function stop(completed = false) {
       closed = true;
       stopping ??= run(async () => {
-        if (stream) await api.update(stream.id, 'stop', position, paused, { audio: stream.audioIndex }, completed);
-      });
+        if (stream) await api.update(stream.id, 'stop', position, paused, { audio: stream.audioIndex }, completed, undefined, receiver?.snapshot());
+      }).finally(detach);
       return stopping;
     }
+    function report(event: 'start' | 'progress') {
+      if (closed || !stream || event === 'progress' && !started) return;
+      const id = stream.id, at = position, isPaused = paused, audio = stream.audioIndex;
+      const output = receiver?.snapshot();
+      lastReport = Date.now();
+      started = true;
+      reportsInFlight++;
+      void run(() => api.update(id, event, at, isPaused, { audio }, false, undefined, output))
+        .catch(reportError).finally(() => { reportsInFlight--; });
+    }
+    detach = receiver?.bindSession({ stop, progress: () => report('progress') });
     function observe(state: MusicClock, seeked = false) {
       if (closed || !stream) return;
       const duration = state.duration > 0 && Number.isFinite(state.duration) ? state.duration : entry.track.duration;
@@ -111,14 +125,9 @@ export function createMusicSessions(api: Pick<MusicLibraryApi, 'prepareTrack' | 
       paused = state.paused;
       const now = Date.now();
       const event = !started && (!paused || state.ended) ? 'start'
-        : started && !state.ended && (pauseChanged || moved || (!paused && !reportsInFlight && now - lastReport >= 10_000)) ? 'progress' : undefined;
-      if (event) {
-        const id = stream.id, at = position, isPaused = paused, audio = stream.audioIndex;
-        lastReport = now;
-        started = true;
-        reportsInFlight++;
-        void run(() => api.update(id, event, at, isPaused, { audio })).catch(reportError).finally(() => { reportsInFlight--; });
-      }
+        : started && !state.ended && (pauseChanged || moved ||
+          (!paused && !reportsInFlight && now - lastReport >= (receiver ? 3000 : 10_000))) ? 'progress' : undefined;
+      if (event) report(event);
       if (state.ended) {
         void stop(true).catch(reportError);
         ended(entry.key);
@@ -244,8 +253,9 @@ export function musicSuccessor(entry: QueuedTrack, queue: Pick<QueueControls, 's
 
 type Attempt = { entry: QueuedTrack; revision: number; output?: MusicOutput; failed?: 'playback-limit' | 'playback-failed'; reportError?: boolean };
 export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 'refreshStream' | 'update' | 'retainPlaybackStop'>, profiles: readonly SourceDirectAudioProfile[],
-  entry: QueuedTrack | undefined, ended: (key: number) => void, controls?: ReturnType<typeof useMusicLibrary>['controls']) {
-  const open = useMemo(() => createMusicSessions(api, profiles), [api, profiles]);
+  entry: QueuedTrack | undefined, ended: (key: number) => void, controls?: ReturnType<typeof useMusicLibrary>['controls'],
+  receiver?: ReceivedAudio) {
+  const open = useMemo(() => createMusicSessions(api, profiles, receiver), [api, profiles, receiver]);
   const [revision, setRevision] = useState(0);
   const [attempt, setAttempt] = useState<Attempt>();
   const carried = useRef<(PreparedTrack & { previous: MusicOutput; clock: MusicDecoderClock }) | undefined>(undefined);
@@ -264,7 +274,7 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 're
     const resume = requested.current;
     const recovery = resume?.recovery ?? new PlaybackRecovery();
     let active = true;
-    const startTime = resume?.time ?? controls?.resumePosition() ?? 0;
+    const startTime = resume?.time ?? controls?.resumePosition() ?? receiver?.position ?? 0;
     let currentTime = adopted?.clock.time ?? startTime, paused = adopted?.clock.paused ?? resume?.paused ?? false;
     let successor: ReturnType<typeof musicSuccessor> | undefined;
     function release(unused: TrackSession) {
@@ -361,7 +371,7 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 're
       const done = session.stop().catch(() => undefined);
       api.retainPlaybackStop?.(done);
     };
-  }, [api, open, entry, revision, ended, controls]);
+  }, [api, open, entry, revision, ended, controls, receiver]);
   useLayoutEffect(() => () => {
     if (carried.current) {
       const done = carried.current.session.stop().catch(() => undefined);
@@ -394,6 +404,38 @@ export function usePlaybackPriority() {
 export function useForegroundPlayback(active: boolean) {
   const claim = useContext(ForegroundPlayback);
   useLayoutEffect(() => { if (active) return claim(); }, [claim, active]);
+}
+
+export function useReceiverListening(api: Pick<MusicLibraryApi, 'prepareTrack' | 'refreshStream' | 'update' | 'retainPlaybackStop' | 'lyrics'>,
+  profiles: readonly SourceDirectAudioProfile[], clip: ReceivedAudio, current: () => boolean, clear: () => void) {
+  const [reading, setReading] = useState(false);
+  const view = useRef({ current, clear });
+  view.current = { current, clear };
+  const stop = useCallback(() => {
+    if (!view.current.current()) return;
+    const done = () => { if (view.current.current()) view.current.clear(); };
+    const stopped = clip.stop().then(done, done);
+    api.retainPlaybackStop?.(stopped);
+  }, [api, clip]);
+  const ended = useCallback(() => {
+    if (!view.current.current()) return;
+    if (!receiverHasNext(clip.queue)) { stop(); return; }
+    // The last occurrence may disappear while an earlier command is resolving.
+    void clip.receiver.advance(() => view.current.current()).finally(stop);
+  }, [clip, stop]);
+  const player = useMusicPlayback(api, profiles, clip.entry, ended, undefined, clip);
+  const readingLyrics = reading && !clip.entry.track.isAudiobook;
+  const lyrics = useTrackLyrics(api, clip.entry, player.output?.stream.mediaSourceId ?? clip.entry.mediaSourceId,
+    readingLyrics && (!!player.output || !!player.failed));
+  const step = (direction: 'previous' | 'next') => () => {
+    void clip.receiver.advance(() => view.current.current(), direction);
+  };
+  return { player, readingLyrics, lyrics, clip, stop,
+    previous: clip.queue.index > 0 ? step('previous') : undefined,
+    next: receiverHasNext(clip.queue) ? step('next') : undefined,
+    openLyrics() { setReading(true); },
+    closeLyrics() { setReading(false); },
+  };
 }
 
 export function useMusicListening(api: MusicLibraryApi, profiles: readonly SourceDirectAudioProfile[], library: ReturnType<typeof useMusicLibrary>,

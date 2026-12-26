@@ -5,7 +5,7 @@ import { backStack } from '@mediamanager/app-state/back-stack';
 import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { openTvGroup } from './group-connection';
 import { useLibraryEvents } from './library-realtime';
-import { changeReceiverQueue, isReceiverQueueCommand, openPlaybackReceiver, receiverHasNext, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
+import { changeReceiverQueue, isReceiverQueueCommand, openPlaybackReceiver, ReceivedAudio, receiverHasNext, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
 import { TVReceiverMessage } from './TVReceiverMessage';
 import type { DeviceTransport, MergedBrowseCursor, MergedBrowseResult } from '@mediamanager/app-state/library';
 import type { SourceReceiverCommand } from '@mediamanager/plugin-sdk';
@@ -50,7 +50,7 @@ import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPl
 import { libraryCommentMedia } from './danmaku-media';
 import { PhotoLibrary } from './PhotoLibrary';
 import { LiveTv } from './LiveTv';
-import { MusicLibrary } from './MusicLibrary';
+import { MusicLibrary, TVReceivedMusic } from './MusicLibrary';
 import { BookLibrary } from './reader/BookLibrary';
 import { PluginFields, TVChoices } from './PluginFields';
 import { LibraryAdmin } from './LibraryAdmin';
@@ -250,6 +250,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [receiverState, showReceiver] = useState<ReceiverState>('connecting');
   const [receiverMessage, showReceiverMessage] = useState<ReceiverMessage>();
   const remote = useRef<ReturnType<typeof openPlaybackReceiver> | undefined>(undefined);
+  const remoteAudio = useRef<ReceivedAudio | undefined>(undefined);
+  const [receivedAudio, setReceivedAudio] = useState<ReceivedAudio>();
   const [, refreshReceiverQueue] = useState(0);
   const [photosOpen, setPhotosOpen] = useState(false);
   const [liveOpen, setLiveOpen] = useState(false);
@@ -777,6 +779,15 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     return session;
   }
 
+  function showAudio(value?: ReceivedAudio) {
+    remoteAudio.current = value;
+    if (mounted.current) setReceivedAudio(value);
+  }
+  async function stopAudio(clip: ReceivedAudio) {
+    try { await clip.stop(); }
+    finally { if (remoteAudio.current === clip) showAudio(); }
+  }
+
   const receive = useRef<(command: SourceReceiverCommand, active: () => boolean) => Promise<void>>(async () => {});
   receive.current = async (command, active) => {
     if (!hub || !receiver || !active() || group) throw Error('Playback unavailable');
@@ -789,7 +800,14 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     }
     if (operation.current) throw Error('Playback unavailable');
     const previous = playerRef.current;
+    const music = remoteAudio.current;
+    if (music && music.entry.slotId !== receiver.slotId) return;
     if (!isReceiverQueueCommand(command)) {
+      if (music) {
+        if (command.type === 'stop') await stopAudio(music);
+        else await music.send(command, active);
+        return;
+      }
       if (!previous || previous.stopped || previous.movie.slotId !== receiver.slotId) return;
       if (command.type === 'stop') { stopPlayback(); await previous.running; }
       else if (previous.transport) {
@@ -805,13 +823,19 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       return;
     }
     if (previous && (previous.stopped || previous.movie.slotId !== receiver.slotId || !previous.queue.receiver)) return;
-    const change = changeReceiverQueue(command, previous?.queue.receiver, createLibraryDeviceId);
+    const change = changeReceiverQueue(command, previous?.queue.receiver ?? music?.queue, createLibraryDeviceId);
     if (!change) return;
     if (change.action === 'stop') {
+      if (music) await stopAudio(music);
       if (previous) { stopPlayback(); await previous.running; }
       return;
     }
     const { queue } = change;
+    if (music && change.action === 'update') {
+      music.change(queue);
+      refreshReceiverQueue(value => value + 1);
+      return;
+    }
     if (previous && change.action === 'update') {
       previous.queue.receiver = queue;
       refreshReceiverQueue(value => value + 1);
@@ -820,12 +844,16 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     }
     const entry = queue.entries[queue.index]!;
     const position = command.type === 'play' ? command.position : 0;
-    const detail = await hub.details(entry.itemId, entry.versionId, receiver.slotId);
+    const media = await hub.receiverMedia(receiver.slotId, entry.itemId, entry.versionId);
     if (!active()) return;
-    if (detail.slotId !== receiver.slotId || detail.missing || (entry.versionId && detail.versionId !== entry.versionId)
-      || (detail.duration > 0 && position > detail.duration)) throw Error('Unavailable edition');
-    const steps = await videoPlan(hub, detail, position, false);
-    if (!active() || operation.current || previous !== playerRef.current || previous?.stopped) return;
+    const duration = media.kind === 'audio' ? media.track.duration : media.movie.duration;
+    if (duration > 0 && position > duration || (media.kind === 'audio' ? media.slotId !== receiver.slotId :
+        media.movie.slotId !== receiver.slotId || media.movie.missing || entry.versionId && media.movie.versionId !== entry.versionId)) {
+      throw Error('Unavailable edition');
+    }
+    const steps = media.kind === 'video' ? await videoPlan(hub, media.movie, position, false) : undefined;
+    if (!active() || operation.current || previous !== playerRef.current || previous?.stopped || music !== remoteAudio.current) return;
+    if (music) await stopAudio(music);
     if (previous) {
       previous.stopped = true;
       remote.current?.output();
@@ -836,9 +864,16 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         if (mounted.current) setPlayer(undefined);
       }
     }
-    if (!active()) return;
+    if (!active() || !mounted.current || !remote.current) return;
+    if (media.kind === 'audio') {
+      showAudio(new ReceivedAudio(media, position, queue, remote.current, () => {
+        if (mounted.current && active()) showReceiver('command-failed');
+      }));
+      return;
+    }
+    const detail = media.movie;
     const tracks = { audio: entry.audio, subtitle: entry.subtitle };
-    await play({ main: detail, index: 0, steps, tracks, receiver: queue }, detail, position, {
+    await play({ main: detail, index: 0, steps: steps!, tracks, receiver: queue }, detail, position, {
       audioStreamIndex: tracks.audio, subtitleStreamIndex: tracks.subtitle,
     }, active);
     if (active() && !playerRef.current) throw Error('Cannot start receiver');
@@ -846,23 +881,29 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   useEffect(() => {
     if (!receiver || !hub) return;
     const subscription = openPlaybackReceiver(hub, receiver.slotId, showReceiver,
-      (command, active) => receive.current(command, active), undefined, showReceiverMessage);
+      (command, active) => receive.current(command, active), undefined, showReceiverMessage, true);
     remote.current = subscription;
     const changes = AppState.addEventListener('change', state => subscription.enable(state === 'active'));
     subscription.enable(!AppState.currentState || AppState.currentState === 'active');
     return () => {
       changes.remove();
       remote.current = undefined;
+      if (remoteAudio.current) void stopAudio(remoteAudio.current).catch(() => undefined);
       void subscription.close();
     };
   }, [hub, receiver]);
 
   useEffect(() => {
-    if (receiver) remote.current?.output(player?.seen?.levels, player?.seen?.receiverTracks);
+    if (receiver && !remoteAudio.current) remote.current?.output(player?.seen?.levels, player?.seen?.receiverTracks);
   }, [player, receiver]);
 
   function leaveReceiver() {
     remote.current?.enable(false);
+    const audio = remoteAudio.current;
+    if (audio) {
+      showAudio();
+      void audio.stop().catch(() => undefined);
+    }
     setIssue(undefined);
     listen(undefined);
     setError('');
@@ -1118,6 +1159,13 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     movie={player.movie} seriesLogo={series && player.movie.seriesId === series.detail.id && player.movie.slotId === series.detail.slotId
       ? series.detail.logoUrl : undefined}
     insets={insets} close={() => stopPlayback()} network={player.network} />);
+  if (receiver && receivedAudio && hub) return withMusic(<TVReceivedMusic key={receivedAudio.entry.key} hub={hub}
+    clip={receivedAudio} insets={insets} leave={leaveReceiver}
+    current={() => remoteAudio.current === receivedAudio}
+    clear={() => { if (remoteAudio.current === receivedAudio) showAudio(); }}
+    status={receiverState === 'listening' ? undefined : receiverState === 'connecting' ? localText('library:connecting')
+      : receiverState === 'command-failed' ? localText('library:playbackFailed') : localText('library:registrationFailed')}
+    retry={receiverState === 'registration-failed' ? () => remote.current?.enable(true) : undefined} />);
   if (receiver) return withMusic(<View style={insets} className="flex-1 bg-canvas justify-center items-center gap-6">
     <Text className="text-ink text-3xl font-semibold">{localText('library:receive')}</Text>
     <Text className="text-secondary text-xl">{[receiver.serverName, receiver.username].filter(Boolean).join(' · ')}</Text>

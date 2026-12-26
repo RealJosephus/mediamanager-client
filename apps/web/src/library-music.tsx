@@ -3,12 +3,13 @@ import type { EditMetadata } from '@mediamanager/app-state/admin';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import type { useListNavigation } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
-import { musicShelfLabel, useMusicCasting, useMusicLibrary, useMusicMix, useMusicTarget, type MusicLibraryApi } from '@mediamanager/app-state/music';
+import { musicShelfLabel, useMusicCasting, useMusicLibrary, useMusicMix, useMusicTarget } from '@mediamanager/app-state/music';
 import type { PlaybackController } from '@mediamanager/app-state/device-playback';
-import { musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
+import { useWebMusic } from './web-music';
+import { useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { observePanelSize } from './anchored-panel';
 import { CatalogTabs } from './catalog-rail';
 import { IconButton, LibraryHeading } from './library-heading';
@@ -36,29 +37,8 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
   formatTime?(value: Date | number): string;
 }) {
   const t = useMessages(), heading = useRef<HTMLHeadingElement>(null);
-  const api = useMemo<MusicLibraryApi>(() => ({
-    browseArtists: (...args) => source.call('browseArtists', ...args),
-    browseMusicGenres: (...args) => source.call('browseMusicGenres', ...args),
-    browseGenreTracks: (...args) => source.call('browseGenreTracks', ...args),
-    browseAlbums: (...args) => source.call('browseAlbums', ...args),
-    browseAudiobooks: (...args) => source.call('browseAudiobooks', ...args),
-    browseTracks: (...args) => source.call('browseTracks', ...args),
-    albumTracks: (...args) => source.call('albumTracks', ...args),
-    instantMix: (...args) => source.call('instantMix', ...args),
-    lyrics: (...args) => source.call('lyrics', ...args),
-    loadMusicQueue: () => source.call('loadMusicQueue'),
-    saveMusicQueue: queue => source.call('saveMusicQueue', queue),
-    refreshStream: (...args) => source.call('refreshStream', ...args),
-    prepareTrack: (...args) => source.call('prepareTrack', ...args),
-    update: (...args) => source.call('update', ...args),
-    retainPlaybackStop: source.retainPlaybackStop,
-  }), [source]);
+  const { api, profiles } = useWebMusic(source, playback);
   const library = useMusicLibrary(api, slots, currentSlot, expanded, editing);
-  const profiles = useMemo(() => {
-    if (playback) return musicProfiles;
-    const audio = document.createElement('audio');
-    return musicProfiles.filter(profile => !!audio.canPlayType(profile.contentType));
-  }, [playback]);
   const current = library.current;
   const listening = useMusicListening(api, profiles, library, expanded, expand, occupied);
   const { route } = library;

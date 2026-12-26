@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createLibraryHub, type LibraryStream } from '../../packages/app-state/src/library.ts';
 import { albumOrder, musicDestination, stepMusicQueue, type QueuedTrack } from '../../packages/app-state/src/music.ts';
 import { musicGainDb, musicSuccessor, alignMusicDecoder, createMusicSessions, musicProfiles, musicTrackClock } from '../../packages/app-state/src/music-playback.ts';
+import { ReceivedAudio } from '../../packages/app-state/src/playback-receiver.ts';
 import type { SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
 import type { ConnectionSlot } from '../../packages/host-core/src/index.ts';
 
@@ -53,6 +54,49 @@ const prepared: LibraryStream = { id: 'server-session', url: 'https://audio.exam
   audioIndices: [0], audioTracks: [{ index: 0 }], subtitleIndices: [], externalSubtitles: [],
   playMethod: 'DirectPlay', isHls: false, selectedQualityId: 'original', qualities: [{ id: 'original', label: '', original: true }] };
 const track = { id: 'song', title: 'The song', position: 0, duration: 4 };
+
+test('a received recording reports the current occurrence while paused and retires its decoder exactly once', async () => {
+  const queue = { entries: [{ itemId: track.id, queueId: 'earlier' },
+    { itemId: track.id, queueId: 'selected', versionId: 'private' }], index: 1 };
+  const states: unknown[] = [], commands: string[] = [];
+  const clip = new ReceivedAudio({ kind: 'audio', slotId: 'owner', track, versionId: 'private' }, 1.5, queue,
+    { output() {}, async advance() { assert.fail(); } }, () => assert.fail());
+  await clip.send({ type: 'pause' }, () => true);
+  await clip.send({ type: 'resume' }, () => false);
+  clip.attach({ apply(command) { commands.push(command.type); } });
+  const session = createMusicSessions({
+    async prepareTrack(id, _, slot, options) {
+      assert.equal(slot, 'owner');
+      assert.equal(id, track.id);
+      assert.equal(options?.positionMs, 1500);
+      assert.equal(options?.mediaSourceId, 'private');
+      return prepared;
+    },
+    async update(_id, event, position, paused, _tracks, ended, _duration, output) {
+      states.push([event, position, paused, ended, output?.volume, output?.muted, output?.queue?.index,
+        output?.queue?.entries.map(item => item.queueId), output?.queue?.repeat]);
+      assert.doesNotMatch(JSON.stringify(output), /private/);
+    },
+  }, musicProfiles, clip)(clip.entry, () => assert.fail(), () => assert.fail(), clip.position);
+  await session.ready;
+  clip.updateLevels({ volume: 42, muted: false });
+  const clock = { time: 1.5, duration: 4, paused: false, ended: false };
+  session.observe(clock);
+  session.observe({ ...clock, paused: true, time: 2 });
+  clip.change({ index: 0, entries: [queue.entries[1]!], repeat: 'all' });
+  clip.updateLevels({ volume: 25, muted: true });
+  await Promise.all([clip.stop(), clip.stop(), session.stop()]);
+  clip.change(queue);
+  await clip.send({ type: 'resume' }, () => true);
+  assert.deepEqual(commands, ['pause']);
+  assert.deepEqual(states, [
+    ['start', 1.5, false, false, 42, false, 1, ['earlier', 'selected'], undefined],
+    ['progress', 2, true, false, 42, false, 1, ['earlier', 'selected'], undefined],
+    ['progress', 2, true, false, 42, false, 0, ['selected'], 'all'],
+    ['progress', 2, true, false, 25, true, 0, ['selected'], 'all'],
+    ['stop', 2, true, false, 25, true, 0, ['selected'], 'all'],
+  ]);
+});
 
 test('normalization bounds source gains and respects linear sample peaks', () => {
   assert.equal(musicGainDb({}), 0);

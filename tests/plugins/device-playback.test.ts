@@ -59,6 +59,8 @@ test('receiver reviews expire across repeated queue entries, live leases, reorde
 for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
   test(name + ' announces and drives only same-account receivers under the original mount', async () => {
     const calls: { url: URL; body?: string }[] = [];
+    const song = { Id: movie, Name: 'Sonata', Artists: ['Luna'], Type: 'Audio', MediaType: 'Audio', RunTimeTicks: 150000000,
+      MediaSources: [{ Id: version }], Path: 'private-file', NormalizationGain: -4, PlayAccess: 'Full' };
     let devices = [target, { ...target, Id: 'sender', DeviceId: 'phone' }, { ...target, Id: 'other', UserId: '4'.repeat(32) },
       { ...target, Id: 'inactive', IsActive: false }, { ...target, Id: 'audio', PlayableMediaTypes: ['Audio'] },
       { ...target, Id: 'elsewhere', ServerId: 'other' }, { ...target, Id: 'unavailable', SupportsRemoteControl: false }];
@@ -71,6 +73,7 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
         assert.ok(!url.href.includes('private-token'));
         if (url.pathname.endsWith('/Users/AuthenticateByName'))
           return Response.json({ AccessToken: 'private-token', ServerId: 'server', User: { Id: user, Name: 'Alice' } });
+        if (url.pathname.endsWith('/Users/' + user + '/Items/' + movie)) return Response.json(song);
         if (url.pathname.endsWith('/Sessions')) {
           assert.equal(url.searchParams.get('controllableByUserId'), user);
           return Response.json(devices);
@@ -84,6 +87,17 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
       },
     });
     const socket = new URL(session.realtime!.url);
+    const media = await session.receiverMedia!(movie, version);
+    assert.equal(media.kind, 'audio');
+    assert.equal(media.track.title, song.Name);
+    assert.equal(media.track.replayGainDb, -4);
+    assert.equal(media.track.duration, 15);
+    assert.equal(media.track.artist, 'Luna');
+    assert.equal(media.versionId, version);
+    assert.doesNotMatch(JSON.stringify(media), /private/);
+    await assert.rejects(session.receiverMedia!(movie, user), /version-unavailable/);
+    song.PlayAccess = 'None';
+    await assert.rejects(session.receiverMedia!(movie, version), /forbidden/);
     assert.equal(socket.searchParams.get(name === 'Emby' ? 'api_key' : 'ApiKey'), 'private-token');
     assert.equal(socket.searchParams.has(name === 'Emby' ? 'ApiKey' : 'api_key'), false);
     const [device] = await session.listPlaybackDevices!();
@@ -114,7 +128,8 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     assert.deepEqual(device.playing, { itemId: movie, title: 'Film', paused: true, position: 1, duration: 90, canSeek: true,
       revision: device.playing.revision, queueControls: true });
     assert.equal(JSON.stringify(device).includes('private'), false);
-    await session.setPlaybackReceiver!(true);
+    await session.setPlaybackReceiver!(true, { audioPlayback: true, volume: false, mute: false });
+    assert.deepEqual(JSON.parse(calls.at(-1)!.body!).PlayableMediaTypes, ['Video', 'Audio']);
     assert.equal(JSON.parse(calls.at(-1)!.body!).SupportsMediaControl, true);
     await session.sendDeviceCommand!('receiver', { type: 'play', itemId: movie, versionId: version, position: 3.125, audio: 2, subtitle: -1 });
     const sent = calls.at(-1)!;

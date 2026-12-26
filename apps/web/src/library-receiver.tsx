@@ -2,8 +2,11 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { newLibraryId } from '@mediamanager/app-state/library';
-import { changeReceiverQueue, isReceiverQueueCommand, receiverHasNext, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
-import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
+import { changeReceiverQueue, ReceivedAudio, ReceiverClip, isReceiverQueueCommand, receiverHasNext, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
+import { useReceiverListening } from '@mediamanager/app-state/music-playback';
+import { LibraryMusicPlayer } from './library-music-player';
+import { useWebMusic } from './web-music';
+import './library-music.css';
 import { preparePlaybackAudio } from './browser-levels';
 import { LibraryHeading } from './library-heading';
 import { Modal } from './modal';
@@ -12,70 +15,26 @@ import type { LibraryMovie, openLibrarySource } from './library-source';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type Receiver = ReturnType<Source['openReceiver']>;
-type Control = Exclude<SourceDeviceCommand, { type: 'play' | 'enqueue' | 'next' | 'previous' | 'stop' | 'repeat' | 'shuffle' }>;
-interface Transport {
-  apply(command: Control): Promise<void>;
-  report(): void;
-}
-
-// A clip is one occurrence, not one title. Preserve the queue while the
-// playback engine recovers, but drop controls attached to a retired decoder.
-export class ReceivedVideo {
-  // Replaying the same occurrence needs a fresh decoder and session.
+export class ReceivedVideo extends ReceiverClip {
+  readonly kind = 'video';
   readonly generation = newLibraryId();
   readonly release = { current: null as null | (() => Promise<boolean>) };
   readonly movie: LibraryMovie;
-  readonly receiver: Receiver;
-  queue: ReceiverQueue;
-  private control?: Transport;
-  private commands: { command: Control; valid(): boolean }[] = [];
-  private running = Promise.resolve();
-  private failed: () => void;
-  private retired = false;
-
   constructor(movie: LibraryMovie, queue: ReceiverQueue, receiver: Receiver, failed: () => void) {
+    super(queue, receiver, failed);
     this.movie = movie;
-    this.queue = queue;
-    this.receiver = receiver;
-    this.failed = failed;
   }
-  attach(control: Transport) {
-    if (this.retired) return () => {};
-    this.control = control;
-    for (const { command, valid } of this.commands.splice(0)) {
-      void this.send(command, valid).catch(() => { if (!this.retired && valid()) this.failed(); });
-    }
-    return () => {
-      if (this.control !== control) return;
-      this.control = undefined;
-      this.receiver.output();
-    };
-  }
-  async send(command: Control, valid: () => boolean) {
-    if (!valid() || this.retired) return;
-    const transport = this.control;
-    if (!transport) {
-      if (this.commands.length >= 16) throw Error('unavailable');
-      this.commands.push({ command, valid });
-      return;
-    }
-    const run = this.running.then(async () => {
-      if (valid() && !this.retired && this.control === transport) await transport.apply(command);
-    });
-    this.running = run.catch(() => {});
-    await run;
-  }
-  change(queue: ReceiverQueue) {
-    this.queue = queue;
-    this.control?.report();
-  }
-  async stop() {
-    this.retired = true;
-    this.control = undefined;
-    this.commands.length = 0;
-    this.receiver.output();
-    await this.release.current?.();
-  }
+  protected async finish() { await this.release.current?.(); }
+}
+
+type Clip = ReceivedVideo | ReceivedAudio;
+
+function ReceivedMusic({ clip, source, playback, current, clear }: {
+  clip: ReceivedAudio; source: Source; playback?: LibraryPlaybackBackend; current(): boolean; clear(): void;
+}) {
+  const { api, profiles } = useWebMusic(source, playback);
+  const remote = useReceiverListening(api, profiles, clip, current, clear);
+  return <LibraryMusicPlayer entry={clip.entry} listening={remote} remote={remote} playback={playback} host={source.host} />;
 }
 
 function ServerMessage({ message, server }: { message: ReceiverMessage; server: string }) {
@@ -110,16 +69,16 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
   const t = useMessages();
   const [state, setState] = useState<ReceiverState>('connecting');
   const [message, showMessage] = useState<ReceiverMessage>();
-  const [clip, setClip] = useState<ReceivedVideo>();
+  const [clip, setClip] = useState<Clip>();
   const [, update] = useState(0);
   const receiver = useRef<Receiver | undefined>(undefined);
-  const playing = useRef<ReceivedVideo | undefined>(undefined);
+  const playing = useRef<Clip | undefined>(undefined);
   useBackAction('administration', close);
   useLayoutEffect(() => {
     let active = true;
-    function show(video?: ReceivedVideo) {
-      playing.current = video;
-      if (active) setClip(video);
+    function show(value?: Clip) {
+      playing.current = value;
+      if (active) setClip(value);
     }
     const failed = () => { if (active) setState('command-failed'); };
     const remote = source.openReceiver(slotId, value => { if (active) setState(value); }, async (command, valid) => {
@@ -143,15 +102,19 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
       }
       const entry = queue.entries[queue.index]!;
       const position = command.type === 'play' ? command.position : 0;
-      const detail = await source.video.details(entry.itemId, entry.versionId, slotId);
+      const media = await source.call('receiverMedia', slotId, entry.itemId, entry.versionId);
       if (!valid() || !active || playing.current !== previous) return;
-      if (detail.slotId !== slotId || detail.missing || (entry.versionId && detail.versionId !== entry.versionId)
-          || (detail.duration > 0 && position > detail.duration)) throw Error('unavailable');
+      const duration = media.kind === 'audio' ? media.track.duration : media.movie.duration;
+      if (duration > 0 && position > duration || (media.kind === 'audio' ? media.slotId !== slotId :
+          media.movie.slotId !== slotId || media.movie.missing || entry.versionId && media.movie.versionId !== entry.versionId)) {
+        throw Error('unavailable');
+      }
       if (previous) {
         try { await previous.stop(); }
         finally { if (playing.current === previous) show(); }
       }
-      if (valid() && active) show(new ReceivedVideo({ ...detail, position }, queue, remote, failed));
+      if (valid() && active) show(media.kind === 'audio' ? new ReceivedAudio(media, position, queue, remote, failed)
+        : new ReceivedVideo({ ...media.movie, position }, queue, remote, failed));
     }, showMessage);
     receiver.current = remote;
     const visibility = () => remote.enable(document.visibilityState === 'visible');
@@ -174,7 +137,7 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
   const waiting = state === 'listening' ? 'library:castInstructions' : state === 'registration-failed'
     ? 'library:receiverUnavailable' : state === 'command-failed' ? 'library:playbackFailed' : 'library:connecting';
   return <section className="server-library receiver-page" aria-label={t('library:receiveHere')}>
-    <LibraryHeading title={clip?.movie.title ?? t('library:receiveHere')} subtitle={name}
+    <LibraryHeading title={clip?.kind === 'audio' ? clip.entry.track.title : clip?.movie.title ?? t('library:receiveHere')} subtitle={name}
       action={{ label: t('library:stopReceiver'), run: close }} />
     {(!clip || state !== 'listening') && <div className="media-list receiver-status">
       <p role="status">{t(waiting)}</p>
@@ -182,7 +145,13 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
         preparePlaybackAudio(); receiver.current?.enable(true);
       }}>{t('common:retry')}</button>}
     </div>}
-    {clip && entry && <LibraryMoviePlayer key={clip.generation} source={source} movie={clip.movie} receiverVideo={clip}
+    {clip?.kind === 'audio' && <ReceivedMusic key={clip.entry.key} clip={clip} source={source} playback={playback}
+      current={() => playing.current === clip} clear={() => {
+        if (playing.current !== clip) return;
+        playing.current = undefined;
+        setClip(undefined);
+      }} />}
+    {clip?.kind === 'video' && entry && <LibraryMoviePlayer key={clip.generation} source={source} movie={clip.movie} receiverVideo={clip}
       playback={playback} disabled={false} release={clip.release} autoplay selection={entry}
       onNext={next} nextLabel={t('library:castNextItem')} onStopped={completed => {
         const clear = () => {

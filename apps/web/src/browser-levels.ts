@@ -94,12 +94,12 @@ function elementGain(element: HTMLMediaElement, signal: AbortSignal) {
   };
 }
 
-export function browserLevels({ element, engine, hasAudio, canChangeSpeed, signal, updatePosition }: {
+export function browserLevels({ element, engine, hasAudio, canChangeSpeed, signal, updatePosition, allowGain = true }: {
   element?: HTMLMediaElement; engine?: EngineLevels; hasAudio: boolean; canChangeSpeed: boolean;
-  signal: AbortSignal; updatePosition?(): void;
+  signal: AbortSignal; updatePosition?(): void; allowGain?: boolean;
 }) {
   const directVolume = hasAudio && element && !appleTouchBrowser() && independentVolume(element);
-  const setGain = hasAudio && element && !directVolume ? elementGain(element, signal) : undefined;
+  const setGain = allowGain && hasAudio && element && !directVolume ? elementGain(element, signal) : undefined;
   const variable = hasAudio && (element ? directVolume || !!setGain : engine?.getVolume() !== undefined);
   const readRate = () => engine ? engine.getPlaybackRate() : element!.playbackRate;
   // Safari can start a muted video while the independent PCM context still
