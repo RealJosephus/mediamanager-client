@@ -481,17 +481,7 @@ async function verifyRecorder(recorder, first) {
   assert.deepEqual(await recorder.listRecordingTimers(), []);
 }
 
-export async function verifyLiveSources(owner, read, directory, serverDirectory, kind = 'mediamanager', competingMapping = false,
-  recorder = owner) {
-  const playlist = 'controlled-source.m3u', guide = 'controlled-guide.xml';
-  const file = name => serverDirectory.replace(/\/$/, '') + '/' + name;
-  const initial = await read();
-  assert.deepEqual(initial.TunerHosts, []);
-  assert.deepEqual(initial.ListingProviders, []);
-  await writeFile(join(directory, playlist), '#EXTM3U\n#EXTINF:-1 tvg-id="c1" tvg-chno="1",Local channel\nhttp://127.0.0.1:1/original.ts\n');
-  const listings = recordingListings();
-  await writeFile(join(directory, guide), '<tv><channel id="c1"><display-name>Local channel</display-name></channel>' +
-    '<channel id="c2"><display-name>Alternative guide</display-name></channel>' + listings.xml + '</tv>');
+async function verifyRecordingSettings(owner, read, initial) {
   const parent = await owner.loadAdminState('LiveTv');
   assert.ok(parent.pages.some(page => page.value === 'live-sources'));
   assert.ok(validateUiSchema(parent.schema).valid);
@@ -518,6 +508,20 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
   assert.equal(reset.values.GuideDays, 'auto');
   assert.equal((await read()).GuideDays ?? null, null);
   if (initial.GuideDays != null) await owner.saveAdminState({ GuideDays: String(initial.GuideDays) }, reset.baselineSnapshot);
+}
+
+export async function verifyLiveSources(owner, read, directory, serverDirectory, kind = 'mediamanager', competingMapping = false,
+  recorder = owner) {
+  const playlist = 'controlled-source.m3u', guide = 'controlled-guide.xml';
+  const file = name => serverDirectory.replace(/\/$/, '') + '/' + name;
+  const initial = await read();
+  assert.deepEqual(initial.TunerHosts, []);
+  assert.deepEqual(initial.ListingProviders, []);
+  await writeFile(join(directory, playlist), '#EXTM3U\n#EXTINF:-1 tvg-id="c1" tvg-chno="1",Local channel\nhttp://127.0.0.1:1/original.ts\n');
+  const listings = recordingListings();
+  await writeFile(join(directory, guide), '<tv><channel id="c1"><display-name>Local channel</display-name></channel>' +
+    '<channel id="c2"><display-name>Alternative guide</display-name></channel>' + listings.xml + '</tv>');
+  await verifyRecordingSettings(owner, read, initial);
   async function act(key, action, changes = {}) {
     const state = await owner.loadAdminState('live-sources');
     assert.ok(validateUiSchema(state.schema).valid);
