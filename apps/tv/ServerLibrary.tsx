@@ -1264,11 +1264,13 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             {!discoveryIds.has(slot.pluginId) && editingAlias !== slot.slotId && <Action label={t('library:editAlias')} disabled={busy}
               press={() => { setEditingAlias(slot.slotId); setAlias(sourceAlias(slot).value); }} />}
             {!slot.isApiKeyAdmin && <Action label={t('library:activeSource')} checked={scope === slot.slotId}
+              accessibilityLabel={t('library:activeSource') + ' · ' + accounts[index]!.label}
               press={() => changeScope(slot.slotId)} />}
             {slot.enabled && slot.capabilities.includes('devicePlayback') && !overview?.unavailable.includes(slot.slotId) &&
               <Action label={localText('library:receive')} icon="tv" disabled={busy || !!group}
                 press={() => { setError(''); showReceiver('connecting'); listen(slot); }} />}
             {slot.playable && <Action label={t('home:preferred')} checked={overview?.preferredSlotId === slot.slotId}
+              accessibilityLabel={t('home:preferred') + ' · ' + accounts[index]!.label}
               disabled={overview?.unavailable.includes(slot.slotId)}
               press={() => void run(async () => { await hub.writePreference('preferred_slot', slot.slotId); return refreshSlots(hub); }, applySlots)} />}
             {slot.capabilities.includes('profileLock') && (!overview?.unavailable.includes(slot.slotId) || profile.isLocked(slot.slotId)) &&

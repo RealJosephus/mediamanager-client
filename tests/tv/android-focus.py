@@ -1153,7 +1153,14 @@ def test_home_sections():
         else:
             wait_input(label, credential)
         remote("ENTER")
+    # Adding a server preserves the preferred account's merged layout.
+    # Open only the new account before editing its private sections.
+    wait_button("Network television", timeout=30)
+    wait_button("Cliff walk", present=False)
+    select_button("Sources")
+    select_button(r"Active source · .* · reader", scroll=True)
     wait_button("Cliff walk", timeout=30)
+    wait_button("Network television", present=False)
     select_button("Customize home")
     select_button("Edit section · Hiking")
     select_button("Tags · Quiet", scroll=True)
