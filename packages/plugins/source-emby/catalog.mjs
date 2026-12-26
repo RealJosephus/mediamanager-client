@@ -969,7 +969,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
               && containers.some(value => value === 'mkv' || value === 'matroska') && !source.IsInfiniteStream
               && !metadata.protectedContent && audioIndices.length > 1 && audioIndex !== undefined
               ? await proxy?.prepare({ itemId, mediaSourceId: source.Id, playSessionId: playback.id, audioStreamIndex: audioIndex,
-                directPlayProfile: matchedDecoder }) : undefined),
+                audioStreamIndices: audioIndices, directPlayProfile: matchedDecoder }) : undefined),
             contentType: playlist ? (supported.includes(hlsMime) ? hlsMime : undefined)
               : matchedFormat?.codec === 'h264' ? 'video/mp4' : matchedFormat?.mime,
             extension: playlist ? 'm3u8' : matchedDecoder?.extension,

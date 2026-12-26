@@ -40,7 +40,9 @@ test('only the consenting slot mints a direct MKV ticket and renewal ends with t
           assert.equal(init?.credentials, 'omit');
           assert.equal(new Headers(init?.headers).get('X-Emby-Token'), 'session');
           assert.equal(JSON.parse(String(init?.body)).mediaSourceId, id);
-          return Response.json({ endpoint: resolvedBase + 'stream?ticket=opaque.signature', expiresAtMs: Date.now() + (mints === 1 ? 3000 : 299000) });
+          assert.deepEqual(JSON.parse(String(init?.body)).audioStreamIndices, [1, 2]);
+          return Response.json({ endpoint: resolvedBase + 'stream?ticket=opaque.signature', audioStreamIndices: [1, 2],
+            expiresAtMs: Date.now() + (mints === 1 ? 3000 : 299000) });
         }
         return new Response(null, { status: 204 });
       } });

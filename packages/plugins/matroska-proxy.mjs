@@ -72,7 +72,7 @@ async function ticketBody(response, signal) {
  * token: () => string, transport: typeof fetch}} slot
  */
 export function profileMatroskaProxy({ source, userId, deviceId, storage, token, transport }) {
-  /** @typedef {{itemId: string, mediaSourceId: string, playSessionId: string, audioStreamIndex: number,
+  /** @typedef {{itemId: string, mediaSourceId: string, playSessionId: string, audioStreamIndex: number, audioStreamIndices: readonly number[],
    * directPlayProfile: {Container: string, VideoCodec: string, AudioCodec: string}}} Selection */
   /** @typedef {import('../plugin-sdk/src/index.ts').SourceMatroskaWindows} Descriptor */
   /** @typedef {{selection: Selection, stream: string, lifetime: AbortController, initialEndpoint?: string, lease?: Descriptor, pending?: Promise<Descriptor | undefined>}} Active */
@@ -111,7 +111,10 @@ export function profileMatroskaProxy({ source, userId, deviceId, storage, token,
     });
     const payload = await ticketBody(response, signal);
     if (!payload || signal.aborted || current !== active) return;
-    const { endpoint, expiresAtMs } = payload;
+    const { endpoint, expiresAtMs, audioStreamIndices } = payload;
+    const expected = current.selection.audioStreamIndices;
+    if (!Array.isArray(audioStreamIndices) || audioStreamIndices.length !== expected.length
+      || expected.some((index, i) => index !== audioStreamIndices[i])) return;
     const url = new URL(endpoint);
     const ticket = url.searchParams.get('ticket');
     url.search = '';
@@ -163,6 +166,11 @@ export function profileMatroskaProxy({ source, userId, deviceId, storage, token,
      * @returns {Promise<Pick<import('../plugin-sdk/src/index.ts').SourcePreparedStream, 'matroskaWindows' | 'streamStripStats'> | undefined>} */
     async prepare(selection) {
       stop();
+      const indices = selection.audioStreamIndices;
+      if (!Array.isArray(indices) || indices.length < 2 || !indices.includes(selection.audioStreamIndex) ||
+        indices.some((value, i) => !Number.isSafeInteger(value) || value < 0 || (i > 0 && value <= indices[i - 1]))) return;
+      // Renewal must use the exact stream order that opened this decoder.
+      selection = { ...selection, audioStreamIndices: [...indices], directPlayProfile: { ...selection.directPlayProfile } };
       const selectionLifetime = new AbortController();
       lifetime = selectionLifetime;
       try {

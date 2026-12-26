@@ -5,12 +5,40 @@ import { profileMatroskaProxy } from '../../packages/plugins/matroska-proxy.mjs'
 
 const source = 'https://library.example/media', base = 'https://edge.example/live/';
 const endpoint = base + 'stream?ticket=opaque.signature';
-const selection = { itemId: 'item', mediaSourceId: 'source', playSessionId: 'session', audioStreamIndex: 2,
+const selection = { itemId: 'item', mediaSourceId: 'source', playSessionId: 'session', audioStreamIndex: 2, audioStreamIndices: [1, 2],
   directPlayProfile: { Container: 'mkv', VideoCodec: 'h264', AudioCodec: 'flac' } };
-const ticket = () => Response.json({ endpoint, expiresAtMs: Date.now() + 3000 });
+const ticket = () => Response.json({ endpoint, audioStreamIndices: [1, 2], expiresAtMs: Date.now() + 3000 });
 const store = () => createScopedStorage(createMemoryBackend(), 'source', 'slot');
 const create = (transport: typeof fetch, storage: ScopedStorage = store()) =>
   profileMatroskaProxy({ source, userId: 'viewer', deviceId: 'device', storage, token: () => 'secret', transport });
+
+test('a ticket is usable only for the original embedded stream order, including on renewal', async () => {
+  const sent: number[][] = [];
+  let verified: number[] | undefined;
+  const proxy = create(async (_input, options) => {
+    sent.push(JSON.parse(String(options?.body)).audioStreamIndices);
+    return Response.json({ endpoint, audioStreamIndices: verified, expiresAtMs: Date.now() + 3000 });
+  });
+  await proxy.proxyBase(base);
+  for (const invalid of [[2], [1, 2, 2], [2, 1], [1, 3], [-1, 2], [1.5, 2]]) {
+    assert.equal(await proxy.prepare({ ...selection, audioStreamIndices: invalid }), undefined);
+  }
+  assert.equal(sent.length, 0);
+  for (const mismatch of [undefined, [2, 1], [2, 7], [1, 2, 3]]) {
+    verified = mismatch;
+    const result = await proxy.prepare(selection);
+    assert.equal(result?.matroskaWindows, undefined);
+    assert.equal(result?.streamStripStats?.deliveryMode, 'server');
+  }
+  verified = [2, 7];
+  const indices = [2, 7];
+  const prepared = proxy.prepare({ ...selection, audioStreamIndices: indices });
+  indices[0] = 4;
+  assert.equal((await prepared)?.matroskaWindows?.endpoint, endpoint);
+  verified = [1, 2];
+  assert.equal(await proxy.renew(selection.playSessionId, endpoint), undefined);
+  assert.deepEqual(sent.slice(-2), [[2, 7], [2, 7]]);
+});
 
 test('issuer timeout includes delayed headers and releases any late response without waiting for disposal', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -61,7 +89,7 @@ test('a timed-out renewal cannot overwrite the next successful lease', async t =
   const proxy = create(async () => {
     if (++calls === 1) return ticket();
     if (calls === 2) { entered.resolve(); return late.promise; }
-    return Response.json({ endpoint: next, expiresAtMs: Date.now() + 200000 });
+    return Response.json({ endpoint: next, audioStreamIndices: [1, 2], expiresAtMs: Date.now() + 200000 });
   });
   await proxy.proxyBase(base);
   assert.equal((await proxy.prepare(selection))?.matroskaWindows?.endpoint, endpoint);
