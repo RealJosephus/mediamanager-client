@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { musicProfiles } from '../../packages/app-state/src/music-profiles.ts';
@@ -63,7 +63,8 @@ export async function verifyAudioReceiver(t, { root, kind, version, plugin, user
     assert.equal(command.versionId, edition.mediaSourceId);
     assert.deepEqual(command.queue, order);
     assert.equal(command.position, 2.5);
-    const { queue } = changeReceiverQueue(command, undefined, randomUUID);
+    const { queue } = changeReceiverQueue(command);
+    assert.equal(new Set(queue.entries.map(entry => entry.queueId)).size, order.itemIds.length);
     const entry = queue.entries[queue.index];
     const media = await receiver.receiverMedia(entry.itemId, entry.versionId);
     assert.equal(media.kind, 'audio');

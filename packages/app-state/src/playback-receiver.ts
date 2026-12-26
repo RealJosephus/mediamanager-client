@@ -1,5 +1,6 @@
 import type { SourceDeviceCommand, SourcePlaybackOutput, SourcePlaybackQueue, SourceQueueEditCommand, SourceReceiverCommand, SourceReceiverControls, SourceReceiverMessage } from '@mediamanager/plugin-sdk';
-import { newLibraryId, type createLibraryHub, type LibraryReceiverMedia } from './library.ts';
+import type { createLibraryHub, LibraryReceiverMedia } from './library.ts';
+import { newLibraryId } from './library-id.ts';
 import type { QueuedTrack } from './music-queue.ts';
 import { openSharedSockets, type LibraryRealtimeNotice } from './realtime-sockets.ts';
 

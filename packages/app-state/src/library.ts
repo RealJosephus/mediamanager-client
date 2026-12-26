@@ -1,4 +1,5 @@
 import { bookPreferences, checkBookProgress, type BookState, type ReadingDirection } from './reading.ts';
+import { newLibraryId } from './library-id.ts';
 import { checkedActionDraftKeys, copyAdminData } from './admin-draft.ts';
 import { connectionAddress } from '@mediamanager/host-core/source-runtime';
 import { sameDecoderFiles, validDecoderTracks } from '@mediamanager/host-core/decoder-tracks';
@@ -226,9 +227,7 @@ interface PlaybackBinding {
   stopping?: Promise<void>;
 }
 
-export function newLibraryId(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
-}
+export { newLibraryId };
 
 export function createLibraryHub(
   plugins: readonly SourcePlugin[],

@@ -17,6 +17,8 @@ on:
       - 'tests/integration/remote-audio.mjs'
       - 'tests/integration/cluster-coverage.mjs'
       - 'packages/app-state/src/playback-receiver.ts'
+      - 'packages/app-state/src/library-id.ts'
+      - 'packages/app-state/src/realtime-sockets.ts'
       - 'packages/plugins/device-queue.mjs'
       - 'packages/plugins/device-playback.mjs'
       - 'tests/integration/home-layout.mjs'

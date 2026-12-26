@@ -11,6 +11,7 @@ on:
       - 'tests/integration/remote-audio.mjs'
       - 'tests/integration/cluster-coverage.mjs'
       - 'packages/app-state/src/playback-receiver.ts'
+      - 'packages/app-state/src/library-id.ts'
       - 'tests/integration/home-layout.mjs'
       - 'tests/integration/wide-track-numbers.mjs'
       - 'tests/integration/storage-connections.mjs'
