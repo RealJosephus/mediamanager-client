@@ -47,6 +47,7 @@ function filterLinks(root, form, premiere) {
     for (const button of rows(field.ExtensionButtons ?? [], 128)) {
       if (button.Id !== key + 'Options' || button.EditorType !== 'ButtonItem' || button.IsReadOnly === true ||
           button.IsVisible === false || button.IsEnabled === false || button.FeatureRequiresPremiere === true && !premiere) continue;
+      /** @type {unknown} */
       const data = form.object[button.Id];
       if (!record(data) || data.Data1 !== 'FilterOptionsCommand' || data.CommandId !== data.Data1 ||
           data.Data2 !== key || data.IsEnabled !== true || data.IsVisible !== true) continue;
