@@ -62,9 +62,13 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
       const deadline = Date.now() + 5000;
       do {
         state = await load();
-        const row = state.schema.sections.find(section => section.id.startsWith('client:') && section.title.includes(device));
-        index = row?.id.split(':')[1];
-        if (index && state.schema.sections.some(section => section.fields.some(field => field.id === action + ':' + index))) break;
+        // Section identities persist across reordering. Commands belong to
+        // the freshly authorized row and must come from its actual controls.
+        const controls = state.schema.sections.filter(section => section.title.includes(device))
+          .flatMap(section => section.fields).filter(field => field.kind === 'danger-action' && field.id.startsWith(action + ':'));
+        assert.ok(controls.length <= 1);
+        index = controls[0]?.id.split(':')[1];
+        if (index) break;
         if (Date.now() >= deadline) {
           t.diagnostic(JSON.stringify(state.schema.sections.filter(section => section.title.includes(device))
             .flatMap(section => section.fields.map(field => field.id))));
@@ -109,10 +113,12 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
       const state = await load();
       const row = state.schema.sections.find(section => section.id.startsWith('client:') && section.title.includes(device));
       assert.ok(row);
+      const stop = row.fields.find(field => field.id.startsWith('stop:'));
+      assert.ok(stop);
       const offset = commands.length;
       playback.PlaylistItemId = randomUUID();
       await report('progress');
-      await assert.rejects(perform(state, 'stop:' + row.id.split(':')[1], {}), /configuration-changed/);
+      await assert.rejects(perform(state, stop.id, {}), /configuration-changed/);
       assert.equal(commands.length, offset);
       assert.equal(Number((await send('seek', ['position', 1])).Data.SeekPositionTicks), 10000000);
     }

@@ -119,8 +119,8 @@ export function openLibrarySource(host?: LibraryHost) {
   const changes = typeof BroadcastChannel === 'function' ? new BroadcastChannel('mediamanager.library.slots') : undefined;
   const realtime = openLibraryRealtime(notice => {
     if (notice.type === 'admin-update' || notice.type === 'connected') {
-      for (const page of livePages) if (page.slotId === notice.slotId &&
-          (notice.type === 'connected' || page.topic === notice.topic)) page.update();
+      const topic = notice.type === 'admin-update' ? notice.topic : undefined;
+      for (const page of livePages) if (page.slotId === notice.slotId && (!topic || page.topic === topic)) page.update();
       if (notice.type === 'admin-update') return;
     }
     for (const room of rooms) room.notice(notice);
