@@ -252,6 +252,8 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('Back').click();
     await nowPlaying.waitFor();
     await page.setViewportSize({ width: 568, height: 260 });
+    await favoritesOnly.waitFor();
+    assert.equal(await favoritesOnly.getAttribute('aria-checked'), 'false');
     const aboveNavigation = button => button.evaluate(node => {
       const box = node.getBoundingClientRect();
       return box.height >= 44 && box.top >= document.querySelector('.catalog-shell').getBoundingClientRect().bottom &&
@@ -273,6 +275,9 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     const calendar = page.locator('.live-day').getByRole('button', { name: /Guide date/ });
     await calendar.waitFor();
     assert.ok(await aboveNavigation(broadcast));
+    const channelLogo = page.locator('.live-grid .live-channel img').first();
+    const imageHeight = (await channelLogo.boundingBox()).height;
+    assert.ok(imageHeight > 0 && imageHeight <= (await broadcast.boundingBox()).height);
     await broadcast.focus();
     await page.keyboard.press('ArrowDown');
     await morning.and(page.locator(':focus')).waitFor();

@@ -133,6 +133,12 @@
   .live-grid { row-gap: 0; }
   .live-now { bottom: -2px; }
   .live-channel { align-items: start; padding-block-start: 2px; margin-block-end: 4px; }
+  .live-channel > span:has(.live-logo) {
+    display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) min(42%, 40px);
+  }
+  .live-channel .live-logo { grid-area: 1 / 2 / span 2; height: 36px; }
+  .live-channel .live-logo:only-child { grid-column: 1 / -1; }
+  .live-channel :is(small, bdi) { grid-column: 1; }
   .live-channel bdi { -webkit-line-clamp: 1; }
   .live-channel small { margin-bottom: 0; }
   .live-cell-text { gap: 0; }

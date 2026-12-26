@@ -121,6 +121,10 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
           {!detail && <>
             {!channel && slots.length > 1 && <ChoiceMenu hideLabel label={t('library:activeSource')}
               value={slot.slotId} choices={accountChoices(slots, locale)} onChange={choose} />}
+            {!channel && guide.toggleFavorites && !guide.isSuggestions && !guide.isRecordings && !guide.timersOpen &&
+              <IconButton icon={guide.favorites ? 'heart-filled' : 'heart'} role="switch" aria-checked={guide.favorites}
+                label={t('library:favoriteChannelsOnly')} caption={t('library:favoriteChannelsOnly')}
+                aria-disabled={guide.saving} onClick={guide.toggleFavorites} />}
             {channel && guide.toggleChannelFavorite && <IconButton icon={channel.favorite ? 'heart-filled' : 'heart'}
               aria-pressed={channel.favorite} label={t(channel.favorite ? 'library:unfavorite' : 'library:favorite')}
               aria-disabled={guide.saving} onClick={() => void guide.toggleChannelFavorite?.()} />}
@@ -217,9 +221,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
           </button></li>)}
         </ul>)}
       </> : <>
-        {(channel || guide.channels.length > 0 || guide.toggleFavorites) && <div className="live-day">
-          {!channel && guide.toggleFavorites && <SettingSwitch label={t('library:favoriteChannelsOnly')}
-            checked={guide.favorites} onChange={guide.toggleFavorites} />}
+        {(channel || guide.channels.length > 0) && <div className="live-day">
           {channel && guide.calendar && <h2>{t('library:channelSchedule')}</h2>}
           {(channel || guide.section === 'grid') && guide.calendar
             ? <ChoiceMenu hideLabel label={t('library:guideDate')} value={guide.calendar.value} choices={guide.calendar.choices}
