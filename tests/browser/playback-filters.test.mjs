@@ -7,8 +7,57 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
-import { build } from 'vite';
+import { build, createServer } from 'vite';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
+
+test('a paused browser frame grants crop changes only to the current detector and only once', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'mm-filter-activation-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const movie = join(dir, 'bars.webm');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i',
+    'color=red:s=256x124:r=12:d=3,pad=256:192:0:34:black', '-c:v', 'libvpx', '-threads', '1', movie]);
+  const server = await createServer({ root: resolve('apps/web'), logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });
+  await server.listen();
+  t.after(() => server.close());
+  const browser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route('**/filter-test', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><main><video muted></video></main>' }));
+  await page.route('**/bars.webm', route => route.fulfill({ contentType: 'video/webm', path: movie }));
+  await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/filter-test');
+  const result = await page.evaluate(async () => {
+    const { browserPlaybackFilters } = await import('/src/playback-filter-target.ts');
+    const video = document.querySelector('video');
+    await new Promise((resolve, reject) => {
+      video.onloadeddata = resolve;
+      video.onerror = () => reject(new Error('Failed to decode the crop fixture'));
+      video.src = '/bars.webm';
+    });
+    const scope = new AbortController();
+    const target = browserPlaybackFilters({ video, lifetime: scope.signal });
+    const activate = async () => {
+      await target.execute({ type: 'set', operation: { kind: 'crop', intervalMs: 450, confirmations: 3 } });
+      const { width, height, pts, epoch } = await target.execute({ type: 'sample' });
+      return { type: 'insets', width, height, pts, epoch, left: 0, right: 0, top: 34, bottom: 34 };
+    };
+    const style = () => video.parentElement.style.getPropertyValue('--mm-filter-view-box');
+    const old = await activate();
+    await target.execute({ type: 'clear', kind: 'crop' });
+    const current = await activate();
+    const expired = await target.execute(old);
+    const changed = await target.execute({ ...current, pts: current.pts + 0.1 });
+    const before = style();
+    const applied = await target.execute(current);
+    const replay = await target.execute({ ...current, top: 0, bottom: 0 });
+    const active = style();
+    scope.abort();
+    return { paused: video.paused, sameFrame: old.pts === current.pts, expired, changed, before, applied, replay, active, final: style() };
+  });
+  const { active, ...observations } = result;
+  assert.match(active, /^inset\(/);
+  assert.deepEqual(observations, { paused: true, sameFrame: true, expired: false, changed: false,
+    before: '', applied: null, replay: false, final: '' });
+});
 
 test('packaged player measures hard bars and filters captured PCM independently, then restores native output', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'mm-playback-filters-'));

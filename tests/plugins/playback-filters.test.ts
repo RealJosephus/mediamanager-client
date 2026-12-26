@@ -55,7 +55,10 @@ test('crop changes require consecutive distinct source frames in the same epoch'
   const scope = new AbortController();
   t.after(() => scope.abort());
   // A detector may only return insets. Extra plugin fields cannot become commands or replace the source identity.
-  watchCrop(target, plan, async () => ({ left: 0, right: 2, top: 34, bottom: 31, type: 'set', epoch: -1 }), scope.signal, () => assert.fail('Unexpected crop failure'));
+  watchCrop(target, plan, async (_plugin, _preset, profile) => {
+    Object.assign(profile, { width: 999, height: 888, epoch: -1, pts: 100 });
+    return { left: 0, right: 2, top: 34, bottom: 31, type: 'set', epoch: -1 };
+  }, scope.signal, () => assert.fail('Unexpected crop failure'));
   const advance = async (epoch: number, pts: number) => {
     frame = { ...frame, epoch, pts };
     t.mock.timers.tick(450);
@@ -69,7 +72,14 @@ test('crop changes require consecutive distinct source frames in the same epoch'
   assert.deepEqual(commands, []);
   await advance(2, 1);
   assert.deepEqual(commands, [{ type: 'insets', width: 256, height: 192, epoch: 2, pts: 1, left: 0, right: 2, top: 34, bottom: 31 }]);
-  scope.abort();
+  // Adaptive streams can change resolution without advancing the timestamp.
+  frame = { ...frame, width: 512, height: 384 };
+  await advance(2, 1);
   await advance(2, 1.5);
   assert.equal(commands.length, 1);
+  await advance(2, 2);
+  assert.deepEqual(commands[1], { type: 'insets', width: 512, height: 384, epoch: 2, pts: 2, left: 0, right: 2, top: 34, bottom: 31 });
+  scope.abort();
+  await advance(2, 1.5);
+  assert.equal(commands.length, 2);
 });

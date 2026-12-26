@@ -27,6 +27,7 @@ export function browserPlaybackFilters({ video, elementAudio, pcm, lifetime }: B
   let audio: Awaited<ReturnType<typeof connectFilterAudio>> | undefined, settings: AudioSettings = {};
   let audioSource: PcmOutput | undefined, audioTimer: ReturnType<typeof setInterval> | undefined;
   let sample: ReturnType<typeof sampleVideoEdges> | undefined;
+  let measured: { width: number; height: number; pts: number } | undefined;
   let cropParent: HTMLElement | null = null, epoch = 0;
   let graphLifetime: AbortController | undefined;
   let pip = false;
@@ -48,6 +49,11 @@ export function browserPlaybackFilters({ video, elementAudio, pcm, lifetime }: B
     cropParent?.style.removeProperty('--mm-filter-view-box');
     cropParent = null;
   }
+  function invalidateCrop() {
+    epoch++;
+    measured = undefined;
+    restoreCrop();
+  }
   function closeAudio() {
     graphLifetime?.abort();
     graphLifetime = undefined;
@@ -57,7 +63,7 @@ export function browserPlaybackFilters({ video, elementAudio, pcm, lifetime }: B
     settings = {};
   }
   function reset() {
-    epoch++; sample = undefined; restoreCrop(); closeAudio();
+    invalidateCrop(); sample = undefined; closeAudio();
     for (const notify of listeners) notify();
   }
   let events = new AbortController();
@@ -69,7 +75,7 @@ export function browserPlaybackFilters({ video, elementAudio, pcm, lifetime }: B
       pip = (media as HTMLVideoElement & { webkitPresentationMode?: string }).webkitPresentationMode !== 'inline';
       reset();
     }, options);
-    for (const event of ['seeking', 'resize', 'emptied']) video?.addEventListener(event, () => { epoch++; restoreCrop(); }, options);
+    for (const event of ['seeking', 'resize', 'emptied']) video?.addEventListener(event, invalidateCrop, options);
   }
   observe();
   lifetime.addEventListener('abort', () => { events.abort(); reset(); }, { once: true });
@@ -78,7 +84,7 @@ export function browserPlaybackFilters({ video, elementAudio, pcm, lifetime }: B
       if (lifetime.aborted || video === element) return;
       events.abort();
       events = new AbortController();
-      epoch++; restoreCrop();
+      invalidateCrop();
       video = media = element;
       pip = false;
       sample = sample && sampleVideoEdges(video);
@@ -89,7 +95,7 @@ export function browserPlaybackFilters({ video, elementAudio, pcm, lifetime }: B
     subscribe(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },
     async execute(cmd) {
       if (cmd.type === 'clear') {
-        if (cmd.kind === 'crop') { sample = undefined; restoreCrop(); }
+        if (cmd.kind === 'crop') { sample = undefined; invalidateCrop(); }
         if (cmd.kind === 'compressor' || cmd.kind === 'equalizer') {
           const next = { ...settings }; delete next[cmd.kind];
           if (next.compressor || next.equalizer) { audio?.update(next); settings = next; }
@@ -100,12 +106,16 @@ export function browserPlaybackFilters({ video, elementAudio, pcm, lifetime }: B
       if (!safe()) { reset(); throw new Error('Playback filters are unavailable on this output'); }
       if (cmd.type === 'sample') {
         if (!sample || !video || !readable(video)) throw new Error('Source edge sampling is unavailable');
-        return sample(epoch);
+        const frame = sample(epoch);
+        if (frame) measured = { width: frame.width, height: frame.height, pts: frame.pts };
+        return frame;
       }
       if (cmd.type === 'insets') {
         if (!video || !sample || !readable(video)) throw new Error('The crop detector is unavailable');
         const { left, top, right, bottom } = checkedInsets(cmd, cmd.width, cmd.height);
-        if (epoch !== cmd.epoch || video.videoWidth !== cmd.width || video.videoHeight !== cmd.height || Math.abs(video.currentTime - cmd.pts) > 1) return false;
+        if (!measured || epoch !== cmd.epoch || measured.pts !== cmd.pts || measured.width !== cmd.width || measured.height !== cmd.height
+          || video.seeking || video.videoWidth !== cmd.width || video.videoHeight !== cmd.height || Math.abs(video.currentTime - cmd.pts) > 1) return false;
+        measured = undefined;
         if (!left && !top && !right && !bottom) restoreCrop();
         else {
           cropParent = video.parentElement;
@@ -120,6 +130,7 @@ export function browserPlaybackFilters({ video, elementAudio, pcm, lifetime }: B
         if (!video) throw new Error('Missing source video');
         const read = sampleVideoEdges(video);
         read(epoch);
+        invalidateCrop();
         sample = read;
       } else if (op.kind === 'equalizer' || op.kind === 'compressor') {
         const next = { ...settings, [op.kind]: op };

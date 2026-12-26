@@ -65,26 +65,31 @@ export function watchCrop(target: FilterTarget, plan: FilterPlan, detect: Filter
   const op = plan.operation;
   if (op.kind !== 'crop') throw new Error('Expected a crop detector');
   const { intervalMs, confirmations: required } = op;
-  let last: VideoEdgeProfile | undefined, candidate = '', confirmations = 0, applied = '';
+  let last: Pick<VideoEdgeProfile, 'width' | 'height' | 'epoch' | 'pts'> | undefined;
+  let candidate = '', confirmations = 0, applied = '';
   let timer: ReturnType<typeof setTimeout>;
   const clearTimer = () => clearTimeout(timer);
   signal.addEventListener('abort', clearTimer, { once: true });
   async function sample() {
     const frame = await target.execute({ type: 'sample' });
     if (signal.aborted) return;
-    if (frame && typeof frame === 'object' && (frame.pts !== last?.pts || frame.epoch !== last?.epoch)) {
-      const discontinuity = last && (frame.epoch !== last.epoch || frame.width !== last.width || frame.height !== last.height
-        || frame.pts < last.pts || frame.pts - last.pts > Math.max(2, intervalMs / 250));
+    if (frame && typeof frame === 'object' && (frame.pts !== last?.pts || frame.epoch !== last?.epoch
+      || frame.width !== last?.width || frame.height !== last?.height)) {
+      // The plugin receives a mutable profile. Keep the identity of the
+      // measured frame separate from any provider-owned state.
+      const { width, height, pts, epoch } = frame;
+      const discontinuity = last && (epoch !== last.epoch || width !== last.width || height !== last.height
+        || pts < last.pts || pts - last.pts > Math.max(2, intervalMs / 250));
       if (discontinuity) { confirmations = 0; candidate = applied = ''; }
-      last = frame;
+      last = { width, height, pts, epoch };
       const detected = await detect(plan.pluginId, plan.id, frame);
       if (signal.aborted) return;
-      const insets = detected && checkedInsets(detected, frame.width, frame.height);
-      const key = insets ? [frame.width, frame.height, insets.left, insets.top, insets.right, insets.bottom].join('/') : '';
+      const insets = detected && checkedInsets(detected, width, height);
+      const key = insets ? [width, height, insets.left, insets.top, insets.right, insets.bottom].join('/') : '';
       confirmations = key && key === candidate ? confirmations + 1 : 1;
       candidate = key;
       if (insets && key !== applied && confirmations >= required) {
-        const accepted = await target.execute({ type: 'insets', width: frame.width, height: frame.height, pts: frame.pts, epoch: frame.epoch, ...insets });
+        const accepted = await target.execute({ type: 'insets', width, height, pts, epoch, ...insets });
         if (accepted !== false) applied = key;
       }
     }
