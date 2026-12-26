@@ -418,7 +418,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
       body: JSON.stringify({
         ItemId: session.itemId, MediaSourceId: session.sourceId, PlaySessionId: session.id,
         PositionTicks: playbackTicks(session.position), IsPaused: session.paused, PlayMethod: session.playMethod,
-        CanSeek: !session.isLive, LiveStreamId: session.liveStreamId, ...playbackOutput(session.output, false),
+        CanSeek: !session.isLive, LiveStreamId: session.liveStreamId, ...playbackOutput(session.output, 'Shuffle'),
         AudioStreamIndex: session.tracks?.audio, SubtitleStreamIndex: session.tracks?.subtitle,
       }),
     });
@@ -761,7 +761,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     realtime,
     profileLock,
     devicePlayback: login.User.Policy?.EnableMediaPlayback === false ? undefined :
-      devicePlayback(request, serverId, userId, deviceId, false),
+      devicePlayback(request, serverId, userId, deviceId, 'Shuffle'),
     serverId,
     userId,
     bookReader,

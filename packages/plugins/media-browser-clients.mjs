@@ -32,10 +32,10 @@ function sessionIdentity(row) { return { ...playbackIdentity(row), paused: row.P
 /**
  * @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{ currentUser?: string, deviceId?: string, postDeletes?: boolean, shuffleQueue?: boolean,
+ * @param {{ currentUser?: string, deviceId?: string, postDeletes?: boolean, orderField?: import('./device-playback.mjs').OrderField,
  *   deviceNames?: 'inline' | 'options', deviceReview?: DeviceReview, access?: { reportedIds?: boolean } }} options
  */
-export function connectedClients(tr, request, { currentUser, deviceId, postDeletes = false, shuffleQueue = true, deviceNames = 'inline', deviceReview, access }) {
+export function connectedClients(tr, request, { currentUser, deviceId, postDeletes = false, orderField = 'PlaybackOrder', deviceNames = 'inline', deviceReview, access }) {
   /** @type {Map<string, string>} */
   let identities = new Map();
   /** @type {Map<string, string>} */
@@ -149,7 +149,7 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
       duration: duration && duration > 0 ? duration : undefined,
       ...soundControls(row),
       selection: row.NowPlayingItem?.Id ? trackControls(row) : undefined,
-      order: state && row.NowPlayingItem?.Id ? queueState(row, shuffleQueue) : undefined,
+      order: state && row.NowPlayingItem?.Id ? queueState(row, orderField) : undefined,
       notify: Array.isArray(row.SupportedCommands) && row.SupportedCommands.includes('DisplayMessage'),
     };
   }
@@ -358,11 +358,11 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
         await request(playstatePath(row.Id, command), { method: 'POST' });
       } else {
         let payload;
-        if (command === 'shuffle') payload = modePayload(order, { type: 'shuffle', enabled: !order.shuffled });
+        if (command === 'shuffle') payload = modePayload(order, { type: 'shuffle', enabled: !order.shuffled }, orderField);
         else {
           const mode = inputs[field];
           if (mode !== 'none' && mode !== 'one' && mode !== 'all') throw Error('invalid-setting');
-          payload = modePayload(order, { type: 'repeat', mode });
+          payload = modePayload(order, { type: 'repeat', mode }, orderField);
         }
         await request('Sessions/' + encodeURIComponent(row.Id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
       }

@@ -111,11 +111,18 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     assert.equal(calls.length, 4);
     await session.setPlaybackReceiver!(true, { volume: false, mute: false, queueModes: true });
     assert.deepEqual(JSON.parse(calls.at(-1)!.body!).SupportedCommands,
-      name === 'Emby' ? ['SetRepeatMode'] : ['SetRepeatMode', 'SetShuffleQueue']);
+      ['SetRepeatMode', name === 'Emby' ? 'SetShuffle' : 'SetShuffleQueue']);
     const shuffle = await session.decodeDeviceCommand!({ MessageType: 'GeneralCommand', Data: {
       ControllingUserId: user, Name: 'SetShuffleQueue', Arguments: { ShuffleMode: 'Sorted' },
     } });
     assert.deepEqual(shuffle, name === 'Emby' ? undefined : { type: 'shuffle', enabled: false });
+    for (const value of [true, false, 'True', 'false', 1, 'Shuffle', null]) {
+      const received = await session.decodeDeviceCommand!({ MessageType: 'GeneralCommand', Data: {
+        ControllingUserId: user, Name: 'SetShuffle', Arguments: { Shuffle: value },
+      } });
+      assert.deepEqual(received, name === 'Emby' && typeof value !== 'number' && value !== 'Shuffle' && value !== null
+        ? { type: 'shuffle', enabled: value === true || value === 'True' } : undefined);
+    }
     await session.setPlaybackReceiver!(true, { volume: true, mute: true });
     assert.deepEqual(JSON.parse(calls.at(-1)!.body!).SupportedCommands,
       ['SetVolume', 'VolumeUp', 'VolumeDown', 'Mute', 'Unmute', 'ToggleMute']);
@@ -220,12 +227,47 @@ test('device messages reject foreign identities, raw locations, invalid stream i
   for (const invalid of [-1, NaN, 1e30, '1.0', undefined, {}]) assert.equal(control(invalid), undefined);
 });
 
+test('Emby queue reports and commands use the advertised boolean shuffle field and preserve the selected occurrence', async () => {
+  const entries = ['first', 'second'].map(queueId => ({ itemId: movie, queueId }));
+  const report = playbackOutput({ queue: { index: 1, entries, shuffled: true } }, 'Shuffle');
+  assert.equal('PlaybackOrder' in report, false);
+  assert.ok('Shuffle' in report);
+  assert.deepEqual([report.Shuffle, report.PlaylistIndex, report.PlaylistLength, report.PlaylistItemId], [true, 1, 2, 'second']);
+  const row = { ...target, ...report, PlayState: { ...target.PlayState, Shuffle: true }, SupportedCommands: ['SetShuffle'] };
+  const writes: unknown[] = [];
+  const api = devicePlayback(async (path, init) => {
+    if (init?.method !== 'POST') return Response.json([row]);
+    writes.push([path, JSON.parse(String(init.body))]);
+    return new Response(null, { status: 204 });
+  }, 'server', user, 'controller', 'Shuffle')!;
+  const read = async () => (await api.listPlaybackDevices())[0]!.playing!;
+  const first = await read();
+  assert.equal(first.shuffled, true);
+  assert.deepEqual(first.queue, { index: 1, length: 2 });
+  const restore = { type: 'shuffle', enabled: false } as const;
+  await api.sendDeviceCommand(target.Id, restore, first.revision);
+  row.PlayState.Shuffle = false;
+  await assert.rejects(api.sendDeviceCommand(target.Id, restore, first.revision), /configuration-changed/);
+  const sorted = await read();
+  await api.sendDeviceCommand(target.Id, { type: 'shuffle', enabled: true }, sorted.revision);
+  Object.assign(row.PlayState, { Shuffle: 'false' });
+  assert.equal((await read()).shuffled, undefined);
+  row.PlayState.Shuffle = true;
+  row.SupportedCommands = ['SetShuffleQueue'];
+  assert.equal((await read()).shuffled, undefined);
+  assert.deepEqual(writes, [
+    ['Sessions/receiver/Command', { Name: 'SetShuffle', Arguments: { Shuffle: false } }],
+    ['Sessions/receiver/Command', { Name: 'SetShuffle', Arguments: { Shuffle: true } }],
+  ]);
+});
+
 test('queue modes require a reviewed receiver and translate between command and state values', async () => {
   const queue = { index: 0, entries: [{ queueId: 'current', itemId: movie }], repeat: 'all', shuffled: true } as const;
   const report = playbackOutput({ queue });
   assert.equal(report.RepeatMode, 'RepeatAll');
+  assert.ok('PlaybackOrder' in report);
   assert.equal(report.PlaybackOrder, 'Shuffle');
-  assert.equal('PlaybackOrder' in playbackOutput({ queue }, false), false);
+  assert.equal('Shuffle' in report, false);
   const state = { ...target.PlayState, RepeatMode: 'RepeatNone', PlaybackOrder: 'Default' };
   const row = { ...target, ...report, PlayState: state, SupportedCommands: ['SetRepeatMode', 'SetShuffleQueue'] };
   const writes: unknown[] = [];

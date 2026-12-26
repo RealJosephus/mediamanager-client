@@ -3,6 +3,7 @@ import { trackSummaries } from './video-metadata.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceDeviceCommand} Command */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceQueueModeCommand} ModeCommand */
+/** @typedef {'PlaybackOrder' | 'Shuffle'} OrderField */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceReceiverMessage} Notice */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaybackDevice} Device */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceDeviceSound} Sound */
@@ -65,20 +66,26 @@ function repeatMode(value) {
   if (value === 'RepeatAll') return 'all';
 }
 
-/** @param {Row} data @param {boolean} shuffle @returns {ModeCommand | undefined} */
-function decodeMode(data, shuffle) {
+/** @param {Row} data @param {OrderField} orderField @returns {ModeCommand | undefined} */
+function decodeMode(data, orderField) {
   if (data.Name === 'SetRepeatMode') {
     const mode = repeatMode(data.Arguments?.RepeatMode);
     if (mode) return { type: 'repeat', mode };
   }
-  if (shuffle && data.Name === 'SetShuffleQueue') {
+  if (orderField === 'Shuffle' && data.Name === 'SetShuffle') {
+    const raw = data.Arguments?.Shuffle;
+    const value = typeof raw === 'string' ? raw.toLowerCase() : raw;
+    if (value === true || value === 'true') return { type: 'shuffle', enabled: true };
+    if (value === false || value === 'false') return { type: 'shuffle', enabled: false };
+  }
+  if (orderField === 'PlaybackOrder' && data.Name === 'SetShuffleQueue') {
     const mode = data.Arguments?.ShuffleMode;
     if (mode === 'Sorted' || mode === 'Shuffle') return { type: 'shuffle', enabled: mode === 'Shuffle' };
   }
 }
 
-/** @param {Output | undefined} output @param {boolean} [shuffle] */
-export function playbackOutput(output, shuffle = true) {
+/** @param {Output | undefined} output @param {OrderField} [orderField] */
+export function playbackOutput(output, orderField = 'PlaybackOrder') {
   const volume = output?.volume;
   const queue = output?.queue;
   const entries = queue?.entries;
@@ -93,7 +100,9 @@ export function playbackOutput(output, shuffle = true) {
     IsMuted: typeof output?.muted === 'boolean' ? output.muted : undefined,
     ...queue && selected && {
       RepeatMode: repeats[queue.repeat ?? 'none'],
-      ...shuffle && { PlaybackOrder: queue.shuffled ? 'Shuffle' : 'Default' },
+      ...orderField === 'Shuffle'
+        ? { Shuffle: queue.shuffled === true, PlaylistIndex: queue.index, PlaylistLength: queue.entries.length }
+        : { PlaybackOrder: queue.shuffled ? 'Shuffle' : 'Default' },
       PlaylistItemId: selected.queueId,
       NowPlayingQueue: queue.entries.map(entry => ({ Id: entry.itemId, PlaylistItemId: entry.queueId })),
     },
@@ -117,16 +126,18 @@ function queuePosition(session) {
 
 /** Some servers omit the queue while playing. A nonempty one must identify
  * the current occurrence unambiguously, including after a reorder.
- * @param {Row} session @param {boolean} shuffle */
-export function queueState(session, shuffle) {
+ * @param {Row} session @param {OrderField} orderField */
+export function queueState(session, orderField) {
   const queue = queuePosition(session);
   const entries = session.NowPlayingQueue;
   const queueControls = !!queue || entries == null || Array.isArray(entries) && entries.length === 0;
   const commands = Array.isArray(session.SupportedCommands) ? session.SupportedCommands : [];
   const state = session.PlayState;
   const repeat = queueControls && commands.includes('SetRepeatMode') ? repeatMode(state?.RepeatMode) : undefined;
-  const shuffled = queueControls && shuffle && commands.includes('SetShuffleQueue') &&
-    (state?.PlaybackOrder === 'Shuffle' || state?.PlaybackOrder === 'Default') ? state.PlaybackOrder === 'Shuffle' : undefined;
+  const shuffled = !queueControls ? undefined : orderField === 'Shuffle'
+    ? commands.includes('SetShuffle') && typeof state?.Shuffle === 'boolean' ? state.Shuffle : undefined
+    : commands.includes('SetShuffleQueue') && (state?.PlaybackOrder === 'Shuffle' || state?.PlaybackOrder === 'Default')
+      ? state.PlaybackOrder === 'Shuffle' : undefined;
   return {
     controls: { queueControls, ...queue && { queue }, ...repeat && { repeat }, ...shuffled !== undefined && { shuffled } },
     occurrences: queue && entries.map((/** @type {Row} */ entry) => [entry.Id, entry.PlaylistItemId]),
@@ -140,13 +151,14 @@ export function canNavigate(controls, direction) {
     : queue.index < queue.length - 1 || repeat === 'all' || repeat === 'one'));
 }
 
-/** @param {Pick<NonNullable<Device['playing']>, 'repeat' | 'shuffled'>} controls @param {ModeCommand} command */
-export function modePayload(controls, command) {
+/** @param {Pick<NonNullable<Device['playing']>, 'repeat' | 'shuffled'>} controls @param {ModeCommand} command @param {OrderField} orderField */
+export function modePayload(controls, command, orderField) {
   if (command.type === 'repeat') {
     if (!controls.repeat || typeof command.mode !== 'string' || !Object.hasOwn(repeats, command.mode)) throw Error('forbidden');
     return { Name: 'SetRepeatMode', Arguments: { RepeatMode: repeats[command.mode] } };
   }
   if (command.type !== 'shuffle' || controls.shuffled === undefined || typeof command.enabled !== 'boolean') throw Error('forbidden');
+  if (orderField === 'Shuffle') return { Name: 'SetShuffle', Arguments: { Shuffle: command.enabled } };
   return { Name: 'SetShuffleQueue', Arguments: { ShuffleMode: command.enabled ? 'Shuffle' : 'Sorted' } };
 }
 
@@ -287,9 +299,9 @@ export function playstatePath(id, command) {
  * @param {string} serverId
  * @param {string} userId
  * @param {string} deviceId
- * @param {boolean} [shuffle] Whether this server supports queue order in player reports and commands.
+ * @param {OrderField} [orderField] Queue order representation of the selected source.
  */
-export function devicePlayback(request, serverId, userId, deviceId, shuffle = true) {
+export function devicePlayback(request, serverId, userId, deviceId, orderField = 'PlaybackOrder') {
   if (!identifier(serverId) || !identifier(userId) || !deviceId || /^0{32}$/.test(identity(userId))) return;
   /** @type {Map<string, string>} */
   let revisions = new Map();
@@ -317,7 +329,7 @@ export function devicePlayback(request, serverId, userId, deviceId, shuffle = tr
       const controls = soundControls(session);
       const sound = controls.setVolume || controls.up || controls.down || controls.mute ? { sound: controls } : {};
       const tracks = trackControls(session);
-      const queue = queueState(session, shuffle);
+      const queue = queueState(session, orderField);
       const key = JSON.stringify([playbackIdentity(session), tracks?.tracks, queue]);
       const revision = revisions.get(key) ?? connection + '/' + ++nextRevision;
       if (item && identifier(item.Id) && state) next.set(key, revision);
@@ -366,7 +378,7 @@ export function devicePlayback(request, serverId, userId, deviceId, shuffle = tr
         itemIds: command.itemIds.join(',') });
     } else if (command.type === 'repeat' || command.type === 'shuffle') {
       if (!revision || !target.playing?.queueControls) throw Error('configuration-changed');
-      const payload = modePayload(target.playing, command);
+      const payload = modePayload(target.playing, command, orderField);
       await request('Sessions/' + encodeURIComponent(id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
       return;
     } else if (command.type === 'seek') {
@@ -400,8 +412,7 @@ export function devicePlayback(request, serverId, userId, deviceId, shuffle = tr
     const commands = [];
     if (enabled && controls?.messages) commands.push('DisplayMessage');
     if (enabled && controls?.queueModes) {
-      commands.push('SetRepeatMode');
-      if (shuffle) commands.push('SetShuffleQueue');
+      commands.push('SetRepeatMode', orderField === 'Shuffle' ? 'SetShuffle' : 'SetShuffleQueue');
     }
     if (enabled && controls?.volume) commands.push('SetVolume', 'VolumeUp', 'VolumeDown');
     if (enabled && controls?.mute) commands.push('Mute', 'Unmute', 'ToggleMute');
@@ -423,7 +434,7 @@ export function devicePlayback(request, serverId, userId, deviceId, shuffle = tr
     // signed-in account on every command, including volume and track changes.
     if (MessageType === 'GeneralCommand' && data.Name === 'DisplayMessage') return displayMessage(data);
     if (!matches(data.ControllingUserId, userId)) return;
-    if (MessageType === 'GeneralCommand') return decodeSound(data) ?? decodeTrack(data) ?? decodeMode(data, shuffle);
+    if (MessageType === 'GeneralCommand') return decodeSound(data) ?? decodeTrack(data) ?? decodeMode(data, orderField);
     if (MessageType === 'Playstate') {
       switch (data.Command) {
         case 'Stop': return { type: 'stop' };

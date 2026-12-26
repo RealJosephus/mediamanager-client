@@ -1503,14 +1503,14 @@ test('session queues bind navigation, order and repeat to the approved occurrenc
     NowPlayingQueue: queue, PlaylistItemId: 'private-b', PlayState: { RepeatMode: 'RepeatNone', PlaybackOrder: 'Default' } };
   let grant = receiver;
   const writes: unknown[] = [];
-  const create = (shuffleQueue: boolean) => adminOperations(async (path, init) => {
+  const create = (orderField: 'Shuffle' | 'PlaybackOrder') => adminOperations(async (path, init) => {
     if (path === 'Sessions') return Response.json([receiver]);
     if (path === 'Sessions?controllableByUserId=' + id) return Response.json([grant]);
     assert.equal(init?.method, 'POST');
     writes.push([path, init?.body ? JSON.parse(String(init.body)) : null]);
     return new Response(null, { status: 204 });
-  }, address, { currentUser: id, deviceId: 'this', shuffleQueue });
-  const session = create(true);
+  }, address, { currentUser: id, deviceId: 'this', orderField });
+  const session = create('PlaybackOrder');
   let view = await session.loadAdminState('sessions');
   const act = (key: string, values = {}) => session.performAdminAction(key + ':0', values, view.baselineSnapshot);
   const field = (name: string) => view.schema.sections.flatMap(section => section.fields).find(entry => entry.id === name + ':0');
@@ -1554,10 +1554,15 @@ test('session queues bind navigation, order and repeat to the approved occurrenc
   assert.ok(field('next'));
   await act('next');
   await repeat('none');
-  const limited = create(false);
+  const limited = create('Shuffle');
   view = await limited.loadAdminState('sessions');
   assert.ok(!field('shuffle') && field('setRepeat'));
   await assert.rejects(limited.performAdminAction('shuffle:0', {}, view.baselineSnapshot), /forbidden/);
+  receiver.SupportedCommands = ['SetRepeatMode', 'SetShuffle'];
+  Object.assign(receiver.PlayState, { Shuffle: true });
+  view = await limited.loadAdminState('sessions');
+  assert.equal(field('shuffle')?.label, 'Restore queue order');
+  await limited.performAdminAction('shuffle:0', {}, view.baselineSnapshot);
   receiver.NowPlayingQueue = queue.concat(queue);
   view = await session.loadAdminState('sessions');
   assert.ok(!field('next') && !field('previous') && !field('shuffle') && !field('setRepeat') && field('pause'));
@@ -1575,6 +1580,7 @@ test('session queues bind navigation, order and repeat to the approved occurrenc
     ['Sessions/receiver/Command', { Name: 'SetShuffleQueue', Arguments: { ShuffleMode: 'Sorted' } }],
     ['Sessions/receiver/Playing/NextTrack', null],
     ['Sessions/receiver/Command', { Name: 'SetRepeatMode', Arguments: { RepeatMode: 'RepeatNone' } }],
+    ['Sessions/receiver/Command', { Name: 'SetShuffle', Arguments: { Shuffle: false } }],
   ]);
 });
 
