@@ -86,7 +86,9 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
       return commands[offset];
     }
     const text = 'Screening room <2> & lobby';
-    const notice = await send('notify', ['message', text]);
+    // The form submits all three visible controls, including the default
+    // manual dismissal time. Exercise required-field validation in the hub.
+    const notice = await send('notify', ['messageTitle', ''], ['message', text], ['messageSeconds', 0]);
     assert.equal(notice.MessageType, 'GeneralCommand');
     assert.equal(notice.Data.Name, 'DisplayMessage');
     assert.equal(notice.Data.Arguments.Text, text);
