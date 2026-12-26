@@ -7127,6 +7127,11 @@ test('restores a filtered home, browses the selected library and renews an expir
   const tabPosition = await tabs.boundingBox();
   const editorRow = i => dialog.locator('.editor-row').nth(i);
   const moveDown = i => editorRow(i).getByRole('button', { name: 'Move down' });
+  await editorRow(0).locator('button').first().click();
+  const firstSlot = page.getByRole('dialog', { name: '1', exact: true });
+  await firstSlot.getByRole('option', { name: 'Default · My media', selected: true }).waitFor();
+  assert.equal(await firstSlot.getByRole('option', { name: 'My media', exact: true }).count(), 0);
+  await page.keyboard.press('Escape');
   await moveDown(1).press('Enter');
   assert.ok(await moveDown(2).evaluate(button => button === document.activeElement));
   await page.keyboard.press('Enter');
@@ -7144,6 +7149,7 @@ test('restores a filtered home, browses the selected library and renews an expir
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await dialog.getByText('Saved', { exact: true }).waitFor();
   assert.equal(prefs.homesection2, 'resume');
+  assert.equal(prefs.homesection0, '');
   await dialog.getByRole('button', { name: 'My media', exact: true }).click();
   const firstView = dialog.locator('.home-library-row').first();
   await firstView.locator('summary').click();

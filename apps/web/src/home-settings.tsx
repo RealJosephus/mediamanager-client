@@ -1,7 +1,7 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import type { AccountHome, LibraryHome } from '@mediamanager/app-state/home';
 import { deviceDisplayOptions, segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
-  useHomeDraft, useHomeEditor, useLanguageMenus, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
+  fixedChoices, useHomeDraft, useHomeEditor, useLanguageMenus, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor } from '@mediamanager/plugin-sdk';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -112,11 +112,13 @@ export function HomeSettings(props: Props) {
   </Modal>;
 }
 
-function Reorder({ index, count, name, move }: { index: number; count: number; name: string; move(to: number): void }) {
+function Reorder({ index, count, name, move, canMove }: {
+  index: number; count: number; name: string; move(to: number): void; canMove?(index: number, to: number): boolean;
+}) {
   const t = useMessages();
   return <div className="editor-order" role="group" aria-label={name}>
-    <IconButton label={t('library:moveUp')} icon="up" disabled={!index} onClick={() => move(index - 1)} />
-    <IconButton label={t('library:moveDown')} icon="down" disabled={index === count - 1} onClick={() => move(index + 1)} />
+    <IconButton label={t('library:moveUp')} icon="up" disabled={!index || canMove?.(index, index - 1) === false} onClick={() => move(index - 1)} />
+    <IconButton label={t('library:moveDown')} icon="down" disabled={index === count - 1 || canMove?.(index, index + 1) === false} onClick={() => move(index + 1)} />
   </div>;
 }
 
@@ -124,7 +126,7 @@ function EditorPanel({ editor, panel, controller, account, children }: {
   editor: SourceHomeEditor; panel: Panel; controller: Editor; account: AccountHome; children: ReactNode;
 }) {
   const t = useMessages();
-  const { fixed, blocks, block, views, groups, changeGroup, values, display, configure, reorder, submit, changeView, chooseSection, editBlock, cancelBlock }
+  const { fixed, blocks, block, views, groups, changeGroup, values, display, configure, reorder, submit, canMoveSection, changeView, chooseSection, editBlock, cancelBlock }
     = useHomeDraft(panel, editor, account, controller);
   const { save, saveFailed, saving } = controller;
   const failureId = useId();
@@ -177,12 +179,12 @@ function EditorPanel({ editor, panel, controller, account, children }: {
       <fieldset disabled={editor.readOnly || !!block}>
         {blocks.map((row, i) => <div key={row.id} className="editor-row">
           {fixed ? <ChoiceMenu<SourceHomeBlock['value']> label={String(i + 1)} value={row.value}
-            choices={[...row.value === 'unknown' ? ['unknown' as const] : [], ...editor.choices].map(value => ({ value,
+            choices={fixedChoices(row, editor.choices).map(value => ({ value,
               label: t(`home:${value}` as const) + (value === 'default' && row.defaultValue ? ' · ' + t(`home:${row.defaultValue}` as const) : '') }))}
             onChange={value => chooseSection(row.id, value)} /> :
             <bdi>{row.title || t(`home:${row.value}` as const)}</bdi>}
           <Reorder index={i} name={row.title || t(`home:${row.value === 'default' && row.defaultValue ? row.defaultValue : row.value}` as const)}
-            count={blocks.length} move={to => moveRow(i, to)} />
+            count={blocks.length} canMove={canMoveSection} move={to => moveRow(i, to)} />
           {!fixed && <>
             {row.value !== 'unknown' && editor.choices.some(item => item === row.value) &&
               <IconButton label={t('catalog:editSection')} icon="edit" size={18} onClick={() => configure(row)} />}

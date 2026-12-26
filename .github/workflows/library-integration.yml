@@ -8,6 +8,7 @@ on:
       - 'tests/integration/mediamanager-library.mjs'
       - 'tests/integration/server-admin.mjs'
       - 'tests/integration/remote-session.mjs'
+      - 'tests/integration/home-layout.mjs'
       - 'tests/integration/wide-track-numbers.mjs'
       - 'tests/integration/storage-connections.mjs'
       - 'tests/integration/guide-account.mjs'

@@ -405,6 +405,30 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
   });
 }
 
+for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
+  test(name + ' saves implicit section defaults once and rejects incomplete or superseded layouts', async () => {
+    const { session, calls, prefs } = await fixture(connect, { prefs: {
+      homesection0: 'folders', homesection1: 'resume', homesection2: 'experimental', homesection3: 'none',
+    } });
+    const initial = await session.presentation!({ television: false });
+    const edit = await session.homeEditor!(initial.revision);
+    assert.deepEqual(edit.blocks.slice(0, 4).map(block => block.value), ['default', 'default', 'unknown', 'none']);
+    assert.ok(edit.blocks.every(block => block.implicitDefault));
+    const values = edit.blocks.map(row => row.value);
+    values[3] = 'default';
+    const incomplete = [...values];
+    delete incomplete[2];
+    await assert.rejects(session.editHome!(edit.revision, { action: 'replace', values: incomplete }), /request/);
+    const saved = await session.editHome!(edit.revision, { action: 'replace', values });
+    assert.deepEqual([prefs.homesection0, prefs.homesection1, prefs.homesection2, prefs.homesection3], ['', '', 'experimental', '']);
+    const reopened = await session.homeEditor!(saved.revision);
+    assert.deepEqual(reopened.blocks.map(row => row.value), values);
+    prefs.homesection01 = 'future';
+    await assert.rejects(session.editHome!(saved.revision, { action: 'replace', values }), /configuration-changed/);
+    assert.equal(calls.filter(r => r.method === 'POST' && !r.path.includes('Authenticate')).length, 1);
+  });
+}
+
 test('older layouts honor aliases and enabled tabs without leaking unplayed episode art or overwriting other preferences', async () => {
   const { session, calls, config } = await fixture(emby, { views: [
     { Id: '8', Guid: b, Name: 'Hidden from latest', CollectionType: 'movies', Subviews: ['movies', 'tags'] },

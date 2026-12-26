@@ -15,6 +15,7 @@ import { suggestedPage } from './library-programs.mjs';
 /** @type {Record<string, Choice>} */
 const types = {
   userviews: 'libraries', folders: 'libraries', smalllibrarytiles: 'libraries', librarytiles: 'libraries',
+  'librarytiles-automobile': 'libraries', 'smalllibrarytiles-automobile': 'libraries',
   librarybuttons: 'library-buttons', resume: 'resume-video', resumeaudio: 'resume-audio', resumebook: 'resume-book',
   nextup: 'next-up', latestmedia: 'latest', latestmediablock: 'latest', livetv: 'on-now', onnow: 'on-now',
   activerecordings: 'active-recordings', none: 'none', collections: 'collections', playlists: 'playlists',
@@ -53,10 +54,11 @@ export function fixedBlocks(prefs, variant) {
   /** @type {(Block & { stored: string })[]} */
   const rows = defaults.map((fallback, index) => {
     const name = 'homesection' + index, raw = prefs[name];
-    /** @type {Block['value']} */
-    const value = raw === undefined || raw === null || raw === '' ? 'default' : kindOf(raw);
     const defaultValue = types[fallback];
-    return { id: String(index), value, defaultValue, stored: value === 'default' ? fallback : raw };
+    const choice = kindOf(raw);
+    /** @type {Block['value']} */
+    const value = raw === undefined || raw === null || raw === '' || choice === defaultValue ? 'default' : choice;
+    return { id: String(index), value, defaultValue, stored: raw === undefined || raw === null || raw === '' ? fallback : raw };
   });
   return { rows, unsafe: unsafe || rows.some(row => typeof row.stored !== 'string') };
 }
@@ -181,7 +183,7 @@ export function homePlan({ variant, server, views, sources, prefs, options, dyna
       else add(row, kind);
     }
   }
-  return { sections, plans, roots, allDisabled: server ? dynamicRows.length === 0 : fixedLayout.rows.every(row => row.stored === 'none') };
+  return { sections, plans, roots, allDisabled: server ? dynamicRows.length === 0 : fixedLayout.rows.every(row => kindOf(row.stored) === 'none') };
 }
 
 /** A season or album ID alone cannot establish which library an item belongs to.

@@ -5,14 +5,26 @@ import type { AccountHome, HomeClient, LibraryHome } from './home.ts';
 import { moved } from './reorder.ts';
 export { moved } from './reorder.ts';
 
+export function fixedChoices(row: SourceHomeBlock, choices: SourceHomeEditor['choices']): SourceHomeBlock['value'][] {
+  const omit = row.implicitDefault && choices.includes('default') && row.value !== row.defaultValue;
+  return [...row.value === 'unknown' ? ['unknown' as const] : [], ...choices.filter(value => !omit || value !== row.defaultValue)];
+}
+
+export function canMoveFixed(blocks: readonly SourceHomeBlock[], index: number, to: number) {
+  const first = Math.min(index, to), last = Math.max(index, to);
+  return Number.isInteger(first) && Number.isInteger(last) && first >= 0 && last < blocks.length
+    && blocks.slice(first, last + 1).every(row => row.value !== 'unknown');
+}
+
 export function fixedReorder(blocks: readonly SourceHomeBlock[], index: number, to: number, original = blocks) {
+  if (!canMoveFixed(blocks, index, to)) return [...blocks];
   // A default means the default of that position. Materialize it when it moves to another position.
   return moved(blocks, index, to).map((block, i) => {
     const target = blocks[i]!, initial = original[i];
     if (block.id === target.id) return target;
     const value = block.value === 'default' ? block.defaultValue ?? 'none' : block.value;
-    // Moving a section back should restore the original default, not pin its current value.
-    return initial?.value === 'default' && (target.defaultValue ?? 'none') === value ? initial : { ...target, value };
+    const reset = (initial?.value === 'default' || target.implicitDefault) && (target.defaultValue ?? 'none') === value;
+    return { ...target, value: reset ? 'default' as const : value };
   });
 }
 
@@ -164,6 +176,7 @@ export function useHomeDraft(panel: HomeSettingsPanel, editor: SourceHomeEditor,
       : panel === 'display' ? { settings } : viewChanges(editor.views, views, editor.groupingOptions, groups));
   }
   return { fixed, blocks, block, views, groups, changeGroup, values: { ...account.model.settings, ...settings }, display, configure, reorder, submit,
+    canMoveSection(index: number, to: number) { return !fixed || canMoveFixed(blocks, index, to); },
     changeView(next: SourceLibraryView) { changeViews(views.map(view => view.id === next.id ? next : view)); },
     chooseSection(id: string, value: SourceHomeBlock['value']) {
       changeBlocks(blocks.map(row => row.id === id ? { ...row, value } : row));

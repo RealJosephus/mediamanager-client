@@ -54,13 +54,15 @@ export function PageFooter({ more, moreLabel, error, load, ...props }: RetryProp
   return props.loading ? <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text> : null;
 }
 
-export function Reorder({ index, count, move, compact }: { index: number; count: number; move(to: number): void; compact?: boolean }) {
+export function Reorder({ index, count, move, compact, canMove }: {
+  index: number; count: number; move(to: number): void; compact?: boolean; canMove?(index: number, to: number): boolean;
+}) {
   const t = useMessages();
   return <>
     <Action label={t('library:moveUp')} icon={compact ? 'up' : undefined} iconOnly={compact}
-      disabled={index === 0} press={() => move(index - 1)} />
+      disabled={index === 0 || canMove?.(index, index - 1) === false} press={() => move(index - 1)} />
     <Action label={t('library:moveDown')} icon={compact ? 'down' : undefined} iconOnly={compact}
-      disabled={index === count - 1} press={() => move(index + 1)} />
+      disabled={index === count - 1 || canMove?.(index, index + 1) === false} press={() => move(index + 1)} />
   </>;
 }
 

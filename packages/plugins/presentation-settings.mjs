@@ -118,14 +118,18 @@ export function changes({ variant, config, settings, patch, sources, views }) {
 /** @param {Row} prefs @param {boolean} variant @param {readonly import('../plugin-sdk/src/index.ts').SourceHomeBlock['value'][]} [values] */
 export function completeSlots(prefs, variant, values) {
   const { rows, unsafe } = fixedBlocks(prefs, variant);
-  if (unsafe || values && values.length !== rows.length) throw new Error('configuration-changed');
+  if (unsafe || (values && values.length !== rows.length)) throw new Error('configuration-changed');
   const choices = homeChoices(variant, false);
   return Object.fromEntries(rows.map((row, i) => {
     const next = values?.[i];
     let stored = row.stored;
-    if (next !== undefined && next !== row.value) {
-      if (next === 'unknown' || !choices.includes(next)) throw new Error('request');
-      stored = storedType(next === 'default' ? row.defaultValue ?? 'none' : next, false);
+    if (values) {
+      if (next === undefined) throw new Error('request');
+      if (next === 'default' || next === row.defaultValue) stored = '';
+      else if (next !== row.value) {
+        if (next === 'unknown' || !choices.includes(next)) throw new Error('request');
+        stored = storedType(next, false);
+      }
     }
     return ['homesection' + i, stored];
   }));

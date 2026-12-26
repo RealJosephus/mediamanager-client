@@ -113,6 +113,8 @@ export interface SourceHomeBlock {
   title?: string;
   value: SourceHomeChoice | 'unknown';
   defaultValue?: SourceHomeChoice;
+  /** The source treats an explicit choice matching this position's default as a reset. */
+  implicitDefault?: boolean;
   viewType?: SourceHomeView;
   imagePreference?: SourceHomeSection['imagePreference'];
   direction?: SourceHomeSection['direction'];

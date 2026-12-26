@@ -1,7 +1,7 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import type { AccountHome, HomeClient, LibraryHome } from '@mediamanager/app-state/home';
 import { deviceDisplayOptions, segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
-  useHomeDraft, useHomeEditor, useLanguageMenus, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
+  fixedChoices, useHomeDraft, useHomeEditor, useLanguageMenus, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
 import type { useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceHomeBlock, SourceHomeEditor, SourceLibraryView } from '@mediamanager/plugin-sdk';
@@ -77,7 +77,7 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
   editor: SourceHomeEditor; controller: Editor; panel: HomeSettingsPanel; ask(value: Confirmation): void;
 }) {
   const t = useMessages();
-  const { fixed, blocks, block, views, groups, changeGroup, values, display, configure, reorder, submit, changeView, chooseSection, editBlock, cancelBlock }
+  const { fixed, blocks, block, views, groups, changeGroup, values, display, configure, reorder, submit, canMoveSection, changeView, chooseSection, editBlock, cancelBlock }
     = useHomeDraft(panel, editor, account, controller);
   const { saving, save } = controller;
   const menus = useLanguageMenus(panel === 'display' ? editor.trackLanguages : undefined, t('contracts:choice_AnyLanguage'));
@@ -138,11 +138,11 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
       </> : editor.readOnly ? <Text className="text-secondary text-lg">{t('catalog:readonly')}</Text> : <>
         {blocks.map((row, i) => <View key={row.id} className="flex-row flex-wrap items-center gap-3 bg-stage rounded-lg p-4">
           {fixed ? <TVChoices label={String(i + 1)} selected={[row.value]} disabled={saving}
-            choices={[...row.value === 'unknown' ? ['unknown' as const] : [], ...editor.choices].map(value => ({ value,
+            choices={fixedChoices(row, editor.choices).map(value => ({ value,
               label: t(`home:${value}` as const) + (value === 'default' && row.defaultValue ? ' · ' + t(`home:${row.defaultValue}` as const) : '') }))}
             choose={value => chooseSection(row.id, value as SourceHomeBlock['value'])} /> :
             <Text className="text-ink text-xl">{row.title || t(`home:${row.value}` as const)}</Text>}
-          <Reorder index={i} count={blocks.length} move={to => reorder(i, to)} />
+          <Reorder index={i} count={blocks.length} canMove={canMoveSection} move={to => reorder(i, to)} />
           {!fixed && <>
             {editor.choices.some(item => item === row.value) && <Action label={t('catalog:editSection')} press={() => configure(row)} />}
             <Action label={t('catalog:delete')} disabled={saving}

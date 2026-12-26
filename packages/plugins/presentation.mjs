@@ -231,7 +231,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const fixed = fixedBlocks(state.prefs, variant);
     const unsafe = raw.some(row => !validId(row.Id)) || new Set(raw.map(row => row.Id)).size !== raw.length;
     const blocks = state.server ? raw.map((row, i) => serverBlock(validId(row.Id) ? row : { ...row, Id: 'invalid-' + i }, sources))
-      : fixed.rows.map(({ id, value, defaultValue }) => ({ id, value, defaultValue }));
+      : fixed.rows.map(({ id, value, defaultValue }) => ({ id, value, defaultValue, implicitDefault: true }));
     const readOnly = state.server ? unsafe : fixed.unsafe;
     check(revision);
     const languages = trackLanguages(cultures, variant);
@@ -246,7 +246,9 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   async function saveDisplay(revision, updates, layout = false) {
     const state = check(revision), { data, prefs } = await readDisplay(state.dictionary);
     check(revision);
-    if (Object.keys(updates).some(id => prefs[id] !== state.prefs[id])) throw new Error('configuration-changed');
+    if ((layout && fixedBlocks(prefs, variant).unsafe) || Object.keys(updates).some(id => prefs[id] !== state.prefs[id])) {
+      throw new Error('configuration-changed');
+    }
     if (state.dictionary) await post(dictionaryPath + '/Partial', updates);
     else {
       const slots = !variant && !layout ? completeSlots(prefs, false) : {};
@@ -260,6 +262,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     if (!current || current.revision !== revision || current.readOnly) throw new Error('configuration-changed');
     if (!state.server) {
       if (change.action !== 'replace') throw new Error('unsupported');
+      if (!Array.isArray(change.values)) throw new Error('request');
       await saveDisplay(revision, completeSlots(state.prefs, variant, change.values), true);
     } else {
       if (change.action === 'replace') throw new Error('unsupported');

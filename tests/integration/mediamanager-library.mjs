@@ -21,6 +21,7 @@ import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../.
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { filmClassification, verifyLibraryFilters } from './library-filters.mjs';
+import { verifyFixedLayout } from './home-layout.mjs';
 import { verifyFallbackFonts } from './library-fonts.mjs';
 import { verifyFolderClassification, verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyVersions } from './video-versions.mjs';
@@ -567,6 +568,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       const reset = await home.updatePresentation(filtered.revision, { excludedViews: [] });
       assert.deepEqual(await resume(reset), [[movie.id, saved.position]]);
     });
+    await t.test('disable and restore the account home layout on desktop and TV', () => verifyFixedLayout(catalog.presentation, 10));
     await t.test('combine and split two scanned movie libraries without losing access to either one', async () => {
       const home = catalog.presentation, initial = await home.presentation({ television: false });
       const original = await home.homeEditor(initial.revision);

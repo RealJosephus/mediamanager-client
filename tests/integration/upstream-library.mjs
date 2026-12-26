@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { filmClassification, verifyLibraryFilters } from './library-filters.mjs';
+import { verifyFixedLayout, verifyServerLayout } from './home-layout.mjs';
 import { verifyFallbackFonts } from './library-fonts.mjs';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -359,6 +360,9 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.ok(index.pages.some(entry => entry.value === 'tasks'));
     await child.test('filter the scanned library by its available genres, tags, ratings and years', scenario =>
       verifyLibraryFilters(scenario, account, mkvTitle));
+    await child.test('save and reopen the account home layout on desktop and TV', () =>
+      kind === 'emby' && !version.startsWith('4.9.') ? verifyServerLayout(account)
+        : verifyFixedLayout(account, kind === 'emby' ? 7 : 10));
     if (kind === 'jellyfin') await child.test('edit the original grouping candidates exposed by the home settings API', async () => {
       const initial = await account.presentation({ television: false });
       const { groupingOptions } = await account.homeEditor(initial.revision);

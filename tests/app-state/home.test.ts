@@ -424,7 +424,7 @@ test('overlapping pages refresh existing entries without shifting the first new 
 });
 
 test('moving default home blocks preserves their contents and moving back restores the defaults', async () => {
-  const { fixedReorder } = await import('../../packages/app-state/src/home-editor.ts');
+  const { canMoveFixed, fixedReorder } = await import('../../packages/app-state/src/home-editor.ts');
   const original = [
     { id: '0', value: 'default', defaultValue: 'libraries' }, { id: '1', value: 'default', defaultValue: 'resume-video' },
     { id: '2', value: 'unknown' },
@@ -432,6 +432,26 @@ test('moving default home blocks preserves their contents and moving back restor
   const blocks = fixedReorder(original, 0, 1);
   assert.deepEqual(blocks.map(row => [row.id, row.value]), [['0', 'resume-video'], ['1', 'libraries'], ['2', 'unknown']]);
   assert.deepEqual(fixedReorder(blocks, 1, 0, original), original);
+  const extended = [...original, { id: '3', value: 'latest' } as const];
+  assert.ok(canMoveFixed(extended, 1, 0));
+  assert.equal(canMoveFixed(extended, 3, 0), false);
+  assert.equal(canMoveFixed(extended, 1, 2), false);
+  assert.deepEqual(fixedReorder(extended, 0, 3), extended);
+});
+
+test('implicit home defaults have a single menu entry and moving onto a matching position resets it', async () => {
+  const { fixedChoices, fixedReorder } = await import('../../packages/app-state/src/home-editor.ts');
+  const original = [
+    { id: '0', value: 'resume-video', defaultValue: 'libraries', implicitDefault: true },
+    { id: '1', value: 'libraries', defaultValue: 'resume-video', implicitDefault: true },
+  ] as const;
+  const choices = ['default', 'libraries', 'resume-video', 'none'] as const;
+  assert.deepEqual(fixedChoices(original[0], choices), ['default', 'resume-video', 'none']);
+  assert.deepEqual(fixedChoices({ ...original[1], value: 'unknown' }, choices), ['unknown', 'default', 'libraries', 'none']);
+  assert.deepEqual(fixedChoices({ ...original[0], implicitDefault: false }, choices), choices);
+  const moved = fixedReorder(original, 1, 0);
+  assert.deepEqual(moved.map(row => row.value), ['default', 'default']);
+  assert.deepEqual(fixedReorder(moved, 0, 1, original), original);
 });
 
 test('a display patch only sends settings that still differ from the loaded account', async () => {
