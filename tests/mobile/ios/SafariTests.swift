@@ -131,7 +131,8 @@ final class SafariTests: XCTestCase {
         XCTAssertTrue(installed.wait(for: .runningForeground, timeout: 60), installed.debugDescription)
         let firstControl = installed.buttons.matching(NSPredicate(
             format: "label IN %@", ["Loading player", "Play twenty titles"])).firstMatch
-        XCTAssertTrue(firstControl.waitForExistence(timeout: 120), installed.debugDescription)
+        XCTAssertTrue(waitForPlayer(firstControl, labels: ["Loading player", "Play twenty titles"],
+                                    in: installed, timeout: 120), installed.debugDescription)
         print("Home Screen player exposed its first control after \(Date().timeIntervalSince(opened)) seconds")
         playTwenty(in: installed, playReceiver: true)
     }
@@ -191,6 +192,30 @@ final class SafariTests: XCTestCase {
         if closeTip.exists && closeTip.isHittable { closeTip.tap() }
     }
 
+    // The standalone Web process sometimes publishes only its foreground
+    // window to XCTest. Require one exact visible label in that window.
+    @MainActor
+    private func playerCoordinate(_ labels: Set<String>, in app: XCUIApplication) -> XCUICoordinate? {
+        guard app.state == .runningForeground else { return nil }
+        let matches = visibleLabels(in: app).filter { labels.contains($0.text) }
+        guard matches.count == 1, let box = matches.first?.box else { return nil }
+        return app.coordinate(withNormalizedOffset: CGVector(dx: box.midX, dy: 1 - box.midY))
+    }
+
+    @MainActor
+    private func waitForPlayer(_ element: XCUIElement, labels: Set<String>, in app: XCUIApplication,
+                               timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if element.waitForExistence(timeout: 2) { return true }
+            if playerCoordinate(labels, in: app) != nil {
+                print("Found visible player text in the foreground window: \(labels)")
+                return true
+            }
+        } while Date() < deadline
+        return false
+    }
+
     @MainActor
     private func startPlayback(_ title: String, in app: XCUIApplication) {
         let button = app.buttons[title].firstMatch
@@ -204,6 +229,15 @@ final class SafariTests: XCTestCase {
                     !button.exists || !button.isEnabled
                 }, object: button)
                 started = XCTWaiter.wait(for: [disabled], timeout: 3) == .completed
+            } else if !button.exists, let visible = playerCoordinate([title], in: app) {
+                print("Tapping the visible player control in the foreground window: \(title)")
+                visible.tap()
+                // The next control and completion message require the page's
+                // click handler, decoded frames and a published receipt.
+                let until = Date().addingTimeInterval(3)
+                repeat {
+                    started = playerCoordinate([title], in: app) == nil
+                } while !started && Date() < until
             }
             if button.exists && !button.isEnabled { started = true }
         } while !started && Date() < deadline
@@ -214,10 +248,10 @@ final class SafariTests: XCTestCase {
     private func playTwenty(in app: XCUIApplication, playReceiver: Bool = false) {
         startPlayback("Play twenty titles", in: app)
         let complete = app.staticTexts["Playback complete"].firstMatch
-        XCTAssertTrue(complete.waitForExistence(timeout: 75), app.debugDescription)
+        XCTAssertTrue(waitForPlayer(complete, labels: ["Playback complete"], in: app, timeout: 75), app.debugDescription)
         startPlayback("Play managed video", in: app)
         if playReceiver { startPlayback("Play HLS alternative", in: app) }
         let measured = app.staticTexts["Managed playback measured"].firstMatch
-        XCTAssertTrue(measured.waitForExistence(timeout: 135), app.debugDescription)
+        XCTAssertTrue(waitForPlayer(measured, labels: ["Managed playback measured"], in: app, timeout: 135), app.debugDescription)
     }
 }

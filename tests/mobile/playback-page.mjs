@@ -164,6 +164,7 @@ function publish() {
 }
 button.addEventListener('click', () => {
   button.disabled = true;
+  button.textContent = 'Playing twenty titles';
   const apple = device === 'iPhone' || device === 'iPad';
   play().catch(error => result.errors.push(String(error))).finally(async () => {
     if (!apple) await worker;

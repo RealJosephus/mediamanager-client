@@ -39,6 +39,7 @@ export async function measureManagedPlayback(container, button, report, receiver
   function playOnTap(title, play) {
     const started = new Promise((resolve, reject) => button.addEventListener('click', async () => {
       button.disabled = true;
+      button.textContent = title.replace(/^Play /, 'Playing ');
       try { await play(); resolve(); } catch (error) { reject(error); }
     }, { once: true }));
     button.textContent = title;
