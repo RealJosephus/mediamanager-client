@@ -198,6 +198,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'saveLocalBook': return hub.saveLocalBook(...command.args);
     case 'setReadingDirection': return hub.setReadingDirection(...command.args);
     case 'browseBooks': return hub.browseBooks(...command.args);
+    case 'browseSlotBooks': return hub.browseSlotBooks(...command.args);
     case 'photo': return hub.photo(...command.args);
     case 'browsePhotos': return hub.browsePhotos(...command.args);
     case 'browseArtists': return hub.browseArtists(...command.args);

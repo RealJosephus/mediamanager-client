@@ -762,7 +762,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   }
 
   function browseBooks(query: string, offset = 0, slot?: string) {
-    browse(offset, active => active.call('browseBooks', query, offset, slot), result => {
+    browse(offset, active => slot === undefined ? active.call('browseBooks', query, offset)
+      : active.call('browseSlotBooks', slot, query, offset), result => {
       setSection('books');
       setBookSearch(query);
       setBookPage(current => browseResult(current, result, offset));
