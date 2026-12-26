@@ -786,7 +786,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const previous = playerRef.current;
     if (command.type === 'enqueue' && previous) {
       if (previous.stopped || previous.movie.slotId !== receiver.slotId || !previous.queue.receiver) return;
-      previous.queue.receiver = updateReceiverQueue(command, previous.queue.receiver);
+      previous.queue.receiver = updateReceiverQueue(command, previous.queue.receiver, createLibraryDeviceId);
       refreshReceiverQueue(value => value + 1);
       if (previous.started && previous.seen) await report(hub, previous, 'progress', previous.seen);
       return;
@@ -807,7 +807,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       return;
     }
     if (previous && (previous.stopped || previous.movie.slotId !== receiver.slotId)) return;
-    const queue = updateReceiverQueue(command, previous?.queue.receiver);
+    const queue = updateReceiverQueue(command, previous?.queue.receiver, createLibraryDeviceId);
     if (!queue) return;
     const entry = queue.entries[queue.index]!;
     const position = command.type === 'play' ? command.position : 0;

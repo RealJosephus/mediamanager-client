@@ -21,7 +21,8 @@ export interface ReceiverQueue extends SourcePlaybackQueue {
 
 // Keep source identities until their turn to play. Each insertion receives
 // a distinct ID, even when the same item occurs several times in one frame.
-export function updateReceiverQueue(command: QueueCommand, current?: ReceiverQueue): ReceiverQueue | undefined {
+export function updateReceiverQueue(command: QueueCommand, current?: ReceiverQueue,
+  createId: () => string = newLibraryId): ReceiverQueue | undefined {
   if (command.type === 'next' || command.type === 'previous') {
     if (!current) return;
     const index = current.index + (command.type === 'next' ? 1 : -1);
@@ -35,7 +36,7 @@ export function updateReceiverQueue(command: QueueCommand, current?: ReceiverQue
       ids.some(id => typeof id !== 'string' || !id.trim()) ||
       command.type === 'play' && ids[index] !== command.itemId) throw Error('queue');
   const entries = ids.map((itemId, offset) => ({
-    itemId, queueId: newLibraryId(),
+    itemId, queueId: createId(),
     ...command.type === 'play' && offset === index && { versionId: command.versionId, audio: command.audio, subtitle: command.subtitle },
   }));
   if (command.type === 'play' || !current) return { index, entries };

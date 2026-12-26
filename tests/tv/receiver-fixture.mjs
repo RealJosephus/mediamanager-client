@@ -38,8 +38,9 @@ export function receiverFixture(userId, token, movie) {
     });
   }
   function handle(req, res, path, body, record, json) {
-    if (path === 'test-realtime' && req.method === 'POST') {
+    if (path === 'test-realtime' && (req.method === 'POST' || req.method === 'GET')) {
       const peers = [...sockets.clients].filter(client => client.readyState === WebSocket.OPEN);
+      if (req.method === 'GET') return json(200, { count: peers.length });
       if (peers.length !== 1) return json(409, { count: peers.length });
       const [peer] = peers;
       record({ action: body.action, connection: peer.connection });

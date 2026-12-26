@@ -1849,7 +1849,7 @@ export function createLibraryHub(
       if (settings?.slotId && !previous) throw new Error('unavailable');
       if (provider.onDemand) await hub.setPluginEnabled(pluginId, true);
       const values = pluginInputValues(provider.uiSchema, settings?.values ?? defaultValuesForSchema(provider.uiSchema));
-      return hub.connectSlot({ pluginId, deviceId: previous?.deviceId ?? newLibraryId(), values,
+      return hub.connectSlot({ pluginId, deviceId: previous?.deviceId ?? createId(), values,
         reauthenticateSlotId: previous?.slotId, reuseDiscoveryKey: !settings?.reset });
     },
 

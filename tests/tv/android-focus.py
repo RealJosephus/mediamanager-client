@@ -65,8 +65,16 @@ def control_label(node):
 
 
 def navigation_icon(label, name):
-    node = next(n for n in window() if n.get("content-desc") == label and n.get("focusable") == "true")
-    left, top, right, bottom = map(int, re.findall(r"-?\d+", node.get("bounds")))
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        node = next((n for n in window() if n.get("content-desc") == label and n.get("focusable") == "true"), None)
+        if node is not None:
+            left, top, right, bottom = map(int, re.findall(r"-?\d+", node.get("bounds")))
+            if right > left and bottom > top:
+                break
+        time.sleep(0.1)
+    else:
+        raise AssertionError((label, node.attrib if node is not None else "missing"))
     assert right > left and abs((right - left) - (bottom - top)) <= 2, node.attrib
     assert not any(child.get("text") for child in node.iter("node")), node.attrib
     data = adb("exec-out", "screencap", "-p")
@@ -1048,14 +1056,27 @@ def test_receiver():
     open_saved_library()
     realtime = sys.argv[2].replace("10.0.2.2", "127.0.0.1") + "/test-realtime"
 
+    def wait_socket():
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            with urllib.request.urlopen(realtime, timeout=5) as response:
+                count = json.load(response)["count"]
+            if count:
+                assert count == 1, count
+                return
+            time.sleep(0.1)
+        raise AssertionError("No catalog socket")
+
     def update(action):
         request = urllib.request.Request(realtime, json.dumps({"action": action}).encode(), {"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=5) as response:
             assert response.status == 204
 
+    wait_socket()
     update("change")
     wait_text("New episode available")
     update("lose")
+    wait_socket()
     wait_focus("Network television")
     update("inspect")
     select_button("Sources")

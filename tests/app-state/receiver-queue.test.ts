@@ -32,6 +32,18 @@ test('a remote selection keeps its own edition and tracks when the same item occ
   assert.equal(updateReceiverQueue({ type: 'play', itemId: 'b', position: 0 }, queue)!.entries.length, 1);
 });
 
+test('native ID providers allocate once per occurrence and never again during navigation', () => {
+  let serial = 0;
+  const nativeId = () => String(++serial);
+  const initial = updateReceiverQueue({ type: 'play', itemId: 'v', position: 0,
+    queue: { itemIds: ['v', 'v'], index: 0 } }, undefined, nativeId)!;
+  const inserted = updateReceiverQueue({ type: 'enqueue', placement: 'next', itemIds: ['v'] }, initial, nativeId)!;
+  const next = updateReceiverQueue({ type: 'next' }, inserted, nativeId)!;
+  assert.deepEqual(next.entries.map(entry => entry.queueId), ['1', '3', '2']);
+  assert.equal(next.index, 1);
+  assert.equal(serial, 3);
+});
+
 test('idle receivers can start from an insertion but reject inconsistent item references', () => {
   for (const placement of ['next', 'last'] as const) {
     const queue = updateReceiverQueue({ type: 'enqueue', placement, itemIds: ['b', 'a'] })!;

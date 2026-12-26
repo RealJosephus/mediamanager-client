@@ -103,7 +103,10 @@ const server = createServer(async (req, res) => {
   const query = url.searchParams;
   if (path.startsWith('home/emby/')) return home(req, res, path.slice('home/emby/'.length), query, body, record, json);
   if (receiver.handle(req, res, path, body, record, json)) return;
-  if (path === 'Users/' + userId + '/Items/' + remoteId) return json(200, remoteMovie);
+  if (path === 'Users/' + userId + '/Items/' + remoteId) {
+    record({ receiver: 'detail' });
+    return json(200, remoteMovie);
+  }
   if (path === 'Items/' + remoteId + '/PlaybackInfo' && req.method === 'POST') {
     if (!body.EnableDirectPlay || body.MediaSourceId !== remoteId) return json(400, {});
     const session = (++remoteRevision).toString().padStart(32, 'b');
