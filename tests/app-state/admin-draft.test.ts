@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SourceAdminState } from '../../packages/plugin-sdk/src/index.ts';
-import { checkedActionDraftKeys, refreshDraft } from '../../packages/app-state/src/admin-draft.ts';
+import { checkedActionDraftKeys, pathDraftKey, refreshDraft } from '../../packages/app-state/src/admin-draft.ts';
 
 function baseline(values: Record<string, unknown>, editableFields = Object.keys(values)): SourceAdminState {
   return { schema: { version: 1, sections: [{ id: 'group', title: 'Settings',
@@ -112,4 +112,31 @@ test('only unambiguous non-secret command inputs can opt in to action drafts', (
   for (const id of ['password', 'path', 'run', 'missing', 'second']) {
     assert.throws(() => checkedActionDraftKeys({ ...view, actionDraftKeys: { first: 'one', [id]: 'one' } }, true), /response/);
   }
+  for (const id of ['password', 'run', 'missing']) {
+    assert.throws(() => checkedActionDraftKeys({ ...view, actionDraftKeys: { [id]: 'one' } }, true), /response/);
+  }
+});
+
+test('browsed paths follow a reordered action owner without crossing into another row, type or permission', () => {
+  const state = (key: string, id: string, kind: 'file-picker' | 'directory-picker' = 'file-picker'): SourceAdminState => ({
+    ...baseline({ [id]: '' }, []), actionDraftKeys: { [id]: key },
+    schema: { version: 1, sections: [{ id: 'command', title: 'Command', fields: [
+      { id, kind, label: 'Path' }, { id: 'run', label: 'Apply', kind: 'danger-action', confirmMessage: 'Apply?' },
+    ] }] },
+  });
+  const before = state('one', 'a'), after = state('one', 'b'), other = state('two', 'a');
+  assert.deepEqual(checkedActionDraftKeys(before, true), before.actionDraftKeys);
+  assert.equal(pathDraftKey(before, 'a'), pathDraftKey(after, 'b'));
+  assert.notEqual(pathDraftKey(before, 'a'), pathDraftKey(other, 'a'));
+  assert.notEqual(pathDraftKey(before, 'a'), pathDraftKey({}, 'one'));
+  const pending = { a: '/TV/one' };
+  assert.deepEqual(refreshDraft(before, pending, after).values, { b: '/TV/one' });
+  assert.deepEqual(refreshDraft(before, pending, after, pending).values, { b: '' });
+  for (const changed of [other, state('one', 'b', 'directory-picker'), { ...after, asymmetricProtectedFields: ['b'] }]) {
+    assert.deepEqual(refreshDraft(before, pending, changed).locked, ['a']);
+  }
+  const fixed = state('one', 'a');
+  const preset = { ...fixed.schema.sections[0]!.fields[0]!, options: [{ label: 'Path', value: '/TV/one' }] };
+  const schema = { ...fixed.schema, sections: [{ ...fixed.schema.sections[0]!, fields: [preset, fixed.schema.sections[0]!.fields[1]!] }] };
+  assert.throws(() => checkedActionDraftKeys({ ...fixed, schema }, true), /response/);
 });

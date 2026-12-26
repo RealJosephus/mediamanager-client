@@ -142,7 +142,7 @@ export function liveSourceAdmin(tr, request, { postDeletes = false, listingCatal
         const id = prefix + field.id;
         fields.push({ ...field, id });
         values[id] = value;
-        if (field.kind !== 'secret' && field.kind !== 'file-picker' && field.id !== 'clearAgent' && field.id !== 'clearReferrer') {
+        if (field.kind !== 'secret' && field.id !== 'clearAgent' && field.id !== 'clearReferrer') {
           // Display ordinals are not identities. Keep the actual source and
           // option IDs in the plugin even when several rows share a name.
           const identity = JSON.stringify([group, type, row?.Id ?? (device && deviceIdentity(device)), field.id,

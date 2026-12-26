@@ -66,7 +66,8 @@ test('live sources revalidate files by editor, path type and form revision befor
     assert.doesNotMatch(JSON.stringify(view), /private|secret[=]|News & film/);
     const keys = checkedActionDraftKeys(view, true);
     assert.ok(keys?.[key + ':useServerFile']);
-    assert.equal(keys?.[field], undefined);
+    assert.ok(keys?.[field]);
+    assert.equal(keys?.[key + ':Url'], undefined);
     return view;
   };
   let view = await load();

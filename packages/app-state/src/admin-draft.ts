@@ -26,7 +26,8 @@ export function checkedActionDraftKeys(state: Baseline, canPerformActions: boole
   if (!canPerformActions || !keys || typeof keys !== 'object' || Array.isArray(keys)) throw new Error('response');
   const allowed = new Set(state.schema.sections.flatMap(section =>
     section.fields.some(field => field.kind === 'danger-action')
-      ? section.fields.filter(field => ['switch', 'number', 'text', 'select', 'multiselect', 'record-list'].includes(field.kind)
+      ? section.fields.filter(field => (['switch', 'number', 'text', 'select', 'multiselect', 'record-list'].includes(field.kind)
+        || !field.options?.length && (field.kind === 'directory-picker' || field.kind === 'file-picker'))
         && !state.editableFields?.includes(field.id) && !state.asymmetricProtectedFields?.includes(field.id)).map(field => field.id)
       : []));
   const unique = new Set<string>();
@@ -41,6 +42,13 @@ export function checkedActionDraftKeys(state: Baseline, canPerformActions: boole
 
 export function different(left: unknown, right: unknown) {
   return JSON.stringify(left) !== JSON.stringify(right);
+}
+
+// An action's display index can be reassigned to a different record after a refresh.
+// Only retain the traversal for the same owner. Grants stay with the original revision.
+export function pathDraftKey(view: Pick<Baseline, 'actionDraftKeys'>, id: string) {
+  const keys = view.actionDraftKeys;
+  return keys && Object.hasOwn(keys, id) ? 'action/' + keys[id] : 'field/' + id;
 }
 
 // Embedded documents are sent as complete records. Reapply only the keys the editor actually changed.

@@ -1,4 +1,4 @@
-import { different, refreshDraft } from './admin-draft.ts';
+import { different, pathDraftKey, refreshDraft } from './admin-draft.ts';
 import { i18n } from '@mediamanager/i18n';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
@@ -100,6 +100,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   const directories = useRef(new Map<string, { revision: string; trail: readonly string[] }>());
 
   function apply(next: AdminView) {
+    directories.current.clear();
     setView(next);
     setDraft(next.values);
     setConflict(undefined);
@@ -107,6 +108,8 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
 
   function refresh(previous: AdminView, current: typeof draft, next: AdminView, review: boolean, saved = {}) {
     const { values, pending, locked } = refreshDraft(previous, current, next, saved);
+    const retained = new Set(pending.map(id => pathDraftKey(next, id)));
+    for (const key of directories.current.keys()) if (!retained.has(key)) directories.current.delete(key);
     if (previous.query && next.query?.section === previous.query.section) {
       const inputs = previous.schema.sections.find(group => group.id === previous.query?.section);
       for (const field of next.schema.sections.find(group => group.id === next.query?.section)?.fields ?? []) {
@@ -169,6 +172,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   }, [viewRevision, view, draft, busy]);
 
   function setValue(id: string, value: unknown) {
+    if (view && value === '') directories.current.delete(pathDraftKey(view, id));
     setDraft(current => ({ ...current, [id]: value }));
   }
 
@@ -180,8 +184,9 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   // Saving another section or completing an action refreshes the snapshot while retaining other drafts.
   // A retained path needs a fresh grant from every parent, starting at the provider's roots.
   async function checkDirectories(snapshot: AdminView, inputs: Readonly<Record<string, unknown>>) {
-    for (const [id, selection] of directories.current) {
-      if (selection.revision === snapshot.revision || inputs[id] !== selection.trail.at(-1)) continue;
+    for (const [id, value] of Object.entries(inputs)) {
+      const selection = directories.current.get(pathDraftKey(snapshot, id));
+      if (!selection || selection.revision === snapshot.revision || value !== selection.trail.at(-1)) continue;
       let parent: string | undefined;
       const file = snapshot.schema.sections.some(group => group.fields.some(field => field.id === id && field.kind === 'file-picker'));
       for (const [i, path] of selection.trail.entries()) {
@@ -414,7 +419,9 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       act: view?.canPerformActions ? (id: string, attachment?: string) => act(section, id, attachment) : undefined,
       readImage: view ? (id: string) => host.readAdminImage(slotId, view.revision, id) : undefined,
       browse: view?.canBrowseDirectories ? (id: string, parent?: string) => host.browseAdminDirectory(slotId, view.revision, id, parent) : undefined,
-      directoryChosen: (id: string, trail: readonly string[]) => { if (view) directories.current.set(id, { revision: view.revision, trail }); },
+      directoryChosen: (id: string, trail: readonly string[]) => {
+        if (view) directories.current.set(pathDraftKey(view, id), { revision: view.revision, trail });
+      },
       document: (pageId: unknown) => {
         const page = documents.find(entry => entry.value === pageId);
         return page && !dirty ? () => navigate([...trail, page]) : undefined;

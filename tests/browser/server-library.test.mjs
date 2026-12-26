@@ -808,6 +808,8 @@ async function editAdminSchema(t, engine) {
   const liveWrites = [];
   let network = { CertificatePassword: 'server-private', InternalHttpPort: 8096 };
   const certificate = '/media/owner & cinema.pfx';
+  const playlist = '/media/Live & news.m3u';
+  let playlistPresent = true, playlistChecks = 0;
   let certificatePresent = false;
   const library = { ItemId: '4'.repeat(32), Name: 'Cinema', CollectionType: 'movies', Locations: ['/media'],
     LibraryOptions: { PathInfos: [{ Path: '/media' }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: ['Atlas'] }] } };
@@ -931,6 +933,8 @@ async function editAdminSchema(t, engine) {
       case '/LiveTv/TunerHosts': {
         assert.equal(req.method, 'POST');
         assert.equal(req.headers['if-match'], '"' + String(liveWrites.length + 1).repeat(64) + '"');
+        assert.equal(body.Url, playlist);
+        assert.ok(!Object.hasOwn(body, 'serverFile') && !Object.hasOwn(body, 'useServerFile'));
         liveWrites.push([body.Id, body.TunerCount]);
         if (liveWrites.length === 1) {
           tuners[0].TunerCount = 7;
@@ -965,6 +969,11 @@ async function editAdminSchema(t, engine) {
         assert.equal(req.method, 'POST');
         assert.equal(req.headers['if-match'], undefined);
         if (body.IsFile) {
+          if (body.Path === playlist) {
+            assert.deepEqual(body, { Path: playlist, IsFile: true, ValidateWritable: false });
+            playlistChecks++;
+            return res.writeHead(playlistPresent ? 204 : 404).end();
+          }
           assert.deepEqual(body, { Path: certificate, IsFile: true, ValidateWritable: false });
           return res.writeHead(certificatePresent ? 204 : 404).end();
         }
@@ -975,6 +984,7 @@ async function editAdminSchema(t, engine) {
           assert.equal(url.searchParams.get('path'), '/media');
           assert.equal(url.searchParams.get('includeDirectories'), 'true');
           return json(200, [{ Type: 'Directory', Name: 'Cache', Path: '/media/cache' },
+            { Type: playlistPresent ? 'File' : 'Directory', Name: 'News playlist', Path: playlist },
             { Type: 'File', Name: 'Cinema certificate', Path: certificate }]);
         }
         if (url.searchParams.get('includeFiles') !== 'false') return json(400, {});
@@ -1217,6 +1227,14 @@ async function editAdminSchema(t, engine) {
   await button('Live TV sources').click();
   await button('M3U · First').click();
   const streams = page.locator('.admin-fields').getByRole('spinbutton');
+  const useFile = page.getByRole('switch', { name: 'Browse files on the server' });
+  await useFile.click();
+  await button('Browse files').click();
+  await page.getByRole('button', { name: /^Open directory/ }).click();
+  await option('Media volume').click();
+  await page.getByRole('button', { name: /^Choose file/ }).click();
+  await option('News playlist').click();
+  await page.getByText(playlist, { exact: true }).waitFor();
   await streams.fill('4');
   const updateTuner = async () => {
     await button('Update source').click();
@@ -1224,21 +1242,34 @@ async function editAdminSchema(t, engine) {
   };
   await updateTuner();
   await button('Keep my edits').waitFor();
-  assert.deepEqual(await diff.allTextContents(), ['7', '4']);
+  assert.deepEqual(await diff.allTextContents(), ['Off', 'On', '', playlist, '7', '4']);
   assert.deepEqual(liveWrites, [['1'.repeat(32), 4]]);
   await button('Keep my edits').click();
   assert.equal(await streams.inputValue(), '4');
   await button('M3U · Second').click();
   assert.equal(await streams.inputValue(), '2');
+  assert.equal(await useFile.getAttribute('aria-checked'), 'false');
+  assert.equal(await page.locator('.admin-fields').getByText(playlist, { exact: true }).count(), 0);
   await button('M3U · First').click();
+  await page.locator('.admin-fields').getByText(playlist, { exact: true }).waitFor();
   assert.equal(await streams.inputValue(), '4');
   assert.equal(await button('Apply changes').count(), 0);
   assert.doesNotMatch(await page.locator('.admin-panel').textContent(), /private-value/);
+  playlistPresent = false;
+  await updateTuner();
+  await page.getByRole('alert').filter({ hasText: 'file is no longer available' }).waitFor();
+  assert.equal(playlistChecks, 1);
+  assert.equal(liveWrites.length, 1);
+  playlistPresent = true;
   await updateTuner();
   await page.getByText('Source saved.', { exact: true }).waitFor();
   await page.locator('.admin-save-bar').waitFor({ state: 'detached' });
   assert.deepEqual(liveWrites, [['1'.repeat(32), 4], ['1'.repeat(32), 4]]);
   assert.deepEqual(tuners.map(row => [row.FriendlyName, row.TunerCount]), [['Second', 2], ['First', 4]]);
+  assert.equal(playlistChecks, 2);
+  assert.equal(tuners[1].Url, playlist);
+  assert.match(tuners[0].Url, /private-value/);
+  assert.doesNotMatch(await page.locator('.admin-panel').textContent(), /private-value|Live & news/);
 }
 
 async function checkProfilePicture(page, current) {
