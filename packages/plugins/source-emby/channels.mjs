@@ -179,8 +179,9 @@ export function channelAdministration(request, json, userId, serverId, translate
 
   /** @param {string} page */
   async function editor(page) {
-    const link = links.get(page);
-    if (!link) throw changed();
+    const stored = links.get(page);
+    if (!stored) throw changed();
+    const link = stored;
     const tr = translate();
     const prior = await review(link);
     const { item, total, guides, channels, selected, mapped } = prior;
@@ -238,7 +239,8 @@ export function channelAdministration(request, json, userId, serverId, translate
         !record(input) || Object.keys(input).some(field => field !== 'guideChannel' || !provider)) throw forbidden();
       const choice = channels.find((_, i) => input.guideChannel === 'option.' + i);
       if (provider && !choice) throw forbidden();
-      if (links.get(page) !== link || JSON.stringify(await review(link)) !== JSON.stringify(prior)) throw changed();
+      if (links.get(page) !== link || JSON.stringify(await review(link)) !== JSON.stringify(prior) ||
+        links.get(page) !== link) throw changed();
       const base = path + '/' + item.id + '/';
       if (command === 'disable' || command === 'enable') {
         const disabled = command === 'disable';
