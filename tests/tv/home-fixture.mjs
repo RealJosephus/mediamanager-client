@@ -27,7 +27,10 @@ export function homeFixture() {
     if (route === path || route === 'Users/Me') return json(200, user);
     if (route === path + '/Views') return page([movies]);
     if (route === 'usersettings/' + account) return json(200, {});
-    if (route === 'Localization/Cultures') return json(200, [{ ThreeLetterISOLanguageName: 'eng', DisplayName: 'English' }]);
+    if (route === 'Localization/Cultures') return json(200, [
+      { TwoLetterISOLanguageName: 'en', ThreeLetterISOLanguageName: 'eng', DisplayName: 'English' },
+      { TwoLetterISOLanguageName: 'ja', ThreeLetterISOLanguageName: 'jpn', DisplayName: 'Japanese' },
+    ]);
     if (route === path + '/HomeSections') {
       if (req.method === 'GET') {
         record({ display: query.get('displayMode'), editing: query.get('isEditMode') === 'true' });

@@ -16,6 +16,7 @@ import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { ClientMediaStore } from '../../packages/sqlite-engine/src/index.ts';
 import { bilibiliEndpoints, bvid, key } from '../plugins/bilibili-endpoints.ts';
 import { directoryFixture } from './directory-fixture.mjs';
+import { homeFixture } from './home-fixture.mjs';
 
 // The executable embeds DanmakuVM.h from the production TV module. No source interpreter fallback.
 const [, , executable, imageDirectory] = process.argv;
@@ -71,6 +72,7 @@ const originalTriggers = '[{"Type":"IntervalTrigger","IntervalTicks":92233720368
 let triggers = originalTriggers;
 const binary = Uint8Array.from({ length: 192 * 1024 + 19 }, (_, i) => i % 251);
 const directory = directoryFixture(binary, binary);
+const home = homeFixture();
 let address, pollMode = 'waiting', stallStarted, stallClosed, negotiation;
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, address), route = url.pathname.replace(/^\/base\/(?:emby\/)?/, '');
@@ -79,6 +81,10 @@ const server = createServer(async (req, res) => {
   const body = Buffer.concat(pieces);
   const json = (value, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
   calls.push({ path: url.pathname, method: req.method, headers: req.headers, body });
+  if (route.startsWith('home/emby/')) {
+    return home(req, res, route.slice('home/emby/'.length), url.searchParams, body.length ? JSON.parse(body) : undefined,
+      () => {}, (status, data) => json(data, status));
+  }
   if (route.startsWith('directory/')) {
     return directory(req, res, route.slice('directory/'.length), body.length ? JSON.parse(body) : undefined, () => {});
   }
@@ -478,6 +484,20 @@ try {
   assert.equal(await hub.unlockProfile(embyMount.slotId, '0168'), 'accepted');
   assert.equal(hub.realtimeSlots().some(s => s.slotId === embyMount.slotId), true);
   await hub.removeSlot(embyMount.slotId);
+
+  {
+    const { slotId } = await hub.connectSlot(input('source-emby', {
+      address: new URL('home/', address).href, username: 'reader', password: 'tv-sections',
+    }));
+    const { revision } = await hub.presentation(slotId, { television: true });
+    const editor = await hub.homeEditor(slotId, revision);
+    assert.deepEqual(editor.trackLanguages.audioLanguage.map(choice => choice.value), ['en', 'ja']);
+    assert.deepEqual(editor.blocks.map(row => row.title), ['Hiking', 'Watch later']);
+    const lookup = (group, saved) => hub.homeCandidates(slotId, revision, { group, offset: 0, types: ['movies'], saved });
+    assert.deepEqual(await lookup('tags', ['91']), { entries: [{ value: '91', label: 'Quiet' }], next: null });
+    assert.deepEqual(await lookup('playlist', ['51']), { entries: [{ value: '51', label: 'Evening' }], next: null });
+    await hub.removeSlot(slotId);
+  }
 
   await hub.setPluginEnabled('source-tmdb', true);
   const metadata = await hub.connectSlot({ pluginId: 'source-tmdb', deviceId: 'tv',
