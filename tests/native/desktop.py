@@ -431,7 +431,12 @@ data_home.mkdir()
 downloads = Path(config.name) / "Downloads"
 downloads.mkdir()
 (Path(config.name) / "user-dirs.dirs").write_text(f'XDG_DOWNLOAD_DIR="{downloads}"\n')
-process = subprocess.Popen([sys.argv[1], "--software-gpu", str(fixture)], env={
+launch = [sys.argv[1], "--software-gpu", str(fixture)]
+if os.getenv("TRACE_DESKTOP_SHUTDOWN") == "1":
+    launch = ["gdb", "--batch", "--nx", "--quiet", "--return-child-result",
+              "-iex", "set auto-load off", "-x", str(Path(__file__).with_name("desktop-shutdown.gdb")),
+              "--args", *launch]
+process = subprocess.Popen(launch, env={
     **os.environ, "XDG_CONFIG_HOME": config.name, "XDG_DATA_HOME": str(data_home),
 })
 watcher = watch_dump(process.pid, Path(sys.argv[1]).resolve(),

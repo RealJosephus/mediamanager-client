@@ -21,6 +21,7 @@ on:
       - '!apps/tauri/playback/tests/win32.rs'
       - 'apps/web/**'
       - 'tests/native/desktop.py'
+      - 'tests/native/desktop-shutdown.gdb'
       - 'tests/native/linux_core.py'
       - 'tests/native/android-host-core-test.py'
       - 'tests/native/wayland-desktop.py'
@@ -53,6 +54,11 @@ on:
       - 'tests/browser/fixtures/mask-*.png'
       - 'tests/native/stereo-pair.c'
   workflow_dispatch:
+    inputs:
+      trace_shutdown:
+        description: Repeat X11 shutdown under GDB and report function names on a fault
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -236,6 +242,27 @@ jobs:
             $(pkg-config --cflags --libs wayland-client) -o "$XDG_RUNTIME_DIR/pointer"
           dbus-run-session -- /usr/bin/python3 tests/native/wayland-desktop.py \
             apps/tauri/target/debug/mediamanager-desktop '.test-input/native/Color change.mkv' "$XDG_RUNTIME_DIR/pointer"
+      - name: Diagnose intermittent X11 shutdown faults
+        if: ${{ inputs.trace_shutdown && !cancelled() }}
+        env:
+          DEBUGINFOD_URLS: ''
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          TRACE_DESKTOP_SHUTDOWN: '1'
+        run: |
+          command -v gdb || bash tools/ci/install-ubuntu.sh gdb
+          export LD_LIBRARY_PATH="$PWD/.test-input/native/install/lib"
+          xvfb-run -a -s '-screen 0 1280x800x24 +extension Composite' dbus-run-session -- bash -ec '
+            openbox >.test-output/openbox-trace.log 2>&1 &
+            xcompmgr -n >.test-output/xcompmgr-trace.log 2>&1 &
+            for attempt in {1..10}; do
+              echo "Shutdown pass $attempt"
+              options=()
+              if ((attempt % 3 == 0)); then options+=(--close-in-workspace); fi
+              MEDIAMANAGER_MPV_LOG="$PWD/.test-output/x11-trace.log" \
+                /usr/bin/python3 tests/native/desktop.py apps/tauri/target/debug/mediamanager-desktop "$1" "${options[@]}"
+            done
+          ' -- "$PWD/.test-input/native/Color change.mkv"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -244,6 +271,7 @@ jobs:
             .test-output/native-player.log
             .test-output/x11-player.log
             .test-output/x11-workspace.log
+            .test-output/x11-trace.log
             .test-output/wayland-player.log
             .test-output/native-desktop.png
             .test-output/native-before-pause.png
