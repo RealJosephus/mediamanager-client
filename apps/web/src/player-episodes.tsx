@@ -82,7 +82,7 @@ function EpisodeRow({ item, playing, busy, spoilerBlur, play, details }: {
 }) {
   const t = useMessages();
   const { number: code, title } = episodeLabels(item);
-  const name = [code, title].filter(Boolean).join(' · ') || (item.spoilerHidden ? t('home:details') : item.title);
+  const name = [code, title].filter(Boolean).join(' ') || (item.spoilerHidden ? t('home:details') : item.title);
   const overview = item.spoilerHidden ? '' : item.overview?.trim();
   const split = code && title;
   return <li aria-current={playing || undefined} aria-description={playing ? t('library:nowPlaying') : undefined}>

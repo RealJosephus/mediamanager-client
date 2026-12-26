@@ -354,7 +354,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await checkFeedback('[role=alert]');
   await retry.press('Enter');
   const series = drawer.getByRole('button', { name: 'Choose episodes of Film school' });
-  const addEpisode = code => drawer.getByRole('button', { name: 'Add Film school · ' + code + ' · Framing to the group queue', exact: true });
+  const addEpisode = code => drawer.getByRole('button', { name: 'Add Film school · ' + code + ' Framing to the group queue', exact: true });
   await addEpisode('S1E2').waitFor();
   await addEpisode('S2E4').waitFor();
   const film = drawer.getByRole('button', { name: 'Add The group film to the group queue', exact: true });
@@ -396,7 +396,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   const roomSize = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 568 });
   const rows = drawer.locator('ol li'), current = rows.first().locator('.member');
-  await rows.nth(1).getByRole('button', { name: 'Queue item 2 · Film school · S2E4 · Framing', exact: true }).waitFor();
+  await rows.nth(1).getByRole('button', { name: 'Queue item 2 · Film school · S2E4 Framing', exact: true }).waitFor();
   await rows.nth(2).locator('.list-more').waitFor();
   const colors = node => [getComputedStyle(node).color, getComputedStyle(node).backgroundColor];
   const selectedColors = await current.evaluate(colors);

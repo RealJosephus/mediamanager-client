@@ -1719,7 +1719,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         item={movie ?? (metadataOnlyItem?.domain !== 'series' ? discoveryArt : undefined)}
         series={series ?? (metadataOnlyItem?.domain === 'series' ? discoveryArt : undefined)}
         season={season ?? discoveryArt?.seasons?.find(entry => entry.id === seasonId)}
-        tools={<>{roomStatus}<AppSettingsButton detail count={slots.length} open={openSettings} /></>}>
+        tools={roomStatus}>
       {metadataOnlyItem && !movie && source.current && <DiscoveryDetails entry={metadataOnlyItem} key={metadataOnlyItem.key}
         source={source.current} locale={locales.formatLocale} heading={title} seasonId={seasonId} select={setSeasonId} spoilerBlur={videoPrefs.spoilerBlur.value === 'true'}
         open={openDiscovery}

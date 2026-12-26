@@ -141,7 +141,7 @@ export function episodeHeading(item: EpisodeInfo) {
   const heading = item.seriesName?.trim() || title || tag || message('home:details');
   const code = tag === heading ? '' : tag;
   const name = title === heading ? '' : title;
-  const subtitle = [code, name].filter(Boolean).join(' · ');
+  const subtitle = [code, name].filter(Boolean).join(' ');
   return { heading, code, name, subtitle, text: [heading, subtitle].filter(Boolean).join(' · ') };
 }
 

@@ -88,7 +88,7 @@ test('cards, episode rows and the player share localized episode ranges and spoi
   assert.equal(episodeLabels({ ...item, spoilerHidden: true }).title, '');
   assert.equal(episodeLabels({ ...item, episodeNumberEnd: 6 }).number, '第 7 集');
   const series = { ...item, seriesName: 'Horizon' };
-  assert.equal(episodeHeading(series).text, 'Horizon · 第 1 季 第 7–8 集 · Winter');
+  assert.equal(episodeHeading(series).text, 'Horizon · 第 1 季 第 7–8 集 Winter');
   assert.equal(episodeHeading({ ...series, spoilerHidden: true }).text, 'Horizon · 第 1 季 第 7–8 集');
   assert.equal(episodeHeading({ ...series, title: series.seriesName }).subtitle, '第 1 季 第 7–8 集');
   assert.equal(episodeHeading({ ...item, title: 'S01E07' }).text, '第 1 季 第 7–8 集');

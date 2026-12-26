@@ -3186,11 +3186,11 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   assert.equal(await actor.locator('.credit-grid:not([data-preview]) .card-link').count(), 7);
   const credit = actor.getByRole('button', { name: /Starlight/ });
   await credit.click();
-  const episodeCredit = actor.getByRole('button', { name: 'E3 · Drift 0:10', exact: true });
+  const episodeCredit = actor.getByRole('button', { name: 'E3 Drift 0:10', exact: true });
   await episodeCredit.waitFor();
   assert.equal(await actor.locator('.episode-link').count(), 1);
   assert.equal(await episodeCredit.locator('.episode-image').innerText(), '0:10');
-  assert.equal(await episodeCredit.locator('.episode-body strong').innerText(), 'E3 · Drift');
+  assert.equal(await episodeCredit.locator('.episode-body strong').innerText(), 'E3 Drift');
   assert.ok(await actor.getByRole('button', { name: /View full series/ }).isVisible());
   await episodeCredit.click();
   await page.locator('.detail-episode-picker').filter({ hasText: /^E3$/ }).waitFor();
@@ -3225,6 +3225,12 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   await page.locator('.detail-scroll').evaluate(scroller => { scroller.scrollTop = 0; });
   const seriesArt = await page.locator('.detail-backdrop').elementHandle();
   const artBounds = await seriesArt.boundingBox();
+  assert.ok(await seriesArt.evaluate(image => {
+    const art = image.getBoundingClientRect();
+    const sheet = image.closest('.detail-sheet');
+    const left = sheet.getBoundingClientRect().left + sheet.clientLeft;
+    return Math.abs(art.left - left) < 1 && Math.abs(art.right - left - sheet.clientWidth) < 1;
+  }), 'The backdrop spans the entire sheet, including the reserved scrollbar gutter');
   await seasonTwo.click();
   await page.getByRole('heading', { name: 'Season 2' }).waitFor();
   assert.equal(await seasonGrid.count(), 0);
@@ -3243,7 +3249,7 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   assert.equal(await page.locator('.episode-link').count(), 0);
   await hidePlayed.click();
   assert.equal(await page.getByText('Orbital chronicle.').count(), 0);
-  await page.getByRole('button', { name: 'E1 · Orbit 0:10', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'E1 Orbit 0:10', exact: true }).waitFor();
   const synopsis = page.locator('.episode-synopsis');
   await synopsis.waitFor();
   assert.equal(await synopsis.evaluate(node => getComputedStyle(node).filter), 'none');
@@ -3270,12 +3276,20 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   await page.locator('.detail-back').click();
   await seasonGrid.getByRole('button', { name: /Season 1/ }).click();
   assert.equal(await hidePlayed.getAttribute('aria-pressed'), 'false');
-  const partial = page.getByRole('button', { name: 'E3 · Drift 0:10', exact: true });
+  const partial = page.getByRole('button', { name: 'E3 Drift 0:10', exact: true });
+  assert.ok(await partial.evaluate(button => {
+    const row = button.closest('.detail-episode');
+    const pixel = document.createElement('canvas').getContext('2d');
+    pixel.fillStyle = getComputedStyle(row).backgroundColor;
+    pixel.fillRect(0, 0, 1, 1);
+    const alpha = pixel.getImageData(0, 0, 1, 1).data[3];
+    return alpha > 0 && alpha < 128;
+  }), 'Unplayed rows mute the backdrop with a translucent sheet surface');
   assert.equal(await partial.locator('.episode-image').innerText(), '0:10');
-  assert.equal(await partial.locator('.episode-body strong').innerText(), 'E3 · Drift');
-  assert.equal(await playedRow.locator('.episode-body strong').innerText(), 'E1–2 · Launch');
+  assert.equal(await partial.locator('.episode-body strong').innerText(), 'E3 Drift');
+  assert.equal(await playedRow.locator('.episode-body strong').innerText(), 'E1–2 Launch');
   assert.equal(await partial.locator('.card-progress').evaluate(node => node.style.width), '40%');
-  await page.getByRole('button', { name: 'E1–2 · Launch 0:10', exact: true }).click();
+  await page.getByRole('button', { name: 'E1–2 Launch 0:10', exact: true }).click();
   await page.locator('.detail-episode-picker').filter({ hasText: /^E1–2$/ }).waitFor();
   await backdrop('season-art');
   await page.waitForFunction(() => {
@@ -3294,7 +3308,8 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
       const controls = summary.querySelector('.detail-controls').getBoundingClientRect();
       const synopsis = summary.querySelector('.detail-synopsis').getBoundingClientRect();
       return Math.abs(art.width / art.height - image.naturalWidth / image.naturalHeight) < 0.02 &&
-        play.top > art.bottom && Math.abs(play.left - art.left) <= 2 && play.right <= art.right + 2 &&
+        play.top > art.bottom && Math.abs(play.left - art.left) <= 2 && Math.abs(play.right - art.right) <= 2 &&
+        Math.abs(summary.querySelector('.detail-start .primary').getBoundingClientRect().width - art.width) <= 2 &&
         Math.abs(title.top - art.top) <= 2 && badges.top >= facts.bottom &&
         controls.left > art.right && controls.top >= title.bottom && synopsis.top >= Math.max(controls.bottom, play.bottom) &&
         Math.abs(synopsis.left - art.left) <= 2 && summary.scrollWidth <= summary.clientWidth;
@@ -3310,9 +3325,10 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
       const play = summary.querySelector('.detail-start').getBoundingClientRect();
       const controls = summary.querySelector('.detail-controls').getBoundingClientRect();
       const synopsis = summary.querySelector('.detail-synopsis').getBoundingClientRect();
-      return Math.abs(play.left + play.right - synopsis.left - synopsis.right) < 2 && play.width < synopsis.width &&
+      return Math.abs(play.left - synopsis.left) < 2 && Math.abs(play.right - synopsis.right) < 2 &&
+        Math.abs(summary.querySelector('.detail-start .primary').getBoundingClientRect().width - synopsis.width) <= 2 &&
         play.top >= controls.bottom && play.bottom <= synopsis.top;
-    }), 'Phone playback is centered at its content width after the episode actions at ' + width);
+    }), 'A single phone play button fills the row after the episode actions at ' + width);
   }
   assert.ok(await page.locator('.detail-tracks').evaluate(tracks => {
     const audio = tracks.querySelector('.choice-static');
@@ -3406,7 +3422,10 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
     const stage = node.closest('.stage');
     const title = stage.querySelector('.osd-title').getBoundingClientRect();
     const clock = stage.querySelector('.timeline-row > .time').getBoundingClientRect();
+    const buttons = Array.from(node.querySelectorAll('button'), button => button.getBoundingClientRect()).filter(box => box.width);
     return logo.width > 0 && logo.left < innerWidth / 4 && logo.top < innerHeight / 4 &&
+      buttons.length >= 2 && buttons.every(box => Math.abs(box.top + box.height / 2 - logo.top - logo.height / 2) <= 1 &&
+        logo.height <= box.height && box.height >= 44) &&
       title.top > innerHeight / 2 && title.bottom <= clock.top + 1 && Math.abs(title.left - clock.left) <= 1;
   }), 'Keep the logo at the top left and the title immediately above the clock');
   await toolbar.getByRole('button', { name: 'Play on another device' }).waitFor({ timeout: 3500 });
@@ -3480,7 +3499,7 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   assert.deepEqual(await drawer.boundingBox(), originalFrame);
   assert.equal(await info.first().locator('small').innerText(), 'E1');
   assert.equal(await info.first().locator('strong').innerText(), 'Orbit');
-  assert.equal(await info.first().getAttribute('aria-label'), 'Details · E1 · Orbit');
+  assert.equal(await info.first().getAttribute('aria-label'), 'Details · E1 Orbit');
   const drawerTitle = info.first().locator('.hover-title');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await drawerTitle.hover();
@@ -3560,7 +3579,7 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   await page.keyboard.press('Escape');
   await overview.waitFor();
   assert.equal(await info.first().evaluate(button => document.activeElement === button), true);
-  assert.equal(await page.locator('.osd-title bdi').textContent(), 'S1E1–2 · Launch');
+  assert.equal(await page.locator('.osd-title bdi').textContent(), 'S1E1–2 Launch');
   await page.keyboard.press('Escape');
   await seasons.waitFor();
   assert.equal(await second.evaluate(button => document.activeElement === button), true);
@@ -3576,7 +3595,7 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/Stopped')).length, 0);
   await page.locator('.transport-row').getByRole('button', { name: 'Next episode' }).tap();
   await page.locator('.detail-episode-picker').filter({ hasText: /^E3$/ }).waitFor({ state: 'attached' });
-  await page.locator('.osd-title').getByText('S1E3 · Drift').waitFor();
+  await page.locator('.osd-title').getByText('S1E3 Drift').waitFor();
   await pause.waitFor();
   await outputTone(page, 960);
   assert.ok(await page.evaluate(() => document.fullscreenElement?.contains(document.querySelector('.stage[data-immersive]'))));
@@ -3656,7 +3675,7 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   await page.locator('.catalog-tabs').getByRole('button', { name: 'Next up', exact: true }).click();
   const nextCard = libraryCard(page, 'Drift');
   await nextCard.waitFor();
-  assert.match(await nextCard.innerText(), /Starlight\s+S1E3\s*·\s*Drift/);
+  assert.match(await nextCard.innerText(), /Starlight\s+S1E3\s+Drift/);
   await nextCard.focus();
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 720 });
@@ -5976,7 +5995,9 @@ test('a standalone discovery source has a searchable home, real details and seas
       return json({ total_pages: 1, results: movie ? term === 'partial' ? [film] : [] : term === 'nowhere' ? [] : [series] });
     }
     if (url.pathname === '/movie/21') return json({ ...film, runtime: 95, vote_average: 8.3, backdrop_path: '/view.jpg',
-      genres: [{ name: 'Documentary', id: 99 }, { name: 'Other' }], production_companies: [{ name: 'Ocean Film', id: 45 }],
+      genres: [{ name: 'Documentary', id: 99 }, { name: 'Other' }],
+      production_companies: [{ name: 'Ocean Film', id: 45 },
+        ...Array.from({ length: 22 }, (_, i) => ({ id: i + 101, name: 'Production company ' + i }))],
       credits: { cast: [{ id: 1, name: 'Anna', character: 'Guide' },
         ...Array.from({ length: 10 }, (_, i) => ({ id: i + 2, name: 'Diver ' + i }))] },
       videos: { results: [{ type: 'Trailer', site: 'YouTube', key: 'ABcdef12345', name: 'Trailer' }] } });
@@ -6147,6 +6168,19 @@ test('a standalone discovery source has a searchable home, real details and seas
   const person = page.locator('.person-modal');
   const genre = sheet.getByRole('button', { name: 'Documentary', exact: true });
   assert.equal(await sheet.locator('.detail-genres button').count(), 1);
+  const studios = sheet.locator('.detail-studios');
+  const moreStudios = studios.locator('.term-toggle');
+  await moreStudios.waitFor();
+  const compact = await studios.locator('.detail-term:visible').count();
+  assert.ok(compact > 0 && compact < 23);
+  assert.equal(await moreStudios.innerText(), '+' + (23 - compact));
+  assert.equal(await moreStudios.getAttribute('aria-expanded'), 'false');
+  await moreStudios.click();
+  assert.equal(await studios.locator('.detail-term:visible').count(), 23);
+  assert.equal(await moreStudios.getAttribute('aria-expanded'), 'true');
+  await moreStudios.press('Enter');
+  assert.equal(await studios.locator('.detail-term:visible').count(), compact);
+  assert.equal(await sheet.locator('.detail-genres .term-toggle').count(), 0);
   await genre.click();
   await person.getByText(series.name).waitFor();
   await person.getByRole('alert').waitFor();
@@ -7735,8 +7769,11 @@ test('restores a filtered home, browses the selected library and renews an expir
         icons.length > 0 && icons.every(box => box.top === icons[0].top && box.right <= synopsis.right + 1);
     }), 'Poster, actions and full-width synopsis at ' + width);
   }
+  assert.equal(await sheet.locator('.app-settings').count(), 0);
   for (const visible of [false, true]) {
-    await sheet.locator('.app-settings').click();
+    await sheet.locator('.detail-back').click();
+    await sheet.waitFor({ state: 'hidden' });
+    await page.locator('.home-bar .app-settings').click();
     const settings = page.locator('.mm-settings-modal');
     await settings.getByRole('button', { name: 'Display and playback' }).click();
     for (const name of ['Show posters in details', 'Show the estimated end time', 'Show media information in details']) {
@@ -7744,8 +7781,10 @@ test('restores a filtered home, browses the selected library and renews an expir
     }
     await page.keyboard.press('Escape');
     await settings.waitFor({ state: 'hidden' });
+    await card.click();
+    await sheet.waitFor();
     for (const selector of ['.detail-poster-frame', '.detail-end-time', '.media-info']) {
-      assert.equal(await sheet.locator(selector).count(), visible ? 1 : 0, selector + ' reflects the new preference without reopening the movie');
+      assert.equal(await sheet.locator(selector).count(), visible ? 1 : 0, selector + ' reflects the new preference on reopening the movie');
     }
     assert.match(await playback.first().innerText(), /0:40/);
   }
@@ -8023,7 +8062,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   const feature = { Id: '4'.repeat(32), Name: 'A feature', Type: 'Movie' };
   const short = { Id: '5'.repeat(32), Name: 'A short', Type: 'Episode', SeriesName: 'Horizon', ParentIndexNumber: 1, IndexNumber: 2,
     ImageTags: { Thumb: 'unavailable' }, RunTimeTicks: 900000000, UserData: { PlaybackPositionTicks: 200000000 } };
-  const episodeLabel = 'Horizon · S1E2 · A short';
+  const episodeLabel = 'Horizon · S1E2 A short';
   const playlist = { Id: id, Name: 'Weekend', Type: 'Playlist', IsFolder: true };
   const other = { Id: '6'.repeat(32), Name: 'Another film', Type: 'Movie' };
   const favorites = [feature, other];

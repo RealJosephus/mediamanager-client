@@ -338,7 +338,7 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
         </> : resumeTime && !timeOnArt ? <small className="resume-caption">
           {context && <><HoverTitle>{String(context)}</HoverTitle>{' · '}</>}<span>{resumeTime}</span>
         </small> : code && name ? <small className="episode-caption">
-          <bdi>{code}</bdi><span> · </span><HoverTitle>{name}</HoverTitle>
+          <bdi>{code}</bdi> <HoverTitle>{name}</HoverTitle>
         </small> : context || undefined}
       </CardCaption>
       {compact && !options && <span className="tile-chevron"><Icon name="chevron-right" size={16} /></span>}

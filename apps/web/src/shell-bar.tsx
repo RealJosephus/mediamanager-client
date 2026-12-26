@@ -62,11 +62,11 @@ export function FileActions({ library, stream, toggle, folder, files }: {
   </div>;
 }
 
-export function AppSettingsButton({ open, count, disabled, detail }: {
-  open(): void; count?: number; disabled?: boolean; detail?: boolean;
+export function AppSettingsButton({ open, count, disabled }: {
+  open(): void; count?: number; disabled?: boolean;
 }) {
   const t = useMessages();
-  return <button type="button" className={detail ? 'secondary app-settings' : 'mm-pill-btn mm-pill-btn--icon app-settings'}
+  return <button type="button" className="mm-pill-btn mm-pill-btn--icon app-settings"
     disabled={disabled} onClick={open} aria-haspopup="dialog" aria-label={t('home:settings')} title={t('home:settings')}
     aria-description={count ? t('library:sources') + ' (' + count + ')' : undefined}>
     <Icon name="settings" size={19} />

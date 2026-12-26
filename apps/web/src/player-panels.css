@@ -10,61 +10,28 @@
   .player-drawer .panel-button:hover { background-color: var(--mm-surface-3); }
 }
 .player-strip .osd-brand {
-  position: relative;
   flex: 1;
   min-width: 0;
-  height: 44px;
   display: flex;
   align-items: center;
   padding-inline: 6px;
-  overflow: visible;
   pointer-events: none;
 }
+.player-strip > .osd-brand:first-child { padding-inline-start: 18px; }
+/* Center the actual artwork on the same axis as the 44px controls. Their painted face is 40px. */
 .player-strip .osd-brand img {
-  position: absolute;
-  inset-block-start: 2px;
-  inset-inline-start: 6px;
   width: auto;
   height: auto;
-  max-width: min(248px, calc(100% - 12px));
-  max-height: clamp(48px, 7.5vh, 68px);
+  max-width: min(100%, 248px);
+  max-height: 40px;
   object-fit: contain;
-  object-position: left top;
   filter: drop-shadow(0 2px 10px rgb(0 0 0 / .68)) drop-shadow(0 1px 2px rgb(0 0 0 / .45));
 }
-.player-strip > .osd-brand:first-child img {
-  inset-block-start: 8px;
-  inset-inline-start: 18px;
-  max-width: min(264px, calc(100% - 24px));
+:is(:fullscreen, .stage[data-immersive], .native-stage):not([data-short-picture]) .player-strip .osd-brand img {
+  max-width: min(100%, 312px);
 }
-[dir="rtl"] .player-strip .osd-brand img {
-  object-position: right top;
-}
-.player-strip .osd-brand img[data-logo-shape="square"] {
-  max-width: min(196px, calc(100% - 12px));
-  max-height: clamp(64px, 11vh, 92px);
-}
-.player-strip .osd-brand img[data-logo-shape="tall"] {
-  max-width: min(156px, calc(100% - 12px));
-  max-height: clamp(88px, 15.5vh, 128px);
-}
-:is(:fullscreen, .stage[data-immersive], .native-stage) .player-strip .osd-brand img {
-  max-width: min(312px, calc(100% - 12px));
-  max-height: clamp(56px, 8.5vh, 82px);
-}
-:is(:fullscreen, .stage[data-immersive], .native-stage) .player-strip .osd-brand img[data-logo-shape="square"] {
-  max-width: min(228px, calc(100% - 12px));
-  max-height: clamp(76px, 12.5vh, 108px);
-}
-:is(:fullscreen, .stage[data-immersive], .native-stage) .player-strip .osd-brand img[data-logo-shape="tall"] {
-  max-width: min(184px, calc(100% - 12px));
-  max-height: clamp(104px, 17.5vh, 148px);
-}
-[data-short-picture] .player-strip .osd-brand img[data-logo-shape] {
-  inset-block-start: 2px;
-  inset-inline-start: 6px;
-  max-height: 42px;
-  max-width: min(148px, calc(100% - 12px));
+[data-short-picture] .player-strip .osd-brand img {
+  max-width: min(100%, 148px);
 }
 .player-drawer, .choice-panel[open][data-player] {
   --control-height: max(34px, var(--tap-target));

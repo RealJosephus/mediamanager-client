@@ -77,7 +77,7 @@ img.mm-img[data-img-variant="card"][data-img-state="loaded"] {
 
 /* 2. Large atmospheric backdrops & hero spotlights:
       Slow radial stage glow beneath the scrim—never harsh diagonal stripes behind typography. */
-.detail-scroll:not([data-episode-full]):has(> img.detail-backdrop[data-img-state="loading"]):not(:has(> img.detail-backdrop[data-img-state="cached"], > img.detail-backdrop[data-img-state="loaded"]))::after,
+.detail-art:has(> img.detail-backdrop[data-img-state="loading"]):not(:has(> img.detail-backdrop[data-img-state="cached"], > img.detail-backdrop[data-img-state="loaded"]))::after,
 .home-spotlight:has(> img.spotlight-art[data-img-state="loading"])::before {
   content: "";
   position: absolute;

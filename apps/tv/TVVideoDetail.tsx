@@ -373,7 +373,7 @@ function Episode({ entry, props, preferred, spoilerBlur }: { entry: LibraryEpiso
   const item = visible ?? entry, url = item.thumbUrl ?? item.posterUrl;
   const [broken, setBroken] = useState<string>();
   const { tag, title } = episodeLabels(item);
-  const name = [entry.seasonNumber === 0 && t('library:special'), tag, title].filter(Boolean).join(' · ') || t('home:details');
+  const name = [entry.seasonNumber === 0 && t('library:special'), tag, title].filter(Boolean).join(' ') || t('home:details');
   const still = url && broken !== url;
   const placeholder = !still && tag && title;
   const shouldMaskOverview = spoilerBlur && !entry.played && entry.position === 0 && !entry.spoilerHidden && !!item.overview && !revealed;

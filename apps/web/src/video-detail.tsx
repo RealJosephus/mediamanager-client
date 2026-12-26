@@ -74,7 +74,14 @@ export function DetailSheet({ children, name, tools, busy, suspended, error, ret
   depth: number; children: ReactNode; name: string; tools: ReactNode; busy: boolean; dismiss(): void | Promise<void>;
 }) {
   const t = useMessages(), panel = useRef<HTMLDialogElement>(null);
+  const art = useRef<HTMLDivElement>(null);
   const outside = useRef(false);
+  function syncScroll(scroll: HTMLElement) {
+    const top = Math.max(0, scroll.scrollTop);
+    scroll.toggleAttribute('data-scrolled', top > 8);
+    // Keep the backdrop under the native scrollbar, moving with the page on scroll and Back.
+    art.current?.style.setProperty('--art-offset', -top + 'px');
+  }
   // The season button navigates within this sheet. Native Back dismisses it
   // just like tapping the backdrop, even when the episode fills the screen.
   const screen = useEpisodeScreen(() => { if (!busy) return dismiss(); });
@@ -120,7 +127,7 @@ export function DetailSheet({ children, name, tools, busy, suspended, error, ret
     // Reopening a works dialog skips the original click. Keep its anchor for the next selection.
     if (target && saved?.work) positions.set(depth, { ...saved, work: undefined });
     setSelection(target && saved?.work ? { depth, work: saved.work } : undefined);
-    scroll.toggleAttribute('data-scrolled', scroll.scrollTop > 8);
+    syncScroll(scroll);
   }, [depth, seasonPage, screen.host, positions, suspended]);
   // Switching a season or advancing an episode replaces the detail in place.
   // Update both parents, keeping their scroll positions while the row is still visible.
@@ -149,15 +156,17 @@ export function DetailSheet({ children, name, tools, busy, suspended, error, ret
     outside.current = false;
   }}>
     {!screen.active && <div className="sheet-handle" data-handle="" aria-hidden="true" />}
+    <div className="detail-art" ref={art} aria-hidden="true">
+      {screen.opening ? createPortal(backdrop, screen.opening) : backdrop}
+    </div>
     <div ref={screen.host} className="detail-scroll" data-episode-full={screen.active || undefined} onClickCapture={event => {
       if ((event.target as Element).closest('dialog') !== panel.current) return;
       const node = (event.target as Element).closest<HTMLElement>('[data-detail-entry]');
       if (node?.dataset.detailEntry) positions.set(depth, { entry: node.dataset.detailEntry, top: event.currentTarget.scrollTop,
         offsets: new Map(detailRails(event.currentTarget).map(([name, rail]) => [name, rail.scrollLeft])), rows });
     }} onScroll={({ currentTarget }) => {
-      currentTarget.toggleAttribute('data-scrolled', currentTarget.scrollTop > 8);
+      syncScroll(currentTarget);
     }}>
-      {screen.opening ? createPortal(backdrop, screen.opening) : backdrop}
       <div className="detail-tools">{tools}</div>
       <EpisodeScreen.Provider value={screen}>
         <WorkNavigation.Provider value={{ rows, visit, select, remember, busy, error, clearError }}>{children}</WorkNavigation.Provider>
@@ -213,7 +222,6 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, c
   const [now, refresh] = useState(Date.now);
   useEffect(() => { const timer = setInterval(() => refresh(Date.now()), 30000); return () => clearInterval(timer); }, []);
   const movie = 'versions' in item ? item : undefined;
-  const works = useContext(WorkNavigation);
   const duration = 'duration' in item && item.duration > 0 ? formatPlaybackTime(item.duration) : undefined;
   const remaining = movie && remainingTime(movie);
   const ends = movie && prefs.showFinish.value === 'true' ? finishTime(movie.duration, movie.position, locale, now, hourCycle) : undefined;
@@ -226,7 +234,7 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, c
   const badges = movie ? mediaBadges(editionFor(movie), playback?.audioIndex) : [];
   const episode = 'type' in item && item.type === 'episode';
   const poster = prefs.poster.value === 'true' ? item.posterUrl : undefined;
-  const groups = workTerms(item);
+  const groups = useMemo(() => workTerms(item), [item]);
   const episodeStart = episode && !playing && !movie?.missing && playback?.action;
   const headingAndControls = <>
     <header className="detail-title">
@@ -269,17 +277,65 @@ export function Summary({ item, locale, hourCycle = 'auto', heading, settings, c
       {children}
       <Synopsis text={item.overview} language={'overviewLanguage' in item ? item.overviewLanguage : undefined} />
       {!!groups.length && <dl className="detail-credits" onKeyDown={moveInGrid}>
-        {groups.map(({ kind, label, terms }) => <div key={kind}>
-          <dt>{t(label)}</dt>
-          <dd className={'detail-' + kind + 's'}>
-            {terms.map(({ term, available }) => works && available ?
-              <button type="button" className="detail-term" key={term.name} data-detail-entry={kind + ':' + term.name}
-                aria-haspopup="dialog" aria-description={t(label)} onClick={() => works.select({ term })}><bdi>{term.name}</bdi></button>
-              : <bdi key={term.name}>{term.name}</bdi>)}
-          </dd>
-        </div>)}
+        {groups.map(group => <TermGroup key={item.id + ':' + group.kind} group={group} />)}
       </dl>}
     </div>
+  </div>;
+}
+
+function TermGroup({ group: { kind, label, terms } }: { group: ReturnType<typeof workTerms>[number] }) {
+  const works = useContext(WorkNavigation), t = useMessages();
+  const list = useRef<HTMLElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [limit, setLimit] = useState(terms.length);
+  useLayoutEffect(() => {
+    const node = list.current!;
+    const items = Array.from(node.querySelectorAll<HTMLElement>(':scope > :not(.term-toggle)'));
+    // Keep short groups intact. Measure whole chips, including localized labels, at the current width.
+    const measure = () => {
+      if (!node.clientWidth) return;
+      node.toggleAttribute('data-measuring', true);
+      const gap = parseFloat(getComputedStyle(node).columnGap);
+      const width = node.clientWidth;
+      const reserve = parseFloat(getComputedStyle(node).fontSize) * 5;
+      let used = 0, lines = 1, fit = 0;
+      for (const item of items) {
+        const size = item.getBoundingClientRect().width;
+        if (used && used + gap + size > width + .5) { lines++; used = 0; }
+        used += (used ? gap : 0) + size;
+        if (lines === 1 && used + gap + reserve <= width) fit++;
+        if (lines > 2) break;
+      }
+      node.removeAttribute('data-measuring');
+      const count = lines > 2 ? Math.max(1, fit) : items.length;
+      if (items.slice(count).includes(document.activeElement as HTMLElement)) setExpanded(true);
+      setLimit(count);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [terms]);
+  const remaining = terms.length - limit;
+  return <div>
+    <dt>{t(label)}</dt>
+    <dd ref={list} className={'detail-' + kind + 's'}>
+      {terms.map(({ term, available }, i) => works && available ?
+        <button type="button" className="detail-term" key={term.name} data-detail-entry={kind + ':' + term.name}
+          data-folded={!expanded && i >= limit || undefined} aria-haspopup="dialog" aria-description={t(label)}
+          onClick={() => works.select({ term })}><bdi>{term.name}</bdi></button>
+        : <bdi key={term.name} data-folded={!expanded && i >= limit || undefined}>{term.name}</bdi>)}
+      {remaining > 0 && <button type="button" className="term-toggle" aria-expanded={expanded}
+        aria-label={t(expanded ? 'library:lessText' : 'workspace:more') + ' ' + t(label)}
+        onClick={event => {
+          const button = event.currentTarget;
+          setExpanded(!expanded);
+          if (expanded) requestAnimationFrame(() => button.scrollIntoView({ block: 'nearest' }));
+        }}>
+        {expanded ? t('library:lessText') : <bdi dir="ltr">+{remaining}</bdi>}
+        <Icon name={expanded ? 'up' : 'down'} size={15} />
+      </button>}
+    </dd>
   </div>;
 }
 
@@ -361,7 +417,7 @@ export function Episode({ entry, season, busy, spoilerBlur = false, open, reveal
   const row = visible ?? entry;
   const { number: code, title } = episodeLabels(row);
   const prefix = entry.seasonNumber === 0 && season !== 0 ? t('library:special') : '';
-  const name = [prefix, code, title].filter(Boolean).join(' · ') || t('home:details');
+  const name = [prefix, code, title].filter(Boolean).join(' ') || t('home:details');
   const time = !entry.missing && entry.duration > 0 ? formatPlaybackTime(entry.duration) : '';
   const shouldBlurSynopsis = spoilerBlur && !unblurred && !entry.played && !entry.spoilerHidden && Boolean(row.overview);
   const synopsis = useRef<HTMLSpanElement>(null);

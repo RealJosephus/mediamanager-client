@@ -72,7 +72,7 @@ function move(root: HTMLElement, from: HTMLElement, direction: Direction, select
 }
 
 const arrows: Record<string, Direction> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
-const gridEntries = '.card-link, .queue-play, .detail-term, .season-card, .media-file-row > button, [data-choice-grid] button';
+const gridEntries = '.card-link, .queue-play, .detail-term, .term-toggle, .season-card, .media-file-row > button, [data-choice-grid] button';
 
 export function moveInGrid(event: ReactKeyboardEvent<HTMLElement>) {
   const root = event.currentTarget, from = event.target;
