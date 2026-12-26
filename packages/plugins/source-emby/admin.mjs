@@ -121,7 +121,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   }
   const validateDirectory = directoryValidator(request, 'ValidateWriteable');
   // Counts report zero for ItemCount even in a populated library and ignore IsFavorite.
-  const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: false, storageInfo: false, categoryCountsOnly: true, inlineNetwork, labels: adminLabels,
+  const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: 'options', storageInfo: false, categoryCountsOnly: true, inlineNetwork, labels: adminLabels,
     validateDirectory,
     shortLibraryLanguages: true, access: { subfolders: true, reportedIds: true },
     policy: { dayGroups: false, resetProviders: false, restrictAdminLogin: true,
@@ -332,7 +332,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       if (page === undefined) return publish(await index());
       if (sharedPages().some(item => item.value === page) || page === 'live-sources' || page.startsWith('log:') || page.startsWith('activity:')
         || page.startsWith('counts:') || page === 'live-discover' || page.startsWith('live-lineup:') || page.startsWith('user:')
-        || page.startsWith('user-copy:') || page.startsWith('user-template:')
+        || page.startsWith('user-copy:') || page.startsWith('user-template:') || page.startsWith('device:')
         || page === 'provider-defaults' || page.startsWith('provider-defaults:')
         || page.startsWith('task:') || page.startsWith('library:') || page.startsWith('metadata:')) {
         return publish(await shared.loadAdminState(page, undefined, clientLocale, formats), undefined, true);

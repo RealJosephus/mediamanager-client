@@ -393,6 +393,7 @@ export function adminOperations(request, root, options = {}) {
     : extension?.pages?.owns(page) ? 'extension'
     : defaults.owns(page) ? 'defaults'
     : ['overview', 'libraries', 'sessions', 'devices', 'keys', 'users', 'system'].includes(page) ? page : page.startsWith('library:') ? 'library'
+    : page.startsWith('device:') ? 'devices'
     : page.startsWith('task:') ? 'task'
     : metadata.owns(page) ? 'metadata'
     : page.startsWith('package:') ? 'catalog'
@@ -487,7 +488,7 @@ export function adminOperations(request, root, options = {}) {
     if (page.startsWith('live-map:')) return live.mappings.load(page);
     if (page === 'users') return accounts.index();
     if (page === 'keys') return keys.load();
-    if (page === 'devices') return clients.devicePage();
+    if (page === 'devices' || page.startsWith('device:')) return clients.devicePage(page);
     if (page === 'sessions') return clients.sessionPage();
     if (page === 'tasks') {
       const title = 'Scheduled tasks';
@@ -938,7 +939,7 @@ export function adminOperations(request, root, options = {}) {
         return accounts.act(action, { ...values }, snapshot, consume);
       }
       if (baseline?.page === 'Branding' && branding) return branding.act(action, values, resolveForm(baseline), () => resolveForm(baseline));
-      if (baseline?.page === 'devices') {
+      if (baseline?.page === 'devices' || typeof baseline?.page === 'string' && baseline.page.startsWith('device:')) {
         const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);
         return clients.act(action, { ...values }, snapshot, consume);
       }

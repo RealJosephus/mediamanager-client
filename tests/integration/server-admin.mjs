@@ -654,8 +654,10 @@ export async function verifyAccountOperations(session, address, connect, kind, v
   }
   await checkLogin(name, initialPassword ? password : '');
   const screen = randomUUID(), alias = 'Reading room ' + screen.slice(0, 6);
-  const inspectDevice = async () => {
-    const form = await view('devices');
+  const inspectDevice = async (directoryOnly = false) => {
+    let form = await view('devices');
+    const options = form.pages?.find(link => link.label.endsWith(' · ' + screen));
+    if (options && !directoryOnly) form = await view(options.value);
     const entries = form.schema.sections.filter(section => section.fields.some(field => field.kind === 'status-card'
       && String(form.values[field.id]).split('\n')[0] === screen));
     assert.ok(entries.length <= 1, 'Expected one registration per test device');
@@ -672,26 +674,25 @@ export async function verifyAccountOperations(session, address, connect, kind, v
     await temporary.browseMovies('', 0);
     const registered = await inspectDevice();
     assert.ok(registered, kind + ' did not list the newly authenticated device');
-    if (kind !== 'emby') {
-      await registered.rename(alias);
-      const renamed = await inspectDevice();
-      assert.equal(renamed.title, alias);
-      assert.equal(renamed.custom, alias);
-      await renamed.rename('');
-      const cleared = await inspectDevice();
-      assert.equal(cleared.title, registered.title);
-      assert.equal(cleared.custom, '');
-      if (kind === 'mediamanager') {
-        temporary = await signIn(name, pw, screen);
-        await assert.rejects(cleared.remove(), /configuration-changed/);
-        await temporary.browseMovies('', 0);
-      }
-    } else assert.equal(registered.custom, undefined);
-    const latest = await inspectDevice();
+    assert.equal(registered.custom, '');
+    await registered.rename(alias);
+    const named = await inspectDevice();
+    assert.equal(named.title, alias);
+    assert.equal(named.custom, alias);
+    await named.rename('');
+    const cleared = await inspectDevice();
+    assert.equal(cleared.title, registered.title);
+    assert.equal(cleared.custom, '');
+    if (kind === 'mediamanager') {
+      temporary = await signIn(name, pw, screen);
+      await assert.rejects(cleared.remove(), /configuration-changed/);
+      await temporary.browseMovies('', 0);
+    }
+    const latest = await inspectDevice(true);
     await latest.remove();
     assert.equal(await inspectDevice(), undefined);
     await assert.rejects(temporary.browseMovies('', 0), /unauthorized/);
-    assert.equal((await view('system')).baselineSnapshot.page, 'system');
+    assert.ok(String((await view('system')).values.server).includes(session.serverId));
   } finally { await temporary.signOut(); }
   const preferences = await view(added.value);
   const audio = 'preferences.AudioLanguagePreference', subtitle = 'preferences.SubtitleLanguagePreference';

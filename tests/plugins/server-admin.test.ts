@@ -2651,6 +2651,60 @@ test('device administration scopes revocation to one exact device and preserves 
   assert.deepEqual(writes, ['POST Devices/Options?id=desk+%26+office', 'DELETE Devices?id=desk+%26+office']);
 });
 
+test('Emby loads only the selected name and checks both identifiers and the current option before saving', async () => {
+  const screen = { Id: '7', Name: 'Studio', ReportedDeviceId: 'desk' };
+  const other = { Id: '4', Name: 'Second', ReportedDeviceId: 'hall' };
+  const rows = [screen, other];
+  const writes: unknown[] = [];
+  let custom: unknown, reads = 0;
+  const session = embyAdmin(async (path, init) => {
+    if (path === 'Users/' + id) return Response.json({ Id: id, ServerId: 'server', Policy: { IsAdministrator: true } });
+    if (path === 'Devices') return Response.json({ Items: rows, TotalRecordCount: 0 });
+    assert.equal(path, 'Devices/Options?id=7');
+    if (init?.method !== 'POST') {
+      reads++;
+      return Response.json({ CustomName: custom });
+    }
+    const body = JSON.parse(String(init.body));
+    writes.push(body);
+    custom = body.CustomName;
+    screen.Name = body.CustomName || 'Studio';
+    return new Response(null, { status: 204 });
+  }, id, 'server', 'en-US', address + '/emby/', 'desk');
+  const directory = await session.loadAdminState('devices');
+  assert.equal(reads, 0);
+  const link = directory.pages!.find(page => page.label === 'Studio · desk')!;
+  const open = () => session.loadAdminState(link.value);
+  await assert.rejects(session.loadAdminState('device:9000'), /forbidden/);
+  rows.reverse();
+  let form = await open();
+  const rename = (name: string) => session.performAdminAction('renameDevice:0', { 'name:0': name }, form.baselineSnapshot);
+  assert.equal(reads, 1);
+  assert.ok(validateUiSchema(form.schema).valid);
+  assert.equal(form.values['name:0'], '');
+  assert.equal(form.schema.sections.length, 1);
+  assert.ok(form.schema.sections[0]!.fields.every(field => !field.id.startsWith('removeDevice:')));
+  custom = 'Studio';
+  await assert.rejects(rename('Conflicting change'), /configuration-changed/);
+  form = await open();
+  screen.ReportedDeviceId = 'replacement';
+  await assert.rejects(rename('Reassigned'), /configuration-changed/);
+  await assert.rejects(open(), /configuration-changed/);
+  screen.ReportedDeviceId = 'desk';
+  form = await open();
+  await rename('  Upstairs & TV  ');
+  await assert.rejects(rename('Replayed'), /configuration-changed/);
+  form = await open();
+  assert.equal(form.values['name:0'], 'Upstairs & TV');
+  await rename(' ');
+  assert.deepEqual(writes, [{ CustomName: 'Upstairs & TV' }, { CustomName: '' }]);
+  assert.equal((await open()).schema.sections[0]!.title, 'Studio');
+  custom = 42;
+  await assert.rejects(open(), /response/);
+  await session.loadAdminState('devices');
+  await assert.rejects(open(), /forbidden/);
+});
+
 test('Emby displays and protects the reported device but revokes the exact reviewed Web registration', async () => {
   const current = { Id: '1', Name: 'Here', ReportedDeviceId: 'current' };
   const remote = { Id: '4', Name: 'Reading room', ReportedDeviceId: 'remote' };

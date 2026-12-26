@@ -44,13 +44,15 @@ function sessionControls(row) {
 /**
  * @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{ currentUser?: string, deviceId?: string, postDeletes?: boolean, deviceNames?: boolean, deviceReview?: DeviceReview, access?: { reportedIds?: boolean } }} options
+ * @param {{ currentUser?: string, deviceId?: string, postDeletes?: boolean, deviceNames?: 'inline' | 'options', deviceReview?: DeviceReview, access?: { reportedIds?: boolean } }} options
  */
-export function connectedClients(tr, request, { currentUser, deviceId, postDeletes = false, deviceNames = true, deviceReview, access }) {
+export function connectedClients(tr, request, { currentUser, deviceId, postDeletes = false, deviceNames = 'inline', deviceReview, access }) {
   /** @type {Map<string, string>} */
   let identities = new Map();
   /** @type {Map<string, string>} */
   let deviceKeys = new Map();
+  /** @type {Map<string, { id: string, reported: string }>} */
+  let devicePages = new Map();
   let serial = 0;
   // The registration used by the Web delete endpoint can be distinct
   // from the persistent identifier sent at sign-in and used by policies.
@@ -88,9 +90,33 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
     return [device.Id, reported(device)].every(id => id !== deviceId && !id.includes(',') && id === id.trim());
   }
 
-  async function devicePage() {
-    const { rows, ambiguous } = await devices();
+  // Some servers replace Name in the directory and expose CustomName
+  // only via the options endpoint. Fetch it just for the selected device.
+  /** @param {Device} row */
+  async function withOptions(row) {
+    const query = new URLSearchParams({ id: row.Id });
+    const options = await (await request('Devices/Options?' + query, { cache: 'no-store' })).json();
+    if (!options || typeof options !== 'object' || Array.isArray(options)
+      || options.CustomName != null && typeof options.CustomName !== 'string') throw Error('response');
+    return { ...row, CustomName: options.CustomName ?? '' };
+  }
+
+  /** @param {string} page */
+  async function devicePage(page) {
+    const detail = page !== 'devices';
+    const target = detail && devicePages.get(page);
+    if (detail && !target) throw Error('forbidden');
+    const { rows: directory, ambiguous } = await devices();
+    let rows = directory;
+    if (target) {
+      const current = directory.find(row => row.Id === target.id);
+      if (!current || ambiguous(current) || reported(current) !== target.reported) throw Error('configuration-changed');
+      rows = [await withOptions(current)];
+    }
     const next = new Map();
+    const links = new Map();
+    /** @type {{ value: string, label: string }[]} */
+    const pages = [];
     /** @type {Record<string, string>} */
     const actionDraftKeys = {};
     /** @type {Record<string, unknown>} */
@@ -102,7 +128,11 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
       values[id] = [reported(row), line([row.AppName, row.AppVersion]), line([row.LastUserName, tr.timestamp(row.DateLastActivity)])].filter(Boolean).join('\n');
       /** @type {Field[]} */
       const fields = [{ id, kind: 'status-card', label: tr('Device details') }];
-      if (deviceNames && !ambiguous(row)) {
+      if (!ambiguous(row) && deviceNames === 'options' && !detail) {
+        const value = 'device:' + ++serial;
+        links.set(value, { id: row.Id, reported: reported(row) });
+        pages.push({ value, label: title + ' · ' + reported(row) });
+      } else if (!ambiguous(row)) {
         const key = JSON.stringify(deviceIdentity(row));
         const identity = deviceKeys.get(key) ?? 'device-' + ++serial;
         next.set(key, identity);
@@ -111,12 +141,13 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
         fields.push({ id: 'name:' + i, kind: 'text', label: tr('Custom name (leave blank for the original name)') },
           action('renameDevice:' + i, tr('Save name'), tr('Change the display name for {name}?', { name: title })));
       }
-      if (!ambiguous(row) && removable(row)) fields.push(action('removeDevice:' + i, tr('Remove device'), tr('Revoke the sign-ins for {name}?', { name: title + ' (' + reported(row) + ')' })));
+      if (!detail && !ambiguous(row) && removable(row)) fields.push(action('removeDevice:' + i, tr('Remove device'), tr('Revoke the sign-ins for {name}?', { name: title + ' (' + reported(row) + ')' })));
       return { id: 'device:' + i, title, fields };
     });
+    if (!detail) devicePages = links;
     deviceKeys = next;
-    return { ...state('devices', tr('Registered devices'), sections, values,
-      rows.map(row => ambiguous(row) ? null : deviceIdentity(row))), actionDraftKeys };
+    return { ...state(page, tr('Registered devices'), sections, values,
+      rows.map(row => ambiguous(row) ? null : deviceIdentity(row))), ...(pages.length && { pages }), actionDraftKeys };
   }
 
   /** @returns {Promise<{ rows: Session[], permitted: Set<string> }>} */
@@ -246,10 +277,13 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
     const [command, index] = id.split(':');
     const prior = baseline.targets[Number(index)];
     if (!prior) throw Error('forbidden');
-    if (baseline.page === 'devices' && (command === 'removeDevice' || command === 'renameDevice')) {
+    if (typeof baseline.page === 'string' && (baseline.page === 'devices' || baseline.page.startsWith('device:'))
+      && (command === 'removeDevice' || command === 'renameDevice')) {
       const { rows, ambiguous } = await devices();
-      const row = rows.find(row => row.Id === prior.id);
-      if (!row || ambiguous(row) || JSON.stringify(deviceIdentity(row)) !== JSON.stringify(prior)) throw Error('configuration-changed');
+      const current = rows.find(row => row.Id === prior.id);
+      if (!current || ambiguous(current) || reported(current) !== prior.reported) throw Error('configuration-changed');
+      const row = baseline.page === 'devices' ? current : await withOptions(current);
+      if (JSON.stringify(deviceIdentity(row)) !== JSON.stringify(prior)) throw Error('configuration-changed');
       const query = new URLSearchParams({ id: row.Id });
       const write = deviceReview ? deviceReview.write(prior.revision) : request;
       if (command === 'removeDevice') {
@@ -259,9 +293,10 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
         return { outcome: 'completed', message: tr('Device removed.') };
       }
       const custom = inputs['name:' + index];
-      if (!deviceNames || typeof custom !== 'string') throw Error('forbidden');
+      if (typeof custom !== 'string') throw Error('forbidden');
       check();
-      await write('Devices/Options?' + query, { method: 'POST', body: JSON.stringify({ CustomName: custom.trim() || null }) });
+      const name = custom.trim() || (deviceNames === 'options' ? '' : null);
+      await write('Devices/Options?' + query, { method: 'POST', body: JSON.stringify({ CustomName: name }) });
       return { outcome: 'completed', message: tr('Device name saved.') };
     }
     if (baseline.page !== 'sessions' || !prior.permitted) throw Error('forbidden');
