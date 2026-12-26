@@ -56,7 +56,13 @@ export async function verifyServerLayout(account, movieTitle) {
   const web = await account.presentation({ television: false });
   assert.equal(web.home.sections.find(row => row.originId === block.id)?.title, 'Office listening');
   const current = await account.homeEditor(web.revision);
-  const last = await account.editHome(current.revision, { action: 'move', id: block.id, index: ids.length });
+  const down = await account.editHome(current.revision, { action: 'move', id: block.id, index: 1 });
+  const adjacent = await account.homeEditor(down.revision);
+  assert.deepEqual(adjacent.blocks.map(row => row.id), [ids[0], block.id, ...ids.slice(1)]);
+  const up = await account.editHome(adjacent.revision, { action: 'move', id: block.id, index: 0 });
+  const restored = await account.homeEditor(up.revision);
+  assert.deepEqual(restored.blocks.map(row => row.id), [block.id, ...ids]);
+  const last = await account.editHome(restored.revision, { action: 'move', id: block.id, index: ids.length });
   const after = await account.homeEditor(last.revision);
   assert.deepEqual(after.blocks.map(row => row.id), [...ids, block.id]);
   const removed = await account.editHome(after.revision, { action: 'delete', id: block.id });

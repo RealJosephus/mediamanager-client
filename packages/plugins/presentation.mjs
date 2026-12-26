@@ -312,7 +312,17 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       if (index < 0 && (change.action !== 'save' || id)) throw new Error('forbidden');
       if (change.action === 'move') {
         if (!Number.isInteger(change.index) || change.index < 0 || change.index >= raw.length) throw new Error('request');
-        await post(homePath + '/Move', { Ids: [id], NewIndex: change.index > index ? change.index + 1 : change.index });
+        const expected = raw.map(row => row.Id);
+        expected.splice(index, 1);
+        expected.splice(change.index, 0, id);
+        await post(homePath + '/Move', { Ids: [id], NewIndex: change.index });
+        check(revision);
+        // A successful HTTP response can also mean the server ignored the move.
+        const actual = list(await get(homePath + '?isEditMode=true'));
+        check(revision);
+        if (current !== editor || actual.length !== expected.length || actual.some((row, i) => row.Id !== expected[i])) {
+          throw new Error('configuration-changed');
+        }
       } else if (change.action === 'delete') await post(homePath + '/Delete', { Ids: [id] });
       else {
         if (!sectionEditor || change.action !== 'save') throw new Error('unsupported');

@@ -17,6 +17,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   views?: Row[]; groups?: Row[]; prefs?: Row; config?: Row; policy?: Row; version?: string; sections?: Row[];
   languages?: Row[];
   configurationWrite?(headers: Headers): Response | void;
+  moveSection?(body: Row): void;
   collectionWrite?(): Promise<Response>;
   membershipWrite?(method: string, query: URLSearchParams): void;
   playlistWrite?(path: string, body: Row, headers: Headers): Response | void;
@@ -38,6 +39,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
         if (path === 'Users/AuthenticateByName') return Response.json({ AccessToken: 'test-token', ServerId: 'server',
           User: { Id: user, Name: 'Viewer' } });
         if (method === 'POST' || method === 'DELETE') {
+          if (path.endsWith('/HomeSections/Move')) initial.moveSection?.(body);
           if (path === 'Playlists') return Response.json({ Id: set });
           if (path.startsWith('Playlists/')) {
             const result = initial.playlistWrite?.(path, body, new Headers(init?.headers));
@@ -627,11 +629,14 @@ test('dynamic home sections apply their own exclusions independently of account 
 });
 
 test('server sections keep stable paging seeds, omit unknown queries and edit only original blocks', async () => {
-  const { session, calls } = await fixture(emby, { version: '4.10.0.4', sections: [
+  const sections = [
     { Id: '0', SectionType: 'items', ViewType: 'spotlight', ScrollDirection: 'Vertical' },
     { Id: '1', SectionType: 'future', ViewType: 'text', TextInfo: { Text: 'Maintenance' } },
     { Id: '2', SectionType: 'future' }, { Id: '3', SectionType: 'latestmedia', ParentId: b },
-  ] });
+  ];
+  const { session, calls } = await fixture(emby, { version: '4.10.0.4', sections, moveSection(body) {
+    sections.splice(body.NewIndex, 0, ...sections.splice(sections.findIndex(row => row.Id === body.Ids[0]), 1));
+  } });
   const result = await session.presentation!({ television: false });
   assert.equal(result.home.format, 'dynamic');
   assert.deepEqual(result.home.sections.map(row => row.viewType), ['spotlight', 'text']);
@@ -646,8 +651,22 @@ test('server sections keep stable paging seeds, omit unknown queries and edit on
   assert.equal(pages[0]?.query.get('RandomSeed'), pages[1]?.query.get('RandomSeed'));
   const edit = await session.homeEditor!(result.revision);
   assert.equal(edit.blocks.length, 4);
-  await session.editHome!(result.revision, { action: 'move', id: '0', index: 2 });
-  assert.deepEqual(calls.find(req => req.path.endsWith('/Move'))?.body, { Ids: ['0'], NewIndex: 3 });
+  const moved = await session.editHome!(result.revision, { action: 'move', id: '0', index: 2 });
+  assert.deepEqual(calls.find(req => req.path.endsWith('/Move'))?.body, { Ids: ['0'], NewIndex: 2 });
+  assert.deepEqual((await session.homeEditor!(moved.revision)).blocks.map(row => row.id), ['1', '2', '0', '3']);
+});
+
+test('a successful move response requires the full requested order including unsupported home rows', async () => {
+  for (const race of ['ignored', 'missing', 'reordered']) {
+    const sections = ['a', 'b', 'c'].map(Id => ({ Id, SectionType: Id === 'b' ? 'future' : 'items' }));
+    const { session } = await fixture(emby, { version: '4.10.1.0', sections, moveSection() {
+      if (race === 'missing') sections.splice(1, 1);
+      if (race === 'reordered') sections.reverse();
+    } });
+    const { revision } = await session.presentation!({ television: false });
+    await session.homeEditor!(revision);
+    await assert.rejects(session.editHome!(revision, { action: 'move', id: 'a', index: 2 }), /configuration-changed/);
+  }
 });
 
 test('editing one dynamic home property preserves provider-owned metadata and exact representations', async () => {
