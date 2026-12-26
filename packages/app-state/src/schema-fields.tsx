@@ -53,7 +53,7 @@ export interface FieldControls {
   Switch: ComponentType<ButtonProps & { checked: boolean; description?: string }>;
   Input: ComponentType<{ label: string; value: string; change(text: string): void; disabled: boolean; issue?: string;
     field?: UiSchemaField; multiline?: boolean }>;
-  Choices: ComponentType<{ label: string; choices: readonly UiSchemaOption[]; selected: readonly string[];
+  Choices: ComponentType<{ label: string; choices: readonly UiSchemaOption[]; selected: readonly string[]; preferred?: boolean;
     disabled: boolean } & ({ multiple?: false; choose(value: string): void } | { multiple: true; choose(values: string[]): void })>;
   Dialog: ComponentType<{ label: string; alert?: boolean; cancel(): void; children: ReactNode }>;
   Picture: ComponentType<{ source: string; label: string; loaded(): void; failed(): void }>;
@@ -238,6 +238,8 @@ function PathField({ controls: { Group, Choices, Button, Notice, Dialog }, field
   const chooseFile = field.kind === 'file-picker';
   const folders = entries?.filter(item => item.kind !== 'file');
   const files = chooseFile && entries?.filter(item => item.kind === 'file');
+  const canOpen = folders?.some(entry => !entry.disabled);
+  const canChoose = files && files.some(entry => !entry.disabled);
   function choose(path: readonly UiSchemaOption[]) {
     if (disabled || loading || !path.length || path.at(-1)?.disabled) return;
     directoryChosen?.(field.id, path.map(entry => entry.value));
@@ -252,19 +254,19 @@ function PathField({ controls: { Group, Choices, Button, Notice, Dialog }, field
       {!browse && <Notice text={t('fields:cannotBrowse')} />}
       {(entries || loading || error) && <Dialog label={label} cancel={close}>
         <Notice label={t('fields:location')} text={current?.value ?? t('fields:available')} />
-        {!!folders?.length && <Choices label={t('fields:open')} choices={folders} selected={[]} disabled={disabled || loading}
+        {!!folders?.length && <Choices label={t('fields:open')} choices={folders} selected={[]} disabled={disabled || loading} preferred={canOpen}
           choose={id => { const entry = folders.find(item => item.value === id && !item.disabled); if (entry) void visit([...trail, entry]); }} />}
-        {files && !!files.length && <Choices label={t('fields:chooseFile')} choices={files}
+        {files && !!files.length && <Choices label={t('fields:chooseFile')} choices={files} preferred={!canOpen && canChoose}
           selected={typeof value === 'string' ? [value] : []} disabled={disabled || loading}
           choose={id => { const entry = files.find(item => item.value === id); if (entry) choose([...trail, entry]); }} />}
         {entries && !entries.length && <Notice text={chooseFile ? t('fields:emptyDirectory') : t('fields:noChildren')} />}
         {current && <>
           {!chooseFile && <Button label={t('fields:use')} disabled={disabled || loading} press={() => choose(trail)} />}
-          <Button label={t('fields:parent')} disabled={disabled || loading} press={() => void visit(trail.slice(0, -1))} />
+          <Button label={t('fields:parent')} preferred={!canOpen && !canChoose} disabled={disabled || loading} press={() => void visit(trail.slice(0, -1))} />
         </>}
         {loading && <Notice text={t('fields:loading')} />}
         {error && <Notice text={t('fields:listError')} error />}
-        <Button label={t('fields:cancelBrowse')} press={close} />
+        <Button label={t('fields:cancelBrowse')} preferred={disabled || loading || !current && !canOpen && !canChoose} press={close} />
       </Dialog>}
     </>}
     {!field.required && !!value && <Button label={chooseFile ? t('fields:clearFile') : t('fields:clear')} disabled={disabled} press={() => { set(''); close(); }} />}

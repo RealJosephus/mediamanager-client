@@ -22,6 +22,7 @@ type NativeForm = {
 };
 type FocusTarget = RefObject<(PressableInstance & { requestTVFocus?(): void }) | null>;
 const FormContext = createContext<NativeForm & { lastButton?: RefObject<FocusTarget | null> }>({});
+const DialogReady = createContext(true);
 const ink = (light?: boolean) => light ? 'text-admin-ink text-xl' : 'text-ink text-xl';
 
 async function savedRules(scope: string, field: UiSchemaField) {
@@ -108,7 +109,8 @@ const controls = {
   Button: function Button({ press, ...props }) {
     const { light, lastButton } = useContext(FormContext);
     const ref = useRef<PressableInstance>(null);
-    return <Action ref={ref} light={light} {...props} press={() => {
+    const ready = useContext(DialogReady);
+    return <Action ref={ref} light={light} {...props} preferred={ready && props.preferred} press={() => {
       if (lastButton) lastButton.current = ref;
       press();
     }} />;
@@ -116,6 +118,7 @@ const controls = {
   Switch: function Switch(props) { return <Action light={useContext(FormContext).light} toggle {...props} />; },
   Choices: function Choices(props: ChoiceProps) {
     const { label, selected, choices, disabled } = props;
+    const ready = useContext(DialogReady);
     const searchable = choices.length >= 10 || choices.some(row => row.keywords);
     const { light } = useContext(FormContext), t = useMessages();
     const [draft, setDraft] = useState<readonly string[]>();
@@ -144,7 +147,7 @@ const controls = {
       setDraft(current => current?.includes(value) ? current.filter(item => item !== value) : [...current ?? [], value]);
     }
     return <View className="gap-2">
-      <Action ref={trigger} label={label + ' · ' + (summary || t('common:choose'))} light={light}
+      <Action ref={trigger} label={label + ' · ' + (summary || t('common:choose'))} light={light} preferred={ready && props.preferred}
         disabled={disabled || !initial} press={() => {
           restoring.current = false;
           if (appleTV) setDismissed(false);
@@ -215,16 +218,19 @@ const controls = {
   Dialog: function FieldDialog({ label, cancel, children }) {
     const { light, lastButton } = useContext(FormContext);
     const opener = useRef(lastButton?.current);
+    // Android requests preferred focus only on a false-to-true transition.
+    // A cached listing may arrive before the new modal owns the window.
+    const [ready, setReady] = useState(Platform.OS !== 'android');
     useEffect(() => () => {
       requestAnimationFrame(() => opener.current?.current?.requestTVFocus?.());
     }, []);
-    return <Modal transparent onRequestClose={cancel}>
+    return <Modal transparent onRequestClose={cancel} onShow={() => setReady(true)}>
       <View className="flex-1 justify-center items-center bg-black/70">
         <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
           style={{ maxHeight: '85%', minWidth: '40%', maxWidth: '85%', backgroundColor: light ? '#fff' : '#1a1a1c', padding: 24, borderRadius: 16 }}>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 4 }}>
             <Text accessibilityRole="header" className={light ? 'text-black text-xl' : 'text-white text-xl'}>{label}</Text>
-            {children}
+            <DialogReady.Provider value={ready}>{children}</DialogReady.Provider>
           </ScrollView>
         </TVFocusGuideView>
       </View>
