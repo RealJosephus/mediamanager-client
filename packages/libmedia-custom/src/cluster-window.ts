@@ -191,10 +191,14 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   const segmentEnd = header.segmentEnd ?? prefix.size;
   const boundaries = header.boundaries;
   const audio = tracks.filter(track => track.type === 2);
-  if (audio.length !== audioIndices.length || tracks.some(track => track.number > 255)
+  // The decoder reads a uint32 VINT. Its value has no relation to the
+  // number of streams, or to the source API's stream index.
+  if (audio.length !== audioIndices.length || new Set(audioIndices).size !== audioIndices.length
+    || audioIndices.some(index => !Number.isSafeInteger(index) || index < 0)
+    || tracks.some(track => track.number > 0xffffffff)
     || new Set(tracks.map(track => track.number)).size !== tracks.length) return;
   const keep = tracks.filter(track => track.type !== 2 || track.number === audio[targetAudio]?.number).map(track => track.number);
-  if (keep.length === tracks.length || !tracks.some(track => track.type === 1)) return;
+  if (keep.length > 255 || keep.length === tracks.length || !tracks.some(track => track.type === 1)) return;
   let cues = header.cuesInline;
   if (!cues) {
     const start = header.cuesOffset;

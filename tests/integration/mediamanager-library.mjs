@@ -11,6 +11,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { beginConnectionFlow, beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { verifyFirstRun } from './first-run.mjs';
+import { verifyWideTracks } from './wide-track-numbers.mjs';
 import { provisionProxies, verifyStorageConnections } from './storage-connections.mjs';
 import { connectEmby } from '../../packages/plugins/source-emby/catalog.mjs';
 import { connectJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
@@ -166,6 +167,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const proxy = await listen(t, createNodeProxyServer({ env: {
     PROXY_SIGNING_SECRET: secret, PROXY_SEALING_SECRET: sealing, ALLOW_PRIVATE_UPSTREAM: true,
   } }));
+  await t.test('switch large Matroska track numbers through the server and proxy without moving cues', child =>
+    verifyWideTracks(child, { load, listen, proxy: { url: proxy, signingSecret: secret, sealingSecret: sealing } }));
   const edgeSigning = randomUUID(), edgeSealing = randomUUID();
   const edge = await listen(t, createNodeProxyServer({ env: {
     PROXY_SIGNING_SECRET: edgeSigning, PROXY_SEALING_SECRET: edgeSealing, ALLOW_PRIVATE_UPSTREAM: true,

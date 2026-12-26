@@ -6,6 +6,26 @@ import {
 } from '../../packages/libmedia-custom/src/matroska-cues.ts';
 import { compactWindow, concat, ebmlElement, ebmlUint, ebmlVintSize, indexedMovie } from './ebml.ts';
 
+test('out-of-range Matroska numbers and ambiguous source stream indices cannot select a different track', async t => {
+  const descriptor = { endpoint: 'https://library.example/media', windowParameter: 'extent', tracksParameter: 'retain' };
+  for (const [numbers, indices] of [
+    [[1, 257, 4294967296], [3, 5]], [[1, 257, 257], [3, 5]], [[1, 257, 65540], [3, 3]],
+    [[1, 257, 65540], [-1, 3]], [[1, 257, 65540], [3, 7.5]],
+  ] as const) {
+    const tracks = ebmlElement([0x16, 0x54, 0xae, 0x6b], concat(...numbers.map((n, i) =>
+      ebmlElement([0xae], concat(ebmlElement([0xd7], ebmlUint(n)), ebmlElement([0x83], ebmlUint(i ? 2 : 1)))))));
+    const cues = (start: number) => ebmlElement([0x1c, 0x53, 0xbb, 0x6b], ebmlElement([0xbb], concat(
+      ebmlElement([0xb3], ebmlUint(0)), ebmlElement([0xb7], concat(ebmlElement([0xf7], ebmlUint(1)), ebmlElement([0xf1], ebmlUint(start)))))));
+    const file = concat(ebmlElement([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array()), ebmlElement([0x18, 0x53, 0x80, 0x67],
+      concat(tracks, cues(tracks.length + cues(0).length), compactWindow)));
+    const result = await openMatroskaWindows({ descriptor, audioIndices: indices, selectedAudioIndex: indices[0], signal: t.signal,
+      async fetcher() {
+        return new Response(file.slice(), { status: 206, headers: { 'Content-Range': 'bytes 0-' + (file.length - 1) + '/' + file.length } });
+      } });
+    assert.equal(result, undefined);
+  }
+});
+
 test('relative subtitle and video Cues survive sparse audio removal, arbitrary reads and malformed gap fallback', async t => {
   const tracks = ebmlElement([0x16, 0x54, 0xae, 0x6b], concat(...[1, 2, 2, 17].map((type, i) =>
     ebmlElement([0xae], concat(ebmlElement([0xd7], ebmlUint(i + 1)), ebmlElement([0x83], ebmlUint(type)))))));
