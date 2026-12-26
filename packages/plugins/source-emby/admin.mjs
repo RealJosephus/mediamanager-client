@@ -16,6 +16,7 @@ import { encoderLinks, encoderOwner, openEncoder } from './encoder-pages.mjs';
 import { json } from '../media-browser-values.mjs';
 import { channelAdministration, channelDirectory } from '../media-browser-channels.mjs';
 import { inlineNetwork } from './network-admin.mjs';
+import { serverPackages } from './packages.mjs';
 import { applyEdits, display, needsPremiere, record, rows, translateEditor } from './generic-edit.mjs';
 /** @typedef {import('./generic-edit.mjs').EditForm} EditForm */
 /** @typedef {import('./generic-edit.mjs').WireObject} WireObject */
@@ -121,7 +122,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   // Counts report zero for ItemCount even in a populated library and ignore IsFavorite.
   const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: 'options', activityMode: 'user', orderField: 'Shuffle',
     storageInfo: false, categoryCountsOnly: true, inlineNetwork, labels: adminLabels, minimumPadding: -900,
-    validateDirectory, paths,
+    validateDirectory, paths, packages: { channels: serverPackages(request, root) },
     shortLibraryLanguages: true, access: { subfolders: true, reportedIds: true },
     policy: { dayGroups: false, resetProviders: false, restrictAdminLogin: true,
       unrated: ['Book', 'Game', 'ChannelContent', 'LiveTvChannel', 'Movie', 'Music', 'Trailer', 'Series'] },
@@ -163,7 +164,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       { id: 'EnableHevcEncoding', label: 'Allow HEVC encoding', labelKey: 'server:setting_AllowHevcEncoding', kind: 'switch' },
     ],
   });
-  const sharedPages = () => settingsPages(clientLocale).filter(page => ['system', 'counts', 'activity', 'logs', 'users', 'libraries', 'sessions', 'devices', 'keys', 'tasks', 'server', 'encoding', 'network', 'LiveTv', 'Branding'].includes(page.value));
+  const sharedPages = () => settingsPages(clientLocale).filter(page => ['system', 'counts', 'activity', 'logs', 'users', 'libraries', 'sessions', 'devices', 'keys', 'tasks', 'plugins', 'server', 'encoding', 'network', 'LiveTv', 'Branding'].includes(page.value));
   /** @type {SourceAdminState | undefined} */
   let settings;
   /** @type {Awaited<ReturnType<typeof readTranscoding>> | undefined} */
@@ -396,6 +397,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         }
       }
       if (sharedPages().some(item => item.value === page) || page === 'live-sources' || page.startsWith('log:') || page.startsWith('activity:')
+        || page === 'installed' || page === 'packages' || page.startsWith('package:')
         || channelDirectory(page) || page.startsWith('live-station:')
         || page.startsWith('counts:') || page === 'live-discover' || page.startsWith('live-lineup:') || page.startsWith('user:')
         || page.startsWith('user-copy:') || page.startsWith('user-template:') || page.startsWith('device:')

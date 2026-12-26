@@ -12,6 +12,7 @@ import libraryLabels from './media-browser-library-labels.mjs';
 // Columns follow the language order in localize.mjs. Only plugin-owned literals are keys.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Installed": ["Installed", "已安装", "已安裝", "已安裝", "インストール済み", "설치됨", "Installiert", "Installé", "Instalado", "مثبّت", "מותקן"],
   "Manage channels": ["Manage channels", "管理频道", "管理頻道", "管理頻道", "チャンネルの管理", "채널 관리", "Kanäle verwalten", "Gérer les chaînes", "Gestionar canales", "إدارة القنوات", "ניהול ערוצים"],
   "All channels": ["All channels", "全部频道", "所有頻道", "所有頻道", "すべてのチャンネル", "모든 채널", "Alle Kanäle", "Toutes les chaînes", "Todos los canales", "جميع القنوات", "כל הערוצים"],
   "Manually mapped": ["Manually mapped", "已手动映射", "已手動對應", "已手動配對", "手動で割り当て済み", "수동 매핑됨", "Manuell zugeordnet", "Associées manuellement", "Asignados manualmente", "مرتبطة يدويًا", "משויכים ידנית"],

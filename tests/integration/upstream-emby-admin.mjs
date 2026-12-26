@@ -67,6 +67,20 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
     assert.deepEqual(Object.keys(state.baselineSnapshot), ['revision']);
     return state;
   };
+  assert.ok(index.pages.some(page => page.value === 'plugins'));
+  const plugins = await form('plugins');
+  assert.deepEqual(plugins.pages.map(page => page.value), ['installed', 'packages']);
+  const inventory = await (await admin('Plugins')).json();
+  const installed = await form('installed');
+  assert.equal(fields(installed).some(field => /^plugin:(Enable|Disable):/.test(field.id)), false);
+  for (const plugin of inventory) {
+    const section = installed.schema.sections.find(item =>
+      item.id === 'installed:' + plugin.Id.toLowerCase().replaceAll('-', '') + ':' + plugin.Version);
+    assert.ok(section, 'Missing installed version for ' + plugin.Name);
+    assert.equal(section.title, plugin.Name + ' ' + plugin.Version);
+    if (plugin.CanUninstall === false || plugin.IsCorePlugin) assert.equal(section.fields.length, 1);
+  }
+  await assert.rejects(owner.loadAdminState('repositories'), /forbidden/);
   if (!legacyVideo) {
     const page = pluginPages.find(p => p.Name === 'SubtitleProcessing');
     assert.ok(page, 'Expected the built-in subtitle editor on this release');

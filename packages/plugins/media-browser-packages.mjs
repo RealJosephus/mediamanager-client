@@ -31,8 +31,15 @@ import { action, adminGuid } from './media-browser-controls.mjs';
  * selection(id: string): Promise<string>,
  * configuration(id: string, locale: string, expected?: unknown): Promise<PackageConfiguration>
  * }} PackageGuard */
-/** @typedef {{ version: string, repositoryName: string, repositoryUrl: string, checksum: string, sourceUrl: string, changelog: string, targetAbi: string }} Release */
-/** @typedef {{ guid: string, name: string, owner: string, description: string, overview: string, versions: Release[] }} Package */
+/** @typedef {{ version: string, channel?: string, repositoryName: string, repositoryUrl: string, checksum: string, sourceUrl: string, changelog: string, targetAbi: string }} Release */
+/** @typedef {{ guid: string, name: string, owner: string, description: string, overview: string, premium?: boolean, versions: Release[] }} Package */
+/** @typedef {{
+ * installations(): Promise<Installed[]>,
+ * packages(): Promise<Pick<Package, 'guid' | 'name' | 'owner'>[]>,
+ * detail(id: string): Promise<Package>,
+ * install(pkg: Package, release: Release): Promise<void>,
+ * uninstall(plugin: Installed): Promise<void>
+ * }} ChannelCatalog */
 
 const numericVersion = /^\d+(?:\.\d+){1,3}$/;
 const navigation = [
@@ -82,10 +89,10 @@ function operations(plugin) {
  * Repository and archive addresses are data for the server. All authenticated requests stay on the original connection.
  * @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{ localRepositories?: boolean, bundledRepository?: string, pinRepository?: boolean, local?: PackagePage, guard?: PackageGuard }} [options]
+ * @param {{ localRepositories?: boolean, bundledRepository?: string, pinRepository?: boolean, local?: PackagePage, guard?: PackageGuard, channels?: ChannelCatalog }} [options]
  * @param {import('./media-browser-admin.mjs').ReviewConfiguration} [reviewConfiguration]
  */
-export function packageAdmin(tr, request, { localRepositories = false, bundledRepository, pinRepository = false, local, guard } = {}, reviewConfiguration) {
+export function packageAdmin(tr, request, { localRepositories = false, bundledRepository, pinRepository = false, local, guard, channels } = {}, reviewConfiguration) {
   /** @param {string} path @param {AbortSignal} [signal] @returns {Promise<any[]>} */
   async function list(path, signal) {
     const rows = await (await request(path, { timeoutMs: 120_000,
@@ -96,10 +103,14 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
 
   /** @returns {Promise<Installed[]>} */
   async function plugins() {
+    if (channels) return channels.installations();
     const rows = await list('Plugins');
     if (rows.some(row => !text(row?.Name) || typeof row.Id !== 'string' || !adminGuid.test(row.Id))) throw new Error('response');
     return rows;
   }
+
+  /** @param {Installed} plugin */
+  const actions = plugin => channels ? operations(plugin).filter(verb => verb === 'Uninstall') : operations(plugin);
 
   /** @returns {Promise<State>} */
   async function installed() {
@@ -117,14 +128,14 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       const title = row.Name + ' ' + row.Version;
       const id = 'status:' + i;
       const status = statuses.get(row.Status);
-      values[id] = status ? tr(status) : row.Status;
+      values[id] = status ? tr(status) : row.Status === 'Installed' ? tr('Installed') : row.Status;
       const details = guard && row.features && guard.describe(row.features, tr);
       const features = 'features:' + i;
       if (details) values[features] = details.value;
       return { id: identity, title, fields: [
         { id, kind: 'status-card', label: tr('Status') },
         ...(details ? [{ id: features, kind: /** @type {const} */ ('status-card'), label: details.label }] : []),
-        ...operations(row).map(verb => {
+        ...actions(row).map(verb => {
           const confirm = tr(verb + ' {name}?', { name: title });
           return action('plugin:' + verb + ':' + i, tr(verb), details && row.features?.length
             ? [confirm, details.label + ' · ' + details.value].join('\n') : confirm);
@@ -152,19 +163,23 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     if (!numericVersion.test(release?.version) || !text(release.repositoryUrl) || /[/\\]/.test(pkg.name)
       || pkg.name === '.' || pkg.name === '..' || /^0+$/.test(key(pkg.guid))) return false;
     // Some servers filter the merged package by repository, then choose the first matching version.
-    return pkg.versions.filter(other => other?.version === release.version
+    return pkg.versions.filter(other => other?.version === release.version && (!channels || other.channel === release.channel)
       && (!pinRepository || other.repositoryUrl === release.repositoryUrl)).length === 1;
   }
 
   /** @param {string} page @returns {Promise<State>} */
   async function catalog(page) {
-    const rows = await packages();
-    if (page === 'packages') return menu(page, tr('Plugin catalog'), rows.map(row => ({
-      value: 'package:' + row.guid, label: row.name + (text(row.owner) ? ' · ' + row.owner : ''),
-    })));
-    const pkg = rows.find(row => 'package:' + row.guid === page);
+    if (page === 'packages') {
+      const rows = await (channels ? channels.packages() : packages());
+      return menu(page, tr('Plugin catalog'), rows.map(row => ({
+        value: 'package:' + row.guid, label: row.name + (text(row.owner) ? ' · ' + row.owner : ''),
+      })));
+    }
+    const pkg = channels ? await channels.detail(page.slice('package:'.length))
+      : (await packages()).find(row => 'package:' + row.guid === page);
     if (!pkg) throw new Error('configuration-changed');
-    const previous = guard && (await guard.installations()).find(row => key(row.Id) === key(pkg.guid));
+    const source = guard ?? channels;
+    const previous = source && (await source.installations()).find(row => key(row.Id) === key(pkg.guid));
     /** @type {Record<string, unknown>} */
     const values = { description: text(pkg.description) || text(pkg.overview) || pkg.name };
     /** @type {Section[]} */
@@ -174,20 +189,22 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     ] }];
     if (previous) {
       const status = statuses.get(previous.Status);
-      values.installed = [previous.Name, previous.Version, status ? tr(status) : previous.Status].filter(Boolean).join(' · ');
+      values.installed = [previous.Name, previous.Version, status ? tr(status) : previous.Status !== 'Installed' && previous.Status].filter(Boolean).join(' · ');
     }
     for (const [i, release] of pkg.versions.entries()) {
       if (!release || !text(release.version)) throw new Error('response');
       const id = 'release:' + i;
-      const title = pkg.name + ' ' + release.version;
+      const version = [release.version, channels && release.channel].filter(Boolean).join(' · ');
+      const title = pkg.name + ' ' + version;
       const available = selectable(pkg, release);
       const location = displayAddress(release.repositoryUrl);
-      values[id] = [location, text(release.targetAbi) && 'ABI ' + release.targetAbi,
+      values[id] = [channels && pkg.premium && tr('Premium plugin'), location, text(release.targetAbi) && 'ABI ' + release.targetAbi,
         displayAddress(release.sourceUrl), text(release.checksum), text(release.changelog),
         !available && tr('This version cannot be selected uniquely. Check the enabled repositories.')].filter(Boolean).join('\n');
       sections.push({ id, title, fields: [
-        { id, kind: 'status-card', label: release.repositoryName === release.repositoryUrl ? location : text(release.repositoryName) || tr('Repository') },
-        ...(available ? [{ ...action('install:' + i, tr('Install {version}', { version: release.version }),
+        { id, kind: 'status-card', label: channels ? tr('Plugin catalog') :
+          release.repositoryName === release.repositoryUrl ? location : text(release.repositoryName) || tr('Repository') },
+        ...(available ? [{ ...action('install:' + i, tr('Install {version}', { version }),
           previous ? tr('Update {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: location })
             : tr('Install {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: location })),
           ...(guard && { cancellable: true }) }] : []),
@@ -259,6 +276,8 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
   /** @param {string} page @returns {Promise<State>} */
   async function load(page) {
     if (page === 'plugins') {
+      if (channels) return menu(page, 'Server plugins', navigation.filter(item => item.value !== 'repositories')
+        .map(item => ({ ...item, label: tr(item.label) })));
       /** @type {Map<string, {value: string, label: string}>} */
       const entries = new Map();
       for (const row of await plugins()) {
@@ -269,7 +288,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     }
     if (page === local?.link.value) return local.load(tr);
     if (page === 'installed') return installed();
-    if (page === 'repositories') return sources();
+    if (!channels && page === 'repositories') return sources();
     if (page === 'packages' || page.startsWith('package:')) return catalog(page);
     throw new Error('forbidden');
   }
@@ -277,12 +296,13 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
   /** @param {string} verb @param {number} i @param {Snapshot} baseline */
   async function manage(verb, i, baseline) {
     const original = Array.isArray(baseline.rows) && baseline.rows[i];
-    if (baseline.page !== 'installed' || !original || !operations(original).includes(verb)) throw new Error('forbidden');
+    if (baseline.page !== 'installed' || !original || !actions(original).includes(verb)) throw new Error('forbidden');
     const rows = await (guard ? guard.installations() : plugins());
     const matches = rows.filter(row => key(row.Id) === key(original.Id) && row.Version === original.Version);
     const [row] = matches;
     if (matches.length !== 1 || !row || !numericVersion.test(row.Version) || row.Status !== original.Status
-      || row.Name !== original.Name || !operations(row).includes(verb)) throw new Error('configuration-changed');
+      || row.Name !== original.Name || !actions(row).includes(verb)) throw new Error('configuration-changed');
+    if (channels) return channels.uninstall(row);
     const path = 'Plugins/' + row.Id + '/' + row.Version + (verb === 'Uninstall' ? '' : '/' + verb);
     const method = verb === 'Uninstall' ? 'DELETE' : 'POST';
     if (guard) {
@@ -298,6 +318,18 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     const selected = original?.versions?.[i];
     if (!original || !selected || baseline.page !== 'package:' + original.guid || !selectable(original, selected)) throw new Error('forbidden');
     if (operation?.signal.aborted) return false;
+    if (channels) {
+      const pkg = await channels.detail(original.guid);
+      const release = pkg.versions.find(row => row.version === selected.version && row.channel === selected.channel);
+      if (pkg.guid !== original.guid || pkg.name !== original.name || pkg.owner !== original.owner || pkg.premium !== original.premium
+        || !release || !selectable(pkg, release) || JSON.stringify(release) !== JSON.stringify(selected))
+        throw new Error('configuration-changed');
+      const previous = (await channels.installations()).find(row => key(row.Id) === key(pkg.guid));
+      if (JSON.stringify(previous) !== JSON.stringify(baseline.previous)) throw new Error('configuration-changed');
+      if (operation?.signal.aborted) return false;
+      await channels.install(pkg, release);
+      return true;
+    }
     const rows = await packages(operation?.signal).catch(error => {
       if (operation?.signal.aborted) return [];
       throw error;

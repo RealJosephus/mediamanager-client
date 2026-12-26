@@ -1024,6 +1024,40 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.equal(runtime.plugins.get('dashboard-fixture').enabled, false);
       await manage('Enable', '1.1.0');
       await manage('Uninstall', '1.1.0');
+      const username = 'Package operator', password = randomUUID();
+      const operator = await (await provision('/Users/New', { Name: username, Password: password })).json();
+      await provision('/Users/' + operator.Id + '/Policy', { ...operator.Policy, IsAdministrator: true });
+      const session = await connectEmby({ address, username, password, deviceId: randomUUID(), version: '1' });
+      try {
+        const owner = session.admin;
+        const options = await owner.loadAdminState('plugins');
+        assert.deepEqual(options.pages.map(item => item.value), ['installed', 'packages']);
+        const releases = await owner.loadAdminState('packages');
+        const entry = releases.pages.find(item => item.value === pkg.value);
+        assert.ok(entry);
+        const action = async (state, id) => {
+          assert.ok(validateUiSchema(state.schema).valid);
+          assert.deepEqual(Object.keys(state.baselineSnapshot), ['revision']);
+          assert.equal((await owner.performAdminAction(id, {}, state.baselineSnapshot)).outcome, 'completed');
+        };
+        const pages = () => runtime.plugins.configurationPages().some(item => item.name === 'FixtureEditor');
+        const release = await owner.loadAdminState(entry.value);
+        assert.match(release.schema.sections[1].title, /1\.1\.0 · Release/);
+        await action(release, 'install:0');
+        assert.ok(pages());
+        const prior = await owner.loadAdminState('installed');
+        const removal = state => state.schema.sections.find(section => section.title.startsWith('Dashboard fixture '))
+          .fields.find(field => field.id.startsWith('plugin:Uninstall:')).id;
+        await writeFile(join(source, 'package.json'), JSON.stringify({ ...manifest, version: '1.2.0' }));
+        await act(await view(pkg.value), 'install:0');
+        await assert.rejects(action(prior, removal(prior)), /configuration-changed/);
+        const revised = await owner.loadAdminState('installed');
+        assert.ok(revised.schema.sections.some(section => section.title === 'Dashboard fixture 1.2.0'));
+        assert.equal(runtime.plugins.get('dashboard-fixture').version, '1.2.0');
+        await action(revised, removal(revised));
+        assert.equal(pages(), false);
+        assert.equal((await view('plugins')).pages.some(item => item.value === page.value), false);
+      } finally { await session.signOut(); }
       const current = await view('repositories');
       const index = current.schema.sections.findIndex((_, i) => current.values['url:' + i] === url);
       assert.ok(index >= 0);

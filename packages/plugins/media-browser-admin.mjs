@@ -453,7 +453,7 @@ export function adminOperations(request, root, options = {}) {
   /** @type {Map<string, { revision: string, snapshot: AdminState['baselineSnapshot'], actions?: Map<string, Set<string>> }>} */
   const forms = new Map();
   /** @param {string} page */
-  const slot = page => configurationPages.has(page) || page === 'trickplay' || page === 'repositories' || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
+  const slot = page => configurationPages.has(page) || page === 'trickplay' || page === 'repositories' || page === packages?.local?.link.value || ((packages?.guard || packages?.channels) && page === 'installed') ? page
     : extension?.pages?.owns(page) ? 'extension'
     : page === 'live-sources' || page === 'live-discover' ? 'live-sources'
     : stations && (stations.channelDirectory(page) || page.startsWith(stations.details)) ? 'live-station'
