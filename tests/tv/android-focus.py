@@ -396,6 +396,8 @@ def test_network_library():
     remote("ENTER")
     for label, credential in [("Username", "viewer"), ("Password", "tv-fixture-password")]:
         wait_focus(label)
+        if label == "Password":
+            wait_secret(label, 0)
         adb("shell", "input", "text", credential)
         if label == "Password":
             wait_secret(label, len(credential))

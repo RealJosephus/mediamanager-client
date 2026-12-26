@@ -13,7 +13,8 @@ import { AppState, ScrollView, TVFocusGuideView, useColorScheme, View } from 're
 import { Modal } from './LocalizedModal';
 import { ScopedTheme } from 'uniwind';
 import { PluginFields } from './PluginFields';
-import { Action, NavigationAction, actionListContent } from './Action';
+import { Action, NavigationAction } from './Action';
+import { FormScroll } from './FormScroll';
 import type { openLibrary } from './library';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
@@ -85,7 +86,7 @@ export function LibraryAdmin({ hub, slot, entry, close, insets }: {
     {(admin.error || admin.result || (admin.busy && !admin.refreshing)) && <Text accessibilityLiveRegion="polite" className="text-admin-ink text-lg">
       {admin.error ? t(adminErrorKey(admin.error)) : admin.result ? adminActionMessage(admin.result) : t('admin:loading')}
     </Text>}
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={actionListContent}>
+    <FormScroll>
       {admin.error && (!admin.view || admin.conflict?.unavailable) && <Action light={light} label={t('common:retry')} press={admin.retryLoad} />}
       <View className="flex-row flex-wrap gap-2">{admin.pages?.map(page => <Action light={light} key={page.value} disabled={admin.busy}
         label={schemaText(schema, page.labelKey, page.label, locale)} press={() => exit.open(page)} />)}</View>
@@ -101,7 +102,7 @@ export function LibraryAdmin({ hub, slot, entry, close, insets }: {
         <Action light={light} label={admin.query.resetLabel} disabled={admin.busy || !!admin.conflict} press={() => admin.applyQuery(true)} />
       </View>}
       </>}
-    </ScrollView>
+    </FormScroll>
       {section && admin.dirty && <View className="gap-2 rounded-lg bg-admin-card p-3" style={{ maxHeight: '42%' }}>
         <Text className="text-admin-ink text-xl">{t('admin:review')}</Text>
         {!!admin.conflict?.locked.length && <Text className="text-admin-ink text-lg">{t('admin:locked')}</Text>}

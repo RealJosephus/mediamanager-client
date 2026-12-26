@@ -12,6 +12,7 @@ import { Modal } from './LocalizedModal';
 import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
 import { Action, actionListContent } from './Action';
 import { ChoiceResults } from './ChoiceResults';
+import { useFormInputFocus } from './FormScroll';
 
 type NativeForm = {
   light?: boolean;
@@ -184,6 +185,7 @@ const controls = {
   },
   Input: function Input({ field, label, value, disabled, change, multiline }) {
     const { light, inputRef, submit, lastInput, nativeCredentials } = useContext(FormContext);
+    const updateFocus = useFormInputFocus();
     const [numericDraft, draft] = useState<string>();
     const id = field?.id, number = field?.kind === 'number';
     const advance = !!submit && !!id && !multiline;
@@ -208,7 +210,8 @@ const controls = {
         returnKeyType={advance ? id === lastInput ? 'go' : 'next' : undefined}
         submitBehavior={advance ? id === lastInput ? 'blurAndSubmit' : 'submit' : undefined}
         onSubmitEditing={advance ? event => submit(id!, event.nativeEvent.text) : undefined}
-        onChangeText={text => { if (number) draft(text); change(text); }} onBlur={() => draft(undefined)} />
+        onChangeText={text => { if (number) draft(text); change(text); }}
+        onFocus={updateFocus} onBlur={() => { draft(undefined); updateFocus?.(); }} />
       {number && <View className="flex-row gap-2">
         <Action light={light} label={t('admin:decrease', { name: label })} disabled={disabled || lower === undefined} press={() => adjust(lower)} />
         <Action light={light} label={t('admin:increase', { name: label })} disabled={disabled || higher === undefined} press={() => adjust(higher)} />
