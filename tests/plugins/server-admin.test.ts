@@ -1420,9 +1420,16 @@ test('session commands follow current server grants and cannot affect a replacem
   await assert.rejects(act('resume:0'), /forbidden/);
   await act('pause:0');
   await act('notify:0', { 'message:0': 'Ready' });
+  await act('notify:0', { 'message:0': 'Ready\nfor playback', 'messageTitle:0': ' Lobby ', 'messageSeconds:0': 5 });
+  for (const seconds of [-1, 2147484, 0.1, '5000', NaN]) {
+    await assert.rejects(act('notify:0', { 'message:0': 'Ready', 'messageSeconds:0': seconds }));
+  }
+  await assert.rejects(act('notify:0', { 'message:0': 'Ready', 'messageTitle:0': 'a'.repeat(257) }));
+  await assert.rejects(act('notify:0', { 'message:0': 'a'.repeat(4097) }));
   receiver.PlayState.PlaySessionId = 'next';
   await assert.rejects(act('stop:0'), /configuration-changed/);
-  assert.deepEqual(writes, [['Sessions/receiver/Playing/Pause', null], ['Sessions/receiver/Message', { Text: 'Ready' }]]);
+  assert.deepEqual(writes, [['Sessions/receiver/Playing/Pause', null], ['Sessions/receiver/Message', { Text: 'Ready' }],
+    ['Sessions/receiver/Message', { Text: 'Ready\nfor playback', Header: 'Lobby', TimeoutMs: 5000 }]]);
 });
 
 test('session seek and audio commands bind to the reviewed transport, state and advertised capabilities', async () => {
@@ -1602,13 +1609,16 @@ test('session inputs follow one reviewed playback across reordering and expire w
     return Response.json(rows);
   }, address, { currentUser: id, deviceId: 'local' });
   const before = await session.loadAdminState('sessions');
-  const inputs = { ...before.values, 'position:0': 72, 'volume:1': 40, 'message:1': 'hello' };
+  const inputs = { ...before.values, 'position:0': 72, 'volume:1': 40, 'message:1': 'hello',
+    'messageTitle:1': 'Screen 2', 'messageSeconds:1': 9 };
   rows = [second, first];
   const reordered = await session.loadAdminState('sessions');
   const draft = refreshDraft(before, inputs, reordered);
   assert.equal(draft.values['position:1'], 72);
   assert.equal(draft.values['volume:0'], 40);
   assert.equal(draft.values['message:0'], 'hello');
+  assert.equal(draft.values['messageTitle:0'], 'Screen 2');
+  assert.equal(draft.values['messageSeconds:0'], 9);
   assert.equal(draft.values['position:0'], 0);
   first.PlayState.MediaSourceId = 'two';
   second.PlayState.VolumeLevel = 70;

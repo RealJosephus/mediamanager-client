@@ -57,7 +57,7 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
     await report('start');
     playing = true;
     await report('progress');
-    async function send(action, input) {
+    async function send(action, ...inputs) {
       let state, index;
       const deadline = Date.now() + 5000;
       do {
@@ -76,7 +76,7 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
         }
         await delay(100);
       } while (true);
-      const values = input ? { [input[0] + ':' + index]: input[1] } : {};
+      const values = Object.fromEntries(inputs.map(([field, value]) => [field + ':' + index, value]));
       const offset = commands.length;
       const result = await perform(state, action + ':' + index, values);
       assert.equal(result.outcome, 'completed');
@@ -94,6 +94,10 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
     assert.equal(decoded?.type, 'message');
     assert.equal(decoded.text, text);
     if (kind !== 'emby') assert.equal(decoded.title, 'Message from Server');
+    const temporary = await send('notify', ['messageTitle', 'Lobby'], ['message', 'Ready\nfor playback'], ['messageSeconds', 5]);
+    assert.deepEqual(await receiver.decodeDeviceCommand(temporary), {
+      type: 'message', title: 'Lobby', text: 'Ready\nfor playback', timeoutMs: 5000,
+    });
     const seek = await send('seek', ['position', 2.75]);
     assert.equal(seek.MessageType, 'Playstate');
     assert.equal(seek.Data.Command, 'Seek');

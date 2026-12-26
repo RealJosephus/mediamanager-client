@@ -263,10 +263,15 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
         fields.push(action('mute:' + i, tr(label), tr('Change the mute setting on {name}?', { name: title })));
       }
       if (controls.notify) {
-        actionDraftKeys['message:' + i] = identity + ':message';
-        values['message:' + i] = '';
+        for (const [field, initial] of Object.entries({ messageTitle: '', message: '', messageSeconds: 0 })) {
+          actionDraftKeys[field + ':' + i] = identity + ':' + field;
+          values[field + ':' + i] = initial;
+        }
         sections.push({ id: 'send:' + i, title: tr('Message') + ' · ' + title, fields: [
-          { id: 'message:' + i, kind: 'text', label: tr('Message'), required: true },
+          { id: 'messageTitle:' + i, kind: 'text', label: tr('Message title') },
+          { id: 'message:' + i, kind: 'text', label: tr('Message'), multiline: true, required: true },
+          { id: 'messageSeconds:' + i, kind: 'number', label: tr('Display time in seconds'),
+            description: tr('Use 0 to keep the message open until dismissed.'), min: 0, max: 2147483, step: 1, required: true },
           action('notify:' + i, tr('Send message'), tr('Display this message on {name}?', { name: title })),
         ] });
       }
@@ -317,8 +322,14 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
     const controls = sessionControls(row);
     if (command === 'notify' && before.notify && controls.notify) {
       const message = inputs['message:' + index];
-      if (typeof message !== 'string' || !message.trim()) throw Error('invalid-setting');
-      await request('Sessions/' + encodeURIComponent(row.Id) + '/Message', { method: 'POST', body: JSON.stringify({ Text: message.trim() }) });
+      const title = inputs['messageTitle:' + index] ?? '';
+      const duration = inputs['messageSeconds:' + index] ?? 0;
+      if (typeof message !== 'string' || !message.trim() || message.trim().length > 4096 ||
+          typeof title !== 'string' || title.trim().length > 256 || typeof duration !== 'number' ||
+          !Number.isSafeInteger(duration) || duration < 0 || duration > 2147483) throw Error('invalid-setting');
+      await request('Sessions/' + encodeURIComponent(row.Id) + '/Message', { method: 'POST', body: JSON.stringify({
+        Text: message.trim(), ...title.trim() && { Header: title.trim() }, ...duration && { TimeoutMs: duration * 1000 },
+      }) });
       return { outcome: 'completed', message: tr('Message sent.') };
     }
     if (command === 'seek' && before.duration && controls.duration) {
