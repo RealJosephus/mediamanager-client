@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 import unittest
+import urllib.request
 import xml.etree.ElementTree as ET
 from functools import partial
 from pathlib import Path
@@ -1023,6 +1024,63 @@ def test_books():
     wait_focus("Network television")
 
 
+def test_receiver():
+    open_saved_library()
+    select_button("Sources")
+    select_button("Receive on this TV", scroll=True)
+    instructions = r"Choose Play on another device from a video on the same account\."
+    wait_text(instructions)
+    address = sys.argv[2].replace("10.0.2.2", "127.0.0.1") + "/test-receiver"
+    log = out / "network" / "requests.jsonl"
+
+    def events():
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+    def wait_event(offset, check, timeout=18):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            for event in events()[offset:]:
+                if check(event):
+                    return event
+            time.sleep(0.1)
+        raise AssertionError(events()[offset:][-12:])
+
+    def send(action):
+        offset = len(events())
+        request = urllib.request.Request(address, json.dumps({"action": action}).encode(), {"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            assert response.status == 204
+        return offset
+
+    def change(action, **expected):
+        return wait_event(send(action), lambda event: event.get("item") == "Receiver movie"
+                          and event["path"] == "Sessions/Playing/Progress"
+                          and all(event.get(key) == value for key, value in expected.items()))
+
+    opened = send("play")
+    wait_event(opened, lambda event: event["path"] == "Sessions/Playing" and event.get("item") == "Receiver movie", 40)
+    wait_pixel("receiver-resume", (255, 0, 254))
+    wait_event(opened, lambda event: {"SetAudioStreamIndex", "SetSubtitleStreamIndex", "Mute", "SetVolume"}
+               .issubset(event.get("commands", [])))
+    change("pause", paused=True)
+    change("audio", audio=2, paused=True)
+    change("subtitle", audio=2, subtitle=4)
+    change("external", audio=2, subtitle=5)
+    change("off", audio=2, subtitle=-1)
+    change("volume", volume=36)
+    change("mute", muted=True)
+    change("unmute", muted=False)
+    offset = send("seek")
+    wait_pixel("receiver-seek", (0, 255, 0))
+    wait_event(offset, lambda event: event["path"] == "Sessions/Playing/Progress"
+               and event.get("paused") and abs(event["position"] - 120000000) < 10000000)
+    closed = send("stop")
+    wait_text(instructions)
+    wait_event(closed, lambda event: event.get("enabled") and event.get("commands") == [])
+    select_button("Stop receiving")
+    wait_event(closed, lambda event: event.get("enabled") is False)
+
+
 def test_directory_source():
     open_saved_library()
     select_button("Sources")
@@ -1091,7 +1149,7 @@ def save_window(case):
 try:
     # Authenticate once through the remote. Each remaining case cold-launches the release app.
     suite = unittest.TestSuite()
-    for check in (test_network_library, test_cached_media, test_music, test_live_guide, test_books, test_directory_source):
+    for check in (test_network_library, test_cached_media, test_music, test_live_guide, test_books, test_receiver, test_directory_source):
         suite.addTest(unittest.FunctionTestCase(check, tearDown=partial(save_window, check.__name__)))
     if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
         sys.exit(1)

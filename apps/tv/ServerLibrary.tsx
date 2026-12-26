@@ -67,6 +67,7 @@ type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[]; seas
 type Sequence = { main: LibraryMovie; steps: VideoStep[]; index: number; tracks: Preselection; playlist?: VideoPlaylist };
 type Run = { generation: number; cancelled?: boolean; queue: Sequence; movie: LibraryMovie; stream: LibraryStream; network: NetworkPlayback; seen?: PlaybackState;
   transport?: (command: DeviceTransport) => void | Promise<void>; deferred?: DeviceTransport[];
+  replacement?: Promise<void>; commandActive?: () => boolean; lastTracks?: Preselection;
   readTracks?: Parameters<NetworkPlayback['observe']>[1]; reportedAt: number; running: Promise<unknown>; stopped: boolean; started: boolean };
 type ResumeOptions = { levels?: import('@mediamanager/app-state/playback-levels').PlaybackLevels; mediaSourceId?: string;
   audioStreamIndex?: number; subtitleStreamIndex?: number; paused?: boolean; delays?: TrackDelays; quality?: QualityOption };
@@ -342,6 +343,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     try { const result = await work(); if (operation.current === token) apply(result); }
     catch (reason) {
       const code = reason instanceof Error ? reason.message : '';
+      if (code === 'Playback cancelled' || code === 'cancelled') return;
       if (operation.current === token) setError(t(code === 'identity-mismatch' ? 'library:differentIdentity' : code === 'unauthorized' ? login ? 'library:loginError' : 'library:expired'
         : code === 'playback-limit' ? 'library:playbackLimit'
         : code === 'forbidden' ? 'library:forbidden'
@@ -489,7 +491,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     readTracks = session.readTracks) {
     const previous = session.running;
     session.running = previous.catch(() => undefined).then(async () => {
-      const tracks = await readTracks?.().catch(() => undefined);
+      const tracks = await readTracks?.().catch(() => undefined) ?? session.lastTracks;
+      if (tracks) session.lastTracks = tracks;
       await target.update(session.stream.id, event, state.ended ? state.duration : state.time, state.paused,
         tracks, state.ended, session.stream.isLive ? undefined : state.duration, state.levels);
     });
@@ -618,19 +621,20 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           if (session.stopped || playerRef.current !== session || !mounted.current) return;
           session.stopped = true;
           const state = session.seen ?? { time: position, duration: target.duration, paused: !!resume.paused, ended: false };
-          const retry = !receiver && !target.protectedContent ? recovery.next(stream, reason, true) : undefined;
+          const retry = !target.protectedContent ? recovery.next(stream, reason, true) : undefined;
+          if (receiver) remote.current?.output();
           const continuing = () => mounted.current && playerRef.current === session && !session.cancelled;
-          void run(async () => {
-            const tracks = await session.readTracks?.().catch(() => undefined);
-            const restore: ResumeOptions = { ...resume, paused: state.paused, levels: levels ?? resume.levels, delays: delays ?? resume.delays,
+          session.replacement = run(async () => {
+            await session.running.catch(() => undefined);
+            const tracks = await session.readTracks?.().catch(() => undefined) ?? session.lastTracks;
+            const restore: ResumeOptions = { ...resume, paused: state.paused, levels: levels ?? session.seen?.levels ?? resume.levels, delays: delays ?? resume.delays,
               mediaSourceId: stream.mediaSourceId, audioStreamIndex: tracks?.audio ?? resume.audioStreamIndex ?? stream.audioIndex,
-              subtitleStreamIndex: tracks?.subtitle ?? resume.subtitleStreamIndex };
-            if (retry?.kind === 'local') {
-              await session.running.catch(() => undefined);
-              if (continuing()) {
+              subtitleStreamIndex: tracks?.subtitle ?? resume.subtitleStreamIndex ?? stream.subtitleIndex };
+            if (retry?.kind === 'local' && continuing()) {
+              try {
                 const next = await openSession(hub, queue, target, state.time, restore, recovery, continuing, session, retry.mode);
                 return { next };
-              }
+              } catch (error) { reason = error; }
             }
             await report(hub, session, 'stop', state, async () => tracks ?? {}).catch(() => undefined);
             if (retry?.kind === 'source' && continuing()) {
@@ -646,10 +650,6 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             setPlayer(undefined);
             if (session.cancelled || !result.restore) return;
             const problem = playbackFailure(result.reason);
-            if (receiver) {
-              setError(typeof problem === 'string' ? t(problem) : t('diagnostics:mediaHttp', problem));
-              return;
-            }
             const transcode = target.protectedContent ? undefined : retryTranscode(stream, problem);
             const manual = (quality = resume.quality) => {
               setIssue(undefined);
@@ -664,16 +664,19 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           if (change.qualityId !== undefined && (!quality || quality.id === stream.selectedQualityId)) return;
           const state = session.seen;
           session.stopped = true;
-          const selected = await session.readTracks?.().catch(() => undefined);
+          if (receiver) remote.current?.output();
+          const selected = await session.readTracks?.().catch(() => undefined) ?? session.lastTracks;
+          const valid = session.commandActive;
           try { await report(hub, session, 'stop', state, selected ? async () => selected : undefined); }
           catch { return; }
           finally { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
-          if (mounted.current && !session.cancelled) await play(queue, target, state.time, {
+          if (mounted.current && !session.cancelled && (!valid || valid())) await play(queue, target, state.time, {
             mediaSourceId: stream.mediaSourceId,
             audioStreamIndex: change.audioIndex ?? selected?.audio ?? stream.audioIndex,
-            subtitleStreamIndex: selected?.subtitle, paused: state.paused, delays, levels,
+            subtitleStreamIndex: selected?.subtitle ?? resume.subtitleStreamIndex ?? stream.subtitleIndex,
+            paused: state.paused, delays, levels: levels ?? state.levels,
             quality: change.qualityId === undefined && quality?.original ? resume.quality : quality,
-          });
+          }, valid);
         },
         playbackSettings: target.playbackSettings, subtitleLabels: subtitleTrackLabels(target, stream),
         edition: stream.mediaSourceId === target.versionId ? editionFor(target) : undefined,
@@ -704,13 +707,23 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
 
   const receive = useRef<(command: SourceDeviceCommand, active: () => boolean) => Promise<void>>(async () => {});
   receive.current = async (command, active) => {
-    if (!hub || !receiver || !active() || group || operation.current) throw Error('Playback unavailable');
+    if (!hub || !receiver || !active() || group) throw Error('Playback unavailable');
+    const recovering = playerRef.current;
+    if (command.type === 'play' || command.type === 'stop') setIssue(undefined);
+    if (recovering?.replacement) {
+      if (command.type === 'play' || command.type === 'stop') recovering.cancelled = true;
+      await recovering.replacement;
+      if (!active()) return;
+    }
+    if (operation.current) throw Error('Playback unavailable');
     const previous = playerRef.current;
     if (command.type !== 'play') {
       if (!previous || previous.stopped || previous.movie.slotId !== receiver.slotId) return;
       if (command.type === 'stop') { stopPlayback(); await previous.running; }
       else if (previous.transport) {
-        await previous.transport(command);
+        previous.commandActive = active;
+        try { await previous.transport(command); }
+        finally { previous.commandActive = undefined; }
         if ((command.type === 'audio-track' || command.type === 'subtitle-track') && active() &&
             playerRef.current === previous && !previous.stopped && previous.seen) {
           await report(hub, previous, 'progress', previous.seen);
@@ -761,6 +774,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
 
   function leaveReceiver() {
     remote.current?.enable(false);
+    setIssue(undefined);
     listen(undefined);
     setError('');
     if (changed.current) { changed.current = false; home.refresh(); }
@@ -814,6 +828,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     else if (prompt) prompt.close();
     else if (sync.visible) sync.hide();
     else if (playerRef.current) stopPlayback();
+    else if (receiver && issue) setIssue(undefined);
     else if (receiver) leaveReceiver();
     else if (adminSlot) setAdminSlotId(undefined);
     else if (assistance.active) assistance.cancel();
@@ -841,7 +856,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     return () => subscription.remove();
   }, []);
   // tvOS cannot redispatch an intercepted Menu press to the system. Leave the root gesture to UIKit.
-  const handlesBack = !!(removal || prompt || sync.visible || player || adminSlot || login || sources || discovery || issue || movie || series || work ||
+  const handlesBack = !!(removal || prompt || sync.visible || player || receiver || adminSlot || login || sources || discovery || issue || movie || series || work ||
     legacy && overview?.landing === 'home' || location.path.length || expanded || folders.slot || photosOpen || liveOpen || booksOpen);
   useEffect(() => {
     if (Platform.OS !== 'ios' || !handlesBack) return;
@@ -1013,6 +1028,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     {!!error && <Text className="text-secondary text-lg">{error}</Text>}
     {receiverState === 'registration-failed' && <Action label={localText('common:retry')} press={() => remote.current?.enable(true)} />}
     <Action preferred label={localText('library:stopReceiver')} press={leaveReceiver} />
+    {issue && <VideoFailure issue={issue} close={() => setIssue(undefined)} />}
   </View>);
   if (liveOpen && hub && liveSlots.length) return withMusic(<LiveTv hub={hub} slots={liveSlots} insets={insets}
     guideSettings={id => home.accounts.find(row => row.slot.slotId === id)?.model.settings}

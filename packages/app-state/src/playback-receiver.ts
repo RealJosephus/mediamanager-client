@@ -24,10 +24,10 @@ function announce(source: ReceiverSource, slot: string, enabled: boolean, contro
 export function openPlaybackReceiver(source: ReceiverSource, slot: string, state: (value: ReceiverState) => void,
   deliver: (command: SourceDeviceCommand, active: () => boolean) => Promise<void>) {
   let active = false, closed = false, ready = false, announced = false;
-  let generation = 0, publication = 0, queued = 0;
+  let generation = 0, publication = 0, queued = 0, playback = 0;
   let controls: SourceReceiverControls = { volume: false, mute: false };
   let tracks: ReceiverTracks | undefined;
-  let pending = Promise.resolve();
+  let decoding = Promise.resolve(), pending = Promise.resolve();
   let retire = Promise.resolve();
   function reset() {
     generation++;
@@ -62,12 +62,26 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
     if (!ready || slot !== id || queued >= 32) return;
     const session = generation;
     const decoder = tracks;
-    const current = () => ready && session === generation && active && !closed;
+    const connected = () => ready && session === generation && active && !closed;
     queued++;
-    pending = pending.then(async () => {
-      if (!current()) return;
+    // Validate frames in wire order without waiting on a slow media open.
+    // Only an authenticated replacement or stop may invalidate that open.
+    const decoded = decoding.then(async () => {
+      if (!connected()) return;
       const command = await source.decodeDeviceCommand(id, message);
-      if (command && current()) {
+      if (!command || !connected()) return;
+      if (command.type === 'play' || command.type === 'stop') playback++;
+      return { command, sequence: playback };
+    });
+    decoding = decoded.then(() => {}, () => {});
+    pending = pending.then(async () => {
+      const request = await decoded;
+      if (!request || !connected()) return;
+      const { command, sequence } = request;
+      const current = () => connected() && (command.type !== 'play' && command.type !== 'audio-track'
+        && command.type !== 'subtitle-track' || sequence === playback);
+      if (!current()) return;
+      try {
         if (['volume', 'volume-up', 'volume-down'].includes(command.type) && !controls.volume) return;
         if (['mute', 'unmute', 'toggle-mute'].includes(command.type) && !controls.mute) return;
         if (command.type === 'audio-track' && (tracks !== decoder || !controls.audioTracks || !tracks?.audio.includes(command.index))) return;
@@ -75,8 +89,8 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
           || command.index !== -1 && !tracks?.subtitle.includes(command.index))) return;
         await deliver(command, current);
         if (current()) state('listening');
-      }
-    }).catch(() => { if (current()) state('command-failed'); }).finally(() => { queued--; });
+      } catch { if (current()) state('command-failed'); }
+    }).catch(() => { if (connected()) state('command-failed'); }).finally(() => { queued--; });
   });
 
   function enable(value: boolean) {

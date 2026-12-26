@@ -173,6 +173,31 @@ assert.ok(requests.slice(requests.indexOf(seriesWrites[1]) + 1).some(r => r.path
 const failures = requests.filter(r => r.status && /^(Audio\/|Sessions\/Playing|LiveTv\/|LiveStreams\/)/.test(r.path));
 assert.deepEqual(failures, [], 'The server rejected a playback or DVR request');
 
+if (!sqlite) {
+  const id = 'b4'.repeat(16);
+  const opens = requests.filter(r => r.path === 'Items/' + id + '/PlaybackInfo');
+  assert.deepEqual(opens.map(row => [row.source, row.position, row.audio, row.subtitle, row.bitrate]), [
+    [id, 320000000, 1, -1, 2147483647], [id, 320000000, 1, -1, 2147483647],
+  ]);
+  assert.notEqual(opens[0].session, opens[1].session);
+  const refused = requests.find(r => r.path === 'Videos/' + id + '/stream' && r.method === 'GET' && r.status === 503);
+  assert.ok(requests.indexOf(opens[0]) < requests.indexOf(refused) && requests.indexOf(refused) < requests.indexOf(opens[1]));
+  const reports = session('Receiver movie');
+  assert.ok(reports.every(r => r.session === opens[1].session && r.occurrence === opens[1].session));
+  assert.deepEqual([reports[0].audio, reports[0].subtitle], [1, -1]);
+  const last = reports.at(-1);
+  assert.deepEqual([last.audio, last.subtitle, last.volume, last.muted, last.paused], [2, -1, 36, false, true]);
+  assert.ok(Math.abs(last.position - 120000000) < 10000000);
+  const caption = requests.find(r => r.path === 'receiver/captions/5.srt' && r.method === 'GET');
+  assert.ok(requests.indexOf(requests.find(r => r.action === 'external')) < requests.indexOf(caption));
+  const capabilities = requests.filter(r => r.path === 'Sessions/Capabilities/Full');
+  assert.ok(capabilities.every(r => !r.status));
+  assert.deepEqual(capabilities[0].commands, []);
+  assert.deepEqual(capabilities.at(-1).playable, []);
+  assert.deepEqual(capabilities.at(-1).commands, []);
+  assert.equal(capabilities.at(-1).enabled, false);
+}
+
 if (sqlite) {
   for (const suffix of ['/match', '/comment/8']) {
     assert.ok(requests.some(r => r.path === 'api/v1/tv-local/api/v2' + suffix && !r.status), suffix);

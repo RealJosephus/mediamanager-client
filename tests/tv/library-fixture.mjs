@@ -7,6 +7,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readerFixture } from './reader/fixture.mjs';
 import { directoryFixture } from './directory-fixture.mjs';
+import { receiverFixture } from './receiver-fixture.mjs';
 
 const [moviePath, output, media] = process.argv.slice(2);
 assert.ok(moviePath && output && media);
@@ -58,7 +59,18 @@ const program = { Id: '9'.repeat(32), Name: 'Studio broadcast', ChannelId: chann
 const [playlistHeader, ...segments] = (await readFile(join(media, 'live.m3u8'), 'utf8')).replaceAll('\r\n', '\n').split('#EXTINF:');
 assert.ok(segments.length >= 3 && !segments.at(-1).includes('#EXT-X-ENDLIST'));
 const liveSession = 'studio-live', lease = 'studio-tuner';
+const remoteId = 'b4'.repeat(16);
+const remoteMovie = { Id: remoteId, Name: 'Receiver movie', Type: 'Movie', RunTimeTicks: 600_000_000,
+  MediaSources: [{ Id: remoteId, Container: 'mkv', SupportsDirectPlay: true, RunTimeTicks: 600_000_000,
+    MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'ffv1' },
+      { Type: 'Audio', Index: 1, Codec: 'flac' }, { Type: 'Audio', Index: 2, Codec: 'flac' },
+      { Type: 'Subtitle', Index: 3, Codec: 'ass' }, { Type: 'Subtitle', Index: 4, Codec: 'ass' },
+      { ...translations[0], DeliveryUrl: '/receiver/captions/5.srt?ApiKey=' + token }] }],
+  UserData: { Played: false, PlaybackPositionTicks: 0 } };
+const receiver = receiverFixture(userId, token, remoteMovie);
+let remoteRevision = 0;
 const sessions = new Map([
+  [remoteId, { id: '', source: remoteId, name: remoteMovie.Name }],
   [movieId, { id: playSessionId, source: movieId, name: title }],
   ...shorts.map(short => [short.Id, { id: '', source: short.MediaSourceId, name: short.Name }]),
   ...[...tracks, spoken].map(track => [track.Id, { id: 'music-' + track.Id, source: track.Id, name: track.Name }]),
@@ -86,7 +98,17 @@ const server = createServer(async (req, res) => {
     return res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
   };
   const query = url.searchParams;
-  const caption = /^captions\/([5-9]|1[0-2])\.srt$/.exec(path)?.[1];
+  if (receiver.handle(req, res, path, body, record, json)) return;
+  if (path === 'Users/' + userId + '/Items/' + remoteId) return json(200, remoteMovie);
+  if (path === 'Items/' + remoteId + '/PlaybackInfo' && req.method === 'POST') {
+    if (!body.EnableDirectPlay || body.MediaSourceId !== remoteId) return json(400, {});
+    const session = (++remoteRevision).toString().padStart(32, 'b');
+    sessions.get(remoteId).id = session;
+    record({ item: remoteMovie.Name, session, source: body.MediaSourceId, position: body.StartTimeTicks,
+      audio: body.AudioStreamIndex, subtitle: body.SubtitleStreamIndex, bitrate: body.MaxStreamingBitrate });
+    return json(200, { PlaySessionId: session, MediaSources: remoteMovie.MediaSources });
+  }
+  const caption = /^(?:receiver\/)?captions\/([5-9]|1[0-2])\.srt$/.exec(path)?.[1];
   if (caption) {
     if (query.get('ApiKey') !== token) return json(401, {});
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(405, {});
@@ -143,10 +165,14 @@ const server = createServer(async (req, res) => {
   const song = /^Audio\/([0-9a-f]{32})\/stream$/.exec(path)?.[1];
   const replay = path === `Videos/${recording.Id}/stream`;
   const clip = shorts.find(row => path === 'Videos/' + row.Id + '/stream');
-  if (path === `Videos/${movieId}/stream` || replay || clip || audio.has(song)) {
+  const receiving = path === 'Videos/' + remoteId + '/stream';
+  if (path === `Videos/${movieId}/stream` || replay || clip || audio.has(song) || receiving) {
     if (query.get('ApiKey') !== token) return json(401, {});
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(405, {});
-    if (!song && !replay && !clip && movieRevision === 1) return json(403, { Message: 'Private fixture reason' });
+    if (!song && !replay && !clip && !receiving && movieRevision === 1) return json(403, { Message: 'Private fixture reason' });
+    if (receiving && (query.get('Static') !== 'true' || query.get('MediaSourceId') !== remoteId ||
+        query.get('PlaySessionId') !== sessions.get(remoteId).id)) return json(400, {});
+    if (receiving && req.method === 'GET' && remoteRevision === 1) return json(503, { Message: 'Private fixture reason' });
     if (clip && (query.get('Static') !== 'true' || query.get('MediaSourceId') !== clip.MediaSourceId ||
         query.get('PlaySessionId') !== sessions.get(clip.Id).id)) return json(400, {});
     if (replay && (query.get('Static') !== 'true' || query.get('MediaSourceId') !== recordedEdition ||
@@ -159,7 +185,7 @@ const server = createServer(async (req, res) => {
     const end = range?.[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
     if (start > end) return res.writeHead(416, { 'Content-Range': `bytes */${bytes.length}` }).end();
     if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${bytes.length}`);
-    record({ item: sessions.get(replay ? recording.Id : song ?? clip?.Id ?? movieId).name, range: req.headers.range });
+    record({ item: sessions.get(receiving ? remoteId : replay ? recording.Id : song ?? clip?.Id ?? movieId).name, range: req.headers.range });
     return res.writeHead(range ? 206 : 200, { 'Content-Type': song ? 'audio/wav' : 'video/x-matroska', 'Accept-Ranges': 'bytes',
       'Content-Length': end + 1 - start, 'X-Stream-Strip-Mode': 'server' }).end(req.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
   }
@@ -419,7 +445,8 @@ const server = createServer(async (req, res) => {
     if (!session || body.PlaySessionId !== session.id || body.MediaSourceId !== session.source) return json(400, {});
     if (body.ItemId === channel.Id && (body.LiveStreamId !== lease || body.CanSeek !== false || tunedAt === undefined)) return json(400, {});
     record({ item: session.name, position: body.PositionTicks, paused: body.IsPaused, session: body.PlaySessionId,
-      audio: body.AudioStreamIndex, subtitle: body.SubtitleStreamIndex, methodName: body.PlayMethod });
+      audio: body.AudioStreamIndex, subtitle: body.SubtitleStreamIndex, methodName: body.PlayMethod,
+      volume: body.VolumeLevel, muted: body.IsMuted, occurrence: body.PlaylistItemId });
     if (path.endsWith('/Stopped')) {
       if (body.ItemId === movieId) position = body.PositionTicks;
       if (body.ItemId === channel.Id) tunedAt = undefined;
@@ -428,7 +455,7 @@ const server = createServer(async (req, res) => {
   }
   return json(404, {});
 });
-server.on('upgrade', (_req, socket) => socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'));
+server.on('upgrade', receiver.upgrade);
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 await writeFile(join(output, 'port'), String(server.address().port));

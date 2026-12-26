@@ -1,0 +1,55 @@
+import { WebSocket, WebSocketServer } from 'ws';
+
+// The controller drives the release TV through its server socket. It has no
+// access to the app's bridges, local state, player or decoder identifiers.
+export function receiverFixture(userId, token, movie) {
+  const sockets = new WebSocketServer({ noServer: true });
+  let receiver;
+  const play = { PlayCommand: 'PlayNow', ItemIds: [movie.Id], MediaSourceId: movie.Id,
+    StartPositionTicks: 320000000, AudioStreamIndex: 1, SubtitleStreamIndex: -1 };
+  const commands = {
+    play: ['Play', play],
+    pause: ['Playstate', { Command: 'Pause' }],
+    seek: ['Playstate', { Command: 'Seek', SeekPositionTicks: 120000000 }],
+    stop: ['Playstate', { Command: 'Stop' }],
+    audio: ['GeneralCommand', { Name: 'SetAudioStreamIndex', Arguments: { Index: '2' } }],
+    subtitle: ['GeneralCommand', { Name: 'SetSubtitleStreamIndex', Arguments: { Index: '4' } }],
+    external: ['GeneralCommand', { Name: 'SetSubtitleStreamIndex', Arguments: { Index: '5' } }],
+    off: ['GeneralCommand', { Name: 'SetSubtitleStreamIndex', Arguments: { Index: '-1' } }],
+    volume: ['GeneralCommand', { Name: 'SetVolume', Arguments: { Volume: '36' } }],
+    mute: ['GeneralCommand', { Name: 'Mute' }],
+    unmute: ['GeneralCommand', { Name: 'Unmute' }],
+  };
+  function upgrade(req, socket, head) {
+    const url = new URL(req.url, 'http://localhost');
+    const device = url.searchParams.get('deviceId');
+    if (url.pathname !== '/library/socket' || !device || url.searchParams.get('ApiKey') !== token) {
+      return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    }
+    sockets.handleUpgrade(req, socket, head, client => {
+      client.device = device;
+      client.on('error', () => client.terminate());
+    });
+  }
+  function handle(req, res, path, body, record, json) {
+    if (path === 'Sessions/Capabilities/Full' && req.method === 'POST') {
+      const auth = req.headers.authorization ?? '';
+      const device = /DeviceId="([^"]+)"/.exec(auth)?.[1];
+      if (!device || !auth.includes('Token="' + token + '"')) return json(401, {});
+      const enabled = body.SupportsMediaControl;
+      receiver = enabled ? decodeURIComponent(device) : undefined;
+      record({ enabled, playable: body.PlayableMediaTypes, commands: body.SupportedCommands });
+      return res.writeHead(204).end();
+    }
+    if (path !== 'test-receiver' || req.method !== 'POST') return;
+    if (!receiver || !Object.hasOwn(commands, body.action)) return json(400, {});
+    const [MessageType, data] = commands[body.action];
+    const targets = [...sockets.clients].filter(client => client.device === receiver && client.readyState === WebSocket.OPEN);
+    if (!targets.length) return json(409, {});
+    record({ action: body.action });
+    for (const client of targets) client.send(JSON.stringify({ MessageType, ServerId: 'native-tv-library',
+      Data: { ...data, ControllingUserId: userId } }));
+    return res.writeHead(204).end();
+  }
+  return { upgrade, handle };
+}

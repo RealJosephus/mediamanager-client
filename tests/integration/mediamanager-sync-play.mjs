@@ -107,9 +107,14 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
       const other = await participant(t, address, 'CoreFlowAdmin', 'isolated-core-flow-password', managerManifest, mediaManager);
       await tv.disconnect();
       const commands = [];
-      let state;
+      let state, opening;
       const receiver = openPlaybackReceiver(tv.hub, tv.slotId, value => { state = value; }, async (command, valid) => {
         assert.ok(valid());
+        if (command.type === 'play' && opening) {
+          opening.active = valid;
+          await opening.gate.promise;
+          if (!valid()) return;
+        }
         commands.push(command);
       });
       const devices = () => sender.hub.playbackDevices(sender.slotId);
@@ -163,7 +168,24 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
         receiver.enable(true);
         await until('receiver registered again', () => state === 'listening');
         await until('receiver visible again', async () => (await devices()).length === 1);
-      } finally { await receiver.close(); }
+        for (const replace of [false, true]) {
+          const held = { gate: Promise.withResolvers() };
+          opening = held;
+          const size = commands.length;
+          const start = position => sender.hub.playOnDevice(target, { slotId: sender.slotId, id, versionId: id }, position);
+          await start(10);
+          await until('opening a slow edition', () => held.active?.());
+          if (replace) await start(20);
+          else await sender.hub.controlDevice(target, { type: 'stop' });
+          await until('a later authenticated command cancels the unresolved open', () => !held.active());
+          assert.equal(commands.length, size);
+          opening = undefined;
+          held.gate.resolve();
+          await until('only the current request reaches the player', () => commands.length === size + 1);
+          assert.equal(commands.at(-1).type, replace ? 'play' : 'stop');
+          if (replace) assert.equal(commands.at(-1).position, 20);
+        }
+      } finally { opening?.gate.resolve(); await receiver.close(); }
       await until('closed receiver withdrawn', async () => !(await devices()).length);
     });
     await t.test('the administration workspace controls playback, sound and tracks on a live session', async t => {
