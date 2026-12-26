@@ -203,7 +203,8 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
           assert.deepEqual(device.playing.queue, { index: 1, length: 3 });
           const reviewed = { ...target, revision: device.playing.revision };
           for (const placement of ['next', 'last']) {
-            await sender.hub.playOnDevice(reviewed, { slotId: sender.slotId, id }, 0, {}, placement);
+            assert.throws(() => sender.hub.enqueueOnDevice(reviewed, { slotId: tv.slotId, id }, placement), /forbidden/);
+            await sender.hub.enqueueOnDevice(reviewed, { slotId: sender.slotId, id }, placement);
           }
           for (const type of ['previous', 'next']) await sender.hub.controlDevice(reviewed, { type });
           await until('queue edits and navigation reach the receiver', () => commands.length === size + 4);

@@ -110,8 +110,8 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
       if (typeof command === 'number') {
         await source.call('playOnDevice', target, { id: movie.id, versionId: movie.versionId, slotId: slot }, command, tracks);
       } else if (typeof command === 'string') {
-        await source.call('playOnDevice', { ...target, revision: device.playing?.revision },
-          { id: movie.id, slotId: slot }, 0, {}, command);
+        if (!device.playing?.revision || !device.playing.queueControls) throw Error('configuration-changed');
+        await source.call('enqueueOnDevice', { ...target, revision: device.playing.revision }, { id: movie.id, slotId: slot }, command);
       } else await source.call('controlDevice', { ...target, revision: device.playing?.revision }, command);
       if (revision.current === generation) setNotice({ sent: device.name });
     } catch {
@@ -142,7 +142,7 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
         <h3><bdi>{device.name}</bdi>{device.client && <small dir="auto">{device.client}</small>}</h3>
         <PlaybackStart resume={resume} pending={pending} start={restart => void send(device, restart ? 0 : resume)} />
         {current && <>
-          {current.revision && <div className="receiver-insert">
+          {current.revision && current.queueControls && <div className="receiver-insert">
             <button type="button" className="secondary" aria-disabled={pending}
               onClick={() => void send(device, 'next')}>{localText('library:castNext')}</button>
             <button type="button" className="secondary" aria-disabled={pending}
@@ -171,13 +171,13 @@ function ReceiverTransport({ current, pending, send }: {
     }}>
     <IconButton icon="stop" label={localText('library:stopCast')} aria-disabled={pending} onClick={() => send({ type: 'stop' })} />
   </InlineTransport>
-  {current.queue && current.queue.length > 1 &&
+  {current.revision && current.queueControls && (!current.queue || current.queue.length > 1) &&
     <div className="receiver-queue" role="group" aria-label={localText('player:queue')} dir="ltr">
       <IconButton icon="previous" label={localText('library:castPreviousItem')}
-        aria-disabled={pending || current.queue.index === 0} onClick={() => send({ type: 'previous' })} />
-      <bdi dir="ltr">{current.queue.index + 1} / {current.queue.length}</bdi>
+        aria-disabled={pending || current.queue?.index === 0} onClick={() => send({ type: 'previous' })} />
+      {current.queue ? <bdi dir="ltr">{current.queue.index + 1} / {current.queue.length}</bdi> : <bdi>{localText('player:queue')}</bdi>}
       <IconButton icon="next" label={localText('library:castNextItem')}
-        aria-disabled={pending || current.queue.index === current.queue.length - 1} onClick={() => send({ type: 'next' })} />
+        aria-disabled={pending || !!current.queue && current.queue.index === current.queue.length - 1} onClick={() => send({ type: 'next' })} />
     </div>}
   {current.sound && <ReceiverSound sound={current.sound} pending={pending} send={send} />}
   {!!current.tracks?.length && <div className="receiver-tracks">

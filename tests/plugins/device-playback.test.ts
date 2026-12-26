@@ -90,7 +90,7 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     assert.equal((await session.listPlaybackDevices!()).length, 1);
     assert.ok(device?.playing?.revision);
     assert.deepEqual(device.playing, { itemId: movie, title: 'Film', paused: true, position: 1, duration: 90, canSeek: true,
-      revision: device.playing.revision });
+      revision: device.playing.revision, queueControls: true });
     assert.equal(JSON.stringify(device).includes('private'), false);
     await session.setPlaybackReceiver!(true);
     assert.equal(JSON.parse(calls.at(-1)!.body!).SupportsMediaControl, true);
@@ -268,6 +268,15 @@ test('receiver queues preserve item order, start index and separate identities f
   receiver.NowPlayingQueue![1]!.PlaylistItemId = 'private-2';
   receiver.PlaylistItemId = 'private-2';
   assert.equal((await current()).queue, undefined);
+  const ambiguous = await current();
+  assert.equal(ambiguous.queueControls, false);
+  await assert.rejects(api.sendDeviceCommand(target.Id, { type: 'next' }, ambiguous.revision), /configuration-changed/);
+  receiver.NowPlayingQueue = [];
+  const partial = await current();
+  assert.equal(partial.queue, undefined);
+  assert.equal(partial.queueControls, true);
+  await api.sendDeviceCommand(target.Id, { type: 'previous' }, partial.revision);
+  assert.equal(sent.at(-1)!.pathname, '/Sessions/receiver/Playing/PreviousTrack');
 });
 
 test('sound commands accept only the active user and bounded discrete gain values', () => {

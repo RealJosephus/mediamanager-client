@@ -940,6 +940,8 @@ export interface SourcePlaybackDevice {
   playing?: { itemId: string; title: string; paused: boolean; position: number; duration?: number; canSeek: boolean;
     /** A source-local revision, invalidated on a different playback or device. */
     revision?: string; sound?: SourceDeviceSound;
+    /** The receiver accepts insertion and relative navigation even when it omits queue details. */
+    queueControls?: boolean;
     /** Zero-based occurrence within a queue reported by this receiver. */
     queue?: { index: number; length: number };
     /** Selectable tracks for this playback. The receiver resolves their source indices locally. */

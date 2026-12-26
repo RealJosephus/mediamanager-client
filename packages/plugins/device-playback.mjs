@@ -245,7 +245,11 @@ export function devicePlayback(request, serverId, userId, deviceId) {
       const sound = controls.setVolume || controls.up || controls.down || controls.mute ? { sound: controls } : {};
       const tracks = trackControls(session);
       const queue = queuePosition(session);
-      const key = JSON.stringify([playbackIdentity(session), tracks?.tracks, queue &&
+      // Some servers only publish the full queue when playback stops.
+      // A malformed nonempty queue cannot be used to address a selection.
+      const queueControls = !!queue || session.NowPlayingQueue == null ||
+        Array.isArray(session.NowPlayingQueue) && session.NowPlayingQueue.length === 0;
+      const key = JSON.stringify([playbackIdentity(session), tracks?.tracks, queueControls, queue &&
         session.NowPlayingQueue.map((/** @type {Row} */ entry) => [entry.Id, entry.PlaylistItemId])]);
       const revision = revisions.get(key) ?? connection + '/' + ++nextRevision;
       if (item && identifier(item.Id) && state) next.set(key, revision);
@@ -255,7 +259,7 @@ export function devicePlayback(request, serverId, userId, deviceId) {
         playing: item && identifier(item.Id) && state ? {
           itemId: item.Id, title: typeof item.Name === 'string' ? item.Name.slice(0, 300) : '',
           paused: state.IsPaused === true, position: seconds(state.PositionTicks) ?? 0, duration,
-          canSeek: state.CanSeek === true && !!duration, revision, ...sound, ...tracks, ...queue && { queue },
+          canSeek: state.CanSeek === true && !!duration, revision, ...sound, ...tracks, queueControls, ...queue && { queue },
         } : undefined,
       });
     }
@@ -288,7 +292,7 @@ export function devicePlayback(request, serverId, userId, deviceId) {
       }
       path += '?' + query;
     } else if (command.type === 'enqueue') {
-      if (!revision || !target.playing) throw Error('configuration-changed');
+      if (!revision || !target.playing?.queueControls) throw Error('configuration-changed');
       if (!itemList(command.itemIds) || !['next', 'last'].includes(command.placement)) throw Error('queue');
       path += '?' + new URLSearchParams({ playCommand: command.placement === 'next' ? 'PlayNext' : 'PlayLast',
         itemIds: command.itemIds.join(',') });
@@ -309,7 +313,8 @@ export function devicePlayback(request, serverId, userId, deviceId) {
     } else {
       if (command.type === 'previous' || command.type === 'next') {
         const queue = target.playing?.queue;
-        if (!revision || !queue || (command.type === 'previous' ? queue.index <= 0 : queue.index >= queue.length - 1)) {
+        if (!revision || !target.playing?.queueControls ||
+            queue && (command.type === 'previous' ? queue.index <= 0 : queue.index >= queue.length - 1)) {
           throw Error('configuration-changed');
         }
       }

@@ -29,8 +29,10 @@ active entry in a multi-part video.
 
 ## Remote state
 
-Expose only verified queue position and length to the controller. Omit queue
-position when occurrence identity is ambiguous. A receiver revision must
+Set `playing.queueControls` when the receiver accepts insertions and relative
+navigation. Expose only verified queue position and length to the controller.
+When the server omits the queue, the receiver can enforce navigation bounds.
+For inconsistent queue data, withhold the controls and position. A receiver revision must
 change when membership, ordering, current occurrence, source or available
 tracks change. Recheck the revision before dispatching a queue edit or
 transport command. A stale selection must refresh before it can modify

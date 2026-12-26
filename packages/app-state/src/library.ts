@@ -2137,15 +2137,17 @@ export function createLibraryHub(
       if (owner !== deviceSession(slotId)) throw Error('configuration-changed');
       return devices.map(device => ({ ...device, slotId }));
     },
-    playOnDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'> & { revision?: string }, movie: Pick<LibraryMovie, 'id' | 'slotId' | 'versionId'>,
-      position: number, tracks: { audio?: number; subtitle?: number } = {}, placement?: 'next' | 'last') {
+    enqueueOnDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'> & { revision: string },
+      movie: Pick<LibraryMovie, 'id' | 'slotId'>, placement: 'next' | 'last') {
       if (!movie.slotId || movie.slotId !== target.slotId) throw Error('forbidden');
-      if (placement !== undefined) {
-        if (!target.revision || !['next', 'last'].includes(placement)) throw Error('configuration-changed');
-        return deviceSession(target.slotId).sendDeviceCommand(target.id, {
-          type: 'enqueue', placement, itemIds: [movie.id],
-        }, target.revision);
-      }
+      if (!target.revision || !['next', 'last'].includes(placement)) throw Error('configuration-changed');
+      return deviceSession(target.slotId).sendDeviceCommand(target.id, {
+        type: 'enqueue', placement, itemIds: [movie.id],
+      }, target.revision);
+    },
+    playOnDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'>, movie: Pick<LibraryMovie, 'id' | 'slotId' | 'versionId'>,
+      position: number, tracks: { audio?: number; subtitle?: number } = {}) {
+      if (!movie.slotId || movie.slotId !== target.slotId) throw Error('forbidden');
       return deviceSession(target.slotId).sendDeviceCommand(target.id, {
         type: 'play', itemId: movie.id, versionId: movie.versionId, position, audio: tracks.audio, subtitle: tracks.subtitle,
       });

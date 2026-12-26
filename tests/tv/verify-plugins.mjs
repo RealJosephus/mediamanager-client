@@ -346,6 +346,12 @@ try {
     }
     await hub.playOnDevice(target, { slotId, id: movie, versionId: movie }, 2.5);
     assert.equal(calls.at(-1).path, '/base/Sessions/monitor/Playing');
+    assert.equal(target.playing.queueControls, true);
+    await hub.enqueueOnDevice({ ...target, revision: target.playing.revision }, { slotId, id: movie }, 'next');
+    assert.equal(calls.at(-1).path, '/base/Sessions/monitor/Playing');
+    assert.deepEqual(await hub.decodeDeviceCommand(slotId, { MessageType: 'Play',
+      Data: { ControllingUserId: user, PlayCommand: 'PlayNext', ItemIds: [movie, movie] } }),
+    { type: 'enqueue', placement: 'next', itemIds: [movie, movie] });
     assert.deepEqual(await hub.decodeDeviceCommand(slotId, { MessageType: 'Playstate',
       Data: { ControllingUserId: user, Command: 'Seek', SeekPositionTicks: 25000000 } }), { type: 'seek', position: 2.5 });
     await hub.setPlaybackReceiver(slotId, false);
