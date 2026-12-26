@@ -82,6 +82,11 @@ export async function verifyServerLayout(account, movieTitle) {
   const itemBlock = read.blocks.find(block => block.id === row.originId);
   assert.ok(itemBlock);
   for (const [field, value] of Object.entries(criteria)) assert.deepEqual(itemBlock.criteria[field], value, field);
+  for (const [group, label] of [['genres', 'Travel'], ['tags', 'Alpine']]) {
+    const saved = itemBlock.criteria[group];
+    const selection = await account.homeCandidates(read.revision, { group, offset: 0, types: ['movies'], saved });
+    assert.deepEqual(selection, { entries: [{ value: saved[0], label }], next: null });
+  }
   const finished = await account.editHome(read.revision, { action: 'delete', id: itemBlock.id });
   assert.deepEqual((await account.homeEditor(finished.revision)).blocks.map(row => row.id), ids);
 }

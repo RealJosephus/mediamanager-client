@@ -133,6 +133,8 @@ export interface SourceHomeCandidateRequest {
   offset: number;
   search?: string;
   types?: readonly SourceLibraryTab[];
+  /** Resolve up to 32 saved choices in this editor. Sources without a lookup by ID can return normal pages. */
+  saved?: readonly string[];
 }
 export interface SourceHomeCandidatePage {
   entries: readonly { value: string; label: string }[];

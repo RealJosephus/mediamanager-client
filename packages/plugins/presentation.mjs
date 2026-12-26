@@ -258,9 +258,22 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const state = check(revision), current = editor;
     if (!current || current.revision !== revision || current.readOnly) throw new Error('configuration-changed');
     if (!state.server || !sectionEditor || !sectionEditor.lookups.includes(input.group)) throw new Error('unsupported');
+    const { saved, group } = input;
+    if (saved !== undefined) {
+      if (!Array.isArray(saved) || !saved.length || saved.length > 32 || input.search || new Set(saved).size !== saved.length) {
+        throw new Error('request');
+      }
+      const known = new Set(current.blocks.flatMap(row => {
+        const block = sectionEditor.block(row, current.sources);
+        if (group === 'collection' || group === 'playlist') return block.value === group && block.parentId ? [block.parentId] : [];
+        return block.criteria?.[group] ?? [];
+      }));
+      if (saved.some(id => !known.has(id))) throw new Error('forbidden');
+    }
     const result = await sectionEditor.candidates(input, userId, get);
     check(revision);
     if (editor !== current) throw new Error('configuration-changed');
+    if (saved) return result;
     const offered = current.offered.get(input.group) ?? new Set();
     for (const entry of result.entries) offered.add(entry.value);
     current.offered.set(input.group, offered);

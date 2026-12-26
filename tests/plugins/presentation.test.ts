@@ -724,6 +724,39 @@ test('dynamic home candidates are paged by account, type and editor revision wit
   assert.deepEqual(writes.map(r => [r.body.SectionType, r.body.ParentId]), [['boxset', '72']]);
 });
 
+test('saved label requests are scoped to the current editor and cannot authorize a different block', async () => {
+  const sections = [
+    { Id: '88', SectionType: 'items', ItemTypes: ['Audio'], Query: { GenreIds: ['6', '7'] } },
+    { Id: '89', SectionType: 'playlist', ParentId: '23' },
+  ];
+  const { session } = await fixture(emby, { version: '4.10.1.0', sections, pager(path, query) {
+    assert.equal(query.get('UserId'), user);
+    if (path === 'MusicGenres') {
+      assert.equal(query.get('IncludeItemTypes'), 'Audio');
+      return Response.json({ Items: [{ Id: '6', Name: 'Swing' }], TotalRecordCount: 1 });
+    }
+    assert.equal(path, 'Users/' + user + '/Items');
+    assert.equal(query.get('Ids'), '23');
+    assert.equal(query.get('IncludeItemTypes'), 'Playlist');
+    return Response.json({ Items: [{ Id: '23', Name: 'Morning', Type: 'Playlist' }], TotalRecordCount: 1 });
+  } });
+  const { revision } = await session.presentation!({ television: false });
+  await session.homeEditor!(revision);
+  const saved = (ids: string[]) => session.homeCandidates!(revision, { group: 'genres', offset: 0, types: ['songs'], saved: ids });
+  await assert.rejects(saved(['23']), /forbidden/);
+  await assert.rejects(saved(['6', '6']), /request/);
+  await assert.rejects(saved(['7']), /response/);
+  assert.deepEqual(await saved(['6', '7']), { entries: [{ value: '6', label: 'Swing' }], next: null });
+  assert.deepEqual(await session.homeCandidates!(revision, { group: 'playlist', offset: 0, saved: ['23'] }),
+    { entries: [{ value: '23', label: 'Morning' }], next: null });
+  await assert.rejects(session.editHome!(revision, { action: 'save', block: { id: '', value: 'playlist', parentId: '23' } }), /forbidden/);
+  await assert.rejects(session.editHome!(revision, { action: 'save', block: {
+    id: '', value: 'items', criteria: { genres: ['6'] },
+  } }), /forbidden/);
+  await session.presentation!({ television: true });
+  await assert.rejects(saved(['6']), /configuration-changed/);
+});
+
 test('dynamic criteria edit only known fields and accept prior selections or a freshly authorized option', async () => {
   const raw = { Id: '94', SectionType: 'items', ItemTypes: ['Audio', 'FutureKind'], SortBy: 'DateCreated', SortOrder: 'Descending',
     Query: { CollectionTypes: ['music', 'other'], TagIds: ['6'], IsPlayed: true, IsFavorite: false, FutureFilter: 'opaque' } };

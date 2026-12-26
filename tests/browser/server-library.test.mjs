@@ -3987,12 +3987,15 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
       if (path.includes('/Sections/')) return json({ Items: [film], TotalRecordCount: 1 });
       if (path === '/Tags') {
         const needle = url.searchParams.get('SearchTerm');
+        const selected = url.searchParams.get('Ids');
         dynamic.searches.push(needle);
         const Items = [{ Id: '101', Name: 'Alpine' }, { Id: '102', Name: 'Quiet' }]
+          .filter(row => !selected || selected.split(',').includes(row.Id))
           .filter(row => !needle || row.Name.toLowerCase().includes(needle));
         return json({ Items, TotalRecordCount: Items.length });
       }
       if (path === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Playlist') {
+        if (url.searchParams.get('Ids') === '702') return json({ Items: [{ Id: '702', Type: 'Playlist', Name: 'Weekend' }], TotalRecordCount: 1 });
         const offset = Number(url.searchParams.get('StartIndex'));
         dynamic.offsets.push(offset);
         return json({ Items: [{ Id: String(701 + offset), Type: 'Playlist', Name: offset ? 'Weekend' : 'Commuting' }],
@@ -4820,6 +4823,7 @@ test('dynamic home sections search scoped tags, save filters and choose playlist
   assert.equal(write.SortBy, 'PremiereDate');
   await row.getByRole('button', { name: 'Edit section' }).click();
   await block.getByRole('button', { name: 'Watch status Unplayed' }).waitFor();
+  await block.getByRole('button', { name: 'Tags · Alpine' }).waitFor();
   await block.getByRole('button', { name: 'Cancel' }).click();
   await row.getByRole('button', { name: 'Edit section' }).and(page.locator(':focus')).waitFor();
   await add.click();
@@ -4833,6 +4837,9 @@ test('dynamic home sections search scoped tags, save filters and choose playlist
   await dialog.locator('.editor-row').nth(2).waitFor();
   assert.equal(dynamic.writes[1].ParentId, '702');
   assert.equal(dynamic.writes[1].SectionType, 'playlist');
+  await dialog.locator('.editor-row').nth(2).getByRole('button', { name: 'Edit section' }).click();
+  await block.getByRole('button', { name: 'Playlist · Weekend' }).waitFor();
+  assert.deepEqual(dynamic.offsets, [0, 1]);
 });
 
 test('home settings keep language search and its result above the keyboard and restore focus to the selected language', async t => {

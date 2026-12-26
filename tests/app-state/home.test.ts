@@ -423,6 +423,33 @@ test('overlapping pages refresh existing entries without shifting the first new 
   assert.deepEqual(page.map(row => row.title), ['Updated', 'Second', 'Third']);
 });
 
+test('saved home labels use identity matches across pages and stop on duplicates or a superseded editor', async () => {
+  const { savedHomeChoices } = await import('../../packages/app-state/src/home-criteria.ts');
+  const controller = new AbortController(), seen: string[] = [], offsets: number[] = [];
+  const receive = (matches: readonly { label: string }[]) => seen.push(...matches.map(entry => entry.label));
+  await savedHomeChoices(async ({ offset, saved }) => {
+    assert.deepEqual(saved, ['later', 'gone']);
+    offsets.push(offset);
+    return { entries: [{ value: offset ? 'later' : 'different', label: offset ? 'Original' : 'Unrelated' }], next: offset + 1 };
+  }, { group: 'tags' }, ['later', 'gone', 'later'], controller.signal, receive);
+  assert.deepEqual(offsets, [0, 1, 2]);
+  assert.deepEqual(seen, ['Original']);
+  await assert.rejects(savedHomeChoices(async () => ({ entries: [], next: 0 }), { group: 'tags' }, ['gone'],
+    controller.signal, receive), /response/);
+  const requested: number[] = [];
+  await savedHomeChoices(async ({ saved }) => {
+    requested.push(saved!.length);
+    return { entries: saved!.map(value => ({ value, label: value })), next: 50 };
+  }, { group: 'genres' }, Array.from({ length: 65 }, (_, index) => String(index)), controller.signal, receive);
+  assert.deepEqual(requested, [32, 32, 1]);
+  assert.equal(seen.length, 66);
+  await savedHomeChoices(async () => {
+    controller.abort();
+    return { entries: [{ value: 'later', label: 'Wrong account' }], next: 1 };
+  }, { group: 'playlist' }, ['later'], controller.signal, receive);
+  assert.equal(seen.length, 66);
+});
+
 test('moving default home blocks preserves their contents and moving back restores the defaults', async () => {
   const { canMoveFixed, fixedReorder } = await import('../../packages/app-state/src/home-editor.ts');
   const original = [

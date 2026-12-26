@@ -98,13 +98,17 @@ export function applyCriteria(result, next, offered) {
 }
 
 /** @type {Editor['candidates']} */
-export async function candidates({ group, types = [], search, offset }, userId, get) {
+export async function candidates({ group, types = [], search, offset, saved }, userId, get) {
   const limit = 48;
   if (!Number.isSafeInteger(offset) || offset < 0 || search != null && typeof search !== 'string') throw new Error('request');
   validate(types, criteria.types);
   const params = new URLSearchParams({ UserId: userId, Recursive: 'true', StartIndex: String(offset), Limit: String(limit),
     SortBy: 'SortName', SortOrder: 'Ascending', EnableTotalRecordCount: 'true', EnableImages: 'false', EnableUserData: 'false' });
   if (search?.trim()) params.set('SearchTerm', search.trim());
+  if (saved) {
+    if (saved.some(id => !validId(id) || id.includes(','))) throw new Error('request');
+    params.set('Ids', saved.join(','));
+  }
   const parent = group === 'collection' ? 'BoxSet' : group === 'playlist' ? 'Playlist' : undefined;
   const music = types.length > 0 && types.every(key => ['artists', 'albums', 'songs'].includes(key));
   const path = parent ? 'Users/' + encodeURIComponent(userId) + '/Items' : group === 'studios' ? 'Studios'
@@ -118,7 +122,8 @@ export async function candidates({ group, types = [], search, offset }, userId, 
     || total != null && (!Number.isSafeInteger(total) || total < 0)) throw new Error('response');
   const entries = raw.map(item => {
     const row = record(item), id = checkedId(row.Id);
-    if (!row.Name?.trim() || parent && row.Type !== parent) throw new Error('response');
+    if (typeof row.Name !== 'string' || !row.Name.trim() || parent && row.Type !== parent
+      || saved && !saved.includes(id)) throw new Error('response');
     return { value: id, label: String(row.Name) };
   });
   const end = offset + raw.length;
