@@ -81,74 +81,86 @@ fn filters_measure_ten_bit_picture_crop_and_display_mixing()
         )?)
     };
     assert!(request(json!({"type":"sample"})).is_err());
-    request(json!({"type":"set","operation":{"kind":"crop","intervalMs":450,"confirmations":3}}))?;
-    // Sample at the declared cadence while continuing to dispatch the child
-    // HWND's messages. Opening the decoder alone does not guarantee a present.
-    let mut profiles = Vec::<Value>::new();
-    let mut next = Instant::now();
-    until("Missing three distinct displayed source frames", || {
-        if Instant::now() < next {
-            return false;
-        }
-        next = Instant::now() + Duration::from_millis(450);
-        let frame = request(json!({"type":"sample"})).expect("Sampling source edges");
-        if frame.is_null() {
-            return false;
-        }
-        if let Some(previous) = profiles.last() {
-            if previous["epoch"] != frame["epoch"] {
-                profiles.clear();
-            } else if previous["pts"] == frame["pts"] {
+    // Change the phase of each reconfiguration relative to presentation.
+    // A redraw must not consume the wakeup for the first new frame.
+    for cadence in [450, 293, 371] {
+        request(
+            json!({"type":"set","operation":{"kind":"crop","intervalMs":cadence,"confirmations":3}}),
+        )?;
+        // Sample at the declared cadence while continuing to dispatch the child
+        // HWND's messages. Opening the decoder alone does not guarantee a present.
+        let mut profiles = Vec::<Value>::new();
+        let mut next = Instant::now();
+        until("Missing three distinct displayed source frames", || {
+            if Instant::now() < next {
                 return false;
             }
+            next = Instant::now() + Duration::from_millis(cadence);
+            let frame = request(json!({"type":"sample"})).expect("Sampling source edges");
+            if frame.is_null() {
+                return false;
+            }
+            if let Some(previous) = profiles.last() {
+                if previous["epoch"] != frame["epoch"] {
+                    profiles.clear();
+                } else if previous["pts"] == frame["pts"] {
+                    return false;
+                }
+            }
+            profiles.push(frame);
+            profiles.len() == 3
+        });
+        let mut y = 0;
+        for frame in &profiles {
+            assert_eq!(
+                (frame["width"].as_u64(), frame["height"].as_u64()),
+                (Some(256), Some(192))
+            );
+            let rows = frame["rows"].as_array().unwrap();
+            let edge = |row: &Value| row.as_u64().unwrap() > 16;
+            let top = rows.iter().position(edge).unwrap();
+            let bottom = rows.iter().rev().position(edge).unwrap();
+            y = top.min(bottom) * 192 / rows.len();
+            assert_eq!(y, 34, "Measured top/bottom bins {top}/{bottom} in {rows:?}");
+            println!(
+                "Frame {} epoch {}: bars {top}/{bottom}",
+                frame["pts"], frame["epoch"]
+            );
         }
-        profiles.push(frame);
-        profiles.len() == 3
-    });
-    let mut y = 0;
-    for frame in &profiles {
-        assert_eq!(
-            (frame["width"].as_u64(), frame["height"].as_u64()),
-            (Some(256), Some(192))
+        let profile = profiles.last().unwrap();
+        let lit = |x, y| surface.pixel(x, y)[0] > 16;
+        until("The uncropped source never reached the display", || {
+            lit(160, 90)
+        });
+        assert!(
+            !lit(23, 90),
+            "The original 4:3 image should have a pillarbox on this display"
         );
-        let rows = frame["rows"].as_array().unwrap();
-        let edge = |row: &Value| row.as_u64().unwrap() > 16;
-        let top = rows.iter().position(edge).unwrap();
-        let bottom = rows.iter().rev().position(edge).unwrap();
-        y = top.min(bottom) * 192 / rows.len();
-        assert_eq!(y, 34, "Measured top/bottom bins {top}/{bottom} in {rows:?}");
+        let result = request(
+            json!({"type":"insets","left":0,"right":0,"top":y,"bottom":y,"width":256,"height":192,"pts":profile["pts"],"epoch": profile["epoch"]}),
+        )?;
+        assert!(
+            result.is_null(),
+            "The displayed crop was rejected: {result}"
+        );
+        until(
+            "Cropping did not expand the active picture on D3D11",
+            || lit(23, 90) && lit(296, 90) && lit(160, 90),
+        );
+        let sampled_at = profile["pts"].as_f64().unwrap();
+        until("The cropped picture never advanced", || {
+            request(json!({"type":"sample"})).expect("Sampling the cropped display")["pts"]
+                .as_f64()
+                .is_some_and(|pts| pts > sampled_at + 0.1)
+        });
+        request(json!({"type":"clear","kind":"crop"}))?;
+        until("The original source rectangle was not restored", || {
+            !lit(23, 90) && !lit(296, 90) && lit(160, 90)
+        });
         println!(
-            "Frame {} epoch {}: bars {top}/{bottom}",
-            frame["pts"], frame["epoch"]
+            "10-bit 256x192 at {cadence}ms: hard bars measured at {y} px per edge; side pixels uncovered and restored."
         );
     }
-    let profile = profiles.last().unwrap();
-    let lit = |x, y| surface.pixel(x, y)[0] > 16;
-    until("The uncropped source never reached the display", || {
-        lit(160, 90)
-    });
-    assert!(
-        !lit(23, 90),
-        "The original 4:3 image should have a pillarbox on this display"
-    );
-    let result = request(
-        json!({"type":"insets","left":0,"right":0,"top":y,"bottom":y,"width":256,"height":192,"pts":profile["pts"],"epoch": profile["epoch"]}),
-    )?;
-    assert!(
-        result.is_null(),
-        "The displayed crop was rejected: {result}"
-    );
-    until(
-        "Cropping did not expand the active picture on D3D11",
-        || lit(23, 90) && lit(296, 90) && lit(160, 90),
-    );
-    request(json!({"type":"clear","kind":"crop"}))?;
-    until("The original source rectangle was not restored", || {
-        !lit(23, 90) && !lit(296, 90) && lit(160, 90)
-    });
-    println!(
-        "10-bit 256x192 source: hard bars measured at {y} px per edge; side pixel uncovered and restored."
-    );
 
     let levels = |period: Duration| {
         let start = Instant::now();

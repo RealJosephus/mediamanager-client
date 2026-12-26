@@ -168,6 +168,15 @@
  #include <libavutil/avstring.h>
  #include <libavutil/common.h>
  #include <libavutil/timecode.h>
+@@ -2647,7 +2648,7 @@ static struct mp_image_params get_video_out_params(struct MPContext *mpctx)
+ 
+     struct mp_image_params o_params = mpctx->vo_chain->filter->output_params;
+     if (mpctx->video_out) {
+-        struct m_geometry *gm = &mpctx->video_out->opts->video_crop;
++        struct m_geometry *gm = &mpctx->opts->vo->video_crop;
+         if (gm->xy_valid || (gm->wh_valid && (gm->w > 0 || gm->h > 0)))
+         {
+             m_rect_apply(&o_params.crop, o_params.w, o_params.h, gm);
 @@ -3065,6 +3066,81 @@
      return res;
  }
@@ -260,3 +269,80 @@
      {"vo-configured", mp_property_vo_configured},
      {"vo-passes", mp_property_vo_passes},
      {"perf-info", mp_property_perf_info},
+--- a/player/video.c
++++ b/player/video.c
+@@ -1059,7 +1059,10 @@ static void calculate_frame_duration(struct MPContext *mpctx)
+ static void apply_video_crop(struct MPContext *mpctx, struct vo *vo)
+ {
+     for (int n = 0; n < mpctx->num_next_frames; n++) {
+-        struct m_geometry *gm = &vo->opts->video_crop;
++        // The VO has an asynchronously refreshed option cache. Use the
++        // core's committed crop for this frame, including a paused redraw.
++        struct m_geometry crop = mpctx->opts->vo->video_crop;
++        struct m_geometry *gm = &crop;
+         struct mp_image_params p = mpctx->next_frames[n]->params;
+         if (gm->xy_valid || (gm->wh_valid && (gm->w > 0 || gm->h > 0)))
+         {
+--- a/video/out/vo.c
++++ b/video/out/vo.c
+@@ -823,6 +823,9 @@ void vo_request_wakeup_on_done(struct vo *vo)
+     mp_mutex_lock(&vo->in->lock);
+     if (still_displaying(vo)) {
+         in->wakeup_on_done = true;
++        // The VO may already be asleep with no new frame queued. Recompute
++        // its deadline even when this is the only outstanding request.
++        wakeup_locked(vo);
+     } else {
+         wakeup_core(vo);
+     }
+@@ -1145,8 +1148,6 @@ static MP_THREAD_VOID vo_thread(void *ptr)
+         bool working = render_frame(vo);
+         int64_t now = mp_time_ns();
+         int64_t wait_until = now + MP_TIME_S_TO_NS(working ? 0 : 1000);
+-        bool wakeup_on_done = false;
+-        int64_t wakeup_core_after = 0;
+ 
+         mp_mutex_lock(&in->lock);
+         if (in->wakeup_pts) {
+@@ -1161,13 +1162,17 @@ static MP_THREAD_VOID vo_thread(void *ptr)
+             in->want_redraw = true;
+             wakeup_core(vo);
+         }
+-        if ((!working && !in->rendering && !in->frame_queued) && in->wakeup_on_done) {
+-            // At this point we know VO is going to sleep
++        if (!working && !in->rendering && !in->frame_queued && in->wakeup_on_done) {
++            // A redraw or an unrelated event can interrupt the wait. Keep
++            // the request armed until the frame is done, including across
++            // the redraw path that continues before the final wait_vo().
+             int64_t frame_end = get_current_frame_end(vo);
+-            if (frame_end >= 0)
+-                wakeup_core_after = frame_end;
+-            wakeup_on_done = true;
+-            in->wakeup_on_done = false;
++            if (frame_end > now) {
++                wait_until = MPMIN(wait_until, frame_end);
++            } else {
++                in->wakeup_on_done = false;
++                wakeup_core(vo);
++            }
+         }
+         vo->want_redraw = false;
+         bool redraw = in->request_redraw;
+@@ -1200,17 +1205,6 @@ static MP_THREAD_VOID vo_thread(void *ptr)
+         if (wait_until <= now)
+             continue;
+ 
+-        if (wakeup_on_done) {
+-            // At this point wait_until should be longer than frame duration
+-            if (wakeup_core_after >= 0 && wait_until >= wakeup_core_after) {
+-                wait_vo(vo, wakeup_core_after);
+-                mp_mutex_lock(&in->lock);
+-                in->need_wakeup = true;
+-                mp_mutex_unlock(&in->lock);
+-            }
+-            wakeup_core(vo);
+-        }
+-
+         wait_vo(vo, wait_until);
+     }
+     forget_frames(vo); // implicitly synchronized
