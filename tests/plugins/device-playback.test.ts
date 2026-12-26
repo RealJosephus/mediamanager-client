@@ -88,9 +88,9 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     assert.equal(socket.searchParams.has(name === 'Emby' ? 'ApiKey' : 'api_key'), false);
     const [device] = await session.listPlaybackDevices!();
     assert.equal((await session.listPlaybackDevices!()).length, 1);
-    const [speaker] = await session.listPlaybackDevices!('audio');
-    assert.equal(speaker?.id, 'audio');
-    assert.ok(speaker.playing?.revision);
+    const [audioReceiver] = await session.listPlaybackDevices!('audio');
+    assert.equal(audioReceiver?.id, 'audio');
+    assert.ok(audioReceiver.playing?.revision);
     await assert.rejects(session.sendDeviceCommand!('audio', { type: 'play', itemId: movie, position: 0 }), /device/);
     await assert.rejects(session.sendDeviceCommand!('receiver', { type: 'play', media: 'audio', itemId: movie, position: 0 }), /device/);
     await assert.rejects(session.sendDeviceCommand!('audio', { type: 'play', media: 'audio', itemId: movie, position: 0, subtitle: 1 }), /track/);
@@ -99,15 +99,15 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     assert.deepEqual(Object.fromEntries(calls.at(-1)!.url.searchParams), {
       playCommand: 'PlayNow', itemIds: [movie, version, movie].join(','), startIndex: '1', startPositionTicks: '145000000',
     });
-    await session.sendDeviceCommand!('audio', { type: 'enqueue', media: 'audio', itemIds: [movie], placement: 'next' }, speaker.playing.revision);
+    await session.sendDeviceCommand!('audio', { type: 'enqueue', media: 'audio', itemIds: [movie], placement: 'next' }, audioReceiver.playing.revision);
     assert.equal(calls.at(-1)!.url.searchParams.get('playCommand'), 'PlayNext');
-    await session.sendDeviceCommand!('audio', { type: 'pause' }, speaker.playing.revision);
+    await session.sendDeviceCommand!('audio', { type: 'pause' }, audioReceiver.playing.revision);
     assert.ok(calls.at(-1)!.url.pathname.endsWith('/Sessions/audio/Playing/Pause'));
     const total = calls.length;
     assert.equal(total, 3);
     devices.find(entry => entry.Id === 'audio')!.PlayableMediaTypes = ['Video'];
     await assert.rejects(session.sendDeviceCommand!('audio', { type: 'play', media: 'audio', itemId: movie, position: 0 }), /device/);
-    await assert.rejects(session.sendDeviceCommand!('audio', { type: 'stop' }, speaker.playing.revision), /configuration-changed/);
+    await assert.rejects(session.sendDeviceCommand!('audio', { type: 'stop' }, audioReceiver.playing.revision), /configuration-changed/);
     assert.equal(calls.length, total);
     devices = devices.filter(entry => entry.Id !== 'audio');
     assert.ok(device?.playing?.revision);
