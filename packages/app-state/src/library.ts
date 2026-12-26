@@ -896,7 +896,8 @@ export function createLibraryHub(
 
   function requireAdmin(slotId: string) {
     const runtime = runtimes.get(slotId);
-    if (closed || disconnecting.has(slotId) || !runtime?.slot.enabled ||
+    if (closed || disconnecting.has(slotId) || !runtime || !visibleSlot(runtime.slot)
+      || disabling.has(runtime.slot.pluginId) || retiring.has(runtime) ||
       !(runtime.slot.capabilities.includes('declarativeAccount') && runtime.session.loadAccountState ||
         runtime.slot.capabilities.includes('declarativeAdmin') && runtime.session.loadAdminState ||
         runtime.slot.capabilities.includes('declarativeItemAdmin') && runtime.session.loadItemAdminState)) {
@@ -906,8 +907,12 @@ export function createLibraryHub(
   }
 
   function revokeAdmin(slotId: string) {
+    const active = adminSnapshots.get(slotId)?.running?.controller;
     adminAccess.delete(slotId);
     adminSnapshots.delete(slotId);
+    // Drop the grant before notifying the source. It may settle immediately
+    // or return a secret after an already committed action.
+    active?.abort();
   }
 
   // A source can own a single private editor. Serialize page reads with its
@@ -928,9 +933,8 @@ export function createLibraryHub(
     try {
       if (pending) await pending;
       check();
-      const value = await perform(check);
-      check();
-      return value;
+      try { return await perform(check); }
+      finally { check(); }
     } finally {
       if (adminPending.get(session) === done) adminPending.delete(session);
       release();
@@ -1058,6 +1062,7 @@ export function createLibraryHub(
   }
 
   async function disconnect(slotId: string) {
+    revokeAdmin(slotId);
     revokePersonalAccess(slotId);
     starting.get(slotId)?.controller.abort();
     for (const [id, pending] of reauthenticating) if (pending.target.slotId === slotId) {
@@ -1097,6 +1102,7 @@ export function createLibraryHub(
     const id = runtime.slot.slotId;
     catalogRevision++;
     runtime.grantEpoch = (runtime.grantEpoch ?? 0) + 1;
+    revokeAdmin(id);
     revokePersonalAccess(id);
     // Let late allocations return their tuner or session with the old credentials
     // before promoting a new login or tearing down the provider.
@@ -1752,6 +1758,7 @@ export function createLibraryHub(
           catalogRevision++;
           for (const [id, runtime] of runtimes) if (runtime.slot.pluginId === pluginId) {
             runtime.grantEpoch = (runtime.grantEpoch ?? 0) + 1;
+            revokeAdmin(id);
             revokePersonalAccess(id);
           }
           for (const start of starting.values()) if (start.pluginId === pluginId) start.controller.abort();
@@ -2373,6 +2380,7 @@ export function createLibraryHub(
     },
 
     async signOut(): Promise<void> {
+      for (const id of adminAccess.keys()) revokeAdmin(id);
       for (const start of starting.values()) start.controller.abort();
       await assistance.cancelAll();
       await Promise.all(Array.from(pendingDeviceSignIns.keys(), cancelDeviceSignIn));
@@ -2722,6 +2730,7 @@ export function createLibraryHub(
     async release(): Promise<void> {
       releaseGeneration++;
       directories.clear();
+      for (const id of adminAccess.keys()) revokeAdmin(id);
       for (const slotId of [...readingGrants.keys(), ...pendingWrites.keys(), ...transferTests.keys()]) revokePersonalAccess(slotId);
       for (const start of starting.values()) start.controller.abort();
       await assistance.cancelAll();

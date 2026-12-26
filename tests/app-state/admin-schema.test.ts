@@ -606,6 +606,71 @@ test('directory grants and confirmed action inputs belong to one field, slot and
   assert.deepEqual(reads, ['/']);
 });
 
+test('revoking administration aborts only the owning invocation and discards late results after unlock', async t => {
+  const operations: AbortSignal[] = [];
+  const completions: ReturnType<typeof Promise.withResolvers<void>>[] = [];
+  let user = 0;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'manager', name: 'Manager', version: '1.0.0', slot: 'source',
+      sourceCapabilities: ['declarativeAdmin', 'profileLock'] },
+    async connect() {
+      return {
+        serverId: 'server', serverName: 'Server', userId: 'user-' + ++user, accountKind: 'user', playable: true,
+        async signOut() {}, async profileLockEnabled() { return false; }, async setProfileLock() {},
+        async verifyProfilePin(pin) { return pin === '7412' ? 'accepted' : 'rejected'; },
+        async loadAdminState() {
+          return { schema: { version: 1, sections: [{ id: 'tasks', title: 'Tasks', fields: [
+            { id: 'install', kind: 'danger-action', label: 'Install', confirmMessage: 'Install?', cancellable: true },
+          ] }] }, values: {}, baselineSnapshot: {} };
+        },
+        async performAdminAction(_action, _values, _baseline, operation) {
+          assert.ok(operation);
+          operations.push(operation.signal);
+          const gate = Promise.withResolvers<void>();
+          completions.push(gate);
+          await gate.promise;
+          return { outcome: 'completed', message: 'Committed' };
+        },
+      };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { storageBackend: createMemoryBackend() });
+  t.after(() => hub.close());
+  const connect = async () => (await hub.connectSlot({ pluginId: 'manager', deviceId: 'client', values: {} })).slotId;
+  const first = await connect(), second = await connect();
+  assert.equal(await hub.setProfileLock(first, '7412'), 'accepted');
+  const start = async (slot: string) => {
+    const { revision } = await hub.loadAdminView(slot);
+    const index = operations.length;
+    const pending = hub.performAdminAction(slot, revision, 'install', {});
+    assert.equal(operations.length, index + 1);
+    return { pending, signal: operations[index]!, finish: completions[index]!.resolve, revision };
+  };
+  const locked = await start(first), independent = await start(second);
+  await hub.lockProfiles();
+  assert.ok(locked.signal.aborted);
+  assert.ok(!independent.signal.aborted);
+  assert.equal(await hub.unlockProfile(first, '7412'), 'accepted');
+  const later = hub.loadAdminView(first);
+  locked.finish();
+  await assert.rejects(locked.pending, /forbidden/);
+  assert.notEqual((await later).revision, locked.revision);
+  independent.finish();
+  assert.equal((await independent.pending).outcome, 'completed');
+  for (const [owner, revoke] of [
+    [first, () => hub.release()],
+    [first, () => hub.removeSlot(first)],
+    [second, () => hub.setPluginEnabled('manager', false)],
+  ] as const) {
+    const active = await start(owner);
+    const done = revoke();
+    assert.ok(active.signal.aborted);
+    active.finish();
+    await assert.rejects(active.pending, /forbidden/);
+    await done;
+  }
+});
+
 test('TV renders a declared package through the shared form and returns only edits to its owning source', async () => {
   const id = 'a'.repeat(32);
   const plugin: SourcePlugin = { manifest: { id: 'source-mediamanager', name: 'Test', version: '1.0.0', slot: 'source',
