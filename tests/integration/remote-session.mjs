@@ -5,7 +5,7 @@ import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-
 
 // An independently authenticated receiver. The controller must discover it via the
 // source's real grants and deliver each command over the server's own WebSocket.
-export async function verifyRemoteSession(t, { root, kind, plugin, username, password, itemId, sourceId, load, perform, controller, titles }) {
+export async function verifyRemoteSession(t, { root, kind, version, plugin, username, password, itemId, sourceId, load, perform, controller, titles }) {
   const deviceId = randomUUID(), device = 'Receiver-' + deviceId.slice(0, 8);
   let authenticated;
   const receiver = await plugin.connectSource({ address: root.origin, username, password }, {
@@ -151,7 +151,44 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
       else playback.SubtitleStreamIndex = index;
       await report('progress');
     }
-    if (controller) await t.test('a second login reviews the reported order and addresses individual occurrences', async () => {
+    // jellyfin/jellyfin a3b2b9c07f removed the active queue assignment.
+    // 12.4 still reports the selected occurrence and accepts ordered PlayNow.
+    if (controller && kind === 'jellyfin' && /^12\.4(?:\.|$)/.test(version)) {
+      await t.test('Jellyfin 12.4 retains occurrence checks without exposing an active queue', async () => {
+        const remote = async () => {
+          const response = await fetch(new URL('Sessions', root), { headers: authenticated, signal: AbortSignal.timeout(8000) });
+          assert.ok(response.ok);
+          const row = (await response.json()).find(value => value.DeviceId === deviceId);
+          assert.equal(row.PlaylistItemId, queue.entries[queue.index].queueId);
+          assert.deepEqual(row.NowPlayingQueue, []);
+          const target = (await controller.listPlaybackDevices()).find(value => value.id === row.Id);
+          assert.ok(target?.playing?.revision);
+          assert.equal(target.playing.queue, undefined);
+          assert.equal(target.playing.queueControls, true);
+          await assert.rejects(controller.readDeviceQueue(target.id, target.playing.revision), /configuration-changed/);
+          return target;
+        };
+        const initial = await remote();
+        const offset = commands.length;
+        queue.index = 2;
+        await report('progress');
+        const target = await remote();
+        assert.notEqual(initial.playing.revision, target.playing.revision);
+        await assert.rejects(controller.sendDeviceCommand(target.id, { type: 'next' }, initial.playing.revision), /configuration-changed/);
+        assert.equal(commands.length, offset);
+        const other = [...titles.keys()].find(id => id !== itemId);
+        assert.ok(other);
+        const order = { itemIds: [other, itemId], index: 1 };
+        await controller.sendDeviceCommand(target.id, { type: 'play', itemId, position: 0, queue: order }, target.playing.revision);
+        const deadline = Date.now() + 5000;
+        while (commands.length === offset && Date.now() < deadline) await delay(15);
+        assert.equal(commands.length, offset + 1);
+        const selected = await receiver.decodeDeviceCommand(commands[offset]);
+        assert.equal(selected.type, 'play');
+        assert.equal(selected.itemId, itemId);
+        assert.deepEqual(selected.queue, order);
+      });
+    } else if (controller) await t.test('a second login reviews the reported order and addresses individual occurrences', async () => {
       await verifyQueue({ kind, controller, receiver, device, titles, itemId, queue, report, commands });
     });
     if (kind === 'mediamanager') {
