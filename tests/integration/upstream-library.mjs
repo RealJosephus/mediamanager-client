@@ -341,10 +341,15 @@ test('upstream source plays real media and persists per-account sessions', { tim
     const account = await plugin.restoreSource(transport);
     child.after(() => account.signOut());
     assert.equal(account.userId, opened.userId);
-    await child.test('session controls reach an authenticated playback device through the server', t =>
-      verifyRemoteSession(t, { root, kind, plugin, username, password, itemId: indexed.Id, sourceId: indexed.MediaSources[0].Id,
+    await child.test('session controls reach an authenticated playback device through the server', async t => {
+      const movie = await eventually('indexed multitrack movie', async () =>
+        (await account.browseMovies(mkvTitle, 0)).entries.find(entry => entry.title === mkvTitle));
+      const edition = await account.details(movie.id);
+      assert.ok(edition.versionId);
+      await verifyRemoteSession(t, { root, kind, plugin, username, password, itemId: movie.id, sourceId: edition.versionId,
         load: () => account.loadAdminState('sessions'),
-        perform: (view, key, values) => account.performAdminAction(key, values, view.baselineSnapshot) }));
+        perform: (view, key, values) => account.performAdminAction(key, values, view.baselineSnapshot) });
+    });
     await child.test('measure an authenticated transfer after restoring the session', async () => {
       assert.equal((await account.sampleTransfer(131072, AbortSignal.timeout(15000))).bytes, 131072);
     });

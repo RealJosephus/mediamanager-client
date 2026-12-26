@@ -1,6 +1,7 @@
 // @ts-check
 import { action } from './media-browser-controls.mjs';
-import { controllableSessions, playbackIdentity, playstatePath, seconds, seekPath, soundControls, soundPayload } from './device-playback.mjs';
+import { controllableSessions, playbackIdentity, playstatePath, seconds, seekPath, soundControls, soundPayload,
+  trackControls, trackPayload } from './device-playback.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
@@ -8,10 +9,10 @@ import { controllableSessions, playbackIdentity, playstatePath, seconds, seekPat
 /** @typedef {{ Id: string, Name?: string, CustomName?: string, LastUserId?: string, LastUserName?: string, AppName?: string,
  *   AppVersion?: string, DateLastActivity?: string }} Device */
 /** @typedef {{ Id: string, DeviceId?: string, DeviceName?: string, UserId?: string, UserName?: string, Client?: string, ApplicationVersion?: string,
- *   LastActivityDate?: string, NowPlayingItem?: {Id?: string, Name?: string, RunTimeTicks?: string | number}, IsActive?: boolean, SupportsRemoteControl?: boolean,
+ *   LastActivityDate?: string, NowPlayingItem?: {Id?: string, Name?: string, RunTimeTicks?: string | number, MediaStreams?: unknown[]}, IsActive?: boolean, SupportsRemoteControl?: boolean,
  *   ServerId?: string, PlaylistItemId?: string, SupportedCommands?: string[],
  *   PlayState?: {PlaySessionId?: string, MediaSourceId?: string, LiveStreamId?: string, IsPaused?: boolean, PlayMethod?: string,
- *     PositionTicks?: string | number, CanSeek?: boolean, IsMuted?: boolean, VolumeLevel?: number} }} Session */
+ *     PositionTicks?: string | number, CanSeek?: boolean, IsMuted?: boolean, VolumeLevel?: number, AudioStreamIndex?: number, SubtitleStreamIndex?: number} }} Session */
 
 /** @param {unknown[]} values */
 function line(values) { return values.filter(value => typeof value === 'string' && value.trim()).join(' · '); }
@@ -39,6 +40,7 @@ function sessionControls(row) {
   return {
     duration: duration && duration > 0 ? duration : undefined,
     ...soundControls(row),
+    selection: row.NowPlayingItem?.Id ? trackControls(row) : undefined,
     notify: Array.isArray(row.SupportedCommands) && row.SupportedCommands.includes('DisplayMessage'),
   };
 }
@@ -163,7 +165,7 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
       if (!permitted.has(row.Id)) continue;
       // Session directories reorder after every activity. Never restore drafts
       // by the numeric row or reuse a seek destination for another edition.
-      const key = JSON.stringify(playbackIdentity(row));
+      const key = JSON.stringify([playbackIdentity(row), controls.selection?.tracks]);
       const identity = identities.get(key) ?? 'client-' + ++serial;
       next.set(key, identity);
       if (controls.duration !== undefined) {
@@ -174,6 +176,24 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
         sections.push({ id: 'seekTo:' + i, title: tr('Playback position') + ' · ' + title, fields: [
           { id: field, kind: 'number', label: tr('Position in seconds'), min: 0, max, required: true },
           action('seek:' + i, tr('Seek'), tr('Change playback position on {name}?', { name: title })),
+        ] });
+      }
+      if (controls.selection) for (const kind of /** @type {const} */ (['audio', 'subtitle'])) {
+        const audio = kind === 'audio';
+        const options = controls.selection.tracks.filter(track => track.kind === kind).map(track => ({
+          value: String(track.index), label: line([tr.number(track.index), track.title, track.language, track.codec, track.channelLayout]),
+        }));
+        if (!options.length) continue;
+        if (!audio) options.unshift({ value: '-1', label: tr('Subtitles off') });
+        const field = kind + 'Track:' + i;
+        const selected = controls.selection[kind];
+        actionDraftKeys[field] = identity + ':' + kind + ':' + (selected ?? 'unknown');
+        values[field] = selected === undefined ? null : String(selected);
+        const label = tr(audio ? 'Audio track' : 'Subtitles');
+        sections.push({ id: kind + 'Selection:' + i, title: label + ' · ' + title, fields: [
+          { id: field, kind: 'select', label, options, required: true },
+          action((audio ? 'setAudioTrack:' : 'setSubtitleTrack:') + i, tr(audio ? 'Switch audio track' : 'Switch subtitles'),
+            tr(audio ? 'Change the audio track on {name}?' : 'Change subtitles on {name}?', { name: title })),
         ] });
       }
       if (controls.setVolume) {
@@ -249,6 +269,20 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
       if (before.duration !== controls.duration) throw Error('configuration-changed');
       if (typeof position !== 'number' || !Number.isFinite(position) || position < 0 || position > controls.duration) throw Error('invalid-setting');
       await request(seekPath(row.Id, position, controls.duration), { method: 'POST' });
+      return { outcome: 'completed', message: tr('Playback command sent.') };
+    }
+    if (command === 'setAudioTrack' || command === 'setSubtitleTrack') {
+      const audio = command === 'setAudioTrack';
+      const kind = audio ? 'audio' : 'subtitle';
+      const selection = controls.selection;
+      if (!reviewed.item || !before.selection || !selection?.tracks.some(track => track.kind === kind)) throw Error('forbidden');
+      if (JSON.stringify(before.selection) !== JSON.stringify(selection)) throw Error('configuration-changed');
+      const field = kind + 'Track:' + index;
+      if (Object.keys(inputs).some(key => key !== field)) throw Error('forbidden');
+      const value = inputs[field];
+      if (typeof value !== 'string' || !/^(?:-1|0|[1-9]\d{0,9})$/.test(value)) throw Error('invalid-setting');
+      const payload = trackPayload(selection.tracks, { type: audio ? 'audio-track' : 'subtitle-track', index: Number(value) });
+      await request('Sessions/' + encodeURIComponent(row.Id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
       return { outcome: 'completed', message: tr('Playback command sent.') };
     }
     if (command === 'setVolume' || command === 'volumeUp' || command === 'volumeDown' || command === 'mute') {

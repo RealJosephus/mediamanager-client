@@ -29,10 +29,12 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
     if (message.MessageType === 'Playstate' || message.MessageType === 'GeneralCommand') commands.push(message);
   });
   const playback = { ItemId: itemId, MediaSourceId: sourceId, PlaySessionId: randomUUID().replaceAll('-', ''), PlaylistItemId: randomUUID(),
-    PositionTicks: 10000000, CanSeek: true, VolumeLevel: 63, IsMuted: false, IsPaused: true, PlayMethod: 'DirectPlay' };
+    PositionTicks: 10000000, CanSeek: true, VolumeLevel: 63, IsMuted: false, IsPaused: true, PlayMethod: 'DirectPlay',
+    AudioStreamIndex: 1, SubtitleStreamIndex: -1 };
   let playing = false, stream;
   async function report(event) {
-    if (stream) return receiver.update(stream.id, event, 1, true, undefined, false, undefined,
+    if (stream) return receiver.update(stream.id, event, 1, true,
+      { audio: playback.AudioStreamIndex, subtitle: playback.SubtitleStreamIndex }, false, undefined,
       { volume: playback.VolumeLevel, muted: playback.IsMuted });
     // The SyncPlay database seed has a catalog entry without an on-disk video.
     const path = 'Sessions/Playing' + ({ start: '', progress: '/Progress', stop: '/Stopped' })[event];
@@ -46,8 +48,12 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
       socket.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
       socket.addEventListener('error', () => { clearTimeout(timer); reject(Error('Receiver connection failed')); }, { once: true });
     });
-    await receiver.setPlaybackReceiver(true, { volume: true, mute: true });
-    if (kind !== 'mediamanager') stream = await receiver.prepare(itemId, 0, plugin.playbackTypes, false, { mediaSourceId: sourceId });
+    await receiver.setPlaybackReceiver(true, { volume: true, mute: true, audioTracks: true, subtitleTracks: true });
+    if (kind !== 'mediamanager') {
+      stream = await receiver.prepare(itemId, 0, plugin.playbackTypes, true, { mediaSourceId: sourceId });
+      assert.deepEqual(stream.audioIndices, [1, 2]);
+      assert.ok(stream.subtitleIndices.includes(3));
+    }
     await report('start');
     playing = true;
     await report('progress');
@@ -87,6 +93,18 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
     playback.IsMuted = true;
     await report('progress');
     assert.equal((await send('mute')).Data.Name, 'Unmute');
+    for (const [kind, index] of [['audio', 2], ['subtitle', 3], ['subtitle', -1]]) {
+      const audio = kind === 'audio';
+      const message = await send(audio ? 'setAudioTrack' : 'setSubtitleTrack', [kind + 'Track', String(index)]);
+      assert.equal(message.MessageType, 'GeneralCommand');
+      assert.equal(message.Data.Name, audio ? 'SetAudioStreamIndex' : 'SetSubtitleStreamIndex');
+      assert.equal(String(message.Data.Arguments.Index), String(index));
+      const command = await receiver.decodeDeviceCommand(message);
+      assert.deepEqual(command, { type: kind + '-track', index });
+      if (audio) playback.AudioStreamIndex = index;
+      else playback.SubtitleStreamIndex = index;
+      await report('progress');
+    }
     if (kind === 'mediamanager') {
       const state = await load();
       const row = state.schema.sections.find(section => section.id.startsWith('client:') && section.title.includes(device));

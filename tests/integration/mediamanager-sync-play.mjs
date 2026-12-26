@@ -85,6 +85,8 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
   try {
     const seed = JSON.parse(await readFile(resolve(checkout, 'tests/sessions/fixtures/syncplay/seed.json'), 'utf8'),
       (_, value) => value && typeof value === 'object' && '$integer' in value ? BigInt(value.$integer) : value);
+    const streams = JSON.parse(await readFile(resolve(checkout, 'tests/library/fixtures/reference-streams.json'), 'utf8'));
+    seed.MediaStreamInfos = streams.rows.filter(row => row.StreamIndex <= 3);
     await seedPostgresRuntime(database, seed);
     runtime = await createTestRuntime({ database, serverId: randomUUID().replaceAll('-', ''),
       programDataPath: join(root, 'program'), configurationDirectoryPath: join(root, 'config'),
@@ -164,7 +166,7 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
       } finally { await receiver.close(); }
       await until('closed receiver withdrawn', async () => !(await devices()).length);
     });
-    await t.test('the administration workspace seeks, adjusts volume and toggles mute on a live session', async t => {
+    await t.test('the administration workspace controls playback, sound and tracks on a live session', async t => {
       const username = 'CoreFlowAdmin', password = 'isolated-core-flow-password';
       const { hub, slotId } = await participant(t, address, username, password, managerManifest, mediaManager);
       const itemId = '2'.repeat(32);

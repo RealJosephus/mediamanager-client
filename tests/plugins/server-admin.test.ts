@@ -1413,6 +1413,68 @@ test('session seek and audio commands bind to the reviewed transport, state and 
   ]);
 });
 
+test('session track actions use the reviewed edition, selected indices and current grants', async () => {
+  const tracks = [
+    { Type: 'Audio', Index: 1, Title: 'Feature', Language: 'en', Codec: 'aac', Path: 'private-url' },
+    { Type: 'Audio', Index: 7, Title: 'Director' }, { Type: 'Subtitle', Index: 11, Title: 'English' },
+  ];
+  const receiver = { DeviceId: 'desk', Id: 'receiver', UserId: id, DeviceName: 'Office', SupportsRemoteControl: true,
+    SupportedCommands: ['SetAudioStreamIndex', 'SetSubtitleStreamIndex'],
+    PlayState: { MediaSourceId: 'private-version', AudioStreamIndex: 1, SubtitleStreamIndex: -1 },
+    NowPlayingItem: { Id: 'movie', MediaStreams: [...tracks] } };
+  let grant = receiver;
+  const writes: unknown[] = [];
+  const session = adminOperations(async (path, init) => {
+    if (path === 'Sessions') return Response.json([receiver]);
+    if (path === 'Sessions?controllableByUserId=' + id) return Response.json([grant]);
+    assert.equal(path, 'Sessions/receiver/Command');
+    assert.equal(init?.method, 'POST');
+    writes.push(JSON.parse(String(init?.body)));
+    return new Response(null, { status: 204 });
+  }, address, { currentUser: id, deviceId: 'this' });
+  let view = await session.loadAdminState('sessions');
+  const act = (key: string, values: Record<string, unknown>) => session.performAdminAction(key + ':0', values, view.baselineSnapshot);
+  const audio = (value: unknown) => act('setAudioTrack', { 'audioTrack:0': value });
+  const subtitle = (value: unknown) => act('setSubtitleTrack', { 'subtitleTrack:0': value });
+  const field = (name: string) => view.schema.sections.flatMap(section => section.fields).find(entry => entry.id === name + 'Track:0');
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.deepEqual(checkedActionDraftKeys(view, true), view.actionDraftKeys);
+  assert.doesNotMatch(JSON.stringify(view), /private-|receiver/);
+  assert.equal(view.values['audioTrack:0'], '1');
+  assert.equal(view.values['subtitleTrack:0'], '-1');
+  assert.deepEqual(field('audio')?.options?.map(option => option.value), ['1', '7']);
+  assert.deepEqual(field('subtitle')?.options?.map(option => option.value), ['-1', '11']);
+  assert.match(field('audio')?.options?.[0]?.label ?? '', /Feature.*en.*aac/);
+  for (const invalid of [7, false, undefined, '07', '7.0', ' 7', '+7', '-2', '1e1']) await assert.rejects(audio(invalid), /invalid-setting/);
+  await assert.rejects(act('setAudioTrack', { 'audioTrack:0': '7', 'subtitleTrack:0': '11' }), /forbidden/);
+  await assert.rejects(audio('-1'), /forbidden/);
+  await assert.rejects(audio('11'), /forbidden/);
+  await assert.rejects(subtitle('7'), /forbidden/);
+  await audio('7');
+  await subtitle('11');
+  receiver.PlayState.SubtitleStreamIndex = 11;
+  await assert.rejects(subtitle('-1'), /configuration-changed/);
+  const before = view;
+  view = await session.loadAdminState('sessions');
+  assert.notEqual(before.actionDraftKeys?.['subtitleTrack:0'], view.actionDraftKeys?.['subtitleTrack:0']);
+  await subtitle('-1');
+  grant = { ...receiver, SupportedCommands: ['SetAudioStreamIndex'] };
+  await assert.rejects(audio('7'), /forbidden/);
+  grant = receiver;
+  receiver.NowPlayingItem.MediaStreams[1] = { Type: 'Audio', Index: 7, Title: 'Narration' };
+  await assert.rejects(audio('7'), /configuration-changed/);
+  const after = await session.loadAdminState('sessions');
+  assert.equal(refreshDraft(view, { ...view.values, 'audioTrack:0': '7' }, after).values['audioTrack:0'], '1');
+  view = after;
+  receiver.NowPlayingItem.MediaStreams.push({ Type: 'Audio', Index: 7, Title: 'Duplicate' });
+  await assert.rejects(audio('7'), /forbidden/);
+  view = await session.loadAdminState('sessions');
+  assert.equal(field('audio'), undefined);
+  assert.equal(field('subtitle')?.kind, 'select');
+  assert.deepEqual(writes, [{ Name: 'SetAudioStreamIndex', Arguments: { Index: '7' } },
+    { Name: 'SetSubtitleStreamIndex', Arguments: { Index: '11' } }, { Name: 'SetSubtitleStreamIndex', Arguments: { Index: '-1' } }]);
+});
+
 test('session commands and drafts follow a queue occurrence and live stream across both directory reads', async () => {
   const receiver = { DeviceId: 'tv', UserId: id, Id: 'receiver', DeviceName: 'Television', SupportsRemoteControl: true,
     PlaylistItemId: 'private-occurrence', PlayState: { PlaySessionId: '', LiveStreamId: '', CanSeek: true },
