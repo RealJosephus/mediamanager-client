@@ -3223,6 +3223,12 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   }
   // The cast list above can scroll the show. Compare the same scroll position on all three levels.
   await page.locator('.detail-scroll').evaluate(scroller => { scroller.scrollTop = 0; });
+  // The gutter-spanning backdrop follows the scroller when the browser dispatches its scroll event.
+  await page.waitForFunction(() => {
+    const sheet = document.querySelector('.detail-sheet');
+    const art = sheet?.querySelector('.detail-backdrop');
+    return art && Math.abs(art.getBoundingClientRect().top - sheet.getBoundingClientRect().top - sheet.clientTop) < 1;
+  });
   const seriesArt = await page.locator('.detail-backdrop').elementHandle();
   const artBounds = await seriesArt.boundingBox();
   assert.ok(await seriesArt.evaluate(image => {
@@ -6740,7 +6746,7 @@ test('changes the server for a merged series before selecting an episode', async
     assert.equal(await page.locator('.episode-list').count(), 0);
     await page.locator('.season-card').click();
     await page.locator('.episode-list').getByRole('button', { name: new RegExp('^E1' +
-      (account.end ? '–2' : '') + ' · ' + account.title) }).waitFor();
+      (account.end ? '–2' : '') + ' ' + account.title) }).waitFor();
     assert.equal(await page.locator('.episode-list button').filter({ hasText: account === accounts[0] ? accounts[1].title : accounts[0].title }).count(), 0);
     assert.deepEqual(reads.at(-1), [account.name, account.user, account.season]);
     await page.locator('.detail-back').click();
