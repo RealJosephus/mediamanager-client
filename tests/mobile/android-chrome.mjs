@@ -104,6 +104,27 @@ try {
   const until = Date.now() + 100000;
   while (!fixture.receipts.has('android-home') && Date.now() < until) await sleep(300);
   verify(fixture.receipts.get('android-home'), true, installation);
+} catch (error) {
+  // Closing the CDP browser can take the installed window back to the launcher.
+  // Inspect the foreground app and both playback sessions before cleanup.
+  try {
+    const activity = (await adb('shell', 'dumpsys', 'activity', 'activities')).split('\n')
+      .filter(line => /mResumedActivity|topResumedActivity/.test(line));
+    console.error('Foreground activity', activity);
+    for (const tab of browser?.contexts().flatMap(context => context.pages()) ?? []) {
+      if (tab.url() !== target) continue;
+      const state = await tab.locator('html').evaluate(() => {
+        const video = document.querySelector('video');
+        return { visible: document.visibilityState, focused: document.hasFocus(), message: document.querySelector('p')?.textContent,
+          playback: window.mobilePlayback, video: video && { url: video.currentSrc, time: video.currentTime, paused: video.paused,
+            ended: video.ended, ready: video.readyState, network: video.networkState, error: video.error?.message,
+            frames: video.getVideoPlaybackQuality().totalVideoFrames } };
+      }, null, { timeout: 3000 }).catch(reason => String(reason));
+      console.error('Android playback state', JSON.stringify(state));
+    }
+    console.error('Foreground controls', (await screen()).map(item => item.label).filter(Boolean));
+  } catch (diagnosticsError) { console.error('Could not inspect Android playback', diagnosticsError); }
+  throw error;
 } finally {
   await browser?.close();
   if (port) await adb('forward', '--remove', 'tcp:' + port);
