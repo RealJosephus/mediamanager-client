@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { WebSocketServer } from 'ws';
+import { createMusicFixture } from '../integration/music-source.mjs';
 
 async function until(check) {
   const end = Date.now() + 8000;
@@ -152,6 +153,8 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   const video = await readFile(path);
   const [user, item, groupId, occurrence, token] = ['a', 'b', 'c', 'd', 'e'].map(c => c.repeat(32));
   const movie = { Id: item, Name: 'The group film', Type: 'Movie', RunTimeTicks: 400000000 };
+  const music = createMusicFixture(user, token);
+  const song = { Id: music.main, Name: 'Finale', Type: 'Audio', Artists: ['The Quartet'], RunTimeTicks: 200000000 };
   const show = { Id: '7'.repeat(32), Name: 'Film school', Type: 'Series' };
   const episode = { Id: '8'.repeat(32), Name: 'Framing', Type: 'Episode', SeriesId: show.Id, SeriesName: show.Name,
     ParentIndexNumber: 2, IndexNumber: 4 };
@@ -189,6 +192,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
           if (route === '/System/Info/Public') return json({ ProductName: 'MediaManager' });
           if (route === '/Users/AuthenticateByName') return json({ ServerId: 'film-server', AccessToken: token,
             User: { Id: user, Name: 'Alice', Policy: { SyncPlayAccess: 'CreateAndJoinGroups' } } });
+          if (route === '/Audio/' + music.main + '/stream') return music.respond(route.slice(1), url.searchParams, req, res);
           if (route === '/Videos/' + item + '/stream' && url.searchParams.get('ApiKey') === token) {
             const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
             const start = range ? Number(range[1]) : 0, end = range?.[2] ? Math.min(Number(range[2]), video.length - 1) : video.length - 1;
@@ -200,6 +204,8 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
           for await (const chunk of req) chunks.push(chunk);
           const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
           requests.push({ route, body });
+          if (route === '/Users/' + user + '/Items/' + music.main) return json(song);
+          if (music.respond(route.slice(1), url.searchParams, req, res, body)) return;
           if (route === '/Users/Me') return json({ Id: user, Policy: { SyncPlayAccess: canCreate ? 'CreateAndJoinGroups' : 'JoinGroups' } });
           if (route === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Movie,Series,Episode') {
             if (url.searchParams.get('SearchTerm') === 'empty') return json({ Items: [], TotalRecordCount: 0 });
@@ -214,7 +220,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
           if (route === '/Users/' + user + '/Items') return json({ Items: [movie], TotalRecordCount: 1 });
           if (route === '/Users/' + user + '/Items/' + item) return json(movie);
           if (route === '/Items/' + item + '/PlaybackInfo') return json(unavailable ? { MediaSources: [] } : {
-            PlaySessionId: (++serial).toString().padStart(32, 'f'),
+            PlaySessionId: (++serial).toString().padStart(32, 'a'),
             MediaSources: [{ Id: item, Container: 'webm', SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Codec: 'vp8', Index: 0 }] }] });
           if (route === '/GetUtcTime') {
             const now = new Date().toISOString();
@@ -670,6 +676,51 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       await until(() => ended().length === 8);
       assert.deepEqual(ended().map(row => row.PlaySessionId), started().map(row => row.PlaySessionId));
       await surface.locator('.receiver-page .stage').waitFor({ state: 'detached' });
+      play('PlayNow', { ItemIds: [music.main, item, music.main], StartIndex: 2,
+        MediaSourceId: music.main, StartPositionTicks: 30000000 });
+      await until(() => started().length === 9);
+      const audioQueue = started()[8].NowPlayingQueue;
+      assert.deepEqual(audioQueue.map(row => row.Id), [music.main, item, music.main]);
+      assert.equal(started()[8].PlaylistItemId, audioQueue[2].PlaylistItemId);
+      const audio = surface.locator('.receiver-page .music-player');
+      await audio.getByText('Finale', { exact: true }).waitFor();
+      await surface.waitForFunction(() => document.querySelector('.receiver-page audio')?.currentTime > 3.1);
+      assert.ok(music.reads.includes(music.main));
+      send('Pause');
+      await until(() => last()?.PlaySessionId === started()[8].PlaySessionId && last()?.IsPaused);
+      send('Seek', { SeekPositionTicks: 82500000 });
+      await until(() => last()?.IsPaused && Math.abs(last().PositionTicks - 82500000) < 100000);
+      await audio.getByRole('button', { name: 'Lyrics', exact: true }).click();
+      await audio.getByText('First light', { exact: true }).waitFor();
+      await audio.getByRole('button', { name: 'Close', exact: true }).click();
+      mode('SetVolume', { Volume: '32' });
+      await until(() => last()?.VolumeLevel === 32);
+      mode('Mute', {});
+      await until(() => last()?.IsMuted && last()?.IsPaused);
+      assert.deepEqual(await audio.locator('audio').evaluate(el => [el.paused, el.muted, el.volume]), [true, true, 0.32]);
+      mode('Unmute', {});
+      await until(() => last()?.IsMuted === false);
+      mode('RemoveFromPlaylist', { PlaylistItemIds: audioQueue[0].PlaylistItemId });
+      await until(() => last()?.NowPlayingQueue?.length === 2);
+      assert.deepEqual(last().NowPlayingQueue, audioQueue.slice(1));
+      assert.equal(last().PlaylistItemId, audioQueue[2].PlaylistItemId);
+      assert.equal(last().IsPaused, true);
+      send('PreviousTrack');
+      await until(() => started().length === 10);
+      assert.equal(started()[9].ItemId, item);
+      assert.equal(started()[9].PlaylistItemId, audioQueue[1].PlaylistItemId);
+      assert.equal(ended()[8].PlaySessionId, started()[8].PlaySessionId);
+      await audio.waitFor({ state: 'detached' });
+      send('NextTrack');
+      await until(() => started().length === 11);
+      assert.equal(started()[10].PlaylistItemId, audioQueue[2].PlaylistItemId);
+      assert.notEqual(started()[10].PlaySessionId, started()[8].PlaySessionId);
+      send('Seek', { SeekPositionTicks: 195000000 });
+      await until(() => ended().length === 11);
+      assert.deepEqual(ended().map(row => row.PlaySessionId), started().map(row => row.PlaySessionId));
+      await audio.waitFor({ state: 'detached' });
+      await surface.getByText('On the same account, choose Play on another device.').waitFor();
+      assert.equal(await surface.locator('.music-player.compact').count(), 0);
       await surface.getByRole('button', { name: 'Stop receiving', exact: true }).click();
       await until(() => requests.slice(offset).some(row => row.route === '/Sessions/Capabilities/Full' && !row.body.SupportsMediaControl));
     } finally { await surface.close(); }

@@ -1188,6 +1188,27 @@ def test_receiver():
     wait_text(instructions)
     wait_event(closed, lambda event: event.get("enabled") and event.get("commands") ==
                ["DisplayMessage", "SetRepeatMode", "SetShuffleQueue", "SetCurrentPlaylistItem", "MovePlaylistItem", "RemoveFromPlaylist"])
+    wait_event(closed, lambda event: event.get("playable") == ["Video", "Audio"])
+    audio = send("listen")
+    song = wait_event(audio, lambda event: event["path"] == "Sessions/Playing" and event.get("item") == "Coda", 40)
+    assert 135000000 <= song["position"] < 230000000
+    order = song["queue"]
+    assert len(order) == 3 and order[0]["Id"] == order[1]["Id"] and order[2]["Id"] != order[1]["Id"]
+    assert song["occurrence"] == order[1]["PlaylistItemId"] != order[0]["PlaylistItemId"]
+    wait_text("Play queue · 2 / 3")
+    wait_event(send("pause"), lambda event: event.get("item") == "Coda" and event.get("paused") is True)
+    wait_event(send("seek"), lambda event: event.get("item") == "Coda" and event.get("paused")
+               and abs(event["position"] - 120000000) < 10000000)
+    wait_event(send("volume"), lambda event: event.get("volume") == 36 and event.get("item") == "Coda")
+    wait_event(send("mute"), lambda event: event.get("muted") is True and event.get("item") == "Coda")
+    wait_event(send("unmute"), lambda event: event.get("muted") is False and event.get("item") == "Coda")
+    next_item = send("next")
+    wait_event(next_item, lambda event: event["path"] == "Sessions/Playing/Stopped" and event.get("occurrence") == song["occurrence"])
+    reading = wait_event(next_item, lambda event: event["path"] == "Sessions/Playing" and event.get("item") == "Tidal Reading", 40)
+    assert reading["queue"] == order and reading["occurrence"] == order[2]["PlaylistItemId"]
+    wait_text("Play queue · 3 / 3")
+    wait_event(send("stop"), lambda event: event["path"] == "Sessions/Playing/Stopped" and event.get("item") == "Tidal Reading")
+    wait_text(instructions)
     select_button("Stop receiving")
     wait_event(closed, lambda event: event.get("enabled") is False)
 

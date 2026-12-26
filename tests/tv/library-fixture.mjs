@@ -70,7 +70,7 @@ const remoteMovie = { Id: remoteId, Name: 'Receiver movie', Type: 'Movie', RunTi
       { Type: 'Subtitle', Index: 3, Codec: 'ass' }, { Type: 'Subtitle', Index: 4, Codec: 'ass' },
       { ...translations[0], DeliveryUrl: '/receiver/captions/5.srt?ApiKey=' + token }] }],
   UserData: { Played: false, PlaybackPositionTicks: 0 } };
-const receiver = receiverFixture(userId, token, remoteMovie);
+const receiver = receiverFixture(userId, token, remoteMovie, tracks[1], spoken);
 let remoteRevision = 0;
 const sessions = new Map([
   [remoteId, { id: '', source: remoteId, name: remoteMovie.Name }],
@@ -433,6 +433,11 @@ const server = createServer(async (req, res) => {
     }] });
   }
   const track = [...tracks, spoken].find(track => path === `Items/${track.Id}/PlaybackInfo`);
+  const received = [...tracks, spoken].find(value => path === `Users/${userId}/Items/${value.Id}`);
+  if (received && req.method === 'GET') {
+    record({ item: received.Name, receiver: 'detail' });
+    return json(200, received);
+  }
   if (req.method === 'GET' && path === 'MediaSegments/' + spoken.Id) {
     record({ item: spoken.Name });
     return list([{ ItemId: spoken.Id, Type: 'Intro', StartTicks: 10_000_000, EndTicks: 540_000_000 }]);

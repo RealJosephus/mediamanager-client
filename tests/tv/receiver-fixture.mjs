@@ -2,7 +2,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 
 // The controller drives the release TV through its server socket. It has no
 // access to the app's bridges, local state, player or decoder identifiers.
-export function receiverFixture(userId, token, movie) {
+export function receiverFixture(userId, token, movie, song, book) {
   const sockets = new WebSocketServer({ noServer: true });
   let receiver, resumeName;
   let connection = 0;
@@ -12,6 +12,8 @@ export function receiverFixture(userId, token, movie) {
     notice: ['GeneralCommand', { Name: 'DisplayMessage', Arguments: { Header: 'Lobby', Text: 'Screening room ready' } }],
     toast: ['GeneralCommand', { Name: 'DisplayMessage', Arguments: { Text: 'Check the speakers', TimeoutMs: '4800' } }],
     play: ['Play', { ...play, ItemIds: [movie.Id, movie.Id], StartIndex: 1 }],
+    listen: ['Play', { PlayCommand: 'PlayNow', ItemIds: [song.Id, song.Id, book.Id], StartIndex: 1,
+      MediaSourceId: song.Id, StartPositionTicks: 150000000 }],
     insert: ['Play', { PlayCommand: 'PlayNext', ItemIds: [movie.Id] }],
     append: ['Play', { PlayCommand: 'PlayLast', ItemIds: [movie.Id] }],
     repeat: ['GeneralCommand', { Name: 'SetRepeatMode', Arguments: { RepeatMode: 'RepeatAll' } }],
