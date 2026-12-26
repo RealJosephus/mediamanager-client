@@ -763,8 +763,8 @@ test('a reader cannot outlive a lock, credential replacement, or external accoun
   assert.deepEqual([requests, writes], [4, 1]);
 });
 
-for (const mutation of ['layout', 'account', 'display'] as const) {
-  test('a PIN lock revokes pending ' + mutation + ' preferences across a fresh unlock', async t => {
+for (const mutation of ['layout', 'account', 'display', 'library scan'] as const) {
+  test('a PIN lock revokes a pending ' + mutation + ' operation across a fresh unlock', async t => {
     const sources = (await discoverPluginsFromDisk()).filter(source => source.manifest.id === 'source-emby');
     const mediaStore = new ClientMediaStore(await libraryDatabase(t));
     const user = '1'.repeat(32), config = { ProfilePin: '3957', EnableNextEpisodeAutoPlay: false };
@@ -783,10 +783,12 @@ for (const mutation of ['layout', 'account', 'display'] as const) {
         if (path.endsWith('/HomeSections/Move')) sections.reverse();
         else if (path.endsWith('/Configuration')) Object.assign(config, JSON.parse(String(init.body)));
         else if (path.endsWith('/Partial')) Object.assign(prefs, JSON.parse(String(init.body)));
+        else if (mutation === 'library scan') assert.ok(path.endsWith('/Items/482/Refresh'));
         else throw new Error('Unexpected write ' + path);
         return new Response(null, { status: 204 });
       }
       if (pause && (mutation === 'layout' ? url.searchParams.get('isEditMode') === 'true'
+        : mutation === 'library scan' ? path.endsWith('/Views')
         : mutation === 'account' ? path.endsWith('/Users/' + user) : path.endsWith('/usersettings/' + user))) {
         pause = false;
         assert.ok(init?.signal);
@@ -794,8 +796,9 @@ for (const mutation of ['layout', 'account', 'display'] as const) {
         await finish.promise;
       }
       if (path.endsWith('/Users/' + user)) return Response.json({ Id: user, ServerId: 'server', HasConfiguredPassword: true,
-        Configuration: config, Policy: {} });
-      if (path.endsWith('/Views')) return Response.json({ Items: [] });
+        Configuration: config, Policy: { IsAdministrator: mutation === 'library scan' } });
+      if (path.endsWith('/Views')) return Response.json({ Items: mutation === 'library scan'
+        ? [{ Id: '482', Name: 'Films', CollectionType: 'movies' }] : [] });
       if (path.endsWith('/usersettings/' + user)) return Response.json(prefs);
       if (path.endsWith('/HomeSections')) return Response.json(sections);
       if (path.endsWith('/Localization/Cultures')) return Response.json([
@@ -810,11 +813,12 @@ for (const mutation of ['layout', 'account', 'display'] as const) {
     assert.equal(await hub.setProfileLock(slotId, '3957'), 'accepted');
     const open = async () => {
       const { revision } = await hub.presentation(slotId, { television: false });
-      await hub.homeEditor(slotId, revision);
+      if (mutation !== 'library scan') await hub.homeEditor(slotId, revision);
       return revision;
     };
     const save = (revision: string) => mutation === 'layout'
       ? hub.editHome(slotId, revision, { action: 'move', id: 'a', index: 1 })
+      : mutation === 'library scan' ? hub.refreshItem(slotId, revision, '482', { mode: 'scan' })
       : hub.updatePresentation(slotId, revision, { settings: mutation === 'account' ? { autoplayNext: true } : { skipBackSeconds: 15 } });
     const token = await open();
     pause = true;
@@ -830,6 +834,11 @@ for (const mutation of ['layout', 'account', 'display'] as const) {
     assert.deepEqual(writes, []);
     const saved = await save(await open());
     assert.equal(writes.length, 1);
+    if (mutation === 'library scan') {
+      assert.equal(saved, undefined);
+      return;
+    }
+    assert.ok(saved);
     if (mutation === 'account') assert.equal(saved.settings.autoplayNext, true);
     if (mutation === 'display') assert.equal(saved.settings.skipBackSeconds, 15);
     if (mutation === 'layout') assert.deepEqual((await hub.homeEditor(slotId, saved.revision)).blocks.map(row => row.id), ['b', 'a']);
