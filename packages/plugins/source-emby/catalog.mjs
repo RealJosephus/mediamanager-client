@@ -770,7 +770,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     realtime,
     profileLock,
     devicePlayback: login.User.Policy?.EnableMediaPlayback === false ? undefined :
-      devicePlayback(request, serverId, userId, deviceId, { orderField: 'Shuffle', relativeSeek }),
+      devicePlayback(request, serverId, userId, deviceId, { orderField: 'Shuffle', relativeSeek, numericItemIds: true }),
     serverId,
     userId,
     bookReader,

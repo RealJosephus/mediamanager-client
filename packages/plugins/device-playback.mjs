@@ -167,7 +167,16 @@ export function modePayload(controls, command, orderField) {
 
 /** @param {unknown} values @returns {values is string[]} */
 function itemList(values) {
-  return Array.isArray(values) && values.length > 0 && values.every(identifier);
+  return Array.isArray(values) && values.length > 0 && Array.from(values).every(identifier);
+}
+
+/** @param {unknown} values @param {boolean} numeric */
+function commandItems(values, numeric) {
+  if (itemList(values)) return values.slice();
+  // Emby sends numeric IDs on the socket even though the library and
+  // MediaSourceId use strings. Preserve the order and every occurrence.
+  if (numeric && Array.isArray(values) && values.length > 0 &&
+      Array.from(values).every(value => Number.isSafeInteger(value) && value > 0)) return values.map(String);
 }
 
 /** @param {Row} data @returns {QueueEdit | undefined} */
@@ -317,10 +326,10 @@ export function playstatePath(id, command) {
  * @param {string} serverId
  * @param {string} userId
  * @param {string} deviceId
- * @param {{ orderField?: OrderField; relativeSeek?(): Promise<boolean>; acceptQueueEdits?: boolean }} [options]
+ * @param {{ orderField?: OrderField; relativeSeek?(): Promise<boolean>; acceptQueueEdits?: boolean; numericItemIds?: boolean }} [options]
  */
 export function devicePlayback(request, serverId, userId, deviceId, { orderField = 'PlaybackOrder', relativeSeek,
-  acceptQueueEdits = orderField === 'Shuffle' } = {}) {
+  acceptQueueEdits = orderField === 'Shuffle', numericItemIds = false } = {}) {
   if (!identifier(serverId) || !identifier(userId) || !deviceId || /^0{32}$/.test(identity(userId))) return;
   /** @type {Map<string, string>} */
   let revisions = new Map();
@@ -546,20 +555,22 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
         }
       }
     }
-    if (MessageType !== 'Play' || !itemList(data.ItemIds)) return;
+    if (MessageType !== 'Play') return;
+    const itemIds = commandItems(data.ItemIds, numericItemIds);
+    if (!itemIds) return;
     if (data.PlayCommand === 'PlayNext' || data.PlayCommand === 'PlayLast') {
-      return { type: 'enqueue', placement: data.PlayCommand === 'PlayNext' ? 'next' : 'last', itemIds: data.ItemIds.slice() };
+      return { type: 'enqueue', placement: data.PlayCommand === 'PlayNext' ? 'next' : 'last', itemIds };
     }
     if (data.PlayCommand !== 'PlayNow') return;
     const index = data.StartIndex ?? 0;
     const position = seconds(data.StartPositionTicks ?? 0);
-    if (!Number.isSafeInteger(index) || index < 0 || index >= data.ItemIds.length || !identifier(data.ItemIds[index]) ||
+    if (!Number.isSafeInteger(index) || index < 0 || index >= itemIds.length || !identifier(itemIds[index]) ||
         position === undefined || data.MediaSourceId != null && !identifier(data.MediaSourceId) ||
         data.AudioStreamIndex != null && !validTrack(data.AudioStreamIndex, 0) ||
         data.SubtitleStreamIndex != null && !validTrack(data.SubtitleStreamIndex, -1)) return;
-    return { type: 'play', itemId: data.ItemIds[index], position, versionId: data.MediaSourceId ?? undefined,
+    return { type: 'play', itemId: itemIds[index], position, versionId: data.MediaSourceId ?? undefined,
       audio: data.AudioStreamIndex ?? undefined, subtitle: data.SubtitleStreamIndex ?? undefined,
-      ...data.ItemIds.length > 1 && { queue: { itemIds: data.ItemIds.slice(), index } } };
+      ...itemIds.length > 1 && { queue: { itemIds, index } } };
   }
   return { listPlaybackDevices, readDeviceQueue, editDeviceQueue, sendDeviceCommand, setPlaybackReceiver, decodeDeviceCommand };
 }

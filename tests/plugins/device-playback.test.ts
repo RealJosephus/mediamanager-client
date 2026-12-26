@@ -153,6 +153,21 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     assert.deepEqual(JSON.parse(calls.at(-1)!.body!).SupportedCommands,
       name !== 'Jellyfin' ? ['SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'] : []);
     assert.equal(calls.at(-1)!.url.pathname.includes('/emby/Sessions/'), name !== 'Jellyfin');
+    const playItems = (ItemIds: unknown, PlayCommand = 'PlayNow', ControllingUserId = user) =>
+      session.decodeDeviceCommand!({ MessageType: 'Play', Data: { ControllingUserId, ItemIds, PlayCommand,
+        MediaSourceId: '6', StartPositionTicks: 25000000, StartIndex: 2 } });
+    const itemIds = ['6', '7', '6'];
+    assert.deepEqual(await playItems([6, 7, 6]), name === 'Emby' ?
+      { type: 'play', itemId: '6', position: 2.5, versionId: '6', audio: undefined, subtitle: undefined,
+        queue: { itemIds, index: 2 } } : undefined);
+    for (const [command, placement] of [['PlayLast', 'last'], ['PlayNext', 'next']] as const) {
+      assert.deepEqual(await playItems([6, 7, 6], command), name === 'Emby' ? { type: 'enqueue', placement, itemIds } : undefined);
+      assert.deepEqual(await playItems(itemIds, command), { type: 'enqueue', placement, itemIds });
+      assert.equal(await playItems([6, 7, 6], command, 'other'), undefined);
+      for (const invalid of [-1, 0, 0.1, null, {}, '7', Number.MAX_SAFE_INTEGER + 1, NaN, Infinity]) {
+        assert.equal(await playItems([6, invalid, 6], command), undefined);
+      }
+    }
     const edit = (Name: string, args: object, controller = user, ServerId = 'server') =>
       session.decodeDeviceCommand!({ MessageType: 'GeneralCommand', ServerId, Data: { ControllingUserId: controller, Name, Arguments: args } });
     const queueId = 'entry-2', select = { PlaylistItemId: queueId };
