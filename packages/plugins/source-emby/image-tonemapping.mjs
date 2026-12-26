@@ -153,8 +153,9 @@ async function commit(context, parent, tag) {
 
 /** @param {Context} context @param {Stage} parent @param {string} key @returns {Promise<Editor>} */
 async function parameters(context, parent, key) {
-  const selected = parent.form.values[key];
-  if (!parent.filters.has(key) || !selected || typeof selected !== 'string') throw forbidden();
+  const filter = parent.form.values[key];
+  if (!parent.filters.has(key) || typeof filter !== 'string' || !filter) throw forbidden();
+  const selected = filter;
   async function load() {
     const current = await read(context);
     if (!current.filters.has(key) || current.form.values[key] !== selected) throw changed();
