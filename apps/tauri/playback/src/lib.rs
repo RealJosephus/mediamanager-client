@@ -22,7 +22,7 @@ pub use renditions::Manifest;
 #[derive(Clone, Copy)]
 struct PausedPicture {
     target: f64,
-    // The settled clock before a direct-output subtitle change. Consume once.
+    // The settled video clock before a subtitle change. Consume once.
     verify_after_restart: Option<f64>,
 }
 
@@ -941,7 +941,7 @@ impl<S> NativePlayer<S> {
             && self.seekable() == Some(true)
             && self.property(c"eof-reached").as_deref() != Some("yes")
         {
-            // MediaCodec can queue a later picture during a track refresh.
+            // A decoder can queue a later picture during a track refresh.
             // Never use that transient PTS as the next switch's seek target.
             self.paused_picture
                 .get()
@@ -956,9 +956,8 @@ impl<S> NativePlayer<S> {
 
     fn change_subtitle(&self, args: &[&str]) -> Result<(), String> {
         let anchor = self.paused_anchor();
-        let verify_after_restart = if cfg!(target_os = "android")
-            && anchor.is_some()
-            && self.property(c"current-vo").as_deref() == Some("mediacodec_embed")
+        let verify_after_restart = if anchor.is_some()
+            && self.property(c"current-tracks/video/id").is_some()
             && self.property(c"seeking").as_deref() == Some("no")
         {
             self.picture_time(c"time-pos")
@@ -989,12 +988,14 @@ impl<S> NativePlayer<S> {
             return; // A newer seek has not restarted yet.
         }
         self.paused_picture.set(Some(picture));
-        // The direct decoder can settle on the following keyframe after a
-        // track flush. Compare with the prior decoded clock, not the requested
-        // time (which may lie between frames). Never substitute a reported PTS.
+        // A subtitle refresh and an exact seek can overlap. Both gpu-next
+        // and direct output may then settle on a later frame. Compare with
+        // the prior decoded clock since the requested time may lie between
+        // frames. The check is consumed before issuing a corrective seek.
         if self.property(c"pause").as_deref() == Some("yes")
             && self.property(c"eof-reached").as_deref() != Some("yes")
-            && self.property(c"current-vo").as_deref() == Some("mediacodec_embed")
+            && self.property(c"current-tracks/video/id").is_some()
+            && self.seekable() == Some(true)
             && self
                 .picture_time(c"time-pos")
                 .is_some_and(|now| (now - before).abs() > 0.001)

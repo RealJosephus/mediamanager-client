@@ -116,7 +116,9 @@ pub fn paused_track_frame<S>(
     state.track_revision != 0
         && state.seekable
         && state.paused
-        && state.position.is_some_and(|t| (t - seconds).abs() < 0.1)
+        // Both fixture targets are exact frame boundaries at 12 fps.
+        // A one-frame advance used to pass the clock check.
+        && state.position.is_some_and(|t| (t - seconds).abs() < 0.5 / 12.0)
         && matches(40, 32, green)
         && matches(240, 32, if enabled { blue } else { green })
         && matches(

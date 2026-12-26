@@ -535,11 +535,18 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
     player.select_track(restored.revision, TrackKind::Subtitle, 2)?;
     let check_cues =
         |player: &mut NativePlayer<WindowHandle<'_>>, position, enabled, step: &str| {
-            until(&format!("{step} at {position} seconds"), || {
-                common::paused_track_frame(player, position, enabled, |x, y, [r, g, b]| {
-                    surface.matches(x, y, [b, g, r])
-                })
-            });
+            let start = Instant::now();
+            while !common::paused_track_frame(player, position, enabled, |x, y, [r, g, b]| {
+                surface.matches(x, y, [b, g, r])
+            }) {
+                assert!(
+                    start.elapsed() < Duration::from_secs(12),
+                    "{step} at {position} seconds, player {:?}, BGR samples {:?}",
+                    player.status(),
+                    [(40, 32), (240, 32), (240, 80), (160, 128)].map(|(x, y)| surface.pixel(x, y))
+                );
+                sleep(Duration::from_millis(25));
+            }
         };
     check_cues(&mut player, 2.0, true, "selecting indexed subtitles");
     player.seek(18.0)?;
@@ -556,7 +563,7 @@ fn check_tracks(surface: &Surface) -> Result<(), Box<dyn Error>> {
         true,
         "seeking back with indexed subtitles",
     );
-    for at in [2.0, 18.0, 2.0] {
+    for at in [2.0, 18.0, 2.0, 18.0, 2.0] {
         player.seek(at)?;
         for _ in 0..3 {
             player.select_track(restored.revision, TrackKind::Subtitle, 0)?;
