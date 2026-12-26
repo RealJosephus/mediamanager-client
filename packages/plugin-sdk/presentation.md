@@ -21,3 +21,12 @@ For a fixed layout, `replace` supplies the complete ordered list of slot choices
 Apply `updatePresentation` as a patch. Read the latest document and compare affected fields against the editor baseline before saving. Use source preconditions when available and preserve unrelated fields. Return a fresh presentation after a successful change. Reject changed preconditions and unconfirmed writes with `configuration-changed`.
 
 The host serializes home and preference writes per account. Both methods receive an optional `AbortSignal` as argument three. Forward it to reads and writes, check it after awaits and before every side effect, including device storage. A lock, disconnect or account change can revoke an operation even when the account returns before a read completes. Never resume a revoked write. If a previous step was already committed, re-read it on the next presentation.
+
+## Removing a playlist or collection
+
+Set `canDelete` on a list only when the account can delete that list itself. Membership editing and sharing are independent permissions. Omit the flag on playback reads. The host offers this action when the source provides both methods below.
+
+1. In `reviewListDeletion`, check the selected identity, title, kind and membership revision. Return these fields with a single-use review handle. Display paths, when present, describe the list file. Keep credentials, conditional headers and server documents private.
+2. In `deleteMediaList`, match the complete confirmation to that review and consume it. Recheck access and the target before committing. Never delete the linked media. Confirm disappearance through fresh reads. If the result is uncertain, reject and require a new review. A failed response must never trigger another delete.
+
+Both operations receive the account cancellation signal as their third argument. A later review or list edit invalidates the first confirmation. The host also discards reviews when the account is locked, replaced or disconnected.

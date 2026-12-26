@@ -1,6 +1,8 @@
 // @ts-check
 import { cardPage, checkedId, image, key, record, validId } from './presentation-cards.mjs';
 import { readSettings, settingsUpdate } from './playlist-settings.mjs';
+import { strongETag } from './media-browser-configuration.mjs';
+import { validMetadataId } from './metadata-page.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaylistContract & import('../plugin-sdk/src/index.ts').SourceCollectionContract} Contract */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceListMember} Member */
@@ -14,6 +16,8 @@ import { readSettings, settingsUpdate } from './playlist-settings.mjs';
 /** @typedef {import('./playlist-settings.mjs').SettingsMode} SettingsMode */
 /** @typedef {(version: unknown) => { entryIds: boolean; move?: PlaylistMoves; settings?: SettingsMode }} PlaylistRules */
 /** @typedef {Awaited<ReturnType<Contract['mediaList']>>} MediaList */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceListTarget} Target */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceListDeletion} Review */
 /** @typedef {{ list: MediaList; rows: Row[]; order?: readonly string[] }} ListPage */
 const limit = 40;
 
@@ -69,6 +73,10 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   const accountItems = 'Users/' + encodeURIComponent(id(userId)) + '/Items';
   const user = encodeURIComponent(userId);
   let writing = false;
+  const instance = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
+  let serial = 0;
+  /** @type {{ revision: string; display: Review; signature: string } | undefined} */
+  let deletion;
   /** @param {AbortSignal} [signal] */
   function bounded(signal) {
     if (signal?.aborted) throw new Error('forbidden');
@@ -195,6 +203,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     if (!label) throw new Error('response');
     /** @type {MediaList} */
     const list = { id: listId, title: label, kind: collection ? 'collection' : 'playlist', editable, entries,
+      ...(!playback && canDelete(item, state.policy) ? { canDelete: true } : {}),
       ...(!collection && (!variant || item.MediaType === 'Audio') &&
         entries.some(({ card }) => card.kind === 'track' && card.playable && !card.missing) ? { canMix: true } : {}),
       ...(!collection && editable && state.playlistSettingsMode ? { canEditSettings: true } : {}),
@@ -206,6 +215,96 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   /** @type {Contract['mediaList']} */
   const mediaList = async (revision, listId, offset, options) =>
     (await readMediaList(revision, listId, offset, undefined, options?.playback === true)).list;
+
+  // Only the standalone item carries the deletion decision. Directory DTOs
+  // can grant it to a playlist editor who does not own the playlist.
+  /** @param {Row} item @param {Row} policy */
+  function canDelete(item, policy) {
+    return policy.IsDisabled !== true && item.CanDelete === true && validMetadataId(item.Id) &&
+      !item.IsPlaceHolder && !item.IsMissing && item.LocationType !== 'Virtual' &&
+      (item.Type === 'Playlist' || item.Type === 'BoxSet' && managesCollections(policy));
+  }
+
+  /** @param {string} revision @param {Target} target @param {AbortSignal} [signal] */
+  async function deletionSnapshot(revision, target, signal) {
+    const state = check(revision);
+    if (!validMetadataId(target.id) || !['collection', 'playlist'].includes(target.kind)) throw new Error('forbidden');
+    const path = 'Items/' + target.id;
+    const conditional = state.playlistSettingsMode === 'conditional';
+    const { policy } = await readAccount(bounded(signal));
+    check(revision);
+    const item = await get(accountItems + '/' + target.id, signal);
+    if (!canDelete(item, state.policy) || !canDelete(item, policy)) throw new Error('forbidden');
+    if (key(item.Id) !== key(target.id) || item.Type !== (target.kind === 'playlist' ? 'Playlist' : 'BoxSet') ||
+      typeof item.Name !== 'string' || item.Name.trim() !== target.title ||
+      (validId(item.Etag) ? item.Etag : undefined) !== target.membershipRevision) throw new Error('configuration-changed');
+    check(revision);
+    /** @type {string[] | undefined} */
+    let paths;
+    let tag;
+    if (conditional || variant) {
+      const response = await send(path + '/DeleteInfo', { cache: 'no-store' }, signal);
+      if (conditional) tag = strongETag(response);
+      const preview = record(await response.json());
+      if (!Array.isArray(preview.Paths) || preview.Paths.some((/** @type {unknown} */ value) =>
+        typeof value !== 'string' || !value.trim() || /[\x00-\x1f]|:\/\//.test(value))) throw new Error('response');
+      if (conditional && preview.Paths.length) throw new Error('configuration-changed');
+      paths = preview.Paths.slice();
+    }
+    check(revision);
+    const signature = JSON.stringify([userId, target.id, item.Type, item.Name, item.Etag, item.Path,
+      item.ParentId, item.DateCreated, item.DateLastSaved, item.ChildCount, item.OwnerUserId, paths, tag]);
+    return { path, paths, tag, signature };
+  }
+
+  /** @type {NonNullable<Contract['reviewListDeletion']>} */
+  const reviewListDeletion = async (revision, { id, title, kind, membershipRevision }, signal) => {
+    if (writing) throw new Error('configuration-changed');
+    const turn = ++serial;
+    deletion = undefined;
+    const target = { id, title, kind, membershipRevision };
+    const { paths, signature } = await deletionSnapshot(revision, target, signal);
+    if (turn !== serial || writing || signal?.aborted) throw new Error('configuration-changed');
+    const display = { ...target, paths, review: instance + ':' + turn };
+    deletion = { revision, display, signature };
+    return { ...display, paths: paths?.slice() };
+  };
+
+  /** @type {NonNullable<Contract['deleteMediaList']>} */
+  const deleteMediaList = async (revision, confirmed, signal) => {
+    const review = deletion;
+    if (writing || !review || review.revision !== revision || review.display.review !== confirmed.review ||
+      review.display.id !== confirmed.id || review.display.kind !== confirmed.kind || review.display.title !== confirmed.title ||
+      review.display.membershipRevision !== confirmed.membershipRevision ||
+      JSON.stringify(review.display.paths) !== JSON.stringify(confirmed.paths)) throw new Error('configuration-changed');
+    deletion = undefined;
+    writing = true;
+    try {
+      const { signature, path, tag } = await deletionSnapshot(revision, review.display, signal);
+      if (review.signature !== signature) throw new Error('configuration-changed');
+      check(revision);
+      await send(path + (variant ? '/Delete' : ''), { method: variant ? 'POST' : 'DELETE',
+        headers: tag ? { 'If-Match': tag } : undefined }, signal);
+      // Only retry reads. A connection loss is never a reason to repeat a delete.
+      for (const delay of [0, 100, 300, 900, 1800]) {
+        if (delay) await waitForOrder(delay, signal);
+        check(revision);
+        try {
+          const response = await send(accountItems + '/' + review.display.id, { cache: 'no-store' }, signal);
+          if (response.status === 204) return;
+          await response.arrayBuffer();
+        } catch (error) {
+          if (/** @type {{status?: number}} */ (error)?.status === 404) return;
+          throw error;
+        }
+      }
+      throw new Error('configuration-changed');
+    } catch (error) {
+      const status = /** @type {{status?: number}} */ (error)?.status;
+      if (status === 412 || status === 409) throw new Error('configuration-changed');
+      throw error;
+    } finally { writing = false; }
+  };
 
   /** @param {number} delay @param {AbortSignal} [signal] @returns {Promise<void>} */
   function waitForOrder(delay, signal) {
@@ -353,6 +452,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   /** @type {NonNullable<Contract['savePlaylistSettings']>} */
   const savePlaylistSettings = async (revision, change, signal) => {
     if (writing) throw new Error('configuration-changed');
+    deletion = undefined; ++serial;
     writing = true;
     try {
       const current = await settingsSnapshot(revision, change.expected.id, signal);
@@ -370,6 +470,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   /** @type {Contract['editPlaylist']} */
   const editPlaylist = async (revision, change, signal) => {
     if (writing) throw new Error('configuration-changed');
+    deletion = undefined; ++serial;
     writing = true;
     try {
       const { policy } = check(revision);
@@ -464,6 +565,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   /** @type {Contract['editCollection']} */
   const editCollection = async (revision, change, signal) => {
     if (writing) throw new Error('configuration-changed');
+    deletion = undefined; ++serial;
     writing = true;
     /** @param {string} collection @param {string[]} present @param {string} [absent] @param {InitialCollection} [initial] */
     async function confirm(collection, present, absent, initial) {
@@ -545,7 +647,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   return {
     playlistDirectory: (revision, offset) => directory(revision, offset, 'Playlist'),
     collectionDirectory: (revision, offset) => directory(revision, offset, 'BoxSet'),
-    mediaList, editPlaylist, editCollection,
+    mediaList, editPlaylist, editCollection, reviewListDeletion, deleteMediaList,
     ...(!variant ? { playlistSettings, savePlaylistSettings } : {}),
   };
 }

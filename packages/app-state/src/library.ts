@@ -21,7 +21,7 @@ import {
   fieldValueError, fileAttachment, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
   isMediaAddress, scopedMediaLink, type MediaLinkRule, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
   type SourceCatalogDetail, type SourceDirectAudioProfile, type SourceTrackEntry,
-  type SourceDownloadRequest,
+  type SourceDownloadRequest, type SourceListTarget, type SourceListDeletion,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
   type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceMediaCard, type SourceNextUpPage,
   type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions, type SourceSubtitleFont,
@@ -269,6 +269,7 @@ export function createLibraryHub(
   const adminAccess = new Map<string, symbol>();
   const adminPending = new WeakMap<SourceSession, Promise<void>>();
   const pendingWrites = new Map<string, Map<AbortController, string>>();
+  const listDeletions = new Map<string, { revision: string; session: SourceSession; value: SourceListDeletion }>();
   const transferTests = new Map<string, { id: string; controller: AbortController }>();
   const readingGrants = new Map<string, { readingId: string; controller: AbortController; book?: Pick<SourceBookManifest, 'id' | 'format'> }>();
   const directories = mediaDirectories(createId);
@@ -821,6 +822,7 @@ export function createLibraryHub(
   }
 
   function revokePersonalAccess(slotId: string) {
+    listDeletions.delete(slotId);
     revokeReader(slotId);
     transferTests.get(slotId)?.controller.abort();
     transferTests.delete(slotId);
@@ -834,6 +836,7 @@ export function createLibraryHub(
     write: (session: SourceSession, signal: AbortSignal) => Promise<T>) {
     const writes = pendingWrites.get(slotId) ?? new Map<AbortController, string>();
     if (kind !== 'recording' && [...writes.values()].includes(kind)) throw new Error('configuration-changed');
+    if (kind === 'list') listDeletions.delete(slotId);
     const active = new AbortController();
     writes.set(active, kind);
     pendingWrites.set(slotId, writes);
@@ -1563,10 +1566,43 @@ export function createLibraryHub(
       });
     },
     async mediaList(slotId: string, revision: string, id: string, offset: number, options?: { playback: true }) {
-      return withPersonalAccess(slotId, 'online', () => {
+      return withPersonalAccess(slotId, 'online', async () => {
         const { session } = requirePlayable(slotId);
         if (!session.mediaList) throw new Error('forbidden');
-        return session.mediaList(revision, id, offset, options);
+        const page = await session.mediaList(revision, id, offset, options);
+        if (page.id !== id) throw new Error('configuration-changed');
+        if (page.canDelete && (options?.playback || !session.reviewListDeletion || !session.deleteMediaList)) {
+          return { ...page, canDelete: false };
+        }
+        return page;
+      });
+    },
+    async reviewListDeletion(slotId: string, revision: string, target: SourceListTarget) {
+      const { id, title, kind, membershipRevision } = target;
+      return withRevocableWrite(slotId, 'list', async (session, signal) => {
+        if (!session.reviewListDeletion || !session.deleteMediaList) throw new Error('forbidden');
+        const review = await session.reviewListDeletion(revision, { id, title, kind, membershipRevision }, signal);
+        if (signal.aborted || review.id !== id || review.title !== title || review.kind !== kind ||
+          review.membershipRevision !== membershipRevision || typeof review.review !== 'string' || !review.review ||
+          review.paths !== undefined && (!Array.isArray(review.paths) || !review.paths.every(path => typeof path === 'string' && path))) {
+          throw new Error('configuration-changed');
+        }
+        // Keep the accepted display values outside both the provider and the
+        // view. In-process hosts do not get a Worker copy for free.
+        const value = { id, title, kind, membershipRevision, review: review.review, paths: review.paths?.slice() };
+        listDeletions.set(slotId, { revision, session, value });
+        return { ...value, paths: value.paths?.slice() };
+      });
+    },
+    async deleteMediaList(slotId: string, revision: string, confirmed: SourceListDeletion) {
+      const pending = listDeletions.get(slotId);
+      if (!pending || pending.revision !== revision || pending.value.review !== confirmed.review ||
+        pending.value.id !== confirmed.id || pending.value.title !== confirmed.title || pending.value.kind !== confirmed.kind ||
+        pending.value.membershipRevision !== confirmed.membershipRevision ||
+        JSON.stringify(pending.value.paths) !== JSON.stringify(confirmed.paths)) throw new Error('configuration-changed');
+      return withRevocableWrite(slotId, 'list', (session, signal) => {
+        if (session !== pending.session || !session.deleteMediaList) throw new Error('forbidden');
+        return session.deleteMediaList(revision, pending.value, signal);
       });
     },
     async playlistSettings(slotId: string, revision: string, id: string) {

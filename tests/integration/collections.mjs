@@ -135,7 +135,10 @@ export async function verifyPlaylistSettings(t, { owner, revision, id, member, m
   await assert.rejects(member.playlistSettings(guest, id), /forbidden/);
   const editable = await owner.savePlaylistSettings(revision, { expected: shared, permissions: grant('edit') });
   assert.equal(recipient(editable).access, 'edit');
-  assert.equal((await list()).canEditSettings, true);
+  const editorView = await list();
+  assert.equal(editorView.canEditSettings, true);
+  assert.ok(!editorView.canDelete);
+  await assert.rejects(member.reviewListDeletion(guest, editorView), /forbidden/);
   const limited = await member.playlistSettings(guest, id);
   assert.equal(limited.public, undefined);
   assert.equal(limited.recipients, undefined);
@@ -161,4 +164,21 @@ export async function verifyPlaylistSettings(t, { owner, revision, id, member, m
   const after = await owner.mediaList(revision, id, 0);
   assert.deepEqual(after.entries.map(row => row.card.id), before.entries.map(row => row.card.id));
   t.diagnostic(JSON.stringify({ kind, version, settings: 'read, edit, rename, revoke', publicAccess: !old }));
+}
+
+export async function verifyListDeletion(t, source, revision, id, kind) {
+  const list = await source.mediaList(revision, id, 0);
+  assert.equal(list.kind, kind);
+  assert.equal(list.canDelete, true, 'the standalone list grants removal to its owner');
+  const read = () => source.reviewListDeletion(revision, list);
+  const first = await read(), current = await read();
+  assert.equal(current.title, list.title);
+  assert.notEqual(current.review, first.review);
+  await assert.rejects(source.deleteMediaList(revision, first), /configuration-changed/);
+  await source.deleteMediaList(revision, current);
+  await assert.rejects(source.deleteMediaList(revision, current), /configuration-changed/);
+  const directory = kind === 'playlist' ? 'playlistDirectory' : 'collectionDirectory';
+  await waitForProjection(async () => (await source[directory](revision, 0)).entries.map(row => row.id),
+    ids => !ids.includes(id));
+  t.diagnostic(JSON.stringify({ kind, deleted: true, entriesBeforeDeletion: list.entries.length }));
 }

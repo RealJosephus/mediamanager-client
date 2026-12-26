@@ -20,6 +20,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   moveSection?(body: Row): void;
   collectionWrite?(): Promise<Response>;
   membershipWrite?(method: string, query: URLSearchParams): void;
+  deleteItem?(path: string, method: string, headers: Headers): Response;
   playlistWrite?(path: string, body: Row, headers: Headers): Response | void;
   pager?: (path: string, query: URLSearchParams) => Promise<Response> | Response;
 } = {}) {
@@ -39,6 +40,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
         if (path === 'Users/AuthenticateByName') return Response.json({ AccessToken: 'test-token', ServerId: 'server',
           User: { Id: user, Name: 'Viewer' } });
         if (method === 'POST' || method === 'DELETE') {
+          if (initial.deleteItem && path.startsWith('Items/')) return initial.deleteItem(path, method, new Headers(init?.headers));
           if (path.endsWith('/HomeSections/Move')) initial.moveSection?.(body);
           if (path === 'Playlists') return Response.json({ Id: set });
           if (path.startsWith('Playlists/')) {
@@ -1095,6 +1097,68 @@ for (const version of ['10.9.11', '10.10.0', '10.10.1']) test('Jellyfin ' + vers
   assert.equal(calls.at(-1)?.query.get('EntryIds'), b);
   assert.equal(calls.at(-1)?.method, 'DELETE');
   assert.ok(calls.every(call => call.path !== 'Playlists/' + set));
+});
+
+test('list removal requires the displayed standalone target and a single-use account review', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const conditional = connect === mediaManager, variant = connect === emby;
+    const item = { Id: set, Name: 'Travel', Type: 'Playlist', Etag: 'edition', CanDelete: true, Path: 'private' };
+    const target = { id: set, title: item.Name, kind: 'playlist' as const, membershipRevision: item.Etag };
+    const writes: string[] = [];
+    let deleted = false, reject = false, tag = '"one"';
+    const { session, calls } = await fixture(connect, {
+      pager(path) {
+        if (path === 'Users/' + user + '/Items/' + set) return deleted ? new Response(null, { status: 404 }) : Response.json(item);
+        assert.equal(path, 'Items/' + set + '/DeleteInfo');
+        return Response.json({ Paths: variant ? ['/lists/travel.m3u'] : [] }, { headers: { ETag: tag } });
+      },
+      deleteItem(path, method, headers) {
+        assert.equal(path, 'Items/' + set + (variant ? '/Delete' : ''));
+        assert.equal(method, variant ? 'POST' : 'DELETE');
+        assert.equal(headers.get('if-match'), conditional ? tag : null);
+        writes.push(method);
+        if (reject) return new Response(null, { status: 412 });
+        deleted = true;
+        return new Response(null, { status: 204 });
+      },
+    });
+    const { revision } = await session.presentation!({ television: false });
+    const preview = () => session.reviewListDeletion!(revision, target);
+    const commit = (review: Awaited<ReturnType<typeof preview>>) => session.deleteMediaList!(revision, review);
+    const initial = await preview();
+    assert.ok(!JSON.stringify(initial).includes('private'));
+    assert.ok(!initial.review.includes(tag));
+    if (variant) assert.deepEqual(initial.paths, ['/lists/travel.m3u']);
+    await assert.rejects(commit({ ...initial, id: b }), /configuration-changed/);
+    await assert.rejects(commit({ ...initial, kind: 'collection' }), /configuration-changed/);
+    await assert.rejects(commit({ ...initial, paths: ['other'] }), /configuration-changed/);
+    item.Name = 'Replacement';
+    await assert.rejects(commit(initial), /configuration-changed/);
+    item.Name = 'Travel';
+    await assert.rejects(commit(initial), /configuration-changed/);
+    const denied = await preview();
+    item.CanDelete = false;
+    await assert.rejects(commit(denied), /forbidden/);
+    item.CanDelete = true;
+    const changed = await preview();
+    if (conditional) tag = '"two"';
+    else item.Path = 'changed';
+    await assert.rejects(commit(changed), /configuration-changed/);
+    assert.equal(writes.length, 0);
+    if (conditional) {
+      reject = true;
+      const stale = await preview();
+      await assert.rejects(commit(stale), /configuration-changed/);
+      await assert.rejects(commit(stale), /configuration-changed/);
+      assert.equal(writes.length, 1);
+      reject = false;
+    }
+    const current = await preview();
+    await commit(current);
+    await assert.rejects(commit(current), /configuration-changed/);
+    assert.deepEqual(writes, conditional ? ['DELETE', 'DELETE'] : [variant ? 'POST' : 'DELETE']);
+    assert.equal(calls.some(row => row.path.endsWith('/DeleteInfo')), connect !== jellyfin);
+  }
 });
 
 test('playlist settings preserve unlisted grants and never clear hidden or repeated media', async () => {

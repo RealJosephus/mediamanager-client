@@ -24,7 +24,7 @@ import { verifyRemoteSession } from './remote-session.mjs';
 import { verifyUpstreamBooks } from './upstream-books.mjs';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
-import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
+import { verifyCollections, verifyListDeletion, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyFolderClassification, verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyVersions } from './video-versions.mjs';
 import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
@@ -643,6 +643,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
       }
       if (kind === 'jellyfin') await verifyPlaylistSettings(scenario, { owner: account, revision, id,
         member: reader, memberId: reader.userId, memberName: guest, kind, version });
+      await verifyListDeletion(scenario, account, revision, id, 'playlist');
+      assert.equal((await admin('Users/' + login.User.Id + '/Items/' + second)).status, 200);
     });
     await child.test('create a collection, add a second film and remove only the first', async scenario => {
       const film = async name => (await account.browseMovies(name, 0)).entries.find(row => row.title === name).id;
@@ -675,6 +677,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
       try {
         const result = await verifyCollections(account, kind, first, second);
         if (kind === 'emby') await queue(scenario, first, second, result.id, 'collection');
+        await verifyListDeletion(scenario, account, result.revision, result.id, 'collection');
+        assert.equal((await admin('Users/' + login.User.Id + '/Items/' + second)).status, 200);
         if (kind === 'jellyfin') {
           assert.deepEqual(writes, [
             ['POST', 'create', 'none'],

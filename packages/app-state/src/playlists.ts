@@ -1,4 +1,4 @@
-import type { SourceCardPage, SourceCollectionEdit, SourceListMember, SourceMediaCard, SourceMediaList, SourcePlaylistEdit } from '@mediamanager/plugin-sdk';
+import type { SourceCardPage, SourceCollectionEdit, SourceListDeletion, SourceListMember, SourceMediaCard, SourceMediaList, SourcePlaylistEdit } from '@mediamanager/plugin-sdk';
 import { memberSlides, type PhotoFeed } from './photos.ts';
 import { useEffect, useRef, useState } from 'react';
 import { appendEntries, checkNextPage, type AccountHome, type CatalogCard, type LibraryHome, type VideoPlaylist } from './home.ts';
@@ -9,7 +9,8 @@ import type { createLibraryHub, LibraryMovie } from './library.ts';
 import type { PlaylistEditorClient, PlaylistEditorProps } from './playlist-settings.ts';
 export { usePlaylistEditor, type PlaylistEditorProps } from './playlist-settings.ts';
 
-type Client = PlaylistEditorClient & Pick<ReturnType<typeof createLibraryHub>, 'playlistDirectory' | 'collectionDirectory' | 'mediaList' | 'editPlaylist' | 'editCollection' | 'photo' | 'instantMix'>;
+type Client = PlaylistEditorClient & Pick<ReturnType<typeof createLibraryHub>, 'playlistDirectory' | 'collectionDirectory' | 'mediaList'
+  | 'editPlaylist' | 'editCollection' | 'photo' | 'instantMix' | 'reviewListDeletion' | 'deleteMediaList'>;
 type ListEdit = { collection: true; change: SourceCollectionEdit } | { collection: false; change: SourcePlaylistEdit };
 export type AddToPlaylist = (slot: string, ids: string[], title: string) => void;
 export type ListRoute = { slot: string; collection?: boolean; id?: string; title?: string; itemIds?: string[]; selected?: number; selectedId?: string };
@@ -166,6 +167,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   const [directory, show] = useState<SourceCardPage>();
   const [list, set] = useState<SourceMediaList>();
   const [name, rename] = useState(''), [removing, confirm] = useState<SourceListMember>();
+  const [deletion, review] = useState<SourceListDeletion>();
   const [creating, setCreating] = useState(false);
   const [editing, editSettings] = useState<string>(), [updated, savedSettings] = useState<string>();
   const [onlineMetadata, setOnlineMetadata] = useState(false);
@@ -243,7 +245,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
     } finally { if (serial === generation.current) pending(undefined); }
   }
   useEffect(() => {
-    editSettings(undefined); savedSettings(undefined);
+    editSettings(undefined); savedSettings(undefined); review(undefined);
     void load(0, selected, route.selectedId);
     return () => { ++generation.current; };
   }, [client, slot, revision, id, route.collection]);
@@ -281,6 +283,40 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
       } else fail(error);
     } finally { writing.current = false; save(false); }
   }
+  const deleteLabel = message(collection ? 'catalog:deleteCollection' : 'catalog:deletePlaylist');
+  const deleteHint = message(collection ? 'catalog:deleteCollectionHint' : 'catalog:deletePlaylistHint');
+  const deletable = !itemIds && !failed && !!id && list?.id === id && list.canDelete === true;
+  async function deleteList(confirmed?: SourceListDeletion) {
+    if (!deletable || disabled || writing.current || confirmed !== deletion) return;
+    const serial = generation.current;
+    writing.current = true;
+    save(true);
+    savedSettings(undefined);
+    try {
+      if (!confirmed) {
+        const { title, kind, membershipRevision } = list;
+        const preview = await client.reviewListDeletion(slot, revision, { id, title, kind, membershipRevision });
+        if (serial === generation.current) review(preview);
+        return;
+      }
+      await client.deleteMediaList(slot, revision, confirmed);
+      if (serial !== generation.current) return;
+      navigation.changed();
+      navigation.back();
+    } catch (reason) {
+      if (serial !== generation.current) return;
+      const error = reason instanceof Error ? reason.message : '';
+      review(undefined);
+      if (confirmed) navigation.changed();
+      // Re-reading is safe after an interrupted response. Never replay a delete.
+      if (error === 'forbidden' || error === 'unauthorized' || confirmed) set(undefined);
+      fail(['forbidden', 'unauthorized', 'configuration-changed'].includes(error) ? error :
+        confirmed ? 'deletion-unconfirmed' : 'request');
+    } finally {
+      writing.current = false;
+      if (serial === generation.current) save(false);
+    }
+  }
   function create() {
     if (!itemIds?.length || !name.trim()) return;
     const change = { type: 'create' as const, itemIds, name: name.trim() };
@@ -298,7 +334,8 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   }
   function back() {
     if (saving) return;
-    if (removing) confirm(undefined);
+    if (deletion) review(undefined);
+    else if (removing) confirm(undefined);
     else if (creating && !saved) { setCreating(false); fail(''); }
     else { ++generation.current; navigation.back(); }
   }
@@ -395,6 +432,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   const retryPage = failed === 'more' && next != null;
   const error = !failed ? undefined : retryPage ? 'library:moreFailed' : failed === 'unauthorized' ? 'library:expired' : failed === 'forbidden' ? permissionError
     : failed === 'collection-unconfirmed' ? 'catalog:collectionUnconfirmed'
+    : failed === 'deletion-unconfirmed' ? 'catalog:deleteListUnconfirmed'
     : failed === 'configuration-changed' ? collection ? 'catalog:collectionChanged' : 'catalog:listChanged' : 'library:requestError';
   function retry() {
     if (!disabled && failed) void load(retryPage ? next ?? 0 : 0, retryAt.current.index, retryAt.current.playlist, true);
@@ -419,6 +457,8 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   return { photo, feed, closePhoto, directory: creating ? undefined : directory, list, saving, saved, name, rename, disabled, loading,
     startMix: canMix ? startMix : undefined, mixNotice, cancelMix,
     editor, openSettings, settingsSaved: !!editorKey && updated === editorKey && !failed && !loading,
+    deleteLabel, deleteHint, deletion, openDeletion: deletable ? () => void deleteList() : undefined,
+    confirmDeletion: () => { if (deletion) void deleteList(deletion); },
     collection, metadataToggle, createLabel, nameLabel, savedLabel, removeLabel, confirmRemoval, emptyLabel,
     title, creating, showForm, beginCreate: () => { fail(''); setCreating(true); }, next: creating || error ? undefined : next,
     error, focus, back, removing, confirm, create, choose, unavailable, selectDisabled, retryPage, retry, canPlayVideo, playVideo,

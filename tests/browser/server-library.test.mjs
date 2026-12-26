@@ -8032,10 +8032,12 @@ test('collection editing respects metadata opt-in, refreshed views, changed memb
   const uncertain = { ...box, Id: '8'.repeat(32), Name: 'Fog bank' };
   let unconfirmedWrites = 0;
   const writes = [], members = [], refreshed = Promise.withResolvers();
-  let permitted = true, created = false;
+  let permitted = true, created = false, deleted = false;
+  const deletions = [];
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
-    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, if-match');
+    res.setHeader('Access-Control-Expose-Headers', 'ETag');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     const url = new URL(req.url, 'http://localhost'), path = url.pathname;
@@ -8053,9 +8055,19 @@ test('collection editing respects metadata opt-in, refreshed views, changed memb
     if (path === '/DisplayPreferences/usersettings') return json(200, { CustomPrefs: Object.fromEntries(Array.from({ length: 10 },
       (_, i) => ['homesection' + i, i ? 'none' : 'resume'])) });
     if (path.endsWith('/Items/Resume')) return json(200, { Items: films });
-    if (path === '/Users/' + user + '/Items/' + id) return json(200, box);
+    if (path === '/Users/' + user + '/Items/' + id) return deleted ? json(404, {}) : json(200, { ...box, CanDelete: permitted });
+    if (path === '/Items/' + id + '/DeleteInfo') {
+      res.setHeader('ETag', '"sea"');
+      return json(200, { Paths: [] });
+    }
+    if (path === '/Items/' + id && req.method === 'DELETE') {
+      deletions.push(req.headers['if-match']);
+      if (!permitted || deleted || req.headers['if-match'] !== '"sea"') return json(412, {});
+      deleted = true;
+      return res.writeHead(204).end();
+    }
     if (path === '/Users/' + user + '/Items') {
-      const items = url.searchParams.get('IncludeItemTypes') === 'BoxSet' ? created ? [box, ...unconfirmedWrites ? [uncertain] : []] : []
+      const items = url.searchParams.get('IncludeItemTypes') === 'BoxSet' ? created ? [...deleted ? [] : [box], ...unconfirmedWrites ? [uncertain] : []] : []
         : url.searchParams.get('ParentId') === id ? members : films.filter(row => row.Id === url.searchParams.get('Ids'));
       return json(200, { Items: items, TotalRecordCount: items.length });
     }
@@ -8146,6 +8158,23 @@ test('collection editing respects metadata opt-in, refreshed views, changed memb
   await panel.getByRole('button', { name: 'Reload' }).click();
   await first.locator('.member:focus').waitFor();
   assert.equal(await remove.count(), 0);
+  const discard = panel.getByRole('button', { name: 'Delete collection', exact: true });
+  assert.equal(await discard.count(), 0);
+  permitted = true;
+  await page.keyboard.press('Escape');
+  await dialog('Collections').getByRole('button', { name: box.Name }).click();
+  await discard.click();
+  await confirm.getByText(box.Name, { exact: true }).waitFor();
+  await confirm.getByText(/permanently delete the collection for everyone/).waitFor();
+  assert.ok(await confirm.getByRole('button', { name: 'Cancel' }).evaluate(node => node.matches(':focus')));
+  await page.keyboard.press('Escape');
+  await confirm.waitFor({ state: 'detached' });
+  assert.deepEqual(deletions, []);
+  await discard.click();
+  await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
+  await dialog('Collections').getByRole('button', { name: uncertain.Name }).waitFor();
+  assert.equal(await dialog('Collections').getByRole('button', { name: box.Name }).count(), 0);
+  assert.deepEqual(deletions, ['"sea"']);
   assert.deepEqual(writes, [
     ['POST', '/Collections', films[0].Name, box.Name, 'false'],
     ['POST', '/Collections/' + id + '/Items', films[1].Name, null, null],

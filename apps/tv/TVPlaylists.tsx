@@ -32,7 +32,18 @@ export function TVPlaylists(props: ListProps) {
     <View className="flex-1 items-center justify-center bg-black/70">
       <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
         style={[styles.modal, { width: '90%', height: '90%' }]}>
-        {state.editor ? <TVPlaylistSettings {...state.editor} back={editorBack} /> : removing ? <View className="gap-6 justify-center flex-1">
+        {state.editor ? <TVPlaylistSettings {...state.editor} back={editorBack} /> : state.deletion ? <View className="gap-6 flex-1">
+          <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{state.deleteLabel}</Text>
+          <ScrollView contentContainerStyle={{ gap: 16 }}>
+            <Text className="text-ink text-2xl">{state.deletion.title}</Text>
+            <Text className="text-secondary text-lg">{[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')}</Text>
+            <Text className="text-ink text-xl">{state.deleteHint}</Text>
+            {state.deletion.paths?.map((path, index) => <Text key={index} className="text-secondary text-lg">{path}</Text>)}
+          </ScrollView>
+          <View className="flex-row gap-4">
+            <ConfirmationActions label={t('common:delete')} cancel={state.back} confirm={state.confirmDeletion} busy={state.saving} />
+          </View>
+        </View> : removing ? <View className="gap-6 justify-center flex-1">
           <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{mediaHeading(removing.card).text}</Text>
           <Text className="text-ink text-xl">{state.confirmRemoval}</Text>
           <View className="flex-row gap-4">
@@ -49,6 +60,8 @@ export function TVPlaylists(props: ListProps) {
               disabled={!mixing && disabled} press={mixing ? state.cancelMix : state.startMix} />}
             {state.openSettings && <Action icon="settings" label={t('catalog:playlistSettings')}
               disabled={disabled} press={state.openSettings} />}
+            {state.openDeletion && <Action iconOnly icon="trash" label={state.deleteLabel}
+              disabled={disabled} press={state.openDeletion} />}
           </View>
           {saved ? <Text accessibilityLiveRegion="polite" className="text-ink text-xl">
             {state.savedLabel}{saved.title && '\n' + saved.title}

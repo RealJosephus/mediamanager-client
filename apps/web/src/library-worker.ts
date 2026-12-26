@@ -153,6 +153,8 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'editPlaylist': return hub.editPlaylist(...command.args);
     case 'playlistSettings': return hub.playlistSettings(...command.args);
     case 'savePlaylistSettings': return hub.savePlaylistSettings(...command.args);
+    case 'reviewListDeletion': return hub.reviewListDeletion(...command.args);
+    case 'deleteMediaList': return hub.deleteMediaList(...command.args);
     case 'collectionDirectory': return hub.collectionDirectory(...command.args);
     case 'editCollection': return hub.editCollection(...command.args);
     case 'presentation': return hub.presentation(...command.args);

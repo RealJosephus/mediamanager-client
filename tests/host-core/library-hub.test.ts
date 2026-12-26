@@ -852,6 +852,8 @@ test('a PIN lock revokes a collection edit during preflight even if the same acc
       Configuration: { ProfilePin: '3957' }, Policy: { IsAdministrator: true } });
     if (path.endsWith('/Users/' + user + '/Views')) return Response.json({ Items: [] });
     if (path.endsWith('/DisplayPreferences/usersettings')) return Response.json({ CustomPrefs: {} });
+    if (path.endsWith('/Users/' + user + '/Items/811')) return Response.json({ Id: '811', Name: 'Films', Type: 'BoxSet', CanDelete: true });
+    if (path.endsWith('/Items/811/DeleteInfo')) return Response.json({ Paths: [] });
     if (path.endsWith('/Users/' + user + '/Items')) {
       assert.equal(url.searchParams.get('Ids'), movie.Id);
       preflight = init?.signal ?? undefined;
@@ -872,6 +874,10 @@ test('a PIN lock revokes a collection edit during preflight even if the same acc
   } });
   assert.equal(await hub.setProfileLock(slotId, '3957'), 'accepted');
   const { revision } = await hub.presentation(slotId, { television: false });
+  const review = await hub.reviewListDeletion(slotId, revision, { id: '811', title: 'Films', kind: 'collection' });
+  await hub.lockProfiles();
+  assert.equal(await hub.unlockProfile(slotId, '3957'), 'accepted');
+  await assert.rejects(hub.deleteMediaList(slotId, revision, review), /configuration-changed/);
   const change = { type: 'create' as const, itemIds: [movie.Id], name: 'Old' };
   const edit = hub.editCollection(slotId, revision, change);
   await Promise.race([entered.promise, edit]);

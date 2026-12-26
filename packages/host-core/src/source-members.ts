@@ -10,6 +10,7 @@ export const sourceMembers = {
   accountKind: 'value', isApiKeyAdmin: 'value', deliveryModes: 'value', websocketUrl: 'value', realtime: 'value', seriesTimeBasis: 'value',
   playlistDirectory: 'method', mediaList: 'method', editPlaylist: 'method',
   playlistSettings: 'method', savePlaylistSettings: 'method',
+  reviewListDeletion: 'method', deleteMediaList: 'method',
   collectionDirectory: 'method', editCollection: 'method',
   searchCatalog: 'method', recordSearch: 'method', resolveMediaLink: 'method',
   presentation: 'method', fetchPage: 'method', libraryPage: 'method', libraryFilters: 'method', homeEditor: 'method',
@@ -54,6 +55,7 @@ export const signalArguments: Readonly<Record<string, number | undefined>> = {
   listDirectory: 1, selectVfsVideo: 1, sampleTransfer: 1,
   bookManifest: 1, readDanmakuSidecar: 1, reportBookProgress: 2, editPlaylist: 2, editCollection: 2,
   playlistSettings: 2, savePlaylistSettings: 2,
+  reviewListDeletion: 2, deleteMediaList: 2,
   editHome: 2, updatePresentation: 2, approveDeviceSignIn: 1,
   scheduleRecording: 1, editRecordingTimer: 3, cancelRecordingTimer: 3,
 } satisfies SignalArguments;

@@ -67,8 +67,11 @@ export function LibraryPlaylists(props: ListProps) {
   }
   const subtitle = [account.slot.serverName, account.slot.username].filter(Boolean).join(' · ');
   return <Modal title={state.title} navigation={{ icon: 'back', subtitle, ref: header, disabled: state.saving,
-    actions: state.openSettings && <IconButton icon="settings" label={t('catalog:playlistSettings')}
-      disabled={disabled} onClick={state.openSettings} /> }}
+    actions: (state.openSettings || state.openDeletion) && <>
+      {state.openSettings && <IconButton icon="settings" label={t('catalog:playlistSettings')}
+        disabled={disabled} onClick={state.openSettings} />}
+      {state.openDeletion && <IconButton icon="trash" label={state.deleteLabel} disabled={disabled} onClick={state.openDeletion} />}
+    </> }}
     className={route.id ? 'media-list media-list-detail' : 'media-list'} onCancel={state.back}
     dismissOnBackdrop={!state.saving && (!!saved || !state.showForm || !state.name.trim())}>
     <div ref={root}>
@@ -139,6 +142,13 @@ export function LibraryPlaylists(props: ListProps) {
       </>}
     </div>
     {state.editor && <PlaylistSettings {...state.editor} />}
+    {state.deletion && <Confirmation title={state.deleteLabel} onCancel={state.back} busy={state.saving}
+      action={{ label: t('common:delete'), danger: true, run: state.confirmDeletion }}>
+      <p><bdi>{state.deletion.title}</bdi></p>
+      <p dir="auto">{subtitle}</p>
+      <p>{state.deleteHint}</p>
+      {state.deletion.paths?.map((path, index) => <p key={index} dir="auto">{path}</p>)}
+    </Confirmation>}
     {removing && <Confirmation title={state.removeLabel} onCancel={state.back}
       action={{ label: t('catalog:playlistRemove'), danger: true, run: state.remove }}>
       <p dir="auto">{mediaHeading(removing.card).text}</p><p>{state.confirmRemoval}</p>

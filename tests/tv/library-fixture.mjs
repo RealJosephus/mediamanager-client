@@ -33,6 +33,7 @@ const shorts = ['Hillside', 'Sunset'].map((Name, index) => {
     UserData: { Played: false, PlaybackPositionTicks: index ? 0 : 320_000_000 } };
 });
 let collected = false;
+let collectionDeleted = false;
 const books = await readerFixture(join(media, 'books'), userId, token);
 const home = homeFixture();
 const artist = { Id: '4'.repeat(32), Type: 'MusicArtist', Name: 'Studio Quartet' };
@@ -244,7 +245,21 @@ const server = createServer(async (req, res) => {
     record({ lockMetadata, match: req.headers['if-match'] });
     return res.writeHead(204).end();
   }
-  if (path === 'Users/' + userId + '/Items/' + collection.Id) return json(200, collection);
+  if (path === 'Users/' + userId + '/Items/' + collection.Id) {
+    if (collectionDeleted) { record({ deleted: true }); return json(404, {}); }
+    return json(200, { ...collection, CanDelete: true });
+  }
+  if (path === 'Items/' + collection.Id + '/DeleteInfo') {
+    res.setHeader('ETag', '"coastlines"');
+    record();
+    return json(200, { Paths: [] });
+  }
+  if (path === 'Items/' + collection.Id && req.method === 'DELETE') {
+    if (collectionDeleted || collected || req.headers['if-match'] !== '"coastlines"') return json(412, {});
+    collectionDeleted = true;
+    record({ match: req.headers['if-match'] });
+    return res.writeHead(204).end();
+  }
   if (path === 'Users/' + userId + '/Items/' + managed.Id) return json(200, managed);
   if (path === 'Users' && query.get('IsDisabled') === 'false') return json(200, [guest]);
   if (path === managedPath + '/Users/' + userId) return json(200, { UserId: userId, CanEdit: true });
@@ -315,7 +330,7 @@ const server = createServer(async (req, res) => {
     const filter = query.get('GenreIds') === musicGenre.Id ? 'music-genre' : query.get('GenreIds') === movie.GenreItems[0].Id ? 'genre'
       : query.get('StudioIds') === movie.Studios[0].Id ? 'studio' : undefined;
     record({ type, filter });
-    if (type === 'BoxSet') return list([collection]);
+    if (type === 'BoxSet') return list(collectionDeleted ? [] : [collection]);
     if (type === 'Playlist') return list([programme, managed]);
     if (query.get('ParentId') === collection.Id) return list(collected ? [movie] : []);
     if (filter === 'music-genre') return list(type === 'Audio' ? [tracks[1]] : []);

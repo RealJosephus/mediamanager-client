@@ -16,6 +16,10 @@ assert.ok(confirmed);
 assert.ok(requests.some(r => r.method === 'GET' && r.path.endsWith('/' + metadataPath)
   && r.lockMetadata && requests.indexOf(r) > requests.indexOf(confirmed)), 'Return to freshly loaded movie details');
 const collection = requests.filter(r => r.path.startsWith('Collections/'));
+const collectionPath = 'Items/' + 'ce'.repeat(16);
+assert.equal(requests.filter(r => r.path === collectionPath + '/DeleteInfo').length, 3);
+assert.deepEqual(requests.filter(r => r.path === collectionPath && r.method === 'DELETE').map(r => r.match), ['"coastlines"']);
+assert.ok(requests.some(r => r.path.endsWith('/' + collectionPath) && r.deleted));
 assert.deepEqual(collection.map(r => [r.method, r.collected, r.movieId]), [
   ['POST', true, '2'.repeat(32)], ['DELETE', false, '2'.repeat(32)],
 ]);

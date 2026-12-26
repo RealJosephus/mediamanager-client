@@ -307,12 +307,21 @@ export interface SourceMediaList {
   membershipRevision?: string;
   /** Opening the settings editor still requires a fresh permission check. */
   canEditSettings?: boolean;
+  /** Independent of adding, moving and removing members. Never inferred from editable. */
+  canDelete?: boolean;
   overview?: string;
   image?: string;
   editable: boolean;
   entries: readonly SourceListMember[];
   next: number | null;
   total?: number;
+}
+export type SourceListTarget = Pick<SourceMediaList, 'id' | 'kind' | 'title' | 'membershipRevision'>;
+export interface SourceListDeletion extends SourceListTarget {
+  /** Single-use handle private to the issuing account and presentation. */
+  review: string;
+  /** Plain display paths reported by the provider for the list itself. */
+  paths?: readonly string[];
 }
 export interface SourcePlaylistRecipient {
   id: string;
@@ -348,6 +357,10 @@ export interface SourcePlaylistContract {
   savePlaylistSettings?(revision: string, change: SourcePlaylistSettingsChange, signal?: AbortSignal): Promise<SourcePlaylistSettings>;
   /** Playback reads can omit edit probes. They retain the same visible order and entry IDs. */
   mediaList(revision: string, id: string, offset: number, options?: { playback: true }): Promise<SourceMediaList>;
+  /** Recheck the target before showing a destructive confirmation. Never include a member's media in this action. */
+  reviewListDeletion?(revision: string, target: SourceListTarget, signal?: AbortSignal): Promise<SourceListDeletion>;
+  /** Reauthorize and consume a matching review before committing, then verify removal. */
+  deleteMediaList?(revision: string, confirmed: SourceListDeletion, signal?: AbortSignal): Promise<void>;
   editPlaylist(revision: string, change: SourcePlaylistEdit, signal?: AbortSignal): Promise<{ id: string }>;
 }
 

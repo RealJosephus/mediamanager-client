@@ -19,7 +19,7 @@ import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
-import { verifyCollections, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
+import { verifyCollections, verifyListDeletion, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { filmClassification, verifyLibraryFilters } from './library-filters.mjs';
 import { verifyFixedLayout } from './home-layout.mjs';
 import { verifyFallbackFonts } from './library-fonts.mjs';
@@ -1416,6 +1416,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       const { id, revision } = await verifyPlaylist(child, owner, 'mediamanager', movie.id, mkv.id);
       await verifyPlaylistSettings(child, { owner, revision, id, member: viewer.presentation,
         memberId: viewer.userId, memberName, kind: 'mediamanager' });
+      await verifyListDeletion(child, owner, revision, id, 'playlist');
+      assert.ok(await runtime.library.itemCreation.getItemById(mkv.id));
     });
     await t.test('Emby clients address individual copies and lose edit access immediately after revocation', async child => {
       let owner, guest;
@@ -1474,7 +1476,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.deepEqual(readOnly.entries.map(item => item.card.id), [mkv.id, movie.id, mkv.id]);
       assert.ok(readOnly.entries.every(item => !item.canRemove && !item.canMove));
     });
-    await t.test('a delegated collection manager can edit membership until the administrator revokes the grant', async () => {
+    await t.test('a delegated collection manager can edit membership until the administrator revokes the grant', async child => {
       const username = 'Collection manager', password = randomUUID();
       const user = await (await provision('/Users/New', { Name: username, Password: password })).json();
       const grant = enabled => provision('/Users/' + user.Id + '/Policy',
@@ -1484,13 +1486,20 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       try {
         const source = manager.presentation;
         const { id, revision } = await verifyCollections(source, 'mediamanager', movie.id, mkv.id);
+        const review = await source.reviewListDeletion(revision, await source.mediaList(revision, id, 0));
         await grant(false);
+        await assert.rejects(source.deleteMediaList(revision, review), /forbidden/);
         await assert.rejects(source.editCollection(revision, { type: 'add', id, itemIds: [movie.id] }), /forbidden/);
         const refreshed = await source.presentation({ television: false });
         assert.equal(refreshed.collectionEditing, undefined);
         const list = await source.mediaList(refreshed.revision, id, 0);
         assert.equal(list.editable, false);
+        assert.ok(!list.canDelete);
         assert.deepEqual(list.entries.map(row => [row.card.id, row.canRemove]), [[mkv.id, false]]);
+        await grant(true);
+        const restored = await source.presentation({ television: false });
+        await verifyListDeletion(child, source, restored.revision, id, 'collection');
+        assert.ok(await runtime.library.itemCreation.getItemById(mkv.id));
       } finally { await manager.signOut(); }
     });
     await t.test('a metadata editor respects concurrent changes, credit order and loss of elevation', async child => {

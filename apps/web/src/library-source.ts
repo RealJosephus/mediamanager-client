@@ -179,9 +179,12 @@ export function openLibrarySource(host?: LibraryHost) {
       editPlaylist: (...args) => call('editPlaylist', ...args),
       playlistSettings: (...args) => call('playlistSettings', ...args),
       savePlaylistSettings: (...args) => call('savePlaylistSettings', ...args),
+      reviewListDeletion: (...args) => call('reviewListDeletion', ...args),
+      deleteMediaList: (...args) => call('deleteMediaList', ...args),
       collectionDirectory: (...args) => call('collectionDirectory', ...args),
       editCollection: (...args) => call('editCollection', ...args),
-    } satisfies Pick<Hub, 'playlistDirectory' | 'mediaList' | 'instantMix' | 'editPlaylist' | 'playlistSettings' | 'savePlaylistSettings' | 'collectionDirectory' | 'editCollection' | 'photo'>,
+    } satisfies Pick<Hub, 'playlistDirectory' | 'mediaList' | 'instantMix' | 'editPlaylist' | 'playlistSettings' | 'savePlaylistSettings'
+      | 'reviewListDeletion' | 'deleteMediaList' | 'collectionDirectory' | 'editCollection' | 'photo'>,
     episodes: {
       seriesSeasons: (...args) => call('seriesSeasons', ...args),
       seasonEpisodes: (...args) => call('seasonEpisodes', ...args),
