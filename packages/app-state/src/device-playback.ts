@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { createLibraryHub, DeviceTransport, LibraryMovie, PlaybackDevice } from './library.ts';
+import type { createLibraryHub, DeviceItem, DeviceTransport, LibraryMovie, PlaybackDevice } from './library.ts';
 import type { VideoPlaylist } from './home.ts';
 import type { Preselection } from './video.ts';
 
 export type PlaybackController = Pick<ReturnType<typeof createLibraryHub>,
   'playbackDevices' | 'playOnDevice' | 'enqueueOnDevice' | 'controlDevice'>;
-type DeviceSelection = Pick<LibraryMovie, 'id' | 'versionId' | 'slotId'> & {
+type DeviceSelection = DeviceItem & {
   preparePlaylist?(current: () => boolean): Promise<VideoPlaylist | undefined>;
 };
 export type DeviceMedia = DeviceSelection & Pick<LibraryMovie, 'title'>;

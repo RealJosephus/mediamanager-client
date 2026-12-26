@@ -39,6 +39,8 @@ export interface RealtimeSlot extends SourceRealtimeConnection {
 }
 
 export type PlaybackDevice = SourcePlaybackDevice & { slotId: string };
+/** Some playlist entries name a playable item without pinning an edition. */
+export type DeviceItem = Pick<LibraryMovie, 'id' | 'slotId'> & { versionId?: string };
 export type DeviceTransport = Exclude<SourceDeviceCommand, { type: 'play' | 'enqueue' }>;
 type DeviceSession = SourceSession & Required<Pick<SourceSession, 'listPlaybackDevices' | 'sendDeviceCommand'
   | 'setPlaybackReceiver' | 'decodeDeviceCommand'>>;
@@ -2170,7 +2172,7 @@ export function createLibraryHub(
         type: 'enqueue', placement, itemIds: [movie.id],
       }, target.revision);
     },
-    playOnDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'>, movie: Pick<LibraryMovie, 'id' | 'slotId' | 'versionId'>,
+    playOnDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'>, movie: DeviceItem,
       position: number, tracks: { audio?: number; subtitle?: number } = {}, playlist?: import('./home.ts').VideoPlaylist) {
       if (!movie.slotId || movie.slotId !== target.slotId) throw Error('forbidden');
       if (playlist) {

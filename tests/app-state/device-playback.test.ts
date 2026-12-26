@@ -29,7 +29,12 @@ test('playlist sends retain the reviewed occurrence and cannot outlive the picke
   await assert.rejects(sendPlaybackRequest(client, movie, {}, screen, 'playlist'), /configuration-changed/);
   await assert.rejects(sendPlaybackRequest(client, entry, {}, screen, 0), /configuration-changed/);
   await assert.rejects(sendPlaybackRequest(client, entry, {}, { ...screen, slotId: 'private' }, 'playlist'), /forbidden/);
-  assert.deepEqual(calls, [[{ slotId, id: screen.id }, movie, 0, {}, order]]);
+  const first = { ...order, index: 0 };
+  await sendPlaybackRequest(client, { slotId, id: movie.id, preparePlaylist: async () => first }, {}, screen, 'playlist');
+  assert.deepEqual(calls, [
+    [{ slotId, id: screen.id }, movie, 0, {}, order],
+    [{ slotId, id: screen.id }, { slotId, id: movie.id, versionId: undefined }, 0, {}, first],
+  ]);
 });
 
 test('TV and Web route starts with the selected edition and use the receiver revision for active commands', async () => {
