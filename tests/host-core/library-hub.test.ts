@@ -763,6 +763,77 @@ test('a reader cannot outlive a lock, credential replacement, or external accoun
   assert.deepEqual([requests, writes], [4, 1]);
 });
 
+test('a PIN lock withdraws a receiver and revokes discovery and queue writes even across unlock', async t => {
+  const sources = (await discoverPluginsFromDisk()).filter(source => source.manifest.id === 'source-emby');
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const user = '1'.repeat(32);
+  const items = ['482', '679'].map((Id, index) => ({ Id, Name: 'Film ' + index, PlaylistItemId: 'entry-' + index }));
+  const remote = { Id: 'receiver', UserId: user, ServerId: 'server', DeviceId: 'remote', DeviceName: 'Cinema',
+    PlayableMediaTypes: ['Video', 'Audio'], SupportedCommands: ['SetCurrentPlaylistItem'], SupportsRemoteControl: true,
+    PlaylistIndex: 0, PlaylistLength: items.length, NowPlayingItem: items[0], PlayState: { IsPaused: true } };
+  const discovery = Promise.withResolvers<AbortSignal>(), reviewing = Promise.withResolvers<AbortSignal>();
+  const finish = Promise.withResolvers<void>(), writes: string[] = [], announcements: boolean[] = [];
+  let pause = false, reads = 0;
+  const hub = createLibraryHub(sources, '1', { mediaStore, fetchSource: () => async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith('/Users/AuthenticateByName')) return Response.json({ AccessToken: 'session', ServerId: 'server',
+      User: { Id: user, Name: 'Rae' } });
+    if (path.endsWith('/System/Info/Public')) return Response.json({ Id: 'server', Version: '4.9.1.0' });
+    if (path.endsWith('/Users/' + user)) return Response.json({ Id: user, ServerId: 'server', HasConfiguredPassword: true,
+      Configuration: { ProfilePin: '3957' }, Policy: {} });
+    if (path.endsWith('/Sessions/Capabilities/Full')) {
+      announcements.push(JSON.parse(String(init?.body)).SupportsMediaControl);
+      return new Response(null, { status: 204 });
+    }
+    if (init?.method === 'POST') {
+      writes.push(path);
+      return new Response(null, { status: 204 });
+    }
+    const queue = path.endsWith('/Sessions/PlayQueue');
+    if (!queue && !path.endsWith('/Sessions')) throw Error('Unexpected request ' + path);
+    reads++;
+    if (pause) {
+      assert.ok(init?.signal);
+      (queue ? reviewing : discovery).resolve(init.signal);
+      await finish.promise;
+    }
+    return Response.json(queue ? { Items: items, TotalRecordCount: items.length } : [remote]);
+  } });
+  t.after(() => { finish.resolve(); return hub.close(); });
+  const { slotId } = await hub.connectSlot({ pluginId: 'source-emby', deviceId: 'tv', values: {
+    address: 'https://movie.test/mount', username: 'Rae', password: 'password',
+  } });
+  assert.equal(await hub.setProfileLock(slotId, '3957'), 'accepted');
+  await hub.setPlaybackReceiver(slotId, true);
+  const device = (await hub.playbackDevices(slotId))[0]!;
+  const review = await hub.readDeviceQueue(device);
+  const item = { id: '482', slotId, media: 'audio' as const };
+  pause = true;
+  const edit = hub.editDeviceQueue(review, { type: 'select-entry', queueId: review.entries[1]!.queueId });
+  const checking = await Promise.race([reviewing.promise, edit.then(() => assert.fail('Unexpected queue change'))]);
+  const cast = hub.playOnDevice(device, item, 0);
+  const searching = await Promise.race([discovery.promise, cast.then(() => assert.fail('Unexpected playback'))]);
+  await hub.lockProfiles();
+  assert.ok(searching.aborted && checking.aborted);
+  assert.deepEqual(announcements, [true, false]);
+  assert.equal(await hub.unlockProfile(slotId, '3957'), 'accepted');
+  pause = false;
+  finish.resolve();
+  await Promise.all([assert.rejects(edit, /forbidden|aborted|configuration-changed/), assert.rejects(cast, /forbidden|aborted/)]);
+  assert.deepEqual(writes, []);
+  await hub.playOnDevice(device, item, 0);
+  assert.equal(writes.length, 1);
+  const before = reads;
+  await mediaStore.deleteConnectionSlot(slotId);
+  const target = { ...device, revision: device.playing!.revision! };
+  await assert.rejects(hub.enqueueOnDevice(target, item, 'last'), /forbidden/);
+  await assert.rejects(hub.playOnDevice(target, item, 0), /forbidden/);
+  await assert.rejects(hub.controlDevice(target, { type: 'stop' }), /forbidden/);
+  await assert.rejects(hub.setPlaybackReceiver(slotId, true), /forbidden/);
+  await assert.rejects(hub.decodeDeviceCommand(slotId, {}), /forbidden/);
+  assert.deepEqual([reads, writes.length, announcements.length], [before, 1, 2]);
+});
+
 for (const mutation of ['layout', 'account', 'display', 'library scan'] as const) {
   test('a PIN lock revokes a pending ' + mutation + ' operation across a fresh unlock', async t => {
     const sources = (await discoverPluginsFromDisk()).filter(source => source.manifest.id === 'source-emby');

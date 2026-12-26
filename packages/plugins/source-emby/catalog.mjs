@@ -382,9 +382,12 @@ export async function connectEmby({ address, username, password, deviceId, versi
   const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
   /** @type {boolean | undefined} */
   let canSeekRelative;
-  async function relativeSeek() {
+  /** @param {AbortSignal} [signal] */
+  async function relativeSeek(signal) {
     if (canSeekRelative !== undefined) return canSeekRelative;
-    const info = await (await authorized('System/Info/Public', { cache: 'no-store' })).json();
+    const info = await (await authorized('System/Info/Public', { cache: 'no-store',
+      signal: signal && AbortSignal.any([signal, AbortSignal.timeout(20_000)]) })).json();
+    if (signal?.aborted) throw Error('forbidden');
     if (info.Id && info.Id !== serverId) throw Error('unauthorized');
     canSeekRelative = !!info.Id && atLeast(info.Version, '4.8.0.35');
     return canSeekRelative;

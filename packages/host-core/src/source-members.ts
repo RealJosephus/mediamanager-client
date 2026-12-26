@@ -58,5 +58,6 @@ export const signalArguments: Readonly<Record<string, number | undefined>> = {
   playlistSettings: 2, savePlaylistSettings: 2,
   reviewListDeletion: 2, deleteMediaList: 2,
   editHome: 2, updatePresentation: 2, refreshItem: 3, approveDeviceSignIn: 1,
+  sendDeviceCommand: 3, editDeviceQueue: 4, setPlaybackReceiver: 2,
   scheduleRecording: 1, editRecordingTimer: 3, cancelRecordingTimer: 3,
 } satisfies SignalArguments;

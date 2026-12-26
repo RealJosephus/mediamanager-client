@@ -1092,13 +1092,14 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Fetch only when the viewer opens a queue. Recheck the device revision. */
   readDeviceQueue?(device: string, revision: string): Promise<SourceDeviceQueue>;
   /** Re-read the ordered entries before accepting any edit of a reviewed queue. */
-  editDeviceQueue?(device: string, revision: string, queueRevision: string, edit: SourceQueueEditCommand): Promise<void>;
+  editDeviceQueue?(device: string, revision: string, queueRevision: string, edit: SourceQueueEditCommand, signal?: AbortSignal): Promise<void>;
   /** Local protection for an authenticated account. Never use the PIN as a sign-in credential. */
   profileLockEnabled?(): Promise<boolean>;
   setProfileLock?(enabled: boolean): Promise<void>;
   verifyProfilePin?(pin: string): Promise<'accepted' | 'rejected' | 'unconfigured' | 'unsupported'>;
-  sendDeviceCommand?(device: string, command: SourceDeviceCommand, revision?: string): Promise<void>;
-  setPlaybackReceiver?(enabled: boolean, controls?: SourceReceiverControls): Promise<void>;
+  /** Recheck cancellation between discovery and the command. A revoked grant cannot publish a new command. */
+  sendDeviceCommand?(device: string, command: SourceDeviceCommand, revision?: string, signal?: AbortSignal): Promise<void>;
+  setPlaybackReceiver?(enabled: boolean, controls?: SourceReceiverControls, signal?: AbortSignal): Promise<void>;
   decodeDeviceCommand?(message: unknown): SourceReceiverEvent | undefined | Promise<SourceReceiverEvent | undefined>;
   approveDeviceSignIn?(code: string, signal?: AbortSignal): Promise<void>;
   /** Resolve one explicitly chosen URL under this connection. The result uses

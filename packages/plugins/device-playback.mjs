@@ -326,7 +326,7 @@ export function playstatePath(id, command) {
  * @param {string} serverId
  * @param {string} userId
  * @param {string} deviceId
- * @param {{ orderField?: OrderField; relativeSeek?(): Promise<boolean>; acceptQueueEdits?: boolean; numericItemIds?: boolean }} [options]
+ * @param {{ orderField?: OrderField; relativeSeek?(signal?: AbortSignal): Promise<boolean>; acceptQueueEdits?: boolean; numericItemIds?: boolean }} [options]
  */
 export function devicePlayback(request, serverId, userId, deviceId, { orderField = 'PlaybackOrder', relativeSeek,
   acceptQueueEdits = orderField === 'Shuffle', numericItemIds = false } = {}) {
@@ -340,18 +340,29 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
   const queuePrefix = !acceptQueueEdits ? undefined : orderField === 'Shuffle' ? '' : 'emby/';
   const connection = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
   let nextRevision = 0, generation = 0;
+  /** @param {AbortSignal} [signal] @returns {typeof request} */
+  function authorized(signal) {
+    if (!signal) return request;
+    return (path, init) => {
+      if (signal.aborted) throw Error('forbidden');
+      return request(path, { ...init, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
+    };
+  }
   /** @param {import('../plugin-sdk/src/index.ts').SourceDeviceMedia} [media] */
   function listPlaybackDevices(media = 'video') {
     if (media !== 'audio' && media !== 'video') throw Error('unsupported');
     return discover(media);
   }
   /** Keep live revisions for both kinds when a controller switches between panels.
-   * @param {import('../plugin-sdk/src/index.ts').SourceDeviceMedia | 'all'} media @returns {Promise<Device[]>} */
-  async function discover(media) {
+   * @param {import('../plugin-sdk/src/index.ts').SourceDeviceMedia | 'all'} media
+   * @param {AbortSignal} [signal] @returns {Promise<Device[]>} */
+  async function discover(media, signal) {
     const reading = ++generation;
-    const rows = await controllableSessions(request, userId);
+    const rows = await controllableSessions(authorized(signal), userId);
+    if (signal?.aborted) throw Error('forbidden');
     const relative = relativeSeek && rows.some(row => matches(row.UserId, userId) && row.DeviceId !== deviceId &&
-      row.PlayState?.CanSeek === true && seconds(row.NowPlayingItem?.RunTimeTicks)) && await relativeSeek();
+      row.PlayState?.CanSeek === true && seconds(row.NowPlayingItem?.RunTimeTicks)) && await relativeSeek(signal);
+    if (signal?.aborted) throw Error('forbidden');
     if (reading !== generation) throw Error('configuration-changed');
     const seen = new Set(), duplicate = new Set(), next = new Map(), active = new Map();
     for (const { Id } of rows) {
@@ -399,16 +410,16 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     return devices;
   }
 
-  /** @param {string} id @param {string} revision */
-  async function reviewQueue(id, revision) {
+  /** @param {string} id @param {string} revision @param {AbortSignal} [signal] */
+  async function reviewQueue(id, revision, signal) {
     const session = receivers.get(revision);
     if (!session || session.Id !== id) throw Error('configuration-changed');
     const queue = queueState(session, orderField).controls.queue;
     if (!queue) throw Error('configuration-changed');
     const reading = generation;
-    const value = await receiverQueue(request, userId, session, queue, queuePrefix);
+    const value = await receiverQueue(authorized(signal), userId, session, queue, queuePrefix);
     if (reading !== generation) throw Error('configuration-changed');
-    const current = (await discover('all')).find(device => device.id === id);
+    const current = (await discover('all', signal)).find(device => device.id === id);
     if (current?.playing?.revision !== revision) throw Error('configuration-changed');
     const key = JSON.stringify(value);
     const last = reviews.get(revision);
@@ -422,20 +433,22 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     return queueReview(await reviewQueue(id, revision));
   }
 
-  /** @param {string} id @param {string} revision @param {string} queueRevision @param {QueueEdit} edit */
-  async function editDeviceQueue(id, revision, queueRevision, edit) {
+  /** @param {string} id @param {string} revision @param {string} queueRevision @param {QueueEdit} edit @param {AbortSignal} [signal] */
+  async function editDeviceQueue(id, revision, queueRevision, edit, signal) {
     if (!queueRevision || reviews.get(revision)?.revision !== queueRevision) throw Error('configuration-changed');
-    const snapshot = await reviewQueue(id, revision);
+    const snapshot = await reviewQueue(id, revision, signal);
     if (snapshot.revision !== queueRevision || reviews.get(revision)?.revision !== queueRevision) throw Error('configuration-changed');
     reviews.delete(revision);
-    await applyQueueEdit(request, id, snapshot, edit, queuePrefix);
+    await applyQueueEdit(authorized(signal), id, snapshot, edit, queuePrefix);
   }
 
-  /** @param {string} id @param {Command} command @param {string} [revision] */
-  async function sendDeviceCommand(id, command, revision) {
+  /** @param {string} id @param {Command} command @param {string} [revision] @param {AbortSignal} [signal] */
+  async function sendDeviceCommand(id, command, revision, signal) {
     if (!identifier(id)) throw Error('device');
     const sending = command.type === 'play' || command.type === 'enqueue';
-    const target = (await (sending ? listPlaybackDevices(command.media) : discover('all'))).find(device => device.id === id);
+    if (sending && command.media !== undefined && command.media !== 'video' && command.media !== 'audio') throw Error('unsupported');
+    const send = authorized(signal);
+    const target = (await discover(sending ? command.media ?? 'video' : 'all', signal)).find(device => device.id === id);
     if (!target) throw Error('device');
     if (revision !== undefined && revision !== target.playing?.revision) throw Error('configuration-changed');
     let path = 'Sessions/' + encodeURIComponent(id) + '/Playing';
@@ -465,7 +478,7 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     } else if (command.type === 'repeat' || command.type === 'shuffle') {
       if (!revision || !target.playing?.queueControls) throw Error('configuration-changed');
       const payload = modePayload(target.playing, command, orderField);
-      await request('Sessions/' + encodeURIComponent(id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
+      await send('Sessions/' + encodeURIComponent(id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
       return;
     } else if (command.type === 'seek') {
       if (!target.playing?.canSeek || command.position > (target.playing.duration ?? 0)) throw Error('position');
@@ -478,13 +491,13 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     } else if (command.type === 'audio-track' || command.type === 'subtitle-track') {
       if (!revision) throw Error('configuration-changed');
       const payload = trackPayload(target.playing?.tracks, command);
-      await request('Sessions/' + encodeURIComponent(id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
+      await send('Sessions/' + encodeURIComponent(id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
       return;
     } else if (command.type === 'volume' || command.type === 'volume-up' || command.type === 'volume-down'
         || command.type === 'mute' || command.type === 'unmute' || command.type === 'toggle-mute') {
       if (!target.playing?.sound) throw Error('forbidden');
       const payload = soundPayload(target.playing.sound, command);
-      await request('Sessions/' + encodeURIComponent(id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
+      await send('Sessions/' + encodeURIComponent(id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
       return;
     } else {
       if (command.type === 'previous' || command.type === 'next') {
@@ -495,11 +508,11 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
       if ((command.type === 'rewind' || command.type === 'fast-forward') && !target.playing?.canSeek) throw Error('position');
       path = playstatePath(id, command.type);
     }
-    await request(path, { method: 'POST' });
+    await send(path, { method: 'POST' });
   }
 
-  /** @param {boolean} enabled @param {import('../plugin-sdk/src/index.ts').SourceReceiverControls} [controls] */
-  async function setPlaybackReceiver(enabled, controls) {
+  /** @param {boolean} enabled @param {import('../plugin-sdk/src/index.ts').SourceReceiverControls} [controls] @param {AbortSignal} [signal] */
+  async function setPlaybackReceiver(enabled, controls, signal) {
     const commands = [];
     if (enabled && controls?.messages) commands.push('DisplayMessage');
     if (enabled && controls?.queueModes) {
@@ -515,7 +528,7 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     if (enabled && controls?.mute) commands.push('Mute', 'Unmute', 'ToggleMute');
     if (enabled && controls?.audioTracks) commands.push('SetAudioStreamIndex');
     if (enabled && controls?.subtitleTracks) commands.push('SetSubtitleStreamIndex');
-    await request((editing ? queuePrefix : '') + 'Sessions/Capabilities/Full', { method: 'POST', body: JSON.stringify({
+    await authorized(signal)((editing ? queuePrefix : '') + 'Sessions/Capabilities/Full', { method: 'POST', body: JSON.stringify({
       PlayableMediaTypes: enabled ? controls?.audioPlayback ? ['Video', 'Audio'] : ['Video'] : [],
       SupportedCommands: commands, SupportsMediaControl: enabled,
       SupportsPersistentIdentifier: true,

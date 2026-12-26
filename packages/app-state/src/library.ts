@@ -278,6 +278,7 @@ export function createLibraryHub(
   const adminAccess = new Map<string, symbol>();
   const adminPending = new WeakMap<SourceSession, Promise<void>>();
   const pendingWrites = new Map<string, Map<AbortController, string>>();
+  const receivers = new Map<string, { owner: DeviceSession; enabled: boolean; pending: Promise<void> }>();
   const listDeletions = new Map<string, { revision: string; session: SourceSession; value: SourceListDeletion }>();
   const transferTests = new Map<string, { id: string; controller: AbortController }>();
   const readingGrants = new Map<string, { readingId: string; controller: AbortController; book?: Pick<SourceBookManifest, 'id' | 'format'> }>();
@@ -842,10 +843,10 @@ export function createLibraryHub(
     if (writes) for (const controller of writes.keys()) controller.abort();
   }
 
-  async function withRevocableWrite<T>(slotId: string, kind: 'list' | 'recording' | 'presentation' | 'approval',
+  async function withRevocableWrite<T>(slotId: string, kind: 'list' | 'recording' | 'presentation' | 'approval' | 'device',
     write: (session: SourceSession, signal: AbortSignal) => Promise<T>) {
     const writes = pendingWrites.get(slotId) ?? new Map<AbortController, string>();
-    if (kind !== 'recording' && [...writes.values()].includes(kind)) throw new Error('configuration-changed');
+    if (kind !== 'recording' && kind !== 'device' && [...writes.values()].includes(kind)) throw new Error('configuration-changed');
     if (kind === 'list') listDeletions.delete(slotId);
     const active = new AbortController();
     writes.set(active, kind);
@@ -906,6 +907,35 @@ export function createLibraryHub(
       || (media !== 'video' && (media !== 'audio' || !runtime.slot.capabilities.includes('audioCasting')))
       || !hasDevicePlayback(runtime.session)) throw new Error('forbidden');
     return runtime.session;
+  }
+
+  function sendDeviceCommand(slotId: string, id: string, command: SourceDeviceCommand, revision?: string) {
+    const media = command.type === 'play' || command.type === 'enqueue' ? command.media : undefined;
+    return withRevocableWrite(slotId, 'device', (_, signal) =>
+      deviceSession(slotId, media).sendDeviceCommand(id, command, revision, signal));
+  }
+
+  // An announcement may already have reached the server when its grant is
+  // revoked. Withdraw it on the same connection before disposing that session.
+  function announceReceiver(slotId: string, owner: DeviceSession, enabled: boolean,
+    controls?: import('@mediamanager/plugin-sdk').SourceReceiverControls, signal?: AbortSignal) {
+    const previous = receivers.get(slotId)?.pending ?? Promise.resolve();
+    const pending = previous.catch(() => {}).then(() => {
+      if (signal?.aborted) throw Error('forbidden');
+      return owner.setPlaybackReceiver(enabled, controls, signal);
+    });
+    const entry = { owner, enabled, pending };
+    receivers.set(slotId, entry);
+    if (!enabled) {
+      const clear = () => { if (receivers.get(slotId) === entry) receivers.delete(slotId); };
+      void pending.then(clear, clear);
+    }
+    return pending;
+  }
+
+  function withdrawReceiver(slotId: string) {
+    const entry = receivers.get(slotId);
+    return entry?.enabled ? announceReceiver(slotId, entry.owner, false) : entry?.pending ?? Promise.resolve();
   }
 
   function requireAdmin(slotId: string) {
@@ -1128,8 +1158,9 @@ export function createLibraryHub(
   }
 
   async function stopPlayback(slotId?: string) {
-    await Promise.allSettled(Array.from(playbackSessions, ([id, binding]) => !slotId || binding.slotId === slotId
-      ? hub.update(id, 'stop', binding.position, binding.paused, binding.tracks) : undefined));
+    const withdrawals = slotId ? [withdrawReceiver(slotId)] : Array.from(receivers.keys(), withdrawReceiver);
+    await Promise.allSettled([...withdrawals, ...Array.from(playbackSessions, ([id, binding]) => !slotId || binding.slotId === slotId
+      ? hub.update(id, 'stop', binding.position, binding.paused, binding.tracks) : undefined)]);
   }
 
   async function drainNegotiations(slotId: string) {
@@ -2199,14 +2230,14 @@ export function createLibraryHub(
         if (!queue.move || !reviewed.has(edit.queueId) || !Number.isSafeInteger(edit.index) || edit.index < 0 ||
             edit.index >= queue.entries.length || edit.queueId === queue.entries[edit.index]?.queueId) throw Error('forbidden');
       } else if (edit.type !== 'select-entry' || !queue.select || !reviewed.has(edit.queueId)) throw Error('forbidden');
-      await withPersonalAccess(queue.slotId, 'online', () =>
-        owner.editDeviceQueue!(queue.deviceId, queue.deviceRevision, queue.revision, edit));
+      await withRevocableWrite(queue.slotId, 'device', (_, signal) =>
+        owner.editDeviceQueue!(queue.deviceId, queue.deviceRevision, queue.revision, edit, signal));
     },
     enqueueOnDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'> & { revision: string },
       movie: Pick<DeviceItem, 'id' | 'slotId' | 'media'>, placement: 'next' | 'last') {
       if (!movie.slotId || movie.slotId !== target.slotId) throw Error('forbidden');
       if (!target.revision || !['next', 'last'].includes(placement)) throw Error('configuration-changed');
-      return deviceSession(target.slotId, movie.media).sendDeviceCommand(target.id, {
+      return sendDeviceCommand(target.slotId, target.id, {
         type: 'enqueue', placement, itemIds: [movie.id], ...movie.media && { media: movie.media },
       }, target.revision);
     },
@@ -2220,7 +2251,7 @@ export function createLibraryHub(
             playlist.entries.some(entry => !entry.id)) throw Error('configuration-changed');
       }
       if (movie.media === 'audio' && (tracks.audio !== undefined || tracks.subtitle !== undefined)) throw Error('forbidden');
-      return deviceSession(target.slotId, movie.media).sendDeviceCommand(target.id, {
+      return sendDeviceCommand(target.slotId, target.id, {
         type: 'play', itemId: movie.id, versionId: movie.versionId, position, audio: tracks.audio, subtitle: tracks.subtitle,
         ...movie.media && { media: movie.media },
         ...playlist && { queue: { itemIds: playlist.entries.map(entry => entry.id), index: playlist.index } },
@@ -2229,7 +2260,7 @@ export function createLibraryHub(
     controlDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'> & { revision?: string }, command: DeviceTransport) {
       if (!['pause', 'resume', 'toggle', 'stop', 'seek', 'seek-relative', 'volume', 'volume-up', 'volume-down', 'mute', 'unmute', 'toggle-mute',
         'audio-track', 'subtitle-track', 'previous', 'next', 'repeat', 'shuffle', 'rewind', 'fast-forward'].includes(command.type)) throw Error('forbidden');
-      return deviceSession(target.slotId).sendDeviceCommand(target.id, command, target.revision);
+      return sendDeviceCommand(target.slotId, target.id, command, target.revision);
     },
     async receiverMedia(slotId: string, id: string, versionId?: string): Promise<LibraryReceiverMedia> {
       const owner = deviceSession(slotId);
@@ -2250,13 +2281,15 @@ export function createLibraryHub(
         ...owner.readDanmakuSidecar && media.movie.danmakuSidecars?.length !== 0 && { canReadDanmakuSidecar: true } } };
     },
     setPlaybackReceiver(slotId: string, enabled: boolean, controls?: import('@mediamanager/plugin-sdk').SourceReceiverControls) {
+      if (!enabled) return withdrawReceiver(slotId);
       const owner = deviceSession(slotId);
       const audio = owner.receiverMedia && runtimes.get(slotId)?.slot.capabilities.includes('audioCasting');
-      return owner.setPlaybackReceiver(enabled, controls?.audioPlayback && !audio ? { ...controls, audioPlayback: false } : controls);
+      return withRevocableWrite(slotId, 'device', (_, signal) =>
+        announceReceiver(slotId, owner, true, controls?.audioPlayback && !audio ? { ...controls, audioPlayback: false } : controls, signal));
     },
     async decodeDeviceCommand(slotId: string, message: unknown) {
       const owner = deviceSession(slotId);
-      const command = await owner.decodeDeviceCommand(message);
+      const command = await withPersonalAccess(slotId, 'online', async () => owner.decodeDeviceCommand(message));
       if (deviceSession(slotId) !== owner) throw Error('configuration-changed');
       return command;
     },
