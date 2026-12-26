@@ -14,6 +14,8 @@ on:
       - 'packages/plugins/access-labels.mjs'
       - 'tests/integration/server-admin.mjs'
       - 'tests/integration/remote-session.mjs'
+      - 'packages/plugins/device-queue.mjs'
+      - 'packages/plugins/device-playback.mjs'
       - 'tests/integration/home-layout.mjs'
       - 'tests/integration/collections.mjs'
       - 'tests/integration/library-filters.mjs'

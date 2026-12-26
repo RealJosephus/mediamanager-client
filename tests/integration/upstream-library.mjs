@@ -387,6 +387,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
       const edition = await account.details(movie.id);
       assert.ok(edition.versionId);
       await verifyRemoteSession(t, { root, kind, plugin, username, password, itemId: movie.id, sourceId: edition.versionId,
+        controller: account, titles: new Map([[movie.id, movie.title], [indexed.Id, title]]),
         load: () => account.loadAdminState('sessions'),
         perform: (view, key, values) => account.performAdminAction(key, values, view.baselineSnapshot) });
     });

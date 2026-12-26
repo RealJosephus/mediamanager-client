@@ -5,7 +5,7 @@ import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-
 
 // An independently authenticated receiver. The controller must discover it via the
 // source's real grants and deliver each command over the server's own WebSocket.
-export async function verifyRemoteSession(t, { root, kind, plugin, username, password, itemId, sourceId, load, perform }) {
+export async function verifyRemoteSession(t, { root, kind, plugin, username, password, itemId, sourceId, load, perform, controller, titles }) {
   const deviceId = randomUUID(), device = 'Receiver-' + deviceId.slice(0, 8);
   let authenticated;
   const receiver = await plugin.connectSource({ address: root.origin, username, password }, {
@@ -26,7 +26,7 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
   const commands = [];
   socket.addEventListener('message', event => {
     const message = JSON.parse(event.data);
-    if (message.MessageType === 'Playstate' || message.MessageType === 'GeneralCommand') commands.push(message);
+    if (['Playstate', 'GeneralCommand', 'Play'].includes(message.MessageType)) commands.push(message);
   });
   const queue = { entries: [0, 1, 2].map(() => ({ itemId, queueId: randomUUID() })), index: 1, repeat: 'none', shuffled: false };
   const playback = { ItemId: itemId, MediaSourceId: sourceId, PlaySessionId: randomUUID().replaceAll('-', ''),
@@ -51,7 +51,8 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
       socket.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
       socket.addEventListener('error', () => { clearTimeout(timer); reject(Error('Receiver connection failed')); }, { once: true });
     });
-    await receiver.setPlaybackReceiver(true, { volume: true, mute: true, audioTracks: true, subtitleTracks: true, messages: true, queueModes: true });
+    await receiver.setPlaybackReceiver(true, { volume: true, mute: true, audioTracks: true, subtitleTracks: true, messages: true,
+      queueModes: true, queueEdits: true });
     if (kind !== 'mediamanager') {
       stream = await receiver.prepare(itemId, 0, plugin.playbackTypes, true, { mediaSourceId: sourceId });
       assert.deepEqual(stream.audioIndices, [1, 2]);
@@ -150,6 +151,9 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
       else playback.SubtitleStreamIndex = index;
       await report('progress');
     }
+    if (controller) await t.test('a second login reviews the reported order and addresses individual occurrences', async () => {
+      await verifyQueue({ kind, controller, receiver, device, titles, itemId, queue, report, commands });
+    });
     if (kind === 'mediamanager') {
       const state = await load();
       const row = state.schema.sections.find(section => section.id.startsWith('client:') && section.title.includes(device));
@@ -167,5 +171,73 @@ export async function verifyRemoteSession(t, { root, kind, plugin, username, pas
     socket.close();
     try { if (playing) await report('stop'); }
     finally { await receiver.signOut(); }
+  }
+}
+
+async function verifyQueue({ kind, controller, receiver, device, titles, itemId, queue, report, commands }) {
+  const [other] = [...titles.keys()].filter(id => id !== itemId);
+  assert.ok(other);
+  const review = async () => {
+    const target = (await controller.listPlaybackDevices()).find(row => row.name === device);
+    assert.ok(target?.playing?.revision);
+    const { id, playing: { revision } } = target;
+    assert.deepEqual(target.playing.queue, { index: queue.index, length: queue.entries.length });
+    const data = await controller.readDeviceQueue(id, revision);
+    assert.equal(data.index, queue.index);
+    assert.deepEqual(data.entries.map(row => row.title), queue.entries.map(row => titles.get(row.itemId)));
+    assert.equal(new Set(data.entries.map(row => row.queueId)).size, queue.entries.length);
+    for (const entry of queue.entries) assert.ok(!JSON.stringify(data).includes(entry.queueId));
+    const edit = command => controller.editDeviceQueue(id, revision, data.revision, command);
+    async function send(command) {
+      const offset = commands.length;
+      await edit(command);
+      await assert.rejects(edit(command), /configuration-changed/);
+      const deadline = Date.now() + 5000;
+      while (commands.length === offset && Date.now() < deadline) await delay(15);
+      assert.equal(commands.length, offset + 1);
+      return receiver.decodeDeviceCommand(commands[offset]);
+    }
+    return { data, edit, send };
+  };
+  const copies = await review();
+  const controls = ({ data }) => [data.select, data.move, data.remove];
+  if (kind === 'emby') {
+    assert.deepEqual(controls(copies), ['direct', 'direct', true]);
+    const selected = queue.entries[2];
+    assert.deepEqual(await copies.send({ type: 'select-entry', queueId: copies.data.entries[2].queueId }),
+      { type: 'select-entry', queueId: selected.queueId });
+    queue.index = 2;
+    await report('progress');
+    const move = await review();
+    assert.deepEqual(await move.send({ type: 'move-entry', queueId: move.data.entries[2].queueId, index: 0 }),
+      { type: 'move-entry', queueId: selected.queueId, index: 0 });
+    queue.entries.unshift(queue.entries.pop());
+    queue.index = 0;
+    await report('progress');
+    const remove = await review();
+    assert.deepEqual(await remove.send({ type: 'remove-entries', queueIds: remove.data.entries.slice(1).map(row => row.queueId) }),
+      { type: 'remove-entries', queueIds: queue.entries.slice(1).map(row => row.queueId) });
+    queue.entries.splice(1);
+    await report('progress');
+    await review();
+  } else {
+    assert.deepEqual(controls(copies), [undefined, undefined, false]);
+    await assert.rejects(copies.edit({ type: 'select-entry', queueId: copies.data.entries[0].queueId }), /forbidden/);
+    queue.entries.splice(0, 3, { itemId: other, queueId: randomUUID() }, queue.entries[1]);
+    await report('progress');
+    const move = await review();
+    assert.deepEqual(controls(move), ['restart', 'restart', false]);
+    const reordered = await move.send({ type: 'move-entry', queueId: move.data.entries[1].queueId, index: 0 });
+    assert.equal(reordered.type, 'play');
+    assert.equal(reordered.itemId, itemId);
+    assert.deepEqual(reordered.queue, { itemIds: [itemId, other], index: 0 });
+    queue.entries.reverse();
+    queue.index = 0;
+    await report('progress');
+    const switchItem = await review();
+    const requested = await switchItem.send({ type: 'select-entry', queueId: switchItem.data.entries[1].queueId });
+    assert.equal(requested.type, 'play');
+    assert.equal(requested.itemId, other);
+    assert.deepEqual(requested.queue, { itemIds: [itemId, other], index: 1 });
   }
 }
