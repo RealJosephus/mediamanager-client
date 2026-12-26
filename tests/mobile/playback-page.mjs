@@ -81,10 +81,18 @@ async function immersiveFrame(session, finishFirst) {
       function restart() {
         if (replay) return;
         if (callback !== undefined) video.cancelVideoFrameCallback(callback);
-        // Use the same transport as the player. play() at the natural end
-        // rewinds the element. A simultaneous explicit seek can stall WebKit.
+        const events = result.replayEvents = [];
+        for (const name of ['play', 'playing', 'seeking', 'seeked', 'waiting', 'emptied', 'loadeddata', 'pause', 'error']) {
+          video.addEventListener(name, () => {
+            if (events.length < 24) events.push([name, video.currentTime, video.readyState]);
+            if (name === 'loadeddata') {
+              if (callback !== undefined) video.cancelVideoFrameCallback(callback);
+              observe();
+            }
+          }, { signal: listeners.signal });
+        }
         observe();
-        replay = video.play();
+        replay = session.play();
         replay.catch(reject);
       }
       timer = setTimeout(() => reject(Error('No immersive frame at ' + video.currentTime

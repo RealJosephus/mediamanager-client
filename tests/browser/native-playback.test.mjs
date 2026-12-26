@@ -135,7 +135,7 @@ for (const engine of engines) {
       assert.equal(switched.languages.length, 2);
       assert.equal(new Set(switched.languages).size, 2);
       assert.ok(switched.selected && switched.exclusive && switched.held && switched.restored, JSON.stringify(switched));
-      await page.evaluate(() => direct.video.play());
+      await page.evaluate(() => direct.play());
       await page.waitForFunction(time => direct.video.currentTime > time + 0.1, switched.time);
     }
     await page.waitForFunction(() => direct.video.ended);
@@ -151,7 +151,7 @@ for (const engine of engines) {
         });
         observe();
       });
-      const [frame] = await Promise.all([presented, video.play()]);
+      const [frame] = await Promise.all([presented, direct.play()]);
       direct.setImmersive(false);
       return frame;
     });
@@ -168,6 +168,53 @@ for (const engine of engines) {
     assert.deepEqual(initial, { route: 'native', width: 128, height: 72, language: 'en', label: 'Opening', inline: true,
       ownsAudio: true, calls: 0, allocations: 0, released: true });
     assert.ok(requests.includes('/captions.vtt'));
+    // Reproduce the stationary zero clock observed in a Home Screen replay.
+    // Keep the natural end, reload, second decode and frame delivery native.
+    await page.evaluate(async () => { window.again = await window.open({ startTime: 2.4 }); });
+    await page.waitForFunction(() => again.video.ended);
+    const recovered = await page.evaluate(async () => {
+      const { video, audio } = again;
+      const selected = audio?.selected();
+      video.playbackRate = 1.25;
+      video.textTracks[0].mode = 'disabled';
+      let loads = 0;
+      Object.defineProperty(video, 'currentTime', { configurable: true, value: 0 });
+      video.addEventListener('emptied', () => { loads++; delete video.currentTime; });
+      await again.play();
+      const frame = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error('No frame after restarting a stationary replay')), 8000);
+        const next = () => video.requestVideoFrameCallback((_, frame) => {
+          if (!frame.mediaTime || video.seeking) { next(); return; }
+          clearTimeout(timer);
+          resolve({ width: frame.width, height: frame.height, time: frame.mediaTime });
+        });
+        next();
+      });
+      const state = { frame, loads, rate: video.playbackRate, captions: video.textTracks[0].mode,
+        audio: selected === audio?.selected(), playing: !video.paused && !video.ended, attached: video.isConnected };
+      again.destroy();
+      return state;
+    });
+    assert.ok(recovered.frame.time > 0 && recovered.frame.time < 2.4, JSON.stringify(recovered));
+    assert.deepEqual([recovered.frame.width, recovered.frame.height, recovered.loads, recovered.rate, recovered.captions,
+      recovered.audio, recovered.playing, recovered.attached], [128, 72, 1, 1.25, 'disabled', true, true, true]);
+    await page.evaluate(async () => { window.held = await window.open({ startTime: 2.4 }); });
+    await page.waitForFunction(() => held.video.ended);
+    assert.deepEqual(await page.evaluate(async () => {
+      const { video } = held;
+      let loads = 0;
+      video.addEventListener('emptied', () => loads++);
+      Object.defineProperty(video, 'currentTime', { configurable: true, value: 0 });
+      const playing = new Promise(resolve => video.addEventListener('playing', resolve, { once: true }));
+      const replay = held.play();
+      await playing;
+      video.pause();
+      await replay;
+      await new Promise(resolve => setTimeout(resolve, 1700));
+      const result = [loads, video.paused];
+      held.destroy();
+      return result;
+    }), [0, true]);
     if (apple) {
       // Force one stationary, buffered clock while switching. The native file,
       // second decode, track identities, subtitles and playback rate are real.

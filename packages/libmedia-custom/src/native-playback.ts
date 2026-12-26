@@ -52,8 +52,7 @@ function enableNativeAudio(list: readonly NativeAudioTrack[], selected: NativeAu
   return false;
 }
 
-function nativeAudioTracks(video: SystemVideo, signal: AbortSignal, allowReload: boolean) {
-  if (!video.audioTracks) return;
+function nativeFilePlayback(video: SystemVideo, signal: AbortSignal, allowReload: boolean) {
   const tracks = () => Array.from(video.audioTracks ?? []);
   let selection = 0;
   const ids = new WeakMap<NativeAudioTrack, number>();
@@ -64,7 +63,74 @@ function nativeAudioTracks(video: SystemVideo, signal: AbortSignal, allowReload:
     return id;
   }
   const describe = (track: NativeAudioTrack) => ({ id: idOf(track), title: track.label, language: track.language });
-  return {
+  let loadId = 0;
+  function reload(position: number) {
+    const serial = selection, operation = ++loadId;
+    const current = tracks(), active = current.find(track => track.enabled);
+    const selected = active && idOf(active), identities = current.map(describe);
+    const rate = video.playbackRate, modes = Array.from(video.textTracks, track => track.mode);
+    // WebKit can replace or reorder the platform tracks between metadata
+    // and the first resumed frame. Restore their public IDs on both events.
+    const restoreAudio = () => {
+      if (operation !== loadId || serial !== selection || selected === undefined) return;
+      const reloaded = tracks();
+      if (reloaded.length !== identities.length) return;
+      const remaining = [...identities];
+      const matched = new Map<number, NativeAudioTrack>();
+      for (const track of reloaded) {
+        const i = remaining.findIndex(item => item.title === track.label && item.language === track.language);
+        if (i < 0) return;
+        matched.set(remaining.splice(i, 1)[0]!.id, track);
+      }
+      for (const [originalId, track] of matched) ids.set(track, originalId);
+      enableNativeAudio(reloaded, matched.get(selected)!);
+    };
+    video.addEventListener('loadedmetadata', () => {
+      if (operation !== loadId || serial !== selection) return;
+      restoreAudio();
+      Array.from(video.textTracks).forEach((track, i) => { if (modes[i]) track.mode = modes[i]; });
+      if (position > 0 && position < video.duration && !video.seeking) video.currentTime = position;
+    }, { once: true, signal });
+    video.addEventListener('playing', restoreAudio, { once: true, signal });
+    video.load();
+    video.playbackRate = rate;
+    return video.play();
+  }
+  function play() {
+    if (signal.aborted) return Promise.reject(signal.reason);
+    const replay = allowReload && video.ended && Number.isFinite(video.duration) && video.duration > 0;
+    // Keep the initiating play call in the user's activation. A simultaneous
+    // explicit seek can stall WebKit's automatic rewind at natural end.
+    const started = video.play();
+    if (!replay) return started;
+    const serial = selection, operation = loadId, source = video.currentSrc;
+    return new Promise<void>((resolve, reject) => {
+      const watch = new AbortController();
+      const timer = setTimeout(() => {
+        stop();
+        // A fully buffered replay can report 'playing' with a stationary
+        // zero clock. Re-prime only this finite file, once per replay.
+        if (serial === selection && operation === loadId && video.currentSrc === source && !signal.aborted &&
+            !video.ownerDocument.hidden && !video.error && !video.ended && !video.paused && video.playbackRate > 0 &&
+            video.readyState >= video.HAVE_FUTURE_DATA && video.currentTime === 0) {
+          try { resolve(reload(0)); } catch (error) { reject(error); }
+        } else resolve(started);
+      }, 1500);
+      function stop() {
+        clearTimeout(timer);
+        watch.abort();
+      }
+      function finish() { stop(); resolve(started); }
+      const options = { signal: watch.signal };
+      for (const event of ['pause', 'ended', 'emptied', 'error']) video.addEventListener(event, finish, options);
+      for (const event of ['seeking', 'seeked', 'timeupdate']) video.addEventListener(event, () => {
+        if (video.currentTime > 0 && video.currentTime < video.duration) finish();
+      }, options);
+      signal.addEventListener('abort', () => { stop(); reject(signal.reason); }, options);
+      started.catch(error => { if (!watch.signal.aborted) { stop(); reject(error); } });
+    });
+  }
+  const audio = {
     get tracks() { return tracks().map(describe); },
     selected() {
       const active = tracks().find(track => track.enabled);
@@ -98,34 +164,7 @@ function nativeAudioTracks(video: SystemVideo, signal: AbortSignal, allowReload:
         // as they switch. A second stalled sample distinguishes that case.
         if (!video.seeking && Math.abs(now - at) < 0.01 && covers(video.seekable, 0) &&
             (covers(video.buffered, 0.2) || remaining < 3)) {
-          const rate = video.playbackRate, modes = Array.from(video.textTracks, track => track.mode);
-          // WebKit can detach the old objects during load and replace or reorder
-          // the new ones between metadata and the first resumed frame.
-          const identities = current.map(describe);
-          const restoreAudio = () => {
-            if (serial !== selection) return;
-            const reloaded = tracks();
-            if (reloaded.length !== identities.length) return;
-            const remaining = [...identities];
-            const matched = new Map<number, NativeAudioTrack>();
-            for (const track of reloaded) {
-              const i = remaining.findIndex(item => item.title === track.label && item.language === track.language);
-              if (i < 0) return;
-              matched.set(remaining.splice(i, 1)[0]!.id, track);
-            }
-            for (const [originalId, track] of matched) ids.set(track, originalId);
-            enableNativeAudio(reloaded, matched.get(id)!);
-          };
-          video.addEventListener('loadedmetadata', () => {
-            if (serial !== selection) return;
-            restoreAudio();
-            Array.from(video.textTracks).forEach((track, i) => { if (modes[i]) track.mode = modes[i]; });
-            if (now < video.duration && !video.seeking) video.currentTime = now;
-          }, { once: true, signal });
-          video.addEventListener('playing', restoreAudio, { once: true, signal });
-          video.load();
-          video.playbackRate = rate;
-          void video.play().catch(() => { /* Keep the native paused or error state for the transport. */ });
+          void reload(now).catch(() => { /* Keep the native paused or error state for the transport. */ });
           return;
         }
         at = now;
@@ -138,6 +177,7 @@ function nativeAudioTracks(video: SystemVideo, signal: AbortSignal, allowReload:
       else setTimeout(() => observe(3), 650);
     },
   };
+  return { play, get audio() { return video.audioTracks ? audio : undefined; } };
 }
 
 export function attachVideoTextTracks(video: HTMLVideoElement, tracks: NativePlaybackSource['textTracks']) {
@@ -303,8 +343,10 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
       let closed = false;
       let releaseText: (() => void) | undefined;
       const events = new AbortController();
+      const controls = nativeFilePlayback(video, events.signal, native.seekable !== false && !native.groupTransport &&
+        /^(?:audio|video)\/(?:mp4|webm|quicktime|ogg)(?:;|$)/i.test(native.contentType));
       const presentation = createPlaybackPresentation(presentationContainer, {
-        play: () => video.play(), pause: () => video.pause(), seek: time => { video.currentTime = time; },
+        play: controls.play, pause: () => video.pause(), seek: time => { video.currentTime = time; },
         ...native.groupTransport, seekable: native.seekable,
         position: () => video.currentTime, duration: () => video.duration, playbackRate: () => video.playbackRate,
       }, native.metadata);
@@ -351,7 +393,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
         }
         signal?.addEventListener('abort', destroy, { once: true });
         return {
-          route: 'native' as const, video, audio: nativeAudioTracks(video, events.signal, !native.groupTransport && /^(?:audio|video)\/(?:mp4|webm|quicktime|ogg)(?:;|$)/i.test(native.contentType)), destroy, setImmersive: presentation.setImmersive,
+          route: 'native' as const, video, play: controls.play, audio: controls.audio, destroy, setImmersive: presentation.setImmersive,
           get supportsSystemFullscreen() {
             return !closed && systemVideo && Boolean((document.fullscreenEnabled && video.requestFullscreen) ||
               (video.webkitSupportsFullscreen && video.webkitEnterFullscreen));

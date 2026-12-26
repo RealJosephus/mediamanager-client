@@ -845,7 +845,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       hasUnlistedAudioTracks: () => (media.audioTrackCount ?? 0) > Math.max(1, selected.audio?.tracks.length ?? 0),
       audio: selected.audio,
       captions: videoCaptions(selected.video, signal),
-      play: () => selected.video.play(), pause: async () => selected.video.pause(), seek: async t => { selected.video.currentTime = t; },
+      play: selected.play, pause: async () => selected.video.pause(), seek: async t => { selected.video.currentTime = t; },
       state: () => ({ time: selected.video.currentTime, duration: selected.video.duration, paused: selected.video.paused, ended: selected.video.ended }),
       setImmersive: selected.setImmersive, destroy: async () => { stopFilters(); selected.destroy(); },
       systemFullscreen: selected.supportsSystemFullscreen ? selected.systemFullscreen : undefined,

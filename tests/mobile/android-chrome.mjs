@@ -59,7 +59,8 @@ try {
     assert.ok(receipt); assert.deepEqual(receipt.errors, []);
     assert.match(receipt.userAgent, /Android/); assert.ok(receipt.touchPoints > 0);
     assert.equal(receipt.done, true); assert.equal(receipt.completed, 20); assert.equal(receipt.directHeaps, 0);
-    assert.ok(receipt.replayed.time >= 0 && receipt.replayed.time < receipt.replayed.duration);
+    assert.ok(receipt.replayed.time > 0 && receipt.replayed.time < receipt.replayed.duration);
+    assert.ok(receipt.replayEvents.filter(([name]) => name === 'emptied').length <= 1);
     assert.equal(receipt.mediaState, 'playing'); assert.equal(receipt.workerState, 'activated');
     assert.ok(receipt.offlineIconBytes > 0);
     assert.equal(receipt.standaloneIDL, false); assert.equal(receipt.displayStandalone, home);
