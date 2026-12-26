@@ -641,9 +641,9 @@ export async function verifyAccountOperations(session, address, connect, kind, v
   assert.ok(added);
   const id = added.value.slice(5);
   // UserDto.HasPassword defaults to true even after a reset on some servers.
-  function signIn(username, password) {
+  function signIn(username, password, deviceId = randomUUID()) {
     return connect({ address, username, password }, {
-      locale: 'en-US', appVersion: '1', deviceId: randomUUID(),
+      locale: 'en-US', appVersion: '1', deviceId,
       storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'account-check'),
     });
   }
@@ -653,6 +653,46 @@ export async function verifyAccountOperations(session, address, connect, kind, v
     finally { await user.signOut(); }
   }
   await checkLogin(name, initialPassword ? password : '');
+  const screen = randomUUID(), alias = 'Reading room ' + screen.slice(0, 6);
+  const inspectDevice = async () => {
+    const form = await view('devices');
+    const entries = form.schema.sections.filter(section => section.fields.some(field => field.kind === 'status-card'
+      && String(form.values[field.id]).split('\n')[0] === screen));
+    assert.ok(entries.length <= 1, 'Expected one registration per test device');
+    const [section] = entries;
+    if (!section) return;
+    const field = prefix => section.fields.find(item => item.id.startsWith(prefix))?.id;
+    return { title: section.title, custom: field('name:') && form.values[field('name:')],
+      rename: label => perform(form, field('renameDevice:'), { [field('name:')]: label }),
+      remove: () => perform(form, field('removeDevice:'), {}) };
+  };
+  const pw = initialPassword ? password : '';
+  let temporary = await signIn(name, pw, screen);
+  try {
+    await temporary.browseMovies('', 0);
+    const registered = await inspectDevice();
+    assert.ok(registered, kind + ' did not list the newly authenticated device');
+    if (kind !== 'emby') {
+      await registered.rename(alias);
+      const renamed = await inspectDevice();
+      assert.equal(renamed.title, alias);
+      assert.equal(renamed.custom, alias);
+      await renamed.rename('');
+      const cleared = await inspectDevice();
+      assert.equal(cleared.title, registered.title);
+      assert.equal(cleared.custom, '');
+      if (kind === 'mediamanager') {
+        temporary = await signIn(name, pw, screen);
+        await assert.rejects(cleared.remove(), /configuration-changed/);
+        await temporary.browseMovies('', 0);
+      }
+    } else assert.equal(registered.custom, undefined);
+    const latest = await inspectDevice();
+    await latest.remove();
+    assert.equal(await inspectDevice(), undefined);
+    await assert.rejects(temporary.browseMovies('', 0), /unauthorized/);
+    assert.equal((await view('system')).baselineSnapshot.page, 'system');
+  } finally { await temporary.signOut(); }
   const preferences = await view(added.value);
   const audio = 'preferences.AudioLanguagePreference', subtitle = 'preferences.SubtitleLanguagePreference';
   const english = kind === 'emby' ? 'en' : 'eng', japanese = kind === 'emby' ? 'ja' : 'jpn';

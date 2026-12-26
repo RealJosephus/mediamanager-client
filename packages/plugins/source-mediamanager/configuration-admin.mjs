@@ -7,7 +7,35 @@ export const metadataLockIds = Object.freeze({
   CriticRating: 0x454d0004, Tagline: 0x454d0005, PremiereDate: 0x454d0006, ProductionYear: 0x454d0007,
 });
 
-/** @param {import('../media-browser-admin.mjs').AdminRequest} request
+/** @typedef {import('../media-browser-admin.mjs').AdminRequest} AdminRequest */
+
+/** @param {AdminRequest} request @param {string} tag @returns {AdminRequest} */
+function checkedWrite(request, tag) {
+  return async (target, options) => {
+    const headers = new Headers(options?.headers);
+    headers.set('If-Match', tag);
+    try { return await request(target, { ...options, headers }); }
+    catch (error) {
+      if (/** @type {{status?: number}} */ (error)?.status === 412) throw new Error('configuration-changed');
+      throw error;
+    }
+  };
+}
+
+/** @param {AdminRequest} request @returns {import('../media-browser-clients.mjs').DeviceReview} */
+export function deviceReview(request) {
+  return {
+    path: 'Devices?includeDeviceRevisions=true',
+    revision(row) {
+      const tag = row.Revision;
+      if (typeof tag !== 'string' || !/^"[0-9a-f]{64}"$/.test(tag)) throw new Error('response');
+      return tag;
+    },
+    write: tag => checkedWrite(request, tag),
+  };
+}
+
+/** @param {AdminRequest} request
  * @returns {import('../media-browser-admin.mjs').ReviewConfiguration} */
 export function configurationEditor(request) {
   return async (path, signal) => {
@@ -15,16 +43,7 @@ export function configurationEditor(request) {
     const document = await readConfiguration(path, response);
     const tag = strongETag(response);
     if (!document || typeof document !== 'object') throw new Error('response');
-    /** @type {import('../media-browser-admin.mjs').AdminRequest} */
-    const write = async (target, options) => {
-      const headers = new Headers(options?.headers);
-      headers.set('If-Match', tag);
-      try { return await request(target, { ...options, headers }); }
-      catch (error) {
-        if (/** @type {{status?: number}} */ (error)?.status === 412) throw new Error('configuration-changed');
-        throw error;
-      }
-    };
+    const write = checkedWrite(request, tag);
     return {
       document, write, revisionTag: tag,
       async commit(value) {

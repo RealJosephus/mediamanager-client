@@ -9,7 +9,7 @@ import { nodePackages, packageGuard } from '../../packages/plugins/source-mediam
 import { accountEditor } from '../../packages/plugins/source-mediamanager/account-admin.mjs';
 import { libraryEditor } from '../../packages/plugins/source-mediamanager/library-admin.mjs';
 import managerLabels from '../../packages/plugins/source-mediamanager/admin-labels.mjs';
-import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
+import { configurationEditor, deviceReview } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
 import { checkedActionDraftKeys, refreshDraft } from '../../packages/app-state/src/admin-draft.ts';
 
 const address = 'https://library.example/subpath';
@@ -2462,14 +2462,70 @@ test('device administration scopes revocation to one exact device and preserves 
     if (init?.body) assert.deepEqual(JSON.parse(String(init.body)), { CustomName: 'Desk' });
     return new Response(null, { status: 204 });
   }, address, { deviceId: 'this' });
-  const view = await session.loadAdminState('devices');
+  let view = await session.loadAdminState('devices');
   assert.ok(validateUiSchema(view.schema).valid);
   const remove = (index: number) => session.performAdminAction('removeDevice:' + index, {}, view.baselineSnapshot);
   await assert.rejects(remove(0), /forbidden/);
   await assert.rejects(remove(2), /forbidden/);
+  await assert.rejects(session.performAdminAction('renameDevice:1', { 'name:0': 'Desk' }, view.baselineSnapshot), /forbidden/);
   await session.performAdminAction('renameDevice:1', { 'name:1': 'Desk' }, view.baselineSnapshot);
+  await assert.rejects(remove(1), /configuration-changed/);
+  view = await session.loadAdminState('devices');
   await remove(1);
+  view = await session.loadAdminState('devices');
   receiver.LastUserId = 'another';
   await assert.rejects(remove(1), /configuration-changed/);
   assert.deepEqual(writes, ['POST Devices/Options?id=desk+%26+office', 'DELETE Devices?id=desk+%26+office']);
+});
+
+test('a device review binds the original registration across ordering, concurrent writes and rejected responses', async () => {
+  const receiver = { Id: 'remote', AppName: 'Player', Name: 'Office', LastUserId: id, DateLastActivity: 'previous',
+    Revision: '"' + 'a'.repeat(64) + '"' };
+  const records = [receiver, { ...receiver, Id: 'other', Revision: '"' + 'b'.repeat(64) + '"' }];
+  const writes: string[] = [];
+  let stale = false, committed = false;
+  const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
+    if (path === 'Devices?includeDeviceRevisions=true') return Response.json({ Items: records });
+    const tag = new Headers(init?.headers).get('if-match');
+    assert.equal(tag, receiver.Revision);
+    writes.push(init?.method + ' ' + path);
+    if (stale) throw Object.assign(new Error('request'), { status: 412 });
+    if (init?.body) assert.deepEqual(JSON.parse(String(init.body)), { CustomName: 'New name' });
+    committed = true;
+    return new Response(null, { status: 204 });
+  };
+  const session = adminOperations(request, address, { deviceId: 'this', deviceReview: deviceReview(request) });
+  const open = async () => {
+    const view = await session.loadAdminState('devices');
+    assert.ok(!JSON.stringify(view).includes(receiver.Revision.slice(1, -1)));
+    const index = records.indexOf(receiver);
+    return { key: view.actionDraftKeys!['name:' + index], remove: () =>
+      session.performAdminAction('removeDevice:' + index, {}, view.baselineSnapshot),
+      rename: () => session.performAdminAction('renameDevice:' + index, { ['name:' + index]: 'New name' }, view.baselineSnapshot) };
+  };
+  const original = await open();
+  records.reverse();
+  receiver.DateLastActivity = 'updated';
+  await original.rename();
+  assert.ok(committed);
+  const moved = await open();
+  assert.equal(moved.key, original.key);
+  receiver.Revision = '"' + 'c'.repeat(64) + '"';
+  await assert.rejects(moved.remove(), /configuration-changed/);
+  const current = await open();
+  assert.notEqual(current.key, original.key);
+  stale = true;
+  await assert.rejects(current.remove(), /configuration-changed/);
+  await assert.rejects(current.remove(), /configuration-changed/);
+  stale = false;
+  const fresh = await open();
+  const result = await Promise.allSettled([fresh.remove(), fresh.remove()]);
+  assert.deepEqual(result.map(row => row.status).sort(), ['fulfilled', 'rejected']);
+  const rejected = result.find(row => row.status === 'rejected');
+  assert.match(rejected?.reason.message, /configuration-changed/);
+  assert.deepEqual(writes, ['POST Devices/Options?id=remote', 'DELETE Devices?id=remote', 'DELETE Devices?id=remote']);
+  for (const invalid of ['', 'W/"weak"', '"changed"\r\nIf-Match: *']) {
+    receiver.Revision = invalid;
+    await assert.rejects(session.loadAdminState('devices'), /response/);
+  }
 });

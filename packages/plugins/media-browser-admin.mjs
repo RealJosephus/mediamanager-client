@@ -405,7 +405,7 @@ export function adminOperations(request, root, options = {}) {
     if (!key) return state;
     const grant = sessionId + '/' + ++revision;
     const form = { revision: grant, snapshot };
-    if (key === 'users' || key === 'account' || key === 'system') {
+    if (key === 'users' || key === 'account' || key === 'system' || key === 'devices') {
       /** @type {Map<string, Set<string>>} */
       const actions = new Map();
       for (const { fields } of state.schema.sections) {
@@ -932,7 +932,11 @@ export function adminOperations(request, root, options = {}) {
         return accounts.act(action, { ...values }, snapshot, consume);
       }
       if (baseline?.page === 'Branding' && branding) return branding.act(action, values, resolveForm(baseline), () => resolveForm(baseline));
-      if (baseline?.page === 'sessions' || baseline?.page === 'devices') {
+      if (baseline?.page === 'devices') {
+        const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);
+        return clients.act(action, { ...values }, snapshot, consume);
+      }
+      if (baseline?.page === 'sessions') {
         return clients.act(action, values, resolveForm(baseline), () => resolveForm(baseline));
       }
       if (baseline?.page === 'keys') return keys.act(action, values, baseline);

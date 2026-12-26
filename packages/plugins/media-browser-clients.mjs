@@ -6,6 +6,7 @@ import { controllableSessions, playbackIdentity, playstatePath, seconds, seekPat
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
+/** @typedef {{path: string, revision(row: Snapshot): string, write(tag: string): import('./media-browser-admin.mjs').AdminRequest}} DeviceReview */
 /** @typedef {{ Id: string, Name?: string, CustomName?: string, LastUserId?: string, LastUserName?: string, AppName?: string,
  *   AppVersion?: string, DateLastActivity?: string }} Device */
 /** @typedef {{ Id: string, DeviceId?: string, DeviceName?: string, UserId?: string, UserName?: string, Client?: string, ApplicationVersion?: string,
@@ -23,11 +24,6 @@ function state(page, title, sections, values, targets) {
     { id: 'empty', kind: 'status-card', label: title, statusKey: 'server:noEntries' },
   ] }] }, values: { empty: 'No entries available.' }, baselineSnapshot: { page, targets } };
   return { schema: { version: 1, sections }, values, baselineSnapshot: { page, targets } };
-}
-
-/** @param {Device} row */
-function deviceIdentity(row) {
-  return { id: row.Id, name: row.Name ?? '', custom: row.CustomName ?? '', user: row.LastUserId ?? '', app: row.AppName ?? '' };
 }
 
 /** @param {Session} row */
@@ -48,9 +44,9 @@ function sessionControls(row) {
 /**
  * @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{ currentUser?: string, deviceId?: string, postDeletes?: boolean, deviceNames?: boolean }} options
+ * @param {{ currentUser?: string, deviceId?: string, postDeletes?: boolean, deviceNames?: boolean, deviceReview?: DeviceReview }} options
  */
-export function connectedClients(tr, request, { currentUser, deviceId, postDeletes = false, deviceNames = true }) {
+export function connectedClients(tr, request, { currentUser, deviceId, postDeletes = false, deviceNames = true, deviceReview }) {
   /** @type {Map<string, string>} */
   let identities = new Map();
   /** @type {Map<string, string>} */
@@ -58,10 +54,16 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
   let serial = 0;
   /** @returns {Promise<Device[]>} */
   async function devices() {
-    const data = await (await request('Devices')).json();
+    const data = await (await request(deviceReview?.path ?? 'Devices', { cache: 'no-store' })).json();
     const rows = Array.isArray(data) ? data : data?.Items;
     if (!Array.isArray(rows) || rows.some(row => typeof row?.Id !== 'string' || !row.Id)) throw Error('response');
     return rows;
+  }
+
+  /** @param {Device} row */
+  function deviceIdentity(row) {
+    return { id: row.Id, name: row.Name ?? '', custom: row.CustomName ?? '', user: row.LastUserId ?? '',
+      username: row.LastUserName ?? '', app: row.AppName ?? '', version: row.AppVersion ?? '', revision: deviceReview?.revision(row) };
   }
 
   /** @param {Device} device */
@@ -235,18 +237,20 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
     if (!prior) throw Error('forbidden');
     if (baseline.page === 'devices' && (command === 'removeDevice' || command === 'renameDevice')) {
       const matches = (await devices()).filter(row => row.Id === prior.id);
-      check();
       const [row] = matches;
       if (matches.length !== 1 || !row || JSON.stringify(deviceIdentity(row)) !== JSON.stringify(prior)) throw Error('configuration-changed');
       const query = new URLSearchParams({ id: row.Id });
+      const write = deviceReview ? deviceReview.write(prior.revision) : request;
       if (command === 'removeDevice') {
         if (!removable(row)) throw Error('forbidden');
-        await request((postDeletes ? 'Devices/Delete?' : 'Devices?') + query, { method: postDeletes ? 'POST' : 'DELETE' });
+        check();
+        await write((postDeletes ? 'Devices/Delete?' : 'Devices?') + query, { method: postDeletes ? 'POST' : 'DELETE' });
         return { outcome: 'completed', message: tr('Device removed.') };
       }
       const custom = inputs['name:' + index];
       if (!deviceNames || typeof custom !== 'string') throw Error('forbidden');
-      await request('Devices/Options?' + query, { method: 'POST', body: JSON.stringify({ CustomName: custom.trim() || null }) });
+      check();
+      await write('Devices/Options?' + query, { method: 'POST', body: JSON.stringify({ CustomName: custom.trim() || null }) });
       return { outcome: 'completed', message: tr('Device name saved.') };
     }
     if (baseline.page !== 'sessions' || !prior.permitted) throw Error('forbidden');
