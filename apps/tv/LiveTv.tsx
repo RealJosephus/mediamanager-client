@@ -5,7 +5,7 @@ import { channelLabel, guideSections, programFilters, programTags, programTime, 
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { i18n } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceMediaCard, SourceChannelEntry, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
+import type { SourceMediaCard, SourceChannelEntry, SourceGuideSettings, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
 import { FlashList } from '@shopify/flash-list';
 import { useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
@@ -18,7 +18,8 @@ import { supportsVideo, VideoPlayer } from './VideoPlayer';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 type Insets = { paddingHorizontal: number; paddingVertical: number };
-type Props = { target?: SourceMediaCard; hub: Hub; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets; close(): void };
+type Props = { target?: SourceMediaCard; hub: Hub; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets;
+  guideSettings(slotId: string): SourceGuideSettings | undefined; close(): void };
 
 export function LiveTv(props: Props) {
   const [chosen, choose] = useState(props.currentSlot);
@@ -27,8 +28,8 @@ export function LiveTv(props: Props) {
   return <Guide key={slot.slotId} {...props} slot={slot} choose={choose} />;
 }
 
-function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
-  const t = useMessages(), guide = useLiveGuide(hub, slot.slotId, i18n.resolvedLanguage ?? 'en-US');
+function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
+  const t = useMessages(), guide = useLiveGuide(hub, slot.slotId, i18n.resolvedLanguage ?? 'en-US', 'auto', guideSettings(slot.slotId));
   const [watching, watch] = useState<SourceChannelEntry | SourceRecordingEntry | undefined>(() => {
     if (target?.kind === 'recording') return { ...target, inProgress: true, canPlay: target.playable };
     if (target?.kind === 'channel' || target?.channelId) return { id: target.channelId ?? target.id, name: target.title };
@@ -54,7 +55,9 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
   const tags = program && programTags(program).map(key => t(key)).join(' · ');
   return <View style={insets} className="flex-1 bg-canvas gap-3">
     <LibraryHeading title={title} back={back} preferred>
-      {!detail && <Action iconOnly icon="reload" label={t('library:guideRefresh')} press={guide.refresh} />}
+      {!detail && channel && guide.toggleChannelFavorite && <Action label={t(channel.favorite ? 'library:unfavorite' : 'library:favorite')}
+        toggle checked={channel.favorite} pending={guide.saving} press={() => void guide.toggleChannelFavorite?.()} />}
+      {!detail && <Action iconOnly icon="reload" label={t('library:guideRefresh')} disabled={guide.saving} press={guide.refresh} />}
     </LibraryHeading>
     {!detail && !channel && slots.length > 1 && <View className="flex-row flex-wrap gap-2">{accountChoices(slots).map(({ value, label }) =>
       <Action key={value} checked={slot.slotId === value} label={label}
@@ -65,6 +68,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
       <Action label={t('common:retry')} disabled={guide.loading} press={guide.retry} /></View>}
     {guide.submission?.error && <Text accessibilityRole="alert" className="text-ink text-lg">{t(guide.submission.error)}</Text>}
     {guide.notice && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{t(guide.notice)}</Text>}
+    {!detail && channel && guide.favoriteError && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{t(guide.favoriteError)}</Text>}
     {detail ? <ScrollView contentContainerStyle={actionListContent}>
       <Text className="text-secondary text-xl">{[selectedChannel && channelLabel(selectedChannel), timer?.channelName,
         detail.startIso && guide.formats.date.format(new Date(detail.startIso)), programTime(guide, detail, true)].filter(Boolean).join(' · ')}</Text>
@@ -151,6 +155,8 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
           item.channelName, item.startIso && guide.formats.date.format(new Date(item.startIso)), programTime(guide, item, true)].filter(Boolean).join(' · ')}
           press={() => guide.chooseTimer(item)} /></View>} />}
     </> : <>
+      {!channel && guide.toggleFavorites && <View className="flex-row"><Action label={t('library:favoriteChannelsOnly')}
+        toggle checked={guide.favorites} press={guide.toggleFavorites} /></View>}
       {(channel || guide.section === 'grid') && <TVFocusGuideView autoFocus style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {guide.calendar && <TVChoices label={t('library:guideDate')} selected={[guide.calendar.value]} disabled={false}
           choices={guide.calendar.choices} choose={guide.selectDate} />}
@@ -158,7 +164,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
         <Action iconOnly icon="chevron-left" label={t(channel ? 'library:guidePreviousDay' : 'library:guideEarlier')} press={() => guide.move(-1)} />
         <Action label={t('library:guideNow')} press={guide.now} />
         <Action iconOnly icon="chevron-right" label={t(channel ? 'library:guideNextDay' : 'library:guideLater')} press={() => guide.move(1)} />
-        {channel && supportsVideo && <Action label={t('library:watchChannel')} primary press={() => watch(channel)} />}
+        {channel && supportsVideo && <Action label={t('library:watchChannel')} disabled={guide.saving} primary press={() => watch(channel)} />}
       </TVFocusGuideView>}
       <Text className="text-ink text-xl">{guide.formats.date.format(new Date(guide.startIso))} · {channel
         ? t('library:channelSchedule') : programTime(guide, guide, true)}</Text>
@@ -170,12 +176,12 @@ function Guide({ hub, target, slots, slot, insets, choose, close }: Props & { sl
             press={() => guide.chooseProgram(item)} /></View>} />
         : guide.section === 'grid' ? <ProgramGrid guide={guide} />
         : <FlashList data={guide.channels} keyExtractor={row => row.id}
-          ListEmptyComponent={<Text className="text-secondary text-lg">{t('library:noLiveChannels')}</Text>}
+          ListEmptyComponent={<Text className="text-secondary text-lg">{t(guide.favorites ? 'library:noFavoriteChannels' : 'library:noLiveChannels')}</Text>}
           renderItem={({ item }) => {
             const airing = guide.section === 'onNow' ? guide.airing(item.id) : [];
             return <View className="p-2 gap-3">
               <View className="flex-row gap-3 items-center">
-                <Action label={channelLabel(item)} press={() => guide.setChannel(item)} />
+                <Action label={channelLabel(item)} description={item.favorite ? t('catalog:favorites') : undefined} press={() => guide.setChannel(item)} />
                 {supportsVideo && <Action iconOnly icon="play" label={t('library:watchChannel')} press={() => watch(item)} />}
                 {guide.section === 'channels' && <Text className="text-ink text-lg">{item.currentProgramTitle}</Text>}
               </View>

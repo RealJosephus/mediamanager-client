@@ -1002,6 +1002,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     <Action preferred label={localText('library:stopReceiver')} press={leaveReceiver} />
   </View>);
   if (liveOpen && hub && liveSlots.length) return withMusic(<LiveTv hub={hub} slots={liveSlots} insets={insets}
+    guideSettings={id => home.accounts.find(row => row.slot.slotId === id)?.model.settings}
     target={targetCard?.card} currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setLiveOpen(false); setTargetCard(undefined); }} />);
   if (folders.slot && !movie && !series && !discovery && !sources && !login) {
     return withMusic(<FileLibrary files={folders} insets={insets} />);

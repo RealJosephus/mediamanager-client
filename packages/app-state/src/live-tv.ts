@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { message } from '@mediamanager/i18n';
-import type { SourceChannelEntry, SourceEpgProgram, SourceGuideRange, SourceProgramFilter, SourceSuggestedProgram, SourceRecordingDefaults,
+import type { SourceChannelEntry, SourceEpgProgram, SourceGuideRange, SourceGuideSettings, SourceProgramFilter, SourceSuggestedProgram, SourceRecordingDefaults,
   SourceRecordingEntry, SourceRecordingScheduleRequest, SourceRecordingTimer, SourceSeriesRecordingOptions } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 
-export type LiveTvLibrary = Pick<ReturnType<typeof createLibraryHub>, 'liveChannels' | 'livePrograms' | 'recordings' | 'recordingTimers'
+export type LiveTvLibrary = Pick<ReturnType<typeof createLibraryHub>, 'liveChannels' | 'setChannelFavorite' | 'livePrograms' | 'recordings' | 'recordingTimers'
   | 'liveGuideRange' | 'suggestedPrograms' | 'recordingDefaults' | 'scheduleRecording' | 'cancelRecordingTimer' | 'editRecordingTimer'>;
 
 export const guideSections = {
@@ -80,9 +80,14 @@ export function guideDates(range: SourceGuideRange, anchor: number, format: Intl
   };
 }
 
-export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string, hourCycle: 'auto' | 'h23' | 'h12' = 'auto') {
+export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string, hourCycle: 'auto' | 'h23' | 'h12' = 'auto',
+  { guideOrder, guideChannelStyle, showGuideChannelNumber }: SourceGuideSettings = {}) {
   const [section, changeSection] = useState<GuideSection>('onNow');
-  const [features, setFeatures] = useState({ recordings: false, timers: false, options: false, suggestions: false });
+  const [features, setFeatures] = useState({ recordings: false, timers: false, options: false, suggestions: false,
+    favorites: false, favoriteAction: false });
+  const [favorites, filterFavorites] = useState(false);
+  const [favoriteBusy, setFavoriteBusy] = useState(false);
+  const [favoriteError, setFavoriteError] = useState<'library:forbidden' | 'library:requestError'>();
   const [filter, changeFilter] = useState<SourceProgramFilter>({ when: 'now' });
   const [suggestions, setSuggestions] = useState<readonly SourceSuggestedProgram[]>([]);
   const [recordings, setRecordings] = useState<readonly SourceRecordingEntry[]>([]);
@@ -110,7 +115,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   const [timer, setTimer] = useState<SourceRecordingTimer>();
   const [timerPrompt, setTimerPrompt] = useState<'discard' | 'cancel'>();
   const [submission, setSubmission] = useState<RecordingSubmission>();
-  const saving = !!submission && !submission.error;
+  const saving = favoriteBusy || !!submission && !submission.error;
   const [anyTime, setAnyTime] = useState(true);
   const [overrides, setOverrides] = useState<SourceSeriesRecordingOptions>({});
   const [days, setDays] = useState<readonly string[]>([]);
@@ -224,10 +229,11 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       if (channel) entries = [channel];
       else if (retry?.length) entries = retry;
       else {
-        const page = await api.liveChannels(slotId, offset);
+        const page = await api.liveChannels(slotId, offset, favorites, { guideOrder, guideChannelStyle, showGuideChannelNumber });
         if (!active) return;
         setFeatures({ recordings: page.recordingsAvailable, timers: page.timersAvailable,
-          options: page.recordingOptionsAvailable, suggestions: page.suggestionsAvailable });
+          options: page.recordingOptionsAvailable, suggestions: page.suggestionsAvailable,
+          favorites: page.favoritesAvailable, favoriteAction: page.favoriteActionAvailable });
         entries = page.entries;
         setNext(page.next); setBasis(page.seriesTimeBasis); setChannels(entries);
       }
@@ -239,7 +245,36 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       if (active) setError(reason instanceof Error && reason.message === 'forbidden' ? 'library:forbidden' : 'library:requestError');
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [api, slotId, offset, channel, startIso, endIso, timersOpen, isRecordings, isSuggestions, filter, section, revision]);
+  }, [api, slotId, offset, channel, startIso, endIso, timersOpen, isRecordings, isSuggestions, filter, section, revision,
+    favorites, guideOrder, guideChannelStyle, showGuideChannelNumber]);
+
+  function toggleFavorites() {
+    if (!features.favorites || channel || pendingWrite.current || isSuggestions || isRecordings || timersOpen) return;
+    retryChannels.current = undefined;
+    setChannels([]); setPrograms([]); setNext(null); setChannelPages([0]);
+    setLoading(true); setNotice(undefined); setError(undefined);
+    filterFavorites(value => !value);
+  }
+  async function toggleChannelFavorite() {
+    if (!channel || typeof channel.favorite !== 'boolean' || !features.favoriteAction || pendingWrite.current) return;
+    pendingWrite.current = true;
+    setFavoriteBusy(true); setFavoriteError(undefined);
+    const favorite = !channel.favorite;
+    try {
+      await api.setChannelFavorite(slotId, channel.id, favorite);
+      if (!mounted.current) return;
+      // The write can change the order and membership of every channel page.
+      // Keep the open day's position, then re-read the first page when leaving it.
+      setChannelPages([0]);
+      setSchedule(previous => previous?.channel.id === channel.id
+        ? { ...previous, channel: { ...previous.channel, favorite } } : previous);
+    } catch (reason) {
+      if (mounted.current) setFavoriteError(reason instanceof Error && reason.message === 'forbidden' ? 'library:forbidden' : 'library:requestError');
+    } finally {
+      pendingWrite.current = false;
+      if (mounted.current) setFavoriteBusy(false);
+    }
+  }
 
   function setFilter(value: SourceProgramFilter) {
     if (!isSuggestions || pendingWrite.current || value.when === filter.when && value.category === filter.category) return;
@@ -258,6 +293,8 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     setListPages([0]); changeSection(name);
   }
   function setChannel(value?: SourceChannelEntry) {
+    if (pendingWrite.current) return;
+    setFavoriteError(undefined);
     // A channel opens on the guide's date. Browsing its daily schedule must not move the guide.
     setSchedule(value && { channel: value, time: section === 'grid' ? gridTime : undefined });
     setNotice(undefined);
@@ -271,6 +308,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     setupVersion.current++; setSetup(undefined);
   }
   function chooseProgram(value: SourceEpgProgram) {
+    if (pendingWrite.current) return;
     clearSetup(); staleTimer.current = false; setProgram(value); setAnyTime(true); setNotice(undefined);
   }
   function resetFields(value: SourceRecordingDefaults) {
@@ -367,6 +405,8 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   }, [programs]);
   return {
     sections, section, setSection, recordings, isRecordings, suggestions, isSuggestions, filter, setFilter,
+    favorites, toggleFavorites: features.favorites ? toggleFavorites : undefined, favoriteError, guideChannelStyle,
+    toggleChannelFavorite: features.favoriteAction && typeof channel?.favorite === 'boolean' ? toggleChannelFavorite : undefined,
     channels, byChannel, channel, setChannel, program, chooseProgram, timers, timersOpen, timer, chooseTimer,
     airing: (id: string) => byChannel.get(id)?.filter(row => Date.parse(row.startIso) <= clock && Date.parse(row.endIso) > clock) ?? [],
     startIso, endIso, basis, formats, locale, next, hasPrevious: offsets.length > 1, anyTime, fields, canSave, submission,

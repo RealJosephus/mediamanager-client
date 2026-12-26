@@ -1,5 +1,7 @@
 // @ts-check
 import { programBadges } from './recording.mjs';
+import { image } from './presentation-cards.mjs';
+import { orders } from './presentation-settings.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceProgramFilter} Filter */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceSession} Session */
@@ -7,6 +9,39 @@ import { programBadges } from './recording.mjs';
 /** @typedef {(path: string, query: URLSearchParams) => Promise<{ Items: Row[], TotalRecordCount?: number }>} Read */
 
 const categories = { movie: 'IsMovie', series: 'IsSeries', kids: 'IsKids', news: 'IsNews', sports: 'IsSports' };
+
+/**
+ * @param {Read} read @param {string} userId @param {(value: unknown) => string} identifier
+ * @param {(path: string) => URL} resolveUrl @param {boolean} channelOrder
+ */
+export function guideChannels(read, userId, identifier, resolveUrl, channelOrder) {
+  /** @param {boolean} favorites @returns {NonNullable<Session['listChannels']>} */
+  const listing = favorites => async (offset = 0, limit = 40, settings = {}) => {
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new Error('response');
+    const query = new URLSearchParams({ UserId: userId, AddCurrentProgram: 'true', EnableUserData: 'true',
+      StartIndex: String(offset), Limit: String(limit) });
+    if (favorites) query.set('IsFavorite', 'true');
+    if (channelOrder && settings.guideOrder !== undefined) {
+      if (!Object.prototype.hasOwnProperty.call(orders, settings.guideOrder)) throw new Error('request');
+      query.set('SortBy', orders[settings.guideOrder]);
+      query.set('SortOrder', settings.guideOrder === 'recent' ? 'Descending' : 'Ascending');
+    } else query.set('EnableFavoriteSorting', 'true');
+    if (settings.guideChannelStyle === 'name') query.set('EnableImages', 'false');
+    else query.set('EnableImageTypes', 'Primary');
+    const page = await read('LiveTv/Channels', query);
+    return page.Items.map(channel => {
+      const favorite = channel.UserData?.IsFavorite;
+      if (typeof channel.Name !== 'string' || (favorites && favorite !== true)) throw new Error('response');
+      const id = identifier(channel.Id);
+      const logoUrl = settings.guideChannelStyle !== 'name' && channel.ImageTags?.Primary
+        ? image(resolveUrl('./'), id, 'Primary', channel.ImageTags.Primary, 240) : undefined;
+      return { id, name: channel.Name, number: channel.ChannelNumber ?? channel.Number,
+        ...(typeof favorite === 'boolean' && { favorite }), ...(logoUrl && { logoUrl }),
+        currentProgramTitle: channel.CurrentProgram?.Name };
+    });
+  };
+  return { listChannels: listing(false), listFavoriteChannels: listing(true) };
+}
 
 /**
  * An airing page is a ranked prefix. Jellyfin scores a window of programs,

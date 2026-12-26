@@ -101,6 +101,8 @@
   "programCategory": "קטגוריית תוכנית",
   "allProgramCategories": "כל הקטגוריות",
   "noSuggestedPrograms": "אין תוכניות שתואמות למסננים האלה.",
+  "favoriteChannelsOnly": "ערוצים מועדפים בלבד",
+  "noFavoriteChannels": "אין עדיין ערוצים מועדפים.",
   "guideChannels": "ערוצים",
   "recordings": "הקלטות",
   "recorded": "הוקלט",

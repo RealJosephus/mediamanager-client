@@ -31,7 +31,7 @@ import { checkPreference, type LibraryPersistence, type PreferenceName } from '@
 import { searchGroupStore } from './search-scope.ts';
 import type { SourceCollectionEdit, SourceItemRefreshRequest, SourcePlaylistEdit, SourcePlaylistSettingsChange, SourcePresentationRequest, SourceHomeView, SourceSearchRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest, SourceLibrarySort } from '@mediamanager/plugin-sdk';
 import { libraryOrders, type LibraryOrders, type OrderedPresentation } from './library-orders.ts';
-import type { SourceProgramFilter, SourceRecordingEdit, SourceRecordingScheduleRequest, SourceRecordingTimer } from '@mediamanager/plugin-sdk';
+import type { SourceGuideSettings, SourceProgramFilter, SourceRecordingEdit, SourceRecordingScheduleRequest, SourceRecordingTimer } from '@mediamanager/plugin-sdk';
 
 export interface RealtimeSlot extends SourceRealtimeConnection { slotId: string }
 
@@ -1626,15 +1626,25 @@ export function createLibraryHub(
       if (!session.hideFromResume) throw new Error('unsupported');
       await withPersonalAccess(slotId, 'online', () => session.hideFromResume!(itemId, hidden));
     },
-    async liveChannels(slotId: string, offset = 0) {
+    async liveChannels(slotId: string, offset = 0, favorites = false, settings?: SourceGuideSettings) {
       const session = liveSession(slotId);
-      if (!session.listChannels) throw new Error('unsupported');
+      const list = favorites ? session.listFavoriteChannels : session.listChannels;
+      if (!list) throw new Error('unsupported');
       const limit = 12;
-      const rows = await withPersonalAccess(slotId, 'online', () => session.listChannels!(offset, limit + 1));
-      return { entries: rows.slice(0, limit), next: rows.length > limit ? offset + limit : null,
+      const rows = await withPersonalAccess(slotId, 'online', () => list.call(session, offset, limit + 1, settings));
+      const entries = rows.slice(0, limit).map(row => settings?.showGuideChannelNumber === false ? { ...row, number: undefined } : row);
+      return { entries, next: rows.length > limit ? offset + limit : null,
+        favoritesAvailable: !!session.listFavoriteChannels, favoriteActionAvailable: !!session.setFavorite,
         recordingsAvailable: !!session.listRecordings, timersAvailable: !!session.listRecordingTimers,
         recordingOptionsAvailable: !!session.recordingDefaults, suggestionsAvailable: !!session.listSuggestedPrograms,
         seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
+    },
+    async setChannelFavorite(slotId: string, channelId: string, favorite: boolean) {
+      // Channel identities belong to one account. Never resolve a movie edition or
+      // enqueue a cross-source watch event for this change.
+      const session = liveSession(slotId);
+      if (!session.setFavorite) throw new Error('unsupported');
+      await withPersonalAccess(slotId, 'online', () => session.setFavorite!(channelId, favorite));
     },
     async livePrograms(slotId: string, startIso: string, endIso: string, channelIds: readonly string[]) {
       const session = liveSession(slotId);

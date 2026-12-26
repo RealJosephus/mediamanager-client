@@ -101,6 +101,8 @@
   "programCategory": "فئة البرنامج",
   "allProgramCategories": "كل الفئات",
   "noSuggestedPrograms": "لا توجد برامج تطابق عوامل التصفية هذه.",
+  "favoriteChannelsOnly": "القنوات المفضلة فقط",
+  "noFavoriteChannels": "لا توجد قنوات مفضلة بعد.",
   "guideChannels": "القنوات",
   "recordings": "التسجيلات",
   "recorded": "مسجّل",

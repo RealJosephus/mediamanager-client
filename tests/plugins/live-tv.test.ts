@@ -47,6 +47,47 @@ async function fixture(profile: typeof profiles[number], handler: (input: WireRe
 }
 
 for (const profile of profiles) {
+  test(profile.name + ' pages channel favorites on the current account and keeps image URLs credential free', async () => {
+    const favoritePath = profile.name === 'Emby' ? 'Users/' + userId + '/FavoriteItems/' + channelId : 'UserFavoriteItems/' + channelId;
+    let favorite = false, rejectFilter = false;
+    const { session, requests, prefix } = await fixture(profile, ({ path, method, url }) => {
+      if (path === favoritePath) {
+        assert.ok(method === 'POST' || method === 'DELETE');
+        favorite = method === 'POST';
+        return empty();
+      }
+      assert.equal(path, 'LiveTv/Channels');
+      assert.equal(method, 'GET');
+      assert.equal(url.searchParams.get('UserId'), userId);
+      assert.equal(url.searchParams.get('EnableUserData'), 'true');
+      if (url.searchParams.has('IsFavorite') && !favorite && !rejectFilter) return Response.json({ Items: [], TotalRecordCount: 0 });
+      return Response.json({ Items: [{ Id: channelId, Number: '17', Name: 'Weather', ImageTags: { Primary: 'station-tag' },
+        UserData: { IsFavorite: favorite } }], TotalRecordCount: 1 });
+    });
+    const station = (await session.listChannels!(0, 13, { guideOrder: 'recent' }))[0]!;
+    assert.equal(station.favorite, false);
+    assert.equal(station.logoUrl, 'https://guide.invalid' + prefix + 'Items/' + channelId + '/Images/Primary?tag=station-tag&maxWidth=240');
+    const first = requests.at(-1)!.url.searchParams;
+    if (profile.name === 'Emby') {
+      assert.equal(first.get('SortBy'), 'DatePlayed,ChannelNumber,SortName');
+      assert.equal(first.get('SortOrder'), 'Descending');
+      assert.equal(first.has('EnableFavoriteSorting'), false);
+    } else assert.equal(first.get('EnableFavoriteSorting'), 'true');
+    assert.deepEqual(await session.listFavoriteChannels!(12, 13), []);
+    const filtered = requests.at(-1)!.url.searchParams;
+    assert.deepEqual([filtered.get('IsFavorite'), filtered.get('StartIndex'), filtered.get('Limit')], ['true', '12', '13']);
+    await session.setFavorite!(channelId, true);
+    const [saved] = await session.listFavoriteChannels!(0, 13, { guideChannelStyle: 'name', guideOrder: 'favorite-name' });
+    assert.equal(saved?.favorite, true); assert.equal(saved?.logoUrl, undefined);
+    assert.equal(requests.at(-1)!.url.searchParams.get('EnableImages'), 'false');
+    if (profile.name === 'Emby') assert.equal(requests.at(-1)!.url.searchParams.get('SortBy'), 'IsFavorite,SortName');
+    await session.setFavorite!(channelId, false);
+    rejectFilter = true;
+    await assert.rejects(session.listFavoriteChannels!(0, 13), /response/);
+    await assert.rejects(session.listChannels!(-1, 13), /response/);
+    assert.deepEqual(requests.filter(row => row.path === favoritePath).map(row => row.method), ['POST', 'DELETE']);
+  });
+
   test(profile.name + ' revokes concurrent recorder preflights across the isolated source bridge', async t => {
     const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
     const signals: AbortSignal[] = [], writes: string[] = [];
@@ -588,6 +629,41 @@ test('live TV policy survives restore and the host rejects writes from a read-on
   const denied = await fixture(profiles[0]!, () => empty(), { EnableLiveTvAccess: false, EnableLiveTvManagement: false });
   assert.equal(denied.session.prepareLiveChannel, undefined);
   assert.equal(denied.session.listChannels, undefined);
+  assert.equal(denied.session.listFavoriteChannels, undefined);
+});
+
+test('guide favorites stay on their original slot, independently of active view and recorder access', async () => {
+  const updates: string[] = [];
+  const plugin: SourcePlugin = { manifest: { id: 'guide-accounts', name: 'Guide', version: '1.0.0', slot: 'source',
+    sourceCapabilities: ['liveTvDvr', 'playback'] }, async connect(values) {
+    const name = String(values.name);
+    let favorite = false;
+    const station = () => ({ name, id: channelId, number: '7', favorite });
+    return { serverId: name, serverName: name, userId, playable: true, epgGrid: async () => [],
+      listChannels: async () => [station()],
+      listFavoriteChannels: async (offset, limit, settings) => {
+        assert.deepEqual([offset, limit, settings?.guideOrder], [0, 13, 'number']);
+        return favorite ? [station()] : [];
+      },
+      async setFavorite(id, value) { favorite = value; updates.push([name, id, value].join(':')); },
+      async signOut() {} };
+  } };
+  const hub = createLibraryHub([plugin], '1');
+  const connect = (name: string) => hub.connectSlot({ pluginId: 'guide-accounts', values: { name }, deviceId: 'A' });
+  const a = await connect('a'), b = await connect('b');
+  const favorites = (id: string) => hub.liveChannels(id, 0, true, { guideOrder: 'number', showGuideChannelNumber: false });
+  await hub.selectSlot(b.slotId);
+  assert.ok(!(await favorites(a.slotId)).entries.length);
+  await hub.setChannelFavorite(a.slotId, channelId, true);
+  const page = await favorites(a.slotId);
+  assert.equal(page.favoriteActionAvailable, true);
+  assert.equal(page.entries[0]?.number, undefined);
+  assert.equal(page.entries[0]?.favorite, true);
+  assert.deepEqual((await favorites(b.slotId)).entries, []);
+  assert.equal((await hub.liveChannels(a.slotId)).entries[0]?.number, '7');
+  await hub.release();
+  await assert.rejects(hub.setChannelFavorite(a.slotId, channelId, false));
+  assert.deepEqual(updates, ['a:' + channelId + ':true']);
 });
 
 test('identical server playback IDs on two sources keep their own reports even after the active source changes', async () => {

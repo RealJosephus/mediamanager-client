@@ -8,7 +8,7 @@ import { devicePlayback } from '../device-playback.mjs';
 import { atLeast } from '../presentation.mjs';
 import { subtitleTracks, videoLibrary } from '../video-library.mjs';
 import { recordingList, recorderTimers } from '../recording.mjs';
-import { guidePrograms } from '../library-programs.mjs';
+import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { playbackTicks, reportablePosition, transferSampler, buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
@@ -1263,18 +1263,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
     return result;
   };
 
-  /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['listChannels']>} */
-  const listChannels = async (offset = 0, limit = 40) => {
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new Error('response');
-    const page = await read('LiveTv/Channels', new URLSearchParams({ UserId: userId, AddCurrentProgram: 'true',
-      StartIndex: String(offset), Limit: String(limit), EnableFavoriteSorting: 'true' }));
-    return page.Items.map(/** @param {Record<string, any>} channel */ channel => {
-      if (typeof channel.Name !== 'string') throw new Error('response');
-      return { id: identifier(channel.Id), name: channel.Name, number: channel.ChannelNumber ?? channel.Number,
-        currentProgramTitle: channel.CurrentProgram?.Name };
-    });
-  };
-
+  const { listChannels, listFavoriteChannels } = guideChannels(read, userId, identifier, resolveUrl, true);
   const { guideRange, epgGrid, listSuggestedPrograms } = guidePrograms(read, request, userId, identifier, instant, true);
 
   const { recordingDefaults, scheduleRecording, listRecordingTimers, editRecordingTimer, cancelRecordingTimer } = recorderTimers({
@@ -1347,7 +1336,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
     await request('LiveStreams/Close?' + new URLSearchParams({ LiveStreamId: liveStreamId }), { method: 'POST', keepalive: true });
   }
   return { tune, closeTuner, guide: {
-    seriesTimeBasis: /** @type {const} */ ('server'), listChannels, guideRange, epgGrid, listSuggestedPrograms, listRecordingTimers, listRecordings: recordingList(read, userId, identifier),
+    seriesTimeBasis: /** @type {const} */ ('server'), listChannels, listFavoriteChannels, guideRange, epgGrid, listSuggestedPrograms, listRecordingTimers, listRecordings: recordingList(read, userId, identifier),
     ...(canRecord ? { recordingDefaults, scheduleRecording, editRecordingTimer, cancelRecordingTimer } : {}),
   } };
 }

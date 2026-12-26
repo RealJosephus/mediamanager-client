@@ -101,6 +101,8 @@
   "programCategory": "番組のジャンル",
   "allProgramCategories": "すべてのジャンル",
   "noSuggestedPrograms": "条件に一致する番組はありません。",
+  "favoriteChannelsOnly": "お気に入りのチャンネルのみ",
+  "noFavoriteChannels": "お気に入りのチャンネルはまだありません。",
   "guideChannels": "チャンネル",
   "recordings": "録画",
   "recorded": "録画済み",

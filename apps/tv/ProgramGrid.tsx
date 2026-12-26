@@ -2,7 +2,7 @@ import { adjacentProgram, channelLabel, offsetChanges, programTags, programTime,
 import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
 import { useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
 import { Text } from './LocalizedText';
-import { findNodeHandle, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type PressableInstance } from 'react-native';
+import { findNodeHandle, Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type PressableInstance } from 'react-native';
 
 const laneHeight = 94, channelWidth = 240;
 const styles = StyleSheet.create({
@@ -16,6 +16,8 @@ const styles = StyleSheet.create({
   title: { fontSize: 24, color: '#F5F5F7', fontWeight: '600' },
   axis: { color: '#A1A1A6', fontSize: 20, fontVariant: ['tabular-nums'], padding: 6 },
   ink: { color: '#0A0A0A' },
+  logo: { width: '100%', height: 54 },
+  smallLogo: { height: 34 },
   badges: { flexDirection: 'row', gap: 6, marginTop: 6 },
   badge: { color: '#A1A1A6', fontSize: 17, borderRadius: 5, paddingHorizontal: 7, borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.22)' },
   now: { position: 'absolute', bottom: 0, width: 10, height: 10, borderRadius: 5, backgroundColor: '#FFF' },
@@ -23,6 +25,19 @@ const styles = StyleSheet.create({
 });
 
 const key = (row: number, item?: Placement) => row + ':' + (item?.program.id ?? '');
+
+function ChannelTitle({ channel, style, focused }: {
+  channel: LiveGuide['channels'][number]; style: LiveGuide['guideChannelStyle']; focused: boolean;
+}) {
+  const [failed, setFailed] = useState<string>();
+  const logo = style !== 'name' && channel.logoUrl !== failed ? channel.logoUrl : undefined;
+  const label = logo && style !== 'both' ? channel.number : channelLabel(channel);
+  return <>
+    {logo && <Image accessible={false} source={{ uri: logo }} resizeMode="contain" onError={() => setFailed(logo)}
+      style={[styles.logo, style === 'both' && styles.smallLogo]} />}
+    {!!label && <Text style={[styles.title, focused && styles.ink]} numberOfLines={logo ? 1 : 2}>{label}</Text>}
+  </>;
+}
 
 export function ProgramGrid({ guide }: { guide: LiveGuide }) {
   const { rows, ticks, now } = useGuideGrid(guide);
@@ -73,7 +88,7 @@ export function ProgramGrid({ guide }: { guide: LiveGuide }) {
     rail.current?.scrollTo({ x: rtl ? Math.max(0, span - viewport - left) : left, animated: false });
   }
 
-  if (!rows.length) return <Text className="text-secondary text-lg">{t('library:noLiveChannels')}</Text>;
+  if (!rows.length) return <Text className="text-secondary text-lg">{t(guide.favorites ? 'library:noFavoriteChannels' : 'library:noLiveChannels')}</Text>;
   const selected = focus?.item?.program;
   const changes = offsetChanges(guide.startIso, guide.endIso);
   const zone = guide.formats.time.formatToParts(Date.parse(guide.startIso)).find(part => part.type === 'timeZoneName')?.value;
@@ -95,7 +110,7 @@ export function ProgramGrid({ guide }: { guide: LiveGuide }) {
         accessibilityRole="button" accessibilityLabel={channelLabel(channel)} onFocus={() => select(i)}
         onPress={() => guide.setChannel(channel)}
         style={({ focused }) => [styles.channel, { height: lanes * laneHeight }, focused && styles.selected]}>
-        {({ focused }) => <Text style={[styles.title, focused && styles.ink]} numberOfLines={2}>{channelLabel(channel)}</Text>}
+        {({ focused }) => <ChannelTitle channel={channel} style={guide.guideChannelStyle} focused={focused} />}
       </Pressable>)}</View>
       <ScrollView horizontal ref={rail} style={styles.track} removeClippedSubviews={false} showsHorizontalScrollIndicator={false}
         onLayout={event => setViewport(event.nativeEvent.layout.width)}

@@ -101,6 +101,8 @@
   "programCategory": "프로그램 분류",
   "allProgramCategories": "모든 분류",
   "noSuggestedPrograms": "이 조건에 맞는 프로그램이 없습니다.",
+  "favoriteChannelsOnly": "즐겨찾는 채널만 표시",
+  "noFavoriteChannels": "즐겨찾는 채널이 아직 없습니다.",
   "guideChannels": "채널",
   "recordings": "녹화물",
   "recorded": "녹화됨",

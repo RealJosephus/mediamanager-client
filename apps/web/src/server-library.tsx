@@ -1334,6 +1334,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
 
     if (liveOpen && source.current && liveSlots.length) return (<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
       <LibraryLiveTv source={source.current} playback={playback} slots={liveSlots} currentSlot={liveTarget?.slot.slotId ?? activeSlotId}
+        guideSettings={id => home.accounts.find(row => row.slot.slotId === id)?.model.settings}
         target={liveTarget?.card} locale={locales.formatLocale} hourCycle={locales.hourCycle} close={() => { setLiveTarget(undefined); setLiveOpen(false); }} />
     </Suspense>);
     if (folders.slot && !detail) return <Suspense fallback={<p role="status">{t('library:loading')}</p>}>

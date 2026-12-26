@@ -70,6 +70,9 @@
   border-inline-end: 1px solid var(--mm-hairline); border-start-end-radius: 0; border-end-end-radius: 0;
 }
 .live-channel > span { position: sticky; inset-block-start: calc(var(--axis) + 1px); inset-block-end: 3px; }
+.live-logo { display: block; width: min(100%, 7rem); height: 2.5rem; object-fit: contain; object-position: center; }
+.live-logo:has(+ bdi) { height: 1.65rem; }
+.live-channel small svg, .live-station bdi svg { display: inline-block; vertical-align: middle; }
 .live-channel bdi { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; font-weight: 600; }
 .live-channel small { display: block; font-size: 12px; opacity: .76; font-variant-numeric: tabular-nums; margin-bottom: 3px; }
 .live-programs { position: relative; }

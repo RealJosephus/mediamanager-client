@@ -101,6 +101,8 @@
   "programCategory": "Categoría del programa",
   "allProgramCategories": "Todas las categorías",
   "noSuggestedPrograms": "Ningún programa coincide con estos filtros.",
+  "favoriteChannelsOnly": "Solo canales favoritos",
+  "noFavoriteChannels": "Aún no tienes canales favoritos.",
   "guideChannels": "Canales",
   "recordings": "Grabaciones",
   "recorded": "Grabado",

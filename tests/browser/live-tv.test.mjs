@@ -19,6 +19,8 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
   const capture = { Id: '8'.repeat(32), Name: 'Current recording', Type: 'Video', ChannelName: 'Studio TV' };
   const requests = [];
   const failures = new Map();
+  const favoritePath = 'UserFavoriteItems/' + channel;
+  let favorite = false;
   let rule, refreshRecordings, retryListings, pendingDefaults;
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=12', '-f', 'lavfi', '-i', 'sine=frequency=440',
     '-t', '12', '-threads', '1', '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'ultrafast', '-g', '12', '-sc_threshold', '0',
@@ -42,6 +44,12 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
         if (status) return res.writeHead(status).end();
         const json = value => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
         if (path === 'System/Info/Public') return json({ ProductName: 'MediaManager' });
+        if (path === 'Items/' + channel + '/Images/Primary') {
+          assert.equal(url.searchParams.has('api_key'), false);
+          return res.writeHead(200, { 'Content-Type': 'image/svg+xml' }).end(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="72" height="32"><rect width="72" height="32" fill="#28788b"/></svg>');
+        }
+        if (path === 'Items/' + other + '/Images/Primary') return res.writeHead(404).end();
         if (path === 'Users/AuthenticateByName') return json({ User: { Id: user, Policy: { EnableLiveTvAccess: true,
           EnableLiveTvManagement: true } }, ServerId: 'live-guide', AccessToken: 'guide-token' });
         if (path === 'media/live.m3u8' || /^media\/part\d\d\.ts$/.test(path)) {
@@ -51,8 +59,18 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
         }
         if (!req.headers.authorization?.includes('Token="guide-token"')) return res.writeHead(401).end();
         if (path === 'Users/' + user + '/Items') return json({ Items: [], TotalRecordCount: 0 });
-        if (path === 'LiveTv/Channels') return json({ Items: [{ Id: channel, Name: 'Studio TV', Number: '7' },
-          { Id: other, Name: 'Regional TV', Number: '8' }], TotalRecordCount: 2 });
+        if (path === favoritePath && ['POST', 'DELETE'].includes(req.method)) {
+          favorite = req.method === 'POST';
+          return res.writeHead(204).end();
+        }
+        if (path === 'LiveTv/Channels') {
+          const rows = [
+            { Id: channel, Name: 'Studio TV', Number: '7', UserData: { IsFavorite: favorite }, ImageTags: { Primary: 'station' } },
+            { Id: other, Name: 'Regional TV', Number: '8', UserData: { IsFavorite: false }, ImageTags: { Primary: 'missing' } },
+          ];
+          const Items = rows.filter(row => url.searchParams.get('IsFavorite') !== 'true' || row.UserData.IsFavorite);
+          return json({ Items, TotalRecordCount: Items.length });
+        }
         if (path === 'LiveTv/GuideInfo') return json({
           StartDate: new Date().toISOString(), EndDate: new Date(Date.now() + 3 * 86400000).toISOString(),
         });
@@ -168,6 +186,33 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('Retry').press('Enter');
     await button('7 · Studio TV').and(page.locator(':focus')).waitFor();
     await nowPlaying.waitFor();
+    const favoritesOnly = page.getByRole('switch', { name: 'Favorite channels only' });
+    await favoritesOnly.click();
+    await page.getByText('No favorite channels yet.').waitFor();
+    assert.equal(await button('7 · Studio TV').count(), 0);
+    await favoritesOnly.click();
+    await button('7 · Studio TV').click();
+    failures.set('POST ' + favoritePath, 503);
+    await button('Favorite').click();
+    await page.locator('.live-guide [role=alert]').waitFor();
+    assert.equal(await button('Favorite').getAttribute('aria-pressed'), 'false');
+    assert.equal(favorite, false);
+    failures.clear();
+    await button('Favorite').click();
+    await button('Remove from favorites').waitFor();
+    assert.equal(favorite, true);
+    await button('Back').click();
+    await favoritesOnly.click();
+    await button('7 · Studio TV').waitFor();
+    assert.equal(await button('8 · Regional TV').count(), 0);
+    await button('7 · Studio TV').click();
+    await button('Remove from favorites').click();
+    await button('Favorite').waitFor();
+    await button('Back').click();
+    await page.getByText('No favorite channels yet.').waitFor();
+    assert.deepEqual(requests.filter(row => row.path === favoritePath).map(row => row.method), ['POST', 'POST', 'DELETE']);
+    await favoritesOnly.click();
+    await nowPlaying.waitFor();
     failures.set('GET LiveTv/Programs/Recommended', 503);
     await button('Recommended').click();
     await page.locator('.live-guide [role=alert]').waitFor();
@@ -219,6 +264,8 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     const broadcast = page.getByRole('button', { name: /Studio broadcast/ }), bulletin = page.getByRole('button', { name: /Bulletin/ });
     const morning = page.getByRole('button', { name: /Morning show/ });
     await page.locator('.live-grid').getByRole('button', { name: /Studio broadcast/ }).waitFor();
+    await page.waitForFunction(() => document.querySelector('.live-grid .live-channel img')?.naturalWidth > 0);
+    await button('8 · Regional TV').getByText('Regional TV', { exact: true }).waitFor();
     const scroller = page.locator('.live-scroll');
     await button('Retry loading dates').waitFor();
     failures.clear();
@@ -458,7 +505,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.ok(safe.y + safe.height < destructive.y && destructive.y + destructive.height <= 568);
     await keep.click();
     await button('Cancel series recording').and(page.locator(':focus')).waitFor();
-    assert.equal(requests.filter(req => req.method === 'DELETE').length, 0);
+    assert.equal(requests.filter(req => req.method === 'DELETE' && req.path !== favoritePath).length, 0);
     failures.set('DELETE LiveTv/SeriesTimers/series-rule', 403);
     await button('Cancel series recording').click();
     await button('Confirm cancellation').click();
@@ -467,7 +514,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     failures.clear();
     await button('Cancel series recording').click();
     await keep.and(page.locator(':focus')).waitFor();
-    assert.equal(requests.filter(req => req.method === 'DELETE').length, 1);
+    assert.equal(requests.filter(req => req.method === 'DELETE' && req.path !== favoritePath).length, 1);
     await button('Confirm cancellation').click();
     await page.getByText('No series timers.').waitFor();
     await page.setViewportSize(originalViewport);

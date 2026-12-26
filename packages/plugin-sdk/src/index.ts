@@ -8,7 +8,7 @@ export { isMediaAddress, matchMediaLink, scopedMediaLink, type MediaLinkRule } f
 export { matchesBrowserRecord, readableBrowserPath } from './browser-address.ts';
 
 export type * from './playback-filters.ts';
-import type { SourcePresentationContract } from './presentation.ts';
+import type { SourceDisplaySettings, SourcePresentationContract } from './presentation.ts';
 export type * from './presentation.ts';
 
 export type PluginSlot = 'source' | 'danmaku' | 'video-mask' | 'spatial-depth' | 'video-shader' | 'playback-filter' | 'workspace';
@@ -678,8 +678,12 @@ export interface SourceChannelEntry {
   name: string;
   streamUrl?: string;
   logoUrl?: string;
+  /** Omit when the account cannot read a channel's favorite state. */
+  favorite?: boolean;
   currentProgramTitle?: string;
 }
+
+export type SourceGuideSettings = Pick<SourceDisplaySettings, 'guideOrder' | 'guideChannelStyle' | 'showGuideChannelNumber'>;
 
 export interface SourceEpgProgram {
   id: string;
@@ -1010,7 +1014,9 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   photo?(id: string): Promise<SourcePhotoEntry>;
   browsePhotos?(search: string, offset: number, albumId?: string): Promise<SourcePhotoPage>;
   readonly seriesTimeBasis?: 'utc' | 'server';
-  listChannels?(offset?: number, limit?: number): Promise<readonly SourceChannelEntry[]>;
+  listChannels?(offset?: number, limit?: number, settings?: SourceGuideSettings): Promise<readonly SourceChannelEntry[]>;
+  /** Page the account's favorites at the source, before applying the page limit. */
+  listFavoriteChannels?: SourceSession['listChannels'];
   epgGrid?(startIso: string, endIso: string, channelIds?: readonly string[]): Promise<readonly SourceEpgProgram[]>;
   guideRange?(): Promise<SourceGuideRange>;
   listSuggestedPrograms?(filter: SourceProgramFilter, offset: number, limit: number):
