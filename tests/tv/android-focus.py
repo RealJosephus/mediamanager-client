@@ -1201,6 +1201,8 @@ def test_receiver():
                and abs(event["position"] - 120000000) < 10000000)
     wait_event(send("volume"), lambda event: event.get("volume") == 36 and event.get("item") == "Coda")
     wait_event(send("mute"), lambda event: event.get("muted") is True and event.get("item") == "Coda")
+    announcements = [event for event in events()[audio:] if event["path"].endswith("Sessions/Capabilities/Full")]
+    assert len(announcements) == 1 and {"Mute", "SetVolume"}.issubset(announcements[0]["commands"]), announcements
     next_item = send("next")
     wait_event(next_item, lambda event: event["path"] == "Sessions/Playing/Stopped" and event.get("occurrence") == song["occurrence"])
     reading = wait_event(next_item, lambda event: event["path"] == "Sessions/Playing" and event.get("item") == "Tidal Reading", 40)

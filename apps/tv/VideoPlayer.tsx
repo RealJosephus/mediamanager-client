@@ -21,7 +21,7 @@ import { diagnosticId, episodeHeading, initialVideoTracks, playbackFailureText, 
 import { applyDecoderTracks, deviceTrackPreferences } from '@mediamanager/i18n/react';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useTvOverlay } from "./useTvOverlay";
 import { Text } from './LocalizedText';
 import { Animated, AppState, findNodeHandle, Image, Platform, Pressable, type PressableInstance, StyleSheet, TVFocusGuideView, useTVEventHandler, View, type ViewProps } from "react-native";
@@ -667,9 +667,12 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
     command(handle => group ? group.request({ type: (paused ?? !state?.paused) ? 'pause' : 'play' }) : handle.setPaused(paused));
   }, [command, group, state?.paused]);
 
-  useEffect(() => {
+  // Keep the receiver registered for the decoder's lifetime. A clock tick
+  // changes seek callbacks but must never withdraw volume or mute support.
+  const receive = useRef<Parameters<NonNullable<NetworkPlayback['bindTransport']>>[0] | undefined>(undefined);
+  useLayoutEffect(() => {
     if (!state || group || !network?.bindTransport) return;
-    return network.bindTransport(async request => {
+    receive.current = async request => {
       if (request.type === 'seek') seekTo(Math.max(0, Math.min(duration, request.position)));
       else if (request.type === 'seek-relative') {
         if (!canSeek || !Number.isFinite(request.offset)) throw Error('position');
@@ -697,8 +700,11 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
         if (!current || current.revision !== state.trackRevision) throw Error('unavailable');
         await applySoundCommand(current.controller, request);
       }
-    });
-  }, [network, group, !!state, state?.trackRevision, duration, setPaused, seekTo, seekBy, canSeek, back, forward, audioControls, nativeAudio, loadExternal]);
+    };
+    return () => { receive.current = undefined; };
+  });
+  const bindTransport = !group && state ? network?.bindTransport : undefined;
+  useLayoutEffect(() => bindTransport?.(request => receive.current?.(request)), [bindTransport, state?.trackRevision]);
 
   // Keep the native subscription in place across clock updates and key-down/key-up pairs.
   const onRemote = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});
@@ -712,7 +718,13 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
       return;
     }
     if (Number(event.eventKeyAction) !== 1) return;
-    if (!menuOpen && (!network?.audioOnly || scrubbing) && ['playPause', 'play', 'pause', 'fastForward', 'rewind'].includes(key)) returnToPlay();
+    if (!menuOpen && ['playPause', 'play', 'pause', 'fastForward', 'rewind'].includes(key)) {
+      // If the overlay is hidden or the timeline owns focus, return to the
+      // transport. Playing from a visible menu button keeps that selection.
+      const pausing = key === 'pause' || (key === 'playPause' && !state?.paused);
+      if (scrubbing || !network?.audioOnly && (inactive || preferTransport || pausing)) returnToPlay();
+      else wake();
+    }
     switch (key) {
       case "playPause": setPaused(null); break;
       case "play": setPaused(false); break;
