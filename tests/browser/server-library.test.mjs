@@ -1689,6 +1689,7 @@ test('switches between movie versions with independent resume positions and chap
   const sheet = PNG.sync.write(grid);
   const saved = new Map([[primaryId, 0], [extendedId, 150000000]]);
   const livingRoom = { Id: 'receiver', DeviceId: 'tv', DeviceName: 'Living room', UserId: user, ServerId: 'film-server',
+    NowPlayingQueue: ['first', 'second'].map(PlaylistItemId => ({ Id: primaryId, PlaylistItemId })), PlaylistItemId: 'first',
     SupportsRemoteControl: true, PlayableMediaTypes: ['Video'], NowPlayingItem: { Id: primaryId, Name: 'Dual Cut', RunTimeTicks: 350000000,
       MediaStreams: [{ Type: 'Audio', Index: 1, Title: 'Original mix' }, { Type: 'Audio', Index: 7, Title: 'Commentary' },
         { Type: 'Subtitle', Index: 11, Title: 'Captions', IsExternal: true }] },
@@ -1784,6 +1785,8 @@ test('switches between movie versions with independent resume positions and chap
       res.writeHead(204).end();
     } else if (url.pathname.startsWith('/media/Sessions/receiver/Playing')) {
       assert.equal(req.method, 'POST');
+      if (url.pathname.endsWith('/NextTrack')) livingRoom.PlaylistItemId = 'second';
+      if (url.pathname.endsWith('/PreviousTrack')) livingRoom.PlaylistItemId = 'first';
       res.writeHead(204).end();
     } else if (url.pathname.startsWith('/media/Sessions/Playing')) {
       if (url.pathname.endsWith('/Stopped')) saved.set(body.MediaSourceId, body.PositionTicks);
@@ -1887,6 +1890,23 @@ test('switches between movie versions with independent resume positions and chap
   await tracks.getByRole('button', { name: /Subtitles.*Captions/ }).click();
   await receiver.getByRole('option', { name: 'Off', exact: true }).click();
   await tracks.getByRole('button', { name: /Subtitles.*Off/ }).waitFor();
+  const queue = receiver.getByRole('group', { name: 'Play queue' });
+  const nextItem = queue.getByRole('button', { name: 'Next item' });
+  const previousItem = queue.getByRole('button', { name: 'Previous item' });
+  await queue.getByText('1 / 2').waitFor();
+  assert.equal(await previousItem.getAttribute('aria-disabled'), 'true');
+  assert.ok(await receiver.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await receiver.getByText('For queued items, the receiver chooses the version and tracks.').waitFor();
+  for (const name of ['Play next', 'Add to end']) {
+    const sent = page.waitForResponse(response => response.url().includes('/receiver/Playing?') && response.status() === 204);
+    await receiver.getByRole('button', { name, exact: true }).click();
+    await sent;
+  }
+  await nextItem.click();
+  await queue.getByText('2 / 2').waitFor();
+  assert.equal(await nextItem.getAttribute('aria-disabled'), 'true');
+  await previousItem.click();
+  await queue.getByText('1 / 2').waitFor();
   assert.deepEqual(requests.filter(r => r.url.pathname === '/media/Sessions/receiver/Command').map(r => r.body), [
     { Name: 'SetVolume', Arguments: { Volume: '29' } }, { Name: 'Mute' }, { Name: 'Unmute' },
     { Name: 'SetVolume', Arguments: { Volume: '34' } },
@@ -1915,7 +1935,11 @@ test('switches between movie versions with independent resume positions and chap
   await receiver.getByRole('button', { name: 'Stop' }).click();
   await stopped;
   await receiver.getByRole('button', { name: 'Close' }).click();
-  const remote = requests.filter(r => r.url.pathname.startsWith('/media/Sessions/receiver/Playing'));
+  const playingRequests = requests.filter(r => r.url.pathname.startsWith('/media/Sessions/receiver/Playing'));
+  assert.deepEqual(playingRequests.slice(0, 2).map(r => Object.fromEntries(r.url.searchParams)),
+    ['PlayNext', 'PlayLast'].map(playCommand => ({ playCommand, itemIds: primaryId })));
+  assert.deepEqual(playingRequests.slice(2, 4).map(r => r.url.pathname.split('/').at(-1)), ['NextTrack', 'PreviousTrack']);
+  const remote = playingRequests.slice(4);
   assert.deepEqual(remote.map(r => r.url.pathname.split('/').at(-1)), ['Playing', 'Seek', 'Pause', 'Stop']);
   const sent = remote[0].url.searchParams;
   assert.deepEqual([sent.get('itemIds'), sent.get('mediaSourceId'), sent.get('startPositionTicks')], [primaryId, extendedId, '150000000']);

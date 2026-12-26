@@ -1,0 +1,37 @@
+# Remote playback
+
+A source can offer remote playback for authenticated user sessions by providing
+`listPlaybackDevices`, `sendDeviceCommand`, `setPlaybackReceiver` and
+`decodeDeviceCommand` together with its realtime device message types. The
+host binds each receiver to one connection slot. A source must check the
+account, server and session on every read, command and incoming frame.
+Never forward playback URLs, credentials or local paths between devices.
+
+## Playback and queue edits
+
+- `play` replaces the queue. With no queue, play the single item. Otherwise
+  preserve every entry, including repeats, and start at the zero-based
+  `queue.index`. The ID there must equal `itemId`. Only this occurrence has
+  the requested version and track choices. Apply the starting position in
+  seconds only on initial playback.
+- `enqueue` inserts the given items in order after the current occurrence
+  (`next`) or at the end (`last`). An idle receiver starts with the first
+  entry. Resolve each item on the receiving account when it starts.
+- `previous` and `next` select adjacent occurrences. At a boundary leave
+  playback unchanged. `rewind` and `fast-forward` use the receiving player's
+  configured seek intervals.
+
+The host passes the ordered entries and current index in
+`SourcePlaybackReport.queue`. The opaque `queueId` identifies an occurrence
+and survives insertions, retries and navigation back to it. Preserve it when
+reporting the current selection. Report the item actually decoding for the
+active entry in a multi-part video.
+
+## Remote state
+
+Expose only verified queue position and length to the controller. Omit queue
+position when occurrence identity is ambiguous. A receiver revision must
+change when membership, ordering, current occurrence, source or available
+tracks change. Recheck the revision before dispatching a queue edit or
+transport command. A stale selection must refresh before it can modify
+playback. Do not retry commands on ambiguous transport failures.

@@ -5,7 +5,7 @@ import { connectionFlow } from '../media-browser-access.mjs';
 import { accountProfile } from '../media-browser-profile.mjs';
 import { key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback, playbackOutput } from '../device-playback.mjs';
-/** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackOutput} PlaybackOutput */
+/** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackReport} PlaybackOutput */
 import { atLeast } from '../presentation.mjs';
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
 import { recordingList, recorderTimers } from '../recording.mjs';
@@ -1031,7 +1031,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
         if (valid) playback.position = position;
         playback.paused = paused;
         if (tracks) playback.tracks = tracks;
-        if (output) playback.output = { volume: output.volume, muted: output.muted };
+        if (output) playback.output = { volume: output.volume, muted: output.muted, queue: output.queue };
         if (event === 'stop') return finish();
         if (event === 'start') playback.started = true;
         if (playback.started) await report(playback, event);

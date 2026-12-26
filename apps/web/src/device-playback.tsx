@@ -99,7 +99,7 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
     return () => { readNow.current = null; ++revision.current; clearTimeout(timer); };
   }, [source, slot, retry]);
 
-  async function send(device: PlaybackDevice, command: DeviceTransport | number) {
+  async function send(device: PlaybackDevice, command: DeviceTransport | number | 'next' | 'last') {
     if (sending.current || refreshing || failed) return;
     sending.current = true;
     const generation = ++revision.current;
@@ -109,6 +109,9 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
     try {
       if (typeof command === 'number') {
         await source.call('playOnDevice', target, { id: movie.id, versionId: movie.versionId, slotId: slot }, command, tracks);
+      } else if (typeof command === 'string') {
+        await source.call('playOnDevice', { ...target, revision: device.playing?.revision },
+          { id: movie.id, slotId: slot }, 0, {}, command);
       } else await source.call('controlDevice', { ...target, revision: device.playing?.revision }, command);
       if (revision.current === generation) setNotice({ sent: device.name });
     } catch {
@@ -139,6 +142,14 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
         <h3><bdi>{device.name}</bdi>{device.client && <small dir="auto">{device.client}</small>}</h3>
         <PlaybackStart resume={resume} pending={pending} start={restart => void send(device, restart ? 0 : resume)} />
         {current && <>
+          {current.revision && <div className="receiver-insert">
+            <button type="button" className="secondary" aria-disabled={pending}
+              onClick={() => void send(device, 'next')}>{localText('library:castNext')}</button>
+            <button type="button" className="secondary" aria-disabled={pending}
+              onClick={() => void send(device, 'last')}>{localText('library:castLast')}</button>
+            {(movie.versionId || tracks.audio !== undefined || tracks.subtitle !== undefined) &&
+              <small>{localText('library:castDefaults')}</small>}
+          </div>}
           <p className="receiver-playing"><bdi>{current.title}</bdi><bdi dir="ltr">{formatPlaybackTime(current.position)}
             {!!current.duration && <> / {formatPlaybackTime(current.duration)}</>}</bdi></p>
           <ReceiverTransport key={current.revision ?? current.itemId} current={current} pending={pending} send={command => void send(device, command)} />
@@ -160,6 +171,14 @@ function ReceiverTransport({ current, pending, send }: {
     }}>
     <IconButton icon="stop" label={localText('library:stopCast')} aria-disabled={pending} onClick={() => send({ type: 'stop' })} />
   </InlineTransport>
+  {current.queue && current.queue.length > 1 &&
+    <div className="receiver-queue" role="group" aria-label={localText('player:queue')} dir="ltr">
+      <IconButton icon="previous" label={localText('library:castPreviousItem')}
+        aria-disabled={pending || current.queue.index === 0} onClick={() => send({ type: 'previous' })} />
+      <bdi dir="ltr">{current.queue.index + 1} / {current.queue.length}</bdi>
+      <IconButton icon="next" label={localText('library:castNextItem')}
+        aria-disabled={pending || current.queue.index === current.queue.length - 1} onClick={() => send({ type: 'next' })} />
+    </div>}
   {current.sound && <ReceiverSound sound={current.sound} pending={pending} send={send} />}
   {!!current.tracks?.length && <div className="receiver-tracks">
     {mediaTrackGroups(current.tracks, deviceTrackPreferences()).map(({ kind, rows, choices }) => {

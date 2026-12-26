@@ -1,11 +1,47 @@
-import type { SourceDeviceCommand, SourcePlaybackOutput, SourceReceiverControls } from '@mediamanager/plugin-sdk';
-import type { createLibraryHub } from './library.ts';
+import type { SourceDeviceCommand, SourcePlaybackOutput, SourcePlaybackQueue, SourceReceiverControls } from '@mediamanager/plugin-sdk';
+import { newLibraryId, type createLibraryHub } from './library.ts';
 import { createRealtimeSockets } from './realtime-sockets.ts';
 
 type ReceiverSource = Pick<ReturnType<typeof createLibraryHub>, 'realtimeSlots' | 'setPlaybackReceiver' | 'decodeDeviceCommand'>;
 export type ReceiverState = 'connecting' | 'listening' | 'disconnected' | 'registration-failed' | 'command-failed';
 /** One immutable set per attached decoder. Only source indices can cross the socket. */
 export interface ReceiverTracks { audio: readonly number[]; subtitle: readonly number[] }
+
+type QueueCommand = Extract<SourceDeviceCommand, { type: 'play' | 'enqueue' | 'next' | 'previous' }>;
+interface ReceiverEntry {
+  readonly itemId: string;
+  readonly queueId: string;
+  readonly versionId?: string;
+  readonly audio?: number;
+  readonly subtitle?: number;
+}
+export interface ReceiverQueue extends SourcePlaybackQueue {
+  readonly entries: readonly ReceiverEntry[];
+}
+
+// Keep source identities until their turn to play. Each insertion receives
+// a distinct ID, even when the same item occurs several times in one frame.
+export function updateReceiverQueue(command: QueueCommand, current?: ReceiverQueue): ReceiverQueue | undefined {
+  if (command.type === 'next' || command.type === 'previous') {
+    if (!current) return;
+    const index = current.index + (command.type === 'next' ? 1 : -1);
+    if (current.entries[index]) return { index, entries: current.entries };
+    return;
+  }
+  const ids = command.type === 'play' ? command.queue?.itemIds ?? [command.itemId] : command.itemIds;
+  const index = command.type === 'play' ? command.queue?.index ?? 0 : 0;
+  if (!Array.isArray(ids) || !ids.length || !Number.isSafeInteger(index) || !ids[index] ||
+      command.type === 'enqueue' && !['next', 'last'].includes(command.placement) ||
+      ids.some(id => typeof id !== 'string' || !id.trim()) ||
+      command.type === 'play' && ids[index] !== command.itemId) throw Error('queue');
+  const entries = ids.map((itemId, offset) => ({
+    itemId, queueId: newLibraryId(),
+    ...command.type === 'play' && offset === index && { versionId: command.versionId, audio: command.audio, subtitle: command.subtitle },
+  }));
+  if (command.type === 'play' || !current) return { index, entries };
+  const at = command.placement === 'next' ? current.index + 1 : current.entries.length;
+  return { index: current.index, entries: [...current.entries.slice(0, at), ...entries, ...current.entries.slice(at)] };
+}
 
 const transitions = new WeakMap<ReceiverSource, Map<string, Promise<void>>>();
 
@@ -78,8 +114,7 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
       const request = await decoded;
       if (!request || !connected()) return;
       const { command, sequence } = request;
-      const current = () => connected() && (command.type !== 'play' && command.type !== 'audio-track'
-        && command.type !== 'subtitle-track' || sequence === playback);
+      const current = () => connected() && (command.type === 'stop' || sequence === playback);
       if (!current()) return;
       try {
         if (['volume', 'volume-up', 'volume-down'].includes(command.type) && !controls.volume) return;
@@ -109,6 +144,20 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
   }
   return {
     enable,
+    // EOF and local Next share the same ordered lane as socket commands.
+    // A replacement may win while an automatic transition resolves details.
+    advance(stillPlaying: () => boolean) {
+      const session = generation, sequence = playback;
+      const current = () => ready && session === generation && sequence === playback && active && !closed;
+      pending = pending.then(async () => {
+        if (!current() || !stillPlaying()) return;
+        try {
+          await deliver({ type: 'next' }, current);
+          if (current()) state('listening');
+        } catch { if (current()) state('command-failed'); }
+      });
+      return pending;
+    },
     output(output?: SourcePlaybackOutput, available?: ReceiverTracks) {
       if (closed) return;
       const volume = typeof output?.volume === 'number' && Number.isFinite(output.volume) && output.volume >= 0 && output.volume <= 100;

@@ -671,6 +671,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
     if (!state || group || !network?.bindTransport) return;
     return network.bindTransport(async request => {
       if (request.type === 'seek') seekTo(Math.max(0, Math.min(duration, request.position)));
+      else if (request.type === 'rewind' || request.type === 'fast-forward') {
+        if (canSeek) seekBy(request.type === 'rewind' ? -back : forward);
+      }
       else if (request.type === 'toggle' || request.type === 'pause' || request.type === 'resume') setPaused(request.type === 'toggle' ? null : request.type === 'pause');
       else if (request.type === 'audio-track' || request.type === 'subtitle-track') {
         const handle = surface.current, revision = state.trackRevision;
@@ -684,13 +687,13 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
           select: (subtitle, id) => handle.selectPlaybackTrack(revision, subtitle, id),
         });
       }
-      else if (request.type !== 'stop') {
+      else if (request.type !== 'stop' && request.type !== 'next' && request.type !== 'previous') {
         const current = levelState.current;
         if (!current || current.revision !== state.trackRevision) throw Error('unavailable');
         await applySoundCommand(current.controller, request);
       }
     });
-  }, [network, group, !!state, state?.trackRevision, duration, setPaused, seekTo, audioControls, nativeAudio, loadExternal]);
+  }, [network, group, !!state, state?.trackRevision, duration, setPaused, seekTo, seekBy, canSeek, back, forward, audioControls, nativeAudio, loadExternal]);
 
   // Keep the native subscription in place across clock updates and key-down/key-up pairs.
   const onRemote = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});

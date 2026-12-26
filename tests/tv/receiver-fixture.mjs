@@ -8,7 +8,11 @@ export function receiverFixture(userId, token, movie) {
   const play = { PlayCommand: 'PlayNow', ItemIds: [movie.Id], MediaSourceId: movie.Id,
     StartPositionTicks: 320000000, AudioStreamIndex: 1, SubtitleStreamIndex: -1 };
   const commands = {
-    play: ['Play', play],
+    play: ['Play', { ...play, ItemIds: [movie.Id, movie.Id], StartIndex: 1 }],
+    insert: ['Play', { PlayCommand: 'PlayNext', ItemIds: [movie.Id] }],
+    append: ['Play', { PlayCommand: 'PlayLast', ItemIds: [movie.Id] }],
+    previous: ['Playstate', { Command: 'PreviousTrack' }],
+    next: ['Playstate', { Command: 'NextTrack' }],
     pause: ['Playstate', { Command: 'Pause' }],
     seek: ['Playstate', { Command: 'Seek', SeekPositionTicks: 120000000 }],
     stop: ['Playstate', { Command: 'Stop' }],

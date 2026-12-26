@@ -32,6 +32,14 @@ dialog.playback-devices {
 .receiver-source:not([data-failed]) .mm-load-button > svg { display: block; }
 .receiver-source:not([data-failed]) .mm-load-button > bdi { display: none; }
 .playback-devices .detail-start { margin-block: .75rem; }
+.playback-devices .receiver-insert, .playback-devices .receiver-queue {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--mm-space-sm);
+  font-variant-numeric: tabular-nums;
+}
+.playback-devices .receiver-insert { margin-block-end: .75rem; }
+.receiver-insert button { flex: 1 1 9rem; min-width: 0; max-width: 100%; }
+.receiver-insert small { flex: 1 1 100%; color: var(--mm-ink-secondary); line-height: 1.4; }
+.playback-devices .receiver-queue { margin-block-start: var(--mm-space-sm); }
 .playback-devices .receiver-playing {
   display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px var(--mm-space-sm);
   color: var(--mm-ink-secondary); font-size: 14px; line-height: 1.5; margin-block: 0 var(--mm-space-sm);
@@ -51,7 +59,7 @@ dialog.playback-devices {
 }
 .receiver-tracks .choice-menu { flex: 1 1 12rem; min-width: 0; max-width: 100%; }
 .receiver-tracks .choice-trigger { width: 100%; }
-.playback-devices .detail-start button[aria-disabled=true] { opacity: .5; cursor: default; }
+.playback-devices :is(.detail-start, .receiver-insert) button[aria-disabled=true] { opacity: .5; cursor: default; }
 .playback-devices button { min-height: var(--tap-target); white-space: normal; }
 @media (max-height: 399px) {
   .playback-devices > .mm-empty-state[role] { padding-block: var(--mm-space-sm) 0; gap: 4px; }

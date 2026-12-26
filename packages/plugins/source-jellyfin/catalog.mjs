@@ -8,7 +8,7 @@ import { accountProfile } from '../media-browser-profile.mjs';
 import { adminOperations, connectAdminKey, itemOperations } from '../media-browser-admin.mjs';
 import { deletionGrant } from '../metadata-page.mjs';
 import { devicePlayback, playbackOutput } from '../device-playback.mjs';
-/** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackOutput} PlaybackOutput */
+/** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackReport} PlaybackOutput */
 import { atLeast } from '../presentation.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
@@ -868,7 +868,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         if (valid) playback.position = position;
         playback.paused = paused;
         if (tracks) playback.tracks = tracks;
-        if (output) playback.output = { volume: output.volume, muted: output.muted };
+        if (output) playback.output = { volume: output.volume, muted: output.muted, queue: output.queue };
         if (event === 'stop') return finish();
         if (event === 'start') playback.started = true;
         if (playback.started) await report(playback, event);

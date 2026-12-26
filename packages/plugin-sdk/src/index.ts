@@ -909,6 +909,16 @@ export interface SourcePlaybackOutput {
   muted?: boolean;
 }
 
+/** Queue entries belong to this playback's source and account. Repeated items have distinct queue IDs. */
+export interface SourcePlaybackQueue {
+  readonly index: number;
+  readonly entries: readonly { readonly itemId: string; readonly queueId: string }[];
+}
+
+export interface SourcePlaybackReport extends SourcePlaybackOutput {
+  readonly queue?: SourcePlaybackQueue;
+}
+
 export interface SourceReceiverControls {
   volume: boolean;
   mute: boolean;
@@ -930,6 +940,8 @@ export interface SourcePlaybackDevice {
   playing?: { itemId: string; title: string; paused: boolean; position: number; duration?: number; canSeek: boolean;
     /** A source-local revision, invalidated on a different playback or device. */
     revision?: string; sound?: SourceDeviceSound;
+    /** Zero-based occurrence within a queue reported by this receiver. */
+    queue?: { index: number; length: number };
     /** Selectable tracks for this playback. The receiver resolves their source indices locally. */
     tracks?: readonly SourceTrackSummary[]; audio?: number; subtitle?: number };
 }
@@ -949,7 +961,14 @@ export type SourceSoundCommand =
 export type SourceDeviceCommand =
   | SourceSoundCommand
   | SourceTrackCommand
-  | { type: 'play'; itemId: string; versionId?: string; position: number; audio?: number; subtitle?: number }
+  | { type: 'play'; itemId: string; versionId?: string; position: number; audio?: number; subtitle?: number;
+      /** Ordered source items. The selected ID equals itemIds[index]. Track and resume choices apply to that occurrence only. */
+      queue?: { readonly itemIds: readonly string[]; readonly index: number } }
+  | { type: 'enqueue'; placement: 'next' | 'last'; itemIds: readonly string[] }
+  | { type: 'next' }
+  | { type: 'previous' }
+  | { type: 'rewind' }
+  | { type: 'fast-forward' }
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'toggle' }
@@ -1135,7 +1154,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
     ended?: boolean,
     /** Finite duration in seconds from the playing decoder, when known for an on-demand item. */
     duration?: number,
-    output?: SourcePlaybackOutput,
+    output?: SourcePlaybackReport,
   ): Promise<void>;
   signOut(): Promise<void>;
   /** Release the local runtime while keeping the persisted login valid. */

@@ -1085,6 +1085,16 @@ def test_receiver():
     wait_pixel("receiver-seek", (0, 255, 0))
     wait_event(offset, lambda event: event["path"] == "Sessions/Playing/Progress"
                and event.get("paused") and abs(event["position"] - 120000000) < 10000000)
+    for action, count in (("insert", 3), ("append", 4)):
+        report = wait_event(send(action), lambda event: event["path"] == "Sessions/Playing/Progress"
+                            and event.get("paused") and len(event.get("queue", [])) == count)
+        assert report["queue"][1]["PlaylistItemId"] == report["occurrence"]
+    for action, index in (("next", 2), ("previous", 1)):
+        started = wait_event(send(action), lambda event: event["path"] == "Sessions/Playing"
+                             and event.get("item") == "Receiver movie", 40)
+        assert started["queue"] == report["queue"]
+        assert started["occurrence"] == report["queue"][index]["PlaylistItemId"]
+        assert started["position"] < 100000000
     closed = send("stop")
     wait_text(instructions)
     wait_event(closed, lambda event: event.get("enabled") and event.get("commands") == [])

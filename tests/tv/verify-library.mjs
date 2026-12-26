@@ -182,14 +182,33 @@ assert.deepEqual(failures, [], 'The server rejected a playback or DVR request');
 if (!sqlite) {
   const id = 'b4'.repeat(16);
   const opens = requests.filter(r => r.path === 'Items/' + id + '/PlaybackInfo');
-  assert.deepEqual(opens.map(row => [row.source, row.position, row.audio, row.subtitle, row.bitrate]), [
+  assert.deepEqual(opens.slice(0, 2).map(row => [row.source, row.position, row.audio, row.subtitle, row.bitrate]), [
     [id, 320000000, 1, -1, 2147483647], [id, 320000000, 1, -1, 2147483647],
   ]);
-  assert.notEqual(opens[0].session, opens[1].session);
+  assert.equal(opens.length, 4);
+  assert.equal(new Set(opens.map(row => row.session)).size, opens.length);
   const refused = requests.find(r => r.path === 'Videos/' + id + '/stream' && r.method === 'GET' && r.status === 503);
   assert.ok(requests.indexOf(opens[0]) < requests.indexOf(refused) && requests.indexOf(refused) < requests.indexOf(opens[1]));
-  const reports = session('Receiver movie');
-  assert.ok(reports.every(r => r.session === opens[1].session && r.occurrence === opens[1].session));
+  const reports = session('Receiver movie', opens[1].session);
+  assert.ok(reports.every(r => r.occurrence === r.queue[1].PlaylistItemId));
+  assert.equal(reports[0].queue.length, 2);
+  const queue = reports.at(-1).queue;
+  assert.equal(queue.length, 4);
+  assert.equal(new Set(queue.map(row => row.PlaylistItemId)).size, 4);
+  assert.ok(queue.every(row => row.Id === id));
+  assert.deepEqual(queue.slice(0, 2), reports[0].queue);
+  let ended = reports.at(-1);
+  for (const [offset, index] of [[2, 2], [3, 1]]) {
+    const open = opens[offset];
+    assert.ok(requests.indexOf(ended) < requests.indexOf(open), 'Finish the previous stream before opening another occurrence');
+    assert.equal(open.position, 0);
+    const following = session('Receiver movie', open.session);
+    for (const row of following) {
+      assert.deepEqual(row.queue, queue);
+      assert.equal(row.occurrence, queue[index].PlaylistItemId);
+    }
+    ended = following.at(-1);
+  }
   assert.deepEqual([reports[0].audio, reports[0].subtitle], [1, -1]);
   const last = reports.at(-1);
   assert.deepEqual([last.audio, last.subtitle, last.volume, last.muted, last.paused], [2, -1, 36, false, true]);

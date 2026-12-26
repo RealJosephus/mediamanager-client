@@ -49,6 +49,13 @@ async function participant(t, address, username, password, manifest, connect) {
   t.after(async () => { await room.close(); await sockets.close(); await hub.signOut(); });
   await until('socket connected', () => room.snapshot().connected);
   return { room, hub, slotId, requests, lost, lose: (path, observed) => losses.set(path, observed),
+    async report(event, data) {
+      const headers = new Headers(commandHeaders);
+      headers.set('Content-Type', 'application/json');
+      const result = await fetch(address + '/Sessions/Playing' + event,
+        { method: 'POST', headers, body: JSON.stringify(data) });
+      assert.equal(result.status, 204);
+    },
     async command(session, data) {
       const headers = new Headers(commandHeaders);
       headers.set('Content-Type', 'application/json');
@@ -110,7 +117,7 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
       let state, opening;
       const receiver = openPlaybackReceiver(tv.hub, tv.slotId, value => { state = value; }, async (command, valid) => {
         assert.ok(valid());
-        if (command.type === 'play' && opening) {
+        if ((command.type === 'play' || command.type === 'next') && opening) {
           opening.active = valid;
           await opening.gate.promise;
           if (!valid()) return;
@@ -185,6 +192,40 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
           assert.equal(commands.at(-1).type, replace ? 'play' : 'stop');
           if (replace) assert.equal(commands.at(-1).position, 20);
         }
+        const queue = [0, 1, 2].map(() => ({ Id: id, PlaylistItemId: randomUUID() }));
+        const playing = { ItemId: id, MediaSourceId: id, PlaySessionId: randomUUID().replaceAll('-', ''),
+          PositionTicks: 15000000, CanSeek: true, PlayMethod: 'DirectPlay', NowPlayingQueue: queue,
+          PlaylistItemId: queue[1].PlaylistItemId };
+        await tv.report('', playing);
+        try {
+          const size = commands.length;
+          const [device] = await devices();
+          assert.deepEqual(device.playing.queue, { index: 1, length: 3 });
+          const reviewed = { ...target, revision: device.playing.revision };
+          for (const placement of ['next', 'last']) {
+            await sender.hub.playOnDevice(reviewed, { slotId: sender.slotId, id }, 0, {}, placement);
+          }
+          for (const type of ['previous', 'next']) await sender.hub.controlDevice(reviewed, { type });
+          await until('queue edits and navigation reach the receiver', () => commands.length === size + 4);
+          assert.deepEqual(commands.slice(size), [
+            { type: 'enqueue', placement: 'next', itemIds: [id] }, { type: 'enqueue', placement: 'last', itemIds: [id] },
+            { type: 'previous' }, { type: 'next' },
+          ]);
+          playing.PlaylistItemId = queue[2].PlaylistItemId;
+          await tv.report('/Progress', playing);
+          await assert.rejects(sender.hub.controlDevice(reviewed, { type: 'next' }), /configuration-changed/);
+          assert.deepEqual((await devices())[0].playing.queue, { index: 2, length: 3 });
+          const held = { gate: Promise.withResolvers() };
+          opening = held;
+          const advance = receiver.advance(() => true);
+          await until('automatic advance started', () => held.active?.());
+          await sender.hub.controlDevice(target, { type: 'stop' });
+          await until('incoming stop supersedes automatic advance', () => !held.active());
+          held.gate.resolve();
+          await advance;
+          await until('stop delivered without replaying the old selection', () => commands.length === size + 5);
+          assert.equal(commands.at(-1).type, 'stop');
+        } finally { await tv.report('/Stopped', playing); }
       } finally { opening?.gate.resolve(); await receiver.close(); }
       await until('closed receiver withdrawn', async () => !(await devices()).length);
     });

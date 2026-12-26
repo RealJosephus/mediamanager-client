@@ -15,7 +15,7 @@ import { libraryEditor } from './library-admin.mjs';
 import { configurationEditor, deviceReview, executionReview, metadataLockIds } from './configuration-admin.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { devicePlayback, playbackOutput } from '../device-playback.mjs';
-/** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackOutput} PlaybackOutput */
+/** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackReport} PlaybackOutput */
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
 import { recordingList, recorderTimers } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
@@ -944,7 +944,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         if (valid) playback.position = position;
         playback.paused = paused;
         if (tracks) playback.tracks = tracks;
-        if (output) playback.output = { volume: output.volume, muted: output.muted };
+        if (output) playback.output = { volume: output.volume, muted: output.muted, queue: output.queue };
         if (event === 'stop') return finish();
         if (event === 'start') playback.started = true;
         if (playback.started) await report(playback, event);

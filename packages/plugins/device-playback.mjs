@@ -7,7 +7,7 @@ import { trackSummaries } from './video-metadata.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceSoundCommand} SoundCommand */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceTrackCommand} TrackCommand */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceTrackSummary} Track */
-/** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaybackOutput} Output */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaybackReport} Output */
 /** @typedef {Record<string, any>} Row */
 /** @typedef {Row & { Id: string, SupportedCommands?: string[] }} SessionRow */
 
@@ -47,10 +47,40 @@ export function seekPath(id, position, duration) {
 /** @param {Output | undefined} output */
 export function playbackOutput(output) {
   const volume = output?.volume;
+  const queue = output?.queue;
+  const entries = queue?.entries;
+  const selected = entries?.[queue?.index ?? -1];
+  if (queue && (!Array.isArray(entries) || !Number.isSafeInteger(queue.index) || !entries[queue.index] ||
+      entries.some(row => !identifier(row?.itemId) || !identifier(row?.queueId)) ||
+      new Set(entries.map(row => row.queueId)).size !== entries.length)) throw Error('queue');
   return {
     VolumeLevel: typeof volume === 'number' && Number.isFinite(volume) && volume >= 0 && volume <= 100 ? Math.round(volume) : undefined,
     IsMuted: typeof output?.muted === 'boolean' ? output.muted : undefined,
+    ...queue && selected && {
+      PlaylistItemId: selected.queueId,
+      NowPlayingQueue: queue.entries.map(entry => ({ Id: entry.itemId, PlaylistItemId: entry.queueId })),
+    },
   };
+}
+
+/** Match by occurrence, including when a movie occurs more than once.
+ * @param {Row} session */
+function queuePosition(session) {
+  const queue = session.NowPlayingQueue;
+  if (!Array.isArray(queue) || !identifier(session.PlaylistItemId)) return;
+  const ids = new Set();
+  let index = -1;
+  for (const [i, entry] of queue.entries()) {
+    if (!identifier(entry?.Id) || !identifier(entry?.PlaylistItemId) || ids.has(entry.PlaylistItemId)) return;
+    ids.add(entry.PlaylistItemId);
+    if (entry.PlaylistItemId === session.PlaylistItemId) index = i;
+  }
+  if (index >= 0 && matches(queue[index].Id, session.NowPlayingItem?.Id)) return { index, length: queue.length };
+}
+
+/** @param {unknown} values @returns {values is string[]} */
+function itemList(values) {
+  return Array.isArray(values) && values.length > 0 && values.every(identifier);
 }
 
 /** @param {{ SupportedCommands?: string[], PlayState?: { VolumeLevel?: number, IsMuted?: boolean } }} row @returns {Sound} */
@@ -170,9 +200,10 @@ export async function controllableSessions(request, userId) {
   return rows.filter(row => row?.SupportsRemoteControl === true && row.IsActive !== false && identifier(row.Id));
 }
 
-/** @param {string} id @param {'pause' | 'resume' | 'toggle' | 'stop'} command */
+/** @param {string} id @param {'pause' | 'resume' | 'toggle' | 'stop' | 'next' | 'previous' | 'rewind' | 'fast-forward'} command */
 export function playstatePath(id, command) {
-  const names = { pause: 'Pause', resume: 'Unpause', toggle: 'PlayPause', stop: 'Stop' };
+  const names = { pause: 'Pause', resume: 'Unpause', toggle: 'PlayPause', stop: 'Stop',
+    next: 'NextTrack', previous: 'PreviousTrack', rewind: 'Rewind', 'fast-forward': 'FastForward' };
   if (!identifier(id) || !Object.hasOwn(names, command)) throw Error('command');
   return 'Sessions/' + encodeURIComponent(id) + '/Playing/' + names[command];
 }
@@ -213,7 +244,9 @@ export function devicePlayback(request, serverId, userId, deviceId) {
       const controls = soundControls(session);
       const sound = controls.setVolume || controls.up || controls.down || controls.mute ? { sound: controls } : {};
       const tracks = trackControls(session);
-      const key = JSON.stringify([playbackIdentity(session), tracks?.tracks]);
+      const queue = queuePosition(session);
+      const key = JSON.stringify([playbackIdentity(session), tracks?.tracks, queue &&
+        session.NowPlayingQueue.map((/** @type {Row} */ entry) => [entry.Id, entry.PlaylistItemId])]);
       const revision = revisions.get(key) ?? connection + '/' + ++nextRevision;
       if (item && identifier(item.Id) && state) next.set(key, revision);
       devices.push({
@@ -222,7 +255,7 @@ export function devicePlayback(request, serverId, userId, deviceId) {
         playing: item && identifier(item.Id) && state ? {
           itemId: item.Id, title: typeof item.Name === 'string' ? item.Name.slice(0, 300) : '',
           paused: state.IsPaused === true, position: seconds(state.PositionTicks) ?? 0, duration,
-          canSeek: state.CanSeek === true && !!duration, revision, ...sound, ...tracks,
+          canSeek: state.CanSeek === true && !!duration, revision, ...sound, ...tracks, ...queue && { queue },
         } : undefined,
       });
     }
@@ -239,7 +272,11 @@ export function devicePlayback(request, serverId, userId, deviceId) {
     let path = 'Sessions/' + encodeURIComponent(id) + '/Playing';
     if (command.type === 'play') {
       if (!identifier(command.itemId) || command.versionId !== undefined && !identifier(command.versionId)) throw Error('item');
-      const query = new URLSearchParams({ playCommand: 'PlayNow', itemIds: command.itemId, startPositionTicks: ticks(command.position) });
+      if (command.queue && (!itemList(command.queue.itemIds) || !Number.isSafeInteger(command.queue.index) ||
+          command.queue.itemIds[command.queue.index] !== command.itemId)) throw Error('queue');
+      const query = new URLSearchParams({ playCommand: 'PlayNow', itemIds: command.queue?.itemIds.join(',') ?? command.itemId,
+        startPositionTicks: ticks(command.position) });
+      if (command.queue) query.set('startIndex', String(command.queue.index));
       if (command.versionId) query.set('mediaSourceId', command.versionId);
       if (command.audio !== undefined) {
         if (!validTrack(command.audio, 0)) throw Error('track');
@@ -250,6 +287,11 @@ export function devicePlayback(request, serverId, userId, deviceId) {
         query.set('subtitleStreamIndex', String(command.subtitle));
       }
       path += '?' + query;
+    } else if (command.type === 'enqueue') {
+      if (!revision || !target.playing) throw Error('configuration-changed');
+      if (!itemList(command.itemIds) || !['next', 'last'].includes(command.placement)) throw Error('queue');
+      path += '?' + new URLSearchParams({ playCommand: command.placement === 'next' ? 'PlayNext' : 'PlayLast',
+        itemIds: command.itemIds.join(',') });
     } else if (command.type === 'seek') {
       if (!target.playing?.canSeek || command.position > (target.playing.duration ?? 0)) throw Error('position');
       path = seekPath(id, command.position, target.playing.duration ?? 0);
@@ -265,6 +307,13 @@ export function devicePlayback(request, serverId, userId, deviceId) {
       await request('Sessions/' + encodeURIComponent(id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
       return;
     } else {
+      if (command.type === 'previous' || command.type === 'next') {
+        const queue = target.playing?.queue;
+        if (!revision || !queue || (command.type === 'previous' ? queue.index <= 0 : queue.index >= queue.length - 1)) {
+          throw Error('configuration-changed');
+        }
+      }
+      if ((command.type === 'rewind' || command.type === 'fast-forward') && !target.playing?.canSeek) throw Error('position');
       path = playstatePath(id, command.type);
     }
     await request(path, { method: 'POST' });
@@ -296,13 +345,21 @@ export function devicePlayback(request, serverId, userId, deviceId) {
         case 'Pause': return { type: 'pause' };
         case 'Unpause': return { type: 'resume' };
         case 'PlayPause': return { type: 'toggle' };
+        case 'NextTrack': return { type: 'next' };
+        case 'PreviousTrack': return { type: 'previous' };
+        case 'Rewind': return { type: 'rewind' };
+        case 'FastForward': return { type: 'fast-forward' };
         case 'Seek': {
           const position = seconds(data.SeekPositionTicks);
           return position === undefined ? undefined : { type: 'seek', position };
         }
       }
     }
-    if (MessageType !== 'Play' || data.PlayCommand !== 'PlayNow' || !Array.isArray(data.ItemIds)) return;
+    if (MessageType !== 'Play' || !itemList(data.ItemIds)) return;
+    if (data.PlayCommand === 'PlayNext' || data.PlayCommand === 'PlayLast') {
+      return { type: 'enqueue', placement: data.PlayCommand === 'PlayNext' ? 'next' : 'last', itemIds: data.ItemIds.slice() };
+    }
+    if (data.PlayCommand !== 'PlayNow') return;
     const index = data.StartIndex ?? 0;
     const position = seconds(data.StartPositionTicks ?? 0);
     if (!Number.isSafeInteger(index) || index < 0 || index >= data.ItemIds.length || !identifier(data.ItemIds[index]) ||
@@ -310,7 +367,8 @@ export function devicePlayback(request, serverId, userId, deviceId) {
         data.AudioStreamIndex != null && !validTrack(data.AudioStreamIndex, 0) ||
         data.SubtitleStreamIndex != null && !validTrack(data.SubtitleStreamIndex, -1)) return;
     return { type: 'play', itemId: data.ItemIds[index], position, versionId: data.MediaSourceId ?? undefined,
-      audio: data.AudioStreamIndex ?? undefined, subtitle: data.SubtitleStreamIndex ?? undefined };
+      audio: data.AudioStreamIndex ?? undefined, subtitle: data.SubtitleStreamIndex ?? undefined,
+      ...data.ItemIds.length > 1 && { queue: { itemIds: data.ItemIds.slice(), index } } };
   }
   return { listPlaybackDevices, sendDeviceCommand, setPlaybackReceiver, decodeDeviceCommand };
 }

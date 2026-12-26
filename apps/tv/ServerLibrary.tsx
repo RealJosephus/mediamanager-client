@@ -4,7 +4,7 @@ import { message as localText } from '@mediamanager/i18n';
 import { backStack } from '@mediamanager/app-state/back-stack';
 import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { openTvGroup } from './group-connection';
-import { openPlaybackReceiver, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
+import { openPlaybackReceiver, updateReceiverQueue, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
 import type { DeviceTransport, MergedBrowseCursor } from '@mediamanager/app-state/library';
 import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
 import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@mediamanager/app-state/playlists';
@@ -64,10 +64,10 @@ type Catalog = {
   entries: Card[]; next: number | null; cursor?: MergedBrowseCursor; retryCursor?: MergedBrowseCursor; warnings?: string[];
 };
 type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[]; seasonId?: string; alternatives?: MergedCatalogEntry };
-type Sequence = { main: LibraryMovie; steps: VideoStep[]; index: number; tracks: Preselection; playlist?: VideoPlaylist };
+type Sequence = { main: LibraryMovie; steps: VideoStep[]; index: number; tracks: Preselection; playlist?: VideoPlaylist; receiver?: ReceiverQueue };
 type Run = { generation: number; cancelled?: boolean; queue: Sequence; movie: LibraryMovie; stream: LibraryStream; network: NetworkPlayback; seen?: PlaybackState;
   transport?: (command: DeviceTransport) => void | Promise<void>; deferred?: DeviceTransport[];
-  replacement?: Promise<void>; commandActive?: () => boolean; lastTracks?: Preselection;
+  replacement?: Promise<void>; advancing?: boolean; commandActive?: () => boolean; lastTracks?: Preselection;
   readTracks?: Parameters<NetworkPlayback['observe']>[1]; reportedAt: number; running: Promise<unknown>; stopped: boolean; started: boolean };
 type ResumeOptions = { levels?: import('@mediamanager/app-state/playback-levels').PlaybackLevels; mediaSourceId?: string;
   audioStreamIndex?: number; subtitleStreamIndex?: number; paused?: boolean; delays?: TrackDelays; quality?: QualityOption };
@@ -221,6 +221,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [receiver, listen] = useState<ConnectionSlot>();
   const [receiverState, showReceiver] = useState<ReceiverState>('connecting');
   const remote = useRef<ReturnType<typeof openPlaybackReceiver> | undefined>(undefined);
+  const [, refreshReceiverQueue] = useState(0);
   const [photosOpen, setPhotosOpen] = useState(false);
   const [liveOpen, setLiveOpen] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
@@ -490,11 +491,16 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   function report(target: Hub, session: Run, event: 'start' | 'progress' | 'stop', state: PlaybackState,
     readTracks = session.readTracks) {
     const previous = session.running;
+    const queue = session.queue.receiver;
+    // A multi-part film has one queue occurrence. Report the actual playing
+    // part as its current source without replacing the main item for replay.
+    const output = queue ? { ...state.levels, queue: { index: queue.index, entries: queue.entries.map(({ itemId, queueId }, i) =>
+      ({ itemId: i === queue.index ? session.movie.id : itemId, queueId })) } } : state.levels;
     session.running = previous.catch(() => undefined).then(async () => {
       const tracks = await readTracks?.().catch(() => undefined) ?? session.lastTracks;
       if (tracks) session.lastTracks = tracks;
       await target.update(session.stream.id, event, state.ended ? state.duration : state.time, state.paused,
-        tracks, state.ended, session.stream.isLive ? undefined : state.duration, state.levels);
+        tracks, state.ended, session.stream.isLive ? undefined : state.duration, output);
     });
     void session.running.catch(() => { if (mounted.current) setError(t('library:reportError')); });
     return session.running;
@@ -564,8 +570,18 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if (!session) return;
     if (session.stopped) { session.cancelled = true; return; }
     const { queue } = session;
-    session.stopped = true;
     const next = completed && queue.index + 1 < queue.steps.length;
+    if (receiver && remote.current && !next && (completed || skipItem) && queue.receiver?.entries[queue.receiver.index + 1]) {
+      if (session.advancing) return;
+      session.advancing = true;
+      const current = () => playerRef.current === session && !session.stopped && mounted.current;
+      void remote.current.advance(current).finally(() => {
+        session.advancing = false;
+        if (completed && current()) stopPlayback();
+      });
+      return;
+    }
+    session.stopped = true;
     const following = !receiver && !next && (completed || skipItem) ? nextPlaylistVideo(queue.playlist) : undefined;
     const autoplay = !receiver && !queue.playlist && completed && !next && queue.main.type === 'episode' && !!displayFor(queue.main)?.autoplayNext;
     void run(async () => {
@@ -717,7 +733,14 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     }
     if (operation.current) throw Error('Playback unavailable');
     const previous = playerRef.current;
-    if (command.type !== 'play') {
+    if (command.type === 'enqueue' && previous) {
+      if (previous.stopped || previous.movie.slotId !== receiver.slotId || !previous.queue.receiver) return;
+      previous.queue.receiver = updateReceiverQueue(command, previous.queue.receiver);
+      refreshReceiverQueue(value => value + 1);
+      if (previous.started && previous.seen) await report(hub, previous, 'progress', previous.seen);
+      return;
+    }
+    if (command.type !== 'play' && command.type !== 'enqueue' && command.type !== 'previous' && command.type !== 'next') {
       if (!previous || previous.stopped || previous.movie.slotId !== receiver.slotId) return;
       if (command.type === 'stop') { stopPlayback(); await previous.running; }
       else if (previous.transport) {
@@ -732,14 +755,20 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       else if ((previous.deferred?.length ?? 0) < 16) (previous.deferred ??= []).push(command);
       return;
     }
-    const detail = await hub.details(command.itemId, command.versionId, receiver.slotId);
+    if (previous && (previous.stopped || previous.movie.slotId !== receiver.slotId)) return;
+    const queue = updateReceiverQueue(command, previous?.queue.receiver);
+    if (!queue) return;
+    const entry = queue.entries[queue.index]!;
+    const position = command.type === 'play' ? command.position : 0;
+    const detail = await hub.details(entry.itemId, entry.versionId, receiver.slotId);
     if (!active()) return;
-    if (detail.slotId !== receiver.slotId || detail.missing || (command.versionId && detail.versionId !== command.versionId)
-      || (detail.duration > 0 && command.position > detail.duration)) throw Error('Unavailable edition');
-    const steps = await videoPlan(hub, detail, command.position, false);
-    if (!active() || operation.current || previous !== playerRef.current) return;
+    if (detail.slotId !== receiver.slotId || detail.missing || (entry.versionId && detail.versionId !== entry.versionId)
+      || (detail.duration > 0 && position > detail.duration)) throw Error('Unavailable edition');
+    const steps = await videoPlan(hub, detail, position, false);
+    if (!active() || operation.current || previous !== playerRef.current || previous?.stopped) return;
     if (previous) {
       previous.stopped = true;
+      remote.current?.output();
       const state = previous.seen ?? { time: previous.network.position, duration: previous.movie.duration, paused: true, ended: false };
       try { await report(hub, previous, 'stop', state); }
       finally {
@@ -748,8 +777,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       }
     }
     if (!active()) return;
-    const tracks = { audio: command.audio, subtitle: command.subtitle };
-    await play({ main: detail, index: 0, steps, tracks }, detail, command.position, {
+    const tracks = { audio: entry.audio, subtitle: entry.subtitle };
+    await play({ main: detail, index: 0, steps, tracks, receiver: queue }, detail, position, {
       audioStreamIndex: tracks.audio, subtitleStreamIndex: tracks.subtitle,
     }, active);
     if (active() && !playerRef.current) throw Error('Cannot start receiver');
@@ -1022,7 +1051,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     }} />;
   if (editor && !(adminEntry && (photosOpen && photoSlots.length || booksOpen && readerSlots.length))) return withMusic(editor);
   if (player) return withMusic(<VideoPlayer key={player.generation} item={{ uri: player.stream.url, name: player.movie.title }}
-    nextInPlaylist={nextPlaylistVideo(player.queue.playlist) && player.queue.steps[player.queue.index]?.role === 'main'
+    nextInPlaylist={player.queue.receiver?.entries[player.queue.receiver.index + 1] ||
+      nextPlaylistVideo(player.queue.playlist) && player.queue.steps[player.queue.index]?.role === 'main'
       ? () => stopPlayback(false, true) : undefined}
     movie={player.movie} seriesLogo={series && player.movie.seriesId === series.detail.id && player.movie.slotId === series.detail.slotId
       ? series.detail.logoUrl : undefined}

@@ -202,13 +202,72 @@ test('device messages reject foreign identities, raw locations, invalid stream i
   const decode = (changes: object) => api.decodeDeviceCommand({ MessageType: 'Play', Data: { ...play, ...changes } });
   assert.deepEqual(decode({}), { type: 'play', itemId: movie, versionId: version, position: 3.125, audio: 2, subtitle: -1 });
   for (const data of [{ ControllingUserId: undefined }, { ControllingUserId: 'other' }, { ServerId: 'other' },
-    { PlayCommand: 'PlayNext' }, { MediaSourceId: '../private' }, { ItemIds: ['file:///private'] },
+    { PlayCommand: 'PlayShuffle' }, { MediaSourceId: '../private' }, { ItemIds: ['file:///private'] },
+    { ItemIds: [movie, '../later'] }, { ItemIds: ['', movie], StartIndex: 1 }, { ItemIds: [] },
+    { PlayCommand: 'PlayNext', ItemIds: [movie, '/file'] }, { PlayCommand: 'PlayLast', ItemIds: [undefined] },
     { StartIndex: 1 }, { StartPositionTicks: -1 }, { AudioStreamIndex: 2.5 }, { SubtitleStreamIndex: -2 }])
     assert.equal(decode(data), undefined);
   const control = (position: unknown) => api.decodeDeviceCommand({ MessageType: 'Playstate',
     Data: { ControllingUserId: user, Command: 'Seek', SeekPositionTicks: position } });
   assert.deepEqual(control(5000000), { type: 'seek', position: .5 });
   for (const invalid of [-1, NaN, 1e30, '1.0', undefined, {}]) assert.equal(control(invalid), undefined);
+});
+
+test('receiver queues preserve item order, start index and separate identities for repeats', async () => {
+  const ids = [movie, version, movie];
+  const entries = ids.map((itemId, index) => ({ itemId, queueId: 'private-' + index }));
+  const report = playbackOutput({ queue: { entries, index: 2 } });
+  assert.equal(report.PlaylistItemId, 'private-2');
+  assert.deepEqual(report.NowPlayingQueue, ids.map((Id, index) => ({ Id, PlaylistItemId: 'private-' + index })));
+  assert.throws(() => playbackOutput({ queue: { entries, index: -1 } }), /queue/);
+  assert.throws(() => playbackOutput({ queue: { entries: [entries[0]!, entries[0]!], index: 1 } }), /queue/);
+  const receiver = { ...target, ...report };
+  const sent: URL[] = [];
+  const api = devicePlayback(async (path, init) => {
+    if (init?.method !== 'POST') return Response.json([receiver]);
+    sent.push(new URL(path, 'https://server/'));
+    return new Response(null, { status: 204 });
+  }, 'server', user, 'controller')!;
+  const decode = (PlayCommand: string) => api.decodeDeviceCommand({ MessageType: 'Play', Data: {
+    ControllingUserId: user, PlayCommand, StartIndex: 2, ItemIds: ids, StartPositionTicks: 15000000, AudioStreamIndex: 3,
+  } });
+  const play = decode('PlayNow')!;
+  assert.deepEqual(play, { type: 'play', itemId: movie, position: 1.5, audio: 3, subtitle: undefined, versionId: undefined,
+    queue: { itemIds: ids, index: 2 } });
+  await api.sendDeviceCommand(target.Id, play);
+  assert.deepEqual(Object.fromEntries(sent[0]!.searchParams), { playCommand: 'PlayNow', itemIds: ids.join(','),
+    startPositionTicks: '15000000', startIndex: '2', audioStreamIndex: '3' });
+  const current = async () => (await api.listPlaybackDevices())[0]!.playing!;
+  const last = await current();
+  assert.deepEqual(last.queue, { index: 2, length: 3 });
+  assert.doesNotMatch(JSON.stringify(last), /private/);
+  for (const [command, placement] of [['PlayNext', 'next'], ['PlayLast', 'last']]) {
+    const insert = decode(command!)!;
+    assert.deepEqual(insert, { type: 'enqueue', placement, itemIds: ids });
+    await assert.rejects(api.sendDeviceCommand(target.Id, insert), /configuration-changed/);
+    await api.sendDeviceCommand(target.Id, insert, last.revision);
+    assert.deepEqual(Object.fromEntries(sent.at(-1)!.searchParams), { playCommand: command, itemIds: ids.join(',') });
+  }
+  await assert.rejects(api.sendDeviceCommand(target.Id, { type: 'next' }, last.revision), /configuration-changed/);
+  await api.sendDeviceCommand(target.Id, { type: 'previous' }, last.revision);
+  receiver.NowPlayingQueue!.reverse();
+  await assert.rejects(api.sendDeviceCommand(target.Id, { type: 'previous' }, last.revision), /configuration-changed/);
+  const first = await current();
+  assert.deepEqual(first.queue, { index: 0, length: 3 });
+  await api.sendDeviceCommand(target.Id, { type: 'next' }, first.revision);
+  await assert.rejects(api.sendDeviceCommand(target.Id, { type: 'previous' }, first.revision), /configuration-changed/);
+  for (const [Command, type] of [['NextTrack', 'next'], ['PreviousTrack', 'previous'], ['Rewind', 'rewind'],
+    ['FastForward', 'fast-forward']] as const) {
+    const decoded = api.decodeDeviceCommand({ MessageType: 'Playstate', Data: { ControllingUserId: user, Command } });
+    assert.deepEqual(decoded, { type });
+    if (type === 'rewind' || type === 'fast-forward') await api.sendDeviceCommand(target.Id, decoded!, first.revision);
+  }
+  assert.deepEqual(sent.slice(3).map(url => url.pathname.split('/').at(-1)), ['PreviousTrack', 'NextTrack', 'Rewind', 'FastForward']);
+  receiver.PlaylistItemId = 'private-1';
+  assert.equal((await current()).queue, undefined);
+  receiver.NowPlayingQueue![1]!.PlaylistItemId = 'private-2';
+  receiver.PlaylistItemId = 'private-2';
+  assert.equal((await current()).queue, undefined);
 });
 
 test('sound commands accept only the active user and bounded discrete gain values', () => {
