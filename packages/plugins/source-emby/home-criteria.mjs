@@ -104,19 +104,19 @@ export async function candidates({ group, types = [], search, offset, saved }, u
   validate(types, criteria.types);
   const params = new URLSearchParams({ UserId: userId, Recursive: 'true', StartIndex: String(offset), Limit: String(limit),
     SortBy: 'SortName', SortOrder: 'Ascending', EnableTotalRecordCount: 'true', EnableImages: 'false', EnableUserData: 'false' });
+  const parent = group === 'collection' ? 'BoxSet' : group === 'playlist' ? 'Playlist' : undefined;
   if (search?.trim()) params.set('SearchTerm', search.trim());
   if (saved) {
     if (saved.some(id => !validId(id) || id.includes(','))) throw new Error('request');
-    params.set('Ids', saved.join(','));
+    // Named lists filter the returned labels with OuterIds. Ids may apply to
+    // the underlying media instead. Playlists and collections are items.
+    params.set(parent ? 'Ids' : 'OuterIds', saved.join(','));
   }
-  const parent = group === 'collection' ? 'BoxSet' : group === 'playlist' ? 'Playlist' : undefined;
   const music = types.length > 0 && types.every(key => ['artists', 'albums', 'songs'].includes(key));
   const path = parent ? 'Users/' + encodeURIComponent(userId) + '/Items' : group === 'studios' ? 'Studios'
     : group === 'tags' ? 'Tags' : music ? 'MusicGenres' : 'Genres';
   if (parent) params.set('IncludeItemTypes', parent);
-  // When resolving a saved ID the result is the label itself. Applying the
-  // media kind again can exclude that label (e.g. Genre versus Movie).
-  else if (!saved && types.length) params.set('IncludeItemTypes', types.map(key => media[key]).join(','));
+  else if (types.length) params.set('IncludeItemTypes', types.map(key => media[key]).join(','));
   const result = await get(path + '?' + params);
   const page = Array.isArray(result) ? { Items: result } : record(result);
   const raw = page.Items, total = page.TotalRecordCount;

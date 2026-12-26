@@ -767,12 +767,14 @@ test('saved label requests are scoped to the current editor and cannot authorize
   const { session } = await fixture(emby, { version: '4.10.1.0', sections, pager(path, query) {
     assert.equal(query.get('UserId'), user);
     if (path === 'MusicGenres') {
-      assert.equal(query.has('IncludeItemTypes'), false);
-      assert.ok(query.get('Ids'));
+      assert.equal(query.get('IncludeItemTypes'), 'Audio');
+      assert.equal(query.has('Ids'), false);
+      assert.ok(query.get('OuterIds'));
       return Response.json({ Items: [{ Id: '6', Name: 'Swing' }], TotalRecordCount: 1 });
     }
     assert.equal(path, 'Users/' + user + '/Items');
     assert.equal(query.get('Ids'), '23');
+    assert.equal(query.has('OuterIds'), false);
     assert.equal(query.get('IncludeItemTypes'), 'Playlist');
     return Response.json({ Items: [{ Id: '23', Name: 'Morning', Type: 'Playlist' }], TotalRecordCount: 1 });
   } });
