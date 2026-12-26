@@ -3,7 +3,7 @@ import { libraryBooks } from '../library-books.mjs';
 import { libraryFonts } from '../library-fonts.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
-import { approveQuickConnect, beginQuickConnect } from '../quick-connect.mjs';
+import { accountApprovals, approveQuickConnect, beginQuickConnect } from '../quick-connect.mjs';
 import { accountProfile } from '../media-browser-profile.mjs';
 import { adminOperations, connectAdminKey, sidecarOperations } from '../media-browser-admin.mjs';
 import { devicePlayback, playbackOutput } from '../device-playback.mjs';
@@ -306,7 +306,8 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     return request(path, options);
   };
   const admin = policy?.IsAdministrator === true
-    ? adminOperations(authorized, root, { currentUser: userId, deviceId, metadataFormat: 'item', splashscreen })
+    ? adminOperations(authorized, root, { currentUser: userId, deviceId, metadataFormat: 'item', splashscreen,
+      approvals: accountApprovals(authorized, serverId, version => atLeast(version, '10.9')) })
     : policy?.EnableSubtitleManagement === true || policy?.EnableLyricManagement === true ? sidecarOperations(authorized, root, userId) : undefined;
   const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
   const liveTv = liveTelevision({ request, userId: login.User.Id, token: () => token,
@@ -905,7 +906,8 @@ function openAdminKey(address, token, context, serverId) {
   const root = serverRoot(address);
   return connectAdminKey('Jellyfin', address, token, context.storage,
     credential => createRequest(root, sourceAuthorization(context), context.fetch ?? fetch, credential),
-    request => adminOperations(request, root, { deviceId: context.deviceId, adminToken: token, splashscreen }), serverId);
+    (request, id) => adminOperations(request, root, { deviceId: context.deviceId, adminToken: token, splashscreen,
+      approvals: accountApprovals(request, id, version => atLeast(version, '10.9')) }), serverId);
 }
 
 /** @param {Parameters<typeof connectSource>[1]} context */

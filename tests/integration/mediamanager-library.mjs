@@ -1159,7 +1159,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     await t.test('select subtitle languages and movie providers without rewriting library paths', () =>
       verifyLibraryOptions(reopenedAdmin, moviesPage.value, readMovies, original => provision('/Library/VirtualFolders/LibraryOptions', original)));
     await t.test('create, rename, protect and remove a user with the management-only key', () =>
-      verifyAccountOperations(reopenedAdmin, address, connectSource, 'mediamanager'));
+      verifyAccountOperations(reopenedAdmin, address, connectSource, 'mediamanager', undefined, beginDeviceSignIn));
     const accountRequest = async (resource, method, body) => {
       if (method === 'POST') return provision('/' + resource, body);
       const reply = await fetch(address + '/' + resource, { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });

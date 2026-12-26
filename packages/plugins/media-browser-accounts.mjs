@@ -26,9 +26,10 @@ function secret(id, label, required) { return { id, label, kind: 'secret', requi
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {{ currentUser?: string, postDeletes?: boolean, initialPassword?: boolean,
  *   verifyUser?: (user: User) => void, reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration,
+ *   approvals?: ReturnType<typeof import('./quick-connect.mjs').accountApprovals>,
  *   history?(): Promise<HistoryOptions>, accountEditor?: import('./media-browser-admin.mjs').AccountEditor }} options
  */
-export function accountAdmin(tr, request, { currentUser, postDeletes = false, initialPassword = true, accountEditor, reviewConfiguration, verifyUser, history }) {
+export function accountAdmin(tr, request, { currentUser, postDeletes = false, initialPassword = true, accountEditor, reviewConfiguration, verifyUser, history, approvals }) {
   /** @param {string} id */
   function self(id) { return currentUser !== undefined && key(currentUser) === key(id); }
 
@@ -168,8 +169,13 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
   }
 
   /** @param {string} operation @param {Snapshot} inputs @param {Snapshot} baseline @param {() => void} ensure
+   * @param {AbortSignal} [signal]
    * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
-  async function act(operation, inputs, baseline, ensure) {
+  async function act(operation, inputs, baseline, ensure, signal) {
+    if (operation === 'approveAccountSignIn' && approvals) {
+      const { id } = profile(baseline);
+      return approvals.approve(id, /** @type {User} */ (baseline.record), inputs.signInCode, tr, ensure, reviewConfiguration, signal);
+    }
     if (operation === 'uploadProfileImage' || operation === 'deleteProfileImage') return changeImage(operation, inputs, baseline, ensure);
     const clear = /** @type {Map<string, HistoryAction> | undefined} */ (baseline.history)?.get(operation);
     if (clear) {

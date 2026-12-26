@@ -535,7 +535,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     const reverted = await account.saveAdminState({ [key]: before }, changed.baselineSnapshot);
     assert.equal(reverted.values[key], before);
     await child.test('create, rename, protect and remove an isolated account', () =>
-      verifyAccountOperations(account, address, plugin.connectSource, kind, info.Version));
+      verifyAccountOperations(account, address, plugin.connectSource, kind, info.Version, plugin.beginDeviceSignIn));
     if (kind === 'emby') {
       await child.test('create from a reviewed account without changing the source', scenario =>
         verifyAccountTemplate(scenario, account, indexed.Id, admin, false));

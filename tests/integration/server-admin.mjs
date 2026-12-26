@@ -596,7 +596,7 @@ export async function verifyEmbyEncoding(owner, read, restore, folder) {
   }
 }
 
-export async function verifyAccountOperations(session, address, connect, kind, version) {
+export async function verifyAccountOperations(session, address, connect, kind, version, beginDeviceSignIn) {
   const initialPassword = kind !== 'emby';
   const name = 'Test reader ' + randomUUID().slice(0, 8);
   const renamed = name + ' renamed';
@@ -653,6 +653,34 @@ export async function verifyAccountOperations(session, address, connect, kind, v
     finally { await user.signOut(); }
   }
   await checkLogin(name, initialPassword ? password : '');
+  const pairingForm = await view(added.value);
+  const approval = pairingForm.schema.sections.find(section => section.id === 'deviceApproval');
+  if (kind === 'emby') assert.equal(approval, undefined);
+  else {
+    assert.ok(approval);
+    assert.equal(approval.fields.find(field => field.id === 'signInCode').kind, 'secret');
+    assert.ok(approval.fields.find(field => field.id === 'approveAccountSignIn').confirmMessage.includes(name));
+    const storage = createScopedStorage(createMemoryBackend(), 'source-' + kind, 'account-pairing');
+    const signal = AbortSignal.timeout(30000);
+    const challenge = await beginDeviceSignIn({ address }, { locale: 'en-US', appVersion: '1', deviceId: randomUUID(), storage, signal });
+    try {
+      assert.equal(await challenge.poll(signal), undefined);
+      const code = challenge.code.slice(0, 3) + ' ' + challenge.code.slice(3);
+      const result = await session.performAdminAction('approveAccountSignIn', { signInCode: code }, pairingForm.baselineSnapshot,
+        { id: randomUUID(), signal });
+      assert.equal(result.outcome, 'completed', result.message);
+      assert.ok(!JSON.stringify(result).includes(challenge.code));
+      const paired = await challenge.poll(signal);
+      assert.ok(paired);
+      try {
+        assert.equal(paired.userId, id);
+        assert.equal(paired.serverId, session.serverId);
+        assert.equal(paired.accountKind, 'user');
+        await paired.browseMovies('', 0);
+      } finally { await paired.signOut(); }
+      assert.equal((await view(added.value)).values.signInCode, '');
+    } finally { await challenge.dispose(); }
+  }
   const screen = randomUUID(), alias = 'Reading room ' + screen.slice(0, 6);
   const inspectDevice = async (directoryOnly = false) => {
     let form = await view('devices');

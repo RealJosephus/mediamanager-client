@@ -3,7 +3,7 @@ import { libraryBooks } from '../library-books.mjs';
 import { libraryFonts } from '../library-fonts.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
-import { approveQuickConnect, beginQuickConnect } from '../quick-connect.mjs';
+import { accountApprovals, approveQuickConnect, beginQuickConnect } from '../quick-connect.mjs';
 import { accountProfile } from '../media-browser-profile.mjs';
 import { adminOperations, connectAdminKey, sidecarOperations } from '../media-browser-admin.mjs';
 import { storageAdmin } from './storage-admin.mjs';
@@ -25,11 +25,12 @@ import { instantMix as readInstantMix, musicGenres, musicTrack } from '../librar
 
 const pageSize = 40;
 const accountHistory = async () => ({ tracks: true, search: false });
-/** @param {import('../media-browser-admin.mjs').AdminRequest} request */
-function adminCapabilities(request) {
+/** @param {import('../media-browser-admin.mjs').AdminRequest} request @param {string} serverId */
+function adminCapabilities(request, serverId) {
   return /** @type {const} */ ({
     backups: 'required', linePages: true, listingCatalog: true, tunerDefaults: true, labels, extension: storageAdmin(request),
     accountEditor: accountEditor(request), libraryEditor: libraryEditor(request), copyAccounts: true, history: accountHistory,
+    approvals: accountApprovals(request, serverId, () => true),
     reviewConfiguration: configurationEditor(request), deviceReview: deviceReview(request), executionReview: executionReview(request),
     metadataLockIds, splashscreen: true, allowPublishedEquals: true,
     accountTemplate: { path: 'emby/Users/New', password: true },
@@ -660,7 +661,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     personal: accountProfile(request, login.User.Id, typeof login.ServerId === 'string' ? login.ServerId : '',
       { reviewConfiguration: configurationEditor(request), history: accountHistory }),
     admin: policy?.IsAdministrator === true
-      ? adminOperations(request, root, { ...adminCapabilities(request), currentUser: login.User.Id, deviceId, metadataFormat: 'item' })
+      ? adminOperations(request, root, { ...adminCapabilities(request, login.ServerId ?? ''), currentUser: login.User.Id, deviceId, metadataFormat: 'item' })
       : selfPolicy || policy?.EnableSubtitleManagement === true ? sidecarOperations(request, root, login.User.Id, selfPolicy) : undefined,
     browse: videos.browseMovies,
     ...libraryBooks({ request, serialized, root, storage: deviceStorage, userId: login.User.Id, pageSize,
@@ -986,7 +987,7 @@ async function openAdminKey(address, token, context, storedServerId) {
   if (typeof token !== 'string' || !/^[\w.-]+$/.test(token)) throw new Error('unauthorized');
   return connectAdminKey('MediaManager', address, token, context.storage,
     credential => createRequest(root, authorizationHeader(context.deviceId, context.appVersion), context.fetch ?? fetch, credential),
-    request => adminOperations(request, root, { ...adminCapabilities(request), deviceId: context.deviceId, adminToken: token }), storedServerId);
+    (request, id) => adminOperations(request, root, { ...adminCapabilities(request, id), deviceId: context.deviceId, adminToken: token }), storedServerId);
 }
 
 /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginConnectionFlow']>} */

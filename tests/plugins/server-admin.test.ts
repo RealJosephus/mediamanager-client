@@ -4,6 +4,7 @@ import { createMemoryBackend, createScopedStorage, validateUiSchema, type Source
 import { connectSource, restoreSource } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { embyAdmin } from '../../packages/plugins/source-emby/admin.mjs';
 import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
+import { accountApprovals } from '../../packages/plugins/quick-connect.mjs';
 import { storageAdmin } from '../../packages/plugins/source-mediamanager/storage-admin.mjs';
 import { nodePackages, packageGuard } from '../../packages/plugins/source-mediamanager/node-admin.mjs';
 import { accountEditor } from '../../packages/plugins/source-mediamanager/account-admin.mjs';
@@ -14,6 +15,81 @@ import { checkedActionDraftKeys, refreshDraft } from '../../packages/app-state/s
 
 const address = 'https://library.example/subpath';
 const id = 'a'.repeat(32);
+
+test('managed pairing is bound to the reviewed account and server and never publishes or replays a device code', async () => {
+  const account = { Id: id, ServerId: 'home', Name: 'Film club', Configuration: { EnableNextEpisodeAutoPlay: true },
+    Policy: { IsDisabled: false, IsAdministrator: false, EnableMediaPlayback: true } };
+  const writes: string[] = [];
+  let enabled = true, current = 'home', version = '10.11.0', invalid = false;
+  const tag = '"account-review"';
+  const request: import('../../packages/plugins/media-browser-admin.mjs').AdminRequest = async (path, init) => {
+    if (path === 'System/Info') return Response.json({ Id: current, Version: version });
+    if (path === 'System/Configuration') return Response.json({ QuickConnectAvailable: enabled });
+    if (path === 'Users/' + id) return Response.json(account, { headers: { ETag: tag } });
+    if (path === 'Localization/Cultures') return Response.json([{ DisplayName: 'English', ThreeLetterISOLanguageName: 'eng' }]);
+    assert.equal(init?.method, 'POST');
+    assert.equal(new Headers(init.headers).get('if-match'), tag);
+    assert.ok(init.signal && !init.signal.aborted);
+    assert.equal(init.body, undefined);
+    writes.push(path);
+    if (invalid) throw Object.assign(Error('request'), { status: 404 });
+    return Response.json(true);
+  };
+  const session = adminOperations(request, address, { approvals: accountApprovals(request, 'home', version => version === '10.11.0'),
+    reviewConfiguration: configurationEditor(request) });
+  const load = () => session.loadAdminState('user:' + id, undefined, 'en-US');
+  let form = await load();
+  const entry = () => form.schema.sections.find(group => group.id === 'deviceApproval');
+  const approve = (signInCode = '019 725', signal = new AbortController().signal) =>
+    session.performAdminAction('approveAccountSignIn', { signInCode }, form.baselineSnapshot, { id: 'command', signal });
+  assert.ok(validateUiSchema(form.schema).valid);
+  assert.equal(entry()!.fields[0]!.kind, 'secret');
+  assert.equal(entry()!.fields[1]!.cancellable, true);
+  assert.ok(entry()!.fields[1]!.confirmMessage!.includes(account.Name));
+  assert.equal(form.values.signInCode, '');
+  assert.ok(!form.editableFields!.includes('signInCode'));
+  assert.ok(!form.actionDraftKeys?.signInCode);
+  assert.deepEqual(Object.keys(form.baselineSnapshot).sort(), ['page', 'revision']);
+  await assert.rejects(session.performAdminAction('approveAccountSignIn', { signInCode: '019725', userId: 'b'.repeat(32) },
+    form.baselineSnapshot), /forbidden/);
+  assert.equal((await approve('1234a6')).outcome, 'blocked');
+  await assert.rejects(approve('019725', AbortSignal.abort()));
+  enabled = false;
+  await assert.rejects(approve(), /configuration-changed/);
+  enabled = true;
+  current = 'elsewhere';
+  await assert.rejects(approve(), /configuration-changed/);
+  current = 'home';
+  account.Policy.IsAdministrator = true;
+  await assert.rejects(approve(), /configuration-changed/);
+  assert.deepEqual(writes, []);
+  form = await load();
+  assert.ok(entry()!.fields[1]!.confirmMessage!.includes('administer the server'));
+  const outcome = await approve();
+  assert.equal(outcome.outcome, 'completed');
+  assert.ok(outcome.message.includes(account.Name));
+  assert.doesNotMatch(JSON.stringify({ outcome, form }), /019\s?725|account-review/u);
+  await assert.rejects(approve(), /configuration-changed/);
+  form = await load();
+  invalid = true;
+  const rejected = await approve();
+  assert.equal(rejected.outcome, 'blocked');
+  assert.equal(rejected.refresh, true);
+  await assert.rejects(approve(), /configuration-changed/);
+  assert.deepEqual(writes, Array(2).fill('QuickConnect/Authorize?code=019725&userId=' + id));
+  account.Policy.IsDisabled = true;
+  form = await load();
+  assert.equal(entry(), undefined);
+  await assert.rejects(approve(), /forbidden/);
+  account.Policy.IsDisabled = false;
+  version = '10.8.0';
+  form = await load();
+  assert.equal(entry(), undefined);
+  enabled = false;
+  version = '10.11.0';
+  form = await load();
+  assert.equal(entry(), undefined);
+});
 
 test('live TV edits never echo subscriptions and merge unrelated settings without replacing the current source list', async () => {
   const url = 'https://subscriptions.example/list?token=hidden-value';

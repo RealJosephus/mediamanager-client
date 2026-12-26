@@ -687,7 +687,14 @@ export function adminOperations(request, root, options = {}) {
       field.kind !== 'status-card' && field.kind !== 'danger-action').map(field => field.id));
     if (page.startsWith('user:') && typeof record.Name === 'string') {
       sections.push(...accounts.controls(page.slice(5), record.Name, values, record.PrimaryImageTag));
-      [history, pages] = await Promise.all([accounts.historyControls(record.Name, sections), copy?.links(page.slice(5))]);
+      const [actions, related, approval] = await Promise.all([accounts.historyControls(record.Name, sections),
+        copy?.links(page.slice(5)), options.approvals?.section(page.slice(5), record, tr)]);
+      history = actions;
+      pages = related;
+      if (approval) {
+        values.signInCode = '';
+        sections.push(approval);
+      }
     }
     if (page === 'Branding' && branding && typeof record.SplashscreenEnabled === 'boolean') {
       const displayed = await branding.inspect(record);
@@ -936,7 +943,7 @@ export function adminOperations(request, root, options = {}) {
       if (typeof baseline?.page === 'string' && libraries.owns(baseline.page)) return libraries.act(action, values, resolveForm(baseline));
       if (typeof baseline?.page === 'string' && (baseline.page === 'users' || baseline.page.startsWith('user:'))) {
         const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);
-        return accounts.act(action, { ...values }, snapshot, consume);
+        return accounts.act(action, { ...values }, snapshot, consume, operation?.signal);
       }
       if (baseline?.page === 'Branding' && branding) return branding.act(action, values, resolveForm(baseline), () => resolveForm(baseline));
       if (baseline?.page === 'devices' || typeof baseline?.page === 'string' && baseline.page.startsWith('device:')) {
@@ -1002,7 +1009,7 @@ export function sidecarOperations(request, root, currentUser, selfPolicy = false
  * @param {string} token
  * @param {import('../plugin-sdk/src/index.ts').ScopedStorage} storage
  * @param {(credential: () => string) => AdminRequest} transport
- * @param {(request: AdminRequest) => ReturnType<typeof adminOperations>} operations
+ * @param {(request: AdminRequest, serverId: string) => ReturnType<typeof adminOperations>} operations
  * @param {string} [storedServerId]
  * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceSession & { accountKind: 'admin-api-key', playable: false }>}
  */
@@ -1044,7 +1051,7 @@ export async function connectAdminKey(name, address, token, storage, transport, 
     const response = await signed(path, options(init));
     open();
     return response;
-  });
+  }, serverId);
   function dispose() { lifetime.abort(); }
   return { serverId, serverName: name + ' (' + new URL(address).host + ')', address,
     accountKind: 'admin-api-key', playable: false, ...admin, dispose, async signOut() {
