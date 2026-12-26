@@ -30,6 +30,8 @@
   "refreshDevices": "重新整理裝置",
   "formError": "請檢查表單中的值。",
   "receive": "在此電視上接收",
+  "receiveHere": "在此裝置接收影片",
+  "receiverUnavailable": "無法將此裝置註冊為播放裝置。請檢查連線，並關閉正在接收影片的其他分頁。",
   "castInstructions": "使用同一帳號開啟影片，選擇“在其他裝置上播放”。",
   "connecting": "正在連線…",
   "registrationFailed": "無法註冊此電視。",

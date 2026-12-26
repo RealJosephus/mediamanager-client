@@ -106,6 +106,7 @@ export function ClientSettingsModal({
   onSignOut,
   onChangeScope,
   onOpenSyncPlay,
+  onReceive,
   onPreferSlot,
   onRenameSlot,
   onReauthenticate,
@@ -139,6 +140,7 @@ export function ClientSettingsModal({
   onSignOut(): void;
   onChangeScope(nextScope: string): void;
   onOpenSyncPlay(slotId: string): void;
+  onReceive?(slotId: string): void;
   onPreferSlot(slotId: string): void;
   onRenameSlot: RenameSlot;
   onReauthenticate(slot: ConnectionSlot): void;
@@ -338,6 +340,13 @@ export function ClientSettingsModal({
                           </SourceMenu>
                         </div>
                         <div className="source-actions mm-source-actions">
+                          {onReceive && slot.enabled && slot.playable && !slot.isApiKeyAdmin && !profile.isLocked(slot.slotId)
+                            && !unavailable.includes(slot.slotId) && slot.capabilities.includes('devicePlayback') &&
+                            <button type="button" className="secondary" disabled={busy}
+                              aria-label={hasMultipleSlots ? t('library:receiveHere') + ' · ' + home.sourceName(slot) : undefined}
+                              onClick={() => onReceive(slot.slotId)}>
+                              <Icon name="tv" size={16} />{t('library:receiveHere')}
+                            </button>}
                           {room && <button type="button" className="secondary" disabled={busy}
                             aria-label={watchRooms.length > 1 ? t('library:syncPlay') + ' · ' + room.label : undefined}
                             onClick={() => onOpenSyncPlay(slot.slotId)}>

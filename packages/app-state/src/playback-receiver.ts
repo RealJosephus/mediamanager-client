@@ -1,11 +1,18 @@
 import type { SourceDeviceCommand, SourcePlaybackOutput, SourcePlaybackQueue, SourceReceiverControls } from '@mediamanager/plugin-sdk';
 import { newLibraryId, type createLibraryHub } from './library.ts';
-import { openSharedSockets } from './realtime-sockets.ts';
+import { openSharedSockets, type LibraryRealtimeNotice } from './realtime-sockets.ts';
 
 type ReceiverSource = Pick<ReturnType<typeof createLibraryHub>, 'realtimeSlots' | 'setPlaybackReceiver' | 'decodeDeviceCommand'>;
 export type ReceiverState = 'connecting' | 'listening' | 'disconnected' | 'registration-failed' | 'command-failed';
 /** One immutable set per attached decoder. Only source indices can cross the socket. */
 export interface ReceiverTracks { audio: readonly number[]; subtitle: readonly number[] }
+/** A platform that already owns the slot's socket must route commands from
+ * that connection. Revocation retires the device until the user retries. */
+export type ReceiverTransport = (notify: (notice: LibraryRealtimeNotice) => void,
+  receive: (slotId: string, message: unknown) => void, revoked: () => void) => {
+    replace(slots: ReturnType<ReceiverSource['realtimeSlots']>): void;
+    close(): Promise<unknown>;
+  };
 
 type QueueCommand = Extract<SourceDeviceCommand, { type: 'play' | 'enqueue' | 'next' | 'previous' }>;
 interface ReceiverEntry {
@@ -59,7 +66,8 @@ function announce(source: ReceiverSource, slot: string, enabled: boolean, contro
 }
 
 export function openPlaybackReceiver(source: ReceiverSource, slot: string, state: (value: ReceiverState) => void,
-  deliver: (command: SourceDeviceCommand, active: () => boolean) => Promise<void>) {
+  deliver: (command: SourceDeviceCommand, active: () => boolean) => Promise<void>,
+  connect: ReceiverTransport = (notify, receive) => openSharedSockets(source, notify, receive)) {
   let active = false, closed = false, ready = false, announced = false;
   let generation = 0, publication = 0, queued = 0, playback = 0;
   let controls: SourceReceiverControls = { volume: false, mute: false };
@@ -86,7 +94,7 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
       sockets.replace([]);
     });
   }
-  const sockets = openSharedSockets(source, notice => {
+  const sockets = connect(notice => {
     if (!active || notice.slotId !== slot || closed) return;
     if (notice.type === 'disconnected') {
       reset();
@@ -127,6 +135,11 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
         if (current()) state('listening');
       } catch { if (current()) state('command-failed'); }
     }).catch(() => { if (connected()) state('command-failed'); }).finally(() => { queued--; });
+  }, () => {
+    if (!active || closed) return;
+    reset();
+    state('registration-failed');
+    sockets.replace([]);
   });
 
   function enable(value: boolean) {

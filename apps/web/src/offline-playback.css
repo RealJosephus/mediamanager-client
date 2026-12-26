@@ -1,18 +1,21 @@
-.app:has(.offline-playback) {
+.app:has(.offline-playback, .receiver-page) {
   --bar-bottom: max(var(--host-bottom, 0px), env(safe-area-inset-bottom, 0px));
   padding-block-end: calc(var(--bar-bottom) + var(--bottom-nav, 0px));
 }
-.server-library.offline-playback {
+.server-library:is(.offline-playback, .receiver-page) {
   display: flex; flex-direction: column; min-width: 0; max-width: none; margin: 0;
   height: var(--video-page-height);
 }
-.offline-playback > .stage:not([data-immersive]) {
+:is(.offline-playback, .receiver-page) > .stage:not([data-immersive]) {
   flex: 1; width: auto; margin-inline: calc(-1 * var(--gutter)); aspect-ratio: auto; max-height: none;
   --safe-bottom: 0px;
 }
-.server-library.offline-playback:has(> .stage[hidden]) {
+.server-library:is(.offline-playback, .receiver-page):has(> .stage[hidden]) {
   min-height: var(--video-page-height); height: auto; max-width: 40rem; margin-inline: auto; padding-block-end: var(--panel-padding);
 }
 .offline-playback > .mm-empty-state[role] { margin-block: auto; }
+.receiver-page > .receiver-status { align-items: center; padding-block: 1rem; text-wrap: balance; text-align: center; }
+.receiver-page:not(:has(> .stage)) > .receiver-status { margin-block: auto; }
+.receiver-page > .receiver-status p { color: var(--mm-ink); margin: 0; }
 .offline-playback .detail-start { justify-content: center; margin-block-start: var(--mm-space-sm); }
 .offline-playback .detail-start button { min-width: 0; max-width: 100%; }

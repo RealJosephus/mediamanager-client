@@ -135,6 +135,8 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'lockProfiles': return hub.lockProfiles(...command.args);
     case 'listSlots': return hub.listSlots();
     case 'realtimeSlots': return hub.realtimeSlots();
+    case 'setPlaybackReceiver': return hub.setPlaybackReceiver(...command.args);
+    case 'decodeDeviceCommand': return hub.decodeDeviceCommand(...command.args);
     case 'playbackDevices': return hub.playbackDevices(...command.args);
     case 'playOnDevice': return hub.playOnDevice(...command.args);
     case 'enqueueOnDevice': return hub.enqueueOnDevice(...command.args);

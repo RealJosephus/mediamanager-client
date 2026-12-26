@@ -20,12 +20,12 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
   test(`reuses the authenticated socket and refreshes the current view across ${mode} tabs`, { timeout: 50000 }, async t => {
     const userId = 'a'.repeat(32), movieId = 'b'.repeat(32), token = 'c'.repeat(32);
     let title = 'Initial movie', deviceId, signIns = 0, logouts = 0, peak = 0;
-    const upgrades = [], reads = [], heartbeats = [];
+    const upgrades = [], reads = [], heartbeats = [], registrations = [], details = [];
     let taskProgress = 12.5, activity = 'First device connected';
     const server = await createPlayerServer();
     const app = server.listeners('request')[0];
     server.off('request', app);
-    server.on('request', (request, response) => {
+    server.on('request', async (request, response) => {
       const { pathname, searchParams } = new URL(request.url, 'http://localhost');
       if (!pathname.startsWith('/media/')) return app(request, response);
       const json = (status, data) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
@@ -38,6 +38,16 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
         return json(200, { User: { Id: userId, Name: 'Viewer', Policy: { IsAdministrator: true } }, AccessToken: token, ServerId: 'realtime-fixture' });
       }
       if (!authorization.includes('Token="' + token + '"')) return json(401, {});
+      if (pathname === '/media/Sessions/Capabilities/Full' && request.method === 'POST') {
+        const parts = [];
+        for await (const part of request) parts.push(part);
+        registrations.push(JSON.parse(Buffer.concat(parts)));
+        return response.writeHead(204).end();
+      }
+      if (pathname.startsWith('/media/Users/' + userId + '/Items/')) {
+        details.push(pathname.split('/').at(-1));
+        return json(404, {});
+      }
       if (pathname === '/media/System/Configuration') return json(200, { ServerName: 'Household' });
       if (pathname === '/media/Storage/Status') return json(200, { instances: [], delivery: {
         revision: 'initial', mounts: [], streamProxy: { selected: 'disabled', profiles: [] },
@@ -168,6 +178,46 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     title = 'Final movie';
     [...sockets.clients][0].send(JSON.stringify({ MessageType: 'UserDataChanged' }));
     await second.getByText(title, { exact: true }).waitFor();
+    // The remaining reader owns the connection. Ask a separate tab to
+    // receive. A mixed pair must transfer ownership without exposing frames.
+    await second.evaluate(() => {
+      window.relay = new BroadcastChannel('mediamanager.library.realtime-events');
+      window.relayEvents = [];
+      window.relay.onmessage = event => window.relayEvents.push(event.data);
+    });
+    const receiver = await open(mode === 'locked' || mode === 'lan-fallback');
+    await receiver.bringToFront();
+    await librarySettings(receiver).click();
+    await receiver.getByRole('button', { name: 'Receive video on this device', exact: true }).click();
+    await receiver.getByText('Choose Play on another device from a video on the same account.').waitFor();
+    assert.deepEqual(registrations.map(row => row.SupportsMediaControl), [true]);
+    assert.deepEqual(registrations[0].PlayableMediaTypes, ['Video']);
+    const privateId = '8'.repeat(32);
+    const play = { MessageType: 'Play', ServerId: 'realtime-fixture', Data: {
+      PlayCommand: 'PlayNow', ControllingUserId: userId, ItemIds: [privateId],
+    } };
+    const socket = [...sockets.clients][0];
+    assert.equal(sockets.clients.size, 1);
+    await second.evaluate(message => {
+      for (const id of new Set(window.relayEvents.flatMap(row => [row.slotId, ...(row.receivers ?? [])]).filter(Boolean))) {
+        window.relay.postMessage({ type: 'receiver', slotId: id, signal: { event: 'command', message } });
+      }
+    }, { ...play, Data: { ...play.Data, ItemIds: ['2'.repeat(32)] } });
+    socket.send(JSON.stringify({ ...play, Data: { ...play.Data, ControllingUserId: '5'.repeat(32) } }));
+    socket.send(JSON.stringify({ ...play, ServerId: 'other-server' }));
+    socket.send(JSON.stringify(play));
+    await receiver.getByText('Could not play the requested video.').waitFor();
+    assert.deepEqual(details, [privateId]);
+    assert.equal(await second.evaluate(id => JSON.stringify(window.relayEvents).includes(id), privateId), false);
+    socket.terminate();
+    await until(() => registrations.filter(row => row.SupportsMediaControl).length === 2, 'The receiver did not recover its session');
+    await receiver.getByText('Choose Play on another device from a video on the same account.').waitFor();
+    await receiver.getByRole('button', { name: 'Stop receiving', exact: true }).click();
+    await until(() => !registrations.at(-1)?.SupportsMediaControl, 'The receiver was left registered');
+    assert.deepEqual(registrations.at(-1).PlayableMediaTypes, []);
+    await receiver.close();
+    await second.bringToFront();
+    await until(() => sockets.clients.size === 1, 'Closing a receiver must leave the other reader connected');
     await librarySettings(second).click();
     await signOut(second);
     await until(() => logouts === 1 && sockets.clients.size === 0, 'Signing out must close the socket');

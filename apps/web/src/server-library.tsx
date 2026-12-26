@@ -22,6 +22,8 @@ import { Confirmation, Modal } from './modal';
 import { SourceOrder } from './source-order';
 import { SourceSummary } from './source-summary';
 import { DevicePlayback } from './device-playback';
+import { preparePlaybackAudio } from './browser-levels';
+import { LibraryReceiver } from './library-receiver';
 import { formatEpisodeTag, mediaHeading, refreshEditedVideo, resumeAt, videoActions } from '@mediamanager/app-state/video';
 import { LibraryHomeScreen } from './library-home';
 import { DiscoveryCard, DiscoveryDetails, DiscoveryHome, DiscoveryOrder } from './library-discovery';
@@ -208,6 +210,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const [playlistPlayback, setPlaylistPlayback] = useState<{ movie: LibraryMovie; order: VideoPlaylist }>();
   const [credits, setCredits] = useState<{ slotId: string; id: string; visit: WorkVisit }>();
   const [playing, setPlaying] = useState(false);
+  const [receiverId, setReceiverId] = useState<string>();
   const [preselection, chooseTrack] = useState<{ key: string; selected: Preselection }>();
   const [trail, setTrail] = useState<{ movie?: LibraryMovie; series?: LibrarySeries; seasonId?: string;
     episodes?: readonly LibraryEpisode[]; merged?: MergedCatalogEntry; episodeLink?: boolean }[]>([]);
@@ -279,6 +282,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const { slot: groupSlot, available: groupSlots, state: syncState } = sync;
   const groupSlotId = sync.visible ? groupSlot?.slotId : undefined;
   const group = syncState?.group, groupPlaying = !!syncState?.playback;
+  const receiverSlot = accessible.find(slot => slot.slotId === receiverId && slot.capabilities.includes('devicePlayback'));
+  useLayoutEffect(() => {
+    if (!foreground || !receiverSlot || group) setReceiverId(undefined);
+  }, [foreground, receiverSlot, group]);
   const groupLabel = group ? t('library:groupStatus', { name: group.name, count: group.participants.length })
     : sync.canRejoin ? t('library:groupRejoin') : syncState?.rejoinId ? t('library:groupDisconnected') : undefined;
   const roomStatus = !sync.visible && groupLabel && <button className="room-status" aria-label={groupLabel} disabled={syncState?.pending}
@@ -471,7 +478,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
 
   useEffect(() => {
     const worker = source.current;
-    if (!worker || !foreground || !visible || busy || movie || book || photosOpen || liveOpen || musicOpen || groupSlotId || downloadSlotId || metadataOnlyItem || !invalidated.size) return;
+    if (!worker || !foreground || !visible || busy || movie || book || photosOpen || liveOpen || musicOpen || groupSlotId || receiverId || downloadSlotId || metadataOnlyItem || !invalidated.size) return;
     if (section === 'home' && !showId) {
       const timer = setTimeout(() => {
         const changes = [...invalidated].filter(([id]) => mergedMode || id === activeSlotId);
@@ -531,7 +538,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       });
     }, 350);
     return () => { active = false; clearTimeout(timer); };
-  }, [foreground, visible, busy, movie, book, photosOpen, liveOpen, musicOpen, groupSlotId, downloadSlotId, metadataOnlyItem, invalidated, mergedView, scopedSlotId, showId, section, seasonId,
+  }, [foreground, visible, busy, movie, book, photosOpen, liveOpen, musicOpen, groupSlotId, receiverId, downloadSlotId, metadataOnlyItem, invalidated, mergedView, scopedSlotId, showId, section, seasonId,
     search, seriesSearch, bookSearch, visiblePages, loadedSources, mergedMode, activeSlotId, discoverySlotId]);
 
 
@@ -1263,7 +1270,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const expanded = foreground && musicOpen && !adminSlot && musicSlots.length > 0 && !musicPriority.occupied;
   const panel = foreground && secondary();
   // Browsing downloads uses the same shell from a detail, a card or the home bar.
-  const subpage = connected && !detailVisible && !adminSlot && !book && !localResult
+  const subpage = connected && !detailVisible && !adminSlot && !book && !localResult && !receiverSlot
     ? expanded ? 'music' : !panel ? undefined : downloadSlot ? 'downloads' : liveOpen ? 'live' : folders.slot ? 'folders' : 'photos'
     : undefined;
   const covered = !foreground || !subpage && (expanded || !!panel);
@@ -1276,7 +1283,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         <div hidden={!panel || expanded} inert={expanded} className={subpage ? 'home-body' : undefined}
           style={panel && !expanded && !subpage ? { display: 'contents' } : undefined}>{panel}</div>
         {syncApi && origin && groupSlot && sync.room && <Suspense fallback={sync.visible ? <p role="status">{t('library:loading')}</p> : null}>
-          <LibrarySyncPlay key={groupSlot.slotId} slot={groupSlot} source={origin} playback={playback} occupied={!foreground || playing || liveOpen || !!downloadSlotId}
+          <LibrarySyncPlay key={groupSlot.slotId} slot={groupSlot} source={origin} playback={playback} occupied={!foreground || playing || liveOpen || !!downloadSlotId || !!receiverSlot}
             seed={movie?.slotId === groupSlot.slotId && !movie.missing ? movie : undefined} close={sync.hide}
             visible={foreground && sync.visible} api={syncApi} room={sync.room} />
         </Suspense>}
@@ -1301,6 +1308,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     </>;
   }
   function secondary() {
+    if (receiverSlot && origin) return <VideoPreferences.Provider value={videoPrefs}>
+      <LibraryReceiver key={receiverSlot.slotId} source={origin} slotId={receiverSlot.slotId} playback={playback}
+        name={home.sourceName(receiverSlot)} close={() => setReceiverId(undefined)} />
+    </VideoPreferences.Provider>;
     const editor = adminSlot && source.current && (<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
       <LibraryAdmin revision={adminRevisions.get(adminSlot.slotId)} key={adminKey} slot={adminSlot} entry={adminEntry}
         source={source.current} locale={locale} close={removed => {
@@ -1859,6 +1870,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         onSignOut={() => setRemoval('all')}
         onChangeScope={changeScope}
         onOpenSyncPlay={slotId => { setSourcesOpen(false); sync.open(slotId); }}
+        onReceive={group || sync.visible || playing || liveOpen || downloadSlotId || localResult ? undefined : slotId => {
+          preparePlaybackAudio();
+          setSourcesOpen(false);
+          setMusicOpen(false);
+          setReceiverId(slotId);
+        }}
         onPreferSlot={prefer}
         onRenameSlot={(id, alias, done) => void run(async active => {
           await active.call('setServerAlias', id, alias);

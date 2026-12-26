@@ -3,11 +3,12 @@ import type { HomeClient } from '@mediamanager/app-state/home';
 import type { PlaybackPluginInfo, PlaybackPluginPreference } from '@mediamanager/app-state/playback-plugins';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { SyncPlayRoom } from '@mediamanager/app-state/sync-play';
+import { openPlaybackReceiver } from '@mediamanager/app-state/playback-receiver';
 import { detectServer } from '@mediamanager/app-state/server-probe';
 import type { ProviderRequest } from './provider-channel';
 import { providerWorkers } from './provider-window';
 import { attachLibraryHost, type LibraryHost } from './library-host-port';
-import { openLibraryRealtime } from './library-realtime';
+import { openLibraryRealtime, receiverTransport } from './library-realtime';
 import type { LibraryRealtimeNotice } from './library-realtime-sockets';
 import type { createDanmakuRuntime } from './danmaku-runtime';
 import type { ShaderBackend, ShaderPlan, ShaderProvider, ShaderTier } from '@mediamanager/host-core/video-shaders';
@@ -22,7 +23,7 @@ import type {
 } from '@mediamanager/app-state/library';
 
 type Hub = ReturnType<typeof createLibraryHub>;
-type Commands = Omit<Hub, 'readOffline' | 'withPlaybackTurn' | 'openDownload' | 'downloadSource' | 'setPlaybackReceiver' | 'decodeDeviceCommand'> & {
+type Commands = Omit<Hub, 'readOffline' | 'withPlaybackTurn' | 'openDownload' | 'downloadSource'> & {
   listPlaybackPlugins(): Promise<PlaybackPluginInfo[]>;
   setPlaybackPlugin(id: string, preference: PlaybackPluginPreference): Promise<PlaybackPluginInfo[]>;
   downloadsAvailable(): boolean;
@@ -114,6 +115,7 @@ export function openLibrarySource(host?: LibraryHost) {
   let onRealtime: ((notice: LibraryRealtimeNotice) => void) | undefined;
   let realtimeRevision = 0, closed = false, closing = false;
   const rooms = new Set<SyncPlayRoom>();
+  const receivers = new Set<() => Promise<void>>();
   const livePages = new Set<{ slotId: string; topic: string; update(): void }>();
   const retiring = new Set<Promise<void>>();
   const changes = typeof BroadcastChannel === 'function' ? new BroadcastChannel('mediamanager.library.slots') : undefined;
@@ -128,6 +130,11 @@ export function openLibrarySource(host?: LibraryHost) {
     if (notice.type === 'connected') retryWatchQueue();
     onRealtime?.(notice);
   }, !!host);
+  const deviceSource: Parameters<typeof openPlaybackReceiver>[0] = {
+    realtimeSlots: realtime.connections,
+    setPlaybackReceiver: (...args) => call('setPlaybackReceiver', ...args),
+    decodeDeviceCommand: (...args) => call('decodeDeviceCommand', ...args),
+  };
   const worker = openPluginWorker(host, () => {
     closed = true;
     for (const room of rooms) void room.disconnect();
@@ -229,6 +236,16 @@ export function openLibrarySource(host?: LibraryHost) {
     searchGroups: () => call('searchGroups'),
     saveSearchGroup: (group: Parameters<Hub['saveSearchGroup']>[0]) => call('saveSearchGroup', group),
     removeSearchGroup: (id: string) => call('removeSearchGroup', id),
+    openReceiver(slotId: string, state: Parameters<typeof openPlaybackReceiver>[2],
+      deliver: Parameters<typeof openPlaybackReceiver>[3]) {
+      const receiver = openPlaybackReceiver(deviceSource, slotId, state, deliver, receiverTransport(realtime));
+      let closingReceiver: Promise<void> | undefined;
+      function close() {
+        return closingReceiver ??= receiver.close().finally(() => { receivers.delete(close); });
+      }
+      receivers.add(close);
+      return { ...receiver, close };
+    },
     openGroup(slotId: string) {
       const room = new SyncPlayRoom(slotId, {
         listSyncGroups: id => call('listSyncGroups', id), getSyncGroup: (id, group) => call('getSyncGroup', id, group),
@@ -265,7 +282,7 @@ export function openLibrarySource(host?: LibraryHost) {
     close() {
       if (closing || closed) return;
       closing = true;
-      void Promise.allSettled([...retiring, ...Array.from(rooms, room => room.close())]).then(() => {
+      void Promise.allSettled([...retiring, ...Array.from(rooms, room => room.close()), ...Array.from(receivers, stop => stop())]).then(() => {
         realtime.close();
         return call('release');
       }).catch(() => {}).finally(worker.close);

@@ -2,7 +2,10 @@ import { message as localText } from '@mediamanager/i18n';
 import { mapSourceTracks } from '@mediamanager/host-core/decoder-tracks';
 import { PlayerPanels } from './player-panels';
 import { rewindSubtitles, useRewindTrack, type RewindSubtitles } from '@mediamanager/app-state/rewind-subtitles';
-import type { PlaybackLevels } from '@mediamanager/app-state/playback-levels';
+import { applySoundCommand, type PlaybackLevels } from '@mediamanager/app-state/playback-levels';
+import { canSeekMedia, canTogglePlayback } from '@mediamanager/app-state/player-controls';
+import { skipSteps } from '@mediamanager/host-core/player-osd';
+import type { ReceivedVideo } from './library-receiver';
 import { hostSafeArea, useWindowAppearance } from './window-appearance';
 import { EpisodeScreen, useVideoDirection, useVideoFullscreen } from './video-fullscreen';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
@@ -406,7 +409,7 @@ async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, track
 }
 
 export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled, onStopped, playback = browserPlayback, group,
-  groupControls, selection, versionRecovery, onNext, nextLabel, renderEpisodes, receiverServer, seriesLogo, onSyncPlay }: {
+  groupControls, selection, versionRecovery, onNext, nextLabel, renderEpisodes, receiverServer, receiverVideo, seriesLogo, onSyncPlay }: {
   movie: LibraryMovie | (Omit<LibraryMovie, 'type'> & { type: 'recording'; inProgress: boolean }) | { type: 'channel'; id: string; title: string; slotId: string };
   source: ReturnType<typeof openLibrarySource>;
   release: RefObject<((continueEpisode?: boolean) => Promise<boolean>) | null>;
@@ -418,6 +421,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   renderEpisodes?(close: (resumeCurrent: boolean) => void): ReactNode;
   onSyncPlay?(): void;
   receiverServer?: string;
+  receiverVideo?: ReceivedVideo;
   seriesLogo?: string;
   selection?: import('@mediamanager/app-state/video').Preselection;
   playback?: LibraryPlaybackBackend;
@@ -452,6 +456,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     attempt.current = null;
     if (!active) return Promise.resolve(false);
     const snapshot = active.player?.state() ?? active.resume?.clock;
+    const output = receiverVideo && { ...(active.player?.levels?.saved() ?? active.resume?.levels), queue: receiverVideo.queue };
     // Both the media element and the decoder release their clocks during teardown.
     const tracks = active.stream && active.player ? trackSelection(active.player, active.stream, active.rewind) : active.resume?.tracks;
     active.controller.abort();
@@ -461,7 +466,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     const stream = active.stream;
     const report = (clock = snapshot) => shouldReport && stream
       ? source.call('update', stream.id, 'stop', finalPosition ?? clock?.time ?? position, clock?.paused ?? true, tracks,
-        completed || finalPosition === undefined && clock?.ended === true, live ? undefined : clock?.duration)
+        completed || finalPosition === undefined && clock?.ended === true, live ? undefined : clock?.duration, output)
       : Promise.resolve();
     if (active.retiring && active.resume) {
       // Stop can land while the immersive process is relinquishing its decoder.
@@ -639,7 +644,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         if (signal.aborted) {
           if (active.stoppedSessionId !== prepared.id) {
             active.stoppedSessionId = prepared.id;
-            await source.call('update', prepared.id, 'stop', startPosition, true).catch(() => {});
+            await source.call('update', prepared.id, 'stop', startPosition, true, undefined, false, undefined,
+              receiverVideo && { queue: receiverVideo.queue }).catch(() => {});
           }
           return;
         }
@@ -749,8 +755,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       setState(previous);
       active.lastClock = previous;
       let output = player.levels?.saved();
+      const reportOutput = () => receiverVideo ? { ...output, queue: receiverVideo.queue } : output;
       const started = source.call('update', stream.id, active.reported ? 'progress' : 'start', previous.time, previous.paused,
-        trackSelection(player, stream), false, live ? undefined : previous.duration, output);
+        trackSelection(player, stream), false, live ? undefined : previous.duration, reportOutput());
       active.reported = true;
       let lastCheck = performance.now(), sending = false, changed = false;
       function progress(immediate: boolean) {
@@ -758,12 +765,12 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         if (sending) { changed ||= immediate; return; }
         const next = player.levels?.saved();
         const outputChanged = output?.muted !== next?.muted || output?.volume !== next?.volume;
-        if (!immediate && (!outputChanged ? (!live && previous.paused) || performance.now() - lastCheck < 10000
+        if (!immediate && (!outputChanged ? (!live && previous.paused) || performance.now() - lastCheck < (receiverVideo ? 3000 : 10000)
           : performance.now() - lastCheck < 500)) return;
         output = next;
         sending = true; changed = false; lastCheck = performance.now();
         void source.call('update', stream.id, 'progress', previous.time, previous.paused, trackSelection(player, stream),
-          false, live ? undefined : previous.duration, output)
+          false, live ? undefined : previous.duration, reportOutput())
           .catch(() => { if (!signal.aborted) setError('library:reportError'); })
           .finally(() => { sending = false; if (changed) progress(true); });
       }
@@ -939,6 +946,59 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         { quality: active.quality }, current);
     },
   } : playingAudio);
+  useLayoutEffect(() => {
+    if (!receiverVideo || !active || !player || !stream || phase !== 'playing' || group || live) return;
+    const sounds = serverAudio ? new Map(serverAudio.tracks.map(track => [track.index, track.id] as const))
+      : audio ? audioIds(audio, stream) : new Map<number, number>();
+    const captions = captionMenu(player, stream);
+    const { back, forward } = skipSteps(movie.playbackSettings);
+    const current = () => attempt.current === active && !active.controller.signal.aborted;
+    const report = () => { if (current()) active.sample?.(); };
+    const detach = receiverVideo.attach({
+      report,
+      async apply(command) {
+        if (!current()) return;
+        const clock = player.state();
+        if (command.type === 'pause' || command.type === 'resume' || command.type === 'toggle') {
+          const paused = command.type === 'toggle' ? !clock.paused : command.type === 'pause';
+          if (paused !== clock.paused) {
+            if (!canTogglePlayback(clock)) throw Error('unavailable');
+            if (paused) await player.pause();
+            else await player.play();
+          }
+        } else if (command.type === 'seek' || command.type === 'rewind' || command.type === 'fast-forward') {
+          if (!canSeekMedia(clock)) throw Error('unavailable');
+          const time = command.type === 'seek' ? command.position
+            : command.type === 'rewind' ? Math.max(0, clock.time - back) : Math.min(clock.duration, clock.time + forward);
+          if (!Number.isFinite(time) || time < 0 || time > clock.duration) throw Error('position');
+          const done = active.recovery.beginSeek();
+          try {
+            await player.seek(time);
+            if (current() && command.type === 'rewind' && time < clock.time) void active.rewind?.skip(clock.time - time);
+          } finally { done(); }
+        } else if (command.type === 'audio-track') {
+          const id = sounds.get(command.index);
+          if (id === undefined || !audio) throw Error('unavailable');
+          if (audio.selected() !== id) await audio.select(id);
+          if (current() && audio.selected() !== id) throw Error('unavailable');
+        } else if (command.type === 'subtitle-track') {
+          const id = command.index === -1 ? -1 : captions?.byIndex.get(command.index);
+          if (id === undefined || !captions) throw Error('unavailable');
+          active.rewind?.cancel();
+          await captions.menu.select(id);
+          if (current() && captions.menu.selected() !== id) throw Error('unavailable');
+        } else {
+          if (!player.levels) throw Error('unavailable');
+          await applySoundCommand(player.levels, command);
+        }
+        if (current()) { setState(player.state()); report(); }
+      },
+    });
+    if (current()) receiverVideo.receiver.output(player.levels?.saved(), {
+      audio: [...sounds.keys()], subtitle: [...(captions?.byIndex.keys() ?? [])],
+    });
+    return detach;
+  }, [receiverVideo, active, player, stream, phase, group, live]);
   const sourceLabels = useMemo(() => stream && audioTrackLabels(stream.audioTracks,
     matchingVersion ? editionFor(movie) : undefined), [stream, movie, matchingVersion, t]);
   const audioLabels = new Map<number, TrackLabel>();

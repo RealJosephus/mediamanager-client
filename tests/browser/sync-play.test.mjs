@@ -236,7 +236,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
           if (route === '/SyncPlay/SetRepeatMode') { repeat = body.Mode; queue('RepeatMode'); return empty(); }
           if (route === '/SyncPlay/SetShuffleMode') { shuffle = body.Mode; queue('ShuffleMode'); return empty(); }
           if (route === '/SyncPlay/Leave') { update('GroupLeft', groupId); return empty(); }
-          if (route.startsWith('/SyncPlay/') || route.startsWith('/Sessions/Playing')) return empty();
+          if (route.startsWith('/SyncPlay/') || route.startsWith('/Sessions/Playing') || route === '/Sessions/Capabilities/Full') return empty();
           return json({}, 404);
         });
       },
@@ -557,6 +557,61 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   await reader.close();
   await until(() => sockets.clients.size === 0);
 
+  await t.test('a web receiver decodes the selected occurrence and reports queue edits, seeks, automatic advance and stop', async () => {
+    const surface = await open();
+    try {
+      await surface.setViewportSize({ width: 375, height: 640 });
+      await librarySettings(surface).click();
+      await surface.getByRole('button', { name: 'Receive video on this device', exact: true }).click();
+      await surface.getByText('Choose Play on another device from a video on the same account.').waitFor();
+      const offset = requests.length;
+      const reports = event => requests.slice(offset).filter(row => row.route === '/Sessions/Playing' + event).map(row => row.body);
+      const started = () => reports(''), ended = () => reports('/Stopped');
+      const last = () => reports('/Progress').at(-1);
+      const play = (PlayCommand, extra = {}) => publish('Play', { PlayCommand, ControllingUserId: user, ItemIds: [item], ...extra });
+      const send = (Command, extra = {}) => publish('Playstate', { Command, ControllingUserId: user, ...extra });
+      play('PlayNow', { ItemIds: [item, item], StartIndex: 1, StartPositionTicks: 30000000 });
+      await until(() => started().length === 1);
+      await surface.waitForFunction(() => {
+        const video = document.querySelector('.receiver-page .surface video');
+        return video?.readyState >= 2 && video.videoWidth === 128 && video.currentTime > 3.2;
+      });
+      send('Pause');
+      await until(() => last()?.IsPaused === true);
+      const first = started()[0];
+      assert.equal(first.PlaylistItemId, first.NowPlayingQueue[1].PlaylistItemId);
+      assert.equal(first.NowPlayingQueue.length, 2);
+      play('PlayNext');
+      play('PlayLast');
+      await until(() => last()?.NowPlayingQueue?.length === 4);
+      const queue = last().NowPlayingQueue;
+      assert.deepEqual(queue.slice(0, 2), first.NowPlayingQueue);
+      assert.equal(new Set(queue.map(row => row.PlaylistItemId)).size, 4);
+      assert.ok(queue.every(row => row.Id === item));
+      send('Seek', { SeekPositionTicks: 140000000 });
+      await until(() => last()?.IsPaused && Math.abs(last().PositionTicks / 1e7 - 14) < 0.4);
+      send('NextTrack');
+      await until(() => started().length === 2);
+      assert.equal(ended()[0].PlaylistItemId, first.PlaylistItemId);
+      assert.equal(started()[1].PlaylistItemId, queue[2].PlaylistItemId);
+      send('PreviousTrack');
+      await until(() => started().length === 3);
+      assert.equal(started()[2].PlaylistItemId, first.PlaylistItemId);
+      send('Seek', { SeekPositionTicks: 390000000 });
+      await until(() => started().length === 4);
+      assert.equal(started()[3].PlaylistItemId, queue[2].PlaylistItemId);
+      send('Stop');
+      await until(() => ended().length === 4);
+      assert.equal(new Set(started().map(row => row.PlaySessionId)).size, 4);
+      assert.deepEqual(ended().map(row => row.PlaySessionId), started().map(row => row.PlaySessionId));
+      assert.ok(ended().every(row => JSON.stringify(row.NowPlayingQueue) === JSON.stringify(queue)));
+      await surface.locator('.receiver-page .stage').waitFor({ state: 'detached' });
+      await surface.getByRole('button', { name: 'Stop receiving', exact: true }).click();
+      await until(() => requests.slice(offset).some(row => row.route === '/Sessions/Capabilities/Full' && !row.body.SupportsMediaControl));
+    } finally { await surface.close(); }
+    await until(() => sockets.clients.size === 0);
+  });
+
   await t.test('LAN group ownership rejects contenders and follows the lifetime of the owning tab', async () => {
     const contenders = await Promise.all([context.newPage(), context.newPage(), context.newPage()]);
     try {
@@ -599,7 +654,8 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       Object.defineProperty(window, 'SharedWorker', { value: undefined });
       Object.defineProperty(navigator, 'locks', { value: undefined });
       const { openLibraryRealtime } = await import('/src/library-realtime.ts');
-      const slot = { slotId: 'native', url, messageTypeField: 'MessageType', invalidationTypes: {}, syncMessageTypes: ['GroupUpdate'] };
+      const slot = { slotId: 'native', url, messageTypeField: 'MessageType', invalidationTypes: {},
+        syncMessageTypes: ['GroupUpdate'], deviceMessageTypes: ['Play'] };
       async function mount(name) {
         const ready = Promise.withResolvers();
         const timer = setTimeout(() => ready.reject(Error(name + ' mount timed out while ' + document.visibilityState)), 5000);
@@ -614,7 +670,16 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       const release = await first.claim(slot.slotId);
       const denied = await second.claim(slot.slotId).then(() => false, reason => reason.message === 'group-in-use');
       if (!denied) throw Error('Two library mounts claimed the same account');
-      release(); first.close();
+      const deviceDenied = await second.claim(slot.slotId, () => {}).then(() => false, reason => reason.message === 'group-in-use');
+      if (!deviceDenied) throw Error('A receiver took over an active group');
+      release();
+      const events = [];
+      const end = await first.claim(slot.slotId, signal => events.push(signal.event));
+      const groupDenied = await second.claim(slot.slotId).then(() => false, reason => reason.message === 'group-in-use');
+      if (!groupDenied) throw Error('A group took over an active receiver');
+      first.replace([{ ...slot, deviceMessageTypes: [] }]);
+      if (events.join(',') !== 'connected,revoked') throw Error('Receiver survived a permission change');
+      end(); first.close();
       const secondRelease = await second.claim(slot.slotId);
       secondRelease(); second.close();
       const third = await mount('remounted');
