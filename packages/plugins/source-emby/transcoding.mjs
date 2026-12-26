@@ -93,8 +93,17 @@ const modes = ['off', 'auto', 'manual'];
 export async function readTranscoding(request, json, serverId, tr) {
   /** @param {string} path */
   const get = async path => json(await request(path, { cache: 'no-store' }));
-  // The encoder inventory is not final until the server has initialized it.
-  await get('Encoding/ToneMapOptions');
+  // Web polls this endpoint during hardware discovery. Bound the wait so a
+  // permanently unavailable encoder cannot hold the administrator's queue.
+  const initialization = AbortSignal.timeout(20_000);
+  for (let attempt = 0; ; attempt++) {
+    try { await json(await request('Encoding/ToneMapOptions', { cache: 'no-store', signal: initialization })); break; }
+    catch (error) {
+      if (initialization.aborted || attempt >= 19 || !(error instanceof Error && 'status' in error && error.status === 503)) throw error;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      if (initialization.aborted) throw error;
+    }
+  }
   const [info, response, devices, defaults] = await Promise.all([get('System/Info'), request(configPath, { cache: 'no-store' }),
     get('Encoding/CodecInformation/Video'), get('Encoding/CodecConfiguration/Defaults')]);
   const config = await json(response);
@@ -112,7 +121,7 @@ export async function readTranscoding(request, json, serverId, tr) {
       const security = await get('Plugins/SecurityInfo');
       writable = record(security) && security.IsMBSupporter === true;
     } catch (error) {
-      if (!(error instanceof Error && 'status' in error && (error.status === 404 || error.status === 405))) throw error;
+      if (!(error instanceof Error && 'status' in error && [404, 405, 500, 501, 503].some(code => code === error.status))) throw error;
     }
   }
   /** @type {Field[]} */

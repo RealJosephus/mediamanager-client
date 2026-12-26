@@ -26,7 +26,11 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
           writes.push([slot, path]);
           if (path.startsWith('Environment/')) directoryRequests.push([slot, path, JSON.parse(init.body)]);
         }
-        return fetch(url, init);
+        const response = await fetch(url, init);
+        if (!response.ok && /\/(?:Encoding\/(?:ToneMapOptions|CodecInformation\/Video|CodecConfiguration\/Defaults)|Plugins\/SecurityInfo)$/.test(url.pathname)) {
+          t.diagnostic('Emby encoder discovery ' + url.pathname + ' returned ' + response.status);
+        }
+        return response;
       } };
   }
   async function connect(slot, name, pw) {

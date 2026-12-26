@@ -8,7 +8,7 @@ function fixture() {
     ({ Id, Name, Direction, MediaTypeName, IsHardwareCodec: true });
   const control = {
     administrator: true, subscribed: true, premium: true, version: '4.10.1.0',
-    lost: false, ignore: false, revision: 1, writes: 0,
+    lost: false, ignore: false, revision: 1, writes: 0, initializing: 0, checks: 0, licenseStatus: 200,
     devices: [
       hardware('private.one', 'One', 'Decoder'), hardware('private.two', 'Two', 'Decoder'),
       hardware('private.encoder', 'One', 'Encoder'), hardware('private.hevc', 'Three', 'Decoder', 'HEVC'),
@@ -29,10 +29,14 @@ function fixture() {
     switch (path) {
       case 'Users/user': return Response.json({ Id: 'user', ServerId: 'server', Policy: { IsAdministrator: control.administrator } });
       case 'System/Info': return Response.json({ Id: 'server', Version: control.version, HardwareAccelerationRequiresPremiere: control.premium });
-      case 'Encoding/ToneMapOptions': return Response.json({});
+      case 'Encoding/ToneMapOptions':
+        if (++control.checks <= control.initializing) throw Object.assign(Error('pending'), { status: 503 });
+        return Response.json({});
       case 'Encoding/CodecInformation/Video': return Response.json(control.devices);
       case 'Encoding/CodecConfiguration/Defaults': return Response.json(control.defaults);
-      case 'Plugins/SecurityInfo': return Response.json({ IsMBSupporter: control.subscribed });
+      case 'Plugins/SecurityInfo':
+        if (control.licenseStatus !== 200) throw Object.assign(Error('license'), { status: control.licenseStatus });
+        return Response.json({ IsMBSupporter: control.subscribed });
       case 'System/Configuration/encoding': {
         const ETag = '"' + control.revision + '"';
         if (init?.method !== 'POST') return Response.json(control.config, { headers: { ETag } });
@@ -48,6 +52,20 @@ function fixture() {
   }, 'user', 'server', 'zh-CN', 'https://server.example/emby/');
   return { page, control };
 }
+
+test('Emby waits for encoder initialization without granting access on a failed license check', async () => {
+  const { control, page } = fixture();
+  control.initializing = 1;
+  control.licenseStatus = 503;
+  const view = await page.loadAdminState('encoding-video');
+  assert.equal(control.checks, 2);
+  assert.equal(view.values.mode, 'auto');
+  assert.deepEqual(view.editableFields, ['maxWidth', 'extractFonts']);
+  await assert.rejects(page.saveAdminState({ mode: 'off' }, view.baselineSnapshot), /forbidden/);
+  control.licenseStatus = 401;
+  await assert.rejects(page.loadAdminState('encoding-video'), /license/);
+  assert.equal(control.writes, 0);
+});
 
 test('Emby advanced encoder settings keep ordered groups, private identifiers and native priorities inside the source', async () => {
   const { page, control } = fixture();
