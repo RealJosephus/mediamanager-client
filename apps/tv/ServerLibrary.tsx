@@ -5,10 +5,10 @@ import { backStack } from '@mediamanager/app-state/back-stack';
 import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { openTvGroup } from './group-connection';
 import { useLibraryEvents } from './library-realtime';
-import { openPlaybackReceiver, receiverHasNext, updateReceiverQueue, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
+import { changeReceiverQueue, isReceiverQueueCommand, openPlaybackReceiver, receiverHasNext, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
 import { TVReceiverMessage } from './TVReceiverMessage';
 import type { DeviceTransport, MergedBrowseCursor, MergedBrowseResult } from '@mediamanager/app-state/library';
-import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
+import type { SourceReceiverCommand } from '@mediamanager/plugin-sdk';
 import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@mediamanager/app-state/playlists';
 import { useAdminTarget } from '@mediamanager/app-state/admin';
 import { TVPlaylists } from './TVPlaylists';
@@ -777,7 +777,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     return session;
   }
 
-  const receive = useRef<(command: SourceDeviceCommand, active: () => boolean) => Promise<void>>(async () => {});
+  const receive = useRef<(command: SourceReceiverCommand, active: () => boolean) => Promise<void>>(async () => {});
   receive.current = async (command, active) => {
     if (!hub || !receiver || !active() || group) throw Error('Playback unavailable');
     const recovering = playerRef.current;
@@ -789,14 +789,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     }
     if (operation.current) throw Error('Playback unavailable');
     const previous = playerRef.current;
-    if (command.type === 'repeat' || command.type === 'shuffle' || command.type === 'enqueue' && previous) {
-      if (!previous || previous.stopped || previous.movie.slotId !== receiver.slotId || !previous.queue.receiver) return;
-      previous.queue.receiver = updateReceiverQueue(command, previous.queue.receiver, createLibraryDeviceId);
-      refreshReceiverQueue(value => value + 1);
-      if (previous.started && previous.seen) await report(hub, previous, 'progress', previous.seen);
-      return;
-    }
-    if (command.type !== 'play' && command.type !== 'enqueue' && command.type !== 'previous' && command.type !== 'next') {
+    if (!isReceiverQueueCommand(command)) {
       if (!previous || previous.stopped || previous.movie.slotId !== receiver.slotId) return;
       if (command.type === 'stop') { stopPlayback(); await previous.running; }
       else if (previous.transport) {
@@ -811,9 +804,20 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       else if ((previous.deferred?.length ?? 0) < 16) (previous.deferred ??= []).push(command);
       return;
     }
-    if (previous && (previous.stopped || previous.movie.slotId !== receiver.slotId)) return;
-    const queue = updateReceiverQueue(command, previous?.queue.receiver, createLibraryDeviceId);
-    if (!queue) return;
+    if (previous && (previous.stopped || previous.movie.slotId !== receiver.slotId || !previous.queue.receiver)) return;
+    const change = changeReceiverQueue(command, previous?.queue.receiver, createLibraryDeviceId);
+    if (!change) return;
+    if (change.action === 'stop') {
+      if (previous) { stopPlayback(); await previous.running; }
+      return;
+    }
+    const { queue } = change;
+    if (previous && change.action === 'update') {
+      previous.queue.receiver = queue;
+      refreshReceiverQueue(value => value + 1);
+      if (previous.started && previous.seen) await report(hub, previous, 'progress', previous.seen);
+      return;
+    }
     const entry = queue.entries[queue.index]!;
     const position = command.type === 'play' ? command.position : 0;
     const detail = await hub.details(entry.itemId, entry.versionId, receiver.slotId);

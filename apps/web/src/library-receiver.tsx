@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { newLibraryId } from '@mediamanager/app-state/library';
-import { receiverHasNext, updateReceiverQueue, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
+import { changeReceiverQueue, isReceiverQueueCommand, receiverHasNext, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
 import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
 import { preparePlaybackAudio } from './browser-levels';
 import { LibraryHeading } from './library-heading';
@@ -124,19 +124,19 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
     const failed = () => { if (active) setState('command-failed'); };
     const remote = source.openReceiver(slotId, value => { if (active) setState(value); }, async (command, valid) => {
       const previous = playing.current;
-      if (command.type === 'stop') {
+      if (command.type !== 'stop' && !isReceiverQueueCommand(command)) {
+        await previous?.send(command, valid);
+        return;
+      }
+      const change = command.type === 'stop' ? { action: 'stop' as const } : changeReceiverQueue(command, previous?.queue);
+      if (!change) return;
+      if (change.action === 'stop') {
         try { await previous?.stop(); }
         finally { if (previous === playing.current) show(); }
         return;
       }
-      if (command.type !== 'play' && command.type !== 'next' && command.type !== 'previous' &&
-          command.type !== 'enqueue' && command.type !== 'repeat' && command.type !== 'shuffle') {
-        await previous?.send(command, valid);
-        return;
-      }
-      const queue = updateReceiverQueue(command, previous?.queue);
-      if (!queue) return;
-      if (previous && (command.type === 'enqueue' || command.type === 'repeat' || command.type === 'shuffle')) {
+      const { queue } = change;
+      if (previous && change.action === 'update') {
         previous.change(queue);
         update(value => value + 1);
         return;

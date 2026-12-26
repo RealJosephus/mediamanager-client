@@ -112,6 +112,25 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     await session.setPlaybackReceiver!(true, { volume: false, mute: false, queueModes: true });
     assert.deepEqual(JSON.parse(calls.at(-1)!.body!).SupportedCommands,
       ['SetRepeatMode', name === 'Emby' ? 'SetShuffle' : 'SetShuffleQueue']);
+    await session.setPlaybackReceiver!(true, { volume: false, mute: false, queueEdits: true });
+    assert.deepEqual(JSON.parse(calls.at(-1)!.body!).SupportedCommands,
+      name === 'Emby' ? ['SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'] : []);
+    const edit = (Name: string, args: object, controller = user, ServerId = 'server') =>
+      session.decodeDeviceCommand!({ MessageType: 'GeneralCommand', ServerId, Data: { ControllingUserId: controller, Name, Arguments: args } });
+    const queueId = 'entry-2', select = { PlaylistItemId: queueId };
+    assert.deepEqual(await edit('SetCurrentPlaylistItem', select), name === 'Jellyfin' ? undefined : { type: 'select-entry', queueId });
+    for (const NewIndex of ['2', 2]) assert.deepEqual(await edit('MovePlaylistItem', { ...select, NewIndex }),
+      name === 'Jellyfin' ? undefined : { type: 'move-entry', queueId, index: 2 });
+    assert.deepEqual(await edit('RemoveFromPlaylist', { PlaylistItemIds: 'entry-2,entry-1' }),
+      name === 'Jellyfin' ? undefined : { type: 'remove-entries', queueIds: ['entry-2', 'entry-1'] });
+    assert.equal(await edit('SetCurrentPlaylistItem', select, 'other'), undefined);
+    assert.equal(await edit('SetCurrentPlaylistItem', select, user, 'other'), undefined);
+    for (const NewIndex of [2.4, '2e3', '-1', null, [], ' 1', 2147483648]) {
+      assert.equal(await edit('MovePlaylistItem', { ...select, NewIndex }), undefined);
+    }
+    for (const PlaylistItemIds of ['entry,entry', 'entry,', 'a, b', ['a'], 1, '']) {
+      assert.equal(await edit('RemoveFromPlaylist', { PlaylistItemIds }), undefined);
+    }
     const shuffle = await session.decodeDeviceCommand!({ MessageType: 'GeneralCommand', Data: {
       ControllingUserId: user, Name: 'SetShuffleQueue', Arguments: { ShuffleMode: 'Sorted' },
     } });
@@ -152,7 +171,7 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     await assert.rejects(session.sendDeviceCommand!('receiver', { type: 'stop' }, playing.revision), /configuration-changed/);
     devices = [speaker, speaker];
     assert.deepEqual(await session.listPlaybackDevices!(), []);
-    assert.equal(calls.length, 8);
+    assert.equal(calls.length, 9);
   });
 }
 

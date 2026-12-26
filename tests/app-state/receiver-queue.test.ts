@@ -1,6 +1,38 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { receiverHasNext, updateReceiverQueue } from '../../packages/app-state/src/playback-receiver.ts';
+import { changeReceiverQueue, receiverHasNext, updateReceiverQueue } from '../../packages/app-state/src/playback-receiver.ts';
+
+test('receiver edits follow the exact occurrence through moves, removals and shuffle restoration', () => {
+  const start = updateReceiverQueue({ type: 'play', itemId: 'film', position: 13, versionId: 'cut', audio: 2,
+    queue: { itemIds: ['film', 'film', 'extra', 'film'], index: 1 } })!;
+  const [a, b, c, d] = start.entries;
+  const moved = changeReceiverQueue({ type: 'move-entry', queueId: d!.queueId, index: 0 }, start);
+  assert.ok(moved?.action === 'update');
+  assert.equal(moved.queue.index, 2);
+  assert.deepEqual(moved.queue.entries, [d, a, b, c]);
+  assert.deepEqual(start.entries, [a, b, c, d]);
+  assert.equal(moved.queue.entries[moved.queue.index], b);
+  const selected = changeReceiverQueue({ type: 'select-entry', queueId: a!.queueId }, moved.queue);
+  assert.ok(selected?.action === 'open');
+  assert.equal(selected.queue.index, 1);
+  assert.equal(selected.queue.entries[1]?.versionId, undefined);
+  const shuffled = updateReceiverQueue({ type: 'shuffle', enabled: true }, moved.queue)!;
+  const remove = (queueIds: string[]) => changeReceiverQueue({ type: 'remove-entries', queueIds }, shuffled);
+  for (const ids of [[], [a!.queueId, 'absent'], [b!.queueId, b!.queueId]]) assert.equal(remove(ids), undefined);
+  for (const index of [-1, 0.1, 4]) assert.equal(changeReceiverQueue({ type: 'move-entry', queueId: a!.queueId, index }, shuffled), undefined);
+  assert.equal(changeReceiverQueue({ type: 'select-entry', queueId: 'absent' }, shuffled), undefined);
+  const kept = remove([a!.queueId, c!.queueId]);
+  assert.ok(kept?.action === 'update');
+  const restored = updateReceiverQueue({ type: 'shuffle', enabled: false }, kept.queue)!;
+  assert.deepEqual(restored.entries, [d, b]);
+  assert.equal(restored.entries[restored.index], b);
+  assert.equal(restored.entries[restored.index]?.audio, 2);
+  const next = remove([b!.queueId]);
+  assert.ok(next?.action === 'open');
+  assert.equal(next.queue.index, 0);
+  assert.equal(next.queue.entries[0], shuffled.entries[1]);
+  assert.deepEqual(remove(start.entries.map(entry => entry.queueId)), { action: 'stop' });
+});
 
 test('shuffle preserves the selected occurrence and inserts in both playback orders', () => {
   const original = updateReceiverQueue({ type: 'play', itemId: 'v', versionId: 'cut', position: 13, audio: 2,

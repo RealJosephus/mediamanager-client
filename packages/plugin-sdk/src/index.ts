@@ -941,6 +941,8 @@ export interface SourceReceiverControls {
   subtitleTracks?: boolean;
   /** The receiver can repeat the active selection or queue and restore the original order after shuffling. */
   queueModes?: boolean;
+  /** Queue edits refer to occurrence IDs issued by this receiver. */
+  queueEdits?: boolean;
   /** The foreground receiver can present plain, non-interactive notices. */
   messages?: boolean;
 }
@@ -954,7 +956,12 @@ export interface SourceReceiverMessage {
   timeoutMs?: number;
 }
 
-export type SourceReceiverEvent = SourceDeviceCommand | SourceReceiverMessage;
+export type SourceQueueEditCommand =
+  | { type: 'select-entry'; queueId: string }
+  | { type: 'move-entry'; queueId: string; index: number }
+  | { type: 'remove-entries'; queueIds: readonly string[] };
+export type SourceReceiverCommand = SourceDeviceCommand | SourceQueueEditCommand;
+export type SourceReceiverEvent = SourceReceiverCommand | SourceReceiverMessage;
 
 export interface SourceDeviceSound extends SourcePlaybackOutput {
   setVolume: boolean;

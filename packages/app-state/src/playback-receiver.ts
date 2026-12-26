@@ -1,4 +1,4 @@
-import type { SourceDeviceCommand, SourcePlaybackOutput, SourcePlaybackQueue, SourceReceiverControls, SourceReceiverMessage } from '@mediamanager/plugin-sdk';
+import type { SourceDeviceCommand, SourcePlaybackOutput, SourcePlaybackQueue, SourceQueueEditCommand, SourceReceiverCommand, SourceReceiverControls, SourceReceiverMessage } from '@mediamanager/plugin-sdk';
 import { newLibraryId, type createLibraryHub } from './library.ts';
 import { openSharedSockets, type LibraryRealtimeNotice } from './realtime-sockets.ts';
 
@@ -53,6 +53,9 @@ export type ReceiverTransport = (notify: (notice: LibraryRealtimeNotice) => void
   };
 
 type QueueCommand = Extract<SourceDeviceCommand, { type: 'play' | 'enqueue' | 'next' | 'previous' | 'repeat' | 'shuffle' }>;
+export function isReceiverQueueCommand(command: SourceReceiverCommand): command is QueueCommand | SourceQueueEditCommand {
+  return ['play', 'enqueue', 'next', 'previous', 'repeat', 'shuffle', 'select-entry', 'move-entry', 'remove-entries'].includes(command.type);
+}
 interface ReceiverEntry {
   readonly itemId: string;
   readonly queueId: string;
@@ -125,6 +128,42 @@ export function updateReceiverQueue(command: QueueCommand, current?: ReceiverQue
   return { ...current, entries: insert(current.entries), original: current.original && insert(current.original) };
 }
 
+type QueueChange = { action: 'open' | 'update'; queue: ReceiverQueue } | { action: 'stop' };
+
+// Reject a stale edit as a unit. The same source item can occur several
+// times with different track selections and separate playback lifetimes.
+export function changeReceiverQueue(command: QueueCommand | SourceQueueEditCommand, current?: ReceiverQueue,
+  createId?: () => string): QueueChange | undefined {
+  if (command.type === 'select-entry' || command.type === 'move-entry' || command.type === 'remove-entries') {
+    if (!current) return;
+    const playing = current.entries[current.index]!;
+    if (command.type === 'remove-entries') {
+      if (!Array.isArray(command.queueIds) || !command.queueIds.length) return;
+      const removed = new Set(command.queueIds);
+      if (removed.size !== command.queueIds.length) return;
+      const keep = (entry: ReceiverEntry) => !removed.has(entry.queueId);
+      const entries = current.entries.filter(keep);
+      if (entries.length + removed.size !== current.entries.length) return;
+      if (!entries.length) return { action: 'stop' };
+      const index = entries.indexOf(playing);
+      return { action: index < 0 ? 'open' : 'update',
+        queue: { ...current, entries, index: Math.max(0, index), original: current.original?.filter(keep) } };
+    }
+    const index = current.entries.findIndex(entry => entry.queueId === command.queueId);
+    if (index < 0) return;
+    if (command.type === 'select-entry') return { action: 'open', queue: { ...current, index } };
+    if (!Number.isSafeInteger(command.index) || command.index === index || !current.entries[command.index]) return;
+    const entries = current.entries.slice();
+    entries.splice(command.index, 0, entries.splice(index, 1)[0]!);
+    // A move edits the visible order. Disabling shuffle restores the pre-shuffle order.
+    return { action: 'update', queue: { ...current, entries, index: entries.indexOf(playing) } };
+  }
+  const queue = updateReceiverQueue(command, current, createId);
+  if (!queue) return;
+  const update = current && (command.type === 'enqueue' || command.type === 'repeat' || command.type === 'shuffle');
+  return { action: update ? 'update' : 'open', queue };
+}
+
 const transitions = new WeakMap<ReceiverSource, Map<string, Promise<void>>>();
 
 // Serialize capability announcements across reconnection, backgrounding and
@@ -140,13 +179,13 @@ function announce(source: ReceiverSource, slot: string, enabled: boolean, contro
 }
 
 export function openPlaybackReceiver(source: ReceiverSource, slot: string, state: (value: ReceiverState) => void,
-  deliver: (command: SourceDeviceCommand, active: () => boolean) => Promise<void>,
+  deliver: (command: SourceReceiverCommand, active: () => boolean) => Promise<void>,
   connect: ReceiverTransport = (notify, receive) => openSharedSockets(source, notify, receive),
   display?: DisplayReceiverMessage) {
   let active = false, closed = false, ready = false, announced = false;
   let generation = 0, publication = 0, queued = 0, playback = 0;
   const messages = display && receiverMessages(display);
-  let controls: SourceReceiverControls = { volume: false, mute: false, queueModes: true, ...messages && { messages: true } };
+  let controls: SourceReceiverControls = { volume: false, mute: false, queueModes: true, queueEdits: true, ...messages && { messages: true } };
   let tracks: ReceiverTracks | undefined;
   let decoding = Promise.resolve(), pending = Promise.resolve();
   let retire = Promise.resolve();

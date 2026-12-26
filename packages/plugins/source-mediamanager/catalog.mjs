@@ -652,7 +652,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     prepareTrack, prepareNextTrack,
     realtime,
     devicePlayback: login.User.Policy?.EnableMediaPlayback === false ? undefined :
-      devicePlayback(request, typeof login.ServerId === 'string' ? login.ServerId : '', String(login.User.Id), deviceId),
+      devicePlayback(request, typeof login.ServerId === 'string' ? login.ServerId : '', String(login.User.Id), deviceId,
+        { acceptQueueEdits: true }),
     syncPlay,
     subtitleFonts: libraryFonts(request, root, id => playback?.id === id ? token : undefined),
     sampleTransfer: transferSampler(async (path, options) => {

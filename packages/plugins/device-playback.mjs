@@ -3,6 +3,7 @@ import { trackSummaries } from './video-metadata.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceDeviceCommand} Command */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceQueueModeCommand} ModeCommand */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceQueueEditCommand} QueueEdit */
 /** @typedef {'PlaybackOrder' | 'Shuffle'} OrderField */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceReceiverMessage} Notice */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaybackDevice} Device */
@@ -173,6 +174,21 @@ function itemList(values) {
   return Array.isArray(values) && values.length > 0 && values.every(identifier);
 }
 
+/** @param {Row} data @returns {QueueEdit | undefined} */
+function decodeQueueEdit(data) {
+  const { PlaylistItemId: queueId, PlaylistItemIds: ids, NewIndex } = data.Arguments ?? {};
+  if (data.Name === 'RemoveFromPlaylist' && typeof ids === 'string') {
+    const queueIds = ids.split(',');
+    if (itemList(queueIds) && new Set(queueIds).size === queueIds.length) return { type: 'remove-entries', queueIds };
+    return;
+  }
+  if (!identifier(queueId)) return;
+  if (data.Name === 'SetCurrentPlaylistItem') return { type: 'select-entry', queueId };
+  if (data.Name !== 'MovePlaylistItem') return;
+  const index = typeof NewIndex === 'string' && /^(?:0|[1-9]\d{0,9})$/.test(NewIndex) ? Number(NewIndex) : NewIndex;
+  if (Number.isSafeInteger(index) && index >= 0 && index <= 2147483647) return { type: 'move-entry', queueId, index };
+}
+
 /** @param {{ SupportedCommands?: string[], PlayState?: { VolumeLevel?: number, IsMuted?: boolean } }} row @returns {Sound} */
 export function soundControls(row) {
   /** @param {string} command */
@@ -305,9 +321,10 @@ export function playstatePath(id, command) {
  * @param {string} serverId
  * @param {string} userId
  * @param {string} deviceId
- * @param {{ orderField?: OrderField; relativeSeek?(): Promise<boolean> }} [options]
+ * @param {{ orderField?: OrderField; relativeSeek?(): Promise<boolean>; acceptQueueEdits?: boolean }} [options]
  */
-export function devicePlayback(request, serverId, userId, deviceId, { orderField = 'PlaybackOrder', relativeSeek } = {}) {
+export function devicePlayback(request, serverId, userId, deviceId, { orderField = 'PlaybackOrder', relativeSeek,
+  acceptQueueEdits = orderField === 'Shuffle' } = {}) {
   if (!identifier(serverId) || !identifier(userId) || !deviceId || /^0{32}$/.test(identity(userId))) return;
   /** @type {Map<string, string>} */
   let revisions = new Map();
@@ -428,6 +445,11 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     if (enabled && controls?.queueModes) {
       commands.push('SetRepeatMode', orderField === 'Shuffle' ? 'SetShuffle' : 'SetShuffleQueue');
     }
+    // The Jellyfin capabilities enum does not include these Emby commands.
+    // MediaManager can relay them from a different controller protocol.
+    if (enabled && controls?.queueEdits && acceptQueueEdits && orderField === 'Shuffle') {
+      commands.push('SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist');
+    }
     if (enabled && controls?.volume) commands.push('SetVolume', 'VolumeUp', 'VolumeDown');
     if (enabled && controls?.mute) commands.push('Mute', 'Unmute', 'ToggleMute');
     if (enabled && controls?.audioTracks) commands.push('SetAudioStreamIndex');
@@ -438,7 +460,7 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     }) });
   }
 
-  /** @param {unknown} message @returns {Command | Notice | undefined} */
+  /** @param {unknown} message @returns {Command | QueueEdit | Notice | undefined} */
   function decodeDeviceCommand(message) {
     if (!message || typeof message !== 'object') return;
     const { MessageType, Data: data, ServerId } = /** @type {Row} */ (message);
@@ -448,7 +470,8 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     // signed-in account on every command, including volume and track changes.
     if (MessageType === 'GeneralCommand' && data.Name === 'DisplayMessage') return displayMessage(data);
     if (!matches(data.ControllingUserId, userId)) return;
-    if (MessageType === 'GeneralCommand') return decodeSound(data) ?? decodeTrack(data) ?? decodeMode(data, orderField);
+    if (MessageType === 'GeneralCommand') return decodeSound(data) ?? decodeTrack(data) ?? decodeMode(data, orderField)
+      ?? (acceptQueueEdits ? decodeQueueEdit(data) : undefined);
     if (MessageType === 'Playstate') {
       switch (data.Command) {
         case 'Stop': return { type: 'stop' };

@@ -43,6 +43,13 @@ all media commands, even on servers that send notices without a user ID.
   randomizes the others. Disabling shuffle restores the original order at
   the current occurrence. Insertions apply to both orders. A replacement
   `play` resets both modes. Keep the restoration order private to the host.
+- With `queueEdits`, a receiver accepts `select-entry` and `move-entry`
+  by `queueId`, and `remove-entries` by a nonempty array of unique
+  `queueIds`. A move uses the final zero-based index in the visible order.
+  Selection restarts that occurrence. Removing the active entry starts the
+  first survivor, or stops playback if none remain. Remove entries from
+  both orders while shuffled. An unknown ID invalidates the entire edit.
+  Other edits preserve the decoder, position, pause state and track choices.
 
 The host passes the ordered entries and current index in
 `SourcePlaybackReport.queue`. The opaque `queueId` identifies an occurrence
