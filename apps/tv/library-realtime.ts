@@ -9,6 +9,7 @@ type Change = { cardsOnly: boolean };
 export function useLibraryEvents(hub: Hub | undefined, slots: readonly { slotId: string }[]) {
   const [foreground, setForeground] = useState(!AppState.currentState || AppState.currentState === 'active');
   const [changes, setChanges] = useState(new Map<string, Change>());
+  const [recordingRevisions, setRecordingRevisions] = useState(new Map<string, number>());
   const missed = useRef(new Set<string>());
   const sockets = useMemo(() => hub && openSharedSockets(hub, notice => {
     const { slotId, type } = notice;
@@ -17,6 +18,10 @@ export function useLibraryEvents(hub: Hub | undefined, slots: readonly { slotId:
     if (type === 'connected') {
       if (!missed.current.delete(slotId)) return;
       void hub.flushWatchQueue()?.catch(() => undefined);
+    }
+    if (type === 'recordings-changed' || type === 'connected') {
+      setRecordingRevisions(previous => new Map(previous).set(slotId, (previous.get(slotId) ?? 0) + 1));
+      if (type === 'recordings-changed') return;
     }
     setChanges(previous => new Map(previous).set(slotId, {
       cardsOnly: type === 'user-state' && previous.get(slotId)?.cardsOnly !== false,
@@ -48,5 +53,5 @@ export function useLibraryEvents(hub: Hub | undefined, slots: readonly { slotId:
       return remaining;
     });
   }
-  return { foreground, changes, acknowledge };
+  return { foreground, changes, recordingRevisions, acknowledge };
 }

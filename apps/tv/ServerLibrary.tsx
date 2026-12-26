@@ -1151,6 +1151,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     {issue && <VideoFailure issue={issue} close={() => setIssue(undefined)} />}
   </View>);
   if (liveOpen && hub && liveSlots.length) return withMusic(<LiveTv hub={hub} slots={liveSlots} insets={insets}
+    recordingRevisions={events.recordingRevisions} foreground={events.foreground}
     guideSettings={id => home.accounts.find(row => row.slot.slotId === id)?.model.settings}
     target={targetCard?.card} currentSlot={targetCard?.slot.slotId ?? sourceSlot?.slotId} close={() => { setLiveOpen(false); setTargetCard(undefined); }} />);
   if (folders.slot && !movie && !series && !discovery && !sources && !login) {

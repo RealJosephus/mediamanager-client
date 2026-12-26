@@ -16,6 +16,7 @@ import { ChoiceMenu, MultiChoiceMenu, NumberStepper, SettingSwitch } from './sel
 import './library-live-tv.css';
 
 type Props = { source: ReturnType<typeof openLibrarySource>; slots: readonly ConnectionSlot[]; currentSlot?: string;
+  recordingRevisions: ReadonlyMap<string, number>; foreground: boolean;
   guideSettings(slotId: string): SourceGuideSettings | undefined;
   target?: SourceMediaCard; playback?: LibraryPlaybackBackend; locale: string; hourCycle?: 'auto' | 'h23' | 'h12'; close(): void };
 
@@ -28,7 +29,8 @@ export default function LibraryLiveTv(props: Props) {
   return <Guide key={JSON.stringify([slot.slotId, props.target?.kind, props.target?.id])} {...props} slot={slot} choose={choose} />;
 }
 
-function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'auto', guideSettings, choose, close }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
+function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'auto', guideSettings, choose, close,
+  recordingRevisions, foreground }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
   const t = useMessages();
   const api = useMemo<LiveTvLibrary>(() => ({
     liveChannels: (...args) => source.call('liveChannels', ...args),
@@ -45,12 +47,13 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
     editRecordingTimer: (...args) => source.call('editRecordingTimer', ...args),
     cancelRecordingTimer: (...args) => source.call('cancelRecordingTimer', ...args),
   }), [source]);
-  const guide = useLiveGuide(api, slot.slotId, locale, hourCycle, guideSettings(slot.slotId), target);
   const grid = useRef<HTMLDivElement>(null);
   const [watching, watch] = useState<SourceChannelEntry | undefined>(() => target?.kind === 'channel' ?
     { id: target.id, name: target.title } : undefined);
   const [recording, play] = useState<SourceRecordingEntry | undefined>(() => target?.kind === 'recording' ?
     { ...target, inProgress: true, canPlay: target.playable } : undefined);
+  const guide = useLiveGuide(api, slot.slotId, locale, hourCycle, guideSettings(slot.slotId), target,
+    recordingRevisions.get(slot.slotId), foreground && !recording && !watching);
   const release = useRef<(() => Promise<boolean>) | null>(null);
   const canRecord = slot.capabilities.includes('manageRecordings');
   const { program, timer, channel, setup, settings } = guide;

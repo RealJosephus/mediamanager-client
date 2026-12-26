@@ -1058,7 +1058,8 @@ export interface SourceRealtimeConnection {
   /** Socket URL for this authenticated source. May include per-session credentials. */
   readonly url: string;
   readonly messageTypeField: string;
-  readonly invalidationTypes: Readonly<Record<string, 'catalog' | 'user-state' | 'configuration-changed'>>;
+  /** Map server events to affected views. No event payload is shared between views. */
+  readonly invalidationTypes: Readonly<Record<string, 'catalog' | 'user-state' | 'configuration-changed' | 'recordings-changed'>>;
   /** Named subscriptions for administration views. Only invalidations leave the socket owner. */
   readonly adminFeeds?: Readonly<Record<string, { readonly start: string; readonly stop: string; readonly event: string }>>;
   /** Forward just these message types to the originating session's group event decoder. */

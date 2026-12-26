@@ -47,6 +47,14 @@ async function fixture(profile: typeof profiles[number], handler: (input: WireRe
 }
 
 for (const profile of profiles) {
+  test(profile.name + ' scopes recorder notifications to the active guide without polling', async () => {
+    const { session, requests } = await fixture(profile, () => assert.fail('Unexpected guide request'));
+    for (const name of ['TimerCreated', 'TimerCancelled', 'SeriesTimerCreated', 'SeriesTimerCancelled']) {
+      assert.equal(session.realtime?.invalidationTypes[name], 'recordings-changed');
+    }
+    assert.equal(requests.length, 0);
+  });
+
   test(profile.name + ' pages channel favorites on the current account and keeps image URLs credential free', async () => {
     const favoritePath = profile.name === 'Emby' ? 'Users/' + userId + '/FavoriteItems/' + channelId : 'UserFavoriteItems/' + channelId;
     let favorite = false, rejectFilter = false;

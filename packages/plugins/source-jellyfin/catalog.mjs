@@ -16,7 +16,7 @@ import { subtitlePlan, videoLibrary } from '../video-library.mjs';
 import { collectionWrites } from './collections.mjs';
 import { playlistRules } from './playlist-moves.mjs';
 import { recordingList, recorderTimers } from '../recording.mjs';
-import { guideChannels, guidePrograms } from '../library-programs.mjs';
+import { guideChannels, guidePrograms, recordingEvents } from '../library-programs.mjs';
 import { playbackTicks, reportablePosition, transferSampler, buildQualities, matchVideoProfile, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
@@ -290,7 +290,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     deviceMessageTypes: ['Play', 'Playstate', 'GeneralCommand'],
     ...(login.User.Policy?.IsAdministrator === true ? { adminFeeds } : {}),
     syncMessageTypes: syncPlay ? ['SyncPlayGroupUpdate', 'SyncPlayCommand'] : undefined,
-    invalidationTypes: { LibraryChanged: 'catalog', UserDataChanged: 'user-state',
+    invalidationTypes: { ...recordingEvents, LibraryChanged: 'catalog', UserDataChanged: 'user-state',
       UserConfigurationUpdated: 'configuration-changed', UserPolicyUpdated: 'configuration-changed',
       ServerConfigurationUpdated: 'configuration-changed' },
     keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },

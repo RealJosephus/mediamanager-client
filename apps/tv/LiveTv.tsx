@@ -19,6 +19,7 @@ import { supportsVideo, VideoPlayer } from './VideoPlayer';
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 type Insets = { paddingHorizontal: number; paddingVertical: number };
 type Props = { target?: SourceMediaCard; hub: Hub; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets;
+  recordingRevisions: ReadonlyMap<string, number>; foreground: boolean;
   guideSettings(slotId: string): SourceGuideSettings | undefined; close(): void };
 
 export function LiveTv(props: Props) {
@@ -30,13 +31,16 @@ export function LiveTv(props: Props) {
   return <Guide key={JSON.stringify([slot.slotId, props.target?.kind, props.target?.id])} {...props} slot={slot} choose={choose} />;
 }
 
-function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
-  const t = useMessages(), guide = useLiveGuide(hub, slot.slotId, i18n.resolvedLanguage ?? 'en-US', 'auto', guideSettings(slot.slotId), target);
+function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings,
+  recordingRevisions, foreground }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
+  const t = useMessages();
   const [watching, watch] = useState<SourceChannelEntry | SourceRecordingEntry | undefined>(() => {
     if (target?.kind === 'recording') return { ...target, inProgress: true, canPlay: target.playable };
     if (target?.kind === 'channel') return { id: target.id, name: target.title };
     return undefined;
   });
+  const guide = useLiveGuide(hub, slot.slotId, i18n.resolvedLanguage ?? 'en-US', 'auto', guideSettings(slot.slotId), target,
+    recordingRevisions.get(slot.slotId), foreground && !watching);
   const { channel, program, timer, setup, settings } = guide;
   const canRecord = slot.capabilities.includes('manageRecordings');
   const selectedChannel = program && guide.channels.find(row => row.id === program.channelId);

@@ -82,7 +82,8 @@ export function guideDates(range: SourceGuideRange, anchor: number, format: Intl
 }
 
 export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string, hourCycle: 'auto' | 'h23' | 'h12' = 'auto',
-  { guideOrder, guideChannelStyle, showGuideChannelNumber }: SourceGuideSettings = {}, target?: SourceMediaCard) {
+  { guideOrder, guideChannelStyle, showGuideChannelNumber }: SourceGuideSettings = {}, target?: SourceMediaCard,
+  recordingRevision = 0, foreground = true) {
   const linked = target?.kind === 'program' ? target : undefined;
   const linkedId = linked?.id, linkedChannel = linked?.channelId;
   const linkedStart = linked?.broadcast?.startIso, linkedEnd = linked?.broadcast?.endIso;
@@ -168,6 +169,10 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   const [error, setError] = useState<'library:forbidden' | 'library:requestError' | 'library:broadcastChanged'>();
   const [notice, setNotice] = useState<'library:recordingScheduled' | 'library:recordingUpdated' | 'library:recordingCancelled'>();
   const [revision, setRevision] = useState(0);
+  const [pageRefresh, refreshPage] = useState(0);
+  const previousRefresh = useRef(pageRefresh);
+  const pageRead = useRef(recordingRevision);
+  const detailRead = useRef<{ id: string; version: number } | undefined>(undefined);
   const retryChannels = useRef<readonly SourceChannelEntry[] | undefined>(undefined);
   const pendingWrite = useRef(false), mounted = useRef(true);
   const { startIso, endIso } = guideWindow(anchor, !!channel);
@@ -217,6 +222,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   useEffect(() => {
     if (linkedId === undefined) return;
     let active = true;
+    pageRead.current = recordingRevision;
     setLoading(true); setProgram(undefined); setChannels([]); setPrograms([]);
     const broadcast = linkedStart && linkedEnd ? { startIso: linkedStart, endIso: linkedEnd } : undefined;
     void api.liveProgram(slotId, { id: linkedId, channelId: linkedChannel, broadcast }).then(page => {
@@ -239,9 +245,11 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   useEffect(() => {
     if (linkedId !== undefined) return;
     let active = true;
-    const retry = retryChannels.current;
+    const background = previousRefresh.current !== pageRefresh;
+    previousRefresh.current = pageRefresh;
+    const retry = background ? channels : retryChannels.current;
     retryChannels.current = undefined;
-    setLoading(true);
+    if (!background) setLoading(true);
     if (!retry) {
       setError(undefined);
       setChannels(channel ? [channel] : []); setPrograms([]); setSuggestions([]); setNext(null);
@@ -283,11 +291,62 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       if (active) setPrograms(schedule);
     }
     void read().then(() => { if (active) setError(undefined); }, reason => {
-      if (active) setError(reason instanceof Error && reason.message === 'forbidden' ? 'library:forbidden' : 'library:requestError');
-    }).finally(() => { if (active) setLoading(false); });
+      if (!active) return;
+      const forbidden = reason instanceof Error && reason.message === 'forbidden';
+      if (background) {
+        setPrograms([]); setSuggestions([]); setRecordings([]); setTimers([]);
+        if (forbidden) setChannels([]);
+      }
+      setError(forbidden ? 'library:forbidden' : 'library:requestError');
+    }).finally(() => {
+      if (!active) return;
+      // An airing may have been opened from the previous page while a
+      // background refresh was in flight. Its own read is independent.
+      pageRead.current = recordingRevision;
+      setLoading(false);
+    });
     return () => { active = false; };
   }, [api, slotId, offset, channel, startIso, endIso, timersOpen, isRecordings, isSuggestions, filter, section, revision,
-    favorites, guideOrder, guideChannelStyle, showGuideChannelNumber, linkedId]);
+    favorites, guideOrder, guideChannelStyle, showGuideChannelNumber, linkedId, pageRefresh]);
+
+  // A single series edit may publish many individual recording events. Read
+  // just the visible account and window. Keep the underlying page dirty while
+  // showing an airing, and never replace a draft, confirmation or active player.
+  useEffect(() => {
+    if (!foreground || loading || saving || setup || timer) return;
+    const seen = program && detailRead.current?.id === program.id ? detailRead.current.version : pageRead.current;
+    if (seen === recordingRevision) return;
+    let active = true;
+    const handle = setTimeout(() => {
+      if (pendingWrite.current) return;
+      if (!program) {
+        if (linkedId !== undefined) setRevision(value => value + 1);
+        else refreshPage(value => value + 1);
+        return;
+      }
+      const { id, channelId, startIso, endIso } = program;
+      void api.liveProgram(slotId, { id, channelId, broadcast: { startIso, endIso } }).then(page => {
+        if (!active || pendingWrite.current) return;
+        detailRead.current = { id, version: recordingRevision };
+        const { entry } = page;
+        setFeatures(previous => ({ ...previous, options: page.recordingOptionsAvailable, programTimer: page.programTimerAvailable }));
+        setBasis(page.seriesTimeBasis);
+        setProgram(entry);
+        setPrograms(rows => rows.map(row => row.id === id ? entry : row));
+        setSuggestions(rows => rows.map(row => row.id === id ? entry : row));
+        setError(undefined);
+        setSubmission(undefined);
+      }, reason => {
+        if (!active || pendingWrite.current) return;
+        const code = reason instanceof Error ? reason.message : undefined;
+        pageRead.current = recordingRevision;
+        setProgram(undefined); setPrograms([]); setSuggestions([]); setChannels([]);
+        setError(code === 'forbidden' ? 'library:forbidden'
+          : code === 'broadcast-changed' ? 'library:broadcastChanged' : 'library:requestError');
+      });
+    }, 350);
+    return () => { active = false; clearTimeout(handle); };
+  }, [api, slotId, linkedId, recordingRevision, foreground, loading, saving, setup, timer, program, revision]);
 
   function toggleFavorites() {
     if (!features.favorites || channel || pendingWrite.current || isSuggestions || isRecordings || timersOpen) return;
@@ -350,6 +409,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   }
   function chooseProgram(value: SourceEpgProgram) {
     if (pendingWrite.current) return;
+    detailRead.current = { id: value.id, version: pageRead.current };
     clearSetup(); staleTimer.current = false; setProgram(value); setAnyTime(true); setNotice(undefined);
   }
   function resetFields(value: SourceRecordingDefaults) {

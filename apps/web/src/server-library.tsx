@@ -228,6 +228,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const [invalidated, setInvalidated] = useState<ReadonlyMap<string, { cardsOnly: boolean }>>(() => new Map());
   const noticeRevision = useRef(0);
   const [adminRevisions, setAdminRevisions] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [recordingRevisions, setRecordingRevisions] = useState<ReadonlyMap<string, number>>(() => new Map());
 
   const title = useRef<HTMLHeadingElement>(null), seriesTitle = useRef<HTMLHeadingElement>(null);
   // DetailSheet restores its own nested selections. Keep the original library card until the sheet closes.
@@ -460,6 +461,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       // Initial socket attachment is concurrent with the first catalog read. Only a reconnect missed updates.
       if (notice.type === 'connected' && !disconnected.delete(notice.slotId)) return;
       const version = ++noticeRevision.current;
+      if (notice.type === 'recordings-changed' || notice.type === 'connected') {
+        setRecordingRevisions(previous => new Map(previous).set(notice.slotId, version));
+        if (notice.type === 'recordings-changed') return;
+      }
       if (notice.type === 'configuration-changed') {
         setRevision(value => value + 1);
         setAdminRevisions(previous => new Map(previous).set(notice.slotId, version));
@@ -1358,6 +1363,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
 
     if (liveOpen && source.current && liveSlots.length) return (<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
       <LibraryLiveTv source={source.current} playback={playback} slots={liveSlots} currentSlot={liveTarget?.slot.slotId ?? activeSlotId}
+        recordingRevisions={recordingRevisions} foreground={foreground && visible}
         guideSettings={id => home.accounts.find(row => row.slot.slotId === id)?.model.settings}
         target={liveTarget?.card} locale={locales.formatLocale} hourCycle={locales.hourCycle} close={() => { setLiveTarget(undefined); setLiveOpen(false); }} />
     </Suspense>);

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { WebSocketServer } from 'ws';
 import { createServer } from 'vite';
 import { attachController, transportReachable } from './playback-controls.mjs';
 
@@ -14,6 +15,9 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
   const root = fileURLToPath(new URL('../../apps/web', import.meta.url));
   const user = '1'.repeat(32), channel = '2'.repeat(32), program = '3'.repeat(32), play = '4'.repeat(32);
   const other = '5'.repeat(32);
+  const sockets = new WebSocketServer({ noServer: true });
+  const connected = Promise.withResolvers();
+  let reservation;
   const start = new Date(Date.now() - 1800000).toISOString(), end = new Date(Date.now() + 1800000).toISOString();
   const item = { Id: program, ChannelId: channel, Name: 'Studio broadcast', IsSeries: true, IsNews: true, IsLive: true, IsPremiere: true, StartDate: start, EndDate: end };
   const capture = { Id: '8'.repeat(32), Name: 'Current recording', Type: 'Video', ChannelName: 'Studio TV' };
@@ -89,12 +93,14 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
           }).filter(row => !query.has('IsNews') || row.IsNews);
           return json({ Items: rows.slice(skip, skip + Number(query.get('Limit'))), TotalRecordCount: 0 });
         }
+        if (path === 'LiveTv/Programs/' + program) return json({ ...item, TimerId: reservation?.Id,
+          SeriesTimerId: rule?.Id, ChannelName: 'Studio TV', ChannelNumber: '7' });
         if (path === 'LiveTv/Programs') {
           const first = Date.parse(url.searchParams.get('MinEndDate'));
           if (!Number.isFinite(first)) return json({ Items: [item], TotalRecordCount: 1 });
           const brief = { ...item, Id: '6'.repeat(32), Name: 'Bulletin', StartDate: new Date(first + 16 * 60000).toISOString(),
             EndDate: new Date(first + 17 * 60000).toISOString() };
-          const rows = [brief, { ...item, SeriesTimerId: rule?.Id }, { ...item, Id: '7'.repeat(32), ChannelId: other, Name: 'Morning show',
+          const rows = [brief, { ...item, TimerId: reservation?.Id, SeriesTimerId: rule?.Id }, { ...item, Id: '7'.repeat(32), ChannelId: other, Name: 'Morning show',
             EndDate: new Date(first + 95 * 60000).toISOString() }];
           const items = rows.filter(row => url.searchParams.get('ChannelIds').includes(row.ChannelId));
           return json({ Items: items, TotalRecordCount: items.length });
@@ -113,7 +119,11 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
           KeepUpTo: 4, RecordNewOnly: true, SkipEpisodesInLibrary: true });
         if (path === 'LiveTv/SeriesTimers' && req.method === 'POST') { rule = { ...body, Id: 'series-rule' }; return res.writeHead(204).end(); }
         if (path === 'LiveTv/SeriesTimers') return json({ Items: rule ? [rule] : [] });
-        if (path === 'LiveTv/Timers') return json({ Items: [] });
+        if (path === 'LiveTv/Timers') return json({ Items: reservation ? [reservation] : [] });
+        if (reservation && path === 'LiveTv/Timers/' + reservation.Id) {
+          res.setHeader('ETag', '"single-reservation"');
+          return json(reservation);
+        }
         if (path === 'LiveTv/SeriesTimers/series-rule') {
           const revision = '"series-' + rule.KeepUpTo + '-' + rule.PostPaddingSeconds + '"';
           if (req.method === 'GET') { res.setHeader('ETag', revision); return json(rule); }
@@ -131,6 +141,11 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     } }] });
   let browser;
   try {
+    app.httpServer.on('upgrade', (request, socket, head) => {
+      const { pathname, searchParams } = new URL(request.url, 'http://localhost');
+      if (pathname !== '/guide-fixture/socket' || searchParams.get('ApiKey') !== 'guide-token') return socket.destroy();
+      sockets.handleUpgrade(request, socket, head, peer => connected.resolve(peer));
+    });
     await app.listen();
     const origin = 'http://127.0.0.1:' + app.httpServer.address().port;
     browser = await chromium.launch({ args: ['--disable-background-networking', '--autoplay-policy=no-user-gesture-required'] });
@@ -306,6 +321,17 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     }));
     await button('Series timers').press('Enter');
     await page.getByText('No series timers.').waitFor();
+    const peer = await connected.promise;
+    const announce = (MessageType, Data) => peer.send(JSON.stringify({ MessageType, Data }));
+    const beforeRule = requests.length;
+    rule = { ...item, Id: 'remote-series', ProgramId: program, KeepUpTo: 4, PostPaddingSeconds: 30 };
+    announce('TimerCreated', { Id: 'private-episode', ProgramId: program });
+    announce('SeriesTimerCreated', { Id: rule.Id, ProgramId: program });
+    await page.getByRole('button', { name: /Studio broadcast/ }).waitFor();
+    assert.equal(requests.slice(beforeRule).filter(row => row.path === 'LiveTv/SeriesTimers').length, 1);
+    rule = undefined;
+    announce('SeriesTimerCancelled', { Id: 'remote-series' });
+    await page.getByText('No series timers.').waitFor();
     await page.keyboard.press('Escape');
     await button('Program guide').and(page.locator(':focus')).waitFor();
     await page.setViewportSize(originalViewport);
@@ -380,6 +406,28 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
       const message = await error.boundingBox();
       assert.ok(message.y >= 48 && message.y + message.height <= (await page.locator('.home-bar nav').boundingBox()).y + 1);
     };
+    const beforeRemote = requests.length;
+    reservation = { ...item, Id: 'public-timer', ProgramId: program, PrePaddingSeconds: 31, PostPaddingSeconds: 65 };
+    announce('TimerCreated', { Id: 'private-id', ProgramId: program });
+    await page.locator('[data-live-item=recording-timer]').waitFor();
+    assert.equal(await button('Record this program').count(), 0);
+    assert.deepEqual(requests.slice(beforeRemote).filter(row => row.path.startsWith('LiveTv/')).map(row => row.path),
+      ['LiveTv/Programs/' + program]);
+    await button('Program recording options').click();
+    const draft = page.getByRole('textbox', { name: 'Start early (seconds)' });
+    assert.equal(await draft.inputValue(), '31');
+    await draft.fill('47');
+    reservation = undefined;
+    announce('TimerCancelled', { Id: 'private-id' });
+    const draftInput = await draft.elementHandle();
+    await button('Back').click();
+    await button('Discard changes').waitFor();
+    assert.equal(await draftInput.inputValue(), '47');
+    await button('Discard changes').click();
+    await button('Record this program').waitFor();
+    assert.equal(await page.locator('[data-live-item=recording-timer]').count(), 0);
+    assert.equal(requests.some(row => row.path.includes('private-id')), false);
+    assert.equal(sockets.clients.size, 1);
     await page.setViewportSize({ width: 274, height: 488 });
     failures.set('GET LiveTv/Timers/Defaults', 503);
     await button('Program recording options').click();
@@ -618,6 +666,8 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     throw error;
   } finally {
     await browser?.close();
+    for (const socket of sockets.clients) socket.terminate();
+    sockets.close();
     await app.close();
     await rm(directory, { recursive: true, force: true });
   }
