@@ -86,6 +86,9 @@ let seriesRule = { ...program, Name: 'Studio reruns', ProgramId: program.Id, Id:
   Days: ['Monday', 'Thursday'], KeepUpTo: 4, PrePaddingSeconds: 30, PostPaddingSeconds: 90 };
 let movieRevision = 0, recordingRevision = 0, encoding;
 let lockMetadata = false;
+const certificatePath = '/keys/TV & cinema.pfx';
+const network = { CertificatePath: '', CertificatePassword: 'server-private', InternalHttpPort: 8096 };
+let networkRevision = 1;
 let position = 32 * 10_000_000;
 const screen = { Id: 'lounge', DeviceName: 'Lounge screen', DeviceId: 'lounge-player', Client: 'Projector',
   ServerId: 'native-tv-library', UserId: userId, SupportsRemoteControl: true, IsActive: true, PlayableMediaTypes: ['Video'],
@@ -224,6 +227,50 @@ const server = createServer(async (req, res) => {
     return res.writeHead(200, { 'Content-Type': 'video/mp2t' }).end(await readFile(join(media, path.slice(5))));
   }
   if (!req.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
+  if (path === 'System/Configuration') return json(200, { ServerName: 'Television' });
+  if (path === 'Backup') {
+    res.setHeader('ETag', '"tv-backups"');
+    return json(200, []);
+  }
+  if (path === 'Storage/Status') return json(200, { instances: [], delivery: {
+    revision: 'tv', mounts: [], streamProxy: { selected: 'disabled', profiles: [] },
+  } });
+  if (path === 'Environment/Drives' && req.method === 'GET') {
+    record();
+    return json(200, [{ Type: 'Directory', Name: 'Key store', Path: '/keys' }]);
+  }
+  if (path === 'Environment/DirectoryContents' && req.method === 'GET') {
+    if (query.get('path') !== '/keys' || query.get('includeFiles') !== 'true'
+      || query.get('includeDirectories') !== 'true') return json(400, {});
+    record({ revision: networkRevision });
+    return json(200, [
+      { Type: 'Directory', Name: 'Archives', Path: '/keys/other' },
+      { Type: 'File', Name: 'Television certificate', Path: certificatePath },
+    ]);
+  }
+  if (path === 'Environment/ValidatePath' && req.method === 'POST') {
+    if (body?.Path !== certificatePath || body.IsFile !== true || body.ValidateWritable !== false) return json(400, {});
+    record({ revision: networkRevision });
+    return res.writeHead(204).end();
+  }
+  if (path === 'System/Configuration/network') {
+    const tag = '"network-' + networkRevision + '"';
+    if (req.method === 'GET') {
+      res.setHeader('ETag', tag);
+      record({ revision: networkRevision, selected: network.CertificatePath === certificatePath });
+      return json(200, network);
+    }
+    if (req.method !== 'POST' || req.headers['if-match'] !== tag || body?.CertificatePath !== certificatePath
+      || body.CertificatePassword !== network.CertificatePassword || body.InternalHttpPort !== network.InternalHttpPort) return json(400, {});
+    record({ revision: networkRevision, port: body.InternalHttpPort });
+    networkRevision++;
+    if (networkRevision === 2) {
+      network.InternalHttpPort = 8097;
+      return res.writeHead(412).end();
+    }
+    Object.assign(network, body);
+    return res.writeHead(204).end();
+  }
   if (path === 'Videos/ActiveEncodings' && req.method === 'DELETE') {
     if (!encoding || query.get('playSessionId') !== encoding) return json(409, {});
     record({ session: encoding });

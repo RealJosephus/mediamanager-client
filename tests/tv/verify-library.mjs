@@ -6,6 +6,17 @@ const [log, sqlite] = process.argv.slice(2);
 const requests = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
 const start = 'Sessions/Playing', progress = start + '/Progress', stop = start + '/Stopped';
 const metadataPath = 'Items/' + '2'.repeat(32);
+const network = requests.filter(r => r.path === 'System/Configuration/network');
+const selections = network.filter(r => r.method === 'POST');
+assert.deepEqual(selections.map(r => [r.revision, r.port]), [[1, 8096], [2, 8097]]);
+assert.ok(network.some(r => r.revision === 3 && r.selected && requests.indexOf(r) > requests.indexOf(selections[1])));
+const paths = requests.filter(r => r.path.startsWith('Environment/'));
+assert.deepEqual(paths.map(r => r.path.slice('Environment/'.length)), [
+  'Drives', 'DirectoryContents', 'Drives', 'DirectoryContents', 'ValidatePath', 'Drives', 'DirectoryContents', 'ValidatePath',
+]);
+assert.deepEqual(paths.filter(r => r.path === 'Environment/ValidatePath').map(r => r.revision), [1, 2]);
+assert.ok(requests.indexOf(paths[5]) > requests.indexOf(selections[0]));
+assert.ok(requests.indexOf(paths[7]) < requests.indexOf(selections[1]));
 const edits = requests.filter(r => r.method === 'POST' && r.path === metadataPath);
 assert.deepEqual(edits.map(r => [r.match, r.lockMetadata]), [['"unlocked"', true]]);
 const reviews = requests.filter(r => r.path === metadataPath + '/MetadataEditor' && r.match);

@@ -1088,6 +1088,42 @@ def test_books():
     wait_focus("Network television")
 
 
+def test_server_files():
+    open_saved_library()
+    select_button("Sources")
+    select_button("Manage server", scroll=True)
+    select_button("Network", scroll=True)
+    select_button("Browse files", scroll=True)
+    select_button("Open directory · Choose")
+    wait_focus("Key store")
+    remote("DPAD_CENTER")
+    select_button("Choose file · Choose")
+    wait_focus("Television certificate")
+    wait_button("Archives", present=False)
+    remote("BACK")
+    wait_focus("Choose file · Choose")
+    remote("BACK")
+    wait_focus("Browse files")
+    wait_text(r"No file selected\.")
+    wait_button("Apply changes", present=False)
+    remote("DPAD_CENTER")
+    select_button("Open directory · Choose")
+    wait_focus("Key store")
+    remote("DPAD_CENTER")
+    select_button("Choose file · Choose")
+    wait_focus("Television certificate")
+    remote("DPAD_CENTER")
+    wait_focus("Browse files")
+    wait_text("Review changes")
+    select_button("Apply changes", scroll=True)
+    select_button("Keep my edits", scroll=True)
+    wait_text(r"/keys/TV & cinema\.pfx")
+    select_button("Apply changes", scroll=True)
+    wait_text(r"Changes saved\.")
+    wait_button("Clear file selection")
+    assert not any("server-private" in control_label(node) for node in window())
+
+
 def test_receiver():
     open_saved_library()
     realtime = sys.argv[2].replace("10.0.2.2", "127.0.0.1") + "/test-realtime"
@@ -1350,7 +1386,7 @@ def save_window(case):
 try:
     # Authenticate once through the remote. Each remaining case cold-launches the release app.
     suite = unittest.TestSuite()
-    for check in (test_network_library, test_cached_media, test_music, test_live_guide, test_books, test_receiver,
+    for check in (test_network_library, test_cached_media, test_music, test_live_guide, test_books, test_receiver, test_server_files,
                   test_directory_source, test_home_sections):
         suite.addTest(unittest.FunctionTestCase(check, tearDown=partial(save_window, check.__name__)))
     if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
