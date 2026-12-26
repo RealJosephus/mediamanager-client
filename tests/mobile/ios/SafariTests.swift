@@ -33,7 +33,7 @@ final class SafariTests: XCTestCase {
             XCTAssertFalse(area.isNull || area.isEmpty || area.isInfinite, safari.debugDescription)
             safari.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
                 dx: area.midX - safari.frame.minX, dy: area.midY - safari.frame.minY)).tap()
-            dismissKeyboardTutorial(in: safari)
+            dismissKeyboardTutorial(in: safari, recognizeOverlay: true)
             let clear = safari.buttons.matching(NSPredicate(format: "label MATCHES[c] 'Clear( text)?'")).firstMatch
             if clear.exists && clear.isHittable { clear.tap() }
             safari.typeText(url.absoluteString + "\n")
@@ -99,7 +99,7 @@ final class SafariTests: XCTestCase {
         XCTAssertTrue(add.waitForExistence(timeout: 15), safari.debugDescription)
         let readyBy = Date().addingTimeInterval(30)
         repeat {
-            dismissKeyboardTutorial(in: safari, recognizeOverlay: !add.isEnabled)
+            dismissKeyboardTutorial(in: safari, recognizeOverlay: !add.isEnabled || !(name.exists || webApp.exists))
             if (name.exists || webApp.exists) && add.isEnabled { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         } while Date() < readyBy
@@ -140,10 +140,17 @@ final class SafariTests: XCTestCase {
     @MainActor
     private func visibleLabels(in panel: XCUIElement) -> [(text: String, box: CGRect)] {
         guard panel.exists, !panel.frame.isEmpty, let image = panel.screenshot().image.cgImage else { return [] }
+        return recognizedLabels(in: image)
+    }
+
+    @MainActor
+    private func recognizedLabels(in image: CGImage) -> [(text: String, box: CGRect)] {
         let request = VNRecognizeTextRequest()
         request.recognitionLanguages = ["en-US"]
+        // A 17-point UIKit label can occupy less than 2% of a portrait screen.
+        request.minimumTextHeight = 0.007
         do { try VNImageRequestHandler(cgImage: image, options: [:]).perform([request]) }
-        catch { return [] }
+        catch { print("Text recognition failed: \(error)"); return [] }
         return (request.results ?? []).compactMap { observation -> (text: String, box: CGRect)? in
             guard let text = observation.topCandidates(1).first?.string else { return nil }
             return (text, observation.boundingBox)
@@ -178,11 +185,17 @@ final class SafariTests: XCTestCase {
                 return
             }
         }
-        guard recognizeOverlay else { return }
-        let labels = visibleLabels(in: app)
-        let buttons = labels.filter { $0.text == "Continue" && $0.box.midY < 0.5 }
-        guard labels.contains(where: { $0.text.contains("Speed up your typing") }),
-              buttons.count == 1, let box = buttons.first?.box else { return }
+        // The remote keyboard can cover Safari without appearing in Safari's
+        // own window snapshot or SpringBoard's accessibility hierarchy.
+        guard recognizeOverlay, app.state == .runningForeground,
+              let image = XCUIScreen.main.screenshot().image.cgImage else { return }
+        let labels = recognizedLabels(in: image).filter { $0.box.midY < 0.55 }
+        let buttons = labels.filter { $0.text == "Continue" }
+        let instructions = labels.filter { $0.text.localizedCaseInsensitiveContains("Speed up your typing")
+            || $0.text.localizedCaseInsensitiveContains("across the letters to compose a word") }
+        print("Keyboard tutorial matches: \(instructions.count) instructions, \(buttons.count) Continue buttons")
+        guard buttons.count == 1, let box = buttons.first?.box,
+              instructions.contains(where: { $0.box.minY > box.maxY }) else { return }
         app.coordinate(withNormalizedOffset: CGVector(dx: box.midX, dy: 1 - box.midY)).tap()
     }
 
