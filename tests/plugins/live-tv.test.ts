@@ -632,7 +632,7 @@ test('live TV policy survives restore and the host rejects writes from a read-on
   assert.equal(denied.session.listFavoriteChannels, undefined);
 });
 
-test('guide favorites stay on their original slot, independently of active view and recorder access', async () => {
+test('guide favorites stay on their original slot, independently of active view and recorder access', async t => {
   const updates: string[] = [];
   const plugin: SourcePlugin = { manifest: { id: 'guide-accounts', name: 'Guide', version: '1.0.0', slot: 'source',
     sourceCapabilities: ['liveTvDvr', 'playback'] }, async connect(values) {
@@ -649,6 +649,7 @@ test('guide favorites stay on their original slot, independently of active view 
       async signOut() {} };
   } };
   const hub = createLibraryHub([plugin], '1');
+  t.after(() => hub.close());
   const connect = (name: string) => hub.connectSlot({ pluginId: 'guide-accounts', values: { name }, deviceId: 'A' });
   const a = await connect('a'), b = await connect('b');
   const favorites = (id: string) => hub.liveChannels(id, 0, true, { guideOrder: 'number', showGuideChannelNumber: false });
@@ -662,7 +663,11 @@ test('guide favorites stay on their original slot, independently of active view 
   assert.deepEqual((await favorites(b.slotId)).entries, []);
   assert.equal((await hub.liveChannels(a.slotId)).entries[0]?.number, '7');
   await hub.release();
+  // Releasing the player keeps the account. Removing the slot revokes access.
+  assert.equal((await favorites(a.slotId)).entries[0]?.favorite, true);
+  await hub.removeSlot(a.slotId);
   await assert.rejects(hub.setChannelFavorite(a.slotId, channelId, false));
+  assert.deepEqual((await favorites(b.slotId)).entries, []);
   assert.deepEqual(updates, ['a:' + channelId + ':true']);
 });
 
