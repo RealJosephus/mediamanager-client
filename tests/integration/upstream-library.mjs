@@ -471,6 +471,17 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.equal(movies.values['path:0'], process.env.SOURCE_SERVER_MEDIA ?? '/media');
     assert.equal(movies.values['options.EnableRealtimeMonitor'], false);
     assert.ok(!movies.editableFields.includes('options.PathInfos'));
+    await child.test('submit a reviewed scan only to the selected library item', async () => {
+      const link = movies.pages.find(row => row.value.endsWith(':refresh'));
+      assert.ok(link);
+      const form = await account.loadAdminState(link.value);
+      assert.ok(validateUiSchema(form.schema).valid);
+      assert.equal(form.values.refreshMode, 'scan');
+      const result = await account.performAdminAction('queueRefresh', { refreshMode: 'scan' }, form.baselineSnapshot);
+      assert.equal(result.outcome, 'completed');
+      await assert.rejects(account.performAdminAction('queueRefresh', { refreshMode: 'scan' }, form.baselineSnapshot),
+        /configuration-changed/);
+    });
     await child.test('edit subtitle languages and per-type providers using the server catalog', () =>
       verifyLibraryOptions(account, shelves.pages.find(entry => entry.label === 'Movies').value, async () => {
         const folders = await (await admin('Library/VirtualFolders')).json();

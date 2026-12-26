@@ -1,6 +1,9 @@
 // @ts-check
 import { action } from './media-browser-controls.mjs';
 import { libraryChoices } from './media-browser-library-options.mjs';
+import { validMetadataId } from './metadata-page.mjs';
+import { metadataRefresh } from './metadata-refresh.mjs';
+import { atLeast } from './presentation.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
@@ -50,6 +53,18 @@ function identity(folder) {
 /** @param {Folder} folder */
 function folderPage(folder) { return 'library:' + encodeURIComponent(folder.Name); }
 
+/** Only physical, uniquely identifiable libraries can target an item refresh.
+ * @param {Folder} folder @param {Folder[]} rows @param {boolean} linked */
+function refreshTarget(folder, rows, linked) {
+  const id = linked ? folder.Id ?? folder.ItemId : folder.ItemId;
+  if (!validMetadataId(id) || /^0+$/u.test(id.replaceAll('-', '')) || !paths(folder).length ||
+      ['livetv', 'boxsets', 'playlists', 'channels'].includes(folder.CollectionType?.toLowerCase() ?? '')) return;
+  const key = id.replaceAll('-', '').toLowerCase();
+  if (rows.some(other => other !== folder && [other.ItemId, other.Id].some(value =>
+    typeof value === 'string' && value.replaceAll('-', '').toLowerCase() === key))) return;
+  return id;
+}
+
 /** @param {unknown} name */
 function libraryName(name) {
   if (typeof name !== 'string' || !name.trim() || name !== name.trim() || /[/\\\u0000-\u001f]/.test(name)
@@ -84,8 +99,9 @@ function paths(folder) {
  * @param {import('./media-browser-admin.mjs').ReviewConfiguration} [reviewConfiguration]
  * @param {LibraryEditor} [editor]
  * @param {boolean} [shortLanguages]
+ * @param {() => Promise<unknown>} [authorize]
  */
-export function libraryAdmin(tr, request, fields, postDeletes, validateDirectory, reviewConfiguration, editor, shortLanguages = false) {
+export function libraryAdmin(tr, request, fields, postDeletes, validateDirectory, reviewConfiguration, editor, shortLanguages = false, authorize) {
   const review = () => reviewConfiguration?.(endpoint);
   /** @param {Review} [snapshot] @returns {Request} */
   function writer(snapshot) {
@@ -101,6 +117,33 @@ export function libraryAdmin(tr, request, fields, postDeletes, validateDirectory
       || !Array.isArray(row.Locations) || row.Locations.some((/** @type {unknown} */ path) => typeof path !== 'string' || !path))
       || new Set(rows.map(row => row.Name)).size !== rows.length) throw new Error('response');
     return rows;
+  }
+
+  /** @param {string} page @param {Folder[]} rows */
+  async function refreshForm(page, rows) {
+    const folder = rows.find(row => folderPage(row) + ':refresh' === page);
+    const id = folder && refreshTarget(folder, rows, postDeletes);
+    if (!folder || !id) throw Error('configuration-changed');
+    await authorize?.();
+    const target = 'Items/' + id;
+    const checked = await reviewConfiguration?.(target + '/MetadataEditor');
+    const version = checked ? undefined : (await (await request('System/Info/Public')).json()).Version;
+    const profile = { linked: postDeletes, library: true,
+      previews: ['movies', 'tvshows', 'musicvideos', 'homevideos', 'mixed', ''].includes(folder.CollectionType ?? '') &&
+        (!!checked || atLeast(version, postDeletes ? '4.9.1.1' : '10.10.2')) };
+    const refresh = metadataRefresh(tr, page, folder.Name, profile, false);
+    const locations = paths(folder);
+    /** @type {State} */
+    const state = {
+      schema: { version: 1, sections: [
+        { id: 'target', title: folder.Name, fields: [{ id: 'locations', label: tr('Media folders'), kind: 'status-card' }] },
+        refresh.section,
+      ] },
+      values: { locations: locations.join('\n'), ...refresh.values }, actionDraftKeys: refresh.actionDraftKeys,
+      baselineSnapshot: { page, id, target: identity(folder), locations, profile,
+        record: folder.LibraryOptions, tag: checked?.revisionTag },
+    };
+    return { state, refresh, checked, target };
   }
 
   /** @param {Folder[]} rows @returns {State} */
@@ -138,6 +181,7 @@ export function libraryAdmin(tr, request, fields, postDeletes, validateDirectory
   async function load(page, snapshot) {
     const rows = await folders(snapshot);
     if (page === 'libraries') return index(rows);
+    if (page.endsWith(':refresh')) return (await refreshForm(page, rows)).state;
     const root = page.split(':type:')[0];
     const folder = rows.find(row => folderPage(row) === root);
     if (!folder) throw new Error('configuration-changed');
@@ -186,7 +230,9 @@ export function libraryAdmin(tr, request, fields, postDeletes, validateDirectory
       sections.push({ ...section, fields: all });
       editableFields.push(...all.map(field => field.id));
     }
-    return { schema: { version: 1, sections }, values, editableFields, ...(choices?.pages?.length && { pages: choices.pages }),
+    const pages = [...(choices?.pages ?? [])];
+    if (refreshTarget(folder, rows, postDeletes)) pages.push({ value: page + ':refresh', label: tr('Refresh metadata') });
+    return { schema: { version: 1, sections }, values, editableFields, ...(pages.length && { pages }),
       baselineSnapshot: { page, record, target, locations, extras } };
   }
 
@@ -195,9 +241,19 @@ export function libraryAdmin(tr, request, fields, postDeletes, validateDirectory
     await write(endpoint + tail + (postDeletes ? '/Delete?' : '?') + query, { method: postDeletes ? 'POST' : 'DELETE' });
   }
 
-  /** @param {string} operation @param {Snapshot} inputs @param {Snapshot} baseline
+  /** @param {string} operation @param {Snapshot} inputs @param {Snapshot} baseline @param {() => void} [consume]
    * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
-  async function act(operation, inputs, baseline) {
+  async function act(operation, inputs, baseline, consume) {
+    if (typeof baseline.page === 'string' && baseline.page.endsWith(':refresh')) {
+      if (!consume || operation !== 'queueRefresh') throw Error('forbidden');
+      const { state, refresh, checked, target } = await refreshForm(baseline.page, await folders(await review()));
+      if (JSON.stringify(state.baselineSnapshot) !== JSON.stringify(baseline)) throw Error('configuration-changed');
+      const query = refresh.query(operation, inputs);
+      await authorize?.();
+      consume();
+      await (checked?.write ?? request)(target + '/Refresh?' + query, { method: 'POST' });
+      return { outcome: 'completed', message: tr('Library scan requested.') };
+    }
     const root = baseline.page === 'libraries';
     if (root && operation === 'scanLibraries') {
       await request('Library/Refresh', { method: 'POST' });

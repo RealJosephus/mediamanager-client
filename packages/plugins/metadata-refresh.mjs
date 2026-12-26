@@ -5,15 +5,15 @@ import { fieldValueIssue, isUiFieldVisible } from '../plugin-sdk/src/ui-values.t
 
 /** @typedef {import('./media-browser-admin.mjs').Translate} Translate */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
-/** @typedef {{linked: boolean, previews: boolean, protectPhotos?: boolean}} Profile */
+/** @typedef {{linked: boolean, previews: boolean, protectPhotos?: boolean, library?: boolean}} Profile */
 
 /** @param {Translate} tr @param {string} page @param {string} name @param {Profile} profile @param {boolean} locked */
-export function metadataRefresh(tr, page, name, { linked, previews, protectPhotos }, locked) {
+export function metadataRefresh(tr, page, name, { linked, previews, protectPhotos, library }, locked) {
   const modes = [
     { value: 'missing', label: tr('Find missing metadata') },
     { value: 'all', label: tr('Replace all metadata') },
   ];
-  if (!linked) modes.unshift({ value: 'scan', label: tr('Scan for new and changed files') });
+  if (!linked || library) modes.unshift({ value: 'scan', label: tr('Scan for new and changed files') });
   /** @type {Field['conditions']} */
   const conditions = [{ effect: 'visible', fieldId: 'refreshMode', operator: 'notEqual', value: 'scan' }];
   /** @type {Field[]} */
@@ -29,7 +29,7 @@ export function metadataRefresh(tr, page, name, { linked, previews, protectPhoto
   const button = action('queueRefresh', tr('Queue refresh'),
     tr('Refresh {name}? Replacing metadata or images can overwrite manual changes. Folders also refresh their contents.', { name }));
   const section = { id: 'refresh', title: tr('Refresh metadata'), fields: [...inputs, button] };
-  const defaultMode = linked ? 'missing' : 'scan';
+  const defaultMode = linked && !library ? 'missing' : 'scan';
   const values = Object.fromEntries(inputs.map(field => [field.id, field.id === 'refreshMode' ? defaultMode : false]));
   const actionDraftKeys = Object.fromEntries(inputs.map(({ id }) => [id, page + ':' + id]));
 

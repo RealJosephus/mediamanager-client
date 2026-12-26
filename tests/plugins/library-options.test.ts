@@ -51,6 +51,84 @@ function fixture(initial: Record<string, unknown> = {}, short = false) {
   return { admin, catalog, options, writes };
 }
 
+for (const kind of ['MediaManager', 'Jellyfin', 'Emby']) {
+  test(kind + ' admits one reviewed library scan with the native folder identity and refresh profile', async () => {
+    const linked = kind === 'Emby', checked = kind === 'MediaManager', user = '4'.repeat(32);
+    const item = linked ? '27' : id;
+    const folder = { Name: 'Films:type:1', ItemId: item, ...linked && { Id: item }, CollectionType: 'movies',
+      Locations: ['/media'], LibraryOptions: { PathInfos: paths, EnableRealtimeMonitor: false } };
+    const writes: URLSearchParams[] = [];
+    let enabled = true, tag = '"first"', calls = 0;
+    const request = async (path: string, init?: RequestInit) => {
+      if (path === endpoint) return Response.json(linked ? { Items: [folder] } : [folder], { headers: { ETag: '"folders"' } });
+      if (path === 'System/Info/Public') return Response.json({ Version: linked ? '4.10.1.0' : '10.10.7' });
+      if (path === 'Users/' + user) {
+        calls++;
+        return Response.json({ Id: user, Policy: { IsAdministrator: enabled } });
+      }
+      if (checked && path === 'Items/' + item + '/MetadataEditor') return Response.json({}, { headers: { ETag: tag } });
+      const url = new URL(path, 'https://library.example/');
+      assert.equal(url.pathname, '/Items/' + item + '/Refresh');
+      assert.equal(init?.method, 'POST');
+      assert.equal(new Headers(init.headers).get('if-match'), checked ? tag : null);
+      writes.push(url.searchParams);
+      return new Response(null, { status: 204 });
+    };
+    const admin = adminOperations(request, 'https://library.example/', { currentUser: user, postDeletes: linked,
+      reviewConfiguration: checked ? configurationEditor(request) : undefined });
+    const control = await admin.loadAdminState(page);
+    const scan = page + ':refresh';
+    assert.ok(control.pages?.some(target => target.value === scan));
+    const open = async () => {
+      const view = await admin.loadAdminState(scan);
+      assert.ok(validateUiSchema(view.schema).valid);
+      assert.equal(view.values.refreshMode, 'scan');
+      assert.deepEqual(Object.keys(view.baselineSnapshot).sort(), ['page', 'revision']);
+      assert.ok(!JSON.stringify(view).includes('PathInfos'));
+      return view.baselineSnapshot;
+    };
+    const initial = await open();
+    const submit = (values: Record<string, unknown>, snapshot = initial) => admin.performAdminAction('queueRefresh', values, snapshot);
+    await assert.rejects(submit({ refreshMode: 'scan', refreshImages: true }), /forbidden/);
+    await assert.rejects(submit({ refreshMode: 'all', libraryPath: '/private' }), /forbidden/);
+    await assert.rejects(admin.browseAdminDirectory(initial, 'libraryPath'), /forbidden/);
+    await assert.rejects(admin.performAdminAction('addPath', {}, initial), /forbidden/);
+    enabled = false;
+    await assert.rejects(submit({ refreshMode: 'scan' }), /forbidden/);
+    enabled = true;
+    folder.Locations.push('/new');
+    await assert.rejects(submit({ refreshMode: 'scan' }), /configuration-changed/);
+    folder.Locations.pop();
+    if (checked) {
+      tag = '"changed"';
+      await assert.rejects(submit({ refreshMode: 'scan' }), /configuration-changed/);
+    }
+    const fresh = await open();
+    assert.equal(writes.length, 0);
+    const before = calls;
+    await submit({ refreshMode: 'scan' }, fresh);
+    assert.equal(calls, before + 2);
+    await assert.rejects(submit({ refreshMode: 'scan' }, fresh), /configuration-changed/);
+    assert.deepEqual(Object.fromEntries(writes[0]!), {
+      Recursive: 'true', MetadataRefreshMode: 'Default', ImageRefreshMode: 'Default',
+      ReplaceAllMetadata: 'false', ReplaceAllImages: 'false', [linked ? 'ReplaceThumbnailImages' : 'RegenerateTrickplay']: 'false',
+    });
+    const next = await open();
+    await submit({ refreshMode: 'all', refreshImages: true, refreshPreviews: true }, next);
+    assert.deepEqual(Object.fromEntries(writes[1]!), {
+      Recursive: 'true', MetadataRefreshMode: 'FullRefresh', ImageRefreshMode: 'FullRefresh',
+      ReplaceAllMetadata: 'true', ReplaceAllImages: 'true', [linked ? 'ReplaceThumbnailImages' : 'RegenerateTrickplay']: 'true',
+    });
+    const stale = await open();
+    await admin.loadAdminState(page);
+    await assert.rejects(submit({ refreshMode: 'scan' }, stale), /configuration-changed/);
+    folder.CollectionType = 'livetv';
+    assert.ok(!(await admin.loadAdminState(page)).pages?.some(link => link.value === scan));
+    await assert.rejects(admin.loadAdminState(scan), /configuration-changed/);
+    assert.equal(writes.length, 2);
+  });
+}
+
 test('ordered provider controls keep disabled and unavailable names while changing only the selected library settings', async () => {
   const { admin, options, writes } = fixture({ SubtitleDownloadLanguages: ['legacy'] });
   const view = await admin.loadAdminState(page);

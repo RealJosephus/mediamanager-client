@@ -151,5 +151,5 @@ export function metadataEditor(tr, request, options) {
     return typeof baseline.page === 'string' && identify?.owns(baseline.page)
       ? identify.read(baseline, field) : images.read(baseline, field);
   }
-  return { owns, load, save, act, readImage };
+  return { owns, load, save, act, readImage, authorize };
 }

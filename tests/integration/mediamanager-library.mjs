@@ -1741,6 +1741,43 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       for (const path of [stereoPaths[1], filename, mkvFile]) assert.ok((await readFile(path)).length);
       assert.equal((await catalog.browse(stereo[0].title, 0)).entries.length, 0);
     });
+    await t.test('a reviewed single-library scan imports only the selected physical tree', async () => {
+      await runtime.metadata.drain();
+      const first = 'Observatory', second = 'River expedition';
+      const folder = join(media, first + ' (2026)');
+      await mkdir(folder);
+      await copyFile(filename, join(folder, first + ' (2026).mp4'));
+      await writeFile(join(folder, 'movie.nfo'), '<movie><title>Observatory</title><year>2026</year></movie>');
+      await copyFile(filename, join(photos, second + '.mp4'));
+      async function matches(title) {
+        const reply = await fetch(address + '/Items?' + new URLSearchParams({
+          Recursive: 'true', SearchTerm: title, MediaTypes: 'Video',
+        }), { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
+        assert.equal(reply.status, 200);
+        const page = await reply.json();
+        return page.Items.filter(item => item.Name === title);
+      }
+      async function scan(name) {
+        const index = await reopenedAdmin.loadAdminState('libraries');
+        const detail = await reopenedAdmin.loadAdminState(index.pages.find(row => row.label === name).value);
+        const page = detail.pages.find(row => row.value.endsWith(':refresh'));
+        const form = await reopenedAdmin.loadAdminState(page.value);
+        assert.ok(validateUiSchema(form.schema).valid);
+        assert.equal(form.values.refreshMode, 'scan');
+        const send = () => reopenedAdmin.performAdminAction('queueRefresh', { refreshMode: 'scan' }, form.baselineSnapshot);
+        assert.equal((await send()).outcome, 'completed');
+        await assert.rejects(send(), /configuration-changed/);
+        await runtime.metadata.drain();
+      }
+      assert.equal((await matches(first)).length, 0);
+      assert.equal((await matches(second)).length, 0);
+      await scan('Movies');
+      assert.equal((await matches(first)).length, 1);
+      assert.equal((await matches(second)).length, 0);
+      await scan('Pictures');
+      assert.equal((await matches(second)).length, 1);
+      assert.equal((await matches(first)).length, 1);
+    });
     await reopenedAdmin.signOut();
     assert.equal((await fetch(address + '/Backup', {
       headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },

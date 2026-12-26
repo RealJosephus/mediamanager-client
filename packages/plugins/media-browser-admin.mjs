@@ -414,13 +414,13 @@ export function adminOperations(request, root, options = {}) {
   const manager = packageAdmin(tr, request, packages, options.reviewConfiguration);
   const backup = backupAdmin(tr, request, options);
   const validateDirectory = options.validateDirectory ?? directoryValidator(request);
+  const metadata = metadataEditor(tr, request, options);
   const libraries = libraryAdmin(tr, request, (name, record, prefix, values) =>
     settingsSection(name, record, prefix, values, undefined, tr), postDeletes, validateDirectory,
-    options.reviewConfiguration, options.libraryEditor, options.shortLibraryLanguages);
+    options.reviewConfiguration, options.libraryEditor, options.shortLibraryLanguages, options.currentUser ? metadata.authorize : undefined);
   const live = liveSourceAdmin(tr, request, options);
   const branding = options.splashscreen ? splashscreenAdmin(tr, request, options.reviewConfiguration,
     typeof options.splashscreen === 'object' ? options.splashscreen.exposesLocation : undefined) : undefined;
-  const metadata = metadataEditor(tr, request, options);
   const defaults = providerDefaults(request, tr, options.reviewConfiguration);
   // Keep the original wire records on this connection. Bound retention to one
   // revision per fixed settings page and one per kind of record editor.
@@ -446,7 +446,8 @@ export function adminOperations(request, root, options = {}) {
     if (!key) return state;
     const grant = sessionId + '/' + ++revision;
     const form = { revision: grant, snapshot };
-    if (['overview', 'users', 'account', 'system', 'devices', 'keys', 'task', 'repositories'].includes(key)) {
+    if (['overview', 'users', 'account', 'system', 'devices', 'keys', 'task', 'repositories'].includes(key) ||
+        key === 'library' && page.endsWith(':refresh')) {
       /** @type {Map<string, Set<string>>} */
       const actions = new Map();
       for (const { fields } of state.schema.sections) {
@@ -912,7 +913,7 @@ export function adminOperations(request, root, options = {}) {
       baseline = resolveForm(baseline);
       if (typeof baseline.page !== 'string') throw new Error('forbidden');
       if (libraries.owns(baseline.page)) {
-        if (fieldId !== 'libraryPath') throw new Error('forbidden');
+        if (fieldId !== 'libraryPath' || baseline.page.endsWith(':refresh') || baseline.page.includes(':type:')) throw new Error('forbidden');
       } else if (!directorySettings.get(baseline.page)?.includes(fieldId)
         || baseline.page === 'encoding' && options.encodingFields && !options.encodingFields.some(field => field.id === fieldId && field.kind === 'directory-picker')
         || !Object.prototype.hasOwnProperty.call(settingsRecord(baseline.record), fieldId)) throw new Error('forbidden');
@@ -991,7 +992,13 @@ export function adminOperations(request, root, options = {}) {
         return manager.act(action, { ...values }, snapshot, operation, consume);
       }
       if (typeof baseline?.page === 'string' && manager.owns(baseline.page)) return manager.act(action, values, resolveForm(baseline), operation);
-      if (typeof baseline?.page === 'string' && libraries.owns(baseline.page)) return libraries.act(action, values, resolveForm(baseline));
+      if (typeof baseline?.page === 'string' && libraries.owns(baseline.page)) {
+        if (baseline.page.endsWith(':refresh')) {
+          const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);
+          return libraries.act(action, { ...values }, snapshot, consume);
+        }
+        return libraries.act(action, values, resolveForm(baseline));
+      }
       if (typeof baseline?.page === 'string' && (baseline.page === 'users' || baseline.page.startsWith('user:'))) {
         const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);
         return accounts.act(action, { ...values }, snapshot, consume, operation?.signal);
