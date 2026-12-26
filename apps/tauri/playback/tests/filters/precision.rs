@@ -134,6 +134,25 @@ fn filters_measure_high_depth_ramp_and_restore_nondefault_options()
         ["display-resample", "mitchell", "yes", "640x104+0+12"]
     );
     let (_, active_levels) = snapshot("filtered", 640, 104)?;
+    // Drain the VO restart caused by changing the rectangle. A redraw is
+    // still the same detector epoch and must keep the cropped picture.
+    let sample = || -> Result<Value, Box<dyn std::error::Error>> {
+        let start = Instant::now();
+        loop {
+            let frame = request(json!({"type":"sample"}))?;
+            if !frame.is_null() {
+                return Ok(frame);
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(8),
+                "No edge profile after restart"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let redrawn = sample()?;
+    assert_eq!(redrawn["epoch"], edge["epoch"]);
+    assert_eq!(options()[3], "640x104+0+12");
     request(json!({"type":"clear","kind":"resample"}))?;
     request(json!({"type":"clear","kind":"crop"}))?;
     assert_eq!(options(), original);
@@ -143,6 +162,19 @@ fn filters_measure_high_depth_ramp_and_restore_nondefault_options()
         before == after,
         "Disabling filters changed the original high-depth pixels"
     );
+    request(json!({"type":"set","operation":{"kind":"crop","intervalMs":450,"confirmations":3}}))?;
+    let prior = sample()?;
+    assert!(request(crop(&prior))?.is_null());
+    snapshot("before-seek", 640, 104)?;
+    let pending = sample()?;
+    player.seek(3.0)?;
+    let arrived = sample()?;
+    assert_ne!(arrived["epoch"], pending["epoch"]);
+    assert!((arrived["pts"].as_f64().unwrap() - 3.0).abs() <= 1.0 / 12.0);
+    assert_eq!(request(crop(&pending))?, false);
+    assert_eq!(options(), original);
+    snapshot("after-seek", 602, 112)?;
+    request(json!({"type":"clear","kind":"crop"}))?;
     println!(
         "Ramp levels: original {off_levels}, active {active_levels}, restored {restored_levels}; original RGB48 frame and options restored exactly"
     );

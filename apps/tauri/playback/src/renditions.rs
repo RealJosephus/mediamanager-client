@@ -197,6 +197,7 @@ impl<S> NativePlayer<S> {
         }
         let previous = selected.and_then(id);
         let anchor = self.paused_anchor();
+        self.reset_filter_crop()?;
         self.command(&["video-add", url.as_str(), "auto", "Video"])?;
         let after = tracks()?;
         let added: Vec<_> = after
@@ -267,6 +268,7 @@ impl<S> NativePlayer<S> {
         // A zero relative seek after switching can use a later packet from
         // the shared DASH audio cache instead of the picture being replaced.
         let anchor = self.paused_anchor();
+        self.reset_filter_crop()?;
         self.command(&["set", "vid", &target.to_string()])?;
         if let Some((_, new)) = audio {
             if let Err(error) = self.command(&["set", "aid", &new.to_string()]) {

@@ -783,6 +783,10 @@ impl<S> NativePlayer<S> {
         let paused =
             self.track_revision.get() != 0 && self.property(c"pause").as_deref() == Some("yes");
         let paused_audio = paused && self.property(c"current-tracks/video/id").is_none();
+        // Changing video-crop itself makes mpv seek to redraw the current
+        // picture. Only a timeline change initiated here should undo the
+        // rectangle. Invalidate before the command, even at the same PTS.
+        self.reset_filter_crop()?;
         self.command(&["seek", &seconds.to_string(), "absolute+exact"])?;
         self.paused_audio_seek.set(paused_audio.then_some(seconds));
         self.paused_picture
@@ -1167,9 +1171,6 @@ impl<S> NativePlayer<S> {
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_FILE_LOADED {
                 self.opening_http_status.set(None);
                 self.set_track_revision(NEXT_TRACK_REVISION.fetch_add(1, Ordering::Relaxed));
-            }
-            if event.event_id == mpv::mpv_event_id_MPV_EVENT_SEEK {
-                let _ = self.reset_filter_crop();
             }
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_PLAYBACK_RESTART {
                 // FILE_LOADED can precede the new VO frame and its color parameters.
